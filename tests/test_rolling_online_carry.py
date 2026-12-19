@@ -5,7 +5,7 @@ predecessor (``online_change``).  Each step takes its predecessor from exactly o
 
 * a ramp link (``dt_ramp_link``): the step directly before it on the timeline, inside this roll;
 * the carry (``dt_online_carry``): at the first step of a continuation roll whose predecessor was realized by the
-  previous roll, the previous roll's committed-jump-end ``v_online`` (``SolveHandoff.roll_end_online`` overlaid
+  previous roll, the previous roll's committed-jump-end ``v_online`` (``RealizedEnd.roll_end_online`` overlaid
   as ``FlexData.p_roll_continue_online``) enters as a constant, so a unit that stays committed across the roll
   boundary pays no start-up and a genuine OFF to ON start still does;
 * none (a free start, ``online_free_start_cells``): the first step of the solve and of a period that does not
@@ -29,6 +29,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 if str(TEST_DIR) not in sys.path:
@@ -53,9 +54,9 @@ NEW_YEAR_ROLLS = 3    # the first rolls of p2025, p2030 and p2035
 
 
 def _add_scenario(db_url: str) -> None:
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         _, errors = import_data(
             db_map,
             scenarios=[(SCENARIO, False, "")],
@@ -117,8 +118,8 @@ def _carried_value(step, unit: str) -> float | None:
 
 def _produced_value(step, unit: str) -> float | None:
     """The committed jump-end value this roll PRODUCED, or None."""
-    ho = getattr(step, "handoff", None)
-    frame = None if ho is None else getattr(ho, "roll_end_online", None)
+    end = getattr(step, "realized_end", None)
+    frame = None if end is None else end.roll_end_online
     if frame is None:
         return None
     row = frame.filter(pl.col("process").cast(pl.Utf8) == unit)

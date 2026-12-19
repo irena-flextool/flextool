@@ -27,20 +27,24 @@ from tests.assistant.results_tables import dt_index, succeed_writing
 MIXED = "Mixed units of measure!"
 SCENARIO = "desal_uom"
 
-#: water (m3) is fed by a pump from elec; a CHP-like unit "wtp" burns water into elec; a connection elec-water.
+#: water (m3) is fed by a pump from elec; a CHP-like unit "wtp" burns water into elec; a connection elec-water;
+#: storage "tank" on water and "hot" on heat.
 TOPOLOGY = NodeTopology(
     node_units={"water": "m3", "heat": "MWh_th"},
     outputs={"pump": ("water",), "wtp": ("elec",), "chp": ("elec", "heat")},
     inputs={"pump": ("elec",), "wtp": ("water",)},
     connection_ends={"pipe": ("elec", "water"), "line": ("elec", "east")},
     commodity_nodes={"water_supply": ("water",)},
-    group_members={"g_mixed": (("node", "elec"), ("unit", "pump")), "g_water": (("node", "water"),)},
+    group_members={"g_mixed": (("node", "elec"), ("unit", "pump")), "g_water": (("node", "water"),),
+                   "g_tank": (("storage", "tank"),)},
     flowgroup_nodes={},
+    storage_nodes={"tank": ("water",), "hot": ("heat",), "h2": ("elec",)},
+    storage_units={"h2": "kg"},
 )
 
 
 #: The member classes of the groups (the tools read them from the scenario).
-MEMBERS = {"g_water": ["node"], "g_mixed": ["node", "unit"]}
+MEMBERS = {"g_water": ["node"], "g_mixed": ["node", "unit"], "g_tank": ["storage"]}
 
 
 def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None, bool]:
@@ -52,9 +56,16 @@ def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None
 @pytest.mark.parametrize("cls, parameter, byname, expected", [
     ("node", "inflow", ("water",), "m3 per time step"),
     ("node", "penalty_up", ("water",), "CUR/m3"),
-    ("node", "invest_cost", ("water",), "CUR/(0.001 m3)"),
+    ("storage", "invest_cost_energy", ("tank",), "CUR/(0.001 m3)"),
     ("node", "annual_flow", ("water",), "m3/a"),
-    ("node", "invest_cost", ("heat",), "CUR/kWh_th"),
+    ("storage", "invest_cost_energy", ("hot",), "CUR/kWh_th"),
+    ("storage", "unit_size_energy", ("tank",), "m3"),
+    # A built-in storage in its own unit (h2 in kg on elec): its amounts and its flow size in kg (D57).
+    ("storage", "unit_size_energy", ("h2",), "kg"),
+    ("storage", "invest_cost_energy", ("h2",), "CUR/(0.001 kg)"),
+    ("storage", "unit_size_flow", ("h2",), "kg/h"),
+    ("storage", "penalty_up", ("h2",), "CUR/kg"),
+    ("storage", "constraint_charge_coeff", ("h2",), "unit of the constraint per kg/h"),
     ("unit", "invest_cost", ("pump",), "CUR/(0.001 m3/h)"),
     ("unit", "startup_cost", ("pump",), "CUR/(m3/h)"),
     ("unit", "fixed_cost", ("chp",), "CUR/(kW + kW_th)/a"),
@@ -67,6 +78,7 @@ def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None
     ("connection", "invest_cost", ("pipe",), MIXED),
     ("group", "invest_max_total", ("g_water",), "m3"),
     ("group", "invest_max_total", ("g_mixed",), MIXED),
+    ("group", "invest_max_total", ("g_tank",), "m3"),
 ])
 def test_input_units_follow_the_nodes(cls, parameter, byname, expected) -> None:
     unit, node_set = _unit(cls, parameter, byname)
@@ -79,6 +91,10 @@ def test_input_units_follow_the_nodes(cls, parameter, byname, expected) -> None:
     ("connection", "invest_cost", ("line",), "CUR/kW"),
     ("unit__outputNode", "inertia_constant", ("pump", "water"), "MWs/MW"),
     ("group", "capacity_margin_absolute", ("g_water",), "MW"),
+    # unit_conversion is node units per storage unit (MWh per kg), not one of the storage's amounts.
+    ("storage", "unit_conversion", ("h2",), "node unit per storage unit"),
+    # The discharge coefficient counts the discharge at the node (MW of elec), not in the storage's kg/h.
+    ("storage", "constraint_discharge_coeff", ("h2",), "unit of the constraint per MW"),
     ("reserve__upDown__group", "reservation", ("r", "up", "g_water"), "MW"),
 ])
 def test_mwh_nodes_and_power_features_keep_the_default(cls, parameter, byname, expected) -> None:

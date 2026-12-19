@@ -107,6 +107,26 @@ def minus_prior(cap: pl.DataFrame, key: str, prior: "pl.DataFrame | None") -> pl
             .drop("value_prior"))
 
 
+def group_scale(d) -> dict[str, float]:
+    """``{state node: factor}`` of the capacity a group's investment, retirement and cumulative limits count for a
+    built-in storage in its own unit of measure: 1 / its ``unit_conversion`` (its state node is in its node's
+    unit, the limit in the storage's; D60).  Empty without one (every other member counts as it is)."""
+    frame = getattr(d, "storage_group_scale", None)
+    if not _has_rows(frame):
+        return {}
+    return {str(n): float(v) for n, v in frame.select(pl.col("n").cast(pl.Utf8), "value").iter_rows()}
+
+
+def group_scaled(frame: pl.DataFrame, d, key: str) -> pl.DataFrame:
+    """*frame*'s ``value`` with each state node of :func:`group_scale` (its *key* column) counted in its storage's
+    unit; *frame* itself when no storage converts."""
+    scale = group_scale(d)
+    if not scale or frame.height == 0:
+        return frame
+    factor = pl.col(key).cast(pl.Utf8).replace_strict(scale, default=1.0, return_dtype=pl.Float64)
+    return frame.with_columns(value=pl.col("value") * factor)
+
+
 def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axis: str) -> pl.DataFrame:
     """``[g, value] = Σ_{e ∈ g, e of axis kind} prior[e]``.
 
@@ -114,7 +134,7 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     (``axis="n"``) — **not** restricted to entities with a variable in this solve: their earlier
     investment/divestment still counts towards the group's chain-cumulative total.
     Returns an empty ``[g, value]`` frame when ``prior`` is ``None``/empty or no member of
-    the axis kind has a prior entry.
+    the axis kind has a prior entry.  A storage member counts in its own unit (:func:`group_scaled`).
     """
     out_schema = {"g": group_entity.schema["g"], "value": pl.Float64}
     if prior is None or prior.height == 0:
@@ -125,7 +145,7 @@ def group_prior(group_entity: pl.DataFrame, prior: "pl.DataFrame | None", d, axi
     dtype = members.schema["e"]
     if prior.schema["e"] != dtype:
         prior = prior.with_columns(pl.col("e").cast(dtype, strict=False))
-    out = (members.join(prior, on="e", how="inner")
+    out = (members.join(group_scaled(prior, d, "e"), on="e", how="inner")
            .sort("g", "e")  # fixed summation order over the members
            .group_by("g", maintain_order=True).agg(pl.col("value").sum()))
     return out if out.height > 0 else pl.DataFrame(schema=out_schema)
@@ -224,42 +244,28 @@ def path_values(frame: pl.DataFrame, keys: "tuple[str, ...]", path: pl.DataFrame
             .select(*keys, pl.col(PATH_D).cast(dtype).alias("d"), "value"))
 
 
-def check_max_cap(over: pl.DataFrame, cap: "pl.DataFrame | None", key: str, has_period: bool,
-                  *, param_name: str) -> None:
-    """Raise ``FlexToolConfigError`` (FA-12) when some row of ``over`` — the rows that would get
-    a ``<=`` cap row, already restricted to entities/groups that have the variable (the #43
-    scope) — has no matching value in ``cap`` (the sparse Param supplying the
-    RHS).
-
-    A row with no value there does not mean "unlimited": once some OTHER entity/group sets
-    ``param_name``, the RHS column exists, and a row absent from it reads as ``0`` — silently
-    forbidding investment/retirement instead of leaving it unlimited.  A ``cap`` that is entirely
-    ``None`` (nobody sets ``param_name`` at all) is unaffected — callers already skip the whole
-    family in that case (Q2: the outcome stays "no rows / unlimited").
-
-    ``over`` and ``cap`` are joined on ``key`` (plus ``"d"`` when ``has_period``).
-    """
+def check_max_cap(over: pl.DataFrame, cap: "pl.DataFrame | None", key: str, *, param_name: str) -> None:
+    """Raise ``FlexToolConfigError`` (FA-12) when some ``(key, d)`` row of ``over`` — the cumulative-capacity rows of
+    the entities / groups that author ``cumulative_max_capacity``, restricted to those with the variable — has no
+    matching value in ``cap`` (the sparse Param supplying the RHS): a period the author's own map leaves out on the
+    investment axis would otherwise read as 0.  (A missing parameter is an input error, ``validate_basic_sanity``;
+    ``cumulative_limits`` with only a minimum has no maximum rows.)"""
     if cap is None:
         return
-    join_keys = [key, "d"] if has_period else [key]
+    join_keys = [key, "d"]
     missing = (over.select(join_keys).unique()
                .join(cap.select(join_keys).unique(), on=join_keys, how="anti"))
     if missing.height == 0:
         return
     from flextool.engine.input._solve_state import FlexToolConfigError
-    if has_period:
-        by_key: dict[str, list[str]] = {}
-        for row in missing.sort(join_keys).iter_rows(named=True):
-            by_key.setdefault(str(row[key]), []).append(str(row["d"]))
-        detail = "; ".join(f"{k} (period(s) {', '.join(v)})" for k, v in sorted(by_key.items()))
-    else:
-        detail = ", ".join(sorted({str(x) for x in missing[key].to_list()}))
+    by_key: dict[str, list[str]] = {}
+    for row in missing.sort(join_keys).iter_rows(named=True):
+        by_key.setdefault(str(row[key]), []).append(str(row["d"]))
+    detail = "; ".join(f"{k} (period(s) {', '.join(v)})" for k, v in sorted(by_key.items()))
     raise FlexToolConfigError(
-        f"{detail}: an investment/retirement cap applies (another entity/group sets "
-        f"{param_name}) but no {param_name} value is given here; a missing value reads as 0, "
-        f"silently forbidding investment/retirement. Give {param_name} a value explicitly "
-        f"(0 forbids it) or give the capping entities/groups their own invest/retire method so "
-        f"this one is not swept in by a shared column."
+        f"{detail}: {param_name} gives no value for these periods; a missing period would read as 0, "
+        f"silently forbidding the capacity. Give {param_name} a value for every investment period "
+        f"(inf: no limit)."
     )
 
 
@@ -469,3 +475,15 @@ def branch_periods_inherit(d, frame: pl.DataFrame, group_keys: "tuple[str, ...]"
     share, f_d_k, the realized carry) through it, so every forecast continues from its period's realized history.
     """
     return inherit_anchor_period(frame, _period_branch_pairs(d), group_keys=group_keys)
+
+
+def with_share_reached(d, rows: pl.DataFrame) -> pl.DataFrame:
+    """``rows`` (with ``d``) plus ``fdk``: f_d_k[α(d)] (``p_co2_f_d_k``, the share of the period's hours reached by the
+    end of the solve's horizon; a forecast branch period inheriting its period's), 1.0 where it has no row or is
+    absent (a single solve).  Read by the period limits carried over the rolls (``co2_max_period``, the period_total
+    user constraints)."""
+    fdk = getattr(d, "p_co2_f_d_k", None)
+    if fdk is None:
+        return rows.with_columns(fdk=pl.lit(1.0))
+    return (rows.join(branch_periods_inherit(d, fdk.frame, ()).rename({"value": "fdk"}), on="d", how="left")
+            .with_columns(pl.col("fdk").fill_null(1.0)))

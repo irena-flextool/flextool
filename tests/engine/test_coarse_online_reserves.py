@@ -24,9 +24,10 @@ import numpy as np
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
 from tests.engine._unit_db import (
-    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, build, is_realization, last_stochastic, make_db,
+    BASE_FIXTURE_JSON, FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, is_realization, last_stochastic, make_db,
     record_roll_carry, replay_roll_carry, run, utf8, without_realization,
 )
 from tests.engine.test_coarse_flows import (
@@ -44,7 +45,8 @@ _UC = [["unit", "liquefier_A", "startup_method", _s("linear")], ["unit", "liquef
 # alternates between 10 MW and 150 MW from day to day (10 MW on the first) with almost no storage there, so the
 # units start and stop.
 _UC_FULL = _UC + [["unit", "liquefier_A", "startup_cost", _f(50.0)],
-                  ["node", "lh2_A", "existing", _f(1.0)],
+                  ["storage", "lh2_A", "unit_size_energy", _f(1.0)],
+                  ["storage", "lh2_A", "number_of_existing_storages", _f(1.0)],
                   ["node", "lh2_A", "inflow", _tmap_lh2(lambda h: -10.0 if (h // 24) % 2 == 0 else -150.0)],
                   ["unit", "liquefier_A", "minimum_time_method", _s("both")],
                   ["unit", "liquefier_A", "min_uptime", _f(30.0)], ["unit", "liquefier_A", "min_downtime", _f(30.0)]]
@@ -177,7 +179,7 @@ def _add_ties(pb, fd) -> None:
         pb.add_cstr(f"tie_{name}", over=over, sense="==", lhs_terms=lhs, rhs_terms={})
 
 
-def _recorded_carry(monkeypatch) -> list:
+def _recorded_carry(monkeypatch) -> dict:
     """Record the roll-end carry of the next (coarse) run, solved here, not taken from the module's shared runs
     (:func:`tests.engine._unit_db.record_roll_carry`)."""
     monkeypatch.setitem(_STATE, "tied", True)
@@ -206,8 +208,8 @@ def _tied_fine(monkeypatch) -> None:
 _ROLLING = [["solve", "lh2_week", "solve_mode", _s("rolling_window")],
             ["solve", "lh2_week", "rolling_solve_horizon", _f(72.0)],
             ["solve", "lh2_week", "rolling_solve_jump", _f(48.0)]]
-# Integer units online (startup_method binary in the fixture's schema version; migrated to integer).
-_INTEGER = [["unit", "liquefier_A", "startup_method", _s("integer_fix_in_uc")],
+# Integer units online.
+_INTEGER = [["unit", "liquefier_A", "startup_method", _s("integer")],
             ["solve", "lh2_week", "solver_mip_gap", _f(1e-9)]]
 # min_load_efficiency: the section input (units online × section) in the conversion and the balance.
 _SECTION = [["unit", "liquefier_A", "conversion_method", _s("min_load_efficiency")],
@@ -406,16 +408,17 @@ def test_hand_built_coarse_unit_commitment(tmp_path_factory, min_uptime, on, su,
 # stochastics.json with the coarse 'upper' reservoir of test_coarse_flows and a second daily reservoir 'top'
 # feeding 'upper' through 'top_turbine' (linear online).  Neither node is in the stochastic group, so only the
 # units-online tie (non_anticipativity_online_linear, every online process) covers top_turbine.
-_TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], ["group__node", ["daily", "top"], None],
+_TOP_STORAGE_ENTITIES, _TOP_STORAGE_VALUES = storage_rows(
+    "top", unit_size_energy=3000.0, number_of_existing_storages=1.0, storage_start_end_method="fix_start",
+    storage_state_start=0.5, pack=b64_auto, described=True)
+_TOP_ENTITIES = _STOCH_ENTITIES + [["node", "top", None], *_TOP_STORAGE_ENTITIES, ["group__node", ["daily", "top"], None],
                                    ["unit", "top_turbine", None], ["unit__inputNode", ["top_turbine", "top"], None],
                                    ["unit__outputNode", ["top_turbine", "upper"], None]]
 
 
 def _top_values(step: float) -> list:
     return _stoch_values(step) + [
-        ["node", "top", "node_type", _s("storage")], ["node", "top", "existing", _f(3000.0)],
-        ["node", "top", "inflow", _f(100.0)], ["node", "top", "storage_start_end_method", _s("fix_start")],
-        ["node", "top", "storage_state_start", _f(0.5)],
+        *_TOP_STORAGE_VALUES, ["node", "top", "inflow", _f(100.0)],
         ["node", "top", "penalty_up", _f(5000.0)], ["node", "top", "penalty_down", _f(5000.0)],
         ["unit", "top_turbine", "efficiency", _f(1.0)], ["unit", "top_turbine", "existing", _f(3.0)],
         ["unit", "top_turbine", "virtual_unitsize", _f(100.0)], ["unit", "top_turbine", "startup_method", _s("linear")],
@@ -428,13 +431,21 @@ def _top(tmp_path_factory, alt: str, scenario: str, step: float) -> dict:
     return run(tmp_path_factory, url, scen)
 
 
-def _uc_tied(values: list) -> list:
-    """*values* as a rolling ``separate_dispatch`` solve with top_turbine ``linear_fix_in_uc``: since 4.7.0 the first
-    solve of each roll ties across the forecasts only the units online of ``_fix_in_uc`` units, over the roll's jump
-    (a rolling ``within_solve`` roll ties nothing: it realizes its jump under the period's own name)."""
-    return [v for v in values if not (v[1] == "top_turbine" and v[2] == "startup_method")] + [
-        ["unit", "top_turbine", "startup_method", _s("linear_fix_in_uc")],
-        ["solve", "1week_rolling", "dispatch_realization_method", _s("separate_dispatch")]]
+def _uc_tied_rolls(tmp_path_factory, alt: str, values: list) -> list:
+    """The stochastic-stage rolls of *values* on ``1week_rolling`` as the two-stage market design of a rolling
+    ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``) with top_turbine ``linear`` in the
+    group ``fix_in_uc``: each roll of the stochastic stage ties across the forecasts only the units online it fixes,
+    those of top_turbine, over its jump (a rolling ``within_solve`` roll ties nothing: it realizes its jump under the
+    period's own name)."""
+    from tests.engine._unit_db import as_market_design
+
+    values = [v for v in values if not (v[1] == "top_turbine" and v[2] == "startup_method")] + [
+        ["unit", "top_turbine", "startup_method", _s("linear")]]
+    url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=_chain(STOCH, "1_week_rolling_wind"),
+                        entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
+                        fixture_json=STOCH, mutate=lambda d: as_market_design(d, "1week_rolling"))
+    return [s.flex_data for name, s in run(tmp_path_factory, url, scen).items()
+            if name.startswith("1week_rolling_uc_roll_") and _forecasts(s.flex_data)]
 
 
 def _online_tie_reach(fd) -> list[tuple[str, str, str]]:
@@ -457,17 +468,14 @@ def _online_tie_reach(fd) -> list[tuple[str, str, str]]:
 
 @pytest.mark.parametrize("step", [24.0, 48.0])
 def test_stochastic_online_tie_stays_within_the_committed_steps(tmp_path_factory, step) -> None:
-    """Rolling stochastic ``separate_dispatch`` dispatch (96-h horizon, 24-h jump; :func:`_uc_tied`): the first
-    solve of each roll ties the units online of top_turbine (``linear_fix_in_uc``) between the forecasts over its 24
+    """The rolling stochastic market design (96-h horizon, 24-h jump; :func:`_uc_tied_rolls`): each roll of the
+    stochastic stage ties the units online of top_turbine (in ``fix_in_uc``) between the forecasts over its 24
     committed hours.  With 24-h coarse steps a committed day is one coarse step: top_turbine is coarse in every
     roll, tied by one row per forecast pair at the day's first hour, and every forecast cuts the tied hours into the
     same coarse steps as its reference forecast.  With 48-h steps a roll's first coarse step holds 24 committed and
     24 uncommitted hours: top_turbine keeps the solve's step there (no tie row holds an uncommitted hour); the last
     roll is 24 h long, so its coarse steps end with the horizon."""
-    url, scen = make_db(tmp_path_factory, alt=f"co_sto_roll{int(step)}", values=_uc_tied(_top_values(step)),
-                        base_chain=_chain(STOCH, "1_week_rolling_wind"), entities=_TOP_ENTITIES, fixture_json=STOCH)
-    steps = without_realization(run(tmp_path_factory, url, scen))
-    rolls = [s.flex_data for s in steps.values() if _forecasts(s.flex_data)]
+    rolls = _uc_tied_rolls(tmp_path_factory, f"co_sto_roll{int(step)}", _top_values(step))
     assert len(rolls) >= 5
     coarse_in = []
     for fd in rolls:
@@ -490,7 +498,7 @@ def test_stochastic_online_tie_stays_within_the_committed_steps(tmp_path_factory
 
 
 # ---------------------------------------------------------------------------
-# Realization solve: units online pinned to the committed values
+# Realization stage: units online held at the values the stochastic stage fixed
 
 
 def test_pin_rule_keeps_a_partly_or_varying_pinned_process_fine() -> None:
@@ -515,8 +523,8 @@ def test_pin_rule_keeps_a_partly_or_varying_pinned_process_fine() -> None:
 
 
 def _realized_branches() -> list:
-    """2day_dispatch's ``stochastic_branches`` with branch ``realized`` flagged ``realized: yes``: the engine adds a
-    realization solve that dispatches ``period1`` with the committed (tied) units online pinned."""
+    """2day_dispatch's ``stochastic_branches`` with branch ``realized`` flagged ``realized: yes`` (for the stages of
+    the market design of :func:`test_realization_solve_pins_coarse_units_online_once_per_day`)."""
     branches = ("realized", "upper", "lower", "mid")
     return b64({"index_type": "str", "data": [
         ["period1", {"type": "map", "index_type": "str", "data": [
@@ -527,19 +535,24 @@ def _realized_branches() -> list:
 
 
 def test_realization_solve_pins_coarse_units_online_once_per_day(tmp_path_factory) -> None:
-    """2-day stochastic dispatch with a realized designation (every hour tied): top_turbine (binary, so its units
-    online are pinned; linear ones are decided again) is coarse in the stochastic solve, its committed units online
-    are handed to the realization solve on every hour (the value of its day), so the pin is the same on every hour of
-    each day and top_turbine is coarse there too, pinned by one online_fix_eq row per day; its realized units online
-    equal the committed ones."""
+    """2-day stochastic dispatch as the market design of a single ``separate_dispatch`` solve (single-solve stages
+    ``2day_dispatch_uc`` and ``2day_dispatch_dispatch``; every hour tied): top_turbine (integer, in the group
+    ``fix_in_uc``, so the stochastic stage fixes its units online) is coarse in the stochastic stage, its fixed units
+    online reach the realization stage on every hour (the value of its day), so the fix is the same on every hour of
+    each day and top_turbine is coarse there too, held by one online_fix_eq row per day; its realized units online
+    equal the fixed ones."""
+    from tests.engine._unit_db import as_market_design
+
     values = [v for v in _top_values(24.0) if not (v[1] == "top_turbine" and v[2] == "startup_method")]
-    url, scen = make_db(tmp_path_factory, alt="co_pin",
-                        values=values + [["unit", "top_turbine", "startup_method", _s("integer_fix_in_uc")],
-                                         ["solve", "2day_dispatch", "stochastic_branches", _realized_branches()]],
-                        base_chain=_chain(STOCH, "2_day_stochastic_dispatch"), entities=_TOP_ENTITIES,
-                        fixture_json=STOCH)
+    values += [["unit", "top_turbine", "startup_method", _s("integer")]]
+    values += [["solve", stage, "stochastic_branches", _realized_branches()]
+               for stage in ("2day_dispatch_uc", "2day_dispatch_dispatch")]
+    url, scen = make_db(tmp_path_factory, alt="co_pin", values=values,
+                        base_chain=_chain(STOCH, "2_day_stochastic_dispatch"),
+                        entities=_TOP_ENTITIES + [["group__unit", ["fix_in_uc", "top_turbine"], None]],
+                        fixture_json=STOCH, mutate=lambda d: as_market_design(d, "2day_dispatch"))
     steps = run(tmp_path_factory, url, scen)
-    real = [s for k, s in steps.items() if "__realized_dispatch" in k]
+    real = [s for k, s in steps.items() if k.startswith("2day_dispatch_dispatch_roll_")]
     assert len(real) == 1
     fd = real[0].flex_data
     assert "top_turbine" in _coarse_procs(fd)
@@ -725,15 +738,12 @@ def _top_ramp(speed: float) -> list:
 
 
 def test_stochastic_coarse_unit_with_ramps(tmp_path_factory) -> None:
-    """Rolling stochastic ``separate_dispatch`` dispatch (:func:`_uc_tied`) with 24-h coarse steps and a ramp limit
-    on top_turbine (min_load 0.2, speed 1e-4 / min: SU = 0.2 + ½·0.144 = 0.272 < 1, a start-up / shut-down
-    reduction): in the first solve of every roll top_turbine is coarse, tied once per committed day per forecast
+    """The rolling stochastic market design (:func:`_uc_tied_rolls`) with 24-h coarse steps and a ramp limit on
+    top_turbine (min_load 0.2, speed 1e-4 / min: SU = 0.2 + ½·0.144 = 0.272 < 1, a start-up / shut-down
+    reduction): in every roll of the stochastic stage top_turbine is coarse, tied once per committed day per forecast
     pair, with its capacity reduction once per coarse step of every forecast (maxFlow_online_linear_coarse) and no
     hourly online capacity row."""
-    url, scen = make_db(tmp_path_factory, alt="co_sto_ramp", values=_uc_tied(_top_values(24.0) + _top_ramp(1e-4)),
-                        base_chain=_chain(STOCH, "1_week_rolling_wind"), entities=_TOP_ENTITIES, fixture_json=STOCH)
-    steps = without_realization(run(tmp_path_factory, url, scen))
-    rolls = [s.flex_data for s in steps.values() if _forecasts(s.flex_data)]
+    rolls = _uc_tied_rolls(tmp_path_factory, "co_sto_ramp", _top_values(24.0) + _top_ramp(1e-4))
     assert len(rolls) >= 5
     for fd in rolls:
         assert "top_turbine" in _coarse_procs(fd)
@@ -804,7 +814,7 @@ def _reserve(r: str, ud: str, group: str, providers: list, *, reservation, penal
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n], None])
-        vals += [[rel, [r, ud, p, n], "is_enabled", _s("yes")], [rel, [r, ud, p, n], "max_share", _f(1.0)],
+        vals += [[rel, [r, ud, p, n], "max_share", _f(1.0)],
                  [rel, [r, ud, p, n], "reliability", _f(1.0)]]
     return ents, vals
 
@@ -1012,7 +1022,7 @@ def _top_reserve() -> tuple[list, list]:
 def test_stochastic_reserve_tie_stays_within_the_committed_steps(tmp_path_factory, step) -> None:
     """Rolling stochastic ``within_solve`` dispatch (96-h horizon, 24-h jump) with top_turbine holding reserve.
     Since 4.7.0 a roll realizes its jump under the period's own name and the forecasts hold only the hours after it,
-    and the first solve of a ``separate_dispatch`` roll ties only units online: no rolling solve ties reserve (no
+    and the stochastic stage of a market design ties only what it fixes: no rolling solve ties reserve (no
     non-anticipativity row at all here; before: the reserve of the 24 committed hours).  So no coarse step holds
     tied and untied hours, and top_turbine is coarse in every roll with 24-h and with 48-h steps (before: with 48-h
     steps a roll's first coarse step held committed and uncommitted hours, so it kept the solve's step there)."""

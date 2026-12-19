@@ -59,6 +59,7 @@ import polars as pl
 import spinedb_api as api
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
+from flextool.engine.input._market_config import stages_of_designs
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
 from flextool.engine.input._solve_config import (
     DictMode,
@@ -1038,6 +1039,7 @@ _CSV_SERIES: dict[str, tuple[tuple[str, ...], "str | None"]] = {
     "pt_process_source.csv": (("unit__inputNode",), None),
     "pt_process_sink.csv": (("unit__outputNode",), None),
     "pt_reserve__upDown__group.csv": (("reserve__upDown__group",), None),
+    "pbt_commodity.csv": (("commodity",), None),
     "pbt_node_inflow.csv": (("node",), "inflow"),
     "pbt_node.csv": (("node",), None),
     "pbt_process.csv": (("unit", "connection"), None),
@@ -1115,7 +1117,8 @@ def _aggregate_csv_series(file: str, frame: pl.DataFrame, base_steps: pl.DataFra
 
 
 def _solves_in_model(solve_config: "SolveConfig") -> set[str]:
-    """Solves the model runs: ``model.solves`` and, recursively, their ``contains_solves``."""
+    """Solves the model runs: ``model.solves`` and, recursively, their ``contains_solves`` and the stages of a
+    market design (``market_stages``)."""
     out: set[str] = set()
     todo = [s for solves in solve_config.model_solve.values() for s in solves]
     while todo:
@@ -1124,6 +1127,7 @@ def _solves_in_model(solve_config: "SolveConfig") -> set[str]:
             continue
         out.add(s)
         todo.extend(solve_config.contains_solves.get(s, []))
+        todo.extend(stages_of_designs(solve_config, [s]))
     return out
 
 

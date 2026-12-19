@@ -5,7 +5,7 @@ The tool never changes the database it is given: it writes a repaired copy (defa
 to it) with two side files, the applied answers (``.value_list_repair.csv``, replayable with ``--answers``) and a
 report (``.value_list_repair.txt``).  The work is done by ``flextool.update_flextool.value_list_*`` and
 ``list_default_restore``; this module is the command line: one question for the method parameter defaults and the
-storage nodes (Enter / ``e`` / ``x`` / ``q``), then one per similarity group (``e`` answers each item of the
+storages (Enter / ``e`` / ``x`` / ``q``), then one per similarity group (``e`` answers each item of the
 group), a summary and a confirm, the answers-file route when there is no terminal, and the exit codes:
 
 ====  ==========================================================================================================
@@ -204,8 +204,8 @@ def _print_block(lines) -> None:
 
 
 def _ask_defaults(block, choices: dict, ask) -> dict:
-    """The one question for the method parameter defaults and storage nodes *block* (design §1c); returns
-    ``{item: Answer}``.  Enter: each suggestion, a storage node ``keep``; ``e``: one question per item; ``x``: skip
+    """The one question for the method parameter defaults and storages *block* (design §1c); returns
+    ``{item: Answer}``.  Enter: each suggestion, a storage ``keep``; ``e``: one question per item; ``x``: skip
     all; ``q``: quit."""
     from flextool.update_flextool import list_default_restore as ldr
     from flextool.update_flextool import value_list_answers as va

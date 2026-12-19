@@ -21,7 +21,14 @@ from flextool.engine.model._common import (
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
-from flextool.engine.model.core._storage_links import _fix_quantity_target, _fix_usage_target
+from flextool.engine.model.core._storage_links import (
+    _check_user_end_floor,
+    _fix_quantity_target,
+    _fix_usage_target,
+    _follow_floor,
+    _follow_price,
+    _follow_target,
+)
 
 
 def _eq_node_balance(b: _Build) -> None:
@@ -45,6 +52,7 @@ def _eq_node_balance(b: _Build) -> None:
     #        representative block's first step, the fix_start start state / the roll carry at an open chain's
     #        first step, v_state[n,d,t] where the chain is open with neither
     #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves)
+    #   + (B[n,d] − B_prev[n])·(1 − β[n,d,t])   at the seams of a max holding time (_storage_holding.seam_terms)
     #   = −inflow[n,d,t]
     #   ∀ (n,d,t) ∈ nodeBalance_dt, n ∉ nodeStateBlock ∪ nodeCoarse;   Δt = step_duration[d,t]
     #   section[p,d,t] = min_load·(1/eta_min − 1/eta) / (1 − min_load)
@@ -77,11 +85,16 @@ def _eq_node_balance(b: _Build) -> None:
         over = over.join(d.nodeStateBlock, on="n", how="anti")
     if b.has_coarse:
         over = over.join(d.nodeCoarse, on="n", how="anti")
+    # A storage with a max holding time whose state runs from one period into the next (bind_forward_only,
+    # bind_within_solve: the step before lies in another period, in this solve or carried from an earlier one) moves
+    # with its baseline there: B = storage_state_reference_value × the capacity in service (invested included) of the
+    # step's period, B_prev the same of the period before (_storage_holding.seam_terms).
+    from flextool.engine.model.core._storage_holding import seam_terms
     m.add_cstr(
         "nodeBalance_eq",
         over      = over,
         sense     = "==",
-        lhs_terms = _node_balance_terms(b),
+        lhs_terms = {**_node_balance_terms(b), **seam_terms(b)},
         rhs_terms = {"neg_inflow": -d.p_inflow},
     )
 
@@ -281,49 +294,81 @@ def _fix_start_terms(b: _Build) -> dict:
     first = _self_discharge.fix_start_first(d)
     if first is None:
         return {}
-    nodes = first.select("n").unique()
-    start, su = d.p_state_start, d.p_state_unitsize
     loss = b.self_discharge
     state = Where(b.v_state, first)
-    terms: dict = {"fwd_fix_state": -(state * su) if loss is None else -(state * loss.keep_now * su)}
+    terms: dict = {"fwd_fix_state": -(state * d.p_state_unitsize) if loss is None
+                   else -(state * loss.keep_now * d.p_state_unitsize)}
+    terms.update(start_energy_terms(b, first, weighted=True))
+    return terms
+
+
+def start_energy_terms(b: _Build, cells: pl.DataFrame, *, weighted: bool, share: "Param | None" = None,
+                       prefix: str = "fwd_fix", period: str = "d") -> dict:
+    """The fix_start start energy (MWh) at ``cells`` (n, d, t): storage_state_start × the capacity in service in
+    period d (existing + invested − retired, a variable when invested), as the terms of :func:`_fix_start_terms`;
+    ``weighted``: each term × (1 − β) of its step (the self-discharge weight of a previous state).  The
+    storage_balance_window rows read it unweighted (model/core/_storage_windows.py).  ``share`` ((n,) or (n, d)) in
+    place of storage_state_start and the term names ``<prefix>_…``: the baseline of the max holding time
+    (storage_state_reference_value × the capacity, model/core/_storage_holding.py).  ``period``: the column of
+    ``cells`` that holds the period of the capacity (and of a per-period share), when it is not the row's own d (the
+    baseline of the period before a seam, set on the seam's first step)."""
+    d = b.d
+    nodes = cells.select("n").unique()
+    start, su = (d.p_state_start if share is None else share), d.p_state_unitsize
+    loss = b.self_discharge if weighted else None
+    terms: dict = {}
+    other = period != "d"
+    over_period: tuple = (period,) if other else ()
+    if other:
+        # The capacity (and a per-period share) of the period in ``period``: the terms sum over it onto (n, d, t).
+        if "d" in start.dims:
+            start = Param(tuple(period if x == "d" else x for x in start.dims), start.frame.rename({"d": period}))
+
+    def at_cells(frame: pl.DataFrame) -> pl.DataFrame:
+        """``frame`` (with n and the capacity period d) at the rows of ``cells``."""
+        if not other:
+            return frame.join(cells.select("n", "d", "t"), on=["n", "d"], how="inner")
+        return frame.rename({"d": period}).join(cells.select("n", period, "d", "t"), on=["n", period], how="inner")
+
+    def at_period(var):
+        return _var_view(var, "__at_period", {"d": period}, to_axis=True) if other else var
+
     # A sparse Param term combines with the dense −inflow by outer join with
     # 0-fill, so rows outside ``first`` keep their balance.
-    start_energy = ((start * b.cap.existing_state_n).frame
-                    .join(first, on=["n", "d"], how="inner")
-                    .select("n", "d", "t", "value"))
+    energy = (d.p_state_start if share is None else share) * b.cap.existing_state_n
+    start_energy = at_cells(energy.frame).select("n", "d", "t", "value")
     if start_energy.height > 0:
-        terms["fwd_fix_existing_pos"] = Param(("n", "d", "t"), _keep_prev_values(b, start_energy))
+        terms[f"{prefix}_existing_pos"] = Param(("n", "d", "t"),
+                                              _keep_prev_values(b, start_energy) if weighted else start_energy)
     if b.has_invest_n:
         invested = _var_view(b.v_invest_n, "__at_fwd_fix", {"d": "d_invest"},
                              to_axis=True)
-        alive = (_entity_rows(b.cap.alive, "e", nodes, "n")
-                 .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        alive = at_cells(_entity_rows(b.cap.alive, "e", nodes, "n"))
         if alive.height > 0:
-            term = Sum(Where(invested * start * su, alive), over=("d_invest",))
-            terms["fwd_fix_invest_pos"] = term if loss is None else term * loss.keep_prev
+            term = Sum(Where(invested * start * su, alive), over=("d_invest", *over_period))
+            terms[f"{prefix}_invest_pos"] = term if loss is None else term * loss.keep_prev
     if b.has_divest_n:
         divested = _var_view(b.v_divest_n, "__at_fwd_fix", {"d": "d_divest"},
                              to_axis=True)
-        active = (_entity_rows(b.cap.retired_frame("n"), "n", nodes, "n")
-                  .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        active = at_cells(_entity_rows(b.cap.retired_frame("n"), "n", nodes, "n"))
         if active.height > 0:
-            term = Sum(Where(divested * start * su, active), over=("d_divest",))
-            terms["fwd_fix_divest_neg"] = -(term if loss is None else term * loss.keep_prev)
+            term = Sum(Where(divested * start * su, active), over=("d_divest", *over_period))
+            terms[f"{prefix}_divest_neg"] = -(term if loss is None else term * loss.keep_prev)
     built = _retire_built.retired(b, "n")
     if built is not None:
-        rows = (_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n")
-                .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        rows = at_cells(_entity_rows(_retire_built.retired_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(built * start * su, rows)
-            terms["fwd_fix_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
+            term = Where(at_period(built) * start * su, rows)
+            term = Sum(term, over=over_period) if other else term
+            terms[f"{prefix}_divest_built_neg"] = -(term if loss is None else term * loss.keep_prev)
     ext = _extend.extended(b, "n")
     if ext is not None:
         # The extended storage capacity in service (_extend): a capacity term, as an investment's.
-        rows = (_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n")
-                .join(first.select("n", "d", "t"), on=["n", "d"], how="inner"))
+        rows = at_cells(_entity_rows(_extend.extended_frame(b, "n"), "n", nodes, "n"))
         if rows.height > 0:
-            term = Where(ext * start * su, rows)
-            terms["fwd_fix_extended_pos"] = term if loss is None else term * loss.keep_prev
+            term = Where(at_period(ext) * start * su, rows)
+            term = Sum(term, over=over_period) if other else term
+            terms[f"{prefix}_extended_pos"] = term if loss is None else term * loss.keep_prev
     return terms
 
 
@@ -334,7 +379,7 @@ def _roll_continue_terms(b: _Build) -> dict:
     #   ∀ (n,d,t) ∈ nodeState_first_dt, n ∈ carried, n ∉ cyclic nodes ∪ nodeState_rp
     # A node continues from the latest state realised before this solve at its own or a lower nesting level (the
     # previous roll, the previous solve of a sequence, the dispatch below a storage solve; roll_continue_state, MWh,
-    # routed by the cascade: solve._carry_routing).  α, β: the self-discharge weights of an open-start node
+    # carried by the cascade: RealizedTimeline.state_at).  α, β: the self-discharge weights of an open-start node
     # (_self_discharge).  A cyclic node (_cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
     # rolling notes); a bind_within_solve node of a rolling roll that continues from a carried state is bind_forward_only
     # in that roll (_run_model._rolling_storage._anchor_cyclic_in_rolling) and takes the carry here, its horizon end in
@@ -441,13 +486,19 @@ def _eq_node_balance_fix_quantity(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] · state_unitsize[n]
     #   = Σ_{(d_up,d) ∈ period_branch, (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_quantity[n,d_up,t_up]
-    #     (storage_roll_end(fix_quantity)[n] instead, where it is given)
-    #   ∀ n ∈ n_fix_storage_quantity, d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
-    # Pins the storage state (MWh) at the last step of each last period to the
-    # state an upper-level (coarser) solve reached at the matching time.  Where
+    #     (storage_roll_end(fix_quantity)[n] instead, where it is given, for d ∈ period_last)
+    #   ∀ n ∈ n_fix_storage_quantity, (n,d,t) ∈ nodeState_last_dt   (every period of the solve)
+    # v_state[n,d,t] · state_unitsize[n] = max(0, min(L[n], state_upper[n,d] · state_unitsize[n]))
+    #   ∀ n with storage_roll_end(plan_fix_quantity) L[n], d ∈ period_last, (n,d,t) ∈ nodeState_last_dt
+    # Pins the storage state (MWh) at the last step in the solve of every period
+    # (the real end of each period but the last, the horizon end in the last) to
+    # the state an upper-level (coarser) solve reached at the matching time.  Where
     # the horizon ends inside an upper step, the cascade restates the target as
     # the upper level interpolated at that instant (the upper solve's level is
     # linear within its step; _run_model._nested_storage._nested_end_rows), not the step's end.
+    # L[n] is the level a representative-period upper solve planned for the horizon end (its level plan, by
+    # position on the base timeline: _run_model._nested_storage._plan_level), clipped to the capacity in the period
+    # (warning W-0645).
     # Despite the name, the row is an equality.
     target = _fix_quantity_target(b)
     if target is None:
@@ -460,6 +511,64 @@ def _eq_node_balance_fix_quantity(b: _Build) -> None:
         lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize},
         rhs_terms = {"target": Param(("n", "d", "t"), target)},
     )
+
+
+def _eq_storage_follow_quantity(b: _Build) -> None:
+    """Storage level at least the upper solve's plan (storage_nested_method follow_quantity)."""
+    d = b.d
+    target, floor = _follow_target(b), _follow_floor(b)
+    _check_user_end_floor(b)
+    if target is None and floor is None:
+        return
+    if target is not None:
+        over = target.select("n", "d", "t").unique()
+
+        # ─── VAR. ─── vq_follow_quantity_short ───────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # vq_follow_quantity_short[n,d,t] ≥ 0   ∀ (n,d,t) ∈ follow_target
+        # The energy (MWh) a follow_quantity storage ends a horizon below the upper solve's planned level; priced
+        # in the objective (storage_follow_quantity_shortfall), no upper bound.
+        b.vq_follow_quantity_short = b.m.add_var("vq_follow_quantity_short", ("n", "d", "t"), over, lower=0.0)
+        b.follow_price = Param(("n", "d", "t"), _follow_price(b, target))
+
+        # ─── EQ. ─── storage_follow_quantity_ge ──────────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # v_state[n,d,t] · state_unitsize[n] + vq_follow_quantity_short[n,d,t] ≥ L[n]
+        #   ∀ n with storage_roll_end(follow_quantity) L[n], d ∈ period_last, (n,d,t) ∈ nodeState_last_dt,
+        #     (n,d,t) not a step of storage_follow_quantity_floor
+        # L is the level the upper solve planned for the horizon end (the level plan of a representative-period
+        # upper solve, else its level interpolated inside its step: _run_model._nested_storage._follow_rows),
+        # clipped to [0, state_upper[n,d] · state_unitsize[n]] (warning W-0645).  The level may end above the plan;
+        # each MWh below it is priced.  The step counts as fixed by the upper solve (_nested_fixed_end): the node's
+        # own end rules (cyclic closure, anchor, match, reference value) do not act on it.
+        b.m.add_cstr(
+            "storage_follow_quantity_ge",
+            over      = over,
+            sense     = ">=",
+            lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize,
+                         "short": b.vq_follow_quantity_short},
+            rhs_terms = {"target": Param(("n", "d", "t"), target)},
+        )
+    if floor is not None:
+        over = floor.select("n", "d", "t").unique()
+
+        # ─── EQ. ─── storage_follow_quantity_floor ───────────────────────────────
+        # ─────────────────────────────────────────────────────────────────────────
+        # v_state[n,d,t] · state_unitsize[n] ≥ F[n,d]
+        #   ∀ n with storage_roll_end(follow_floor) F[n] for period d, (n,d,t) ∈ nodeState_last_dt
+        # The hard floor of follow_quantity: F is the planned level at the end of the model (in the
+        # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
+        # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
+        # node's upward balance slack fills a floor the storage cannot reach (a configuration error before the
+        # upper solve without one, D17: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
+        # fix_start_end of the user at the end of the model wins (warning W-0648 where it is below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
+        b.m.add_cstr(
+            "storage_follow_quantity_floor",
+            over      = over,
+            sense     = ">=",
+            lhs_terms = {"state": Where(b.v_state, over) * d.p_state_unitsize},
+            rhs_terms = {"floor": Param(("n", "d", "t"), floor)},
+        )
 
 
 def _eq_storage_usage_fix(b: _Build) -> None:
@@ -476,12 +585,12 @@ def _eq_storage_usage_fix(b: _Build) -> None:
     #     (v_flow[p,n,k,d,t]·unitsize[p]·slope[p,d,t] + v_online[p,d,t]·section[p,d,t]·unitsize[p])·Δt
     # + Σ_{(p,n,k) ∈ process_source_sink_noEff, t} v_flow[p,n,k,d,t]·unitsize[p]·Δt
     #   ≤ Σ_{(d_up,d) ∈ period_branch, t_up : ∃t (d,t,t_up) ∈ dtt_timeline_matching} fix_storage_usage[n,d_up,t_up]
-    #     (storage_roll_end(usage_cap)[n] instead, where it is given)
-    #   ∀ n ∈ n_fix_storage_usage, d ∈ period_last, (n,d,t_last) ∈ nodeState_last_dt;   Δt = step_duration[d,t]
+    #     (storage_roll_end(usage_cap)[n] instead, where it is given, for d ∈ period_last)
+    #   ∀ n ∈ n_fix_storage_usage, (n,d,t_last) ∈ nodeState_last_dt (every period);   Δt = step_duration[d,t]
     #   and, in a roll, ∀ (n,d) ∈ storage_roll_end(usage_cap_period): d a period of the roll before its horizon's
-    #     last one, RHS that cumulative cap
-    # Caps the net energy drawn from storage node n over a whole period (MWh)
-    # by the usage an upper-level (coarser) solve planned for the coarse
+    #     last one, RHS that cumulative cap instead
+    # Caps the net energy drawn from storage node n over each period of the solve
+    # (MWh) by the usage an upper-level (coarser) solve planned for the coarse
     # windows overlapping that period.  One row per period, at its last step;
     # each coarse window counts once however many fine steps it covers.  The
     # cascade restates the cap where that differs from the cumulative rule

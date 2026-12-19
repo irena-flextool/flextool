@@ -14,13 +14,14 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
 
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.spinedb_backend import SpineDBBackend
 import spinedb_api as _spinedb_api
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def test_methods_mapping_has_unidirectional() -> None:
@@ -32,7 +33,7 @@ def test_methods_mapping_has_unidirectional() -> None:
 
 def _create_minimal_db(db_path: Path) -> str:
     url = f"sqlite:///{db_path}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[
@@ -69,7 +70,7 @@ def test_write_process_method_routes_unidirectional_to_1way_1var_off(
     either be skipped (logged warning, no CSV row) or wrongly classified.
     """
     db_url = _create_minimal_db(tmp_path / "uni.sqlite")
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         _, errors = import_data(
             db,
             entities=[
@@ -87,7 +88,7 @@ def test_write_process_method_routes_unidirectional_to_1way_1var_off(
 
     logger = logging.getLogger("test_unidirectional_connection")
     provider = FlexDataProvider()
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         backend = SpineDBBackend.__new__(SpineDBBackend)

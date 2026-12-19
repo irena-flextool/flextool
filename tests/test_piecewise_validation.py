@@ -14,12 +14,13 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, TimeSeriesVariableResolution, to_database
+from spinedb_api import Array, Map, TimeSeriesVariableResolution, to_database
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.input_derivation._validators import validate_piecewise_linear_inputs, validate_startup_inputs
 from tests._support.coded_warnings import capture_coded
+from flextool.update_flextool.db_handle import open_database_mapping
 
 O1 = Map([0.4, 0.7, 1.0], [0.30, 0.40, 0.42])
 E8 = Map([0.4, 0.7, 1.0], [0.30, 0.36, 0.42])
@@ -51,7 +52,7 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list, values: list) -> str
     path = tmp_path / "piecewise.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, byname in NODES + SOLVE + entities:
             db.add_entity(entity_class_name=cls, entity_byname=byname)
         for cls, byname, param, value in SOLVE_VALUES + values:
@@ -70,7 +71,7 @@ def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extr
     url = _db(tmp_path, schema_db_url, ents, vals)
     logger = logging.getLogger("test_piecewise_validation")
     error = None
-    with capture_coded() as got, DatabaseMapping(url) as db:
+    with capture_coded() as got, open_database_mapping(url) as db:
         try:
             validate_piecewise_linear_inputs(db, logger)
         except FlexToolConfigError as err:
@@ -310,7 +311,7 @@ def _classify(url: str, caplog) -> tuple[dict[str, str], list[str], _Provider]:
     provider = _Provider()
     provider.put("input/process__startup_method",
                  pl.DataFrame({"process": ["B"], "startup_method": ["binary"]}))
-    with capture_coded() as got, DatabaseMapping(url) as db:
+    with capture_coded() as got, open_database_mapping(url) as db:
         derive_process_method(db, provider, logger, ct_method_overrides={})
     pm = provider.get("input/process_method")
     return dict(zip(pm["process"].to_list(), pm["method"].to_list())), _cases(got), provider
@@ -324,7 +325,7 @@ def test_classifier_methods_and_automatic_startups(tmp_path, schema_db_url, capl
     units = [_unit("G"), _unit("R", curve=RISING), _unit("F", curve=FLAT), _unit("E", curve=ELECTROLYSER),
              _unit("B"), _unit("P", curve=o4)]
     url = _db(tmp_path, schema_db_url, [e for u in units for e in u[0]],
-              [v for u in units for v in u[1]] + [("unit", ("B",), "startup_method", "integer_fix_in_uc")])
+              [v for u in units for v in u[1]] + [("unit", ("B",), "startup_method", "integer")])
     methods, infos, provider = _classify(url, caplog)
     assert {u: methods[u] for u in "GRFEBP"} == {
         "G": "method_1way_nvar_LP", "R": "method_1way_1var_LP", "F": "method_1way_1var_off",
@@ -346,7 +347,7 @@ def test_W4_only_startup_only_inputs(tmp_path, schema_db_url, caplog) -> None:
     url = _db(tmp_path, schema_db_url, ents, vals)
     _methods, _infos, provider = _classify(url, caplog)
     logger = logging.getLogger("test_piecewise_w4")
-    with capture_coded() as got, DatabaseMapping(url) as db:
+    with capture_coded() as got, open_database_mapping(url) as db:
         validate_startup_inputs(db, provider, logger)
         with pytest.raises(FlexToolConfigError, match="unit 'U': a piecewise_linear unit needs at least one input"):
             validate_piecewise_linear_inputs(db, logger)
@@ -392,15 +393,13 @@ def test_W7_one_input_unit_flowgroup_inertia_and_negative_values(tmp_path, schem
 
 def test_W7_not_for_items_that_cannot_pay(tmp_path, schema_db_url, caplog) -> None:
     """No W7: a single-line unit (its conversion is an equality) with an upward reserve on its input; a downward
-    reserve, a disabled upward reserve, a less_than constraint, an upper_limit profile and an inertia_constant at a
+    reserve, a less_than constraint, an upper_limit profile and an inertia_constant at a
     node of a group without has_inertia on a multi-line unit with two inputs; a commodity with positive values."""
     ents = [("reserve", ("r",)), ("profile", ("pr",)), ("constraint", ("c",)), ("group", ("g",)),
             ("group__node", ("g", "gas")), ("commodity", ("k",)), ("commodity__node", ("k", "gas")),
             ("reserve__upDown__unit__node", ("r", "up", "R", "fuel")),
-            ("reserve__upDown__unit__node", ("r", "down", "E", "fuel")),
-            ("reserve__upDown__unit__node", ("r", "up", "E", "gas")), ("unit__node__profile", ("E", "fuel", "pr"))]
-    vals = [("reserve__upDown__unit__node", ("r", "up", "E", "gas"), "is_enabled", "no"),
-            ("constraint", ("c",), "sense", "less_than"),
+            ("reserve__upDown__unit__node", ("r", "down", "E", "fuel")), ("unit__node__profile", ("E", "fuel", "pr"))]
+    vals = [("constraint", ("c",), "sense", "less_than"),
             ("unit__inputNode", ("E", "gas"), "constraint_flow_coeff", Map(["c"], [1.0], index_name="constraint")),
             ("unit__inputNode", ("E", "gas"), "inertia_constant", 2.0), ("commodity", ("k",), "price", 5.0),
             ("commodity", ("k",), "co2_content", 0.2), ("unit", ("R",), "min_load", 0.4)]
@@ -419,7 +418,7 @@ def test_a_clean_model_prints_no_nameless_w0200_w0201(tmp_path, schema_db_url):
     url = _db(tmp_path, schema_db_url, *_unit("plain", ct="constant_efficiency", curve=None))
     run_warnings.start_run()
     try:
-        with capture_coded() as got, DatabaseMapping(url) as db:
+        with capture_coded() as got, open_database_mapping(url) as db:
             validate_min_load_efficiency_inputs(db, logging.getLogger("test"))
             validate_piecewise_linear_inputs(db, logging.getLogger("test"))
         assert got.lines() == [] and got.codes() == []

@@ -925,16 +925,21 @@ def classify_storage_default(methods, starts, ends, scenarios, old_default, inac
     return tuple(writes)
 
 
-def _v77_storage_inputs(db):
-    """``classify_storage_fix`` arguments read from *db*."""
+def _v77_storage_inputs(db, entity_class: str = "node"):
+    """``classify_storage_fix`` arguments read from *db*: the storage parameters of *entity_class* (``node`` in the
+    v77 step; ``storage`` for the repair tool on a database at version 85 or later, where they moved)."""
     def stored(name):
         return {(pv["entity_name"], pv["alternative_name"]): pv["parsed_value"]
-                for pv in db.find_parameter_values(entity_class_name="node", parameter_definition_name=name)}
-    methods = stored("storage_start_end_method") if _pdef_or_none(db, "node", "storage_start_end_method") else {}
-    starts = stored("storage_state_start") if _pdef_or_none(db, "node", "storage_state_start") else {}
-    ends = stored("storage_state_end") if _pdef_or_none(db, "node", "storage_state_end") else {}
+                for pv in db.find_parameter_values(entity_class_name=entity_class, parameter_definition_name=name)}
+
+    def has(name):
+        return _pdef_or_none(db, entity_class, name)
+
+    methods = stored("storage_start_end_method") if has("storage_start_end_method") else {}
+    starts = stored("storage_state_start") if has("storage_state_start") else {}
+    ends = stored("storage_state_end") if has("storage_state_end") else {}
     scenarios = _scenario_alternatives(db)
-    inactive = _inactive_in_scenarios(db, "node", {k[0] for k in (*methods, *starts, *ends)}, scenarios)
+    inactive = _inactive_in_scenarios(db, entity_class, {k[0] for k in (*methods, *starts, *ends)}, scenarios)
     return methods, starts, ends, scenarios, inactive
 
 

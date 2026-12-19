@@ -9,7 +9,7 @@ _V_DROP = [
     'online_linear', 'startup_linear', 'shutdown_linear',
     'online_integer', 'startup_integer', 'shutdown_integer',
     'q_state_up', 'q_state_down', 'q_reserve',
-    'q_inertia', 'q_non_synchronous', 'q_state_up_group', 'q_capacity_margin',
+    'q_inertia', 'q_non_synchronous', 'q_capacity_margin',
     'invest', 'divest', 'invest_fan',
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines', 'divest_fan',
@@ -17,8 +17,11 @@ _V_DROP = [
     # rolling treatment as invest/divest — the committing roll's tier
     # purchase for a period wins over an earlier look-ahead roll's.
     'trade',
+    # The noise thresholds of the variable families (read_highs_solution.write_v_noise_floor): the realizing
+    # solve's per step / investment period.
+    'noise_floor', 'noise_floor_d',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
-    'dual_maxInvest_period', 'dual_maxCumulative',
+    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative',
     'dual_maxInvestGroup_period', 'dual_maxInvestGroup_cumulative',
     # Investment-floor (min-side) duals — keep a ('solve', 'period') index,
     # so every family drops the solve level here rather than collapsing to
@@ -167,7 +170,8 @@ _V_REALIZING_SOLVE = frozenset({
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines',
     'dual_invest_connection', 'dual_invest_node', 'dual_invest_unit',
-    'dual_maxInvest_period', 'dual_maxCumulative', 'dual_maxInvestGroup_period', 'dual_maxInvestGroup_cumulative',
+    'dual_maxInvest_period', 'dual_maxInvest_units', 'dual_maxCumulative', 'dual_maxInvestGroup_period',
+    'dual_maxInvestGroup_cumulative',
     'dual_minInvest_period', 'dual_minCumulative', 'dual_minInvestGroup_period', 'dual_minInvestGroup_cumulative',
 })
 
@@ -376,7 +380,7 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     s.d_realized_period = s.d_realized_period.droplevel('solve').unique()
     s.dt_realize_dispatch = s.dt_realize_dispatch.droplevel('solve').unique()
     s.dt = s.dt.droplevel('solve').unique()
-    s.dt_fix_storage_timesteps = s.dt_fix_storage_timesteps.droplevel('solve')
+    s.dt_plan_timesteps = s.dt_plan_timesteps.droplevel('solve')
     # For rolling scenarios, dtt/dtttdt have overlapping timesteps from different solves.
     # Filter to only realized (period, time) pairs, keeping the last solve's mapping.
     s.dtt = s.dtt.droplevel('solve')

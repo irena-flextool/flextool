@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from flextool import project_paths
 from flextool.assistant.caps import CapArg, dumps
 from flextool.assistant.context import AssistantContext
 from flextool.assistant.errors import ToolError
@@ -304,7 +305,7 @@ def _comparison_source(ctx: AssistantContext, state: dict, stem: str) -> tuple[_
     in its footer (it was written by the write the metadata describes)."""
     if not state["usable"]:
         return None, state.get("note") or COMPARISON_MISMATCH
-    folder = ctx.project_path / _runs.COMPARISON_DIR
+    folder = project_paths.parquet_comparison_dir(ctx.project_path)
     if not (folder / f"{stem}.parquet").is_file():
         return None, (f"The comparison files have no table {stem}; using each scenario's own results "
                       "instead.")

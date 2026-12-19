@@ -179,7 +179,7 @@ class VariableSpec(NamedTuple):
     #                   of a row-scaled balance constraint (see
     #                   ``unscale_dual=True`` below for that case).
     #   * "group_cap" — multiply by group_cap[g, d]; used for
-    #                   vq_non_synchronous, vq_state_up_group,
+    #                   vq_non_synchronous,
     #                   vq_capacity_margin (no t axis).
     # Mode A (flag off): node_cap / group_cap CSVs default to 1 so this
     # is a no-op.  Mode B: recovers absolute CSV magnitudes matching the
@@ -325,12 +325,6 @@ VARIABLE_SPECS: list[VariableSpec] = [
         "vq_non_synchronous", ("group",),
         unscale_by="group_cap",
     ),
-    # group_loss_share_constraint is emitted at every fine (d, t), so
-    # vq_state_up_group lives on the fine timeline directly.
-    VariableSpec(
-        "vq_state_up_group", ("group",),
-        unscale_by="group_cap",
-    ),
 
     # -- Period-only (no time) decision / slack variables -------------------
     # ``v_invest`` / ``v_divest`` are realized on the INVEST axis, not the
@@ -385,6 +379,12 @@ VARIABLE_SPECS: list[VariableSpec] = [
                  has_period=False,
                  derived_from=("maxInvest_entity_total",
                                 "maxInvest_entity_total_n")),
+    # The units cap ``max{Invest}_var_bound[_n]`` (core/_invest.py: v_invest ≤ max_units, the units the period and
+    # total limits leave) runs parallel to the capacity caps above, so the solver may put a binding limit's dual on
+    # it instead.  Its dual is per unit of v_invest (the synthesis divides it by the unit size).
+    _invest_dual("maxInvest_var_bound",              "entity", "maxInvest_units",
+                 derived_from=("maxInvest_var_bound",
+                                "maxInvest_var_bound_n")),
     _invest_dual("maxCumulative_capacity",           "entity", "maxCumulative",
                  derived_from=("maxCumulative_capacity_p",
                                 "maxCumulative_capacity_n")),
@@ -478,6 +478,8 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # Not in VARIABLE_SPECS (handled by dedicated writers below):
     # * v_dual_node_balance — per-period inflation scaling needs a
     #   custom writer (see write_v_dual_node_balance below).
+    # * v_dual_node_balance_period — the period price of balance_within_period
+    #   nodes (period_node_prices.write_v_dual_node_balance_period).
     # * v_dual_reserve__upDown__group__period__t — the sum of the duals of the
     #   group's requirement rows per (r,ud,g,d,t) (see write_v_dual_reserve_balance).
     # * v_dual_invest_{unit,connection,node} — v_invest.dual split by
@@ -1644,7 +1646,7 @@ def write_v_self_discharge(
     rp_start = None
     if fd.nodeState_rp is not None and fd.nodeState_rp.height > 0:
         rp_start = _solution_frame(names, values, "v_state_rp_start", ("n", "d", "t"))
-    start = sd.fix_start_energy(fd, lambda var, dims: _solution_frame(names, values, var, dims))
+    start = sd.fix_start_energy(fd, chosen := lambda var, dims: _solution_frame(names, values, var, dims))
     carry = None
     roll = at(sd.roll_first(fd))
     open_start = sd.open_start_nodes(fd)
@@ -1653,7 +1655,7 @@ def write_v_self_discharge(
                  .join(fd.p_roll_continue_state.frame.select(pl.col("n").cast(pl.Utf8), "value"), on="n",
                        how="inner"))
     energy = sd.self_discharge_energy(fd, state=state, rp_start=rp_start, start=start, carry=carry,
-                                      open_first=at(sd.open_first(fd)))
+                                      open_first=at(sd.open_first(fd)), chosen=chosen)
 
     # Rows and their order: those of the v_state output of this solve.
     state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
@@ -1670,6 +1672,121 @@ def write_v_self_discharge(
                            columns=pd.Index(nodes, name="node")).fillna(0.0)
     path = Path(output_dir) / f"v_self_discharge__{solve_name}.parquet"
     write_lean_parquet(out, path)
+    return path
+
+
+def write_v_state_rp_level(
+    h: "highspy.Highs",
+    *,
+    solve_name: str,
+    output_dir: Path | str,
+    flex_data: "FlexData | None",
+    realized_dispatch_csv: Path | str | None = None,
+    realized_periods_csv: Path | str | None = None,
+    provider: "object | None" = None,
+    col_names_cache: Sequence[str] | None = None,
+    col_value: "object | None" = None,
+) -> "Path | None":
+    """Write ``v_state_rp_level__{solve}.parquet``: the stored level of each blended-weight storage node rebuilt on
+    the timeline steps of its base periods (state units, as ``v_state``).
+
+    # ─── OUTPUT. ─── v_state_rp_level ─────────────────────────────────────────
+    # level[n,d,τ_j(b)] = v_state_inter[n,d,b] + Σ_r rp_weight[d,b,r] · (v_state[n,d,t_r(j)] − v_state[n,d,last_r])
+    #   ∀ n ∈ nodeState_rp, (d,b,τ_j(b),j) ∈ rp_base_step (the j-th timeline step of base period b), d a realized
+    #   period of the solve or one of its plans_to_lower_solve_periods; t_r(j) = the j-th step of block r, its last step where r is shorter than j
+    # The level the representative-period storage bounds keep within [0, capacity] (rp_inter_period_max_state /
+    # _min_state; whole-block or windowed envelopes bound it, so it may sit inside the bounds): the base period's
+    # chain level plus the weighted deviation of its blocks from their own ends.  At the last step of b it is the
+    # chain level v_state_inter[n,d,b].  Rows (solve, period, time = the base period's timeline step).
+
+    None (no file) without blended-weight storage or base-period steps.
+    """
+    from flextool.engine.model._rp_level import rebuild_rp_level
+
+    fd = flex_data
+    if fd is None:
+        return None
+    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
+    values = col_value if col_value is not None else h.getSolution().col_value
+    level = rebuild_rp_level(fd, _solution_frame(names, values, "v_state", ("n", "d", "t")),
+                             _solution_frame(names, values, "v_state_inter", ("n", "d", "b")))
+    if level is None:
+        return None
+    nodes = sorted(str(x) for x in fd.nodeState_rp["n"].cast(pl.Utf8).to_list())
+    state_df = extract_variable(h, "v_state", ("node",), solve_name=solve_name, has_time=True,
+                                realized_dispatch_csv=realized_dispatch_csv,
+                                realized_periods_csv=realized_periods_csv, flex_data=flex_data, provider=provider,
+                                col_names_cache=names, col_value=values)
+    realized = {str(d) for _s, d, _t in state_df.index}
+    # The periods the solve hands its plans for (plans_to_lower_solve_periods) too: the plan the solves it contains
+    # follow, also where the solve realises no dispatch (an investment solve).
+    planned = getattr(fd, "plan_timesteps", None)
+    if planned is not None and planned.height > 0:
+        realized |= set(planned["period"].cast(pl.Utf8).to_list())
+    level = level.filter(pl.col("d").is_in(sorted(realized)))
+    if level.height == 0:
+        return None
+    wide = (level.sort("d", "b", "j").to_pandas()
+            .pivot_table(index=["d", "time"], columns="n", values="value", sort=False))
+    rows = list(dict.fromkeys(tuple(r) for r in level.sort("d", "b", "j").select("d", "time").iter_rows()))
+    wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
+    index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
+    out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
+    path = Path(output_dir) / f"v_state_rp_level__{solve_name}.parquet"
+    write_lean_parquet(out, path)
+    return path
+
+
+def write_v_storage_plan(
+    h: "highspy.Highs",
+    *,
+    solve_name: str,
+    output_dir: Path | str,
+    flex_data: "FlexData | None",
+    col_names_cache: Sequence[str] | None = None,
+    col_value: "object | None" = None,
+) -> "Path | None":
+    """Write ``v_storage_plan__{solve}.parquet``: what an upper solve's plan set for the storages of this solve at
+    its horizon ends and period ends, and how the solve met it (MWh).
+
+    # ─── OUTPUT. ─── v_storage_plan ───────────────────────────────────────────
+    # target[n,d,t]    = the target of node_balance_fix_quantity_eq_lower from a level plan (plan_fix_quantity), or
+    #                    of storage_follow_quantity_ge (follow_quantity), clipped
+    # floor[n,d,t]     = the floor of storage_follow_quantity_floor, clipped
+    # clipped[n,d,t]   = the planned level less the target or floor used (the clipping to the capacity, W-0645)
+    # level[n,d,t]     = v_state[n,d,t] · state_unitsize[n]
+    # shortfall[n,d,t] = vq_follow_quantity_short[n,d,t]
+    #   ∀ (n,d,t) with a plan target or floor in the solve (model.core._storage_links.plan_report)
+    # Rows (solve, period, time) at those steps, which are mostly look-ahead steps of a roll (not realised);
+    # columns (node, parameter).
+
+    None (no file) when no plan reaches the solve.
+    """
+    from flextool.engine.model.core._storage_links import plan_report
+
+    report = plan_report(flex_data) if flex_data is not None and flex_data.nodeState_last_dt is not None else None
+    if report is None:
+        return None
+    names = col_names_cache if col_names_cache is not None else h.allVariableNames()
+    values = col_value if col_value is not None else h.getSolution().col_value
+    keys = report.select("n", "d", "t").unique()
+    state = (_solution_frame(names, values, "v_state", ("n", "d", "t")).join(keys, on=["n", "d", "t"], how="semi")
+             .join(flex_data.p_state_unitsize.frame.select(n=pl.col("n").cast(pl.Utf8),
+                                                         us=pl.col("value").cast(pl.Float64)), on="n", how="left")
+             .select("n", "d", "t", parameter=pl.lit("level"),
+                     value=pl.col("value") * pl.col("us").fill_null(1.0)))
+    short = (_solution_frame(names, values, "vq_follow_quantity_short", ("n", "d", "t"))
+             .select("n", "d", "t", parameter=pl.lit("shortfall"), value="value"))
+    rows = pl.concat([report, state, short], how="vertical")
+    order = {"target": 0, "floor": 1, "level": 2, "shortfall": 3, "clipped": 4}
+    rows = rows.with_columns(_o=pl.col("parameter").replace_strict(order, return_dtype=pl.Int64)).sort(
+        "d", "t", "n", "_o")
+    wide = rows.to_pandas().pivot_table(index=["d", "t"], columns=["n", "parameter"], values="value", sort=False)
+    wide.index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in wide.index],
+                                           names=_row_index_names(has_period=True, has_time=True))
+    wide.columns = wide.columns.set_names(["node", "parameter"])
+    path = Path(output_dir) / f"v_storage_plan__{solve_name}.parquet"
+    write_lean_parquet(wide, path)
     return path
 
 
@@ -2008,6 +2125,8 @@ def write_all_variables(
     provider: "object | None" = None,
     obj_offset: float = 0.0,
     custom_writers: Collection[str] | None = None,
+    col_value: "object | None" = None,
+    noise_floors: "object | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
@@ -2018,22 +2137,19 @@ def write_all_variables(
     out (``Solution.obj_offset``; see :func:`write_v_obj`).
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
     runs them all.  The investment-only results of a Benders solve run a few (``_benders_slice``).
+    ``col_value``: the primal values to write (``Solution.col_value``, snapped by
+    ``engine.output._solution_noise.snap_solution``), in place of the handle's; ``noise_floors``: that snap's
+    :class:`~flextool.engine.output._solution_noise.NoiseFloors`, written as ``v_noise_floor`` /
+    ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
-    # Hoist the expensive HiGHS bulk fetches out of the per-spec loop.
-    # extract_variable() otherwise re-materialises ``allVariableNames()``
-    # (a fresh multi-million-element Python list), ``getSolution()`` (full
-    # col_value/col_dual/row_dual array copies) and ``getLp().row_names_``
-    # (a full LP copy incl. all row names) ONCE PER SPEC (×len(specs)).
-    # Fetching once here and threading the cached arrays through
-    # write_variable_parquet -> extract_variable collapses that to a
-    # single fetch per solve.  Output content is unchanged — the same
-    # name/value arrays are indexed, just shared.  Set
-    # ``FLEXTOOL_DISABLE_OUTPUT_HOIST=1`` to keep the old per-spec fetch
-    # (A/B comparison / quick revert).
+    # Hoist the expensive HiGHS bulk fetches (``allVariableNames()``, ``getSolution()``, ``getLp().row_names_``: a
+    # full copy each) out of the per-spec loop: one fetch per solve, shared by every spec.  Output content is
+    # unchanged.  ``FLEXTOOL_DISABLE_OUTPUT_HOIST=1`` keeps the old per-spec fetch (A/B comparison / quick revert).
     col_names_cache: Sequence[str] | None = None
     row_names_cache: Sequence[str] | None = None
+    snapped_value = col_value
     col_value = col_dual = row_dual = None
     if os.environ.get("FLEXTOOL_DISABLE_OUTPUT_HOIST") != "1":
         try:
@@ -2050,6 +2166,8 @@ def write_all_variables(
             )
             col_names_cache = row_names_cache = None
             col_value = col_dual = row_dual = None
+    if snapped_value is not None:
+        col_value = snapped_value
 
     for spec in specs:
         try:
@@ -2075,7 +2193,10 @@ def write_all_variables(
                 spec.output_name or spec.name, solve_name, exc,
             )
 
-    # Custom writers for outputs that don't fit a plain VariableSpec.
+    # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices and noise_floor_writer
+    # import this module's helpers, so they are imported here, not at the top.
+    from flextool.process_outputs import noise_floor_writer, period_node_prices
+
     _custom_writers = (
         ("v_obj", lambda: write_v_obj(
             h, solve_name=solve_name, output_dir=output_dir,
@@ -2097,12 +2218,34 @@ def write_all_variables(
             scale_the_objective=scale_the_objective,
             provider=provider,
         )),
+        ("v_dual_node_balance_period", lambda: period_node_prices.write_v_dual_node_balance_period(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            scale_the_objective=scale_the_objective,
+            row_names_cache=row_names_cache,
+            row_dual=row_dual,
+        )),
         ("v_self_discharge", lambda: write_v_self_discharge(
             h, solve_name=solve_name, output_dir=output_dir,
             flex_data=flex_data,
             realized_dispatch_csv=realized_dispatch_csv,
             realized_periods_csv=realized_periods_csv,
             provider=provider,
+            col_names_cache=col_names_cache,
+            col_value=col_value,
+        )),
+        ("v_state_rp_level", lambda: write_v_state_rp_level(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
+            realized_dispatch_csv=realized_dispatch_csv,
+            realized_periods_csv=realized_periods_csv,
+            provider=provider,
+            col_names_cache=col_names_cache,
+            col_value=col_value,
+        )),
+        ("v_storage_plan", lambda: write_v_storage_plan(
+            h, solve_name=solve_name, output_dir=output_dir,
+            flex_data=flex_data,
             col_names_cache=col_names_cache,
             col_value=col_value,
         )),
@@ -2130,6 +2273,10 @@ def write_all_variables(
             col_names_cache=col_names_cache,
             col_value=col_value,
         )),
+        ("v_noise_floor", lambda: noise_floor_writer.write_v_noise_floor(
+            noise_floors, solve_name=solve_name, output_dir=output_dir, flex_data=flex_data,
+            realized_dispatch_csv=realized_dispatch_csv, realized_periods_csv=realized_periods_csv,
+            provider=provider) if noise_floors is not None else None),
         ("v_dual_reserve_balance", lambda: write_v_dual_reserve_balance(
             h, solve_name=solve_name, output_dir=output_dir,
             realized_dispatch_csv=realized_dispatch_csv,

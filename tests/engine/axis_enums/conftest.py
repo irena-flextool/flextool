@@ -2,12 +2,12 @@
 
 Axis-Enum mode (``FLEXTOOL_AXIS_ENUMS=1``) is experimental and off in production.  The tests in this folder
 build the LP of many lp_snapshot fixtures twice, plain and in Enum mode, and require byte-identical MPS files;
-they take minutes, so they are kept out of the normal suite.  The gating subset (one fixture per fixed site
-family) is ``tests/engine/test_axis_enum_lp_parity_sites.py``.
+they take minutes, so they are kept out of the normal suite and run in the nightly, non-gating ``enum-mode`` job
+of ``.github/workflows/ci.yml``.
 
 Every test collected under this folder gets the ``axis_enums`` marker.  The default ``addopts``
 (``-m "not csv_reload and not axis_enums"``) deselects them.  A command-line ``-m`` replaces the addopts one
-(CI's ``-m smoke`` / ``-m slow``), so they are also skipped unless the ``-m`` expression names ``axis_enums``.
+(CI's ``-m smoke`` and the shards' ``-m``), so they are also skipped unless the ``-m`` expression names ``axis_enums``.
 """
 from __future__ import annotations
 

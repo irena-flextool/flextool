@@ -1,7 +1,7 @@
 # How-to recipes
 
 How-to section contains examples on how to include common energy system components in your model. The examples assume that you have sufficient understanding of FlexTool basics (e.g. by doing the tutorial).
-Each example will either include an example database file that is located in the 'how to examples databases' folder or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database by selecting the 'input' data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the 'Data store properties' widget. Navigate to the 'how to example databases' folder and choose the appropriate database.
+Each example will either include an example database file that is located in the `how to example databases` folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database in Spine Toolbox by selecting the *Input data* data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the *Data Store Properties* dock. Navigate to the `how to example databases` folder and choose the appropriate database.
 
 ## [Basics: time, VRE, network and demand](basics.md)
 
@@ -16,6 +16,8 @@ Each example will either include an example database file that is located in the
 ## [Storage and hydro](storage_hydro.md)
 
 - [How to add a storage unit (battery)](storage_hydro.md#how-to-add-a-storage-unit-battery)
+- [How to add a built-in battery (round_trip) and size it](storage_hydro.md#how-to-add-a-built-in-battery-round_trip-and-size-it)
+- [How to add a built-in hydrogen storage in its own unit (kg)](storage_hydro.md#how-to-add-a-built-in-hydrogen-storage-in-its-own-unit-kg)
 - [How to create a hydro reservoir](storage_hydro.md#how-to-create-a-hydro-reservoir)
 - [How to create a hydro pump storage](storage_hydro.md#how-to-create-a-hydro-pump-storage)
 
@@ -49,6 +51,7 @@ Each example will either include an example database file that is located in the
 - [How to make an LP investment and a detailed dispatch check](solve_sequences.md#how-to-make-an-lp-investment-and-a-detailed-dispatch-check)
     - [Several milestones: representative-period investment, then a full-year dispatch of each](solve_sequences.md#several-milestones-representative-period-investment-then-a-full-year-dispatch-of-each)
 - [How to use a rolling window for a dispatch model](solve_sequences.md#how-to-use-a-rolling-window-for-a-dispatch-model)
+- [How to simulate day-ahead, intraday and real-time markets](solve_sequences.md#how-to-simulate-day-ahead-intraday-and-real-time-markets)
 - [How to use Nested Rolling window solves (investments and long-term storage)](solve_sequences.md#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage)
     - [How to force-include adequacy-critical weeks in representative-period selection](solve_sequences.md#how-to-force-include-adequacy-critical-weeks-in-representative-period-selection)
     - [How to cluster representative periods on net load](solve_sequences.md#how-to-cluster-representative-periods-on-net-load)

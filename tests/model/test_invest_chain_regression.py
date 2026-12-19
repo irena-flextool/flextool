@@ -34,7 +34,7 @@ This module provides:
   bug shifted a single ``(entity, period)`` row 500× and still gave a
   feasible LP for most other scenarios.
 
-The companion ``tests/test_scenarios.py::test_scenario`` already runs
+The companion ``tests/test_scenarios_*.py::test_scenario`` already runs
 golden-CSV parity at ``rel_tol=1e-4``; this test tightens the gate at
 the in-memory frame layer, which is where the original regression
 lived.

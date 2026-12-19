@@ -17,7 +17,7 @@ import polars as pl
 
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
-__all__ = ["provider_from_csv_dirs"]
+__all__ = ["provider_from_csv_dirs", "record_totals"]
 
 
 def provider_from_csv_dirs(
@@ -54,3 +54,22 @@ def provider_from_csv_dirs(
                 raise ValueError(f"provider_from_csv_dirs: cannot read {path}: {exc}") from exc
             provider.put(f"{kind}/{path.stem}", frame)
     return provider
+
+
+
+def record_totals(monkeypatch) -> dict:
+    """Record, for every sub-solve of the next run, the running totals of the run's realized timeline after it
+    (the ``produced_handoff/cumulative_*`` frames the cascade writes): ``{sub-solve: {handoff key: frame or None}}``.
+    The rolls of a rolling solve share one provider, so a step's provider shows only the last roll's totals."""
+    from flextool.engine.preprocess import _provider_translators
+
+    original = _provider_translators.translate_totals_to_provider
+    seen: dict = {}
+
+    def recording(timeline, provider, *, solve=None, produced=False):
+        original(timeline, provider, solve=solve, produced=produced)
+        if produced:
+            seen[timeline.current] = {key: timeline.total(q) for q, key in _provider_translators.TOTAL_KEYS}
+
+    monkeypatch.setattr(_provider_translators, "translate_totals_to_provider", recording)
+    return seen

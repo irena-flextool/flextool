@@ -36,6 +36,31 @@ def b64(x, kind: str) -> list:
     return [base64.b64encode(json.dumps(x).encode()).decode(), kind]
 
 
+def b64_auto(x) -> list:
+    """:func:`b64` of a string or a number, its type from the value (the *pack* of ``db_utils.storage_rows``)."""
+    return b64(x, "str") if isinstance(x, str) else b64(float(x), "float")
+
+
+#: The "parameter" of an override row ``[class, entity, ENTITY_ACTIVE, bool]`` that sets the entity's activity in the
+#: override alternative (an ``entity_alternative`` row), e.g. :func:`no_ratio_constraint`.
+ENTITY_ACTIVE = "entity_alternative.active"
+
+
+def inactive(entity_class: str, entity) -> list:
+    """The override row that makes *entity* inactive in the override alternative."""
+    return [entity_class, entity, ENTITY_ACTIVE, False]
+
+
+def append_override_rows(data: dict, alt: str, values: list) -> None:
+    """Append the override *values* ``[class, entity, parameter, packed value]`` to the Spine import data *data* in
+    alternative *alt*; an :data:`ENTITY_ACTIVE` row becomes the entity's ``entity_alternative`` row there."""
+    for cls, ent, param, val in values:
+        if param == ENTITY_ACTIVE:
+            data["entity_alternatives"].append([cls, [ent] if isinstance(ent, str) else list(ent), alt, val])
+        else:
+            data["parameter_values"].append([cls, ent, param, val, alt])
+
+
 TIMESTEPS = [f"t{i:04d}" for i in range(1, 73)]
 
 
@@ -51,17 +76,17 @@ def add_override_alternative(data: dict, alt: str, values: list, base_chain: lis
                              entities: list | None = None) -> str:
     """Append the override alternative ``alt`` to the Spine import data
     ``data`` (changed in place; no files): the alternative, ``entities``
-    (new ``node`` / ``unit`` / ``connection`` entities active in ``alt``),
+    (new ``node`` / ``storage`` / ``unit`` / ``connection`` entities active in ``alt``),
     the parameter ``values`` ``[class, entity, parameter, packed value]`` in
-    ``alt``, and the scenario ``<alt>_test`` = ``base_chain`` + ``alt``.
-    Returns the scenario name."""
+    ``alt`` (:func:`append_override_rows`: an :data:`ENTITY_ACTIVE` row sets
+    an entity's activity), and the scenario ``<alt>_test`` = ``base_chain`` +
+    ``alt``.  Returns the scenario name."""
     data["alternatives"].append([alt, ""])
     for ent in entities or []:
         data["entities"].append(ent)
-        if ent[0] in ("node", "unit", "connection"):
+        if ent[0] in ("node", "storage", "unit", "connection"):
             data["entity_alternatives"].append([ent[0], [ent[1]], alt, True])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     scenario = f"{alt}_test"
     chain = list(base_chain) + [alt]
     data["scenarios"].append([scenario, False, ""])
@@ -73,14 +98,16 @@ def add_override_alternative(data: dict, alt: str, values: list, base_chain: lis
 def make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
             values: list, base_chain: list[str],
             entities: list | None = None,
-            fixture_json: Path = BASE_FIXTURE_JSON) -> tuple[str, str]:
-    """``fixture_json`` (default ``tests.json``) + override alternative
-    ``alt`` appended to ``base_chain`` (:func:`add_override_alternative`);
+            fixture_json: Path = BASE_FIXTURE_JSON, mutate=None) -> tuple[str, str]:
+    """``fixture_json`` (default ``tests.json``), changed in place by *mutate* (a callable on the packed data) when
+    given, + override alternative ``alt`` appended to ``base_chain`` (:func:`add_override_alternative`);
     returns ``(url, scenario)``."""
     from flextool.update_flextool.db_migration import migrate_database
     from tests.db_utils import json_to_db
 
     data = json.loads(Path(fixture_json).read_text(encoding="utf-8"))
+    if mutate is not None:
+        mutate(data)
     scenario = add_override_alternative(data, alt, values, base_chain, entities)
     work = tmp_path_factory.mktemp(f"{alt}_db")
     json_path = work / f"{alt}.json"
@@ -143,9 +170,86 @@ class RunCache:
         self._runs.clear()
 
 
+def write_run_outputs(steps: dict, work_folder: Path, scenario: str, out: Path, *,
+                      write_methods=("parquet",), results_db_url: str | None = None) -> Path:
+    """Write the outputs of a cached run (:class:`RunCache`) with the default output settings into *out* (the
+    cached work folder is only read); returns the scenario's parquet folder."""
+    import os
+
+    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    from flextool.process_outputs.write_outputs import write_outputs
+
+    last = list(steps.values())[-1]
+    cwd = os.getcwd()
+    try:
+        os.chdir(out)
+        write_outputs(scenario_name=scenario, output_location=str(out), subdir=scenario,
+                      output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
+                      write_methods=list(write_methods), fallback_output_location=str(out),
+                      raw_output_dir=str(work_folder / "output_raw"), solution=last.solution,
+                      solve_name=last.solve_name, flex_data_provider=last.flex_data_provider or FlexDataProvider(),
+                      solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                      results_db_url=results_db_url)
+    finally:
+        os.chdir(cwd)
+    return next(out.rglob("output_parquet")) / scenario
+
+
 #: Name suffix of the realization solve the engine adds after a stochastic solve with a ``realized: yes``
 #: designation (``solve._orchestration._guards._spawn_realized_dispatch_siblings``); its rolls are ``<name>_roll_<k>``.
 REALIZATION_SUFFIX = "__realized_dispatch"
+
+
+def as_single_within_solve(data: dict, solve: str, mode: str = "single_solve") -> None:
+    """The packed fixture *data* with the market design *solve* (the form data version 88 gives a ``separate_dispatch``
+    solve) made a plain *mode* solve with ``dispatch_realization_method`` ``within_solve`` again: its
+    ``market_stages`` are dropped, its ``market_design`` rows get *mode*, and each alternative of them gets the
+    method (the stages stay in the data, unused)."""
+    rows = [r for r in data["parameter_values"] if not (r[0] == "solve" and r[1] == solve
+                                                         and r[2] in ("market_stages", "dispatch_realization_method"))]
+    design = [r for r in rows if r[0] == "solve" and r[1] == solve and r[2] == "solve_mode"
+              and json.loads(base64.b64decode(r[3][0])) == "market_design"]
+    assert design, f"{solve} is no market design"
+    for r in design:
+        r[3] = b64(mode, "str")
+        rows.append(["solve", solve, "dispatch_realization_method", b64("within_solve", "str"), r[4]])
+    data["parameter_values"] = rows
+
+
+def as_market_design(data: dict, solve: str, group: str = "fix_in_uc", members: tuple = (),
+                     dispatch_periods: "tuple[str, ...] | None" = None) -> tuple[str, str]:
+    """The packed spec *data* with *solve* made the two-stage market design that data version 88 makes of a
+    ``separate_dispatch`` solve (``update_flextool.db_migration.v88_separate_dispatch``): the stages ``<solve>_uc``
+    and ``<solve>_dispatch`` copy every value of *solve* (``dispatch_realization_method`` ``within_solve``), the uc
+    stage fixes ``online`` of the group *group* (made, with the ``group__unit`` *members*), and *solve* gets
+    ``solve_mode`` ``market_design`` and ``market_stages`` in the alternative of its ``solve_mode`` (else of its
+    first value).  With *dispatch_periods* the realization stage's ``period_timeset`` keeps only those periods (the
+    upgrade does so for a single solve that realizes fewer periods than it has).  Returns the stage names."""
+    pv = data["parameter_values"]
+    own = [r for r in pv if r[0] == "solve" and r[1] == solve and r[2] != "dispatch_realization_method"]
+    mode = next((r for r in own if r[2] == "solve_mode"), None)
+    alt = (mode or own[0])[4]
+    stages = (f"{solve}_uc", f"{solve}_dispatch")
+    data["entities"] += [["solve", st, None] for st in stages]
+    if not any(e[:2] == ["group", group] for e in data["entities"]):
+        data["entities"].append(["group", group, None])
+    data["entities"] += [["group__unit", [group, m], None] for m in members]
+    rows = [r for r in pv if not (r[0] == "solve" and r[1] == solve
+                                  and r[2] in ("dispatch_realization_method", "solve_mode"))]
+    for st in stages:
+        for r in own:
+            value = r[3]
+            if st == stages[1] and dispatch_periods is not None and r[2] == "period_timeset":
+                m = json.loads(base64.b64decode(value[0]))
+                value = b64({**m, "data": [row for row in m["data"] if row[0] in dispatch_periods]}, "map")
+            rows.append(["solve", st, r[2], value, r[4]])
+        rows.append(["solve", st, "dispatch_realization_method", b64("within_solve", "str"), alt])
+    rows += [["solve", solve, "solve_mode", b64("market_design", "str"), alt],
+             ["solve", solve, "market_stages", b64({"value_type": "str", "data": list(stages)}, "array"), alt],
+             ["solve", stages[0], "fixes",
+              b64({"index_type": "str", "index_name": "decision_type", "data": [["online", group]]}, "map"), alt]]
+    data["parameter_values"] = rows
+    return stages
 
 
 def is_realization(name: str) -> bool:
@@ -153,52 +257,62 @@ def is_realization(name: str) -> bool:
     return REALIZATION_SUFFIX in name
 
 
-# The SolveHandoff fields a rolling roll continues from (storage level, units online, their history, the last flow
-# and the recorded start levels of the closures).
-_ROLL_CARRY_FIELDS = ("roll_end_state", "upward_roll_end_state", "roll_end_online", "online_history",
-                      "roll_end_flow", "cycle_start_state", "scope_start_state")
+# What a rolling roll continues from: the realized end's storage level, units online, their history and the last
+# flow (``solve._realized_timeline.RealizedEnd``), and the handoff's recorded start levels of the closures.
+_ROLL_END_FIELDS = ("roll_end_state", "roll_end_online", "online_history", "roll_end_flow")
+_ROLL_CARRY_FIELDS = ("cycle_start_state", "scope_start_state")
 
 
-def record_roll_carry(monkeypatch) -> list:
-    """Record the handoff of every sub-solve of the next run, in solve order (the rolls of a solve share its
-    name), for :func:`replay_roll_carry`."""
+def record_roll_carry(monkeypatch) -> dict:
+    """Record the handoff and the realized end of every sub-solve of the next run, in solve order (the rolls of a
+    solve share its name), for :func:`replay_roll_carry`."""
     from flextool.engine.preprocess import flex_data
+    from flextool.engine.preprocess.flex_data import _realized_end
 
-    original = flex_data.build_handoff_from_solution
-    seen: list = []
+    seen: dict = {"handoff": [], "end": []}
 
-    def recording(sol, work_folder, solve_name, *args, **kwargs):
-        handoff = original(sol, work_folder, solve_name, *args, **kwargs)
-        seen.append((solve_name, handoff))
-        return handoff
+    def recorder(original, kind):
+        def recording(sol, work_folder, solve_name, *args, **kwargs):
+            result = original(sol, work_folder, solve_name, *args, **kwargs)
+            seen[kind].append((solve_name, result))
+            return result
+        recording.__wrapped__ = original
+        return recording
 
-    recording.__wrapped__ = original
-    monkeypatch.setattr(flex_data, "build_handoff_from_solution", recording)
+    monkeypatch.setattr(flex_data, "build_handoff_from_solution",
+                        recorder(flex_data.build_handoff_from_solution, "handoff"))
+    monkeypatch.setattr(_realized_end, "realized_end", recorder(_realized_end.realized_end, "end"))
     return seen
 
 
-def replay_roll_carry(monkeypatch, seen: list) -> None:
+def replay_roll_carry(monkeypatch, seen: dict) -> None:
     """Make every sub-solve of the next run hand on the carry that the same sub-solve of the recorded run
     (:func:`record_roll_carry`, same solves in the same order) handed on, instead of its own.  Two models with the
     same optimum per roll can realise different levels at a roll end when that level is not unique (a degenerate
     optimum), and a rolling solve continues each roll from it, so their rolling totals can differ; replayed, each
     roll of both starts from the same carry and the rolls compare one to one."""
     from flextool.engine.preprocess import flex_data
+    from flextool.engine.preprocess.flex_data import _realized_end
 
-    assert seen, "no handoff recorded: the run was not solved under record_roll_carry"
-    recorded = list(seen)
-    original = flex_data.build_handoff_from_solution
-    original = getattr(original, "__wrapped__", original)
+    assert seen["handoff"] and seen["end"], "nothing recorded: the run was not solved under record_roll_carry"
 
-    def replaying(sol, work_folder, solve_name, *args, **kwargs):
-        handoff = original(sol, work_folder, solve_name, *args, **kwargs)
-        name, source = recorded.pop(0)
-        assert name == solve_name, (name, solve_name)
-        for field in _ROLL_CARRY_FIELDS:
-            setattr(handoff, field, getattr(source, field))
-        return handoff
+    def replayer(original, recorded, fields):
+        original = getattr(original, "__wrapped__", original)
+        recorded = list(recorded)
 
-    monkeypatch.setattr(flex_data, "build_handoff_from_solution", replaying)
+        def replaying(sol, work_folder, solve_name, *args, **kwargs):
+            result = original(sol, work_folder, solve_name, *args, **kwargs)
+            name, source = recorded.pop(0)
+            assert name == solve_name, (name, solve_name)
+            for field in fields:
+                setattr(result, field, getattr(source, field))
+            return result
+        return replaying
+
+    monkeypatch.setattr(flex_data, "build_handoff_from_solution",
+                        replayer(flex_data.build_handoff_from_solution, seen["handoff"], _ROLL_CARRY_FIELDS))
+    monkeypatch.setattr(_realized_end, "realized_end",
+                        replayer(_realized_end.realized_end, seen["end"], _ROLL_END_FIELDS))
 
 
 def without_realization(steps: dict) -> dict:
@@ -261,7 +375,8 @@ def demand(node: str, mw: float) -> list:
 
 
 def no_ratio_constraint() -> list:
-    return [["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")]]
+    """The ratio-fixing user constraint of coal_chp, inactive in the override alternative."""
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def gas(price: float) -> list:

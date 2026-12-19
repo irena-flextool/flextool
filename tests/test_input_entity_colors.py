@@ -248,9 +248,9 @@ def test_fetch_omits_empty_classes(tmp_path):
 
 def test_relevant_classes_match_schema_subsections():
     # The output buckets: group is split into nodeGroup/flowGroup; the rest
-    # map 1:1 to top-level SpineDB classes.
+    # map 1:1 to top-level SpineDB classes (storage since data version 85).
     assert set(RELEVANT_ENTITY_CLASSES) == {
-        "nodeGroup", "flowGroup", "unit", "connection", "node",
+        "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
     }
 
 
@@ -390,3 +390,33 @@ def test_seed_never_writes_bundled_default(tmp_path):
 def test_seed_no_urls_returns_false(tmp_path):
     project = _project_with_settings(tmp_path)
     assert seed_input_entity_colors(project, []) is False
+
+
+def test_seed_storage_defaults_never_equal_connection_defaults(tmp_path):
+    """Storages and connections stack side by side in a dispatch plot: storages take the tab20b palette, the
+    connections tab20, so no storage gets a connection's default color, whatever the counts (25 each wraps both
+    palettes).  A color the user set stays."""
+    from matplotlib import colormaps
+    from matplotlib.colors import to_hex
+
+    connections = [f"c{i:02d}" for i in range(25)]
+    storages = [f"s{i:02d}" for i in range(25)]
+    url = _build_input_db(tmp_path / "in.sqlite", {"connection": connections, "storage": storages})
+    project = _project_with_settings(tmp_path)
+    pf = project / "plot_settings.yaml"
+    data = _load(pf)
+    data["entities"]["storage"] = {"s00": "#1f77b4"}  # the user's pick: tab20's first color, as c00's default
+    pf.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    assert seed_input_entity_colors(project, [url]) is True
+
+    after = _load(pf)["entities"]
+    tab20 = [to_hex(c) for c in colormaps["tab20"].colors]
+    tab20b = [to_hex(c) for c in colormaps["tab20b"].colors]
+    # By hand: the names sorted, each class from the start of its palette, cycling after 20.
+    assert after["connection"] == {name: tab20[i % 20] for i, name in enumerate(connections)}
+    assert after["storage"]["s00"] == "#1f77b4"
+    assert {k: v for k, v in after["storage"].items() if k != "s00"} == {
+        name: tab20b[i % 20] for i, name in enumerate(storages) if name != "s00"
+    }
+    assert not set(tab20) & set(tab20b)

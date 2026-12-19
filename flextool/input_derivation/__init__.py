@@ -170,6 +170,8 @@ def run(
         validate_time_series_keys,
         validate_period_keys,
         database_time_facts,
+        storages_with_values,
+        warn_inactive_storages,
         _scenario_time_vocab,
         validate_ladder_methods,
         validate_group_output_memberships,
@@ -180,11 +182,11 @@ def run(
         validate_piecewise_linear_inputs,
         validate_connection_node_memberships,
         warn_node_connections,
-        validate_node_invest_without_storage,
         validate_units_of_measure,
         validate_connection_delay,
         validate_connection_startup,
         validate_group_increase_reserve_ratio,
+        validate_reserve_links_without_max_share,
         warn_existing_not_whole_units,
         validate_unit_input_shares,
         validate_startup_inputs,
@@ -228,6 +230,10 @@ def run(
     whole_db: dict = {}
 
     def _do(db) -> None:
+        # The storage view: the backend and the validators read the storages as the engine models them.
+        from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+
+        db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.
         backend = SpineDBBackend.__new__(SpineDBBackend)
         backend._db = db                              # type: ignore[attr-defined]
@@ -266,6 +272,7 @@ def run(
             except FlexToolConfigError as err:
                 input_errors.append(str(err))
         validate_zero_conversion_coeff(db)
+        warn_inactive_storages(db, whole_db.get("storages"))
         if input_errors:
             raise FlexToolConfigError("\n\n".join(input_errors))
 
@@ -309,6 +316,7 @@ def run(
         validate_connection_delay(db, logger)
         validate_connection_startup(db, provider)
         validate_group_increase_reserve_ratio(db, logger)
+        validate_reserve_links_without_max_share(db)
         derive_commodity_ladder_cumulative(backend, provider, logger)
         derive_commodity_ladder_annual(backend, provider, logger)
         derive_commodity_ladder_sets(backend, provider)
@@ -330,9 +338,7 @@ def run(
         _leaf.emit_co2_method_sets(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_optional_yes(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_group_loss_share(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_entity_lifetime_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_process_startup_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_inflow_method(input_dir, solve_data_dir, provider=provider)
@@ -374,7 +380,6 @@ def run(
         validate_group_output_memberships(db, logger)
         validate_connection_node_memberships(db, logger)
         warn_node_connections(db)
-        validate_node_invest_without_storage(db, logger)
         validate_units_of_measure(db, logger)
 
     # Accept either a backend, a DatabaseMapping or a URL string.
@@ -390,6 +395,7 @@ def run(
             db.fetch_all("parameter_value")
             whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
             whole_db["time"] = database_time_facts(db)
+            whole_db["storages"] = storages_with_values(db, scenario_name)
             if scen_config is not None:
                 api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
             os.makedirs(wf / "input", exist_ok=True)

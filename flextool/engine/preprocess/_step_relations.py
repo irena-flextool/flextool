@@ -22,19 +22,19 @@ from flextool.engine.preprocess.params._block_layout import DEFAULT_BLOCK
 from flextool.engine.preprocess.params._branch import fan_period_labels
 
 CHECKED, DERIVED, EXEMPT = "checked", "derived", "exempt"
-BEFORE, AT_OR_BEFORE, AFTER = "before", "at_or_before", "after"
+BEFORE, AT_OR_BEFORE, AFTER, AT_OR_AFTER = "before", "at_or_before", "after", "at_or_after"
 
 
 @dataclass(frozen=True)
 class StepRelation:
     """One step-pair relation.  ``own``: its (period, step) columns.  ``links``: (period column, step column, side)
     of each linked step; period column ``None`` = the own period; side ``before`` (a predecessor), ``at_or_before``
-    (the first step of the coarse step or block holding the own step) or ``after`` (a successor).  ``zero_lag``: a column whose value 0 marks a link to the own step (not a wrap).  ``note``: for a
+    (the first step of the coarse step or block holding the own step), ``after`` (a successor) or ``at_or_after``
+    (the own step or a successor).  ``note``: for a
     ``derived`` relation the relation it follows, for an ``exempt`` one why it is not a link inside the solve."""
     kind: str
     links: tuple[tuple[str | None, str, str], ...] = ()
     own: tuple[str, str] = ("d", "t")
-    zero_lag: str | None = None
     note: str = ""
 
 
@@ -51,8 +51,8 @@ STEP_RELATIONS: dict[str, StepRelation] = {
     "dt_online_wrap": StepRelation(CHECKED, _LINK),
     "dt_ramp_link": StepRelation(CHECKED, _LINK),
     "dt_ramp_carry": StepRelation(CHECKED, _LINK),
-    "dtt__delay_duration": StepRelation(CHECKED, ((None, "t_sink", AFTER),), own=("d", "t_source"),
-                                        zero_lag="td"),
+    # A delay shorter than its source step also lands in the source step itself (the share of the overlap).
+    "dtt__delay_duration": StepRelation(CHECKED, (("d", "t_sink", AT_OR_AFTER),), own=("d_source", "t_source")),
     "node_coarse_interior": StepRelation(CHECKED, ((None, "t_previous", BEFORE),)),
     "dtttdt_block_lag": StepRelation(CHECKED, (("d_previous", "t_previous_within_solve", BEFORE),)),
     "period_block_succ": StepRelation(CHECKED, ((None, "b_next", AFTER),), own=("d", "b_first")),
@@ -75,6 +75,8 @@ STEP_RELATIONS: dict[str, StepRelation] = {
         EXEMPT, note="nodeState_last_dt x nodeState_last_dt: the last step of each branch period and of d*"),
     "storage_state_fan_start": StepRelation(
         EXEMPT, note="nodeState_first_dt x nodeState_first_dt: the first step of each root of a first-period fan"),
+    # Not a FlexData field: model._windows.time_path, the dtttdt predecessor kept where it is adjacent in time.
+    "window_time_path": StepRelation(DERIVED, note="dtttdt"),
 }
 
 # The storage_roll_end kinds whose nodes read the scope ends (model.core._storage_state._first_scope_ends).
@@ -246,15 +248,15 @@ def check_step_relations(d, solve: str | None) -> None:
             continue
         od, ot = rel.own
         for pcol, scol, side in rel.links:
-            lag = pl.lit(1.0) if rel.zero_lag is None else pl.col(rel.zero_lag).cast(pl.Float64)
             pairs = (frame.select(pl.col(od).cast(pl.Utf8).alias("_d"), pl.col(ot).cast(pl.Utf8).alias("_t"),
                                   pl.col(pcol or od).cast(pl.Utf8).alias("_od"),
-                                  pl.col(scol).cast(pl.Utf8).alias("_ot"), lag.floor().alias("_lag"))
+                                  pl.col(scol).cast(pl.Utf8).alias("_ot"))
                      .filter(pl.col("_od") == pl.col("_d"))
                      .join(pos, on=["_d", "_t"], how="inner")
                      .join(pos.rename({"_d": "_od", "_t": "_ot", "_i": "_oi"}), on=["_od", "_ot"], how="inner"))
             wrong = {BEFORE: pl.col("_oi") >= pl.col("_i"), AT_OR_BEFORE: pl.col("_oi") > pl.col("_i"),
-                     AFTER: (pl.col("_oi") <= pl.col("_i")) & (pl.col("_lag") != 0)}[side]
+                     AFTER: pl.col("_oi") <= pl.col("_i"),
+                     AT_OR_AFTER: pl.col("_oi") < pl.col("_i")}[side]
             bad = pairs.filter(wrong)
             if bad.height > 0:
                 raise not_path_aware(name, bad["_d"][0], solve)

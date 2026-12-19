@@ -24,10 +24,10 @@ HOIST_MIN_ROWS = 3
 #: The fields of a full row, in this order; ``verified`` only on a row without a run record.
 _FULL_FIELDS = ("folder", "source_number", "source_name", "db_scenario", "state", "verdict", "started_at",
                 "finished_at", "flextool_version", "other_flextool_version", "stale_vs_input", "results_usable",
-                "unusable_code", "error", "verified")
+                "unusable_code", "results_warning", "error", "verified")
 #: The fields of a run record: never on a row without one.
 _RECORD_FIELDS = frozenset({"verdict", "started_at", "finished_at", "flextool_version", "other_flextool_version",
-                            "stale_vs_input", "unusable_code", "error"})
+                            "stale_vs_input", "unusable_code", "results_warning", "error"})
 COMPACT_COLUMNS = ["folder", "state", "finished", "results_usable"]
 #: The compact columns with the costs of ``detail: "scan"``.
 SCAN_COLUMNS = [*COMPACT_COLUMNS, "total_cost", "penalty_cost", "largest_cost"]

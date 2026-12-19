@@ -27,6 +27,7 @@ from pathlib import Path
 from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
 from flextool.units_of_measure import bracket
 from flextool.assistant.inputs._units import parameter_unit
+from flextool.export_to_tabular.formatting import description_cell_value
 from flextool.sqlite_url import read_only_sqlite_url_string, sqlite_file_path
 
 PAGE_TITLE = "Parameter catalogue"
@@ -75,6 +76,7 @@ class ParameterRecord:
     allowed_shapes: str               # the catalogue's wording (see the module docstring)
     group: str | None
     quantity_type: str | None         # PARAMETER_TYPES in words ("price per energy"), None when not registered
+    extension: str | None = None      # the database extension it belongs to (its name), None: core
 
 
 #: What each entity class is, in plain words for the people who gather a model's data (the schema's own class
@@ -94,11 +96,15 @@ CLASS_HELP: dict[str, str] = {
              "limits, capacity margin, inertia) or that are reported together.",
     "model": "Settings for the whole model: which solves run and in which order, discounting, and numerical "
              "settings.",
-    "node": "A point where energy is balanced: demand, supply and transfers meet there. A node can also be a "
-            "storage (its state is the energy stored) or a price-setting market.",
+    "node": "A point where energy is balanced: demand, supply and transfers meet there. A storage on the node "
+            "(storage__node) stores its energy; a node can also be a price-setting market.",
     "profile": "A time series of shares of capacity (for example wind or solar capacity factors), used as an "
                "upper limit, a lower limit or a fixed value for a flow or a storage state.",
     "reserve": "A kind of operating reserve (for example primary or secondary), for which capacity is held back.",
+    "storage": "A storage of energy (a battery, a hydro reservoir, a heat tank): its energy capacity, its state "
+               "and how the state starts, ends and binds over time, and its investment and retirement. Linked to "
+               "one balance node by storage__node; with storage_method node_is_the_storage the node holds the "
+               "state and the units and connections attached to it charge and discharge it.",
     "solve": "One optimisation run inside the model: its periods and time steps, whether it decides "
              "investments or dispatch, rolling or stochastic settings, and solver options.",
     "timeline": "The time steps of the input data and the duration of each.",
@@ -113,7 +119,11 @@ CLASS_HELP: dict[str, str] = {
     "group__connection": "Makes a connection a member of a group.",
     "group__node": "Makes a node a member of a group.",
     "group__unit": "Makes a unit a member of a group.",
-    "node__profile": "Applies a profile as a limit on the storage state of a node.",
+    "group__storage": "Makes a storage a member of a group (its investment, retirement and cumulative capacity "
+                      "limits, in MWh).",
+    "storage__node": "The balance node of a storage (exactly one per storage).",
+    "storage__profile": "Applies a profile as a limit on the state of a storage, or on the charge or the discharge "
+                        "of a built-in storage.",
     "unit__inputNode": "An input of a unit: the node it takes energy or fuel from, and the properties of that "
                        "flow (costs, coefficients, ramping).",
     "unit__outputNode": "An output of a unit: the node it delivers to, and the properties of that flow (costs, "
@@ -121,10 +131,12 @@ CLASS_HELP: dict[str, str] = {
     "connection__node__node": "Which two nodes a connection links (the first and the second node).",
     "flowGroup__connection__node": "Makes the flow of a connection to or from a node a member of a flowGroup.",
     "flowGroup__unit__node": "Makes the flow of a unit to or from a node a member of a flowGroup.",
+    "flowGroup__storage": "Makes the net flow of a built-in storage at its node a member of a flowGroup.",
     "reserve__upDown__group": "The reserve requirement of a group of nodes, for one reserve and direction.",
     "unit__node__profile": "Applies a profile as a limit on the flow of a unit to or from a node.",
     "reserve__upDown__connection__node": "Lets a connection provide a reserve, in one direction, to a node.",
     "reserve__upDown__unit__node": "Lets a unit provide a reserve, in one direction, to a node.",
+    "reserve__upDown__storage": "Lets a built-in storage provide a reserve, in one direction, at its node.",
 }
 
 
@@ -137,9 +149,11 @@ def class_description(entity_class: str) -> str:
 
 
 def _definition(description: str) -> str:
+    """The description without its unit bracket, its lines kept (a summary line, then bullet lines and paragraphs
+    separated by blank lines; ``tests/docs/test_description_layout.py``), the spaces within each line collapsed."""
     mark = bracket(description)
     text = description[len(mark):] if mark else description
-    return " ".join(text.split())
+    return "\n".join(" ".join(line.split()) for line in text.strip().split("\n"))
 
 
 def _exact_rank_words(value_types: tuple[tuple[str, int], ...]) -> bool:
@@ -237,6 +251,7 @@ def parameter_record(entity_class: str, parameter: str) -> ParameterRecord:
         allowed_shapes=shapes,
         group=definition.group,
         quantity_type=_quantity_type(entity_class, parameter),
+        extension=definition.extension,
     )
 
 
@@ -282,6 +297,14 @@ def escape_cell(text: str) -> str:
     return " ".join(text.split()).replace("|", r"\|")
 
 
+def description_cell(text: str) -> str:
+    """A description (:func:`_definition`) for one Markdown table cell: each line escaped (:func:`escape_cell`), a
+    bullet line (``- ``) as a ``•`` item, the lines joined by ``<br>`` (a table cell holds no Markdown list); the
+    blank lines between blocks are dropped."""
+    lines = [escape_cell(line) for line in text.split("\n") if line.strip()]
+    return "<br>".join(f"• {line[2:]}" if line.startswith("- ") else line for line in lines)
+
+
 def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
     """The parameter catalogue page (Markdown).  *markdown_root* is not read: the page comes from the code."""
     del markdown_root
@@ -307,6 +330,8 @@ def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
         "- The same table as an Excel data dictionary, with the parameters a database uses:",
         "  `python -m flextool.docs_build --xlsx catalogue.xlsx --input-db input_data.sqlite`",
         "  (see [Make a data dictionary for your model](how_to/outputs.md#how-to-make-a-data-dictionary-for-your-model)).",
+        "- A class or parameter of a database extension says so: a database has it only with that extension",
+        "  (see [Database extensions](terminal_workflow.md#database-extensions)).",
         "",
     ]
     by_class: dict[str, list[ParameterRecord]] = {}
@@ -317,14 +342,29 @@ def render_parameter_catalogue(markdown_root: Path | None = None) -> str:
         description = class_description(cls)
         if description:
             out += [escape_cell(description), ""]
+        class_extension = shipped_schema().classes[cls].extension
+        if class_extension is not None:
+            out += [f"{_needs_extension(class_extension)} (with its parameters).", ""]
         out += ["| parameter | unit | allowed shapes | default | allowed values | group | definition |",
                 "|---|---|---|---|---|---|---|"]
         for r in rows:
             cells = [f"`{r.parameter}`", r.unit or "", r.allowed_shapes, default_text(r.default),
                      ", ".join(r.value_list or ()), r.group or "", r.definition]
-            out.append("| " + " | ".join(escape_cell(c) for c in cells) + " |")
+            definition = description_cell(cells[-1])
+            if r.extension is not None and r.extension != class_extension:
+                definition += f"<br>{_needs_extension(r.extension)}."
+            out.append("| " + " | ".join([*(escape_cell(c) for c in cells[:-1]), definition]) + " |")
         out.append("")
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+def _needs_extension(name: str) -> str:
+    """"Needs the <title> extension" of the database extension *name*, linked to the terminal workflow's section."""
+    from flextool.update_flextool.extensions import shipped_tags
+
+    title = shipped_tags().titles.get(name, name)
+    return (f"Needs the database extension *{title}* (`{name}`, see "
+            "[Database extensions](terminal_workflow.md#database-extensions))")
 
 
 # ---------------------------------------------------------------------------
@@ -460,7 +500,7 @@ def catalogue_rows(usage: DatabaseUsage | None = None) -> list[list[object]]:
     and the parameters the database has but this FlexTool does not define last."""
     rows: list[list[object]] = []
     for r in parameter_records():
-        row: list[object] = [r.entity_class, r.parameter, r.definition, r.unit or "", r.quantity_type or "",
+        row: list[object] = [r.entity_class, r.parameter, description_cell_value(r.definition), r.unit or "", r.quantity_type or "",
                              r.allowed_shapes, default_cell(r.default), ", ".join(r.value_list or ()), r.group or ""]
         if usage is not None:
             u = usage.used.get((r.entity_class, r.parameter))
@@ -516,7 +556,7 @@ COLUMN_HELP: dict[str, str] = {
 
 def _readme_rows(columns: list[str], usage: DatabaseUsage | None, input_db: str | None,
                  scenario: str | None) -> list[tuple[str, str]]:
-    from flextool.engine._behaviour_changes import _installed_version
+    from flextool.update_flextool.install_info import flextool_version_label
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
     rows: list[tuple[str, str]] = [
@@ -530,7 +570,7 @@ def _readme_rows(columns: list[str], usage: DatabaseUsage | None, input_db: str 
                           "stay visible when you scroll right). Fill in the Source, How to replace and Notes "
                           "columns for the parameters your model uses, and keep the file with the model."),
         ("Web version", WEB_PAGE_URL),
-        ("FlexTool version", _installed_version()),
+        ("FlexTool version", flextool_version_label()),
         ("Database version", str(FLEXTOOL_DB_VERSION)),
         ("Made with", "python -m flextool.docs_build --xlsx FILE [--input-db DATABASE [--scenario NAME]]"),
     ]

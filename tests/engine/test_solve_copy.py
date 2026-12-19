@@ -5,7 +5,7 @@ The docs (``how_to/solve_sequences.md``) say that a 2-D map of ``invest_periods`
 parameters their database solve had besides the period lists: ``new_stepduration`` (they ran on the aggregated
 steps with hourly data), ``stochastic_branches`` and the stochastic investment setting (they ran
 deterministic), ``dispatch_realization_method`` (no realization solve), the shared-decision windows and a 1-D
-``fix_storage_periods``.
+``plans_to_lower_solve_periods``.
 
 Each case builds the split and the hand-written model in separate databases (``_solve_copy_models``) and compares
 every LP of the chain (canonical, up to row / column order) and the solve list.  The objectives are the
@@ -60,7 +60,12 @@ def _nsd(mode: str) -> dict:
 
 
 def _separate_dispatch(mode: str) -> dict:
+    """``separate_dispatch_noinvest`` as the single ``within_solve`` solve ``stoch_rd`` with a ``realized: yes`` branch
+    (its fixture's market design made a single solve again)."""
+    from tests.engine._unit_db import as_single_within_solve
+
     data = json.loads(SEPARATE_DISPATCH_JSON.read_text(encoding="utf-8"))
+    as_single_within_solve(data, "stoch_rd")
     if mode == "hand":
         return scm.rename_solve(data, "stoch_rd", "stoch_rd_p2035")
     lps = scm.lp_snapshot()
@@ -122,13 +127,13 @@ CASES = [
     pytest.param(lambda mode: scm.model_a_ladder(mode, {par: {"first": ["p1"], "second": ["p2"]}
                                                         for par in scm.SPLIT_PARAMS}),
                  {"inv_first": 43_838_210.76, "inv_second": 43_800_000.0}, id="row-names"),
-    # Solve (1) of separate_dispatch ties only _fix_in_uc units online, so its linear peaker is free per forecast:
-    # high (wind 80 MW) runs it at 20 MW, low (no wind) at 100 MW, 0.5 x 10 EUR/MWh x 2920 h x (20 + 100) x 3 =
-    # 5 256 000 (the 2 x 50 MW units at min_load 0.5 need 0.4..0.8 units for 20 MW, no start-up after the free
-    # first step).  The realization: 50 MW of peaker x 10 x 2920 x 3 = 4 380 000.
+    # The single within_solve solve ties the peaker's units online over the committed window: low (no wind) needs
+    # its 2 units, so high (wind 80 MW) also has 2 at their min load 0.5 x 2 x 50 = 50 MW: 0.5 x 10 EUR/MWh x 2920 h
+    # x (50 + 100) x 3 = 6 570 000.  The realization (keeps only the investments: none): 50 MW of peaker x 10 x
+    # 2920 x 3 = 4 380 000.
     pytest.param(_separate_dispatch,
-                 {"stoch_rd_p2035": 5_256_000.0, "stoch_rd_p2035__realized_dispatch": 4_380_000.0},
-                 id="separate_dispatch"),
+                 {"stoch_rd_p2035": 6_570_000.0, "stoch_rd_p2035__realized_dispatch": 4_380_000.0},
+                 id="designated_single_solve"),
     # Item 243: before, the hand-written inv_p1 stood for both periods it looks ahead to, so ``disp`` kept its
     # name under it (steps inv_p1, disp, inv_p2, disp_p2) and the hand-written examples' ladder stopped.
     pytest.param(_nested_look_ahead, {"inv_p1": 87_676_421.51, "disp_p1": 43_800_000.0, "inv_p2": 43_800_000.0,
@@ -197,11 +202,11 @@ def _renamed(built: list, names: dict[str, str]) -> list:
     return [(names.get(solve, solve), mps, offset) for solve, mps, offset in built]
 
 
-def test_a_1d_fix_storage_periods_does_not_give_a_split_solve_the_next_fan(tmp_path_factory):
-    """A 1-D ``fix_storage_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
+def test_a_1d_plans_to_lower_solve_periods_does_not_give_a_split_solve_the_next_fan(tmp_path_factory):
+    """A 1-D ``plans_to_lower_solve_periods`` [p1, p2] is kept over every period of each split solve, so it must not make
     st_p1 stand for its look-ahead period p2 too: st_p1 keeps the p1 fan only (else item 229's "fans out only
     once" stops the run).  The objectives are those of the look-ahead case (model B has no storage)."""
-    spec = scm.model_b("split", look_ahead=True, solve_rows=[["fix_storage_periods", scm.array(list(scm.PERIODS))]])
+    spec = scm.model_b("split", look_ahead=True, solve_rows=[["plans_to_lower_solve_periods", scm.array(list(scm.PERIODS))]])
     _, steps = scm.run_spec(spec, tmp_path_factory.mktemp("fix"))
     assert list(steps) == ["st_p1", "st_p2"]
     assert steps["st_p1"].obj == pytest.approx(13_797_000.0, rel=1e-9)
@@ -613,7 +618,7 @@ def test_solves_in_run_reads_a_contained_solve_given_as_one_name():
 
     from flextool.engine.input._solve_config import SolveConfig
 
-    cfg = SimpleNamespace(model_solve={"m": ["invest", "dispatch"]},
+    cfg = SimpleNamespace(model_solve={"m": ["invest", "dispatch"]}, solve_modes={}, market_stages={},
                           contains_solves={"invest": "month", "month": ["week", "invest"]},
                           database_solves=["invest", "month", "week", "dispatch", "unused"])
     assert SolveConfig.solves_in_run(cfg) == ["invest", "dispatch", "month", "week"]

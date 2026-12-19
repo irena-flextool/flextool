@@ -92,6 +92,19 @@ def _round_trip(json_path: Path, out_path: Path) -> None:
         db_to_json(sqlite_path, out_path)
 
 
+def _with_every_extension(data: dict) -> dict:
+    """*data* with every extension in its installed list (the metadata rows a new database gets); a row it has is
+    kept."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.extensions import METADATA_PREFIX, extension_names
+
+    rows = list(data.get("metadata", []))
+    have = {row[0] for row in rows}
+    rows += [[METADATA_PREFIX + name, str(FLEXTOOL_DB_VERSION)] for name in extension_names()
+             if METADATA_PREFIX + name not in have]
+    return {**data, "metadata": rows}
+
+
 def migrate_fixture(json_path: Path, out_path: Path | None = None) -> None:
     """Migrate one fixture and replace its schema sections with the schema's.
 
@@ -107,9 +120,11 @@ def migrate_fixture(json_path: Path, out_path: Path | None = None) -> None:
         source = json_path
         if fixture_version(data, "packed") is None:
             # Written against the current schema: the sync adds the version
-            # definition, so the round trip below does not migrate.
+            # definition, so the round trip below does not migrate.  It has the
+            # schema's every class and parameter, so every extension is
+            # installed, as in a new database (``initialize_database``).
             source = Path(tmp) / "synced.json"
-            dump_fixture_json(sync_schema_sections(data, "packed"), source)
+            dump_fixture_json(_with_every_extension(sync_schema_sections(data, "packed")), source)
         staging = Path(tmp) / json_path.name
         _round_trip(source, staging)
         with open(staging, encoding="utf-8") as f:
@@ -120,9 +135,10 @@ def migrate_fixture(json_path: Path, out_path: Path | None = None) -> None:
 def write_built_fixture(spec: dict, out_path: Path) -> None:
     """Write a fixture a builder script authored, then migrate and sync it like ``migrate-all``.
 
-    The committed file then has the layout ``verify`` reproduces.
+    The committed file then has the layout ``verify`` reproduces.  The builder writes the schema's sections, every
+    class and parameter: the fixture gets every extension in its installed list, as a new database does.
     """
-    dump_fixture_json(spec, out_path)
+    dump_fixture_json(_with_every_extension(spec), out_path)
     migrate_fixture(out_path)
 
 

@@ -707,11 +707,15 @@ Other tools keep their results short so that a project with many runs fits the a
   1 %), then fewer entities. A cut never brings back what an earlier one dropped, and each says what it shows. A
   request that selects no run says why: the folder is a run of another scenario, no run is of the scenario (with
   the closest scenario names), or the other filters leave nothing. A run whose results may not be used gets its state and error, and no numbers.
-- `explain_entity` (standard and advanced levels) gives one unit, connection or node of one run in one call:
+- `explain_entity` (standard and advanced levels) gives one unit, connection, node or storage of one run in one call:
   `{"entity": "coal_plant", "run": "multi_year_1"}`, or a `scenario` alone for its newest run (a scenario whose
   latest run did not succeed is refused, as `query_result` refuses it). It lists the entity's inputs in the run's
   scenario as `get_entity` does (`invest_method` and `existing` also when no alternative sets them: `default` or
-  `not set`), its flow and profile links with their parameters and its group, reserve and flowGroup memberships;
+  `not set`; for a storage `number_of_existing_storages` and `unit_size_energy`), its flow and profile links with
+  their parameters and its group, reserve and flowGroup memberships (a node lists its storage with the storage's
+  parameters; a name that is both a node and its own storage is explained as the node, also when the input data
+  can no longer be read, and `entity_class` `storage` explains the storage, whose results are the `storage_*`
+  tables under its name);
   then, per period and each with its table and unit: its capacity (existing, invested, divested, in construction,
   total; never added up over periods), its flows to and from each connected node (annualized; never added up over
   nodes), capacity factor, curtailment (VRE units), storage state, the prices at its nodes (mean, minimum and maximum
@@ -754,7 +758,8 @@ Other tools keep their results short so that a project with many runs fits the a
   without its new requirements. Run "Update FlexTool", or `pip install -e .` in a source checkout.
 - **The agent says a run's results are not used.** The tools read results only from a scenario whose latest run
   succeeded; files left in the folder by an earlier run are not used. The agent can read the run log to help get
-  the scenario to run.
+  the scenario to run. Results written by an earlier FlexTool version are not read either (see [Results of an
+  earlier FlexTool](results.md#results-of-an-earlier-flextool)): run the scenario again.
 - **A spreadsheet input source is "not converted".** The tools read a spreadsheet through the database FlexTool
   makes from it when one of its scenarios runs. Run (or convert) a scenario of it first.
 - **"No key found for …"** (chat). Set the service's environment variable, or store the key with

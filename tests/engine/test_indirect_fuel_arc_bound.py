@@ -42,6 +42,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._unit_db import append_override_rows, inactive
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
 BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
@@ -86,8 +88,7 @@ def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
     data["alternatives"].append([alt, ""])
     for ent in entities or []:
         data["entities"].append(ent)
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     chain = list(base_chain or _BASE_CHAIN) + [alt]
     data["scenarios"].append([scenario, False, ""])
     for a, before in zip(chain, chain[1:] + [None]):
@@ -115,7 +116,7 @@ def _solve(url: str, scenario: str,
 
 def _free_chp() -> list:
     """Switch off the ratio-fixing user constraint of coal_chp."""
-    return [["constraint", "coal_chp_fix", "is_enabled", _b64("no", "str")]]
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def _demand(node: str, mw: float) -> list:
@@ -309,6 +310,7 @@ def test_sum_cap_binds_against_invested_capacity(
         ["unit", UNIT, "invest_max_total", _b64(5000.0, "float")],
         ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
         ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
+        ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],  # the default before data version 86
         ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
         ["solve", "y2020_2day_dispatch", "invest_periods",
          _b64({"type": "array", "value_type": "str",
@@ -409,8 +411,6 @@ def test_sum_cap_counts_upward_reserve(
          "reservation", _b64(RES_UP, "float")],
         ["reserve__upDown__group", ["primary", "up", "electricity"],
          "penalty_reserve", _b64(20000.0, "float")],
-        ["reserve__upDown__unit__node", res, "is_enabled",
-         _b64("yes", "str")],
         ["reserve__upDown__unit__node", res, "max_share",
          _b64(1.0, "float")],
         ["reserve__upDown__unit__node", res, "reliability",

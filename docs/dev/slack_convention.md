@@ -60,7 +60,7 @@ s.t. R {...indices...}:
 
 ## The slack roster
 
-Seven `vq_*` slacks.  "No t" means period-only indexing (no time
+Six `vq_*` slacks.  "No t" means period-only indexing (no time
 dimension).
 
 | Slack | Index set | Row scaler (internal) | Upper bound |
@@ -71,7 +71,6 @@ dimension).
 | `vq_inertia`         | `(g, d, t)` for `g` in `groupInertia` | `pdtGroup_inertia_limit[g, d, t]` | `<= 1` |
 | `vq_non_synchronous` | `(g, d, t)` for `g` in `groupNonSync` | `group_capacity_for_scaling[g, d]` | none |
 | `vq_capacity_margin` | `(g, d)` for `g` in `groupCapacityMargin` — no t | `group_capacity_for_scaling[g, d]` | none |
-| `vq_state_up_group`  | `(g, d, t)` for `g` in `group_loss_share` | `group_capacity_for_scaling[g, d]` | none; penalised indirectly through `vq_state_up` via `group_loss_share_constraint` |
 
 ## Output CSV convention
 

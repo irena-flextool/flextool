@@ -25,7 +25,7 @@ def _status(state: str, parquet_state: str, message: str | None = None) -> dict:
     return {
         "state": state,
         "error": {"type": "X", "message": message} if message else None,
-        "outputs": {"parquet_state": parquet_state},
+        "outputs": {"parquet_state": parquet_state, "results_format": 2},   # written by this FlexTool
     }
 
 

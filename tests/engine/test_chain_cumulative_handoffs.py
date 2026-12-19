@@ -7,14 +7,14 @@ actually populates:
 
 * ``realized_cohort`` — the chain-cumulative realized investments, one row per
   cohort (an investment decision); every carried cohort persists with its size.
-* ``roll_end_state`` — per-node end-of-roll storage state (battery).
-* ``cum_sim_hours`` — per-period simulated-hour totals (grows by one
-  row per realised period).
+* ``roll_end_state`` — per-node end-of-roll storage state (battery), from the realized end.
+* ``cum_sim_hours`` — per-period simulated-hour totals of the run's realized
+  timeline after each solve (grows by one row per realised period).
 
 This fixture has no commodity ladder, no CO2 method, no divest, and no
-nested storage fixing, so the remaining ``SolveHandoff`` fields
-(``cumulative_commodity``, ``cumulative_co2``, ``divest_cumulative``,
-``fix_storage``) stay ``None``.  Explicit ``is None`` assertions on
+nested storage fixing, so the CO2 and ladder totals stay empty and the
+remaining ``SolveHandoff`` fields (``divest_cumulative``, ``fix_storage``)
+``None``.  Explicit ``is None`` assertions on
 those serve as a bidirectional regression guard: any future change
 that starts populating them — or stops populating the carriers
 asserted positive — surfaces here.
@@ -27,6 +27,8 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine import run_chain_from_db
+from flextool.engine.preprocess import _provider_keys as K
+from tests._support.provider import record_totals
 
 pytestmark = pytest.mark.solver
 
@@ -35,11 +37,12 @@ SCENARIO_NAME = "wind_battery_invest_lifetime_renew_4solve"
 
 
 def test_chain_cumulative_handoffs_accumulate_monotonically(
-    scenario_workdir,
+    scenario_workdir, monkeypatch,
 ) -> None:
     work = scenario_workdir(SCENARIO_NAME)
     db_path = work / "tests.sqlite"
 
+    totals = record_totals(monkeypatch)
     sols = run_chain_from_db(db_path, scenario_name=SCENARIO_NAME)
     chain_order = list(sols)
     assert chain_order == [
@@ -54,18 +57,19 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
         # Populated-by-design carriers.
         assert h.realized_cohort is not None, (
             f"{sub}: realized_cohort unexpectedly None")
-        assert h.roll_end_state is not None, (
+        assert sols[sub].realized_end.roll_end_state is not None, (
             f"{sub}: roll_end_state unexpectedly None (battery storage)")
-        assert h.cum_sim_hours is not None, (
+        csh = totals[sub][K.HANDOFF_CUM_SIM_HOURS]
+        assert csh is not None, (
             f"{sub}: cum_sim_hours unexpectedly None")
 
         # Unpopulated-by-design carriers (no commodity ladder, no CO2 method,
         # no divest, no nested storage fixing in this fixture).  Bidirectional
         # regression guard: surface any future flip to populated.
-        assert h.cumulative_commodity is None, (
+        assert totals[sub][K.HANDOFF_CUMULATIVE_COMMODITY] is None, (
             f"{sub}: cumulative_commodity populated unexpectedly "
             f"(fixture has no commodity ladder)")
-        assert h.cumulative_co2 is None, (
+        assert totals[sub][K.HANDOFF_CUMULATIVE_CO2] is None, (
             f"{sub}: cumulative_co2 populated unexpectedly "
             f"(fixture has no CO2 method)")
         assert h.divest_cumulative is None, (
@@ -98,7 +102,7 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
         prev = cur
 
         # roll_end_state — battery node only, per-roll v_state at last (d, t).
-        rs = h.roll_end_state
+        rs = sols[sub].realized_end.roll_end_state
         assert "node" in rs.columns and "value" in rs.columns, (
             f"{sub}: roll_end_state missing expected columns; got {rs.columns}")
         assert rs.height >= 1, (
@@ -106,7 +110,6 @@ def test_chain_cumulative_handoffs_accumulate_monotonically(
 
         # cum_sim_hours — chain-cumulative per-period; one row added per
         # realised period and non-decreasing per-period values.
-        csh = h.cum_sim_hours
         assert csh.height > prev_csh_height, (
             f"{sub}: cum_sim_hours height {csh.height} did not exceed "
             f"prior solve's {prev_csh_height} — one row should be added "

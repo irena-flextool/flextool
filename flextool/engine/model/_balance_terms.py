@@ -40,7 +40,7 @@ def _arcs_for(frame: "pl.DataFrame | None", group_nodes: "pl.DataFrame | None",
 
 def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataFrame | None" = None,
                        group_nodes: "pl.DataFrame | None" = None, exclude_arcs: "pl.DataFrame | None" = None,
-                       per_step: bool = False) -> dict:
+                       per_step: bool = False, step_as: "tuple[str, str] | None" = None) -> dict:
     """Flow terms of nodeBalance_eq in MWh, open dims (n, d, t); (n, b, t) with ``at_branch``.
 
     sink_flow[n,d,t]          =   Σ_{(p,s,n) ∈ flow_to_n} v_flow[p,s,n,d,t] · unitsize[p] · Δt[d,t]
@@ -68,6 +68,10 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
     * ``per_step``: the terms are power (MW), without the Δt factor.
 
     The start-up draw is energy per event, not capacity: it is left out with ``per_step`` or ``group_nodes``.
+
+    ``step_as`` ``(d name, t name)``: every variable and every (d,t) parameter indexed by those dims instead of
+    (d, t), open dims (n, <d name>, <t name>) (the steps of the max holding time's windows,
+    ``core._storage_holding``); the start-up draw is left out (a holding-time storage is no start-up input node).
     """
     d = b.d
     terms: dict = {}
@@ -75,13 +79,18 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
         return terms
     names = None if nodes is None else sorted({str(x) for x in nodes.get_column("n").to_list()})
 
+    rename = {"d": "b"} if at_branch else {"d": step_as[0], "t": step_as[1]} if step_as is not None else None
+
     def var(v):
-        return _var_view(v, "__nab", {"d": "b"}) if at_branch else v
+        if at_branch:
+            return _var_view(v, "__nab", {"d": "b"})
+        return _var_view(v, "__at_step", rename, to_axis=True) if rename is not None else v
 
     def at_dt(param: Param, dims: tuple) -> Param:
-        if not at_branch:
+        if rename is None:
             return param
-        return Param(tuple("b" if x == "d" else x for x in dims), param.frame.rename({"d": "b"}))
+        return Param(tuple(rename.get(x, x) for x in dims), param.frame.rename({k: v for k, v in rename.items()
+                                                                               if k in param.frame.columns}))
 
     def arcs(frame):
         return _arcs_for(_at_nodes(frame, names), group_nodes, exclude_arcs)
@@ -121,7 +130,7 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
         terms["source_noEff"] = -Sum(
             energy(Where(v_flow * d.p_unitsize, from_noEff)),
             over=("p", "source", "sink"))
-    if b.has_startup_draw and not per_step and group_nodes is None:
+    if b.has_startup_draw and not per_step and group_nodes is None and step_as is None:
         from flextool.engine.model.core._conversion import _startup_draw
         startup_pn = _at_nodes(getattr(d, "startup_to_balance", None), names)
         for key, term in _startup_draw(b, startup_pn, at_branch=at_branch):
@@ -143,7 +152,7 @@ def balance_flow_terms(b: "_Build", *, at_branch: bool = False, nodes: "pl.DataF
 
 
 def balance_flow_values(d, sol, *, group_nodes: pl.DataFrame,
-                        exclude_arcs: "pl.DataFrame | None" = None) -> pl.DataFrame:
+                        exclude_arcs: "pl.DataFrame | None" = None, with_floor: bool = False) -> pl.DataFrame:
     """The terms of :func:`balance_flow_terms` (``group_nodes``, ``exclude_arcs``, ``per_step``) evaluated at the
     solution ``sol``, per arc: ``(g, n, p, source, sink, d, t, term, value)`` (Utf8 keys, value in MW, signed as in
     nodeBalance_eq: into n positive).  ``term`` names the term (``sink_flow``, ``source_eff``,
@@ -159,14 +168,19 @@ def balance_flow_values(d, sol, *, group_nodes: pl.DataFrame,
 
     The start-up draw (energy per event, not capacity) is not a term of these rows and is not here.
 
+    *with_floor*: also ``floor``, the term's noise floor (MW): its variable's threshold
+    (``engine.output._solution_noise``) × the term's coefficient in absolute value.
+
     The variables of coarse processes are read on every fine step (``engine.output._coarse_flows.var_values``),
     as the fine rows of the LP read them.  The capacity margin's output breakdown
     (``_group_slack.capacity_margin_report``) sums these per step."""
     from flextool.engine.model.core._prepare import _two_way_one_var_arcs
     from flextool.engine.output._coarse_flows import var_values
+    from flextool.engine.output._solution_noise import family_threshold
 
     key = ["g", "n", "p", "source", "sink", "d", "t"]
-    empty = pl.DataFrame(schema={**{c: pl.Utf8 for c in key}, "term": pl.Utf8, "value": pl.Float64})
+    value_cols = ["value", "floor"] if with_floor else ["value"]
+    empty = pl.DataFrame(schema={**{c: pl.Utf8 for c in key}, "term": pl.Utf8, **{c: pl.Float64 for c in value_cols}})
     if not _has_rows(getattr(d, "process_source_sink", None)) or group_nodes is None or group_nodes.height == 0:
         return empty
     names = sorted({str(x) for x in group_nodes.get_column("n").to_list()})
@@ -194,11 +208,13 @@ def balance_flow_values(d, sol, *, group_nodes: pl.DataFrame,
         if frame is None or val is None:
             return
         out = frame.join(val, on=list(on), how="inner").join(us, on="p", how="inner")
-        out = out.with_columns(value=pl.col("value") * pl.col("__us") * sign)
+        out = out.with_columns(value=pl.col("value") * pl.col("__us") * sign,
+                               floor=pl.col("__us").abs() * family_threshold(sol, var))
         if factor is not None:
             fac = utf8(factor.frame).select("p", "d", "t", pl.col("value").cast(pl.Float64).alias("__f"))
-            out = out.join(fac, on=["p", "d", "t"], how="inner").with_columns(value=pl.col("value") * pl.col("__f"))
-        parts.append(out.select(*key, pl.lit(term).alias("term"), "value"))
+            out = out.join(fac, on=["p", "d", "t"], how="inner").with_columns(
+                value=pl.col("value") * pl.col("__f"), floor=pl.col("floor") * pl.col("__f").abs())
+        parts.append(out.select(*key, pl.lit(term).alias("term"), *value_cols))
 
     emit(arcs(d.flow_to_n), "sink_flow", 1.0, "v_flow")
     from_eff = arcs(d.flow_from_nodeBalance_eff)

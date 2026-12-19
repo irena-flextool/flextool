@@ -65,13 +65,13 @@ def _parent_with_water_value(penalty: float) -> FlexData:
         nb_dt.with_columns(value=pl.lit(penalty)).select("n", "d", "t", "value"))
     p_pen_dn = Param(("n", "d", "t"),
         nb_dt.with_columns(value=pl.lit(penalty)).select("n", "d", "t", "value"))
-    nsfm = pl.DataFrame({"node": ["s"], "method": ["fix_price"]})
+    nsm = pl.DataFrame({"node": ["s"], "method": ["fix_price"]})
     return FlexData(
         dt=dt, p_step_duration=p_step, p_timestep_weight=p_rp,
         p_inflation_op=p_infl, p_period_share=p_psh,
         nodeBalance=nb, nodeBalance_dt=nb_dt,
         p_inflow=p_inflow, p_penalty_up=p_pen_up, p_penalty_down=p_pen_dn,
-        node__storage_nested_fix_method=nsfm,
+        node__storage_nested_method=nsm,
     )
 
 
@@ -83,7 +83,7 @@ def _produce_fix_price(penalty: float, tmp_path):
     assert sol.optimal
 
     parent_handoff = SolveHandoff()
-    parent_handoff.fix_storage_timesteps = pl.DataFrame(
+    parent_handoff.plan_timesteps = pl.DataFrame(
         {"period": ["d1"], "step": ["t02"]})  # type: ignore[attr-defined]
     (tmp_path / "solve_data").mkdir(parents=True, exist_ok=True)
     handoff = build_handoff_from_solution(
@@ -224,7 +224,7 @@ def test_fix_price_divides_out_scale_and_weights(tmp_path):
     raw = sol.constraint_dual("nodeBalance_eq").filter(pl.col("key") == "s,d1,t02")["dual"][0]
     assert raw == pytest.approx(s_obj * C * 0.5 * 3.0 / 0.25 * 0.4, rel=1e-6)
     parent_handoff = SolveHandoff()
-    parent_handoff.fix_storage_timesteps = pl.DataFrame(
+    parent_handoff.plan_timesteps = pl.DataFrame(
         {"period": ["d1"], "step": ["t02"]})  # type: ignore[attr-defined]
     (tmp_path / "solve_data").mkdir(parents=True, exist_ok=True)
     handoff = build_handoff_from_solution(

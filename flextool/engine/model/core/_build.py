@@ -9,8 +9,10 @@ from flextool.engine.model import _non_anticipativity
 from flextool.engine.model import _online
 from flextool.engine.model import _period_rows
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _extend
 from flextool.engine.model import _retire_built
+from flextool.engine.model import _storage_ties
 from flextool.engine.model import _unit_floors
 from flextool.engine.preprocess._step_relations import check_step_relations
 from flextool.engine.solve import _objective_options
@@ -23,10 +25,11 @@ from flextool.engine.model.core._node_balance import (
     _eq_node_balance,
     _eq_node_balance_coarse,
     _eq_node_balance_fix_quantity,
+    _eq_storage_follow_quantity,
     _eq_node_balance_period,
     _eq_storage_usage_fix,
 )
-from flextool.engine.model.core._flows import _eq_max_flow, _eq_max_output_sum
+from flextool.engine.model.core._flows import _eq_flow_fix, _eq_max_flow, _eq_max_output_sum
 from flextool.engine.model.core._ramp import _eq_ramp, _eq_ramp_cost
 from flextool.engine.model.core._invest import (
     _eq_invest_max_units,
@@ -36,7 +39,8 @@ from flextool.engine.model.core._invest import (
 )
 from flextool.engine.model.core._conversion import _eq_conversion, _eq_conversion_piecewise, _eq_min_input_share
 from flextool.engine.model.core._co2 import _eq_co2_max_period, _eq_co2_max_total
-from flextool.engine.model.core._user_constraints import _eq_user_constraints
+from flextool.engine.model.core._co2 import objective_terms as _obj_co2_fees
+from flextool.engine.model.core._user_constraints import _eq_user_constraints, _obj_user_constraint_fees
 from flextool.engine.model.core._storage_state import (
     _eq_max_state,
     _eq_state_profiles,
@@ -50,8 +54,12 @@ from flextool.engine.model.core._storage_state import (
     _eq_storage_within_solve_path_end,
 )
 from flextool.engine.model.core._profiles import _eq_profiles
+from flextool.engine.model.core._storage_windows import _eq_storage_balance_window
+from flextool.engine.model.core._storage_holding import _eq_storage_holding
+from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._objective import (
     _obj_balance_slack,
+    _obj_flow_fix_slack,
     _obj_co2_price,
     _obj_co2_price_noEff,
     _obj_commodity,
@@ -61,6 +69,7 @@ from flextool.engine.model.core._objective import (
     _obj_invest_divest,
     _obj_ramp_cost,
     _obj_startup_cost,
+    _obj_storage_follow_shortfall,
     _obj_storage_reference_price,
     _obj_variable_cost,
 )
@@ -119,10 +128,12 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_node_balance_coarse,
         _eq_node_balance_period,
         _eq_node_balance_fix_quantity,
+        _eq_storage_follow_quantity,
         _eq_storage_usage_fix,
         _eq_block_coupling,
         _eq_max_flow,
         _eq_max_output_sum,
+        _eq_flow_fix,                    # market-stage flow fixes
         _dc_power_flow.add_constraints,
         _online.add_constraints,         # incl. online_fix_eq
         _exact.add_constraints,
@@ -135,6 +146,7 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_retired_existing,
         _retire_built.add_constraints,
         _extend.add_constraints,
+        _storage_ties.add_constraints,
         _eq_conversion,
         _eq_conversion_piecewise,
         _eq_min_input_share,
@@ -151,9 +163,13 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _eq_storage_roll_end,
         _eq_storage_end_match,
         _eq_storage_reference_value,
+        _eq_storage_balance_window,
+        _eq_storage_holding,
         _eq_profiles,
+        _profile_fees.add_constraints,
         # ── core objective terms ──
         _obj_balance_slack,
+        _obj_flow_fix_slack,
         _obj_commodity,
         _obj_co2_price,
         _obj_co2_price_noEff,
@@ -161,16 +177,23 @@ def build_flextool(m, d, *, include_existing_fixed_cost: bool = False,
         _obj_startup_cost,
         _obj_ramp_cost,
         _obj_storage_reference_price,
+        _obj_storage_follow_shortfall,
         _obj_invest_divest,
         _obj_existing_fixed_cost,
         _obj_existing_salvage,
         _obj_existing_replacement,
+        _obj_user_constraint_fees,
+        _profile_fees.objective_terms,
+        _obj_co2_fees,
         # ── further constraint families and their objective terms ──
         _group_slack.add_constraints,
         _group_slack.objective_terms,
         _reserve.add_constraints,
         _reserve.objective_terms,
+        _reserve_market.add_constraints,  # market-stage reserve awards
+        _reserve_market.objective_terms,
         _cumulative_invest.add_constraints,
+        _cumulative_invest.objective_terms,
         _commodity_ladder.add_constraints,
         _commodity_ladder.objective_terms,
         # ── stochastic ties ──

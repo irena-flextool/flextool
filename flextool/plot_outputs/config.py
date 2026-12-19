@@ -18,6 +18,18 @@ DIMENSION_RULES: dict[str, str] = {
     'z': 'years_represented weighted average and collapse (period row only)',
 }
 
+#: Result tables removed in 4.8.0 → the table that holds their results now (storage results moved to tables keyed by
+#: the storage, D4).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
+#: setting is not rewritten.  Results written by an earlier FlexTool are not plotted (``run_record.RESULTS_FORMAT``).
+REMOVED_RESULT_TABLES: dict[str, str] = {
+    'node_state_dt_e': 'storage_state_dt_e',
+    'node_storage_usage_dt_e': 'storage_usage_dt_e',
+    'node_capacity_ed_p': 'storage_capacity_ed_p',
+    'node_cohort_capacity_ed_p': 'storage_cohort_capacity_ed_p',
+    'node_retirement_ed_p': 'storage_retirement_ed_p',
+    'dual_invest_effective_node_d_e': 'dual_invest_effective_storage_d_e',
+}
+
 # Field names for plot settings — used by _is_single_config() to detect config dicts.
 PLOT_FIELD_NAMES = {
     'plot_name', 'map_dimensions_for_plots', 'subplots_per_row', 'legend',
@@ -26,7 +38,7 @@ PLOT_FIELD_NAMES = {
     'time_average_duration', 'xlabel', 'ylabel', 'value_label', 'axis_bounds',
     'axis_scale_min_max',  # backward compat alias for axis_bounds
     'axis_tick_format', 'always_include_zero_in_axis', 'skip_data_with_only_zeroes',
-    'multiply_by', 'full_timeline', 'subplots_by_magnitudes',
+    'multiply_by', 'full_timeline', 'subplots_by_magnitudes', 'fixed_layout',
     'variant',  # used by plot_config_reader to override variant letter derivation
     'color_category', 'color_entity_class',  # color-template hints (chunk D)
     'scenario_rule', 'comparison_overrides',  # comparison-mode add-ons
@@ -60,6 +72,9 @@ class PlotConfig:
     multiply_by: float | None = None
     full_timeline: bool = False
     subplots_by_magnitudes: bool = False
+    # The result viewer keeps the configured subplot columns and all rows of a file on one page: the drawing
+    # width and the free vertical length still shrink to fit the plot area, then it scrolls.
+    fixed_layout: bool = False
     # Hints for the color-template resolver (see flextool.plot_outputs.color_template).
     # Default None means "no hint" — fall back to the tab10/tab20 palette as today.
     color_category: str | None = None
@@ -175,6 +190,10 @@ def flatten_new_format(plots: dict) -> dict:
 
     Already-flat entries (result_key → config dict without group/order)
     pass through unchanged for programmatic callers.
+
+    A result_key of :data:`REMOVED_RESULT_TABLES` gets W-0407, once per key in a run (in the GUI, a session),
+    naming the table that replaces it.  It stays in the output (the config is not rewritten); results of this
+    FlexTool have no such table, and the orchestrator leaves it out of W-0406.
     """
     flat: dict = {}
     for key, value in plots.items():
@@ -196,4 +215,15 @@ def flatten_new_format(plots: dict) -> dict:
         else:
             # Already flat (result_key → config dict) — pass through
             flat[key] = value
+    _warn_removed(flat)
     return flat
+
+
+def _warn_removed(flat: dict) -> None:
+    """W-0407 for each key of *flat* that names a table of :data:`REMOVED_RESULT_TABLES`."""
+    removed = [key for key in flat if key in REMOVED_RESULT_TABLES]
+    if not removed:
+        return
+    from flextool import run_warnings
+    for key in removed:
+        run_warnings.warn("W-0407", key, per_run=True, table=REMOVED_RESULT_TABLES[key])

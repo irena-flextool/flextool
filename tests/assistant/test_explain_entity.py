@@ -27,13 +27,13 @@ PERIODS3 = ["p2020", "p2025", "p2030"]
 NAN = np.nan
 
 
-def _capacity(folder: Path, scenario: str, rows: dict[str, list[tuple]]) -> None:
-    """unit_capacity_ed_p: per unit and period (existing, invested, in_construction, divested, total)."""
-    index = pd.MultiIndex.from_tuples([(u, p) for u in rows for p in PERIODS3], names=["unit", "period"])
+def _capacity(folder: Path, scenario: str, rows: dict[str, list[tuple]], cls: str = "unit") -> None:
+    """<cls>_capacity_ed_p: per entity and period (existing, invested, in_construction, divested, total)."""
+    index = pd.MultiIndex.from_tuples([(u, p) for u in rows for p in PERIODS3], names=[cls, "period"])
     frame = pd.DataFrame([cell for u in rows for cell in rows[u]], index=index,
                          columns=pd.Index(["existing", "invested", "in_construction", "divested", "total"],
                                           name="parameter"))
-    write_result(folder, "unit_capacity_ed_p", frame, scenario)
+    write_result(folder, f"{cls}_capacity_ed_p", frame, scenario)
 
 
 def _by_period(folder: Path, stem: str, scenario: str, data: dict[tuple, list[float]], names: list[str]) -> None:
@@ -87,6 +87,9 @@ def _all_tables(folder: Path) -> None:
     # method does not use it.  Divested 1000 = retire_max_total, which invest_total does not use either.
     _capacity(folder, "all", {"coal_plant": [(2000.0, 250.0, 0.0, 1000.0, 1250.0), (2000.0, 350.0, 0.0, NAN, 1600.0),
                                              (2000.0, 100.0, 0.0, NAN, 1700.0)]})
+    # The storage battery (invest_total, invest_max_total 800 in battery_invest) invests 300 + 300 + 200 = 800.
+    _capacity(folder, "all", {"battery": [(50.0, 300.0, 0.0, NAN, 350.0), (50.0, 300.0, 0.0, NAN, 650.0),
+                                          (50.0, 200.0, 0.0, NAN, 850.0)]}, cls="storage")
 
 
 def _test_a_lot_tables(folder: Path) -> None:
@@ -300,6 +303,33 @@ def test_a_plain_node_has_prices_slacks_and_no_feeders(ectx) -> None:
     assert "node_slack_down_d_e" in out["not_in_run"] and "cost_node_discounted_d_ec" in out["not_in_run"]
 
 
+def test_a_storage_node_shows_its_storage_and_a_storage_reads_its_nodes_results(ectx) -> None:
+    """Scenario all: battery is a storage on its own node battery (storage__node), the alternative battery_invest
+    (ranked last) gives unit_size_energy 1 and number_of_existing_storages 50, battery storage_method
+    node_is_the_storage.  The name is the node's (which lists its storage with the storage's parameters and shows
+    the storage's results with the node's); asked as a storage, the inputs are the storage's, its node a
+    membership, and its results the storage_* tables (not the node's)."""
+    out = _call(ectx, entity="battery", run="all_1")
+    assert out["entity_class"] == "node"
+    links = {link["entity_class"]: link for link in out["links"]}
+    storage = {row[0]: row for row in links["storage"]["parameters"]}
+    assert links["storage"]["entity"] == ["battery"]
+    assert storage["storage_method"][1] == "node_is_the_storage"
+    assert storage["unit_size_energy"][1::2] == [1.0, "battery_invest"]
+    # The storage's capacity is shown with its node's results: the hints read the storage's invest_method and limits.
+    assert out["capacity"]["table"] == "storage_capacity_ed_p"
+    assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
+
+    out = _call(ectx, entity="battery", entity_class="storage", run="all_1")
+    assert out["entity_class"] == "storage"
+    rows = {row[0]: row for row in out["inputs"]["rows"]}
+    assert rows["number_of_existing_storages"][1::2] == [50.0, "battery_invest"]
+    assert rows["unit_size_energy"][1::2] == [1.0, "battery_invest"]
+    assert out["memberships"]["storage__node"] == [["battery", "battery"]]
+    assert "storage_state_dt_e" in out["not_in_run"] and "node_slack_down_d_e" not in out["not_in_run"]
+    assert any("equal to invest_max_total (800)" in h for h in out["hints"]), out["hints"]
+
+
 # ---------------------------------------------------------------------------------------------------------
 # Inputs
 
@@ -338,7 +368,7 @@ def test_unknown_names_other_scenarios_and_other_classes(ectx) -> None:
     message = _refused(ectx, entity="coal_plant", run="multi_year_1", scenario="all")
     assert message.startswith('The result folder "multi_year_1" is a run of scenario "multi_year", not of "all".')
     message = _refused(ectx, entity="wind_coal", run="multi_year_1")
-    assert "not a unit, connection or node" in message and '"group"' in message
+    assert "not a unit, connection, node or storage" in message and '"group"' in message
     message = _refused(ectx, entity="coal_plant")
     assert message.startswith("explain_entity needs a result folder") and '"multi_year_1"' in message
     message = _refused(ectx, entity="coal_plant", scenario="no_such_scenario")
@@ -724,6 +754,36 @@ def test_an_entity_gone_from_changed_inputs_is_explained_from_the_results(explai
     # Without the change, a name the input data does not have is refused as before.
     os.utime(db, (time.time() - 7200, time.time() - 7200))
     assert "No entity named" in _refused(make_context(project), entity="gone_unit", run="multi_year_1")
+
+
+@pytest.mark.parametrize("inputs", ["changed", "unreadable"])
+def test_a_storage_on_its_own_node_resolves_to_the_node_from_the_results(explain_project: Path, tmp_path: Path,
+                                                                        inputs: str) -> None:
+    """A storage on its own node (the migrated shape) whose name the input data no longer has (changed after the
+    run) or that cannot be read at all: the results have the name in the node tables (slack) and in the storage
+    tables (capacity), and the name is the node, which shows the storage's results, as with readable inputs.
+    The capacity row is the frame written here: existing 50, total 50 in each period."""
+    import os
+    import time
+
+    project = make_project(tmp_path / "p", explain_project / "input_sources" / "tests.sqlite")
+
+    def tables(folder: Path) -> None:
+        _capacity(folder, "multi_year", {"gone_bat": [(50.0, NAN, 0.0, NAN, 50.0)] * 3}, cls="storage")
+        _by_period(folder, "node_slack_up_d_e", "multi_year", {("gone_bat",): [0.0, 0.0, 0.0]}, ["node"])
+        _by_period(folder, "node_slack_down_d_e", "multi_year", {("gone_bat",): [0.0, 0.0, 0.0]}, ["node"])
+
+    record_run(project, "multi_year_1", "multi_year", succeed_writing(tables))
+    db = project / "input_sources" / "tests.sqlite"
+    if inputs == "changed":
+        later = time.time() + 3600
+        os.utime(db, (later, later))
+    else:
+        db.write_bytes(b"not a database")
+    out = _call(make_context(project), entity="gone_bat", run="multi_year_1")
+    assert out["entity_class"] == "node"
+    assert out["capacity"]["table"] == "storage_capacity_ed_p"
+    assert out["capacity"]["rows"][0] == ["p2020", 50.0, None, None, 0.0, 50.0]
 
 
 def test_one_scan_of_the_runs_per_call(ectx, monkeypatch) -> None:

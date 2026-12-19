@@ -480,6 +480,9 @@ def write_outputs_for_solve(
             # The objective constant the solver's own objective leaves out
             # (absent on a polar-high whose HiGHS handle includes it).
             obj_offset=float(getattr(sol, "obj_offset", 0.0) or 0.0),
+            # The values with the solver noise snapped (_solution_noise.snap_solution) and their floors.
+            col_value=sol.col_value,
+            noise_floors=getattr(sol, "flextool_noise_floors", None),
         )
     except Exception as exc:  # noqa: BLE001
         _logger.warning(
@@ -496,6 +499,15 @@ def write_outputs_for_solve(
     except Exception as exc:  # noqa: BLE001
         _logger.error("capacity margin report failed for solve '%s': %s", solve_name, exc)
 
+    # The CO2 plan of an upper solve and the limits of the rolls that follow it (co2_max_nested_method).
+    try:
+        from flextool.engine.output._co2_plan import write_co2_plan_report
+
+        write_co2_plan_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                              work_folder=work_folder)
+    except Exception as exc:  # noqa: BLE001
+        _logger.error("CO2 plan report failed for solve '%s': %s", solve_name, exc)
+
     # The capacity of each cohort over the solve's periods (unioned with the last solve winning a period).
     from flextool.engine.output._cohort_capacity import write_cohort_capacity
 
@@ -509,6 +521,22 @@ def write_outputs_for_solve(
         write_reserve_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
     except Exception as exc:  # noqa: BLE001
         _logger.error("reserve requirement report failed for solve '%s': %s", solve_name, exc)
+
+    # The compliance fees of the priced limits: the deviations and their fees over the realized rows (unioned with
+    # the last solve winning a row).
+    try:
+        from flextool.engine.output._priced_limits_report import write_priced_limits_report
+
+        write_priced_limits_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider,
+                                   work_folder=work_folder)
+    except Exception as exc:  # noqa: BLE001
+        _logger.error("priced limits report failed for solve '%s': %s", solve_name, exc)
+
+    # The fixes of earlier market stages this roll's last-resort slacks broke, and their cost (the cost tables'
+    # fix slack penalty lines; a roll without such a slack writes nothing).
+    from flextool.engine.output._market_report import write_fix_slack_report
+
+    write_fix_slack_report(sol, flex_data, output_dir=output_dir, solve_name=roll_name, provider=provider)
 
     try:
         write_all_handoffs(

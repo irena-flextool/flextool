@@ -358,7 +358,7 @@ def test_rp_blocks_with_step(tmp_path_factory) -> None:
             ["timeset", "rpg", "timeset_duration", _pmap({"t0001": 24.0, "t0049": 24.0}, "time")],
             ["timeset", "rpg", "representative_period_weights", b64(rpw, "map")],
             ["solve", "y2020_2day_dispatch", "period_timeset", _pmap({"p2020": "rpg"})],
-            ["node", "battery", "storage_binding_method", b64("bind_within_period_blended_weights", "str")],
+            ["storage", "battery", "storage_binding_method", b64("bind_within_period_blended_weights", "str")],
             ["solve", "y2020_2day_dispatch", "new_stepduration", b64(2.0, "float")]]
     step = _last(_run(tmp_path_factory, "agg_rp", vals, BATTERY + ["coal"], entities=[["timeset", "rpg", None]]))
     fd = step.flex_data

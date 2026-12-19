@@ -21,17 +21,23 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "benders_max_iter": ("benders_max_iter",),
     "benders_tolerance": ("benders_tolerance",),
     "contains_solves": ("contains_solves",),
+    "decision_offset": ("decision_offset",),
     "decomposition": ("decomposition",),
     "dispatch_realization_method": ("dispatch_realization_method",),
-    "fix_storage_periods": ("fix_storage_periods",),
+    "fixes": ("fixes",),
+    "fixing_duration": ("fixing_duration",),
+    "plans_to_lower_solve_periods": ("plans_to_lower_solve_periods",),
     "invest_periods": ("invest_periods",),
     "invest_solve_branching_method": ("invest_solve_branching_method",),
+    "lead_time": ("lead_time",),
+    "market_stages": ("market_stages",),
     "new_stepduration": ("timeline.new_step_durations",),
     "period_timeset": ("timesets_used_by_solves",),
     "realized_invest_periods": ("realized_invest_periods",),
     "realized_periods": ("realized_periods",),
     "reduce_system_detail_method": ("reduce_system_detail_method",),
     "reduce_unit_detail_method": ("reduce_unit_detail_method",),
+    "representative_period_storage_window": ("rp_storage_window",),
     "rolling_duration": ("rolling_times",),
     "rolling_solve_horizon": ("rolling_times",),
     "rolling_solve_jump": ("rolling_times",),
@@ -42,11 +48,10 @@ SCHEMA_FIELDS: dict[str, tuple[str, ...]] = {
     "solver_mip_gap": ("solver_configs",),
     "solver_precommand": ("solver_settings.precommand",),
     "stochastic_branches": ("stochastic_branches",),
-    "timeline_hole_multiplier": ("hole_multipliers",),
     "years_represented": ("solve_period_years_represented",),
 }
 
-PERIOD_LISTS = ("invest_periods", "realized_periods", "realized_invest_periods", "fix_storage_periods")
+PERIOD_LISTS = ("invest_periods", "realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
 
 
 def test_every_schema_solve_parameter_is_classified():
@@ -86,12 +91,19 @@ def _all_parameters() -> list:
         ["benders_max_iter", scm.pack(7.0, "float")],
         ["benders_tolerance", scm.pack(0.01, "float")],
         ["contains_solves", scm.array(["child"])],
+        ["decision_offset", scm.pack(12.0, "float")],
         ["decomposition", scm.pack("benders", "str")],
-        ["dispatch_realization_method", scm.pack("separate_dispatch", "str")],
+        ["dispatch_realization_method", scm.pack("within_solve", "str")],
+        ["fixes", scm.pack(scm.pmap([("online", "all")]), "map")],
+        ["fixing_duration", scm.pack(24.0, "float")],
         ["invest_solve_branching_method", scm.pack("investments_after_reveal_period", "str")],
+        ["lead_time", scm.pack(1.0, "float")],
+        # On a solve that is no market design: read (and copied), not used.
+        ["market_stages", scm.array(["child"])],
         ["new_stepduration", scm.pack(2.0, "float")],
         ["reduce_system_detail_method", scm.pack("reserves", "str")],
         ["reduce_unit_detail_method", scm.pack("integers", "str")],
+        ["representative_period_storage_window", scm.pack(24.0, "float")],
         ["rolling_duration", scm.pack(4.0, "float")],
         ["rolling_solve_horizon", scm.pack(2.0, "float")],
         ["rolling_solve_jump", scm.pack(1.0, "float")],
@@ -101,7 +113,6 @@ def _all_parameters() -> list:
         ["solver_mip_gap", scm.pack(0.2, "float")],
         ["solver_precommand", scm.pack("echo", "str")],
         ["stochastic_branches", scm.pack(stochastic, "map")],
-        ["timeline_hole_multiplier", scm.pack(2.0, "float")],
     ]
 
 
@@ -113,18 +124,18 @@ def _split_params(trigger: str | None) -> tuple[str, ...]:
     return (trigger, "realized_invest_periods") if trigger == "invest_periods" else (trigger,)
 
 
-def _spec(trigger: str | None) -> dict:
+def _spec(trigger: str | None, mode: str = "rolling_window") -> dict:
     """Model A whose solve ``inv`` sets every schema solve parameter: the period lists over both periods (1-D),
-    except the :func:`_split_params` of *trigger*, the 2-D map ``{p1: [p1], p2: [p2]}``; solve_mode
-    rolling_window (the last row wins over model A's single_solve)."""
+    except the :func:`_split_params` of *trigger*, the 2-D map ``{p1: [p1], p2: [p2]}``; solve_mode *mode* (the
+    last row wins over model A's single_solve)."""
     spec = scm.model_a("split", split_params=_split_params(trigger),
                        solve_rows=_all_parameters() + [
-                           ["fix_storage_periods", scm.two_d({p: [p] for p in scm.PERIODS})
-                            if trigger == "fix_storage_periods" else scm.array(list(scm.PERIODS))]])
+                           ["plans_to_lower_solve_periods", scm.two_d({p: [p] for p in scm.PERIODS})
+                            if trigger == "plans_to_lower_solve_periods" else scm.array(list(scm.PERIODS))]])
     spec["entities"].append(["solve", "child", None])
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "solve_mode"]:
-            row[3] = scm.pack("rolling_window", "str")
+            row[3] = scm.pack(mode, "str")
     return spec
 
 
@@ -194,7 +205,7 @@ def test_a_split_solve_has_every_parameter_of_its_database_solve(tmp_path, trigg
 
     sc, tc, reader = _load(_spec(trigger), tmp_path)
     assert sc.model_solve["flextool"] == ["inv_p1", "inv_p2"]
-    own_fields = {"invest_periods", "realized_periods", "realized_invest_periods", "fix_storage_periods",
+    own_fields = {"invest_periods", "realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods",
                   "timesets_used_by_solves",
                   "stochastic_branches"}
     for p in scm.PERIODS:
@@ -234,14 +245,16 @@ def test_a_split_solve_has_every_parameter_of_its_database_solve(tmp_path, trigg
 
 
 def test_the_realization_solve_has_every_parameter_except_the_dropped_ones(tmp_path):
-    """The realization solve gets every field of its parent except ``REALIZATION_SOLVE_DROPS`` (and the
-    never-copied ``solver_precommand``): solve_mode is the parent's (rolling_window here), its realized window is
-    the parent's; the solver, its arguments and gap, scaling, the detail levels, years_represented and the rolling
-    times are copied.  The reader half drops ``REALIZATION_SOLVE_DROPPED_PARAMS`` and copies every other row."""
+    """The realization solve (the engine adds one to a single solve only) gets every field of its parent except
+    ``REALIZATION_SOLVE_DROPS`` (and the never-copied ``solver_precommand``): solve_mode single_solve, its realized
+    window is the parent's (both periods realized here, so the whole period list); the solver, its arguments and
+    gap, scaling, the detail levels, years_represented and the rolling times are copied, and a field the parent has
+    no entry in (``roll_counter`` of a single solve) the realization solve has none in either.  The reader half
+    drops ``REALIZATION_SOLVE_DROPPED_PARAMS`` and copies every other row."""
     from flextool.engine.input._solve_config import NOT_COPIED_FIELDS, REALIZATION_SOLVE_DROPS
     from flextool.engine.input._spinedb_reader import SpineDbReader
 
-    sc, tc, reader = _load(_spec(None), tmp_path)
+    sc, tc, reader = _load(_spec(None, "single_solve"), tmp_path)
     parent, sibling = "inv", "inv__realized_dispatch"
     before = copy.deepcopy(sc.model_solve)
     sc.spawn_realized_dispatch_sibling(parent, sibling)
@@ -255,8 +268,9 @@ def test_the_realization_solve_has_every_parameter_except_the_dropped_ones(tmp_p
             if name in REALIZATION_SOLVE_DROPS or name in NOT_COPIED_FIELDS:
                 assert sibling not in values, (par, name)
             else:
-                assert values[sibling] == values[parent], (par, name)
-    assert sc.solve_modes[sibling] == "rolling_window"
+                assert (sibling in values) == (parent in values), (par, name)
+                assert values.get(sibling) == values.get(parent), (par, name)
+    assert sc.solve_modes[sibling] == "single_solve"
     parent_rows, rows = _reader_values(reader, parent), _reader_values(reader, sibling)
     assert set(rows) == set(parent_rows) - set(SpineDbReader.REALIZATION_SOLVE_DROPPED_PARAMS)
     assert all(rows[par] == parent_rows[par] for par in rows)

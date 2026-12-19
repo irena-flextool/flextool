@@ -44,7 +44,7 @@ _V83_READ = ("startup_method", "conversion_method", "piecewise_linear_efficiency
              "min_uptime", "min_downtime")
 #: The behaviour-change marker of part 1 (W-0634).
 V83_MIN_TIME_MARKER = "minimum_time_method_written"
-_V83_MEMBER_MESSAGE = ("A version 83 upgrade step changed an existing member of the value list {list} ({members}); "
+_V83_MEMBER_MESSAGE = ("A version {version} upgrade step changed an existing member of the value list {list} ({members}); "
                        "the upgrade stops so that no default or value changes with it. The file was restored from "
                        "the backup. Please report this.")
 
@@ -79,8 +79,8 @@ def _v83_scenarios_text(scenarios) -> str:
     return f"scenario{'s' if len(scenarios) > 1 else ''} {', '.join(scenarios)}"
 
 
-def _v83_check_members(db, name: str, before: dict, removed=frozenset()) -> None:
-    """The v83 member guard: every member of the value list *name* in *before* (:func:`_list_members`, taken before
+def _v83_check_members(db, name: str, before: dict, removed=frozenset(), *, version: int = 83) -> None:
+    """The member guard of a step that removes list members (v83, v88): every member of the value list *name* in *before* (:func:`_list_members`, taken before
     the part) that the part does not remove on purpose (*removed*: database ids) is still there with the same
     ``(list, value, type)``, and every id of *removed* is gone.  Raises :class:`FlexToolMigrationError` (before the
     step's commit) otherwise."""
@@ -89,7 +89,8 @@ def _v83_check_members(db, name: str, before: dict, removed=frozenset()) -> None
                      for i, (_lst, v, t) in before.items()
                      if (i in after if i in removed else after.get(i) != (_lst, v, t)))
     if changed:
-        raise FlexToolMigrationError(_V83_MEMBER_MESSAGE.format(list=name, members=", ".join(changed)))
+        raise FlexToolMigrationError(_V83_MEMBER_MESSAGE.format(version=version, list=name,
+                                                                members=", ".join(changed)))
 
 
 def _v83_is_time(value) -> bool:
@@ -378,7 +379,7 @@ def _v83_startup_texts() -> dict[tuple[str, str], tuple[str, str]]:
     return out
 
 
-def _v83_check_no_references(db, list_name: str, removing: dict) -> None:
+def _v83_check_no_references(db, list_name: str, removing: dict, *, version: int = 83) -> None:
     """Before members of the value list *list_name* are removed (*removing*: ``{mapped id: parsed value}``), check that
     nothing still refers to them: no default of any definition and no value of a definition on the list holds a
     reference to one, or (a plain string) its value.  At the commit a removed member's id is reused by a member added
@@ -398,7 +399,7 @@ def _v83_check_no_references(db, list_name: str, removing: dict) -> None:
                 left.append(f"{_describe_pv(pv)} ({pdef['name']})")
     if left:
         raise FlexToolMigrationError(
-            f"A version 83 upgrade step would remove the member(s) {', '.join(sorted(map(repr, names)))} of the value "
+            f"A version {version} upgrade step would remove the member(s) {', '.join(sorted(map(repr, names)))} of the value "
             f"list {list_name} while still in use ({'; '.join(left)}); the upgrade stops so that no default or value "
             "changes with it. The file was restored from the backup. Please report this.")
 

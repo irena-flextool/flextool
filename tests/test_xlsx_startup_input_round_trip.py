@@ -10,13 +10,14 @@ as an ordinary entity (only the engine hides a ``startup_only`` arc).
 from __future__ import annotations
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Map, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
@@ -38,7 +39,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set]:
     src = out / "src.sqlite"
     initialize_database(str(MASTER_TEMPLATE), str(src))
     src_url = f"sqlite:///{src}"
-    with DatabaseMapping(src_url) as db:
+    with open_database_mapping(src_url) as db:
         for cls, byname in ENTITIES:
             db.add_entity(entity_class_name=cls, entity_byname=byname)
         for cls, byname, name, value in VALUES:
@@ -54,7 +55,7 @@ def round_tripped(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, set]:
     rt_url = f"sqlite:///{rt}"
     sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
     write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
-    with DatabaseMapping(rt_url) as db:
+    with open_database_mapping(rt_url) as db:
         values = {(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]):
                   from_database(p["value"], p["type"]) for p in db.get_parameter_value_items()}
         entities = {(e["entity_class_name"], tuple(e["entity_byname"])) for e in db.get_items("entity")}

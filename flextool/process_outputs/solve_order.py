@@ -83,16 +83,17 @@ _ROLL_SUFFIX = re.compile(r"_roll_\d+$")
 INVESTMENT_PERIOD_TABLES: frozenset[str] = frozenset({
     "unit_capacity_ed_p",
     "connection_capacity_ed_p",
-    "node_capacity_ed_p",
+    "storage_capacity_ed_p",
+    "storage_flow_capacity_ed_p",
     "unit_cohort_capacity_ed_p",
     "connection_cohort_capacity_ed_p",
-    "node_cohort_capacity_ed_p",
+    "storage_cohort_capacity_ed_p",
     "unit_retirement_ed_p",
     "connection_retirement_ed_p",
-    "node_retirement_ed_p",
+    "storage_retirement_ed_p",
     "dual_invest_effective_unit_d_e",
     "dual_invest_effective_connection_d_e",
-    "dual_invest_effective_node_d_e",
+    "dual_invest_effective_storage_d_e",
     "nodeGroup_slack_capacity_margin_d_g",
 })
 
@@ -115,6 +116,8 @@ def period_solve_labels(
     row: the last complete solve that realized the period's dispatch.  For a table of
     :data:`INVESTMENT_PERIOD_TABLES`, the periods of ``invest_solve_period`` (``(solve, period)`` rows of the
     realized investments) are labelled by the last complete solve that realized the period's investments instead.
+    A period no solve realized the dispatch of (only its investments: a Benders solve without its final solve
+    result) is labelled by the solve of its investments in every table.
     """
     labels: dict[str, str] = {}
     for source in (solve_period,
@@ -124,4 +127,8 @@ def period_solve_labels(
         for solve, period in zip(source.get_level_values("solve"),
                                  source.get_level_values("period")):
             labels[period] = complete_solve_name(solve)
+    if invest_solve_period is not None and len(invest_solve_period) > 0:
+        for solve, period in zip(invest_solve_period.get_level_values("solve"),
+                                 invest_solve_period.get_level_values("period")):
+            labels.setdefault(period, complete_solve_name(solve))
     return labels

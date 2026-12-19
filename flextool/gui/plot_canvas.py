@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import tkinter as tk
+from collections.abc import Callable
 from pathlib import Path
 from tkinter import ttk
 
@@ -75,6 +76,9 @@ class PlotCanvas(ttk.Frame):
         self._cache = PlotCache()
         self._last_widget_size: tuple[int, int] = (0, 0)
         self._resize_pending: str | None = None
+        #: Called (no arguments) after a resize changed the plot area's width or height; the result viewer uses it
+        #: to re-fit the figure to the area (``fit_area.fit_to_area``).
+        self.on_size_changed: Callable[[], None] | None = None
         self._natural_size_inches: tuple[float, float] = (6.0, 4.0)
 
         # Render figures at a DPI that sizes the plot text to the plot
@@ -146,6 +150,16 @@ class PlotCanvas(ttk.Frame):
         toolbar_frame = ttk.Frame(self)
         toolbar_frame.grid(row=2, column=0, columnspan=2, sticky="ew")
         self._toolbar = NavigationToolbar2Tk(self._canvas, toolbar_frame)
+        # The toolbar's x/y readout font is a 10-pt Font of matplotlib's own, set back to 10 pt at every
+        # _rescale: give it the GUI's size for 10 pt (pixels where Xft would draw points at another DPI).
+        self._fit_toolbar_font()
+        rescale = self._toolbar._rescale
+
+        def _rescale_keep_font() -> None:
+            rescale()
+            self._fit_toolbar_font()
+
+        self._toolbar._rescale = _rescale_keep_font
         self._toolbar.update()
 
         # ── Hover tooltip for middle-truncated bar tick labels ──────
@@ -172,8 +186,9 @@ class PlotCanvas(ttk.Frame):
         self._scroll_canvas.unbind_all("<Button-4>")
         self._scroll_canvas.unbind_all("<Button-5>")
 
-    # Plot text is drawn this much bigger than the plot tree's text ("one size bigger").
-    _TEXT_TO_TREE_RATIO = 1.1
+    # Plot text is drawn this size relative to the plot tree's text: the same size.  (1.1 made the plots a tenth
+    # larger when the GUI text on Linux stayed at its 96-DPI size; now it follows the desktop's text scaling.)
+    _TEXT_TO_TREE_RATIO = 1.0
     # The plot tree's style; its font is the reference the plot text is sized to.
     _REFERENCE_STYLE = "PlotTree.Treeview"
 
@@ -207,11 +222,10 @@ class PlotCanvas(ttk.Frame):
         pixel em of the plot tree's font: the figure layout is calibrated in inches at fixed point sizes, so
         only the DPI changes and the whole figure scales with the GUI text.
 
-        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: on Linux/X11 the X
-        server can report a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, Tk takes the
-        X server's value while the themed fonts are given in pixels, and the plots came out about twice too big;
-        on Windows ``apply_dpi_scaling`` deliberately keeps ``tk scaling`` below the system DPI.  The font the
-        user actually reads is the reference that holds on every platform.
+        Neither ``winfo_fpixels('1i')`` nor the OS system DPI is a reliable reference: the X server can report
+        a DPI (e.g. 208 on a 4K panel) different from the desktop's ``Xft.dpi``, the user's font size setting
+        changes the point fonts but not the theme's pixel fonts, and on macOS Tk's logical 72 DPI is not the
+        screen's.  The font the user actually reads is the reference that holds on every platform.
         """
         default = float(matplotlib.rcParams.get("figure.dpi", 100))
         em_px = self._reference_font_em_px()
@@ -326,6 +340,36 @@ class PlotCanvas(ttk.Frame):
         if abs(w - old_w) > 4 or abs(h - old_h) > 4:
             self._cache.clear()
             self._last_widget_size = (w, h)
+            if self.on_size_changed is not None:
+                self.on_size_changed()
+
+    def _fit_toolbar_font(self) -> None:
+        from flextool.gui.ui_metrics import font_size
+
+        font = getattr(self._toolbar, "_label_font", None)
+        if font is not None:
+            try:
+                font.configure(size=font_size(self, 10))
+            except tk.TclError:
+                pass
+
+    def available_size_in(self) -> tuple[float, float] | None:
+        """The ``(width, height)`` of the plot area in inches at the DPI the next figure is drawn at (what it may
+        take without scroll bars), or ``None`` before the area is laid out.  Measured as if both scroll bars showed:
+        a figure larger than the area in one direction gets one, which narrows the area in the other without a
+        resize event."""
+        w = self._scroll_canvas.winfo_width()
+        h = self._scroll_canvas.winfo_height()
+        if w < 2 or h < 2:
+            return None
+        if not self._vscroll.winfo_ismapped():
+            w -= self._vscroll.winfo_reqwidth()
+        if not self._hscroll.winfo_ismapped():
+            h -= self._hscroll.winfo_reqheight()
+        dpi = self._detect_system_dpi()
+        if dpi <= 0:
+            return None
+        return max(w, 1) / dpi, max(h, 1) / dpi
 
     def _size_and_draw(self) -> None:
         """Set the figure to its natural pixel size, update scroll region, draw."""

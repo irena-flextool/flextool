@@ -17,7 +17,7 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import coef, row_bounds, row_terms, step_of
-from tests.engine._unit_db import CHP, COAL, PLANT, b64, build, make_db, run, unitsize, utf8
+from tests.engine._unit_db import CHP, COAL, PLANT, b64, build, inactive, make_db, run, unitsize, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -91,7 +91,7 @@ def test_startup_step_limited_to_su(start_case) -> None:
 
 def test_startup_step_integer(tmp_path_factory) -> None:
     """The same with binary online variables: the _integer rows carry the reduction."""
-    step = _last(_solve(tmp_path_factory, "su_int", _uc(method="integer_fix_in_uc") + _ramp()
+    step = _last(_solve(tmp_path_factory, "su_int", _uc(method="integer") + _ramp()
                         + _demand({i: 0.0 for i in range(1, 11)}, 400.0)))
     rows = row_terms(build(step.flex_data), "maxFlow_online_integer", ARC)
     assert rows
@@ -175,7 +175,7 @@ def test_input_side_reduction_lets_a_unit_start_at_min_load(tmp_path_factory) ->
     vals = (_uc(CHP, 0.3) + _ramp(0.002, cls="unit__inputNode", rel=[CHP, COAL])
             + [["unit", CHP, "conversion_method", b64("min_load_efficiency", "str")],
                ["unit", CHP, "efficiency_at_min_load", b64(0.6, "float")],
-               ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+               inactive("constraint", "coal_chp_fix"),
                ["node", "heat", "inflow", b64(0.0, "float")]]
             + _demand({i: 0.0 for i in range(1, 11)}, 300.0))
     step = _last(_solve(tmp_path_factory, "su_chp", vals, chain=("init", "west", "coal_chp", "heat")))
@@ -285,7 +285,7 @@ def _chp_mle(avail: float, *, ramp: bool, extra=None) -> list:
             + [["unit", CHP, "conversion_method", b64("min_load_efficiency", "str")],
                ["unit", CHP, "efficiency_at_min_load", b64(0.6, "float")],
                ["unit", CHP, "availability", b64(avail, "float")],
-               ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+               inactive("constraint", "coal_chp_fix"),
                ["node", "heat", "inflow", b64(0.0, "float")],
                ["node", "west", "inflow", _tmap({f"t{i:04d}": -3000.0 for i in range(1, 49)})]])
     if ramp:
@@ -343,7 +343,6 @@ def test_consume_more_row_at_derated_full_output(tmp_path_factory) -> None:
     res = [["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only", "str")],
            ["reserve__upDown__group", grp, "reservation", b64(1.0, "float")],
            ["reserve__upDown__group", grp, "penalty_reserve", b64(1.0, "float")],
-           ["reserve__upDown__unit__node", ["rf", "down", CHP, COAL], "is_enabled", b64("yes", "str")],
            ["reserve__upDown__unit__node", ["rf", "down", CHP, COAL], "max_share", b64(1.0, "float")],
            ["reserve__upDown__unit__node", ["rf", "down", CHP, COAL], "reliability", b64(1.0, "float")]]
     step = _last(_solve(tmp_path_factory, "av_res", _chp_mle(0.8, ramp=False, extra=res),

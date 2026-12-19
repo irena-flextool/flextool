@@ -7,35 +7,35 @@
 
 First, a new *heat* `node` is added with the necessary parameters. The `nodes` can be used for energy form of energy or matter, so the heat demand node does not differ from the electricity demand node. 
 
-The *heat* `node` needs to be added to an alternative in the `Entity Alternative` sheet. 
+`node` entities are off by default, so the *heat* `node` needs to be turned on in an alternative: in the Spine database editor's *Entity alternative* dock, the example sets *heat* active in the alternative *heat*.
 
 The required parameters are:
 
 - `node_type`: balance
-- `inflow`: Map for the heat demand (negative) [MW]
-- `penalty_up`: a large number to prefer not creating energy from nowhere
-- `penalty_down`: a large number to prefer not creating energy from nowhere
+- `inflow`: the heat demand as a negative number [MW]: a constant −300 in the example (a time series also works)
+- `penalty_up`: the price of the upward slack, energy created from nowhere (energy not served) [CUR/MWh]: 100 in the example
+- `penalty_down`: the price of the downward slack, excess energy that is dumped [CUR/MWh]: 50 in the example
 
-The heating systems tend to have some level of storage capability, so one could also add storage parameters to the node as well, but here they are not used.
+The heating systems tend to have some level of storage capability, so one could also add a storage on the node (`storage__node`) as well, but here it is not used.
 
 Then the *coal_chp* `unit` is made with a high `efficiency` parameter, since CHP units convert fuel energy to power and heat at high overall rates. In FlexTool, `efficiency` is a property of the unit - it demarcates at what rate the sum of inputs is converted to the sum of outputs. However, without any additional constraints, the `unit` is free to choose in what proportion to use inputs and in what proportion to use outputs. In units with only one input and output, this freedom does not exist, but in here, the *coal_chp* needs to be constrained as otherwise the unit could produce only electricity and no heat at 90% efficiency, which is not feasible. 
 
-This CHP plant is an another example where the user defined `constraint` (see the last equation in the previous example) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it turns *coal_chp_fix* off (`is_enabled` *no*) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains.
+This CHP plant is an another example where the user defined `constraint` (see [user constraints](../reference/user_constraints.md)) is used to achieve the desired behaviour. In a backpressure CHP, heat and power outputs are fixed - increase one of them, and you must also increase the other. In an extraction CHP plant the relation is more complicated - there is an allowed operating area between heat and power. Both can be represented in FlexTool, but here a backpressure example is given. An extraction plant would require two or more *greater_than* and/or *less_than* `constraints` to define an operating area: the extraction CHP of [How to model cogeneration with desalination](#how-to-model-cogeneration-with-desalination) is built this way. The shipped *coal_chp_extraction* alternative takes another way: it makes *coal_chp_fix* inactive (an entity alternative) and shapes the operating area with `conversion_flow_coeff` and `capacity_max_coeff` on the outputs, as the next paragraph explains. User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 For extraction CHP specifically, the `unit__inputNode` / `unit__outputNode` coefficients interact. `conversion_flow_coeff` multiplies into the edge's contribution in the conversion equation (`conversion_indirect`) — a higher coefficient means more input energy per unit of that edge's output, so a premium electricity output might use `conversion_flow_coeff = 2` while a byproduct heat output uses `0.2`. The unit capacity caps the sum of the outputs, and `capacity_max_coeff` on an output adds a per-output upper cap. With a minimum load (`min_load` plus a `startup_method`), the floor `electricity + heat >= min_load × online capacity` applies once, to the sum of the outputs, so both the pure-condensing mode (heat = 0) and the pure-heat mode (electricity = 0) remain available while online with the default coefficients. Only if an output must carry part of the minimum load on its own, set `capacity_min_coeff` on that output (e.g. 1 on electricity: `electricity >= min_load × online capacity`, which rules out the pure-heat mode). On the inputs, `input_share_max` limits the share of the full-load input a single input may supply (default 1: no effective limit) and `input_share_min` sets the smallest share of the current input an input must supply while the unit runs (default 0). Without the capacity-coefficient split, each output would be capped individually at `conversion_flow_coeff × capacity`, which prevents the model from using the full operating envelope.
 
 Electricity and heat outputs are fixed by adding a new `constraint` *coal_chp_fix* where the heat and power co-efficients are fixed. You need to create the two entities `unit__outputNode`, for *coal_chp--heat* and *coal_chp--west*. As can be seen in the bottom part of the figure below, the `constraint_flow_coeff` parameter for the *coal_chp--heat* and *coal_chp--west* is set as a map value where the `constraint` name matches with the *coal_chp_fix* `constraint` entity name. The values are set so that the constraint equation forces the heat output to be twice as large as the electricity output.
 
-Create constraint *coal_chp_fix*, add it to an alternative in the `Entity Alternative` sheet and add parameters:
+Create constraint *coal_chp_fix* and add parameters (`constraint` entities are active by default, so the constraint needs no entity alternative; the example has none):
 
 - `sense`: equal
 - `constant`: 0.0
 
-Create `unit_outputNode` (coal_chp|heat):
+Create `unit__outputNode` (coal_chp|heat):
 
 - `constraint_flow_coeff` : *coal_chp_fix*, -0.5
 
-Create `unit_outputNode` (coal_chp|west):
+Create `unit__outputNode` (coal_chp|west):
 
 - `constraint_flow_coeff` : *coal_chp_fix*, 1
 
@@ -49,6 +49,8 @@ Again, the negative value can be turned positive by arranging it to the right si
 ![Add CHP](../img/tutorial/coal_chp.png)
 
 ## How to model cogeneration with desalination
+
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(examples.sqlite scenarios: desal_backpressure, desal_extraction, desal_ro_invest, desal_water_storage)**
 ***init - west - coal - desal_system - (one desalination alternative)***
@@ -69,7 +71,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 | *desal_system* | `unit__outputNode` (*bp_chp*, *desal_heat*) | `constraint_flow_coeff` | (*bp_chp_ratio* \| −0.5) |
 | *desal_system* | `unit` *med_desal* | `conversion_method`, `efficiency`, `existing` | *constant_efficiency*, 12 [m³/MWh], 3000 [m³/h] |
 
-**Entities.** *desal_system* turns on the nodes *desal_heat* and *water* and the units *bp_chp* and *med_desal* (Entity Alternative). *bp_chp* has a `unit__inputNode` (*bp_chp*, *coal_market*) and two `unit__outputNode` entities, (*bp_chp*, *west*) and (*bp_chp*, *desal_heat*). *med_desal* has a `unit__inputNode` (*med_desal*, *desal_heat*) and a `unit__outputNode` (*med_desal*, *water*).
+**Entities.** *desal_system* turns on the nodes *desal_heat* and *water* and the units *bp_chp* and *med_desal* (in the *Entity alternative* dock). *bp_chp* has a `unit__inputNode` (*bp_chp*, *coal_market*) and two `unit__outputNode` entities, (*bp_chp*, *west*) and (*bp_chp*, *desal_heat*). *med_desal* has a `unit__inputNode` (*med_desal*, *desal_heat*) and a `unit__outputNode` (*med_desal*, *water*).
 
 **The results.** The results per hour are the same in all 48 hours. The objective is the cost per hour × 8760 / 10⁶ (the 48 hours scaled to a year).
 
@@ -87,13 +89,13 @@ Again, the negative value can be turned positive by arranging it to the right si
 
 **What it does.** *med_desal* makes 12 m³ of water per MWh of heat, so 3000 m³/h needs 250 MW of heat. *bp_chp_ratio* is power − 0.5 × heat = 0, so heat = 2 × power, as in the [CHP example](#how-to-create-combined-heat-and-power-chp). The water demand therefore fixes the CHP: heat 250 MW, power 125 MW and fuel (125 + 250) / 0.85 = 441.18 MW. *coal_plant* makes the other 175 MW. This is the demand-driven must-run of [option 5](#option-5-demand-driven-running): nothing forces *bp_chp* to run except the water demand.
 
-**The water slack price.** The `penalty_up` of *water* (50 CUR/m³) must be above the cost of the dearest real way to make a cubic metre, including the cost of the power the CHP is forced to make with it. Otherwise the model leaves water demand unserved instead. In a winter with low electricity demand, the power made with the water can exceed the demand; the model then weighs dumping that power at the `penalty_down` of *west* against unserved water. Check that `node_slack_up` of *water* is 0, and give the system flexibility through RO, water storage or heat storage rather than a low penalty.
+**The water slack price.** The `penalty_up` of *water* (50 CUR/m³) must be above the cost of the dearest real way to make a cubic metre, including the cost of the power the CHP is forced to make with it. Otherwise the model leaves water demand unserved instead. In a winter with low electricity demand, the power made with the water can exceed the demand; the model then weighs dumping that power at the `penalty_down` of *west* against unserved water. Check that the upward slack of *water* (`slack__upward__node_state__dt`, or `__d` for the period) is 0, and give the system flexibility through RO, water storage or heat storage rather than a low penalty.
 
 **Own electricity use.** A real MED or MSF plant also draws about 1.5–4 kWh of electricity per m³ for its pumps; the example leaves this out. To include it, give *med_desal* a second `unit__inputNode` (*med_desal*, *west*) with `conversion_flow_coeff` 0, so it stays out of the conversion. Then tie it to the water output with an *equal* user constraint: electricity input − 0.0025 × water output = 0 for 2.5 kWh/m³.
 
 **One equality.** A backpressure plant has one degree of freedom: the ratio fixes power and heat together. One *equal* user constraint is enough.
 
-**Efficiency above 1.** `efficiency` is output / input in the units of the nodes, here m³ per MWh. A value above 1 is fine. The unit's capacity is on its output side, so `existing` 3000 is in m³/h. At full load its input capacity factor (`unit_cf__inputNode`) is therefore 1/`efficiency`.
+**Efficiency above 1.** `efficiency` is output / input in the units of the nodes, here m³ per MWh. A value above 1 is fine. The unit's capacity is on its output side, so `existing` 3000 is in m³/h. At full load its input capacity factor (`unit_cf__inputNode__d`) is therefore 1/`efficiency`.
 
 **Very large ratios.** With a very large ratio the input coefficients can fall below the `model` parameter `small_number_threshold` and become 0, so the unit would make water for free; see `efficiency` in [units](../reference/units.md#main-data-items-for-units). Rescale the unit of measure (for example 1000 m³) if that happens.
 
@@ -102,7 +104,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 **(examples.sqlite scenario: desal_extraction)**
 ***init - west - coal - desal_system - desal_extraction***
 
-**The data.** *desal_extraction* turns *bp_chp* off (its Entity Alternative is *false*) and turns on the unit *ext_chp*, with the same input and outputs as *bp_chp*:
+**The data.** *desal_extraction* turns *bp_chp* off (its entity alternative is *false*) and turns on the unit *ext_chp*, with the same input and outputs as *bp_chp*:
 
 | Entity | Parameter | Value |
 |---|---|---|
@@ -121,7 +123,7 @@ Again, the negative value can be turned positive by arranging it to the right si
 
 **The results.** Power from *ext_chp* costs 20 / 0.45 = 44.4 CUR/MWh, less than the 50 of *coal_plant*. So *ext_chp* makes all 300 MW of power and the 250 MW of heat, with fuel (300 + 0.15 × 250) / 0.45 = 750 MW. Power ≥ 0.5 × heat holds (300 ≥ 125) and the heat limit (600 MW) does not bind.
 
-**A constraint with nothing in it.** *bp_chp_ratio* still exists here, but all its coefficients are on flows of *bp_chp*, which is off. Its row reads 0 = 0, so FlexTool leaves it out of the model and prints a warning that names it: in *desal_extraction* this warning is expected. To switch a constraint off on purpose, set its `is_enabled` to *no*, as the *coal_chp_extraction* alternative does.
+**A constraint with nothing in it.** *bp_chp_ratio* still exists here, but all its coefficients are on flows of *bp_chp*, which is off. Its row reads 0 = 0, so FlexTool leaves it out of the model and prints a warning that names it: in *desal_extraction* this warning is expected. To switch a constraint off on purpose, make it inactive in an alternative, as the *coal_chp_extraction* alternative does.
 
 ### Reverse osmosis investment
 
@@ -148,30 +150,33 @@ Again, the negative value can be turned positive by arranging it to the right si
 **(examples.sqlite scenario: desal_water_storage)**
 ***init - west - coal - desal_system - desal_water_storage***
 
-**The data.** *desal_water_storage* makes *water* a storage and gives it a demand that changes during the day:
+**The data.** *desal_water_storage* adds a storage *water* on the node *water* (`storage__node`) and gives the node a demand that changes during the day:
 
 | Entity | Parameter | Value |
 |---|---|---|
-| `node` *water* | `node_type`, `existing` | *storage*, 15 000 [m³] |
-| `node` *water* | `storage_binding_method` | *bind_within_timeblock* |
-| `node` *water* | `storage_start_end_method`, `storage_state_start` | *fix_start*, 0 |
+| `storage` *water* | `storage_method`, `unit_size_energy`, `number_of_existing_storages` | *node_is_the_storage*, 15 000 [m³], 1 |
+| `storage` *water* | `storage_binding_method` | *bind_within_timeblock* |
+| `storage` *water* | `storage_start_end_method`, `storage_state_start` | *fix_start*, 0 |
 | `node` *water* | `inflow` | a time series: in each day 12 h at −2000, then 12 h at −4000 [m³/h] |
 
-**What it does.** The mean demand is 3000 m³/h, the capacity of MED. Without the storage, MED could not cover the 4000 m³/h hours and the water slack would pay 50 CUR/m³. With it, MED runs flat at 3000 m³/h in every hour: the storage fills to 12 000 m³ in the 12 hours of low demand and empties in the 12 hours of high demand, twice. The cost is that of *desal_backpressure*. The case is tight by design (the MED capacity equals the mean demand), so the storage state is unique: see `node_state__dt`.
+**What it does.** The mean demand is 3000 m³/h, the capacity of MED. Without the storage, MED could not cover the 4000 m³/h hours and the water slack would pay 50 CUR/m³. With it, MED runs flat at 3000 m³/h in every hour: the storage fills to 12 000 m³ in the 12 hours of low demand and empties in the 12 hours of high demand, twice. The cost is that of *desal_backpressure*. The case is tight by design (the MED capacity equals the mean demand), so the storage state is unique: see `storage_state__dt`.
 
-**Storage in m³.** A water storage is a storage node in the water's own unit. `existing` is in m³ here, and for a storage `invest_cost` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
+**Storage in m³.** A *node_is_the_storage* storage is in its node's unit, here the water's. `unit_size_energy` is in m³ here, and for `invest_cost_energy` enter the cost per m³ ÷ 1000 (as per kWh for an MWh storage), the same rule as for RO.
 
 ## How to add a reserve
+
+Reserves need the database extension *reserves* (`reserves`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(examples.sqlite: scenario network_coal_wind_reserve)**
 
 In FlexTool, reserves are defined for a group of nodes. If there is a need to have a reserve requirement for a single node, it needs its own group. Therefore, when creating a reserve, the first step is to add a new `group` (e.g. *electricity*) with all member nodes (e.g. *west*, *east* and *north*) using the `group__node` entity. Then, a new reserve categories can be added (e.g. *primary*) to the `reserve` entity. 
-Finally, make sure there are *up* and *down* entities in the `UpDown' entity. These are hard-coded names in FlexTool and need to be used when creating reserves.
+The direction comes from the `upDown` class: its entities *up* and *down* ship with the schema, and FlexTool uses these names when creating reserves.
 
 Next, the reserve requirement will be defined. An entity between the `reserve__upDown__group` class (e.g. *primary--up--electricity*) allows to define the reserve parameters `reserve_method`, `reservation` (i.e. the amount of reserve) and `penalty_reserve` (i.e. the penalty cost in case of lack of reserve). For example, a constant of 10 MW could be used. Even though the name of the `reserve_method` is *timeseries_only*, it can also accept a constant value - it's an exogenous reserve requirement whereas the other two reserve methods are endogenous. Dynamic reserve method calculates the reserve requirement from generation and loads according to user defined factors (`increase_reserve_ratio`). Largest failure method will force enough reserve to cope with a failure of the chosen unit and connection flows.
 
-Parameters from the `reserve__upDown__unit__node` class should be used to define how different units can contribute to different reserves. Note that the entities in this class need to be added to the `Entity Alternative` sheet. Parameter `max_share` says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. *coal_plant* may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) Meanwhile, parameter `reliability` affects what portion of the reserved capacity actually contributes to the reserve (e.g. *wind_plant* may contribute only 80% of its generation to reserve due to uncertainty).
+Parameters from the `reserve__upDown__unit__node` class should be used to define how different units can contribute to different reserves. The entities of this class are active by default; to switch a link off in an alternative, make it inactive there (the example does this for *coal_plant* in the alternative *reserve*, so only *wind_plant* provides the reserve). Parameter `max_share` says how large a share of the unit's capacity at that node (its built capacity: existing + invested − retired; at a node the unit consumes from, its full-load input there) can be held for this reserve category (e.g. *coal_plant* may be limited by ramp constraint to provide only 1% of its capacity to an upward primary reserve.) A link without `max_share` offers no reserve (warning W-0110): give 1 for the whole capacity. Meanwhile, parameter `reliability` affects what portion of the reserved capacity actually contributes to the reserve (e.g. *wind_plant* contributes only 50% (`reliability` 0.5) of its reserved capacity to the reserve due to uncertainty).
 
-If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a storage node), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
+If the reserve is provided by a **battery** or other storage (a unit discharging from, or a connection/charger tied to, a *node_is_the_storage* storage node, or a built-in storage with its own `reserve__upDown__storage`), set `reserve_duration` (hours) on the `reserve__upDown__group` entity so the storage actually holds enough energy to sustain the committed reserve power. For example, a 4-hour upward reserve from a battery uses `reserve_duration = 4`: the model then guarantees the battery's stored energy can back its reserve commitment for 4 hours (corrected by the round-trip efficiency). Without `reserve_duration` the reserve is instantaneous-power-only — the battery could commit reserve it has no energy to deliver. The coupling only applies to storage-backed providers; ordinary fuel-fed units are unaffected.
 
  ![Add a reserve](../img/concept/reserves.png)
 
@@ -182,9 +187,9 @@ Some plants cannot vary their output freely, but have some cost and limits assoc
 
 Minimum load requires that the unit must have an online variable in addition to flow variables and therefore a `startup_method` needs to be defined and an optional `startup_cost` can be given. The `startup_cost` is added to the total cost every time the unit is required to start-up. Here we use a value 1000 (Currency/MW started up).
 
-The options for the `startup_method` are *no_startup*, *linear*, *linear_fix_in_uc*, *integer* and *integer_fix_in_uc* (the `_fix_in_uc` members differ from *linear* and *integer* only in a separate realization solve of a stochastic model, see [stochastics](stochastics.md)). *integer* would require an integer variable so *linear* is chosen. However, this means that the unit can startup partially. The minimum online will still apply, but it is the minimum of the online capacity in any given moment (*sum of output flows* >= *min_load* x *capacity* x *online*), where 0 <= *online* <= 1. The minimum load applies once per unit, to the sum of its outputs; a unit with several inputs can run on any mix of them.
+The options for the `startup_method` are *no_startup*, *linear* and *integer*. *integer* would require an integer variable so *linear* is chosen. However, this means that the unit can startup partially. The minimum online will still apply, but it is the minimum of the online capacity in any given moment (*sum of output flows* >= *min_load* x *capacity* x *online*), where 0 <= *online* <= 1. The minimum load applies once per unit, to the sum of its outputs; a unit with several inputs can run on any mix of them.
 
-The units online in a time step are linked to the units online in the previous step along the timeline, in the same way as ramp limits: also from the last step of a period into a period whose time steps continue it on the same timeline, and into the first step of a forecast branch. The first step of a solve, of each forecast branch that starts there and of a period that does not continue the previous one (e.g. a period that reuses the same timeset) has no previous step: the model chooses the units online there freely, with no start-up or shut-down in that step, so it pays no `startup_cost` and no start-up fuel there (the units online still use their no-load fuel and emit its CO2). The minimum up and down times count from the first start-up or shut-down after that step. There is no condition at the end of the horizon either. The samples of a timeline are treated as recurring operation instead: the first step after a gap in the timeline and the first step of a representative period (also when it is the first step of the solve, and the first timeblock of a period with gaps) are linked to the last step of their own stretch of the timeline (the steps up to the next gap or the end of the period). There the commitment cycles within the stretch, never across a gap, a representative-period start or into another period: a stretch that ends offline starts up (and pays `startup_cost`) at its first step when it needs the unit there, and one that ends online can shut down there. A period counts as a sample only when it has two or more timeblocks with a gap between them: a period with a single timeblock is continuous, so its first step starts free and nothing ties its end, even when that one block stands for a whole year (e.g. one representative week), while two such blocks both cycle. Only the start of a stretch wraps: the step before a gap has no next step, so no pre-shutdown output limit applies there. In a rolling solve the units online that the previous roll realized are carried to the steps of the next roll that continue its last realized step on the timeline (also when the next solve has longer time steps: it continues the finer step that ends where its previous step ends); a roll that starts at a new year that reuses the timeset takes no carry and starts free, also when the new year starts inside the roll. In a rolling two-stage solve the stochastic roll and its realization solve therefore start the same way at every roll. A realization solve that starts at a later period than its stochastic solve (a single-solve realization that dispatches only the realized periods, or a declared realization solve that starts later) starts free at that period, also where the stochastic solve continued it from the period before: a pinned commitment (`startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*) stays feasible, but a start-up the stochastic solve made at that step is not charged in the realization.
+The units online in a time step are linked to the units online in the previous step along the timeline, in the same way as ramp limits: also from the last step of a period into a period whose time steps continue it on the same timeline, and into the first step of a forecast branch. The first step of a solve, of each forecast branch that starts there and of a period that does not continue the previous one (e.g. a period that reuses the same timeset) has no previous step: the model chooses the units online there freely, with no start-up or shut-down in that step, so it pays no `startup_cost` and no start-up fuel there (the units online still use their no-load fuel and emit its CO2). The minimum up and down times count from the first start-up or shut-down after that step. There is no condition at the end of the horizon either. The samples of a timeline are treated as recurring operation instead: the first step after a gap in the timeline and the first step of a representative period (also when it is the first step of the solve, and the first timeblock of a period with gaps) are linked to the last step of their own stretch of the timeline (the steps up to the next gap or the end of the period). There the commitment cycles within the stretch, never across a gap, a representative-period start or into another period: a stretch that ends offline starts up (and pays `startup_cost`) at its first step when it needs the unit there, and one that ends online can shut down there. A period counts as a sample only when it has two or more timeblocks with a gap between them: a period with a single timeblock is continuous, so its first step starts free and nothing ties its end, even when that one block stands for a whole year (e.g. one representative week), while two such blocks both cycle. Only the start of a stretch wraps: the step before a gap has no next step, so no pre-shutdown output limit applies there. In a rolling solve the units online that the previous roll realized are carried to the steps of the next roll that continue its last realized step on the timeline (also when the next solve has longer time steps: it continues the finer step that ends where its previous step ends); a roll that starts at a new year that reuses the timeset takes no carry and starts free, also when the new year starts inside the roll. In a market design every stage starts from the realized state, so the stochastic stage and the realization start the same way at every roll. A realization solve that starts at a later period than its stochastic solve (a single-solve realization that dispatches only the realized periods, or a declared realization solve that starts later) starts free at that period, also where the stochastic solve continued it from the period before: a start-up the stochastic solve made at that step is not charged in the realization.
 
 The online variable also allows to change the efficiency of the plant between the minimum and full loads. A unit with a part-load efficiency will obey the following equation:
 
@@ -205,7 +210,7 @@ The input is required at different ouput levels is shown in the figure below, wh
 
 ![Min load figure](../img/tutorial/minimum_load.png)
 
-Next we will add ramp limits. With the ramping limits, the user can force the change of a flow from a unit to be below a certain value each timestep. The ramping is an attribute of the flow. Therefore it does not require the minimum load behaviour and its parameters are added to the `unit_outputNode` entity:
+Next we will add ramp limits. With the ramping limits, the user can force the change of a flow from a unit to be below a certain value each timestep. The ramping is an attribute of the flow. Therefore it does not require the minimum load behaviour and its parameters are added to the `unit__outputNode` entity:
 
 - `ramp_method`: ramp_limit, ramp_cost or both. `ramp_limit` uses the speeds below, `ramp_cost` the cost below, `both` uses both.
 - `ramp_speed_up`: Limit on how fast the plant can ramp up. (fraction of unit / min) ie. Value 0.01 allows the change of 60% of capacity per hour; with 2-hour time steps, 120% (i.e. no limit). The change between two time steps of different length uses their average length.
@@ -346,6 +351,8 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 
 ### Option 2: user constraint on one flow
 
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(examples.sqlite scenario: must_run_constraint_one)**
 ***init - west - coal - wind - must_run_system - must_run_constraint_one***
 
@@ -354,6 +361,8 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 **What it does.** In every time step, the flow from *coal_plant* to *west* is at least 150 MW. The `constant` is in MW (the unit of the flow times its coefficient). It can be a constant or a period map, not a time series. The floor does not follow investments; use a `constraint_capacity_coeff` term on the unit (see [user constraints](../reference/user_constraints.md)) if it should.
 
 ### Option 3: user constraint on a fleet's output
+
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
 
 **(examples.sqlite scenario: must_run_fleet_output_floor)**
 ***init - west - coal - wind - must_run_system - must_run_fleet - must_run_fleet_output_floor***
@@ -382,16 +391,18 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 
 ### Option 6: user constraint on the units online
 
+User constraints need the database extension *user constraints* (`user_constraints`), which the example databases have (see [Database extensions](../terminal_workflow.md#database-extensions)).
+
 **(examples.sqlite scenario: must_run_fleet_two_online)**
 ***init - west - coal - wind - must_run_system - must_run_fleet - must_run_fleet_two_online***
 
-**The data.** On each of *steam_1*, *steam_2* and *steam_3* set `startup_method` *integer* (the example data has *integer_fix_in_uc*, the same model here), `min_load` 0.5 and `constraint_online_coeff` (*steam_fleet_two_online* | 1). Create a `constraint` *steam_fleet_two_online* with `sense` *greater_than* and `constant` 2. The example also sets `solver_mip_gap` 0 on the solve, so the solver proves the best integer solution.
+**The data.** On each of *steam_1*, *steam_2* and *steam_3* set `startup_method` *integer*, `min_load` 0.5 and `constraint_online_coeff` (*steam_fleet_two_online* | 1). Create a `constraint` *steam_fleet_two_online* with `sense` *greater_than* and `constant` 2. The example also sets `solver_mip_gap` 0 on the solve, so the solver proves the best integer solution.
 
 **What it does.** In every time step at least two of the three units are online, and each online unit makes at least its minimum load: *steam_1* and *steam_2* are online at 50 MW each. The count is in units of `virtual_unitsize`; without it, of the unit's existing capacity (here 100 MW, so each unit is one), else of 1000 MW. Set `virtual_unitsize` on a unit that is invested. A `constraint_online_coeff` on a unit without online variables is an error. See the [two of three units online](../reference/user_constraints.md#example-two-of-three-units-online) example.
 
 **Output floor or count.** The output floor of option 3 and this count cost almost the same here (5 200 against 5 250 CUR/h), but they force different things. The floor asks for 100 MW from any units; the count asks for two machines on line, whatever their output. Use the count only when the requirement really is about machines (for example inertia or short-circuit power from several units); it needs integer online variables, which makes the solve slower.
 
-**Integer or linear.** With *integer* or *integer_fix_in_uc* the count is a whole number, so ≥ 1.5 needs two units online. With *linear* startup the count is continuous: ≥ 1.5 keeps 1.5 units' worth of capacity online (150 MW here), with the minimum load applying to that capacity, not two whole machines. Linear is an LP and solves fast; integer gives the exact count.
+**Integer or linear.** With *integer* the count is a whole number, so ≥ 1.5 needs two units online. With *linear* startup the count is continuous: ≥ 1.5 keeps 1.5 units' worth of capacity online (150 MW here), with the minimum load applying to that capacity, not two whole machines. Linear is an LP and solves fast; integer gives the exact count.
 
 **An exact count.** To fix the number of units online, use the same data with `sense` *equal* and `constant` N. The `constant` can be a constant or a period map, not a time series. There is no parameter that fixes a unit's online status directly; only a stochastic realization solve fixes it internally.
 
@@ -400,7 +411,7 @@ Startups and shutdowns count exactly the units coming online and going offline. 
 **(examples.sqlite scenario: must_run_min_load_only)**
 ***init - west - coal - wind - must_run_system - must_run_fleet - must_run_min_load_only***
 
-**What it does.** The steam units have `startup_method` *integer_fix_in_uc* (the same model as *integer* here) and `min_load` 0.5, but no floor. The minimum load applies only while a unit is online, and the model is free to keep it offline, so all three stay off and wind covers the demand (the same result as *must_run_none*). `min_load` limits how low an online unit can go; it does not make the unit run.
+**What it does.** The steam units have `startup_method` *integer* and `min_load` 0.5, but no floor. The minimum load applies only while a unit is online, and the model is free to keep it offline, so all three stay off and wind covers the demand (the same result as *must_run_none*). `min_load` limits how low an online unit can go; it does not make the unit run.
 
 ### Avoid a negative cost as a must-run bonus
 

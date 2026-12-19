@@ -254,53 +254,39 @@ def _limit_groups(data: FlexData) -> dict[str, str]:
 def _co2_master_partition(
     data: FlexData,
     master_local_triples: set[tuple[str, str, str]],
-    region_master_triples: set[tuple[str, str, str]],
     master_local_procs: "set[str] | frozenset[str]" = frozenset(),
 ) -> set[str]:
-    """Validate the CO2 frames against the master boundary and return
-    the CO2-capped groups whose EVERY capped flow is a master-local arc
-    (those cap constraints live whole in the master).
+    """Validate the CO2-capped groups against the master boundary and
+    return those whose EVERY capped term is on the master side (those cap
+    constraints live whole in the master).
 
-    A start-up draw (``startup_from_co2_capped`` / ``_capped_total``,
+    A capped emission (``flow_from_co2_capped*``) or removal credit
+    (``flow_to_co2_capped`` / ``_capped_total``, item #19) is on the
+    master side when its arc is master-local.  A start-up draw
+    (``startup_from_co2_capped`` / ``_capped_total``,
     unit__inputNode.startup_input_method) is a term on the unit's
     ``v_startup``: it is on the master side when the unit is a
     master-local process (``master_local_procs``), else on the region
-    side (the unit's own region subproblem), and counts towards the
-    group's side like a capped flow.
+    side (the unit's own region subproblem).
 
-    Hard errors (never a silent degrade):
+    A CO2 row on a severed arc (a region↔master coupling or a connection
+    between regions) is refused before this by
+    :func:`~flextool.engine.solve._region_filter._checks._validate_co2_on_severed_arcs`.
 
-    * a CO2-priced flow row on a region↔master coupling arc — the arc's
-      flow lives natively in the master while the region holds the
-      half-flow, so neither side can carry the CO2 cost whole;
-    * a capped group mixing master-local and region-side flows — the
-      shared cap cannot be enforced on either side alone.
+    Hard error (never a silent degrade): a capped group mixing
+    master-side and region-side terms — the shared cap cannot be
+    enforced on either side alone.
     """
-    for fld in ("flow_from_co2_priced", "flow_from_co2_priced_noEff"):
-        df = getattr(data, fld, None)
-        if df is None or df.height == 0:
-            continue
-        for r in df.iter_rows(named=True):
-            t = (r["p"], r["source"], r["sink"])
-            if t in region_master_triples:
-                raise RuntimeError(
-                    f"split: CO2-priced flow {t} sits on a "
-                    f"region↔master coupling arc — the CO2 cost "
-                    f"cannot be split between a region subproblem and "
-                    f"the Benders master.  Keep CO2-priced flows off "
-                    f"the handover connections."
-                )
     master_flags_by_g: dict[str, list[bool]] = {}
     for fld in ("flow_from_co2_capped", "flow_from_co2_capped_noEff",
                 "flow_from_co2_capped_total",
-                "flow_from_co2_capped_total_noEff"):
+                "flow_from_co2_capped_total_noEff",
+                "flow_to_co2_capped", "flow_to_co2_capped_total"):
         df = getattr(data, fld, None)
         if df is None or df.height == 0:
             continue
-        for r in df.iter_rows(named=True):
-            t = (r["p"], r["source"], r["sink"])
-            master_flags_by_g.setdefault(r["g"], []).append(
-                t in master_local_triples)
+        for p, source, sink, g in df.select(pl.col("p", "source", "sink", "g").cast(pl.Utf8)).iter_rows():
+            master_flags_by_g.setdefault(g, []).append((p, source, sink) in master_local_triples)
     for fld in ("startup_from_co2_capped", "startup_from_co2_capped_total"):
         df = getattr(data, fld, None)
         if df is None or df.height == 0:
@@ -316,8 +302,8 @@ def _co2_master_partition(
             raise RuntimeError(
                 f"split: CO2-capped group {g!r} straddles the "
                 f"region/master boundary — it caps both master-local "
-                f"and region-side flows (a start-up draw is on its "
-                f"unit's side).  A shared CO2 cap cannot be "
+                f"and region-side flows (a removal credit counts like "
+                f"an emission; a start-up draw is on its unit's side).  A shared CO2 cap cannot be "
                 f"split between a region subproblem and the Benders "
                 f"master — regroup so every capped flow is on one side."
             )

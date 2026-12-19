@@ -98,8 +98,9 @@ def dtttdt_with_jump_from_source(source: "InputSource",
         identical to ``t_previous`` for jump=1 interior steps; for
         jump>1 transitions (block boundaries) it pins on the prior
         block's last step.
-      * Within-period predecessor: previous step in the same period
-        cyclically (first wraps to block_last of the period).
+      * Within-period predecessor (``t_previous``): previous step in the
+        same period cyclically (the first step wraps to the period's own
+        last step, as ``make_step_jump``'s ``step_previous``).
 
     The extra ``jump`` column is ``make_step_jump``'s: the rank difference to the predecessor
     ``(d_previous, t_previous_within_solve)`` in the solve's own timeline (1 for adjacent steps, also aggregated
@@ -314,7 +315,10 @@ def dtttdt_with_jump_from_source(source: "InputSource",
                 # vs anchor cyclic-chain).
                 prev_p = wrap_period
                 prev_p_steps = per_period.get(prev_p) or []
-                prev_t = prev_p_steps[-1][0] if prev_p_steps else t_cur
+                # t_previous (paired with this period d) wraps to the period's own last step, as
+                # make_step_jump's step_previous; the cross-period predecessor is (d_previous,
+                # t_previous_within_solve).
+                prev_t = steps[-1][0]
                 # Block's last step in current period — specifically the
                 # last step of the block CONTAINING the current step
                 # (block_last_idx_for[0]).

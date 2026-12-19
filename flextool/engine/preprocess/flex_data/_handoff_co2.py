@@ -1,0 +1,153 @@
+"""The CO2 plan a solve hands to the solves it contains (``co2_max_nested_method`` *cap_from_upper_level*).
+
+For each period of the solve's ``plans_to_lower_solve_periods`` and each group with *cap_from_upper_level* and a CO2
+limit in the solve: the cumulative CO2 (tonnes, net of removal, as the limit rows count it) planned by the end of each
+step, and the solve's unused allowance.  The cascade turns them into each lower roll's limit
+(``solve._run_model._nested_co2``)."""
+from __future__ import annotations
+
+from pathlib import Path
+
+import polars as pl
+
+#: The value of ``co2_max_nested_method`` that takes the CO2 limits of a roll from the upper solve's plan.
+CAP_FROM_UPPER_LEVEL = "cap_from_upper_level"
+#: The input key of the group parameter ``co2_max_nested_method``.
+NESTED_METHOD_KEY = "input/group__co2_max_nested_method"
+
+_ALLOWANCE_SCHEMA = {"group": pl.Utf8, "period": pl.Utf8, "unused": pl.Float64, "carried": pl.Float64,
+                     "weight": pl.Float64, "years": pl.Float64}
+
+
+def plan_groups(provider) -> set[str]:
+    """The groups with ``co2_max_nested_method`` *cap_from_upper_level* (``input/group__co2_max_nested_method``)."""
+    if provider is None or not provider.has(NESTED_METHOD_KEY):
+        return set()
+    frame = provider.get(NESTED_METHOD_KEY)
+    if frame is None or frame.height == 0 or "co2_max_nested_method" not in frame.columns:
+        return set()
+    return set(frame.filter(pl.col("co2_max_nested_method").cast(pl.Utf8) == CAP_FROM_UPPER_LEVEL)["group"]
+               .cast(pl.Utf8).to_list())
+
+
+def capped_plan_groups(provider) -> tuple[set[str], set[str]]:
+    """``(period groups, total groups)``: the groups with *cap_from_upper_level* (:func:`plan_groups`) whose
+    ``co2_method`` caps the emissions per period (``co2_max_period``) / over all periods (``co2_max_total``)."""
+    groups = plan_groups(provider)
+    if not groups or not provider.has("input/group__co2_method"):
+        return set(), set()
+    from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
+
+    frame = provider.get("input/group__co2_method")
+    if frame is None or frame.height == 0:
+        return set(), set()
+    method = {str(g): str(m) for g, m in zip(frame["group"].to_list(), frame["co2_method"].to_list())}
+    return ({g for g in groups if method.get(g) in CO2_MAX_PERIOD_METHODS},
+            {g for g in groups if method.get(g) in CO2_MAX_TOTAL_METHODS})
+
+
+def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
+    """``frame`` with its key (non-numeric) columns as Utf8."""
+    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c, dtype in frame.schema.items() if not dtype.is_numeric()])
+
+
+def _period_values(param) -> dict[str, float]:
+    if param is None:
+        return {}
+    frame = _utf8(param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame)
+    return {str(d): float(v) for d, v in zip(frame["d"].to_list(), frame["value"].to_list()) if v is not None}
+
+
+def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.DataFrame | None"
+             ) -> "tuple[pl.DataFrame | None, pl.DataFrame | None]":
+    """``(co2_plan, co2_plan_allowance)`` of a solved solve (:class:`SolveHandoff`), or ``(None, None)``.
+
+    ``co2_plan`` ``[group, period, step, value]``: per group with *cap_from_upper_level* and a CO2 limit row in this
+    solve, per period of ``plan_steps`` (``plan_timesteps``: the steps of the periods of the solve's
+    ``plans_to_lower_solve_periods``), the cumulative tonnes P[g,d,τ] from the start of the period to the end of
+    step τ (:func:`~flextool.engine.preprocess.emit._co2_accumulators.co2_contributions`, every step, 0 where
+    nothing is emitted), in step order.
+
+    ``co2_plan_allowance`` ``[group, period, unused, carried, weight, years]``: per (g, d) of a ``co2_max_period``
+    row, ``unused`` = M_per = max(0, RHS[g,d]·period_share[d] − P[g,d](end)) tonnes (RHS: the row's own right-hand
+    side, ``core._co2._co2_period_cap_with_carry``); per (g, d) of a plan period ``weight`` = years_represented[d] /
+    period_share[d] and ``years`` = years_represented[d]; per group with a ``co2_max_total`` row one row with a null
+    period, ``unused`` = M_tot = max(0, RHS_tot[g] − Σ_d weight[d]·E[g,d]) (E: the solve's tonnes of each period it
+    holds; a forecast branch period left out) and ``carried`` = the represented realised CO2 that row subtracted.
+    Both empty (not None) when there are such groups but no step of a handed period (a stochastic solve without a
+    realised branch of it)."""
+    if flex_data is None or sol is None or plan_steps is None or plan_steps.height == 0:
+        return None, None
+    groups = plan_groups(provider)
+    if not groups:
+        return None, None
+    period_rows = getattr(flex_data, "group_d_co2_capped", None)
+    period_capped = (_utf8(period_rows.select("g", "d")).filter(pl.col("g").is_in(sorted(groups)))
+                     if period_rows is not None and period_rows.height > 0 else None)
+    total_rows = getattr(flex_data, "group_co2_max_total", None)
+    total_capped = (sorted(set(_utf8(total_rows.select("g"))["g"].to_list()) & groups)
+                    if total_rows is not None and total_rows.height > 0 else [])
+    planned_groups = sorted(set(period_capped["g"].to_list() if period_capped is not None else [])
+                            | set(total_capped))
+    if not planned_groups:
+        return None, None
+
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
+
+    contrib = _utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
+    per_step = (contrib.rename({"g": "group", "period": "d"}).filter(pl.col("group").is_in(planned_groups))
+                .group_by("group", "d", "t").agg(pl.col("contribution").sum()))
+    order = _utf8(flex_data.dt.select("d", "t")).with_row_index("_i")
+    steps = (plan_steps.select(d=pl.col("period").cast(pl.Utf8), t=pl.col("step").cast(pl.Utf8)).unique()
+             .join(order, on=["d", "t"], how="inner"))
+    grid = pl.DataFrame({"group": planned_groups}).join(steps, how="cross")
+    plan = (grid.join(per_step, on=["group", "d", "t"], how="left")
+            .with_columns(pl.col("contribution").fill_null(0.0))
+            .sort("group", "d", "_i")
+            .with_columns(value=pl.col("contribution").cum_sum().over("group", "d"))
+            .select("group", period="d", step="t", value="value"))
+    if plan.height == 0:
+        # Capped groups but no step of a handed period: a stochastic solve without a realised branch there.  The
+        # empty plan tells the cascade so (solve._run_model._nested_co2.co2_plan_quota).
+        return plan, pl.DataFrame(schema=_ALLOWANCE_SCHEMA)
+
+    share = _period_values(flex_data.p_period_share)
+    years = _period_values(getattr(flex_data, "p_years_represented_d", None))
+    end = {(g, d): v for g, d, v in plan.group_by("group", "period", maintain_order=True)
+           .agg(pl.col("value").last()).iter_rows()}
+    rows: list[tuple] = []
+    unused: dict[tuple[str, str], float] = {}
+    if period_capped is not None and period_capped.height > 0:
+        from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
+
+        rhs = _utf8(_co2_period_cap_with_carry(flex_data).frame)
+        for g, d, value in rhs.select("g", "d", "value").iter_rows():
+            if g in groups and (g, d) in end and value is not None and d in share:
+                unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
+    for g, d in sorted(end):
+        w = years.get(d, 1.0) / share[d] if share.get(d) else None
+        rows.append((g, d, unused.get((g, d)), None, w, years.get(d, 1.0)))
+    if total_capped:
+        from flextool.engine.model.core._co2 import _co2_total_cap_with_carry
+
+        rhs_total = {g: float(v) for g, v in _utf8(_co2_total_cap_with_carry(flex_data).frame)
+                     .select("g", "value").iter_rows() if v is not None}
+        branch = getattr(flex_data, "period_branch", None)
+        branches = (set(_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
+                    if branch is not None and branch.height > 0 else set())
+        emitted = (per_step.filter(~pl.col("d").is_in(sorted(branches)))
+                   .group_by("group", "d").agg(pl.col("contribution").sum()))
+        represented = {g: 0.0 for g in total_capped}
+        for g, d, tonnes in emitted.iter_rows():
+            if g in represented and share.get(d):
+                represented[g] += years.get(d, 1.0) / share[d] * float(tonnes)
+        realized = getattr(flex_data, "p_co2_cum_realized_represented", None)
+        carried = {g: 0.0 for g in total_capped}
+        if realized is not None:
+            for g, value in _utf8(realized.frame).select("g", "value").iter_rows():
+                if g in carried and value is not None:
+                    carried[g] += float(value)
+        for g in total_capped:
+            if g in rhs_total:
+                rows.append((g, None, max(0.0, rhs_total[g] - represented[g]), carried[g], None, None))
+    return plan, pl.DataFrame(rows, schema=_ALLOWANCE_SCHEMA, orient="row")

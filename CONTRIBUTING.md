@@ -49,13 +49,19 @@ The experimental axis-Enum LP parity run (`docs/dev/engine.md` "Enum-dtype axis
 convention") is deselected by default; run it with
 `pytest -m axis_enums tests/engine/axis_enums -n 8`.
 
-The heaviest tests (~1 h of CI worker time) carry the `nightly_heavy` marker.
+The heaviest tests (~20 min of CI worker time) carry the `nightly_heavy` marker.
 A local `pytest tests/` runs them like any other test; only the PR "Tests"
 workflow deselects them (`-m "not csv_reload and not axis_enums and not
-nightly_heavy"` — a command-line `-m` replaces the `addopts` one), and its
-`nightly-heavy` job runs them on Linux every night and on `workflow_dispatch`.
-Mark a test `nightly_heavy` only when it costs minutes and a faster test of the
-same area stays in the PR run.
+nightly_heavy and not release_only"` — a command-line `-m` replaces the `addopts`
+one), and its `nightly-heavy` job runs them on Linux every night and on
+`workflow_dispatch`.  Mark a test `nightly_heavy` only when it costs minutes and
+a faster test of the same area stays in the PR run.
+
+Fringe, expensive tests (kill and restamp grids, old shipped files, determinism
+probes) carry the `release_only` marker: no CI job runs them, the default
+`addopts` deselects them, and the release procedure runs them locally at each
+minor release (x.Y.0) with `pytest -m release_only -n 8`.  Mark a test
+`release_only` only when a cheaper test of the same behaviour stays per commit.
 
 The PR "Tests" workflow runs Linux 3.13 + 3.14, Windows 3.14 and macOS 3.14,
 each with one xdist worker per logical core (`-n logical`: 4 on the Linux /
@@ -70,7 +76,7 @@ one shard, so module-scoped fixtures are built once) and balanced by the
 per-module worker seconds in `tests/ci_durations.json`. The shards partition
 exactly what the same command selects unsharded (`tests/test_ci_shard.py`).
 Reproduce a CI shard locally with e.g.
-`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy"`.
+`pytest tests/ --shard 2/4 -m "not csv_reload and not axis_enums and not nightly_heavy and not release_only"`.
 When the shard times drift apart, refresh the weights from a few complete
 Linux job logs:
 ```bash
@@ -81,7 +87,7 @@ Logs from the sharded PR jobs can be combined (each covers its own modules).
 
 Run a specific test file:
 ```bash
-pytest tests/test_scenarios.py -v
+pytest tests/test_scenarios_basic.py -v
 ```
 
 Run a single scenario test:
@@ -123,9 +129,9 @@ Always inspect the changes in `tests/expected/` before committing to make sure t
 
 When the FlexTool database schema needs to change (new parameters, renamed entities, new value lists, etc.), follow this process:
 
-1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._migrate_open` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
+1. **Add the step to `flextool/update_flextool/db_migration/`** — a new module `v<N>.py` with `_migrate_v<N>_schema_batch(db)`, and its `elif next_version == N:` at the end of the chain in `runner._apply_step` (shared helpers are in `common.py`). Increment the version number in `flextool/update_flextool/__init__.py`.
 
-   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the step of the current version (`RERUNNABLE_HEAD_STEP`), and a database already at that version gets the missing definitions and list members when it is next opened for migration (`_refresh_head_schema`; `materialize` rebuilds such a canonical file). A value move or a list-member rename never reaches a database already at that version, so it needs a new version.
+   While a version is unreleased, schema entries (definitions, value lists and members, descriptions) may be appended to the tables of its step instead of a new version: `sync_master_json_template` reruns the unreleased steps (`RERUNNABLE_HEAD_STEP`: 87 and 88 while 4.8.0 is not released), and the repository databases are regenerated from their sources (`materialize` rebuilds a canonical file whose schema differs). A database already stamped with that version by a development build is not repaired: only copies are migrated with branch code (below).
 
    **Unreleased versions never touch real databases.** While a data version is being implemented, only copies made in
    a temporary folder are migrated with branch code: never open a real database with a development build (use a
@@ -296,6 +302,13 @@ elif next_version == N:
 - **`NothingToCommit` error** — `db.commit_session()` raises this if nothing changed. This can happen when `add_update_item` silently finds no difference (e.g., `default_value` was passed as a plain string instead of using `to_database()`). Always convert default values with `to_database()`.
 - **Value list must exist before referencing** — call `add_value_list_manual()` before `add_update_item()` that uses `parameter_value_list_name`.
 - **`add_value_list_manual` commits internally** — don't call `db.commit_session()` right after it unless you have other uncommitted changes.
+- **Description layout** — a description reminds the user how to use the parameter; the explanation is in the user docs. The `storage` class follows the short convention, and the other classes follow it as they are rewritten (`SHORT_CLASSES` in `tests/docs/test_description_layout.py`, which checks both conventions):
+  - **First line**: the unit bracket (the tools parse it), then a short description of what the parameter is. Where an example value helps (mostly without a unit), it comes after the description: `[-] Round-trip efficiency of the storage, e.g. 0.81.` At most 160 characters.
+  - **Bullets right after it**, no blank line and no paragraph, each a full sentence with a verb (`- **Works only** if ... is constant.`), at most 120 characters, ordered by importance. A `[choice]` parameter has one bullet per option (`` - `round_trip_combined_limit` (default): ... ``). No `;`-joined sentences. Name another parameter only when it must be set with this one; leave out mechanics, equations, edge cases, history and warning codes.
+  - **Markdown subset**: parameter and value names in backticks, one or two key words per bullet in `**bold**`, `- ` bullets; nothing else. The parameter catalogue renders it; the Excel workbooks show it as rich text in the reference section and the data dictionary (bold, names in a code font one point smaller, bullets as "• ", `export_to_tabular.formatting.description_cell_value`), only the unit bracket in the description row of a data sheet (`description_unit_field`), and the full text plain with "• " bullets in the notes (`plain_description`); the assistant gets the text as it is.
+  - **Shapes bullet last** (`- Constant or period.`), or for a map over other names the index bullet (`- Index: constraint name, value: coefficient.`), or for a list of names `- Array.`; the catalogue reads it. `[choice]`, `[yes/no]` and `[text]` parameters have none.
+  - **At most 400 characters** in all (the option bullets of a `[choice]` parameter not counted), counted without the backticks and `**`.
+  - **The earlier convention** (classes not yet rewritten): plain text, the summary line, then blocks separated by one blank line (a bullet list or a one-line paragraph), the first line at most 300 characters, every line ending with `.`, `:`, `?` or `!`.
 - **Entity classes** — the main entity classes are: `model`, `solve`, `node`, `unit`, `connection`, `commodity`, `group`, `constraint`, `profile`. Relationship classes include `unit__node`, `connection__node`, `reserve__upDown__group`, etc.
 
 ## Documentation style
@@ -345,6 +358,24 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - At least one review approval is recommended before merging.
 - Prefer merge commits over squash to preserve commit history.
 
+## Release-candidate test builds
+
+Testers run a release candidate next to the released FlexTool on the same projects.  On the candidate's branch set
+`TEST_BUILD_TAG` in `flextool/project_paths.py` to `v<data version>test` (e.g. `"v85test"`); `main` and releases keep
+it `""`.  With the tag set, the FlexTool window (and the runs it starts, through `FLEXTOOL_TEST_BUILD`) works on a
+copy `<name>.<tag>.<ext>` of each input source, made once next to it, keeps its settings in `settings.<tag>.yaml`
+and writes its results to `output_*.<tag>/` and `results.<tag>.sqlite`; command-line runs use the names they are
+given.  Every build leaves `*.v<NN>test.*` files out of a project's input sources.  A copy that an earlier build of
+the candidate left at the current data version with another schema (`db_migration.head.schema_differs_ro`) is kept
+as `<copy>.v<version>.bak` and copied again; an original
+in that state gets a warning and a message instead (`project_paths.stale_original`).  The canonical example
+databases are rebuilt from their JSON in the same state, and when a newer FlexTool upgraded them
+(`canonical_databases.rebuild_if_stale`).
+
+All per-project names (result folders, results database, settings file, input copies) come from
+`flextool/project_paths.py`; never write those names as literals.  Tests that depend on the tag set it themselves
+(`tests/gui/test_test_build_copies.py`), so they hold on every branch.
+
 ## Releasing
 
 A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads it to PyPI.  Checklist:
@@ -357,11 +388,17 @@ A release is a version tag pushed to GitHub; `publish.yml` builds it and uploads
    `tests/engine/test_behaviour_change_registry.py` fails while an entry is unfilled under a released CHANGELOG,
    or names a version/date with no matching heading; `publish.yml` runs it before building, so such a release
    never reaches PyPI.
-4. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
-5. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
+4. **Test-build tag** — `TEST_BUILD_TAG` in `flextool/project_paths.py` is `""`, and the notes for testers of the
+   release candidate (marked "Test version only" in the CHANGELOG and the user docs) are removed.
+   `publish.yml` refuses to build while the tag is set (`.github/scripts/check_test_build_tag.py`), and
+   `tests/test_project_paths.py` fails the suite while the tag is set under a released CHANGELOG.
+5. **Release-only tests** — at a minor release (x.Y.0), run the `release_only` group locally
+   (`pytest -m release_only -n 8`; no CI job runs it) and fix its failures before tagging.
+6. **Tag** — an annotated tag `vX.Y.Z` on the release commit, pushed.
+7. **polar-high** — the `polar-high>=` pin in `pyproject.toml` must name a version on PyPI; release polar-high
    first when the pin moved past its last release.  The pin is now `>=3.12.2` (the thread budget needs it):
    release polar-high 3.12.2 before FlexTool is pushed, or CI installs fail.
-6. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
+8. **Solver parameter lists** — after a `highspy` pin bump, or when a newer Gurobi, CPLEX, Xpress or COPT is
    reported, run `python tools/solver_catalogue.py --write` in a virtual environment with the solver packages
    (none needs a licence).  It merges the new names into `flextool/engine/solve/solver_catalogue/*.json` (names
    are never removed) and stops on every name without a reviewed class in `tools/solver_catalogue_review.json`:
@@ -379,14 +416,14 @@ under the changes that affect results.
 
 FlexTool uses the HiGHS solver, called via the `highspy` Python package (installed automatically via pip).
 The input database may set only the parameters in FlexTool's list of each solver's parameters
-(`flextool/engine/solve/solver_catalogue/`, written by `tools/solver_catalogue.py`; see Releasing, step 6).
+(`flextool/engine/solve/solver_catalogue/`, written by `tools/solver_catalogue.py`; see Releasing, step 8).
 
 ## CI Workflows
 
-- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` on Linux 3.13 + 3.14, Windows 3.14 and macOS
+- **`tests.yml`** — push/PR to `main`: the suite minus `nightly_heavy` and `release_only` on Linux 3.13 + 3.14, Windows 3.14 and macOS
   3.14, 4 shards each (16 jobs: within the free plan's 20 concurrent jobs / 5 macOS jobs), `-n logical`; verifies the
   master template is up to date (3.14). Nightly: the `nightly_heavy` tests on Linux 3.13 + 3.14.
-- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included) on Linux 3.11 and 3.12, on the 1st and
+- **`tests-old-python.yml`** — the full sharded suite (nightly_heavy included, release_only not) on Linux 3.11 and 3.12, on the 1st and
   15th of the month and on *Run workflow*. A scheduled run skips its tests when the default branch has no commits
   since the workflow's last successful run (compares `github.sha` with that run's head sha); a manual run always tests.
   Not a required check.
@@ -394,8 +431,11 @@ The input database may set only the parameters in FlexTool's list of each solver
   axis-Enum mode LP parity run (`enum-mode`) nightly, non-gating. All on Python 3.14, like `canary.yml`, `docs.yml`,
   `publish.yml` and `old-cpu.yml`.
 - **`canary.yml`** — weekly dependency canary (see below).
-- **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref and the FlexTool
-  ref): builds the Windows zip with a frozen Spine Toolbox and FlexTool. The runner's Python (3.14) only builds the
+- **`toolbox-flextool-bundle.yml`** — manual (*Run workflow*, inputs: the Spine Toolbox ref, empty for its latest
+  release; the FlexTool ref; and a release tag to attach the zip to, empty for none), and called by `publish.yml`
+  after it has created the GitHub release of a tag, which then gets
+  `FlexTool-<version>-SpineToolbox-<toolbox version>-win64.zip` (a failed bundle leaves the release without it; re-run
+  it by hand with the tag as both FlexTool ref and release tag). It builds the Windows zip with a frozen Spine Toolbox and FlexTool. The runner's Python (3.14) only builds the
   frozen Toolbox; the Python embedded in the bundle (`_internal/Python/python.exe`, same 3.14.x, which Toolbox runs
   the FlexTool tools with) gets FlexTool and all its dependencies installed with its own pip, and
   `update_flextool.py` runs with it. FlexTool is an editable install of the bundled clone (`<bundle>/flextool`);

@@ -283,6 +283,34 @@ def p_period_share_from_source(
     return Param(("d",), out)
 
 
+def split_period_hours_of(provider) -> dict[str, float]:
+    """``{period: hours}`` of the periods that the solves of the run split and this solve realizes a part of: the
+    hours the run realizes of each, the period's length (``solve_data/split_period_hours``,
+    ``_realized_overlap.split_period_hours``).  Empty without such a period or without the frame."""
+    from flextool.engine.preprocess import _provider_keys as K
+
+    if provider is None or not provider.has(K.SOLVE_DATA_SPLIT_PERIOD_HOURS):
+        return {}
+    frame = provider.get(K.SOLVE_DATA_SPLIT_PERIOD_HOURS)
+    if frame is None or frame.height == 0:
+        return {}
+    return {str(d): float(v) for d, v in zip(frame["period"].to_list(), frame["value"].to_list())}
+
+
+def with_split_period_share(period_share: Param, split: dict[str, float]) -> Param:
+    """*period_share* with the share of each split period (:func:`split_period_hours_of`) the run's hours of it /
+    8760: every solve that realizes a part of the period weighs its hours as hours of the whole period."""
+    if not split:
+        return period_share
+    lookup = pl.DataFrame({"_d": list(split), "_split": [h / HOURS_PER_YEAR for h in split.values()]},
+                          schema={"_d": pl.Utf8, "_split": pl.Float64})
+    frame = (period_share.frame.with_columns(pl.col("d").cast(pl.Utf8).alias("_d"))
+             .join(lookup, on="_d", how="left", maintain_order="left")
+             .with_columns(value=pl.coalesce("_split", pl.col("value").cast(pl.Float64)))
+             .drop("_d", "_split"))
+    return Param(("d",), frame)
+
+
 def p_window_fraction_from_shares(
     dt: pl.DataFrame,
     step_dur: Param,
@@ -753,10 +781,17 @@ def apply_derived_a(
     if sd_for_share is not None:
         flex_data.p_period_share = p_period_share_from_source(
             source, usable_dt, sd_for_share)
-        # The share was just built from this solve's own dt, so the solve covers all of it.
+        # The share was just built from this solve's own dt, so the solve covers all of it, except a period that the
+        # solves of the run split: its share is the run's hours of it, the window this solve's part (item 1071).
         if flex_data.p_period_share is not None:
-            flex_data.p_window_fraction = Param(
-                ("d",), flex_data.p_period_share.frame.with_columns(value=pl.lit(1.0, dtype=pl.Float64)))
+            split = split_period_hours_of(provider)
+            if split:
+                flex_data.p_period_share = with_split_period_share(flex_data.p_period_share, split)
+                flex_data.p_window_fraction = p_window_fraction_from_shares(
+                    usable_dt, sd_for_share, flex_data.p_period_share)
+            else:
+                flex_data.p_window_fraction = Param(
+                    ("d",), flex_data.p_period_share.frame.with_columns(value=pl.lit(1.0, dtype=pl.Float64)))
 
     # 2b. p_years_represented_d — per-period R width sum (e.g. 5.0 for a
     # 5-year invest period) over the periods of the solve's dt and its

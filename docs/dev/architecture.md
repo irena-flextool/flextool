@@ -90,7 +90,7 @@ packages. Every CLI command also has an installed entry point in
 | `cmd_run_flextool` | `flextool-run` | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
 | `cmd_write_outputs` | `flextool-write-outputs` | Replay `process_outputs.write_outputs` over an existing parquet folder. |
 | `cmd_scenario_results` | `flextool-scenario-results` | Combine parquets from multiple scenario folders into comparison plots / Excel. |
-| `cmd_read_tabular_input` | `flextool-read-tabular-input` | Parse Excel / ODS / CSV via JSON spec → Spine DB. |
+| `cmd_read_tabular_input` | `flextool-read-tabular-input` | Replace an input DB by a workbook of any format at the current version (`process_inputs/workbook_import.py`, shared with the window's conversion). |
 | `cmd_read_self_describing_tabular_input` | `flextool-read-self-describing-tabular-input` | Self-describing Excel (embedded metadata) → Spine DB. |
 | `cmd_read_old_flextool` | `flextool-read-old` | Import old FlexTool v2 `.xlsm` files → Spine DB. |
 | `cmd_read_matpower` | `flextool-read-matpower` | Import a MATPOWER case → Spine DB. |
@@ -98,6 +98,7 @@ packages. Every CLI command also has an installed entry point in
 | `cmd_export_to_tabular` | `flextool-export-to-tabular` | Export Spine DB → Excel (`.xlsx`). |
 | `cmd_execute_flextool_workflow` | `flextool-execute-workflow` | Two-phase workflow runner: optional input-prep (auto-triggered by `--tabular-file-path` / `--csv-directory-path`) followed by the fused model-run + output-write phase. |
 | `cmd_migrate_database` | `flextool-migrate-database` | Upgrade an input DB to the current schema version. |
+| `cmd_flatten_storages` | `flextool-flatten-storages` | Convert old *node_is_the_storage* storages into built-in ones in a copy, with a report (`update_flextool/flatten_storages.py`). |
 | `cmd_update_flextool` | `flextool-update` | `git pull` + project-side migration in one step. |
 | `cmd_gui` (via `flextool.gui.__main__`) | `flextool-gui` | Launch the Tkinter desktop application. |
 
@@ -291,8 +292,9 @@ the engine through `FlexDataProvider`.
 ### `flextool/engine/` — the optimization engine
 
 The dominant package: it builds a `polar_high.Problem` from `FlexData`,
-solves it with HiGHS and threads cross-solve state through `SolveHandoff`,
-all in memory. Its internals are [engine.md](engine.md): the pipeline,
+solves it with HiGHS and threads cross-solve state through `SolveHandoff`
+(investments, nested plans) and the run's realized timeline (what was realized
+before each sub-solve), all in memory. Its internals are [engine.md](engine.md): the pipeline,
 `FlexData` and `FlexDataProvider` (the in-memory transport and its key
 families), the LP build and its feature flags, the emitters, the solve
 modes, the solve-to-solve handoff and the
@@ -561,6 +563,8 @@ Output formatting:
   out_flows.py                   Unit flow, capacity-factor, VRE, ramp.
   out_group.py / out_flowgroup.py NodeGroup flow, inflow, VRE-share, indicators.
   out_node.py                    Node summary and additional-results outputs.
+  out_storage.py                 storage_* tables (re-keyed from the state node to the
+                                 storage), hiding of built-in storages' internal entities.
   out_costs.py                   Cost summary, CO2, generic outputs.
   out_ancillary.py               Connection, reserve, inertia, slack, dual.
   write_outputs.py               ALL_OUTPUTS list + orchestrator.
@@ -657,15 +661,27 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | File | Purpose |
 |---|---|
 | `self_update.py` (`update_flextool`) | `git pull` + project-side migration. |
-| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v84_branching`), `common.py` the shared helpers, `head.py` the refresh at the current version. |
+| `db_migration/` (`migrate_database`) | Walk the version chain to the current `FLEXTOOL_DB_VERSION`: `runner.py` walks, one module per step (`v01_v25` .. `v84_branching`), `common.py` the shared helpers, `head.py` the rerunnable step of the current version, its read-only checks and the 4.7.0 refresh. |
 | `migration_backup.py` | The pre-migration copy (`<db>.premigration.bak`) and its atomic restore on failure; shared by `migrate_database` and the window's upgrade. |
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
 | `fixture_schema.py` | Schema sections of fixture / canonical JSONs generated from `spinedb_schema.json`; sync rules and drift listing. |
+| `extensions.py` | Database extensions: the rules (`EXTENSIONS`) that tag each class, definition and value-list entry with one extension (untagged = core), expanded by `sync_master_json_template` into the `extensions` section of `spinedb_schema.json` (never imported into a database); the installed list (`flextool_extension:<name>` metadata, written by `initialize_database` and step 88); `add_extensions` (`flextool-extensions add`); the shipped defaults the engine readers fall back to. |
 | `canonical_databases.py` | Materialise / migrate canonical example DBs from JSON. |
 | `generate_canonical.py` | Project authoritative fixtures into derived canonical DBs. |
 | `extend_tests_fixture.py` | Agent-friendly YAML-delta workflow for append-only fixture additions. |
+| `install_info.py` | How FlexTool is installed (editable git checkout or wheel), its self-upgrade commands, and FlexTool's own version (below). |
+
+**FlexTool's own version** is read only by `install_info.flextool_version()` (a static guard in
+`tests/test_invariant_guards.py` refuses `version("flextool")` elsewhere): in an editable git checkout it reads
+`[project] version` from the checkout's `pyproject.toml`, because the package metadata is frozen at the last
+`pip install -e .`; otherwise (a wheel, or a checkout without a readable version) the package metadata; `None` when
+neither can be read.  Compare and store this plain version (update checks, the docs cache key, project packages,
+dump stamps, `serverInfo.version`, a run record's `versions.flextool`).  Show people
+`flextool_version_label()`, which adds `" (test build <tag>)"` while `project_paths.TEST_BUILD_TAG` is set; a run
+record keeps the tag in `versions.test_build` and `run_record.writer_version_label(status)` labels the writer the same
+way.  Between releases `main` carries the next version with `.dev0` (`4.8.0.dev0`); the release sets the real number.
 
 CI-enforced verify chain (`tests.yml::template-check`):
 
@@ -898,8 +914,13 @@ The supervisor is a top-level module that never imports `flextool` (that imports
 `env_check.py` by path, so `_owner.py` stays stdlib-only with no relative imports.
 
 **Whether a folder's results may be offered** is one pure rule, `run_record.results_usable(status)` (with
-`unusable_reason`): no record (a folder from before run records) → usable; otherwise only `succeeded` with
-`parquet_state == "written"`. Every consumer calls it and none restates it:
+`unusable_reason` / `unusable_code`): no record (a folder from before run records) → usable; otherwise only
+`succeeded` with `parquet_state == "written"` and `outputs.results_format` at least `run_record.RESULTS_FORMAT`
+(stamped whenever `parquet_state` becomes `written`; a record without it is format 1, every release before 4.8.0;
+code `earlier_version`, "FlexTool cannot plot results from an earlier FlexTool version" naming both versions).
+Bump `RESULTS_FORMAT` (and add its first release to `RESULTS_FORMAT_RELEASES`) when result tables change so that
+older results cannot be plotted; never for a change readers take in their stride. Every consumer calls it and none
+restates it:
 
 - the GUI executed list (`ExecutedScenarioManager.scan_executed` → `ExecutedScenarioInfo.status` /
   `run_state` / `checkable`): a row that is not usable shows its state in the check column (✗ / … / –) with a
@@ -908,7 +929,15 @@ The supervisor is a top-level module that never imports `flextool` (that imports
   written its record;
 - the result viewer (`ResultViewer._scan_scenarios` drops such folders after the ordering merge) and the
   comparison (`OutputActionManager._build_comparison_cmd`; after a batch `ExecutionManager._run_post_execution`
-  leaves out folders whose latest job failed). A new reader of run folders calls it too.
+  leaves out folders whose latest job failed). A new reader of run folders calls it too;
+- a reader given a folder rather than offered one — `write_outputs(read_parquet_dir=True)` and
+  `scenario_comparison.run` — calls `run_record.check_results_format(folder)` (`EarlierResultsError`; the CLIs
+  log it and exit 1) and logs the warning it returns for a later format.
+
+Results of a later format (`outputs.results_format` above `RESULTS_FORMAT`) are usable, with the warning
+`run_record.later_version_warning(status)` naming both versions: the result viewer shows it in a dialog once per
+folder in a session (`scenario_lists.later_results_warnings`), the assistant's run entry carries it as
+`results_warning` and `run_notes` adds it to every result read, and the two readers above log it.
 
 `ExecutionManager` also starts at most one job per output folder at a time (`_pick_next_pending`).
 
@@ -918,8 +947,10 @@ The AI assistant (`flextool/assistant/`, `flextool/gui/assistant/`): [assistant.
 
 ## Solve-to-solve handoff
 
-`SolveHandoff`, its carriers, routing, the unit-commitment continuity rule and the recipe for a new
-realization-solve carrier are in [engine.md Solve-to-solve handoff](engine.md#solve-to-solve-handoff).
+`SolveHandoff` (the investment chain and the nested plans: one handoff per sub-solve, its nesting parent's or its
+sequential predecessor's), the realized timeline (running totals, end states, window / holding / delay history), the
+unit-commitment continuity rule and the recipe for a new handoff carrier are in
+[engine.md Solve-to-solve handoff](engine.md#solve-to-solve-handoff).
 
 ## Solution extraction
 

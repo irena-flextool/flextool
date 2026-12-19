@@ -88,6 +88,10 @@ class FlexData:
     # balance is a hard equality.  ``None`` (default) or empty means every
     # balance node keeps its slack (byte-identical legacy behaviour).
     nodeBalance_penalty_off: pl.DataFrame | None = None  # set: (n,)
+    # One-sided slack (penalty_method up_only / down_only, written by the storage view for the internal state node
+    # of a built-in storage): the nodes without an upward (``_up_off``) or a downward (``_down_off``) slack.
+    nodeBalance_penalty_up_off: pl.DataFrame | None = None    # set: (n,)
+    nodeBalance_penalty_down_off: pl.DataFrame | None = None  # set: (n,)
 
     # Model-wide small-coefficient cutoff (``model.small_number_threshold``).
     # Any LP constraint-matrix coefficient or RHS term with
@@ -194,7 +198,7 @@ class FlexData:
     # never negative by construction.  p_co2_f_d_k is the raw solve_data/f_d_k.csv Param (d,) — the
     # same per-period "share of d's hours reached by the end of this roll's horizon" the ladder's
     # annual tier cap uses, read independently of the ladder gate (f_d_k.csv is always emitted).
-    # p_co2_cum_realized_tonnes (g, d) is the cumulative_co2 handoff carrier, net of removal credits
+    # p_co2_cum_realized_tonnes (g, d) is the realized CO2 total (handoff/cumulative_co2), net of removal credits
     # (#19). co2_horizon_fraction_reached is the whole-chain fraction (years_represented-weighted) that
     # p_co2_max_total scales by. See _co2_carry.load_co2_rolling_carry and model/core/'s co2_max_period /
     # co2_max_total EQ headers.
@@ -206,6 +210,11 @@ class FlexData:
     co2_horizon_fraction_reached: float = 1.0
     # (d,) hours of the solve's periods that earlier solves of the chain realized (item 1042; _co2_carry).
     p_co2_hours_before_solve: Param | None = None
+    # The CO2 limits of this roll from the plan of the solve that contains it (co2_max_nested_method
+    # cap_from_upper_level; _co2_carry.load_co2_plan_quota): tonnes per (g, d) replacing co2_max_period·f_d_k·share,
+    # represented tonnes per g replacing co2_max_total·horizon_fraction_reached.  None: the hours share applies.
+    p_co2_plan_quota_period: Param | None = None  # (g, d)
+    p_co2_plan_quota_total: Param | None = None   # (g,)
     flowgroup_realized: pl.DataFrame | None = None  # (g, d) realized flow-group history, _flowgroup_accumulators
 
     # ─── Indirect-conversion (CHP) ────────────────────────────────────────
@@ -232,11 +241,19 @@ class FlexData:
     cdt_eq: pl.DataFrame | None = None  # (cn, d, t)
     cdt_le: pl.DataFrame | None = None  # (cn, d, t)
     cdt_ge: pl.DataFrame | None = None  # (cn, d, t)
+    # Compliance fees (priced limits, params/_fees.fee_from_source): the fee of each tier [CUR per unit of the
+    # constraint], (cn, d, tier) or (cn, d, t, tier) with a time series, and the tier's cap, (cn, d, tier), inf =
+    # unlimited.  None without a fee on that side.
+    p_constraint_fee_above: Param | None = None
+    p_constraint_fee_above_quantity: Param | None = None
+    p_constraint_fee_below: Param | None = None
+    p_constraint_fee_below_quantity: Param | None = None
     # Constraints with constraint_period_method period_total (one annualised row per period); None = all per_timestep.
     constraint_period_total: pl.DataFrame | None = None  # set: (cn,)
-    # A rolling solve whose rolls do not each realize whole periods leaves the period_total rows out
-    # (solve_data/user_constraint_period_total_off, written per sub-solve by _run_model).
-    user_constraint_period_total_off: bool = False
+    # (cn, d, value, hours): the flow and online terms (Σ step_duration·timestep_weight·terms) and hours of each
+    # period_total constraint realized by earlier rolls and solves (handoff/cumulative_user_constraint; the carry of
+    # its partial rows, emit/_user_constraint_accumulators).
+    user_constraint_realized: pl.DataFrame | None = None
     p_node_constraint_invested_capacity_coeff: Param | None = None  # (n, cn)
     p_process_constraint_invested_capacity_coeff: Param | None = None  # (p, cn)
     p_node_constraint_state_coeff: Param | None = None  # (n, cn) — user-cstr v_state coefficient
@@ -255,6 +272,14 @@ class FlexData:
     process_profile_lower: pl.DataFrame | None = None
     process_profile_fixed: pl.DataFrame | None = None
     p_profile_value: Param | None = None         # (f, d, t)
+    # Compliance fees of the flow profiles (priced limits, params/_profile_fees): the arcs whose profile has a fee,
+    # with the link's profile_method; the fee of each tier [CUR/MWh], (p, source, sink, f, d, tier) or with t, and
+    # the tier's cap [MW], inf = unlimited.  None without a fee on that side.
+    process_profile_priced: pl.DataFrame | None = None  # (p, source, sink, f, method)
+    p_process_profile_fee_above: Param | None = None
+    p_process_profile_fee_above_quantity: Param | None = None
+    p_process_profile_fee_below: Param | None = None
+    p_process_profile_fee_below_quantity: Param | None = None
     p_process_existing_count: Param | None = None  # (p, d) = cap / unitsize
     p_process_availability: Param | None = None  # (p, d, t)
 
@@ -405,16 +430,10 @@ class FlexData:
     process_online: pl.DataFrame | None = None              # set: (p,)
     process_online_linear: pl.DataFrame | None = None        # set: (p,)
     process_online_integer: pl.DataFrame | None = None       # set: (p,)
-    # The processes whose startup_method is linear_fix_in_uc or integer_fix_in_uc (params._projection
-    # .process_online_fix_in_uc), online or not in this solve: a separate realization solve keeps their units online
-    # at the stochastic solve's value (the fix_online handoff, build_handoff_from_solution).  Read there, by
-    # solve._realization, by the units-online ties of a solve whose na_online_fix_in_uc is set and by
-    # coarse_tie_straddles (which processes such a solve ties).  A reader-less CSV reload seeds it from the dump
-    # (_csv_reload._field_seeds).
-    process_online_fix_in_uc: pl.DataFrame | None = None     # set: (p,)
-    # True in solve (1) of separate_dispatch (``solve_data/na_online_fix_in_uc``): across the forecasts only the
-    # units online of process_online_fix_in_uc are tied (model._non_anticipativity.na_role "uc_only").
-    na_online_fix_in_uc: bool = False
+    # A roll of a stochastic planning stage of a market design (``solve_data/market_ties``): (kind, p) Utf8, the
+    # decision types its stage fixes (online, flow, reserve) and the process of each, p null for every process; across
+    # the forecasts only these are tied (model._non_anticipativity.na_role "market").  None for every other solve.
+    na_market_ties: pl.DataFrame | None = None
     # True when the solve's reduce_unit_detail_method relaxes integers (preprocess._reduce_detail): v_online_integer
     # and v_exact_forward are then declared continuous.  False (default): integer as authored.
     relax_integrality: bool = False
@@ -464,13 +483,13 @@ class FlexData:
     # adjacent and is, or ends where, the carried step ends, plus the forecast branches starting with them).
     # ``None`` without a carry or where the seam is at a gap, a representative-period start or a new year.
     dt_online_carry: pl.DataFrame | None = None
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling online PIN.  The
-    # parent's committed ``v_online`` over the jump (read from the
-    # ``fix_online`` handoff), pinned onto the sibling's ``v_online`` by
-    # ``online_fix_eq`` so the realized dispatch honours the plan's
-    # commitment.  ``None`` on every solve that is not a realized-dispatch
-    # sibling with a carried pin (→ byte-identical baseline path).
+    # (p, d, t), units: the units online a roll of a market stage holds (``online_fix_eq``), fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_online``); ``None``
+    # on every other solve.
     p_fix_online: Param | None = None                        # (p, d, t)
+    # (p, source, sink, d, t), MW, Utf8 keys: the flows a roll of a market stage holds, fixed by the earlier planning
+    # rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_flow``); ``flow_fix_eq``.
+    p_fix_flow: Param | None = None
     # Roll carry of the minimum up / down time.  ``online_startup_history`` is the realized ``v_startup`` /
     # ``v_shutdown`` of the solve this one continues from (the ``online_history`` handoff), each step with its
     # ``hours_to_end``; ``online_min_time`` is the authored max(min_uptime, min_downtime) per online process
@@ -487,6 +506,22 @@ class FlexData:
     nodeState: pl.DataFrame | None = None
     nodeState_dt: pl.DataFrame | None = None
     nodeState_first_dt: pl.DataFrame | None = None
+    # The storage view's storages, for the outputs only (the LP reads the node vocabulary): the node holding each
+    # storage's state, and the internal entities of the built-in storages (hidden from the node / unit /
+    # connection tables).  Text columns.
+    storage_state_node: pl.DataFrame | None = None       # (storage, n)
+    storage_internal_entity: pl.DataFrame | None = None  # (storage, e)
+    # The storages' explicit unit_conversion (node units per storage unit), for the outputs (D57).
+    storage_unit_conversion: pl.DataFrame | None = None  # (storage, value)
+    # 1 / unit_conversion of a built-in storage's state node: a group's capacity limits count it in the storage's
+    # unit (model/_common.group_scale, D60).
+    storage_group_scale: pl.DataFrame | None = None      # (n, value)
+    # The built-in storages' internal connection p and state node n invested and retired together, their
+    # combined_limit connections and the arcs that pay a connection's variable cost (model/_storage_ties.py,
+    # core/_flows.py, params/_direct.apply_varcost_params).  Text columns.
+    storage_tie: pl.DataFrame | None = None             # (p, n)
+    storage_combined_limit: pl.DataFrame | None = None  # (storage, p)
+    connection_cost_sink: pl.DataFrame | None = None    # (p, n)
     storage_bind_within_timeblock: pl.DataFrame | None = None
     storage_bind_forward_only: pl.DataFrame | None = None    # set: (n,)
     storage_bind_within_solve: pl.DataFrame | None = None    # set: (n,)
@@ -508,6 +543,9 @@ class FlexData:
     # Whether the base-period chain of a representative-period solve ends at the end of the model (the solve holds
     # the model's last period; solve_data/storage_rp_chain_at_model_end, default True).
     storage_rp_chain_at_model_end: bool = True
+    # The solve's representative_period_storage_window (hours; solve_data/rp_storage_window): the representative
+    # blocks' envelopes are taken per window of this duration from the block start; None = whole blocks.
+    rp_storage_window: float | None = None
     # (n, kind, value): the horizon-end condition of the bind_within_solve nodes of a rolling roll that continues
     # from a carried state (solve_data/storage_roll_end, _run_model._rolling_storage._anchor_cyclic_in_rolling): kind
     # anchor /
@@ -595,6 +633,8 @@ class FlexData:
     p_rp_last_step: pl.DataFrame | None = None             # set: (d, r, last_step)
     rp_base__rep: Param | None = None                      # (d, b, r) → weight
     rp_period_previous: pl.DataFrame | None = None         # set: (d, d_prev) — across-solve rp period chain
+    # (d, b, t_base, position): the timeline steps of each base period (text labels), for the rebuilt stored level
+    rp_base_step: pl.DataFrame | None = None
     flow_from_nodeBalance_eff: pl.DataFrame | None = None
     flow_from_nodeBalance_noEff: pl.DataFrame | None = None
     p_state_upper: Param | None = None           # (n, d) — capacity / unitsize
@@ -603,6 +643,41 @@ class FlexData:
     p_state_start: Param | None = None           # (n,)
     p_state_end: Param | None = None             # (n,): storage_state_end
     p_state_existing_capacity: Param | None = None  # (n, d)
+    # ─── Time windows (model/_windows.py) ─────────────────────────────────
+    # (d, t, hour, duration, calendar, piece_start, piece_end): where each step lies in time (solve_data/step_clock,
+    # solve._run_model._step_clock), and whether a roll's horizon holds the last step of its rolling solve instance
+    # (solve_data/roll_closes; False when the solve is not rolling).
+    step_clock: pl.DataFrame | None = None
+    roll_closes_solve: bool = False
+    # storage_balance_window [h] of each storage node (n, d) and group (g, d); the storages of those groups (g, n).
+    p_storage_balance_window: Param | None = None
+    pg_storage_balance_window: Param | None = None
+    group_storage_member: pl.DataFrame | None = None
+    # storage_max_advance_time / storage_max_delay_time [h] of each storage node (n, d) and group (g, d)
+    # (model/core/_storage_holding.py).
+    p_storage_max_advance_time: Param | None = None
+    p_storage_max_delay_time: Param | None = None
+    pg_storage_max_advance_time: Param | None = None
+    pg_storage_max_delay_time: Param | None = None
+    # What entered and left each holding-time storage node in the realised steps of earlier solves (MWh, as at the
+    # start of this solve): (node, period, start, duration, q_in, q_out), the max holding time's history
+    # (model/core/_storage_holding.py).
+    holding_history: pl.DataFrame | None = None
+    # The state (MWh) at the start of each window that an earlier solve began and this solve continues:
+    # (kind, entity, period, start, value), kind node / group (handoff/window_start_state, model/_storage_windows.py).
+    window_start_state: pl.DataFrame | None = None
+    # The window limits (params/_window_limits.py, model/_window_rows.py): flow_window [h] of each flow group (g, d)
+    # and its max/min_window_flow [MW] (g, [d], [t], the authored dims; no row where no limit); the constraints with
+    # constraint_period_method window_total (cn,), their constraint_window [h] (cn, d) and constant (cn, [d], [t]).
+    pg_flow_window: Param | None = None
+    pdt_max_window_flow: Param | None = None
+    pdt_min_window_flow: Param | None = None
+    constraint_window_total: pl.DataFrame | None = None
+    pc_constraint_window: Param | None = None
+    pdt_constraint_window_constant: Param | None = None
+    # The realised part of each window an earlier solve began and this solve continues: (kind, entity, period, start,
+    # value, hours, limit), kind max_window_flow / min_window_flow / window_total (handoff/window_realized).
+    window_realized: pl.DataFrame | None = None
     # ─── Storage end-state binding (use_reference_value) ─────────────────
     # mod:2802-2822 — pins v_state at the last timestep of period_last to
     # ``reference_value × existing capacity / unitsize`` for nodes with
@@ -624,6 +699,13 @@ class FlexData:
     node_profile_upper: pl.DataFrame | None = None  # (n, f)
     node_profile_lower: pl.DataFrame | None = None  # (n, f)
     node_profile_fixed: pl.DataFrame | None = None  # (n, f)
+    # Compliance fees of the state profiles (params/_profile_fees): the (n, f) with a fee and their profile_method;
+    # the fee of each tier [CUR/MWh per hour], (n, f, d, tier) or with t, and the tier's cap [MWh], inf = unlimited.
+    node_profile_priced: pl.DataFrame | None = None  # (n, f, method)
+    p_node_profile_fee_above: Param | None = None
+    p_node_profile_fee_above_quantity: Param | None = None
+    p_node_profile_fee_below: Param | None = None
+    p_node_profile_fee_below_quantity: Param | None = None
     p_node_availability: Param | None = None     # (n, d, t) — slice of pdtNode availability
 
     # ─── Process variable cost (other_operational_cost) ──────────────────
@@ -648,6 +730,8 @@ class FlexData:
     groupInertia: pl.DataFrame | None = None             # (g,)
     groupNonSync: pl.DataFrame | None = None             # (g,)
     group_node: pl.DataFrame | None = None               # (g, n)
+    # A built-in storage's state node in the groups of its node: read only through structural_group_node.
+    group_follow_node: pl.DataFrame | None = None        # (g, n)
     process_unit: pl.DataFrame | None = None             # (p,)  set of unit-typed processes (mod's process_unit set)
     process_sink_inertia: pl.DataFrame | None = None     # (p, sink)
     process_source_inertia: pl.DataFrame | None = None   # (p, source)
@@ -690,6 +774,14 @@ class FlexData:
     p_process_reserve_upDown_node_max_share: Param | None = None        # (p, r, ud, n)
     p_process_reserve_upDown_node_large_failure_ratio_value: Param | None = None     # (p, r, ud, n)
     p_process_reserve_upDown_node_increase_reserve_ratio_value: Param | None = None  # (p, r, ud, n)
+    # (p, r, ud, n, d, t), MW, Utf8 keys: the reserve awards a roll of a market stage holds, fixed by the earlier
+    # planning rolls of its design (``solve._fix_ledger``, provider key ``solve_data/market_fix_reserve``), without the
+    # released cells; ``reserve_fix_eq`` (``model._reserve_market``).
+    p_fix_reserve: Param | None = None
+    # (r, d, t), Utf8: the reserves a realization roll of a market design releases at its realized steps
+    # (``realization_release_method`` release; provider keys ``input/reserve__release_method``,
+    # ``solve_data/market_reserve_release``): no requirement rows there, the awards held at 0.
+    reserve_released_dt: pl.DataFrame | None = None
 
     # ─── Cumulative / group-invest / min-invest (read by _cumulative_invest) ─
     # Sets
@@ -724,6 +816,26 @@ class FlexData:
     pd_min_cumulative_flow: Param | None = None           # (g, d)
     pdt_max_instant_flow: Param | None = None             # (g, d, t)
     pdt_min_instant_flow: Param | None = None             # (g, d, t)
+    # Compliance fees of the flow-group limits (params/_direct.apply_flowgroup_fees, params/_fees.fee_from_source):
+    # the fee of each tier [CUR/MWh], (g, d, tier), or (g, d, t, tier) with a time series (instant flow only), and the
+    # tier's cap [MW; of average flow on a cumulative limit], (g, d, tier), inf = unlimited.  None without a fee.
+    p_flowgroup_fee_above_max_cumulative_flow: Param | None = None
+    p_flowgroup_fee_above_max_cumulative_flow_quantity: Param | None = None
+    p_flowgroup_fee_below_min_cumulative_flow: Param | None = None
+    p_flowgroup_fee_below_min_cumulative_flow_quantity: Param | None = None
+    p_flowgroup_fee_above_max_instant_flow: Param | None = None
+    p_flowgroup_fee_above_max_instant_flow_quantity: Param | None = None
+    p_flowgroup_fee_below_min_instant_flow: Param | None = None
+    p_flowgroup_fee_below_min_instant_flow_quantity: Param | None = None
+    # Compliance fees of the CO2 caps (params/_co2_fees.apply_co2_fees): the fee of each tier [CUR/tCO2], (g, d, tier)
+    # on co2_max_period and (g, tier) on co2_max_total, and the tier's cap [tCO2/a of the part of the period reached;
+    # tCO2 over the horizon], inf = unlimited.  None without a fee.
+    p_co2_fee_above_max_period: Param | None = None
+    p_co2_fee_above_max_period_quantity: Param | None = None
+    p_co2_fee_above_max_total: Param | None = None
+    p_co2_fee_above_max_total_quantity: Param | None = None
+    # (g, side): the groups with a cumulative-flow fee on that side in any period (no whole-solve row there)
+    flowgroup_cumulative_fee_groups: pl.DataFrame | None = None
 
     # ─── Delayed processes (read by _delay) ───────────────────────────
     process_delayed: pl.DataFrame | None = None                  # (p,)
@@ -732,7 +844,8 @@ class FlexData:
     process_source_undelayed: pl.DataFrame | None = None         # (p, source)
     process_source_sink_delayed: pl.DataFrame | None = None      # (p, source, sink)
     process_source_sink_undelayed: pl.DataFrame | None = None    # (p, source, sink)
-    dtt__delay_duration: pl.DataFrame | None = None              # (d, t_source, t_sink, td)
+    dtt__delay_duration: pl.DataFrame | None = None              # (d_source, t_source, d, t_sink, td, share)
+    p_delay_history_input: Param | None = None                   # (p, d, t) MW from flows realized before
     p_process_delay_weight: Param | None = None                  # (p, td)
 
     # ─── DC power flow (read by _dc_power_flow) ──────────────────────────
@@ -831,13 +944,13 @@ class FlexData:
     # the handoff extractor (preserves test paths that construct FlexData by
     # hand).
     realized_dispatch: pl.DataFrame | None = None         # (period, step)
-    # (period, step): the steps of this solve's own fix_storage_periods, at which it hands the nested storage fix
-    # down (solve_data/fix_storage_timesteps); None when it has none.  The output set dt_fix_storage_timesteps.
-    fix_storage_timesteps: pl.DataFrame | None = None
+    # (period, step): the steps of this solve's own plans_to_lower_solve_periods, at which it hands the nested storage fix
+    # down (solve_data/plan_timesteps); None when it has none.  The output set dt_plan_timesteps.
+    plan_timesteps: pl.DataFrame | None = None
     # The solve's realized investment periods (``solve_data/realized_invest_periods_of_current_solve``, in
     # emitted order); ``None`` when the key is absent (FlexData built by hand), ``[]`` when it is empty.
     realized_invest_periods: list[str] | None = None
-    node__storage_nested_fix_method: pl.DataFrame | None = None  # (node, method)
+    node__storage_nested_method: pl.DataFrame | None = None  # (node, method)
 
     def dump_csvs(self,
                    workdir: "Path | str",
@@ -869,3 +982,16 @@ class FlexData:
             if current is not None and value is not current:
                 return
         object.__setattr__(self, name, value)
+
+
+def structural_group_node(d: FlexData) -> "pl.DataFrame | None":
+    """``(g, n)`` of the group roles that place a node in the model's structure: stochastic branches, the coarse
+    step and the decomposition region.  ``group_node`` plus ``group_follow_node``, which puts a built-in storage's
+    state node in each group of its node (the storage view); every other group role reads ``group_node`` alone.
+    Without a built-in storage in a group this is ``group_node`` itself."""
+    gn, gf = getattr(d, "group_node", None), getattr(d, "group_follow_node", None)
+    if gf is None or gf.height == 0:
+        return gn
+    if gn is None or gn.height == 0:
+        return gf
+    return pl.concat([gn.select("g", "n"), gf.select(pl.col(c).cast(gn.schema[c]) for c in ("g", "n"))])

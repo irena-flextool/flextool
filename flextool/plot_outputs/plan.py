@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -21,6 +21,7 @@ import numpy as np
 
 from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
 from flextool.safe_names import safe_file_component
+from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
 from flextool.plot_outputs.unit_labels import AxisLabeler
 import pandas as pd
 
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 # stale plans get recomputed instead of silently mis-applied. Old JSONs
 # without a schema_version (or with a lower one) are ignored by
 # load_plot_plan and the GUI's compute_live_plan path takes over.
-PLAN_SCHEMA_VERSION = 3
+PLAN_SCHEMA_VERSION = 4
 
 
 # ---------------------------------------------------------------------------
@@ -173,6 +174,8 @@ class PlotPlan:
     value_label: str | None = None
     base_bar_length: float = 4.0
     skip_data_with_only_zeroes: bool = False
+    # A 'stack' plan of chunk averages (the weekly variants) draws one stacked bar per row instead of areas.
+    time_bars: bool = False
 
     # Per-subplot global y-axis range across full time series.
     # List of (min, max) tuples, one per effective_plot_spec entry.
@@ -186,6 +189,18 @@ class PlotPlan:
     expand_axis_level_names: list[str] = field(default_factory=list)
     grouped_bar_levels: list[int] = field(default_factory=list)
     grouped_bar_level_names: list[str] = field(default_factory=list)
+
+    # A plan paged to a plot area (page_to_area, on screen only; never saved): per file, the position of its first
+    # subplot in the planned file it came from.  None: the planned files.
+    page_offsets: list[int] | None = None
+
+    # The viewer keeps subplots_per_row and all rows of a file on one page (PlotConfig.fixed_layout).
+    fixed_layout: bool = False
+
+    # A plan of several file members ('f' rule) joined for the viewer (plan_join.join_member_plans, never saved):
+    # processed_df has the member number as an outer column level, each file's title is in batch_titles.
+    joined_members: bool = False
+    batch_titles: list[str] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -252,6 +267,8 @@ def save_plot_plan(
         'value_label': plan.value_label,
         'base_bar_length': plan.base_bar_length,
         'skip_data_with_only_zeroes': plan.skip_data_with_only_zeroes,
+        'time_bars': plan.time_bars,
+        'fixed_layout': plan.fixed_layout,
         'stack_levels': plan.stack_levels,
         'stack_level_names': plan.stack_level_names,
         'expand_axis_levels': plan.expand_axis_levels,
@@ -375,6 +392,8 @@ def load_plot_plan(
             value_label=meta.get('value_label'),
             base_bar_length=meta.get('base_bar_length', 4.0),
             skip_data_with_only_zeroes=meta.get('skip_data_with_only_zeroes', False),
+            time_bars=meta.get('time_bars', False),
+            fixed_layout=meta.get('fixed_layout', False),
             stack_levels=meta.get('stack_levels', []),
             stack_level_names=meta.get('stack_level_names', []),
             expand_axis_levels=meta.get('expand_axis_levels', []),
@@ -481,6 +500,7 @@ def build_figure_from_plan(
     plan: PlotPlan,
     file_index: int = 0,
     plot_rows: tuple[int, int] | None = None,
+    area: tuple[float | None, float | None] | None = None,
 ) -> 'Figure | None':
     """Build a single Figure from a pre-computed PlotPlan.
 
@@ -489,11 +509,16 @@ def build_figure_from_plan(
 
     For time-series plans whose *processed_df* covers the full timeline,
     pass *plot_rows* ``(start, start + duration)`` to display a sub-range.
+    *area* (the ``(width, height)`` available on screen, in inches) lets the
+    figure use fewer subplot columns, a narrower drawing area and a shorter
+    free vertical length than configured (:func:`fit_to_area`; page the plan
+    with :func:`page_to_area` first).
     """
     from flextool.plot_outputs.subplot_helpers import LineLayoutParams, BarLayoutParams
 
     if file_index >= plan.total_file_count or file_index < 0:
         return None
+    subplots_per_row, drawing_width, free_height = fit_to_area(plan, file_index, *(area or (None, None)))
 
     # For time-series plans, slice to the requested window.
     # When slicing, use pre-computed global y-ranges so the axis stays stable.
@@ -502,14 +527,10 @@ def build_figure_from_plan(
     time_vals = plan.time_index_values
     period_labels = plan.period_labels
     use_global_y_ranges = False
-    # *expected_x_length* pins the time-axis xlim to (start, end) regardless
-    # of how short the underlying data turns out to be — keeps the time
-    # axis stable when scenarios with different model horizons are compared
-    # side by side.  Only meaningful for time-series charts.
-    expected_x_length: int | None = None
+    # The time axis spans the rows of the window that hold data (a window reaching past the data's end does not
+    # widen it).
     if plot_rows is not None and plan.chart_type != 'bar':
         start, end = plot_rows
-        expected_x_length = max(0, end - start)
         actually_slicing = start > 0 or end < len(processed_df)
         if actually_slicing:
             processed_df = processed_df.iloc[start:end]
@@ -537,16 +558,18 @@ def build_figure_from_plan(
                 df_sub = _select_bar_rows(processed_df, selector)
         else:
             df_sub = _select_time_columns(processed_df, selector)
+        if plan.joined_members:
+            df_sub = df_sub.droplevel(0, axis=1)
         effective_plots.append((title, df_sub))
 
     if not effective_plots:
         return None
 
     # The axis labels of this file (per-file labels when the units differ by file).
-    xlabel = (plan.batch_xlabels[file_index] if plan.batch_xlabels and file_index < len(plan.batch_xlabels)
-              else plan.xlabel)
-    ylabel = (plan.batch_ylabels[file_index] if plan.batch_ylabels and file_index < len(plan.batch_ylabels)
-              else plan.ylabel)
+    xlabel = _file_xlabel(plan, file_index)
+    ylabel = _file_ylabel(plan, file_index)
+    # The figure title: per file when the files are the members of a joined plan.
+    plot_title = plan.batch_titles[file_index] if plan.batch_titles else plan.plot_name
 
     # Reconstruct time_index
     time_index = None
@@ -556,6 +579,10 @@ def build_figure_from_plan(
     # Reconstruct layout
     if plan.layout_type == 'line':
         layout = LineLayoutParams(**plan.layout_params)
+        if drawing_width is not None:
+            layout = replace(layout, base_width=drawing_width)
+        if free_height is not None:
+            layout = replace(layout, subplot_height=free_height)
     elif plan.layout_type == 'bar':
         # The category-label margin is computed once at plan-build time
         # (_compute_bar_layout → _bar_label_width_inches: the longest label
@@ -564,11 +591,18 @@ def build_figure_from_plan(
         # area stays at the same horizontal position when paging, and render
         # stays fast (no recompute).
         layout = BarLayoutParams(**plan.layout_params)
+        # Horizontal bars fit their length to the width, vertical bars to the height (at most one is set).
+        if drawing_width is not None or free_height is not None:
+            layout = replace(layout, base_bar_length=drawing_width if drawing_width is not None else free_height)
     else:
         return None
 
-    # Determine axis bounds — use global y-ranges when time-slicing
+    # Determine axis bounds — use global y-ranges when time-slicing.  Per-subplot bounds of a page keep the
+    # subplots of the planned file the page came from.
     axis_bounds = plan.axis_bounds
+    offset = plan.page_offsets[file_index] if plan.page_offsets else 0
+    if offset and axis_bounds and len(axis_bounds) > 1:
+        axis_bounds = list(axis_bounds[offset:]) + [None] * offset
     if use_global_y_ranges and plan.subplot_y_ranges:
         # Slice to match the current batch (batch_indices are global positions)
         axis_bounds = [
@@ -581,28 +615,28 @@ def build_figure_from_plan(
     if plan.chart_type == 'lines':
         from flextool.plot_outputs.plot_lines import _build_lines_figure
         return _build_lines_figure(
-            effective_plots, plan.plot_name, plan.sub_levels,
+            effective_plots, plot_title, plan.sub_levels,
             plan.item_level_names, time_index,
-            plan.subplots_per_row, plan.legend_position,
+            subplots_per_row, plan.legend_position,
             xlabel, ylabel,
             axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
         )
     elif plan.chart_type == 'stack':
         from flextool.plot_outputs.plot_lines import _build_stack_figure
         return _build_stack_figure(
-            effective_plots, plan.plot_name, plan.sub_levels,
+            effective_plots, plot_title, plan.sub_levels,
             plan.item_level_names, time_index,
-            plan.subplots_per_row, plan.legend_position,
+            subplots_per_row, plan.legend_position,
             xlabel, ylabel,
             axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             period_labels=period_labels,
-            expected_x_length=expected_x_length,
+            bars=plan.time_bars,
+            category=plan.color_category,
         )
     elif plan.chart_type == 'bar':
         from flextool.plot_outputs.plot_bars import _build_bar_figure
@@ -615,11 +649,12 @@ def build_figure_from_plan(
             value_fmt = str(plan.value_label)
 
         batch_title = (
-            f"{plan.plot_name} ({file_index + 1}/{plan.total_file_count})"
-            if plan.total_file_count > 1 else plan.plot_name
+            f"{plot_title} ({file_index + 1}/{plan.total_file_count})"
+            if plan.total_file_count > 1 else plot_title
         )
         return _build_bar_figure(
-            effective_plots, plan.processed_df, batch_title, '',
+            effective_plots, plan.processed_df.droplevel(0, axis=1) if plan.joined_members else plan.processed_df,
+            batch_title, '',
             plan.stack_levels, plan.stack_level_names,
             plan.expand_axis_levels, plan.expand_axis_level_names,
             plan.sub_levels,
@@ -628,11 +663,12 @@ def build_figure_from_plan(
             xlabel, ylabel,
             plan.bar_orientation, plan.base_bar_length,
             value_fmt,
-            plan.axis_bounds, plan.axis_tick_format,
+            axis_bounds, plan.axis_tick_format,
             plan.always_include_zero_in_axis,
             layout, plan.shared_color_map,
             plan.skip_data_with_only_zeroes,
             color_bar_level=plan.color_bar_level,
+            category=plan.color_category,
         )
 
     return None
@@ -736,6 +772,7 @@ def _compute_time_plan(
     Replicates the planning steps of build_line_figures() and
     build_stack_figures() without actually creating matplotlib Figures.
     """
+    from flextool.plot_outputs.orchestrator import time_chunked
     from flextool.plot_outputs.plot_lines import (
         _build_effective_plots, _compute_line_layout, _make_file_batches,
         _get_column_items,
@@ -940,6 +977,8 @@ def _compute_time_plan(
         axis_tick_format=cfg.axis_tick_format,
         always_include_zero_in_axis=cfg.always_include_zero_in_axis,
         subplot_y_ranges=subplot_y_ranges,
+        time_bars=is_stack and time_chunked(cfg),
+        fixed_layout=cfg.fixed_layout,
     )
 
 
@@ -1457,6 +1496,7 @@ def _compute_bar_plan(
         value_label=cfg.value_label,
         base_bar_length=cfg.base_length,
         skip_data_with_only_zeroes=cfg.skip_data_with_only_zeroes,
+        fixed_layout=cfg.fixed_layout,
         stack_levels=stack_levels,
         stack_level_names=stack_level_names,
         expand_axis_levels=expand_axis_levels,
@@ -1464,6 +1504,127 @@ def _compute_bar_plan(
         grouped_bar_levels=grouped_bar_levels,
         grouped_bar_level_names=grouped_bar_level_names,
     )
+
+
+def _file_member_plans(
+    df: pd.DataFrame, cfg: 'PlotConfig', plot_name: str, dim_result, plot_rows: tuple[int, int],
+    break_times, color_path: Path | None, result_key: str | None, unit_ctx,
+) -> list[tuple[str | None, PlotPlan]]:
+    """``(file member name, plan)`` of every file member of *cfg* ('f' rule; one ``(None, plan)`` without it), from
+    the dimension-rule result *dim_result* of *df*.  Members without data have no plan."""
+    from flextool.plot_outputs.orchestrator import (
+        _resolve_shared_axis_bounds, _process_file_member, timeline_gap_rows, reattach_file_level_for_color,
+    )
+    from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
+    from flextool.plot_outputs.format_helpers import (
+        file_member_period, has_timeline_breaks, insert_timeline_breaks)
+
+    plans: list[tuple[str | None, PlotPlan]] = []
+    df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
+    labeler = AxisLabeler.build(result_key, unit_ctx, df, cfg)
+
+    # Identify level roles
+    col_rules = rules[df_processed.index.nlevels:]
+    grouped_bar_levels = [i for i, c in enumerate(col_rules) if c == 'g']
+    stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
+    expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
+    subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
+    line_levels = [i for i, c in enumerate(col_rules) if c == 'l']
+    file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
+
+    # Build plot title
+    plot_title = plot_name
+    if summed_dims:
+        dim_str = "', '".join(str(d) for d in summed_dims)
+        plot_title = f"{plot_title} ('{dim_str}' summed)"
+    if averaged_dims:
+        dim_str = "', '".join(str(d) for d in averaged_dims)
+        plot_title = f"{plot_title} ('{dim_str}' averaged)"
+
+    # File members
+    if file_levels:
+        if len(file_levels) == 1:
+            all_file_members = (
+                df_processed.columns.get_level_values(file_levels[0]).unique().tolist()
+            )
+        else:
+            fm_df = (
+                df_processed.columns.to_frame().iloc[:, file_levels].drop_duplicates()
+            )
+            all_file_members = [tuple(row) for row in fm_df.values]
+    else:
+        all_file_members = [None]
+
+    # Resolve shared axis bounds
+    axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
+    axis_bounds = _resolve_shared_axis_bounds(
+        df_processed, axis_bounds, stack_levels, subplot_levels,
+        cfg.always_include_zero_in_axis,
+    )
+
+    # Process each file member
+    for file_member in all_file_members:
+        result = _process_file_member(
+            df_processed, file_member, file_levels, plot_title,
+            grouped_bar_levels, stack_levels, expand_axis_levels,
+            subplot_levels, line_levels,
+        )
+        if result is None:
+            continue
+        (df_fm, effective_plot_name, member_str,
+         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
+         fm_subplot_levels, fm_line_levels) = result
+
+        # Simple bar colored by the file-split entity: restore the file
+        # member's value so the whole file gets that group's color.
+        if chart_type == 'bar' and cfg.color_entity_class:
+            file_level_names = [df_processed.columns.names[i] for i in file_levels]
+            df_fm = reattach_file_level_for_color(
+                df_fm, file_member, file_level_names, cfg.color_entity_class)
+
+        # Apply skip_zeroes, multiply_by, timeline breaks
+        if cfg.skip_data_with_only_zeroes:
+            df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
+            if chart_type == 'bar':
+                df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
+            if df_fm.empty:
+                continue
+
+        if cfg.multiply_by is not None:
+            df_fm = df_fm * cfg.multiply_by
+
+        if chart_type == 'time' and has_timeline_breaks(break_times):
+            file_level_names = [df_processed.columns.names[i] for i in file_levels]
+            df_fm = insert_timeline_breaks(
+                df_fm, break_times, gap_rows=timeline_gap_rows(cfg), period=file_member_period(file_member, file_level_names))
+
+        fm_labeler = (labeler.for_file_member(
+            file_member, [df_processed.columns.names[i] for i in file_levels])
+            if labeler is not None else None)
+        # Compute plan based on chart type
+        if chart_type == 'bar':
+            plan = _compute_bar_plan(
+                df_fm, effective_plot_name, cfg,
+                fm_stack_levels, fm_expand_axis_levels,
+                fm_subplot_levels, fm_grouped_bar_levels,
+                axis_bounds,
+                color_path=color_path,
+                axis_units=fm_labeler,
+            )
+        elif chart_type == 'time':
+            plan = _compute_time_plan(
+                df_fm, effective_plot_name, cfg,
+                fm_stack_levels, fm_subplot_levels, fm_line_levels,
+                axis_bounds, plot_rows,
+                color_path=color_path,
+                axis_units=fm_labeler,
+            )
+        else:
+            continue
+
+        if plan is not None:
+            plans.append((member_str, plan))
+    return plans
 
 
 # ---------------------------------------------------------------------------
@@ -1502,13 +1663,7 @@ def compute_plot_plans_for_result(
     for invoking ``accumulator.write()`` once the batch is done.
     """
     from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config
-    from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member,
-        reattach_file_level_for_color,
-    )
-    from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
-    from flextool.plot_outputs.format_helpers import (
-        file_member_period, has_timeline_breaks, insert_timeline_breaks)
+    from flextool.plot_outputs.orchestrator import _apply_dimension_rules
 
     entry = plot_settings.get(result_key)
     if not isinstance(entry, dict):
@@ -1552,14 +1707,15 @@ def compute_plot_plans_for_result(
         # This prevents hourly variants from being marked unavailable when
         # spikes happen outside the displayed window.
         full_range = (0, len(df))
-        avail_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+        avail_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                              break_times=break_times)
         if avail_result is None:
             continue
         df_avail = avail_result[0]
         has_data = True
         if cfg.skip_data_with_only_zeroes:
             numeric = df_avail.select_dtypes(include='number')
-            has_data = not numeric.empty and (numeric.abs() >= 1e-6).any().any()
+            has_data = not numeric.empty and (numeric.abs() > 0).any().any()
         if not has_data:
             continue
         # Record availability regardless of whether plan generation succeeds
@@ -1568,113 +1724,12 @@ def compute_plot_plans_for_result(
         # Apply dimension rules.  For time-series plans, use the full data
         # range so the plan can be rendered at any start/duration without
         # recomputing.  For bar charts, plot_rows is irrelevant.
-        dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+        dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                            break_times=break_times)
         if dim_result is None:
             continue
-        df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
-        labeler = AxisLabeler.build(result_key, unit_ctx, df, cfg)
-
-        # Identify level roles
-        col_rules = rules[df_processed.index.nlevels:]
-        grouped_bar_levels = [i for i, c in enumerate(col_rules) if c == 'g']
-        stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
-        expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
-        subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
-        line_levels = [i for i, c in enumerate(col_rules) if c == 'l']
-        file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
-
-        # Build plot title
-        plot_title = plot_name
-        if summed_dims:
-            dim_str = "', '".join(str(d) for d in summed_dims)
-            plot_title = f"{plot_title} ('{dim_str}' summed)"
-        if averaged_dims:
-            dim_str = "', '".join(str(d) for d in averaged_dims)
-            plot_title = f"{plot_title} ('{dim_str}' averaged)"
-
-        # File members
-        if file_levels:
-            if len(file_levels) == 1:
-                all_file_members = (
-                    df_processed.columns.get_level_values(file_levels[0]).unique().tolist()
-                )
-            else:
-                fm_df = (
-                    df_processed.columns.to_frame().iloc[:, file_levels].drop_duplicates()
-                )
-                all_file_members = [tuple(row) for row in fm_df.values]
-        else:
-            all_file_members = [None]
-
-        # Resolve shared axis bounds
-        axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
-        axis_bounds = _resolve_shared_axis_bounds(
-            df_processed, axis_bounds, stack_levels, subplot_levels,
-            cfg.always_include_zero_in_axis,
-        )
-
-        # Process each file member
-        for file_member in all_file_members:
-            result = _process_file_member(
-                df_processed, file_member, file_levels, plot_title,
-                grouped_bar_levels, stack_levels, expand_axis_levels,
-                subplot_levels, line_levels,
-            )
-            if result is None:
-                continue
-            (df_fm, effective_plot_name, member_str,
-             fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-             fm_subplot_levels, fm_line_levels) = result
-
-            # Simple bar colored by the file-split entity: restore the file
-            # member's value so the whole file gets that group's color.
-            if chart_type == 'bar' and cfg.color_entity_class:
-                file_level_names = [df_processed.columns.names[i] for i in file_levels]
-                df_fm = reattach_file_level_for_color(
-                    df_fm, file_member, file_level_names, cfg.color_entity_class)
-
-            # Apply skip_zeroes, multiply_by, timeline breaks
-            if cfg.skip_data_with_only_zeroes:
-                df_fm = df_fm.loc[:, (df_fm.abs() > 1e-6).any()]
-                if chart_type == 'bar':
-                    df_fm = df_fm.loc[(df_fm.abs() > 1e-6).any(axis=1)]
-                if df_fm.empty:
-                    continue
-
-            if cfg.multiply_by is not None:
-                df_fm = df_fm * cfg.multiply_by
-
-            if chart_type == 'time' and has_timeline_breaks(break_times):
-                file_level_names = [df_processed.columns.names[i] for i in file_levels]
-                df_fm = insert_timeline_breaks(
-                    df_fm, break_times, period=file_member_period(file_member, file_level_names))
-
-            fm_labeler = (labeler.for_file_member(
-                file_member, [df_processed.columns.names[i] for i in file_levels])
-                if labeler is not None else None)
-            # Compute plan based on chart type
-            if chart_type == 'bar':
-                plan = _compute_bar_plan(
-                    df_fm, effective_plot_name, cfg,
-                    fm_stack_levels, fm_expand_axis_levels,
-                    fm_subplot_levels, fm_grouped_bar_levels,
-                    axis_bounds,
-                    color_path=color_path,
-                    axis_units=fm_labeler,
-                )
-            elif chart_type == 'time':
-                plan = _compute_time_plan(
-                    df_fm, effective_plot_name, cfg,
-                    fm_stack_levels, fm_subplot_levels, fm_line_levels,
-                    axis_bounds, plot_rows,
-                    color_path=color_path,
-                    axis_units=fm_labeler,
-                )
-            else:
-                continue
-
-            if plan is None:
-                continue
+        for member_str, plan in _file_member_plans(df, cfg, plot_name, dim_result, plot_rows, break_times,
+                                                   color_path, result_key, unit_ctx):
 
             # Determine sub_config name for file member variants
             save_sub = sub_config
@@ -1714,106 +1769,22 @@ def compute_live_plan(
     Uses the full data range so time-series plans can be rendered at any
     start/duration via :func:`build_figure_from_plan` with *plot_rows*.
     *result_key* and *unit_ctx* fill the unit tokens of the axis labels
-    (see :func:`compute_plot_plans_for_result`).
+    (see :func:`compute_plot_plans_for_result`).  The file members of an 'f' rule are the files (pages) of one
+    joined plan (:func:`~flextool.plot_outputs.plan_join.join_member_plans`).
     """
-    from flextool.plot_outputs.orchestrator import (
-        _apply_dimension_rules, _resolve_shared_axis_bounds, _process_file_member,
-        reattach_file_level_for_color,
-    )
-    from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
-    from flextool.plot_outputs.format_helpers import (
-        file_member_period, has_timeline_breaks, insert_timeline_breaks)
+    from flextool.plot_outputs.orchestrator import _apply_dimension_rules
+    from flextool.plot_outputs.plan_join import join_member_plans
 
     full_range = (0, len(df))
-    dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights)
+    dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
+                                        break_times=break_times)
     if dim_result is None:
         return None
-    df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
-    labeler = AxisLabeler.build(result_key, unit_ctx, df, cfg)
-
-    col_rules = rules[df_processed.index.nlevels:]
-    grouped_bar_levels = [i for i, c in enumerate(col_rules) if c == 'g']
-    stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
-    expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
-    subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
-    line_levels = [i for i, c in enumerate(col_rules) if c == 'l']
-    file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
-
-    plot_title = plot_name
-    if summed_dims:
-        plot_title = f"{plot_title} ('{', '.join(str(d) for d in summed_dims)}' summed)"
-    if averaged_dims:
-        plot_title = f"{plot_title} ('{', '.join(str(d) for d in averaged_dims)}' averaged)"
-
-    # File members (take the first — live plans don't split across files by member)
-    file_member = None
-    if file_levels:
-        if len(file_levels) == 1:
-            members = df_processed.columns.get_level_values(file_levels[0]).unique().tolist()
-        else:
-            fm_df = df_processed.columns.to_frame().iloc[:, file_levels].drop_duplicates()
-            members = [tuple(row) for row in fm_df.values]
-        if members:
-            file_member = members[0]
-
-    axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
-    axis_bounds = _resolve_shared_axis_bounds(
-        df_processed, axis_bounds, stack_levels, subplot_levels,
-        cfg.always_include_zero_in_axis,
-    )
-
-    result = _process_file_member(
-        df_processed, file_member, file_levels, plot_title,
-        grouped_bar_levels, stack_levels, expand_axis_levels,
-        subplot_levels, line_levels,
-    )
-    if result is None:
+    plans = _file_member_plans(df, cfg, plot_name, dim_result, full_range, break_times, color_path, result_key,
+                               unit_ctx)
+    if not plans:
         return None
-    (df_fm, effective_plot_name, _member_str,
-     fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-     fm_subplot_levels, fm_line_levels) = result
-
-    if chart_type == 'bar' and cfg.color_entity_class:
-        file_level_names = [df_processed.columns.names[i] for i in file_levels]
-        df_fm = reattach_file_level_for_color(
-            df_fm, file_member, file_level_names, cfg.color_entity_class)
-
-    if cfg.skip_data_with_only_zeroes:
-        df_fm = df_fm.loc[:, (df_fm.abs() > 1e-6).any()]
-        if chart_type == 'bar':
-            df_fm = df_fm.loc[(df_fm.abs() > 1e-6).any(axis=1)]
-        if df_fm.empty:
-            return None
-
-    if cfg.multiply_by is not None:
-        df_fm = df_fm * cfg.multiply_by
-
-    if chart_type == 'time' and has_timeline_breaks(break_times):
-        file_level_names = [df_processed.columns.names[i] for i in file_levels]
-        df_fm = insert_timeline_breaks(
-            df_fm, break_times, period=file_member_period(file_member, file_level_names))
-
-    fm_labeler = (labeler.for_file_member(
-        file_member, [df_processed.columns.names[i] for i in file_levels])
-        if labeler is not None else None)
-    if chart_type == 'bar':
-        return _compute_bar_plan(
-            df_fm, effective_plot_name, cfg,
-            fm_stack_levels, fm_expand_axis_levels,
-            fm_subplot_levels, fm_grouped_bar_levels,
-            axis_bounds,
-            color_path=color_path,
-            axis_units=fm_labeler,
-        )
-    elif chart_type == 'time':
-        return _compute_time_plan(
-            df_fm, effective_plot_name, cfg,
-            fm_stack_levels, fm_subplot_levels, fm_line_levels,
-            axis_bounds, full_range,
-            color_path=color_path,
-            axis_units=fm_labeler,
-        )
-    return None
+    return plans[0][1] if len(plans) == 1 else join_member_plans([plan for _, plan in plans])
 
 
 def rebuild_plan_color_map(

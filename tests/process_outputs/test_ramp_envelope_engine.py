@@ -179,10 +179,8 @@ def _case9() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _float(20.0)],
             ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_dn", "down", "g_n"], "reservation", _series([0, 20, 20, 0])],
-            [rel, ["res_up", "up", "c", "n"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "c", "n"], "max_share", _float(0.4)],
             [rel, ["res_up", "up", "c", "n"], "reliability", _float(1.0)],
-            [rel, ["res_dn", "down", "c", "n"], "is_enabled", _str("yes")],
             [rel, ["res_dn", "down", "c", "n"], "max_share", _float(1.0)],
             [rel, ["res_dn", "down", "c", "n"], "reliability", _float(1.0)]]
     return ents, vals
@@ -224,7 +222,7 @@ def _case7() -> tuple[list, list]:
     vals = [["node", "n", "node_type", _str("balance")], ["node", "n", "inflow", _series([-33, -70, -70, -40])],
             ["node", "h", "node_type", _str("balance")], ["node", "h", "inflow", _series([-20, -40, -30, -20])],
             ["unit", "G", "virtual_unitsize", _float(50.0)], ["unit", "G", "existing", _float(150.0)],
-            ["unit", "G", "conversion_method", _str("none")], ["unit", "G", "startup_method", _str("integer_fix_in_uc")],
+            ["unit", "G", "conversion_method", _str("none")], ["unit", "G", "startup_method", _str("integer")],
             ["unit", "G", "min_load", _float(0.8)], ["unit", "G", "startup_cost", _float(1.0)],
             ["unit__outputNode", ["G", "n"], "other_operational_cost", _float(20.0)],
             ["unit__outputNode", ["G", "n"], "ramp_method", _str("ramp_limit")],
@@ -236,7 +234,6 @@ def _case7() -> tuple[list, list]:
             ["unit", "HP", "existing", _float(100.0)], ["unit", "HP", "efficiency", _float(2.0)],
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_up", "up", "g_n"], "reservation", _series([10, 20, 15, 10])],
-            [rel, ["res_up", "up", "HP", "n"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "HP", "n"], "max_share", _float(1.0)],
             [rel, ["res_up", "up", "HP", "n"], "reliability", _float(1.0)]]
     return ents, vals
@@ -279,7 +276,6 @@ def _case10() -> tuple[list, list]:
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "reserve_method", _str("timeseries_only")],
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "reservation", _float(10.0)],
             ["reserve__upDown__group", ["res_up", "up", "g_e"], "penalty_reserve", _float(1000.0)],
-            [rel, ["res_up", "up", "HP", "e"], "is_enabled", _str("yes")],
             [rel, ["res_up", "up", "HP", "e"], "max_share", _float(0.2)],
             [rel, ["res_up", "up", "HP", "e"], "reliability", _float(1.0)]]
     return ents, vals
@@ -622,7 +618,7 @@ _SWEEP_SCENARIOS = {
     "coal_min_load_wind": (["init", "west", "coal", "coal_min_load", "wind"], []),
     "network_coal_wind_reserve": (["init", "west", "coal", "wind", "network", "reserve"], []),
     "network_lossless": (["init", "west", "coal", "wind", "network", "reserve"], _LOSSLESS_NETWORK),
-    "wind_battery": (["init", "west", "wind", "battery"], [["node", "battery", "self_discharge_loss", _float(0.0)]]),
+    "wind_battery": (["init", "west", "wind", "battery"], [["storage", "battery", "self_discharge_loss", _float(0.0)]]),
     "coal_chp": (["init", "west", "coal_chp", "heat"], []),
 }
 

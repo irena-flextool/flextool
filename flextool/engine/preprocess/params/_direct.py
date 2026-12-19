@@ -41,19 +41,21 @@ from flextool.engine.input._param_shapes import (
     allowed_shapes_in_words,
     broadcast_to_period,
     broadcast_to_period_time,
+    facet_long_frame,
+    fill_default_over_grid,
+    promote_param_to_dt,
+    resolve_facet_groups,
+    resolve_param_shape,
+)
+from flextool.engine.input._limit_coverage import (
     check_limit_values,
     drop_no_limit_rows,
-    facet_long_frame,
     no_limit_keys,
     without_no_limit_rows,
-    fill_default_over_grid,
     PeriodNeed,
-    promote_param_to_dt,
     require_period_coverage,
     require_period_coverage_time,
     require_time_coverage,
-    resolve_facet_groups,
-    resolve_param_shape,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solve_step_aggregation import active_base_steps, base_steps_of
@@ -152,8 +154,21 @@ def p_constraint_constant_from_source(source: "InputSource",
     The constraint axis uses the column name ``cn`` (not ``c``) to avoid
     collision with the commodity axis — see
     ``schemas/flextool_axis_contract.json`` review note ``c_collision``.
+
+    The constraints with ``constraint_period_method`` window_total are read on their own (their constant may be a
+    time series: ``params/_window_limits``); here their values are left out, and a time series on another
+    constraint is an error naming it.
     """
-    resolved = resolve_param_shape(source, "constraint", "constant", period_filter=period_filter)
+    from flextool.engine.input._param_shapes import _view_without
+    from flextool.engine.preprocess.params._window_limits import window_total_constraints
+
+    window_cns = window_total_constraints(source)
+    _check_constant_time_series(source, window_cns)
+    if window_cns:
+        source = _view_without(source, "constraint", "constant", frozenset((cn,) for cn in window_cns),
+                               "window_total_others")
+    resolved = resolve_param_shape(source, "constraint", "constant", period_filter=period_filter,
+                                   shapes=frozenset({Shape.SCALAR, Shape.MAP_PERIOD}))
     if resolved is None or resolved.frame is None or resolved.frame.height == 0:
         return None
     if resolved.shape == Shape.SCALAR:
@@ -168,6 +183,25 @@ def p_constraint_constant_from_source(source: "InputSource",
         return out
     frame = out.frame.collect() if isinstance(out.frame, pl.LazyFrame) else out.frame
     return Param(("cn", "d"), frame.lazy())
+
+
+def _check_constant_time_series(source: "InputSource", window_cns: list[str]) -> None:
+    """A ``constraint.constant`` with a ``time`` level on a constraint whose constraint_period_method is not
+    window_total: error naming the constraints (their rows have no window whose first step picks the value)."""
+    paths = getattr(source, "parameter_entity_label_paths", None)
+    if paths is None:
+        return
+    try:
+        labelled = paths("constraint", "constant")
+    except KeyError:
+        return
+    bad = sorted(ent[0] for ent, path in labelled.items()
+                 if ent[0] not in window_cns and any(str(lbl).strip().lower() == "time" for lbl in path))
+    if bad:
+        raise FlexToolConfigError(
+            f"constraint {', '.join(repr(cn) for cn in bad)}: the constant is a time series, which only a constraint "
+            "with constraint_period_method window_total takes (the value at each window's first step). Give a "
+            "constant or a period map.")
 
 
 def apply_constraint_no_limit(source: "InputSource", flex_data: object) -> None:
@@ -224,6 +258,78 @@ def apply_constraint_no_limit(source: "InputSource", flex_data: object) -> None:
         kept = without_no_limit_rows(frame, dropped, "upper")
         # Kept also when empty: the user-constraint feature needs the field while it has other data.
         flex_data.p_constraint_constant = Param(const.dims, kept.lazy())
+
+
+#: The sides of a user constraint that its sense makes hard (the others are free): a fee makes a side priced.
+CONSTRAINT_HARD_SIDES: dict[str, tuple[str, ...]] = {
+    "equal": ("above", "below"), "less_than": ("above",), "greater_than": ("below",),
+}
+
+
+def apply_constraint_fees(source: "InputSource", flex_data: object, dt: "pl.DataFrame | None") -> None:
+    """``constraint.fee_above`` / ``fee_below`` → ``p_constraint_fee_<side>`` and ``..._quantity``
+    (:func:`params._fees.fee_from_source`; None without a fee on that side).  A fee of 0 on an unlimited tier of a
+    side the constraint's sense makes hard (``CONSTRAINT_HARD_SIDES``) makes the limit free there: warning W-0597."""
+    from flextool.engine.preprocess.params._fees import fee_from_source, free_tier_keys
+
+    senses = dict(constraint_sense_from_source(source).select(pl.col("cn").cast(pl.Utf8),
+                                                              pl.col("sense").cast(pl.Utf8)).iter_rows())
+    free: list[tuple[str, str]] = []
+    for side in ("above", "below"):
+        fee = fee_from_source(source, "constraint", f"fee_{side}", "cn", dt)
+        setattr(flex_data, f"p_constraint_fee_{side}", None if fee is None else fee[0])
+        setattr(flex_data, f"p_constraint_fee_{side}_quantity", None if fee is None else fee[1])
+        if fee is None:
+            continue
+        free += [(cn, side) for cn in free_tier_keys(fee, ["cn"]).get_column("cn").to_list()
+                 if side in CONSTRAINT_HARD_SIDES.get(senses.get(cn, "equal"), ())]
+    if free:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0597", [cn for cn, _side in free], per_run=True,
+                                  details={cn: f"fee_{side} 0" for cn, side in free})
+
+
+#: The compliance fees of the flow-group limits: ``parameter -> whether a time series is allowed`` (the instant-flow
+#: rows are per time step, the cumulative ones per period).  Each is read into ``p_flowgroup_<parameter>`` and
+#: ``p_flowgroup_<parameter>_quantity`` (:func:`apply_flowgroup_fees`).
+FLOWGROUP_FEE_PARAMS: dict[str, bool] = {
+    "fee_above_max_cumulative_flow": False, "fee_below_min_cumulative_flow": False,
+    "fee_above_max_instant_flow": True, "fee_below_min_instant_flow": True,
+}
+
+
+def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataFrame | None") -> None:
+    """``flowGroup.fee_*_flow`` (:data:`FLOWGROUP_FEE_PARAMS`) → ``p_flowgroup_<parameter>`` and ``..._quantity``
+    (:func:`params._fees.fee_from_source`, keyed ``g``; None without a fee); a time series on a cumulative-flow fee
+    is an error.  Both fee'd sides are hard by default, so a fee of 0 on an unlimited tier makes the limit free there:
+    warning W-0653.  ``flowgroup_cumulative_fee_groups`` ``(g, side)``: the groups that give a cumulative-flow fee on
+    that side at all (any period, ``inf`` included), whose whole-solve row is left out on that side in every solve."""
+    from flextool.engine.preprocess.params._fees import fee_from_source, free_tier_keys
+
+    free: list[tuple[str, str]] = []
+    authored: list[tuple[str, str]] = []
+    for name, allow_time in FLOWGROUP_FEE_PARAMS.items():
+        if not allow_time:
+            # Every entity with a value of any shape (a number or a ladder: the label paths list them all).
+            paths = getattr(source, "parameter_entity_label_paths", None)
+            try:
+                names = sorted(str(ent[0]) for ent in paths("flowGroup", name)) if paths is not None else []
+            except KeyError:
+                names = []
+            side = "above" if name.startswith("fee_above") else "below"
+            authored += [(g, side) for g in names]
+        fee = fee_from_source(source, "flowGroup", name, "g", dt, allow_time=allow_time)
+        setattr(flex_data, f"p_flowgroup_{name}", None if fee is None else fee[0])
+        setattr(flex_data, f"p_flowgroup_{name}_quantity", None if fee is None else fee[1])
+        if fee is None:
+            continue
+        free += [(g, name) for g in free_tier_keys(fee, ["g"]).get_column("g").to_list()]
+    flex_data.flowgroup_cumulative_fee_groups = (
+        pl.DataFrame(authored, schema={"g": pl.Utf8, "side": pl.Utf8}, orient="row") if authored else None)
+    if free:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0653", sorted({g for g, _name in free}), per_run=True,
+                                  details={g: f"{name} 0" for g, name in free})
 
 
 def constraint_period_total_from_source(source: "InputSource") -> pl.DataFrame | None:
@@ -1414,8 +1520,8 @@ def p_group_invest_max_period_from_source(source: "InputSource",
     Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — an explicit 0 is a given value
-    (it binds, forbidding investment that period) and must not be read back as "no limit" by
-    ``check_max_cap`` (FA-12) once some other group sets ``invest_max_period``.
+    (it binds, forbidding investment that period); a group whose ``invest_method`` reads the limit has a value
+    (a missing one is an input error, ``validate_basic_sanity``).
     """
     resolved = resolve_param_shape(
         source, "group", "invest_max_period", period_filter=period_filter)
@@ -2215,6 +2321,18 @@ def _varcost_side(param: "Param | None", keys: tuple[str, ...], pss: pl.DataFram
     return df.join(dt, on=["d", "t"], how="semi")
 
 
+def _paying_arcs(rows: pl.DataFrame, sinks: pl.DataFrame) -> pl.DataFrame:
+    """*rows* (``[p, source, sink, ...]``) without the arcs of a connection of *sinks* (``connection_cost_sink``,
+    text ``[p, n]``) whose sink is not one of that connection's paying nodes: a built-in storage pays its
+    ``other_operational_cost`` only on the directions its ``other_operational_cost_method`` names."""
+    text = rows.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__k"))
+    listed = text.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p")).unique(), on="__p", how="semi")
+    paying = listed.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("n").cast(pl.Utf8).alias("__k")),
+                         on=["__p", "__k"], how="semi")
+    others = text.join(sinks.select(pl.col("p").cast(pl.Utf8).alias("__p")).unique(), on="__p", how="anti")
+    return pl.concat([others, paying]).drop("__p", "__k")
+
+
 def drop_one_variable_connection_cost(flex_data: object) -> list[str]:
     """Drop ``p_pdt_varCost_process`` (``connection.other_operational_cost``) of the one-variable connections.
 
@@ -2247,7 +2365,8 @@ def apply_varcost_params(flex_data: object) -> list[str]:
 
         pssdt_varCost_eff_unit_source = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, src[p,s,d,t] exists}
         pssdt_varCost_eff_unit_sink   = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, snk[p,k,d,t] exists}
-        pssdt_varCost_eff_connection  = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, proc[p,d,t] exists}
+        pssdt_varCost_eff_connection  = {(p,s,k,d,t) : (p,s,k) ∈ process_source_sink_eff, proc[p,d,t] exists,
+                                         p ∉ connection_cost_sink or (p,k) ∈ connection_cost_sink}
         p_pssdt_varCost[p,s,k,d,t]    = src[p,s,d,t] + snk[p,k,d,t] + proc[p,d,t]     (a missing side adds 0)
                                         ∀ (p,s,k) ∈ process_source_sink; rows with value ≠ 0
         pssdt_varCost_noEff           = {(p,s,k,d,t) ∈ keys(p_pssdt_varCost) : (p,s,k) ∈ process_source_sink_noEff}
@@ -2294,8 +2413,13 @@ def apply_varcost_params(flex_data: object) -> list[str]:
                                        for c in mismatched)
         return frame
 
+    sinks = getattr(flex_data, "connection_cost_sink", None)
+
     def _on(base: pl.DataFrame, part: pl.DataFrame, on: tuple[str, ...]) -> pl.DataFrame:
-        return base.join(part, on=list(on), how="inner").select(*_PSSDT_KEYS, "value")
+        rows = base.join(part, on=list(on), how="inner").select(*_PSSDT_KEYS, "value")
+        if on == ("p",) and sinks is not None and sinks.height > 0:
+            rows = _paying_arcs(rows, sinks)
+        return rows
 
     eff = _keys(getattr(flex_data, "process_source_sink_eff", None))
     summed_parts: list[pl.DataFrame] = []
@@ -2640,11 +2764,10 @@ def p_commodity_price_from_source(source: "InputSource",
                                    ) -> Param | None:
     """``commodity.price`` → ``Param(("c", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
-    shapes: scalar / 1d_map[period] / 1d_map[time] (no 2d_map per
-    flextool's ``write_pdtCommodity`` cascade pt → pd → p → 0).  None
-    default on the schema; CSV path slices ``pdtCommodity.csv``
-    (param='price') and emits explicit rows only.
+    Uses :func:`._param_shapes.resolve_param_shape`: scalar / 1d_map[period] /
+    1d_map[time] (no 2d_map), or a stochastic-time map, which takes the
+    emit's fold from ``pdtCommodity`` (``_param_shapes.STOCHASTIC_TIME_PARAMS``).
+    None default on the schema; explicit rows only.
     """
     resolved = resolve_param_shape(
         source, "commodity", "price", period_filter=period_filter)
@@ -2978,6 +3101,9 @@ def apply_direct_params_b(source: "InputSource",
     # investment starts to operate; with a construction lead time that is known only once the lead-time sets
     # are built, so a model with a lead time checks them there (:func:`require_invest_period_coverage`).
     need_dispatch = PeriodNeed(frozenset(_periods_of(dt)), "solve", active_solve)
+    # A per-period existing capacity (a schedule) must give every period of the solve.
+    from flextool.engine.preprocess.params._existing import check_existing_period_coverage
+    check_existing_period_coverage(source, need_dispatch)
     need_invest = _invest_period_need(flex_data, dt, dt_invest, active_solve)
     need_margin = PeriodNeed(need_invest.periods & need_dispatch.periods, "invest", active_solve)
     need_online = None if _construction_lag_configured(source) else need_invest
@@ -3032,6 +3158,15 @@ def apply_direct_params_b(source: "InputSource",
     flex_data.p_constraint_constant = p_constraint_constant_from_source(source, period_filter=dt,
                                                                         active_solve=active_solve)
     apply_constraint_no_limit(source, flex_data)
+    apply_constraint_fees(source, flex_data, dt)
+    apply_flowgroup_fees(source, flex_data, dt)
+    # The window flow limits and the window_total user constraints (lengths, limits, the per-window constant).
+    from flextool.engine.preprocess.params._window_limits import apply_window_limits
+    apply_window_limits(source, flex_data, dt, need_dispatch)
+    from flextool.engine.preprocess.params._profile_fees import apply_profile_fees
+    apply_profile_fees(source, flex_data, dt)
+    from flextool.engine.preprocess.params._co2_fees import apply_co2_fees
+    apply_co2_fees(source, flex_data, dt)
 
     # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
     for fn, field in (
@@ -3112,6 +3247,9 @@ def apply_direct_params_b(source: "InputSource",
     # Self-discharge per (n, d, t) (scalar or period / time map); None when no node authors one.
     flex_data.p_state_self_discharge = _filter_param_by_periods(
         p_state_self_discharge_from_source(source, period_filter=dt), dt)
+    # The window lengths of storage_balance_window (n, d) / (g, d) and the storages of those groups.
+    from flextool.engine.preprocess.params._windows import apply_window_lengths
+    apply_window_lengths(source, flex_data, dt)
 
     # ─── Δ.4b — CO2 (price + cap) ────────────────────────────────────────
     v = _filter_param_by_periods(
@@ -3182,8 +3320,9 @@ def apply_direct_params_b(source: "InputSource",
         p_process_reserve_upDown_node_increase_reserve_ratio_value_from_source(source))
 
     # ``process_delayed__duration`` is produced together with the delay
-    # weights and ``dtt__delay_duration`` by
-    # ``_derived.apply_delay_params`` (same td labels).
+    # weights by ``_derived.apply_delay_params`` (same td labels);
+    # ``dtt__delay_duration`` by ``_derived.apply_delay_shifts`` at the end
+    # of the load.
 
     # ─── Δ.4b — additional Map(period→time) on object classes ───────────
     # Δ.12c-fix gap #1: helpers broadcast non-Map shapes via period_filter.

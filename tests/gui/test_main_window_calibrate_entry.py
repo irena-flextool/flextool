@@ -22,13 +22,14 @@ import tkinter as tk
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, import_data
+from spinedb_api import Array, import_data
 
 from flextool._resources import package_data_path
 from flextool.gui import main_window as mw
 from flextool.gui.data_models import ProjectSettings, ScenarioInfo
 from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 SCENARIO = "calib_scen"
 ALT = "calib_base"
@@ -52,7 +53,7 @@ def _build_db(db_path: str) -> None:
         ("model", MODEL, "solves", Array([INVEST_SOLVE, DISPATCH_SOLVE]), ALT),
         ("solve", INVEST_SOLVE, "invest_periods", Array(["y2050"]), ALT),
     ]
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             alternatives=[(ALT, "calibrate fixture")],

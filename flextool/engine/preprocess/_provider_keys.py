@@ -58,6 +58,20 @@ SOLVE_DATA_FIX_STORAGE_QUANTITY = "solve_data/fix_storage_quantity"
 SOLVE_DATA_FIX_STORAGE_PRICE = "solve_data/fix_storage_price"
 SOLVE_DATA_FIX_STORAGE_USAGE = "solve_data/fix_storage_usage"
 SOLVE_DATA_P_ENTITY_PRE_EXISTING = "solve_data/p_entity_pre_existing"
+# The fixes a roll of a market stage holds, read from the fix ledger of its design (solve._fix_ledger):
+# units online [process, period, step, value] (p_fix_online) and flows in MW [process, source, sink, period, step,
+# value] (p_fix_flow) and reserve awards in MW [process, reserve, upDown, node, period, step, value]
+# (p_fix_reserve).  Put for every sub-solve of a run with a market design (empty when it holds none).
+SOLVE_DATA_MARKET_FIX_ONLINE = "solve_data/market_fix_online"
+SOLVE_DATA_MARKET_FIX_FLOW = "solve_data/market_fix_flow"
+SOLVE_DATA_MARKET_FIX_RESERVE = "solve_data/market_fix_reserve"
+# A roll of a stochastic planning stage: the label cells it ties and the decision types (with groups) its stage fixes
+# (emit_market_ties; m4/spec.md).
+SOLVE_DATA_MARKET_TIE_CELLS = "solve_data/market_tie_cells"
+SOLVE_DATA_MARKET_TIES = "solve_data/market_ties"
+# [period, step]: the realized steps of a roll of a market design's realization stage, where a reserve with
+# realization_release_method release is released (reserve_released_dt); empty for any other sub-solve.
+SOLVE_DATA_MARKET_RESERVE_RELEASE = "solve_data/market_reserve_release"
 SOLVE_DATA_P_ENTITY_INVESTED = "solve_data/p_entity_invested"
 SOLVE_DATA_P_ENTITY_DIVESTED = "solve_data/p_entity_divested"
 SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"
@@ -65,6 +79,18 @@ SOLVE_DATA_P_ROLL_CONTINUE_STATE = "solve_data/p_roll_continue_state"
 # period (_run_model); header-only for a sub-solve that is not a roll.  The bind_intraperiod_blocks blocks of a
 # period loop when the roll holds the whole period and chain forward otherwise.
 SOLVE_DATA_ROLL_PERIOD_WHOLE = "solve_data/roll_period_whole"
+# (period, value) the periods that the solves of the run split (two or more complete solves realize parts of them)
+# and that this sub-solve's complete solve realizes a part of, with the hours the run realizes of each: the period's
+# length (_realized_overlap.split_period_hours; read by emit/_period_calc and _derived/_time).  Header-only for a
+# sub-solve without such a period (written for every sub-solve, the level Provider is shared).
+SOLVE_DATA_SPLIT_PERIOD_HOURS = "solve_data/split_period_hours"
+# (period, step, hour, duration, calendar, piece_start, piece_end) where each step of the sub-solve lies in time, the
+# base of the time windows (solve._run_model._step_clock; read by model/_windows.py).  Written for every sub-solve.
+SOLVE_DATA_STEP_CLOCK = "solve_data/step_clock"
+# (value) one Boolean row for a roll of a rolling_window solve: whether its horizon holds the last step of its solve
+# instance (_carry_routing.reaches_solve_end; the time windows need every other roll to see the end of each window
+# it realises a part of); header-only for a sub-solve that does not roll.
+SOLVE_DATA_ROLL_CLOSES = "solve_data/roll_closes"
 # (value) one Boolean row: whether the sub-solve's horizon holds the last step of the entire model (_run_model);
 # fix_end / fix_start_end pin the end state there only.
 SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"
@@ -73,6 +99,9 @@ SOLVE_DATA_STORAGE_SOLVE_AT_MODEL_END = "solve_data/storage_solve_at_model_end"
 # holds the
 # model's last step; fix_end pins the chain end there (rp_inter_period_end_fix).
 SOLVE_DATA_STORAGE_RP_CHAIN_AT_MODEL_END = "solve_data/storage_rp_chain_at_model_end"
+# (value) the solve's representative_period_storage_window in hours: one Float64 row, none when not authored (the
+# representative-period storage bounds take each block whole; model/core/_rp_storage.rp_block_steps).
+SOLVE_DATA_RP_STORAGE_WINDOW = "solve_data/rp_storage_window"
 # (node, kind, value) the horizon-end condition of the bind_within_solve storage nodes of a rolling_window roll
 # that the cascade continues from a carried state (_run_model._rolling_storage._anchor_cyclic_in_rolling): kind
 # ``anchor`` (end ≥
@@ -80,13 +109,14 @@ SOLVE_DATA_STORAGE_RP_CHAIN_AT_MODEL_END = "solve_data/storage_rp_chain_at_model
 # ``close_share`` (end ≥ / = storage_state_start × capacity, value null) and ``wrap_end`` (the first roll's wrap
 # pinned at storage_state_end); header-only when none.
 SOLVE_DATA_STORAGE_ROLL_END = "solve_data/storage_roll_end"
-# (value) one Boolean row: True when the sub-solve belongs to a rolling solve whose rolls do not each realize whole
-# periods (RecursiveSolveBuilder._check_period_total_rolls); its constraint_period_method period_total rows are left out.
-SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF = "solve_data/user_constraint_period_total_off"
 # (period, step, upper_step) all-Utf8: a nested child's steps matched to its parent's steps (_run_model); read by
 # the fix_quantity / fix_usage rows (FlexData dtt_timeline_matching) and by the fix_price reference-price derive.
 SOLVE_DATA_TIMELINE_MATCHING_MAP = "solve_data/timeline_matching_map"
 SOLVE_DATA_CO2_CUM_REALIZED_TONNES = "solve_data/co2_cum_realized_tonnes"
+# (group, period, value) the CO2 limit (tonnes) of each roll from the upper solve's plan (co2_max_nested_method
+# cap_from_upper_level; _run_model._nested_co2): a period row per capped (group, period), a null period for the
+# co2_max_total row (represented tonnes).  Header-only when none.
+SOLVE_DATA_CO2_PLAN_QUOTA = "solve_data/co2_plan_quota"
 SOLVE_DATA_LADDER_CUM_SIM_HOURS = "solve_data/ladder_cum_sim_hours"
 SOLVE_DATA_LADDER_CUM_REALIZED_MWH = "solve_data/ladder_cum_realized_mwh"
 
@@ -117,6 +147,7 @@ SOLVE_DATA_RP_BASE_CHAIN = "solve_data/rp_base_chain"
 SOLVE_DATA_RP_BASE_FIRST = "solve_data/rp_base_first"
 SOLVE_DATA_RP_BASE_LAST = "solve_data/rp_base_last"
 SOLVE_DATA_RP_BASE_PERIOD_SET = "solve_data/rp_base_period_set"
+SOLVE_DATA_RP_BASE_STEP = "solve_data/rp_base_step"
 SOLVE_DATA_RP_BLOCK_FIRST = "solve_data/rp_block_first"
 SOLVE_DATA_RP_BLOCK_LAST = "solve_data/rp_block_last"
 SOLVE_DATA_RP_BLOCK_START_LAST = "solve_data/rp_block_start_last"
@@ -172,14 +203,21 @@ HANDOFF_ROLL_END_FLOW = "handoff/roll_end_flow"
 # The previous roll's last realized step [period, step, duration] (ramp carry-in and ramp output).
 HANDOFF_ROLL_END_STEP = "handoff/roll_end_step"
 HANDOFF_ONLINE_HISTORY = "handoff/online_history"
-# OC1 #1 sub-slice (b) — separate_dispatch parent's committed v_online over
-# the jump, pinned into the realized-dispatch sibling.
-HANDOFF_FIX_ONLINE = "handoff/fix_online"
 HANDOFF_CUMULATIVE_CO2 = "handoff/cumulative_co2"
 HANDOFF_CUMULATIVE_COMMODITY = "handoff/cumulative_commodity"
 HANDOFF_CUM_SIM_HOURS = "handoff/cum_sim_hours"
 # The realized net flow and hours of each flow group with a cumulative flow limit (max/min_cumulative_flow carry).
 HANDOFF_CUMULATIVE_FLOWGROUP = "handoff/cumulative_flowgroup"
+# The realized flow and online terms and hours of each period_total user constraint (its carry in partial rolls).
+HANDOFF_CUMULATIVE_USER_CONSTRAINT = "handoff/cumulative_user_constraint"
+# The state (MWh) at the start of each window that an earlier solve began (storage_balance_window carry).
+HANDOFF_WINDOW_START_STATE = "handoff/window_start_state"
+# The realised flow / terms and hours of each window an earlier solve began (window flow limits, window_total).
+HANDOFF_WINDOW_REALIZED = "handoff/window_realized"
+# What entered and left each holding-time storage in the realised steps of earlier solves (max holding time carry).
+HANDOFF_HOLDING_HISTORY = "handoff/holding_history"
+# The realized input flows of the delayed units before the solve's first step (the delay's inflow from earlier solves).
+HANDOFF_DELAY_HISTORY = "handoff/delay_history"
 HANDOFF_FIX_STORAGE_QUANTITY = "handoff/fix_storage_quantity"
 HANDOFF_FIX_STORAGE_PRICE = "handoff/fix_storage_price"
 HANDOFF_FIX_STORAGE_USAGE = "handoff/fix_storage_usage"

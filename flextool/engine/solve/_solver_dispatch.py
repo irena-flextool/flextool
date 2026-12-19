@@ -1704,7 +1704,7 @@ def run_one_solve(
     options = {o.name: o.value for o in commercial_options}
     option_layers = {o.name: o.layer for o in commercial_options}
     try:
-        return solve_via_subprocess(
+        sol = solve_via_subprocess(
             problem,
             solver_config.name,
             options,
@@ -1714,6 +1714,10 @@ def run_one_solve(
             run_options=run_options,
             option_layers=option_layers,
         )
+        # The options the solve ran with: its feasibility tolerance and whether its barrier ran crossover decide
+        # the noise floor of its values (output._solution_noise).
+        sol.flextool_commercial_options = commercial_options
+        return sol
     except RuntimeError as e:
         msg = str(e)
         from flextool.engine.solve._subprocess_solve import SolveOutcomeError

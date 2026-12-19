@@ -59,7 +59,7 @@ def _flex_data_stub(
 
     ``unitsize``: ``{entity: unitsize}`` -> ``p_all_entity_unitsize`` (also the entity set source).
     ``entity_divest``: entities allowed to divest -> ``ed_divest_set``.
-    ``fix_methods``: ``{node: method}`` -> ``node__storage_nested_fix_method``.
+    ``fix_methods``: ``{node: method}`` -> ``node__storage_nested_method``.
     ``node_state``: nodes carrying a state variable -> ``nodeState``.
     ``realized_dispatch``: ``[(period, step), ...]`` -> ``realized_dispatch``.
     ``step_duration``: ``{(period, step): duration}`` -> ``p_step_duration``.
@@ -70,7 +70,7 @@ def _flex_data_stub(
             frame=pl.DataFrame({"entity": list(unitsize), "value": list(unitsize.values())})
         )
     ed_divest_set = pl.DataFrame({"e": entity_divest}) if entity_divest else None
-    nsfm = (
+    nsm = (
         pl.DataFrame({"node": list(fix_methods), "method": list(fix_methods.values())})
         if fix_methods else None
     )
@@ -90,7 +90,7 @@ def _flex_data_stub(
     return SimpleNamespace(
         p_all_entity_unitsize=p_all_entity_unitsize,
         ed_divest_set=ed_divest_set,
-        node__storage_nested_fix_method=nsfm,
+        node__storage_nested_method=nsm,
         nodeState=node_state_df,
         realized_dispatch=rd,
         p_step_duration=p_step_duration,
@@ -189,7 +189,7 @@ def test_p_entity_divested_prior_from_writer_state(tmp_path: Path) -> None:
 
 
 def test_fix_storage_quantity_writes_only_for_target_method(tmp_path: Path) -> None:
-    """Item 163 drops the ``dt_fix_storage_timesteps`` filter (it was never provider-wired, so it was
+    """Item 163 drops the ``dt_plan_timesteps`` filter (it was never provider-wired, so it was
     already a no-op in every production run) — every ``v_state`` step of a ``fix_quantity`` node is
     emitted now, not just the ones a (never-populated) filter happened to keep."""
     work = tmp_path

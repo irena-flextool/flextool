@@ -18,13 +18,14 @@ filter has something to discriminate.
 from __future__ import annotations
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, import_data
+from spinedb_api import Map, import_data
 
 from flextool._resources import package_data_path
 from flextool.representative_periods.preprocess import (
     preprocess_representative_periods,
 )
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIOD_LENGTH = 24
 N_PERIODS = 6
@@ -77,7 +78,7 @@ def _build_controlled_db(db_path: str) -> str:
             ("solve", solve_name, "period_timeset", period_timeset_map, ALT)
         )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             alternatives=[(ALT, "solves-filter fixture")],
@@ -99,7 +100,7 @@ def _solve_timesets_in_alt(url: str, alt: str) -> dict[str, bytes]:
     in that alternative (i.e. it was not updated by the preprocess).
     """
     out: dict[str, bytes] = {}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("parameter_value")
         for pv in db.find_parameter_values(
             entity_class_name="solve", parameter_definition_name="period_timeset"

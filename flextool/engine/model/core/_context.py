@@ -293,6 +293,10 @@ class _Build:
     nodeState_dt: pl.DataFrame | None = None         # (n, d, t) of v_state
     process_indirect_dt: pl.DataFrame | None = None  # (p, d, t) of conversion_indirect
     rp_start_idx: pl.DataFrame | None = None         # (n, d, t) of v_state_rp_start
+    # (d, t, r, k): each step of a representative block with its block r (the block's first step) and window k
+    # (_rp_storage.rp_block_steps); (d, t, k): each block's windows, t = r (the index of v_state_rp_max / _min)
+    rp_block_steps: pl.DataFrame | None = None
+    rp_block_windows: pl.DataFrame | None = None
     p_olin_idx: pl.DataFrame | None = None           # (p, d, t) of the linear online vars
     p_oint_idx: pl.DataFrame | None = None           # (p, d, t) of the integer online vars
     # (p, d, t) of the online rows and of the registered online / startup / shutdown columns: p_olin_idx /
@@ -317,9 +321,22 @@ class _Build:
     v_flow: Var | None = None
     vq_state_up: Var | None = None
     vq_state_down: Var | None = None
+    vq_follow_quantity_short: Var | None = None
+    # The last-resort slack of a market stage's flow fixes (core._flows._eq_flow_fix; on every fine step of a coarse
+    # process) and its price per cell: penalty of the node the fixed arc feeds × unitsize (CUR/MWh per unit).
+    vq_flow_fix: Var | None = None
+    flow_fix_price: Param | None = None
+    # The last-resort slack of a market stage's reserve awards (_reserve_market; on every fine step of a coarse process)
+    # and its price per cell: the largest penalty_reserve of the reserve's groups at the node × unitsize.
+    vq_reserve_fix: Var | None = None
+    reserve_fix_price: Param | None = None
+    # The shortfall price (CUR/MWh) of each vq_follow_quantity_short cell (_storage_links._follow_price).
+    follow_price: Param | None = None
     v_state: Var | None = None
     v_state_inter: Var | None = None
     v_state_rp_start: Var | None = None
+    v_state_rp_max: Var | None = None
+    v_state_rp_min: Var | None = None
     v_online_linear: Var | None = None
     v_startup_linear: Var | None = None
     v_shutdown_linear: Var | None = None
@@ -344,7 +361,9 @@ class _Build:
     # The rows R of ramp_change_eq (_ramp_cost_rows; _ramp_rows columns), built once at declare time.
     ramp_cost_rows: pl.DataFrame | None = None
     v_exact_forward: Var | None = None
-    exact_arcs: pl.DataFrame | None = None       # (p, source, sink, forward) of the exact connections
+    # (switch, p, source, sink, forward): the exact connections' arcs and the exclusive_mip storage units' arcs, each
+    # with the process whose v_exact_forward switches it.  Not for the connection reserve rows (_exact.exact_arcs).
+    exact_arcs: pl.DataFrame | None = None
     v_reserve: Var | None = None
     vq_reserve: Var | None = None
     v_reserve_total: Var | None = None
@@ -355,6 +374,16 @@ class _Build:
     v_angle: Var | None = None
     angle_steps: pl.DataFrame | None = None      # (n, d, b_first, t) of the coarse-angle nodes (_dc_power_flow)
     group_row_steps: dict = field(default_factory=dict)  # row-rule family -> its coarse steps (_group_slack)
+    # (side, level) -> the deviation variable of the user constraints' compliance fees (_user_constraints)
+    user_cstr_fee_slacks: dict = field(default_factory=dict)
+    # row family -> the deviation variable of the flow-group limits' compliance fees, and the hours H_row of the
+    # cumulative rows (_cumulative_invest)
+    flowgroup_fee_slacks: dict = field(default_factory=dict)
+    flowgroup_fee_hours: dict = field(default_factory=dict)
+    # row family -> (deviation variable, fee, objective weight) of the CO2 caps' compliance fees (core/_co2)
+    co2_fee_slacks: dict = field(default_factory=dict)
+    # "flow" / "state" -> the compliance-fee plan of the profile rows (_profile_fees.flow_plan / state_plan)
+    profile_fee_plans: dict = field(default_factory=dict)
     v_trade: Var | None = None
 
     # ── shared expressions ──

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.model import _group_slack
 from flextool.engine.model import _reserve
+from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
@@ -34,10 +35,11 @@ from flextool.engine.preprocess.params._branch import (
     deactivate_branch_anchor_pairs,
     solve_branch_anchor_pairs,
 )
-from flextool.engine.preprocess._co2_carry import load_co2_rolling_carry
+from flextool.engine.preprocess._co2_carry import load_co2_plan_quota, load_co2_rolling_carry
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.emit._base_steps import NEW_STEP_BASE_STEPS
 from flextool.engine.preprocess.emit import _flowgroup_accumulators as _fg
+from flextool.engine.preprocess.emit import _user_constraint_accumulators as _uc_carry
 from flextool.engine.preprocess.flex_data._readers import (
     _loadflex_prof,
     _provider_has,
@@ -77,6 +79,13 @@ from flextool.engine.preprocess.flex_data._load_features import (
 )
 from flextool.engine.preprocess.flex_data._load_ramp_online import _load_online, _load_ramp, _read_process_exact
 from flextool.engine.preprocess.flex_data._load_storage import _load_storage
+from flextool.engine.preprocess.flex_data._load_windows import (
+    _load_roll_closes,
+    _load_step_clock,
+    _load_window_realized,
+    _load_holding_history,
+    _load_window_start_state,
+)
 from flextool.engine.preprocess.flex_data._db_overrides import _apply_db_overrides
 from flextool.engine.preprocess.flex_data._handoff_inputs import _load_handoff_aux_pair
 
@@ -338,7 +347,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         block_layout = BlockLayout.load_from_solve_data(sd, provider=provider)
 
         dt, step_dur, tsw, infl, psh = _load_time(sd, provider=provider)
-        nb, nbp, nb_dt, inflow, pen_up, pen_dn, penalty_off = _load_node(sd, dt, provider=provider)
+        nb, nbp, nb_dt, inflow, pen_up, pen_dn, penalty_off, penalty_up_off, penalty_down_off = _load_node(sd, dt, provider=provider)
         _load_mem("load_node_end", "load_flextool: time + node loaded")
 
         proc = _load_process_topology(inp, sd, dt,
@@ -418,6 +427,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             startup["startup_from_co2_capped_total"] = kept if kept is not None and kept.height > 0 else None
         (co2_f_d_k, co2_cum_realized, co2_cum_realized_rep, co2_horizon_fraction,
          co2_hours_before_solve) = load_co2_rolling_carry(sd, provider=provider)
+        co2_plan_quota_period, co2_plan_quota_total = load_co2_plan_quota(provider)
 
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
@@ -557,6 +567,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             nodeBalance = nb,
             nodeBalancePeriod = nbp,
             nodeBalance_penalty_off = penalty_off,
+            nodeBalance_penalty_up_off = penalty_up_off,
+            nodeBalance_penalty_down_off = penalty_down_off,
             nodeBalance_dt = nb_dt,
             p_inflow = inflow,
             p_inflow_unmargined = _load_inflow_unmargined(sd, provider=provider),
@@ -605,7 +617,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_co2_cum_realized_represented = co2_cum_realized_rep,
             co2_horizon_fraction_reached = co2_horizon_fraction,
             p_co2_hours_before_solve = co2_hours_before_solve,
+            p_co2_plan_quota_period = co2_plan_quota_period,
+            p_co2_plan_quota_total = co2_plan_quota_total,
             flowgroup_realized = _fg.load_flowgroup_rolling_carry(provider),
+            user_constraint_realized = _uc_carry.load_user_constraint_carry(provider),
 
             process_indirect = indir_set,
             process_input_flows = indir_in,
@@ -652,6 +667,13 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Every roll, with or without storage nodes (the capacity margin, the recourse guard and the realized
             # steps of a roll read it).
             solve_is_rolling=_load_roll_period_whole(sd, provider=provider) is not None,
+            # Where each step lies in time, the roll's horizon, the carried window starts and holding-time history
+            # (model/_windows.py).
+            step_clock=_load_step_clock(sd, provider=provider),
+            roll_closes_solve=_load_roll_closes(sd, provider=provider),
+            window_start_state=_load_window_start_state(provider),
+            window_realized=_load_window_realized(provider),
+            holding_history=_load_holding_history(provider),
             # The per-solve BlockLayout loaded above (node -> group, group steps); the coarse-step frames are
             # derived from it at the end of the load (``_apply_coarse_frames``).
             block_layout = block_layout,
@@ -679,8 +701,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flex_data.realized_dispatch = _load_handoff_aux_pair(
                 sd / "realized_dispatch.csv", ("period", "step"),
                 provider=provider)
-        flex_data.fix_storage_timesteps = _load_handoff_aux_pair(
-            sd / "fix_storage_timesteps.csv", ("period", "step"), provider=provider)
+        flex_data.plan_timesteps = _load_handoff_aux_pair(
+            sd / "plan_timesteps.csv", ("period", "step"), provider=provider)
         rip_path = sd / "realized_invest_periods_of_current_solve.csv"
         if _provider_has(provider, "solve_data/realized_invest_periods_of_current_solve", rip_path):
             try:
@@ -689,18 +711,18 @@ def load_flextool(source: "Path | str | FlexInputSource",
                     [str(v) for v in rip["period"].to_list() if v is not None] if "period" in rip.columns else [])
             except pl.exceptions.NoDataError:
                 flex_data.realized_invest_periods = []
-        flex_data.na_online_fix_in_uc = _na_online_fix_in_uc(sd, provider=provider)
-        # ``node__storage_nested_fix_method`` lives in solve_data/ for
+        flex_data.na_market_ties = _na_market_ties(provider)
+        # ``node__storage_nested_method`` lives in solve_data/ for
         # cascade solves; fall back to input/ if not yet copied.  Explicit
         # ``is None`` chain (DataFrame is non-truthy in polars).
-        nsfm = _load_handoff_aux_pair(
-            sd / "node__storage_nested_fix_method.csv", ("node", "method"),
+        nsm = _load_handoff_aux_pair(
+            sd / "node__storage_nested_method.csv", ("node", "method"),
             provider=provider)
-        if nsfm is None:
-            nsfm = _load_handoff_aux_pair(
-                inp / "node__storage_nested_fix_method.csv", ("node", "method"),
+        if nsm is None:
+            nsm = _load_handoff_aux_pair(
+                inp / "node__storage_nested_method.csv", ("node", "method"),
                 provider=provider)
-        flex_data.node__storage_nested_fix_method = nsfm
+        flex_data.node__storage_nested_method = nsm
 
         # Δ.3/Δ.4 — DB-direct construction.  Replaces the previous 3-pass
         # override layering (CSV → first_wave_overrides → projection_overrides
@@ -830,15 +852,15 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flex_data.p_window_fraction = p_window_fraction_from_shares(
                 flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
 
-        # constraint_period_method period_total: off in the rolls of a rolling solve that does not realize whole
-        # periods in one roll (the run's pre-solve check warned).
-        from flextool.engine.preprocess import _provider_keys as _pk
-        if provider is not None and _provider_has(provider, _pk.SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF,
-                                                  sd / "user_constraint_period_total_off.csv"):
-            pto = _provider_read(provider, _pk.SOLVE_DATA_USER_CONSTRAINT_PERIOD_TOTAL_OFF,
-                                 sd / "user_constraint_period_total_off.csv")
-            if pto is not None and pto.height > 0 and "value" in pto.columns:
-                flex_data.user_constraint_period_total_off = bool(pto["value"].cast(pl.Boolean)[0])
+        # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
+        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known (D2 of
+        # specs/release_4.8.0/realized_store/r5/spec.md).
+        if getattr(flex_data, "p_process_delay_weight", None) is not None:
+            from flextool.engine.preprocess import _provider_keys as _dk
+            from flextool.engine.preprocess._provider_translators import read_handoff_frame
+            from flextool.engine.preprocess.params._derived import apply_delay_shifts
+            apply_delay_shifts(flex_data, read_handoff_frame(provider, _dk.HANDOFF_DELAY_HISTORY)
+                               if provider is not None else None)
 
         # Coarse new_stepduration groups: the coarse steps of their nodes, from this solve's own steps (every
         # solve, roll, nested and stochastic sub-solve).
@@ -852,6 +874,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Reserves of groups without nodes in the solve are left out (with a warning).  After every producer
         # of the reserve sets and parameters, and of group_node.
         _reserve.drop_groups_without_nodes(flex_data)
+        if db_reader is not None:
+            # A fixed reserve award of a market stage keeps its v_reserve columns whatever the roll's own requirement
+            # (prundt and the active relationships come from the DB overlay).
+            _reserve_market.keep_fixed_providers(flex_data)
 
         # The margin of a relative_of_peak_demand capacity-margin group: capacity_margin_relative times its peak demand, in
         # pdGroup_capacity_margin with the absolute groups' MW.  After the direct-parameter pass (the share) and
@@ -874,6 +900,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         # use_reference_value without fix_start: the start comes from the reference value (owner decision, Phase 5).
         _reference_start_as_fix_start(flex_data)
+        _holding_owns_its_ends(flex_data)
 
         # Phase 4.6 — end-of-load FlexData → Enum sweep.  With the global
         # flipped on above, the cascade emits Enum-typed dim columns
@@ -927,7 +954,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
 def reference_start_shares(flex_data: "FlexData") -> dict:
     """``{node: share}``: the storage_state_reference_value at the first step each use_reference_value storage node
-    starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
+    (and each storage node a max holding time acts on) starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
     several first steps (a stochastic fan) the first in sorted order.  Empty when there are none.
 
     The reference value of a step is the level at its end, so the start level (before the first step) would be the
@@ -935,11 +962,13 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
     steps), so the first step's value stands for it (review L2, a decision: the difference is one step's change of the
     reference series, negligible for a smooth one)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
+    from flextool.engine.model.core._storage_holding import holding_nodes
     ref, rv, first = (flex_data.storage_use_reference_value, flex_data.p_storage_state_reference_value,
                       flex_data.nodeState_first_dt)
-    if ref is None or ref.height == 0 or rv is None or first is None or first.height == 0 or flex_data.dt is None:
+    if rv is None or first is None or first.height == 0 or flex_data.dt is None:
         return {}
-    names = set(str(n) for n in ref["n"].to_list())
+    # The use_reference_value nodes, and the storages a max holding time acts on (they start at their baseline).
+    names = (set(str(n) for n in ref["n"].to_list()) if ref is not None else set()) | holding_nodes(flex_data)
     carry = flex_data.p_roll_continue_state
     if carry is not None and carry.frame.height > 0:
         names -= set(str(n) for n in carry.frame["n"].to_list())
@@ -965,6 +994,7 @@ def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
         return
     fix_start = flex_data.storage_fix_start
     fixed = set() if fix_start is None else set(str(n) for n in fix_start["n"].to_list())
+    _check_holding_start(flex_data, fixed)
     new = {n: v for n, v in shares.items() if n not in fixed}
     if not new:
         return
@@ -987,6 +1017,43 @@ def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
     flex_data.p_state_start = Param(("n",), frame)
     from flextool.engine import _behaviour_changes
     _behaviour_changes.notice("storage_reference_start", "nodes", names, solve="")
+
+
+#: The storage_roll_end kinds that set where a rolling chain ends (at, or at least at, a level of its start): a storage
+#: with a max holding time ends at its baseline instead (scope_carry stays: it says where the roll's state starts).
+ROLL_END_CONDITIONS = ("anchor", "close", "anchor_share", "close_share", "wrap_end", "match_first", "match",
+                       "scope_anchor", "scope_close")
+
+
+def _holding_owns_its_ends(flex_data: "FlexData") -> None:
+    """A storage with a max holding time starts and ends at its baseline (``model/core/_storage_holding.py``): its
+    rolling end conditions (:data:`ROLL_END_CONDITIONS` of ``storage_roll_end``) are dropped; they would hold its end
+    at the level it started from although its baseline may change between periods."""
+    sre = flex_data.storage_roll_end
+    if sre is None or sre.height == 0:
+        return
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    held = sorted(holding_nodes(flex_data))
+    if not held:
+        return
+    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in(list(ROLL_END_CONDITIONS))
+    kept = sre.filter(~drop)
+    flex_data.storage_roll_end = kept if kept.height > 0 else None
+
+
+def _check_holding_start(flex_data: "FlexData", fixed: set) -> None:
+    """A storage with a max holding time starts at its baseline: its own fix_start (``fixed``, the storage_fix_start
+    nodes before the reference starts join) is a configuration error."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    from flextool.engine.model.core._storage_windows import storage_of
+    bad = sorted(holding_nodes(flex_data) & fixed)
+    if bad:
+        of = storage_of(flex_data)
+        raise FlexToolConfigError(
+            f"storage {', '.join(repr(of.get(n, n)) for n in bad)}: storage_max_advance_time / storage_max_delay_time "
+            "cannot be used with a storage_start_end_method that fixes the start (the storage starts at its "
+            "baseline, storage_state_reference_value).")
 
 
 # Units already reported by :func:`_warn_fractional_integer_unit_counts`, per run: a rolling run loads one FlexData
@@ -1052,18 +1119,30 @@ def _warn_fractional_integer_unit_counts(flex_data: "FlexData", db_reader: "Inpu
     run_warnings.warn_grouped("W-0526", list(found), details=found)
 
 
-def _na_online_fix_in_uc(sd: Path, *, provider: "object | None" = None) -> bool:
-    """True when ``solve_data/na_online_fix_in_uc`` holds a ``yes`` row (``emit_na_online_fix_in_uc``: solve (1) of
-    separate_dispatch); False when it is absent or header-only."""
-    path = sd / "na_online_fix_in_uc.csv"
-    if not _provider_has(provider, "solve_data/na_online_fix_in_uc", path):
-        return False
-    try:
-        frame = _provider_read(provider, "solve_data/na_online_fix_in_uc", path)
-    except pl.exceptions.NoDataError:
-        return False
-    return (frame is not None and "value" in frame.columns
-            and "yes" in frame["value"].cast(pl.Utf8).to_list())
+def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
+    """``(kind, p)`` Utf8 of ``solve_data/market_ties`` (``emit_market_ties``: the decision types the stage of a
+    stochastic planning roll fixes, each with its group) with each group resolved to its units and connections
+    (``input/group__process``), p null for ``all``; no rows for a group without units and connections (nothing is
+    tied); ``None`` when the solve is no such roll."""
+    from flextool.engine.input._market_config import ALL
+    from flextool.engine.preprocess import _provider_keys as K
+
+    if provider is None or not provider.has(K.SOLVE_DATA_MARKET_TIES):
+        return None
+    ties = provider.get(K.SOLVE_DATA_MARKET_TIES)
+    if ties is None or ties.height == 0:
+        return None
+    ties = ties.select(pl.col("kind").cast(pl.Utf8), pl.col("group").cast(pl.Utf8))
+    members = (provider.get("input/group__process") if provider.has("input/group__process") else None)
+    every = ties.filter(pl.col("group") == ALL).select("kind", p=pl.lit(None, dtype=pl.Utf8))
+    named = ties.filter(pl.col("group") != ALL)
+    if members is not None and members.height > 0 and named.height > 0:
+        members = members.select(pl.all().cast(pl.Utf8))
+        members = members.select(pl.col(members.columns[0]).alias("group"), pl.col(members.columns[1]).alias("p"))
+        named = named.join(members, on="group", how="inner").select("kind", "p")
+    else:
+        named = every.clear()
+    return pl.concat([every, named]).unique().sort("kind", "p", nulls_last=True)
 
 
 def _overlay_handoff(flex_data: "FlexData", handoff,
@@ -1089,8 +1168,8 @@ def _overlay_handoff(flex_data: "FlexData", handoff,
     * ``p_entity_divested (e,)``  ← ``divest_cumulative``.
     * ``p_fix_storage_quantity (n, d, t)``  ← ``fix_storage_quantity``.
 
-    ``p_roll_continue_state`` is not overlaid: the cascade routes the storage carry (the latest realised state at
-    the sub-solve's nesting level or deeper, ``solve._carry_routing``) into ``handoff/roll_end_state``, which the
+    ``p_roll_continue_state`` is not overlaid: the cascade puts the storage carry (the latest realised state at
+    the sub-solve's nesting level or deeper, ``RealizedTimeline.state_at``) into ``handoff/roll_end_state``, which the
     loader reads; the sequential predecessor's ``roll_end_state`` is not always that state.
 
     For each carrier, ``None`` on the handoff side leaves the FlexData
@@ -1137,8 +1216,8 @@ def _overlay_handoff(flex_data: "FlexData", handoff,
         overrides["p_entity_divested"] = (
             Param(("e",), df) if df.height > 0 else None)
 
-    # ``p_roll_continue_state`` is not overlaid: the storage carry is routed by the cascade
-    # (``solve._carry_routing``) into ``handoff/roll_end_state`` and read from there (the single source).
+    # ``p_roll_continue_state`` is not overlaid: the storage carry is put by the cascade
+    # (``RealizedTimeline.state_at``) into ``handoff/roll_end_state`` and read from there (the single source).
 
     # --- fix_storage_quantity → p_fix_storage_quantity (n, d, t) ---
     # Phase 4.1k — read the canonical narrow field

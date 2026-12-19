@@ -7,7 +7,7 @@ Drives the method directly with a stub state (only ``logger`` and
 
 DEFECT PIN: on unfixed main the continuation ``else`` branch wrote
 nothing into ``new_active_time_list`` / ``new_realized_time_list`` /
-``new_fix_storage_time_list`` — the two-period case's
+``new_plan_time_list`` — the two-period case's
 ``active_time_lists`` came back with only the p2035 cohort and
 ``realized_time_lists`` lost p2040 entirely.
 """
@@ -47,13 +47,13 @@ def _make_solver() -> StochasticSolver:
     return StochasticSolver(state)
 
 
-def _run(solver, info, active, realized, fix_storage):
+def _run(solver, info, active, realized, plan):
     return solver.create_stochastic_periods(
         {"s": info},
         ["s"],
         {"s": "s"},
         {"s": active},
-        {"s": fix_storage},
+        {"s": plan},
         {"s": realized},
     )
 
@@ -64,9 +64,9 @@ def test_two_period_fan_all_structures() -> None:
     solver = _make_solver()
     active = {"p2035": P1, "p2040": P2}
     realized = {"p2035": P1[0:], "p2040": P2[0:]}
-    fix_storage = {"p2040": P2[0:]}
+    plan = {"p2040": P2[0:]}
     (pb, sbtb, atl, jumps, fstl, rtl, bstl, labels) = _run(
-        solver, BRANCH_INFO, active, realized, fix_storage,
+        solver, BRANCH_INFO, active, realized, plan,
     )
 
     assert pb["s"] == [
@@ -99,7 +99,7 @@ def test_two_period_fan_all_structures() -> None:
     assert labels["s"].labels == frozenset({"p2035", "p2040"})
     assert labels["s"].active == {"p2035": P1, "p2040": P2}
     assert labels["s"].realized == {"p2035": P1, "p2040": P2}
-    assert labels["s"].fix_storage == {"p2040": P2}
+    assert labels["s"].plan == {"p2040": P2}
     assert bstl["s"] == ("p2035", "t0001")
     # Step-jump rows (design §4 step_previous shape), forecast periods only.
     assert jumps["s"] == [
@@ -128,9 +128,9 @@ def test_rolling_window_partial_realized() -> None:
     solver = _make_solver()
     active = {"p2035": P1, "p2040": P2}
     realized = {"p2035": P1[:1]}       # only the jump slice realized
-    fix_storage: dict = {}
+    plan: dict = {}
     (pb, sbtb, atl, jumps, fstl, rtl, bstl, labels) = _run(
-        solver, BRANCH_INFO, active, realized, fix_storage,
+        solver, BRANCH_INFO, active, realized, plan,
     )
     assert list(atl["s"].keys()) == ["p2035_low", "p2040_low"]
     # Realized: only the declared window, kept on the period label; p2040 has
@@ -213,7 +213,7 @@ def _make_solver_with_modes(solve_modes: dict) -> StochasticSolver:
 
 def _run_one(
     solver, info, active, *, solve="s", complete=None, realized=None,
-    fix_storage=None,
+    plan=None,
 ):
     complete = solve if complete is None else complete
     return solver.create_stochastic_periods(
@@ -221,7 +221,7 @@ def _run_one(
         [solve],
         {solve: complete},
         {solve: active},
-        {solve: fix_storage or {}},
+        {solve: plan or {}},
         {solve: realized or {}},
     )
 
@@ -349,9 +349,9 @@ def test_deterministic_solve_passthrough() -> None:
     solver = _make_solver()
     active = {"p2035": P1, "p2040": P2}
     realized = {"p2035": P1[0:], "p2040": P2[0:]}
-    fix_storage = {"p2035": P1[0:]}
+    plan = {"p2035": P1[0:]}
     (pb, sbtb, atl, jumps, fstl, rtl, bstl, labels) = _run(
-        solver, [], active, realized, fix_storage,
+        solver, [], active, realized, plan,
     )
     assert pb["s"] == [("p2035", "p2035"), ("p2040", "p2040")]
     assert sbtb["s"] == []

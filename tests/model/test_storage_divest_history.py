@@ -60,11 +60,11 @@ def _overlay(data: dict, extra: tuple = ()) -> tuple[dict, str]:
     data = lps._overlay(
         data, name="storage_divest_history", base=BASE,
         values=[
-            ["node", "battery", "invest_method", "retire_period"],
-            ["node", "battery", "retire_min_period", retire],
-            ["node", "battery", "retire_max_period", retire],
-            ["node", "battery", "net_salvage_value", 1000.0],
-            ["node", "battery", "discount_rate", 0.05],
+            ["storage", "battery", "invest_method", "retire_period"],
+            ["storage", "battery", "retire_min_period", retire],
+            ["storage", "battery", "retire_max_period", retire],
+            ["storage", "battery", "net_salvage_value", 1000.0],
+            ["storage", "battery", "discount_rate", 0.05],
             *extra,
         ])
     return data, "storage_divest_history"

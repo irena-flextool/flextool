@@ -168,7 +168,6 @@ for _spec in (
     _v("vq_reserve",        ("reserve", "updown", "node_group")),
     _v("vq_inertia",        ("group",)),
     _v("vq_non_synchronous", ("group",)),
-    _v("vq_state_up_group", ("group",)),
     _v("vq_capacity_margin", ("group",), has_time=False),
     _v("v_invest",          ("entity",), has_time=False),
     _v("v_divest",          ("entity",), has_time=False),
@@ -195,6 +194,8 @@ for _spec in (
     _v("v_trade",           ("commodity", "node", "tier"), has_time=False,
        note="commodity-ladder trade; only emitted when commodity ladder active."),
     _v("v_dual_node_balance", ("node",)),
+    _v("v_dual_node_balance_period", ("node",), has_time=False,
+       note="period price of the balance_within_period nodes; only with such nodes."),
     _v("v_dual_reserve__upDown__group__period__t",
        ("reserve", "updown", "node_group")),
     _v("v_dual_invest_unit",       ("unit",), has_time=False),
@@ -204,6 +205,8 @@ for _spec in (
        note="MaxInvest-per-period dual; only emitted when maxInvest_period set."),
     _v("v_dual_maxInvest_total",        ("entity",), has_time=False,
        note="MaxInvest-total dual; only emitted when maxInvest_total set."),
+    _v("v_dual_maxInvest_units",        ("entity",), has_time=False,
+       note="Dual of the units-invested-per-period cap (maxInvest_var_bound[_n]); per unit of v_invest."),
     _v("v_dual_maxCumulative",          ("entity",), has_time=False,
        note="Cumulative-cap dual; only emitted when maxCumulative set."),
     _v("v_dual_maxInvestGroup_period",     ("group",), has_time=False,
@@ -253,6 +256,16 @@ for _key, _cols, _note in (
         producer="flextool.engine.output._capacity_margin.write_capacity_margin_report",
     )
 del _key, _cols, _note
+
+# -- raw / the CO2 plan of an upper solve and the limits of the rolls that follow it (engine.output._co2_plan) --
+REGISTRY["co2_plan_report"] = ParquetSpec(
+    key="co2_plan_report", category="raw", filename="co2_plan_report__*.parquet",
+    columns=("solve", "group", "period", "time", "parameter", "value"),
+    indices=("solve", "group", "period", "time", "parameter"),
+    note="planned / realised cumulative CO2 and the per-roll limits; only with co2_max_nested_method "
+         "cap_from_upper_level.",
+    producer="flextool.engine.output._co2_plan.write_co2_plan_report",
+)
 
 # -- raw / the reserve requirement of each reserve group (engine.output._reserve_report) --------------------
 for _key, _cols, _idx, _note in (
@@ -307,6 +320,7 @@ for _key, _producer, _note in (
     ("costs_discounted_d_p",       "out_costs.cost_summaries", "Discounted cost summary by period."),
     ("costs_discounted_p_",        "out_costs.cost_summaries", "Discounted cost total over horizon."),
     ("CO2__",                      "out_costs.CO2",            "System-wide CO2 totals."),
+    ("CO2_d",                      "out_costs.CO2",            "Per-period whole-model CO2 emissions."),
     ("CO2_d_g",                    "out_costs.CO2",            "Per-(period,group) CO2 emissions."),
     ("process_co2_d_eee",          "out_costs.CO2",            "Per-process CO2 contribution; only when CO2-emitting commodities present."),
     ("co2_price_period_d_g",       "out_ancillary.co2_duals",  "CO2 price per period; only when CO2 cap active."),
@@ -321,13 +335,14 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("unit_capacity_ed_p",        "out_capacity.unit_capacity",       "Per-(unit, period) capacity decomposition."),
     ("connection_capacity_ed_p",  "out_capacity.connection_capacity", "Per-(connection, period) capacity decomposition."),
-    ("node_capacity_ed_p",        "out_capacity.node_capacity",       "Per-(node, period) capacity decomposition; only for nodeState nodes."),
+    ("storage_capacity_ed_p",     "out_capacity.storage_capacity",    "Per-(storage, period) energy capacity decomposition."),
+    ("storage_flow_capacity_ed_p", "out_capacity.storage_flow_capacity", "Per-(storage, period) flow capacity decomposition; only with a built-in storage."),
     ("unit_cohort_capacity_ed_p", "out_capacity.cohort_capacity",     "Per-(unit, cohort, period) capacity in service; only with a cohort table."),
     ("connection_cohort_capacity_ed_p", "out_capacity.cohort_capacity", "Per-(connection, cohort, period) capacity in service."),
-    ("node_cohort_capacity_ed_p", "out_capacity.cohort_capacity",     "Per-(node, cohort, period) storage capacity in service."),
+    ("storage_cohort_capacity_ed_p", "out_capacity.cohort_capacity",  "Per-(storage, cohort, period) energy capacity in service."),
     ("unit_retirement_ed_p",      "out_capacity.cohort_capacity",     "Per-(unit, period) capacity leaving service, by cause."),
     ("connection_retirement_ed_p", "out_capacity.cohort_capacity",    "Per-(connection, period) capacity leaving service, by cause."),
-    ("node_retirement_ed_p",      "out_capacity.cohort_capacity",     "Per-(node, period) storage capacity leaving service, by cause."),
+    ("storage_retirement_ed_p",   "out_capacity.cohort_capacity",     "Per-(storage, period) energy capacity leaving service, by cause."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",
@@ -338,10 +353,21 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("node_dt_ep",                 "out_node.node_summary",            "Per-(period,time) node balance."),
     ("node_d_ep",                  "out_node.node_summary",            "Per-period aggregated node balance."),
-    ("node_state_dt_e",            "out_node.node_additional_results", "Per-(period,time) node state."),
+    ("storage_state_dt_e",         "out_storage.storage_state",        "Per-(period,time) storage state."),
+    ("storage_state_rp_dt_e",      "out_storage.storage_state_rp",     "Per-(period,base-period time step) stored level of blended-weight storage; only with representative periods."),
     ("node_inflow__dt",            "out_node.node_additional_results", "Per-(period,time) node inflow."),
-    ("node_storage_usage_dt_e",    "out_node.node_storage_usage",      "Per-(period,time) net use of the fix_usage storage nodes."),
+    ("storage_plan_dt_ep",         "out_storage.storage_plan",         "Per-(period,time) plan targets, floors, levels and shortfalls of the storages at horizon and period ends; only with a nested plan."),
+    ("storage_usage_dt_e",         "out_storage.storage_usage",        "Per-(period,time) net use of the fix_usage storages."),
+    ("storage_flow_dt_ep",         "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages; only with one."),
+    ("storage_flow_d_ep",          "out_storage.storage_flow",         "Per-period flows of the built-in storages; only with one."),
+    ("storage_node_flow_dt_ee",   "out_storage.storage_flow",         "Per-(period,time) flows of the built-in storages at their nodes; only with one."),
+    ("storage_node_flow_d_eep",    "out_storage.storage_flow",         "Per-period flows of the built-in storages at their nodes; only with one."),
+    ("storage_slack_up_dt_e",      "out_storage.storage_slack",        "Per-(period,time) unserved negative inflow of the built-in storages; only with one."),
+    ("storage_slack_down_dt_e",    "out_storage.storage_slack",        "Per-(period,time) spilled inflow of the built-in storages; only with one."),
+    ("storage_slack_up_d_e",       "out_storage.storage_slack",        "Per-period unserved negative inflow of the built-in storages; only with one."),
+    ("storage_slack_down_d_e",     "out_storage.storage_slack",        "Per-period spilled inflow of the built-in storages; only with one."),
     ("node_prices_dt_e",           "out_node.node_additional_results", "Per-(period,time) node price (dual_node_balance)."),
+    ("node_prices_d_e",            "out_node.node_additional_results", "Per-(solve,period) price of the balance_within_period nodes; only with such nodes."),
     ("node_slack_up_dt_e",         "out_ancillary.slack_variables",    "Per-(period,time) node up-slack."),
     ("node_slack_down_dt_e",       "out_ancillary.slack_variables",    "Per-(period,time) node down-slack."),
     ("node_slack_up_d_e",          "out_ancillary.slack_variables",    "Per-period node up-slack."),
@@ -413,6 +439,13 @@ for _key, _producer, _note in (
     ("reserve_prices_dt_ppg",               "out_ancillary.reserves",   "Per-(period,time) reserve price (dual); only with reserves active."),
     ("nodeGroup_reserve_dt_eegp",           "out_ancillary.reserve_requirement", "Per-(period,time) reserve requirement, provision and shortfall by group; only with reserves active."),
     ("nodeGroup_reserve_d_eegp",            "out_ancillary.reserve_requirement", "Per-period weighted averages and maxima of the reserve requirement by group; only with reserves active."),
+    ("constraint_fee_dt_cstp",              "out_fees.constraint_fees", "Per-(period,time) deviation and compliance fee of each user constraint, side and tier; only with fees."),
+    ("constraint_fee_d_cstp",               "out_fees.constraint_fees", "Per-period deviation and compliance fee per year of each user constraint, side and tier; only with fees."),
+    ("flowGroup_fee_dt_glstp",              "out_fees.flowgroup_fees",  "Per-(period,time) instant-flow violation and compliance fee of each flow group, side and tier; only with fees."),
+    ("flowGroup_fee_d_glstp",               "out_fees.flowgroup_fees",  "Per-period flow-limit violation and compliance fee per year of each flow group, limit, side and tier (cumulative limits settled from the realized flow); only with fees."),
+    ("group_fee_d_glstp",                   "out_fees.co2_fees",        "Per-period excess emissions and compliance fee per year of each CO2-capped group, cap, side and tier (settled from the realized emissions); only with fees."),
+    ("profile_fee_dt_eefstp",               "out_fees.profile_fees",    "Per-(period,time) deviation and compliance fee of each profile, side and tier; only with fees."),
+    ("profile_fee_d_eefstp",                "out_fees.profile_fees",    "Per-period deviation and compliance fee per year of each profile, side and tier; only with fees."),
     ("nodeGroup_reserve_provider_dt_eegee", "out_ancillary.reserve_requirement", "Per-(period,time) counted reserve of each provider by group; only with reserves active."),
 ):
     REGISTRY[_key] = _proc(
@@ -424,7 +457,7 @@ del _key, _producer, _note
 for _key, _producer, _note in (
     ("dual_invest_effective_unit_d_e",        "out_ancillary.investment_duals", "Effective investment dual for units."),
     ("dual_invest_effective_connection_d_e",  "out_ancillary.investment_duals", "Effective investment dual for connections."),
-    ("dual_invest_effective_node_d_e",        "out_ancillary.investment_duals", "Effective investment dual for nodes."),
+    ("dual_invest_effective_storage_d_e",     "out_ancillary.investment_duals", "Effective investment dual for storages."),
 ):
     REGISTRY[_key] = _proc(
         _key, note=_note, producer=f"flextool.process_outputs.{_producer}",
@@ -448,6 +481,14 @@ for _key, _producer, _note in (
     ("nodeGroup_inertia_largest_flow_dt_g",        "out_ancillary.inertia_results", "Largest-flow inertia decomposition; only with N-1 / dynamic reserves."),
     ("nodeGroup_unit_node_inertia_dt_gee",         "out_ancillary.inertia_results", "Per-unit inertia contribution; only with inertia constraint."),
     ("nodeGroup_slack_capacity_margin_d_g", "out_ancillary.slack_variables", "Per-period capacity-margin slack by group."),
+    ("group_co2_plan_dt_gp",                "out_ancillary.co2_plan",        "Per-solve planned and realised cumulative CO2 and the per-roll limits; only with co2_max_nested_method cap_from_upper_level."),
+    ("market_online_dt_e",                  "out_market.market_results",     "Per-(stage,period,time) units online each market stage fixed; only with a market design."),
+    ("market_flow_dt_eee",                  "out_market.market_results",     "Per-(stage,period,time) flows each market stage fixed; only with a market design."),
+    ("market_reserve_dt_eppe",              "out_market.market_results",     "Per-(stage,period,time) reserve awards each market stage fixed; only with a market design."),
+    ("market_prices_dt_e",                  "out_market.market_results",     "Per-(stage,period,time) node prices of each market stage; only with a market design."),
+    ("market_imbalance_online_dt_e",        "out_market.market_results",     "Per-(period,time) realized minus fixed units online; only with a market design."),
+    ("market_imbalance_flow_dt_eee",        "out_market.market_results",     "Per-(period,time) realized minus fixed flows; only with a market design."),
+    ("market_imbalance_reserve_dt_eppe",    "out_market.market_results",     "Per-(period,time) realized minus fixed reserve awards; only with a market design."),
     ("nodeGroup_capacity_margin_d_g",       "out_ancillary.capacity_margin", "Per-solve capacity margin by group and investment period at the binding step; only with a capacity margin."),
     ("nodeGroup_capacity_margin_entity_d_g", "out_ancillary.capacity_margin", "Per-solve capacity-margin contribution of each entity; only with a capacity margin."),
     ("nodeGroup_slack_inertia_d_g",         "out_ancillary.slack_variables", "Per-period inertia slack by group."),

@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from flextool.update_flextool.install_info import flextool_version, flextool_version_label
 from flextool import run_record
 from flextool.assistant.context import make_context
 from flextool.assistant.errors import ToolError, message
@@ -42,12 +43,6 @@ def _listed(ctx, **args) -> dict[str, dict]:
     return {r["folder"]: {**common, **r} for r in out["runs"]}
 
 
-def _installed() -> str:
-    from importlib.metadata import version
-
-    return version("flextool")
-
-
 def test_list_runs_reports_each_run_from_its_record(ctx) -> None:
     out = _call(ctx, "list_runs")
     runs = _listed(ctx)
@@ -58,7 +53,7 @@ def test_list_runs_reports_each_run_from_its_record(ctx) -> None:
     assert (coal["state"], coal["verdict"], coal["results_usable"], coal.get("unusable_code")) == (
         "succeeded", "optimal", True, None)
     assert (coal["source_number"], coal["source_name"], coal.get("db_scenario")) == (1, "tests.sqlite", None)
-    assert coal["flextool_version"] == _installed() and coal["other_flextool_version"] is False
+    assert coal["flextool_version"] == flextool_version() and coal["other_flextool_version"] is False
     assert coal["stale_vs_input"] is False
     chp = runs["coal_chp_1"]
     # coal_chp_1: its second run was rejected as infeasible; the error is that solve's message, with the project
@@ -377,8 +372,8 @@ def _slack_tables(folder: Path) -> None:
     from tests.assistant.results_tables import PERIODS, write_result
 
     periods = pd.Index(PERIODS, name="period")
-    # node_slack_up_d_e [MWh/a]: west 12.5 in p2020; east below min_value.
-    slack = pd.DataFrame({"west": [12.5, 0.0], "east": [1e-9, 0.0]}, index=periods)
+    # node_slack_up_d_e [MWh/a]: west 12.5 in p2020; east 0 (solver noise is exactly 0 in the results).
+    slack = pd.DataFrame({"west": [12.5, 0.0], "east": [0.0, 0.0]}, index=periods)
     slack.columns.name = "node"
     write_result(folder, "node_slack_up_d_e", slack, "coal")
     costs = pd.DataFrame({"investment": [3.0, 0.0], "upward slack penalty": [0.125, 0.0]}, index=periods)
@@ -567,7 +562,7 @@ def _finish_as_succeeded(folder: Path) -> None:
     status["state"] = "succeeded"
     status["finished_at"] = run_record.now_iso()
     status["outputs"] = {**(status.get("outputs") or {}), "parquet_state": "written",
-                         "written_at": run_record.now_iso()}
+                         "written_at": run_record.now_iso(), "results_format": run_record.RESULTS_FORMAT}
     write_status_atomic(folder, status)
     _runs.clear_cache()
 
@@ -1060,3 +1055,37 @@ def test_the_comparison_note_names_at_most_ten_members_without_a_record(tmp_path
     note = _runs.comparison_state(make_context(project))["note"]
     assert note == (f"The comparison files cannot be matched to their runs: {', '.join(names[:10])} and 2 more have "
                     "no run record. The tools use each scenario's own results instead.")
+
+
+def test_a_run_of_an_earlier_flextool_is_refused(tmp_path: Path, tests_db: Path) -> None:
+    """A 4.7.2 record (no results format): not usable, code earlier_version, and its results are not read."""
+    project = _project_with(tmp_path, tests_db, ("old_1", succeed))
+    folder = project / "output_parquet" / "old_1"
+    status = read_status_file(folder)
+    status["versions"]["flextool"] = "4.7.2"
+    del status["outputs"]["results_format"]
+    write_status_atomic(folder, status)
+    ctx = make_context(project)
+    entry = _listed(ctx)["old_1"]
+    assert (entry["results_usable"], entry["unusable_code"]) == (False, "earlier_version")
+    assert _resolve_message(ctx, "old_1") == message(
+        "run_earlier_version", run="old_1",
+        reason=("FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool 4.7.2, this "
+                f"is FlexTool {flextool_version_label()}; re-run the scenario"))
+
+
+def test_a_run_of_a_later_flextool_is_read_with_a_warning(tmp_path: Path, tests_db: Path) -> None:
+    """A record of a later results format: usable, and every read of it carries the warning naming both versions."""
+    project = _project_with(tmp_path, tests_db, ("new_1", succeed))
+    folder = project / "output_parquet" / "new_1"
+    status = read_status_file(folder)
+    status["versions"]["flextool"] = "4.9.0"
+    status["outputs"]["results_format"] = run_record.RESULTS_FORMAT + 1
+    write_status_atomic(folder, status)
+    ctx = make_context(project)
+    entry = _listed(ctx)["new_1"]
+    warning = (f"These results were written by a later FlexTool (FlexTool 4.9.0, results format 3; this is "
+               f"FlexTool {flextool_version_label()}, results format 2): FlexTool shows them as far as it can, and some plots "
+               "or tables may be missing or wrong; update FlexTool to see them fully")
+    assert (entry["results_usable"], entry["results_warning"]) == (True, warning)
+    assert _runs.resolve_run(ctx, "new_1").run_notes == [warning]

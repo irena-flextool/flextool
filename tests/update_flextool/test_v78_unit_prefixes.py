@@ -17,14 +17,16 @@ from __future__ import annotations
 import json
 
 import pytest
-from spinedb_api import DatabaseMapping
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v78 as m
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration.runner import VERSION_TEXT
 
 from tests.update_flextool._rerun import v75b_url
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import resolve_description
 
 
 ABSENT = ("unit", "min_load")  # deleted before the step: it must not be re-created
@@ -53,7 +55,7 @@ def _set(db, cls: str, name: str, text: str) -> None:
 def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v78") / "seed.sqlite")
     migrate_database(url, up_to=77)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, name, text in (OWN_BRACKET, NO_BRACKET, OLD_BRACKET, OLDER_EXISTING, OLDER_TEMPLATE_BRACKET):
             _set(db, cls, name, text)
         db.remove_item("parameter_definition",
@@ -61,7 +63,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
         db.commit_session("pre-78 content")
         before = _descriptions(db)
     migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = _descriptions(db)
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
         m._migrate_v78_unit_prefixes(db)
@@ -76,7 +78,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
 
 def _shipped() -> dict[tuple[str, str], str]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        return {(row[0], row[1]): row[4] for row in json.load(f)["parameter_definitions"]}
+        return {(row[0], row[1]): resolve_description(row[4]) for row in json.load(f)["parameter_definitions"]}
 
 
 def _bracket(text: str) -> str:
@@ -97,7 +99,9 @@ def test_units_match_the_shipped_schema(migrated) -> None:
 
 def test_every_description_has_a_bracket(migrated) -> None:
     assert all(text.startswith("[") for text in migrated["after"].values())
-    assert migrated["version_description"] == "[version number] Contains database version information."
+    # The version stamp at the end of every migration writes the runner's text, which keeps the v78 bracket.
+    assert migrated["version_description"] == VERSION_TEXT
+    assert VERSION_TEXT.startswith("[version number] ")
 
 
 def test_user_edits(migrated) -> None:
@@ -116,10 +120,14 @@ def test_older_template_brackets_are_rewritten(migrated) -> None:
 
 
 def test_the_reserve_penalty_says_per_hour_once(migrated) -> None:
-    """The v70 text said "per hour" after a unit that now says it (C2-11)."""
-    assert migrated["after"][PENALTY_RESERVE] == (
-        "[CUR/MW per hour] Penalty for each MW of reserve shortfall (the reserve requirement of the group is soft). "
-        "Constant. Default 5000 - applied to every reserve group that has no value of its own.")
+    """The v70 text said "per hour" after a unit that now says it (C2-11); the v87 layout keeps it said once."""
+    text = migrated["after"][PENALTY_RESERVE]
+    assert text == (
+        "[CUR/MW per hour] Penalty for each MW of reserve shortfall.\n"
+        "- The reserve requirement is **soft** at this price.\n"
+        "- **No value** means 5000.\n"
+        "- Constant.")
+    assert text.count("per hour") == 1
 
 
 def test_absent_definition_is_not_created(migrated) -> None:

@@ -37,7 +37,6 @@ def _rx(penalty: float | None) -> tuple[list, list]:
         ["reserve__upDown__group", GRP, "reserve_method",
          b64("timeseries_only", "str")],
         ["reserve__upDown__group", GRP, "reservation", b64(1000.0, "float")],
-        [rel, unode, "is_enabled", b64("yes", "str")],
         [rel, unode, "max_share", b64(1.0, "float")],
         [rel, unode, "reliability", b64(1.0, "float")],
     ]

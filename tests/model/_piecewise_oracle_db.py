@@ -126,7 +126,7 @@ def make_oracle_db(tmp_path_factory: pytest.TempPathFactory, name: str, entities
     data["alternatives"] = [["base", ""]]
     data["entities"] = list(entities)
     data["entity_alternatives"] = [[e[0], [e[1]] if isinstance(e[1], str) else e[1], "base", True]
-                                   for e in entities if e[0] in ("node", "unit", "connection")]
+                                   for e in entities if e[0] in ("node", "storage", "unit", "connection")]
     data["parameter_values"] = [[c, e, p, v, "base"] for c, e, p, v in values]
     data["scenarios"] = [["oracle", False, ""]]
     data["scenario_alternatives"] = [["oracle", "base", None]]

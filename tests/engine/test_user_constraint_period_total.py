@@ -26,20 +26,19 @@ Hand values (design b7 "Oracle", derived independently of the code):
     B-inv with gas existing 50                 Σgas ≤ 1.2·(50 + x) → x* = 75 (≈ 125 if the existing constant
                                                were not × H)
 
-Also: a period_total constraint with a ``constraint_state_coeff`` is a configuration error; a rolling solve whose
-rolls do not realize the period whole leaves the row out with a warning, and with no other solve the run stops; a
-rolling solve with a jump of one whole period writes the row in each roll.
+Also: a period_total constraint with a ``constraint_state_coeff`` is a configuration error; every roll of a rolling
+solve writes the row for the part of the period reached by the end of its horizon, less what the earlier rolls
+realized (the co2_max_period pattern, specs/release_4.8.0/realized_store/r5 acceptance 5).
 """
 from __future__ import annotations
-
-import logging
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import RunCache, b64, build, make_db, utf8
+from tests.engine._unit_db import RunCache, b64, b64_auto, build, make_db, utf8
 
 pytestmark = pytest.mark.solver
 
@@ -250,6 +249,7 @@ def _invest(existing: float) -> list:
         ["unit", "gas", "invest_method", _s("invest_no_limit")],
         ["unit", "gas", "fixed_cost", _f(60.0)],
         ["unit", "gas", "lifetime_technical", _f(30.0)],
+        ["unit", "gas", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
         ["solve", SOLVE, "invest_periods",
          b64({"value_type": "str", "data": ["p2020"], "index_name": "period"}, "array")]])
 
@@ -279,7 +279,7 @@ def test_investment_without_the_row(tmp_path_factory) -> None:
 GAS_ONLINE = ("unit", ("gas",), "constraint_online_coeff")
 
 
-@pytest.mark.parametrize("startup", ["integer_fix_in_uc", "linear"])
+@pytest.mark.parametrize("startup", ["integer", "linear"])
 def test_online_unit_hours(tmp_path_factory, startup: str) -> None:
     """online(gas) ≥ 6570 unit-hours per year, gas with min_load 0.5 (one unit of 100 MW): each step's units
     online count w = 2190 h, so Σ_t online ≥ 3.  Without the row gas is online only in steps 3 and 4 (residual 50
@@ -289,7 +289,7 @@ def test_online_unit_hours(tmp_path_factory, startup: str) -> None:
              ["solve", SOLVE, "solver_mip_gap", _f(0.0)]]
     step = _step(tmp_path_factory, f"pt_online_{startup}",
                  _values(terms={GAS_ONLINE: 1.0}, constant=3 * W, sense="greater_than", extra=extra))
-    var = "v_online_integer" if startup == "integer_fix_in_uc" else "v_online_linear"
+    var = "v_online_integer" if startup == "integer" else "v_online_linear"
     online = utf8(step.solution.value(var)).filter(pl.col("p") == "gas").sort("t")
     assert float(online["value"].sum()) == pytest.approx(3.0, abs=TOL)
     assert online.filter(pl.col("t").is_in(["t0003", "t0004"]))["value"].to_list() == pytest.approx([1.0, 1.0],
@@ -349,8 +349,12 @@ def _coarse_energy(step, unit: str) -> float:
 def test_state_coefficient_is_an_error(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
 
-    values = _values(extra=[["node", "elec", "constraint_state_coeff", _map({"c": 1.0})]])
-    url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"], entities=_entities())
+    # A state coefficient needs a storage: elec's (1000 MWh, nothing else) carries it.
+    s_ents, s_vals = storage_rows("elec", unit_size_energy=1000.0, number_of_existing_storages=1.0,
+                                  constraint_state_coeff=_map({"c": 1.0}), pack=b64_auto, described=True)
+    values = _values(extra=s_vals)
+    url, scen = make_db(tmp_path_factory, alt="pt_state", values=values, base_chain=["init"],
+                        entities=_entities() + s_ents)
     with pytest.raises(FlexToolConfigError, match=r"period_total cannot have a constraint_state_coeff: c \(node elec\)"):
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("pt_state_w"))
 
@@ -363,19 +367,17 @@ TWO_PERIODS = b64({"index_type": "str", "index_name": "period", "data": [["p2020
                   "map")
 
 
-def _rolling(jump: float, horizon: float, *, periods: list | None = None, also_single: bool = False) -> list:
-    """The rolling solve ``b7_roll`` over the four steps of each period in ``periods`` (default p2020); with
-    ``also_single`` the run solves the single solve y2020_2day_dispatch (p2020) first."""
+def _rolling(jump: float, horizon: float, *, periods: list | None = None) -> list:
+    """The rolling solve ``b7_roll`` over the four steps of each period in ``periods`` (default p2020)."""
     periods = periods or ["p2020"]
     timesets = b64({"index_type": "str", "index_name": "period", "data": [[p, "2day"] for p in periods]}, "map")
-    solves = [SOLVE, ROLL] if also_single else [ROLL]
     return [["solve", ROLL, "solve_mode", _s("rolling_window")],
             ["solve", ROLL, "rolling_solve_jump", _f(jump)],
             ["solve", ROLL, "rolling_solve_horizon", _f(horizon)],
             ["solve", ROLL, "period_timeset", timesets],
             ["solve", ROLL, "realized_periods", b64({"value_type": "str", "data": periods, "index_name": "period"},
                                                     "array")],
-            ["model", "flexTool", "solves", b64({"value_type": "str", "data": solves, "index_name": "sequence_index"},
+            ["model", "flexTool", "solves", b64({"value_type": "str", "data": [ROLL], "index_name": "sequence_index"},
                                                 "array")]]
 
 
@@ -386,58 +388,71 @@ def _roll_steps(tmp_path_factory, alt: str, extra: list) -> dict:
 
 
 def test_rolling_whole_periods_write_the_row_per_roll(tmp_path_factory) -> None:
-    """Rolls that jump one whole period (4 h) over p2020 and p2025, horizon 6 h: each roll writes the row of the
-    period it realizes, not of the look-ahead tail (p2025 half in roll 0), and each period's dispatch is A's."""
+    """Rolls that jump one whole period (4 h) over p2020 and p2025, horizon 6 h: roll 0 writes the row of p2020 (whole)
+    and of p2025 (its look-ahead half, pro rata: f = 2/4), roll 1 the row of p2025; each period's dispatch is A's (the
+    look-ahead half has no residual load: csp covers t1, t2)."""
     steps = _roll_steps(tmp_path_factory, "pt_roll_whole", _rolling(4.0, 6.0, periods=["p2020", "p2025"]))
     assert list(steps) == [f"{ROLL}_roll_0", f"{ROLL}_roll_1"]
     rows = {name: sorted(row_terms(build(step.flex_data), PT, "c,")) for name, step in steps.items()}
-    assert rows == {f"{ROLL}_roll_0": [f"{PT}[c,p2020]"], f"{ROLL}_roll_1": [f"{PT}[c,p2025]"]}
-    for step in steps.values():
-        assert not step.flex_data.user_constraint_period_total_off
+    assert rows == {f"{ROLL}_roll_0": [f"{PT}[c,p2020]", f"{PT}[c,p2025]"], f"{ROLL}_roll_1": [f"{PT}[c,p2025]"]}
     assert _energy(steps, "gas") == pytest.approx(2 * 37.5, abs=TOL)
     assert _energy(steps, "oil") == pytest.approx(2 * 112.5, abs=TOL)
 
 
-def test_rolling_split_period_is_left_out_with_a_warning(tmp_path_factory, caplog) -> None:
-    """Rolls of 2 h over the 4-h period p2020 after the single solve of p2020: the rolling solve leaves the row out
-    (warning naming the constraint, the solve and the period); the single solve enforces it."""
-    caplog.set_level(logging.WARNING, logger="flextool.engine.solve._recursive_solve")
-    from flextool.engine import run_chain_from_db
-
-    url, scen = make_db(tmp_path_factory, alt="pt_roll_split", values=_values(extra=_rolling(2.0, 4.0,
-                                                                                             also_single=True)),
-                        base_chain=["init"], entities=_entities() + [["solve", ROLL, None]])
-    steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("pt_roll_split_w"), keep_solutions=True)
-    assert list(steps) == [SOLVE, f"{ROLL}_roll_0", f"{ROLL}_roll_1"]
-    assert not steps[SOLVE].flex_data.user_constraint_period_total_off
-    assert list(row_terms(build(steps[SOLVE].flex_data), PT, "c,")) == [f"{PT}[c,p2020]"]
-    for name in (f"{ROLL}_roll_0", f"{ROLL}_roll_1"):
-        assert steps[name].flex_data.user_constraint_period_total_off
-        assert not row_terms(build(steps[name].flex_data), PT, "c,")
-    warnings = [r.getMessage() for r in caplog.records if "period_total" in r.getMessage()]
-    assert len(warnings) == 1, warnings
-    assert "'c'" in warnings[0] and f"rolling solve '{ROLL}'" in warnings[0] and "period 'p2020'" in warnings[0]
-    assert "rolling_solve_jump 2 h" in warnings[0]
+GE = "process_constraint_greater_than_period_total"
 
 
-def test_rolling_split_period_without_another_solve_is_an_error(tmp_path_factory) -> None:
-    from flextool.engine import run_chain_from_db
+def _pro_rata_values() -> list:
+    """No csp; ``c`` gas ≤ 87 600 MWh/a (less_than), ``c2`` oil ≥ 788 400 MWh/a (greater_than), both period_total;
+    rolls of 1 h with a 2 h horizon over the four 1-h steps of p2020."""
+    return _values(csp=False, terms={("unit__outputNode", ("gas", "elec"), "constraint_flow_coeff"): 1.0},
+                   constant=87_600.0, extra=[
+                       ["constraint", "c2", "sense", _s("greater_than")],
+                       ["constraint", "c2", "constant", _f(788_400.0)],
+                       ["constraint", "c2", "constraint_period_method", _s("period_total")],
+                       ["unit__outputNode", ["oil", "elec"], "constraint_flow_coeff", _map({"c2": 1.0})],
+                       *_rolling(1.0, 2.0)])
 
-    url, scen = make_db(tmp_path_factory, alt="pt_roll_only", values=_values(extra=_rolling(2.0, 4.0)),
-                        base_chain=["init"], entities=_entities() + [["solve", ROLL, None]])
-    with pytest.raises(FlexToolConfigError, match=r"'c' have constraint_period_method period_total, but no solve "
-                                                   r"of the run enforces them: the rolls of 'b7_roll'"):
-        run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("pt_roll_only_w"))
+
+def test_rolling_rows_hold_pro_rata_less_what_was_realized(tmp_path_factory) -> None:
+    """Acceptance 5 (hand): share 4/8760, w = 2190 per 1-h step.  Roll k holds steps k+1, k+2 (cut at t4) and
+    realizes its first: f = (hours realized + its own) / 4 = 0.5, 0.75, 1, 1.  Its rows:
+    c:  2190·Σ_own gas ≤ 87 600·f − 2190·R_gas,   c2: 2190·Σ_own oil ≥ 788 400·f − 2190·R_oil
+    with R the MWh realized by the rolls before (roll 0: none, so gas ≤ 20 and oil ≥ 180 over t1, t2).  Over the period
+    Σ gas = 87 600 / 2190 = 40 MWh and Σ oil = 788 400 / 2190 = 360 MWh (gas is cheaper, 400 MWh of demand)."""
+    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="pt_pro_rata", values=_pro_rata_values(),
+                                  base_chain=["init"],
+                                  entities=_entities(csp=False) + [["constraint", "c2", None], ["solve", ROLL, None]])
+    names = list(steps)
+    assert names == [f"{ROLL}_roll_{k}" for k in range(4)]
+    for k, (name, f) in enumerate(zip(names, (0.5, 0.75, 1.0, 1.0))):
+        before = {n: steps[n] for n in names[:k]}
+        gas = _energy(before, "gas") if before else 0.0
+        oil = _energy(before, "oil") if before else 0.0
+        pb = build(steps[name].flex_data)
+        # Bound + what was realized = the pro-rata limit: compared on the limit's scale, since the last roll's
+        # bound cancels to 0 (all 40 / 360 MWh realized) and its float rounding is relative to 87 600 / 788 400.
+        _lb, ub = row_bounds(pb, PT, "c,")[f"{PT}[c,p2020]"]
+        assert ub + W * gas == pytest.approx(87_600.0 * f, rel=1e-9)
+        lb, _ub = row_bounds(pb, GE, "c2,")[f"{GE}[c2,p2020]"]
+        assert lb + W * oil == pytest.approx(788_400.0 * f, rel=1e-9)
+    assert _energy(steps, "gas") == pytest.approx(40.0, abs=TOL)
+    assert _energy(steps, "oil") == pytest.approx(360.0, abs=TOL)
 
 
-def test_period_total_without_a_sense_is_not_checked(tmp_path_factory) -> None:
-    """A period_total constraint without a ``sense`` has no rows anywhere: the split rolls neither warn nor stop
-    the run."""
-    values = [v for v in _values(extra=_rolling(2.0, 4.0)) if not (v[0] == "constraint" and v[2] == "sense")]
-    steps = _roll_steps_values(tmp_path_factory, "pt_roll_nosense", values)
-    assert list(steps) == [f"{ROLL}_roll_0", f"{ROLL}_roll_1"]
-    for step in steps.values():
-        assert not step.flex_data.user_constraint_period_total_off
+def test_period_total_without_a_sense_is_written_as_equal(tmp_path_factory) -> None:
+    """A period_total constraint without a stored ``sense`` takes the schema default ``equal``: every roll of 1 h
+    (horizon 2 h) writes its pro-rata ``process_constraint_equal_period_total`` row, and every roll solves as with the
+    stored sense ``equal``."""
+    extra = _rolling(1.0, 2.0)
+    without = [v for v in _values(extra=extra) if not (v[0] == "constraint" and v[2] == "sense")]
+    steps = _roll_steps_values(tmp_path_factory, "pt_roll_nosense", without)
+    equal = _roll_steps_values(tmp_path_factory, "pt_roll_equal", _values(extra=extra, sense="equal"))
+    assert list(steps) == list(equal) == [f"{ROLL}_roll_{k}" for k in range(4)]
+    eq_pt = "process_constraint_equal_period_total"
+    for name in steps:
+        assert list(row_terms(build(steps[name].flex_data), eq_pt, "c,")) == [f"{eq_pt}[c,p2020]"]
+        assert steps[name].solution.obj == pytest.approx(equal[name].solution.obj, rel=1e-12)
 
 
 def _roll_steps_values(tmp_path_factory, alt: str, values: list) -> dict:

@@ -26,6 +26,7 @@ from tests.engine.test_chain_costs import (
     _results,
 )
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FAN = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
 
@@ -314,12 +315,12 @@ def test_group_minimum_retirement_above_the_members_existing_capacity_is_an_erro
 
 @pytest.mark.solver
 def test_storage_retirement_counts_until_the_end_of_life(tmp_path_factory) -> None:
-    """The battery node (existing 50 MWh) with reinvest_choice, lifetime 15, retires 10 MWh in p2025: feasible;
+    """The battery storage (existing 50 MWh) with reinvest_choice, lifetime 15, retires 10 MWh in p2025: feasible;
     the state capacity rows of p2030 carry the p2025 retirement, those of p2035 none (capacity 0 there, the
     existing storage has ended), and maxRetired_existing_n caps the retired storage at 50 MWh."""
     from tests.engine._unit_db import build
-    values = _lifetime("reinvest_choice", 15.0, "battery") + _retire(10.0, entity="battery", cls="node")
-    values = [[("node" if v[1] == "battery" else v[0]), *v[1:]] for v in values]
+    values = _lifetime("reinvest_choice", 15.0, "battery") + _retire(10.0, entity="battery", cls="storage")
+    values = [[("storage" if v[1] == "battery" else v[0]), *v[1:]] for v in values]
     step = _single(tmp_path_factory, "ret_storage", values)
     assert step.optimal
     retired = _divest_mw(step, "battery", "v_divest_n", "n")
@@ -689,14 +690,13 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool) -> list[str]:
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=NOTICE_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     log()

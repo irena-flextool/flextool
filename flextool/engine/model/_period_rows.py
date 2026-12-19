@@ -49,9 +49,13 @@ _INVEST_NAMES = (
     "non_anticipativity_divest_built_n", "non_anticipativity_divest_built_p",
     "non_anticipativity_divest_n", "non_anticipativity_divest_p",
     "non_anticipativity_invest_n", "non_anticipativity_invest_p",
+    # the energy / flow ties of built-in storages (model/_storage_ties.py)
+    "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
     # rows of invest and capacity terms only (core._user_constraints._eq_user_constraints)
     "process_constraint_equal_period", "process_constraint_less_than_period",
     "process_constraint_greater_than_period",
+    # the same rows with a compliance fee on their free side (_user_constraints._fee_row_split)
+    "process_constraint_less_than_period_with_fee_below", "process_constraint_greater_than_period_with_fee_above",
 )
 
 PERIOD_ROW_KINDS: dict[str, str] = {
@@ -63,6 +67,8 @@ PERIOD_ROW_KINDS: dict[str, str] = {
     "process_constraint_equal_period_total": PATH,
     "process_constraint_less_than_period_total": PATH,
     "process_constraint_greater_than_period_total": PATH,
+    "process_constraint_less_than_period_total_with_fee_below": PATH,
+    "process_constraint_greater_than_period_total_with_fee_above": PATH,
     "node_storage_usage_fix_le": PATH_AT_STEP,   # a period sum anchored at a step (over has t)
     "commodity_ladder_balance": FRAGMENT,        # v_trade[d] buys d's own cells: right per name
     **dict.fromkeys(_INVEST_NAMES, INVEST),
@@ -73,7 +79,7 @@ PERIOD_ROW_KINDS: dict[str, str] = {
 # name fails the pins (tests/engine/realization_roll/test_period_row_registry.py, registry_gaps) until it is added
 # here or to PERIOD_ROW_KINDS.
 REVIEWED_STEP_LEVEL = frozenset({
-    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "co2_max_total_path", "connection_reserve_down",
+    "capacityMargin", "capacityMargin_coarse", "co2_max_total", "combinedFlowLimit", "combinedFlowLimit_coarse", "co2_max_total_path", "connection_reserve_down",
     "connection_reserve_down_coarse", "connection_reserve_down_exact", "connection_reserve_down_exact_coarse",
     "connection_reserve_down_online_integer", "connection_reserve_down_online_integer_coarse",
     "connection_reserve_down_online_linear", "connection_reserve_down_online_linear_coarse", "connection_reserve_up",
@@ -81,7 +87,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "connection_reserve_up_online_integer", "connection_reserve_up_online_integer_coarse",
     "connection_reserve_up_online_linear", "connection_reserve_up_online_linear_coarse", "conversion_indirect",
     "conversion_indirect_coarse", "conversion_piecewise", "conversion_piecewise_coarse", "dc_flow_eq",
-    "dc_flow_eq_coarse", "dc_reference_angle_eq", "inertia_constraint", "inertia_constraint_coarse",
+    "dc_flow_eq_coarse", "dc_reference_angle_eq", "flow_fix_eq", "inertia_constraint", "inertia_constraint_coarse",
     "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path", "maxCumulative_flow_solve",
     "maxCumulative_flow_solve_path", "maxDivestGroup_entity_total_n", "maxDivestGroup_entity_total_p",
     "maxDivestGroup_entity_total_path_n", "maxDivestGroup_entity_total_path_p", "maxDivest_entity_total",
@@ -116,23 +122,38 @@ REVIEWED_STEP_LEVEL = frozenset({
     "minInvestGroup_entity_total_path_n", "minInvestGroup_entity_total_path_p", "minInvest_entity_total_path_n",
     "minInvest_entity_total_path_p", "minimum_downtime_integer", "minimum_downtime_linear", "minimum_uptime_integer",
     "minimum_uptime_linear", "nodeBalanceBlock_eq", "nodeBalanceCoarse_eq", "nodeBalance_eq",
-    "node_balance_fix_quantity_eq_lower", "non_anticipativity_online_integer", "non_anticipativity_online_linear",
-    "non_anticipativity_reserve", "non_anticipativity_rp_block_start", "non_anticipativity_storage_state_first",
+    "node_balance_fix_quantity_eq_lower", "non_anticipativity_flow", "non_anticipativity_online_integer",
+    "non_anticipativity_online_linear", "non_anticipativity_reserve", "non_anticipativity_rp_block_start",
+    "non_anticipativity_storage_state_first",
     "non_anticipativity_storage_use", "non_anticipativity_storage_use_coarse", "non_sync_constraint",
     "non_sync_constraint_coarse", "online_change_integer", "online_change_linear", "online_fix_eq_integer",
     "online_fix_eq_linear", "process_constraint_equal", "process_constraint_equal_coarse",
     "process_constraint_greater_than", "process_constraint_greater_than_coarse", "process_constraint_less_than",
-    "process_constraint_less_than_coarse", "profile_flow_fixed", "profile_flow_fixed_coarse",
-    "profile_flow_lower_limit", "profile_flow_lower_limit_coarse", "profile_flow_upper_limit",
-    "profile_flow_upper_limit_coarse", "profile_state_fixed", "profile_state_lower_limit",
+    "process_constraint_less_than_coarse", "process_constraint_less_than_with_fee_below",
+    "process_constraint_less_than_with_fee_below_coarse", "process_constraint_greater_than_with_fee_above",
+    "process_constraint_greater_than_with_fee_above_coarse", "profile_flow_fixed", "profile_flow_fixed_coarse",
+    "profile_flow_lower_limit", "profile_flow_lower_limit_coarse", "profile_flow_lower_limit_reserve",
+    "profile_flow_lower_limit_reserve_coarse", "profile_flow_upper_limit", "profile_flow_upper_limit_coarse",
+    "profile_flow_upper_limit_reserve", "profile_flow_upper_limit_reserve_coarse",
+    *(f"profile_flow_fee_{side}{soft}{coarse}" for side in ("above", "below") for soft in ("", "_soft")
+      for coarse in ("", "_coarse")),
+    *(f"profile_state_fee_{side}{soft}" for side in ("above", "below") for soft in ("", "_soft")),
+    "profile_state_fixed", "profile_state_lower_limit",
     "profile_state_upper_limit", "ramp_change_eq", "ramp_sink_down_constraint", "ramp_sink_down_reserve_coarse",
     "ramp_sink_up_constraint", "ramp_sink_up_reserve_coarse", "ramp_source_down_constraint",
     "ramp_source_down_reserve_coarse", "ramp_source_up_constraint", "ramp_source_up_reserve_coarse",
     "reserveBalance_down_n_1_eq", "reserveBalance_dynamic_eq", "reserveBalance_timeseries_eq",
-    "reserveBalance_up_n_1_eq", "reserve_process_downward", "reserve_process_downward_coarse",
+    "reserveBalance_up_n_1_eq", "reserve_fix_eq", "reserve_process_downward", "reserve_process_downward_coarse",
     "reserve_process_upward", "reserve_process_upward_coarse", "reserve_storage_down_headroom",
     "reserve_storage_down_headroom_coarse", "reserve_storage_up_floor", "reserve_storage_up_floor_coarse",
-    "reserve_total_upper", "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end",
+    "reserve_total_upper", "rp_block_max_state", "rp_block_state_max", "rp_block_state_min",
+    "stateConstantCoarse_eq", "stateConstantWithinBlock_eq", "storage_split_path_end", "storage_follow_quantity_floor",
+    "storage_balance_window", "storage_balance_window_group",
+    "maxWindow_flow", "minWindow_flow", "process_constraint_equal_window_total",
+    "process_constraint_less_than_window_total", "process_constraint_greater_than_window_total",
+    "storage_holding_advance", "storage_holding_advance_group", "storage_holding_baseline",
+    "storage_holding_baseline_group", "storage_holding_delay", "storage_holding_delay_group",
+    "storage_follow_quantity_ge",
     "storage_state_end_binding",
     "storage_state_end_match", "storage_state_end_match_share", "storage_state_fan_start",
     "storage_state_roll_anchor", "storage_state_roll_anchor_share", "storage_state_roll_close",

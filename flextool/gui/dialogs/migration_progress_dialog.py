@@ -5,6 +5,9 @@ import queue
 import tkinter as tk
 from tkinter import ttk
 
+from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.ui_metrics import derived_font, font_size, scaled_px
+
 # Mirrors flextool.gui.main_window._SPINNER_FRAMES; duplicated to keep this
 # dialog free of dependencies on main_window.
 _SPINNER_FRAMES = ["◐", "◓", "◑", "◒"]  # rotating circle (Geometric Shapes; render on Windows Tk, unlike the old U+29D6/7 hourglasses)
@@ -22,6 +25,8 @@ class MigrationProgressDialog(tk.Toplevel):
       - ``cancel_requested`` — read-only ``bool`` property; True after
         the user clicked Cancel (worker polls this via ``cancel_check``).
 
+    *note* replaces the paragraph about the migration (another job of the same run, e.g. converting storages).
+
     The dialog is shown by constructing it and then calling
     ``parent.wait_window(self)``.  It does not spawn the worker thread
     itself — the caller is responsible for that.
@@ -32,6 +37,7 @@ class MigrationProgressDialog(tk.Toplevel):
         parent: tk.Misc,
         title: str = "Migrating database…",
         initial_status: str = "Preparing…",
+        note: str | None = None,
     ) -> None:
         super().__init__(parent)
         self.title(title)
@@ -53,29 +59,30 @@ class MigrationProgressDialog(tk.Toplevel):
         status_lbl = ttk.Label(
             self,
             textvariable=self._status_var,
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         )
         status_lbl.pack(padx=16, pady=(16, 8), anchor="w", fill="x")
 
         self._spinner_var = tk.StringVar(value=_SPINNER_FRAMES[0])
+        self._spinner_font = derived_font(self, "TkDefaultFont", size=font_size(self, 16))
         spinner_lbl = ttk.Label(
             self,
             textvariable=self._spinner_var,
-            font=("TkDefaultFont", 16),
+            font=self._spinner_font,
             justify="left",
         )
         spinner_lbl.pack(padx=16, pady=(0, 8), anchor="w")
 
         note_lbl = ttk.Label(
             self,
-            text=(
+            text=note or (
                 "The interface is locked until the migration finishes. "
                 "Detailed progress is shown in the Execution window. "
                 "Click Cancel to stop after the current step — a cancelled "
                 "database is restored to its original state."
             ),
-            wraplength=440,
+            wraplength=scaled_px(self, 440),
             justify="left",
         )
         note_lbl.pack(padx=16, pady=(0, 8), anchor="w", fill="x")
@@ -105,23 +112,10 @@ class MigrationProgressDialog(tk.Toplevel):
         self._spinner_after_id = self.after(200, self._tick_spinner)
         self._pump_after_id = self.after(50, self._pump_queue)
 
-        # Grab input once the window is actually mapped. ``grab_set`` raises
-        # "grab failed: window not viewable" if called before Tk has mapped
-        # the Toplevel — which happens when this dialog is constructed from
-        # inside another Tk callback (e.g. the project-combo selection).
-        self._install_grab()
-
-    def _install_grab(self) -> None:
-        """Grab input once the window is viewable, retrying on the main thread."""
-        if self._finished or not self.winfo_exists():
-            return
-        if self.winfo_viewable():
-            try:
-                self.grab_set()
-            except tk.TclError:
-                pass
-            return
-        self.after(50, self._install_grab)
+        # Grab input once the window is actually mapped (this dialog is often constructed from inside another
+        # Tk callback, e.g. the project-combo selection, before Tk has mapped it).
+        self._grab = ModalGrab(self)
+        self._grab.start()
 
     # ── Public API (thread-safe wrappers) ───────────────────────────
 
@@ -191,10 +185,7 @@ class MigrationProgressDialog(tk.Toplevel):
             except tk.TclError:
                 pass
             self._pump_after_id = None
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
+        self._grab.release()
         try:
             self.destroy()
         except tk.TclError:

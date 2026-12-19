@@ -13,21 +13,27 @@ the registry merges them.
 * W-057x the results of a Benders solve: its final solve (the whole model with the Benders investments fixed)
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
+* W-0700, W-0701 the last-resort slack of the market-stage fixes: :mod:`flextool.run_warnings._market_specs`
 * W-06xx behaviour-change notices (their texts: :mod:`flextool.run_warnings._behaviour_specs`)
+* W-0660, W-0663, W-0664, W-0667, W-0668 the time windows: :mod:`flextool.run_warnings._window_specs`
 """
 from __future__ import annotations
 
 from flextool.run_warnings._behaviour_specs import BEHAVIOUR_SPECS
+from flextool.run_warnings._engine_topics import (
+    _INPUTS,
+    _LIFETIME,
+    _OUTPUTS,
+    _SCALING,
+    _SOLVER,
+    _SOLVES,
+    _STORAGE,
+    _WARM,
+)
+from flextool.run_warnings._market_specs import MARKET_SPECS
+from flextool.run_warnings._window_specs import WINDOW_SPECS
 from flextool.run_warnings.registry import NOTE, WarningSpec
 
-_SOLVES = "Solves and realization"
-_INPUTS = "Inputs of a solve"
-_LIFETIME = "Lifetimes, investments and units"
-_OUTPUTS = "Results of a solve"
-_STORAGE = "Storage"
-_SOLVER = "Solver outcome"
-_WARM = "Warm start and memory"
-_SCALING = "Scaling guard"
 
 _CROSSOVER_FIX = (
     "add `run_crossover` = `on` to the solve's `solver_arguments` to run crossover (or set `solver` = "
@@ -88,11 +94,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="First solve of a nesting level does not continue the higher level",
         topic=_SOLVES,
         body=(
-            "The solve is the first solve of its nesting level, so its storage nodes start from their "
+            "The solve is the first solve of its nesting level, so its storages start from their "
             "`storage_start_end_method` (`fix_start`) or free, not from the state a solve of a higher level "
             "realised before it. This happens when a nesting level first appears later in the model.\n\n"
             "**How to fix:** usually nothing. If the storage should continue the higher level's state, start the "
-            "nested level together with the higher level, or give the storage nodes a `storage_state_start`."
+            "nested level together with the higher level, or give the storages a `storage_state_start`."
         ),
     ),
     WarningSpec(
@@ -386,14 +392,14 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Fractional number of existing units",
         topic=_LIFETIME,
         body=(
-            "The unit or connection has integer online variables (whole units: `startup_method` *integer* or "
-            "*integer_fix_in_uc*), but its existing capacity divided "
+            "The unit or connection has integer online variables (whole units: `startup_method` *integer*), but its "
+            "existing capacity divided "
             "by its unit size is not a whole number of units in some period. Integer online units cannot use the "
             "fraction (below 1 the unit can never be online, which can make a minimum such as `min_instant_flow` "
             "infeasible). Without `virtual_unitsize`, one unit is the largest existing capacity over the periods. "
             "The debug log gives the counts per period.\n\n"
             "**How to fix:** set `virtual_unitsize` to the size of one unit and `existing` to the number of "
-            "units, or use `startup_method` `linear` (`linear_fix_in_uc` in place of `integer_fix_in_uc`)."
+            "units, or use `startup_method` `linear`."
         ),
     ),
     WarningSpec(
@@ -447,7 +453,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "the shortfall (MW), the time step that binds and the penalty; the results have "
             "`capacity_margin_report` tables.\n\n"
             "**How to fix:** allow more investment (or existing capacity) in the group, lower "
-            "`capacity_margin`, or accept the penalty if it is meant as a price."
+            "`capacity_margin_absolute` or `capacity_margin_relative`, or accept the penalty if it is meant as a price."
         ),
     ),
     WarningSpec(
@@ -471,9 +477,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         severity=NOTE,
         body=(
-            "In a rolling solve each period is one continuous timeblock, so the storage nodes with "
+            "In a rolling solve each period is one continuous timeblock, so the storages with "
             "`storage_binding_method` `bind_within_timeblock` use `bind_within_period` in this solve.\n\n"
-            "**How to fix:** nothing; set `bind_within_period` on the nodes to say it explicitly."
+            "**How to fix:** nothing; set `bind_within_period` on the storages to say it explicitly."
         ),
     ),
     WarningSpec(
@@ -483,7 +489,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         severity=NOTE,
         body=(
-            "The rolls of the rolling solve start inside a period. Storage nodes with `bind_within_period` (also "
+            "The rolls of the rolling solve start inside a period. Storages with `bind_within_period` (also "
             "`bind_within_timeblock`) or `bind_intraperiod_blocks` continue that period from the level the "
             "previous roll realised; a roll ends its part at least at that level, and the roll(s) holding the "
             "period's end end it at the level it started from.\n\n"
@@ -496,7 +502,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Storage start energy can be used up (an endowment)",
         topic=_STORAGE,
         body=(
-            "The storage nodes start the solve at `storage_state_start` on capacity the solve cannot change "
+            "The storages start the solve at `storage_state_start` on capacity the solve cannot change "
             "(existing capacity, no investment or life extension in the start period) and chain forward to a "
             "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value` and no end fixed by an "
             "upper-level solve. The run may then use this start energy without producing it. This is a valid "
@@ -514,7 +520,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Start of investable storage not matched at the end",
         topic=_STORAGE,
         body=(
-            "The storage nodes start the solve at a level the solve decides by investing: `storage_state_start` "
+            "The storages start the solve at a level the solve decides by investing: `storage_state_start` "
             "(or the reference value of `use_reference_value`) on capacity the solve can build or extend in the "
             "start period, and chain forward. The matching end (the end held at least at the start) needs both "
             "ends in one solve, and this solve does not hold the last step of the model, so it is not applied: "
@@ -531,10 +537,10 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Start differs from the reference value",
         topic=_STORAGE,
         body=(
-            "The storage nodes have `storage_solve_horizon_method` `use_reference_value` and a "
+            "The storages have `storage_solve_horizon_method` `use_reference_value` and a "
             "`storage_start_end_method` that fixes the start (`fix_start` or `fix_start_end`), and their "
             "`storage_state_start` differs from `storage_state_reference_value` at their first step. The start "
-            "uses `storage_state_start`. (A node that does not fix its start starts from the reference value.) "
+            "uses `storage_state_start`. (A storage that does not fix its start starts from the reference value.) "
             "The debug log gives both values per node.\n\n"
             "**How to fix:** give `storage_state_start` the reference value of the first step, or set "
             "`storage_start_end_method` to `fix_nothing` (or `fix_end`) so that the start follows the reference "
@@ -563,7 +569,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Reference value below the start of investable storage",
         topic=_STORAGE,
         body=(
-            "The storage nodes have `storage_solve_horizon_method` `use_reference_value`, their reference value "
+            "The storages have `storage_solve_horizon_method` `use_reference_value`, their reference value "
             "at the end lies below their start, and the solve can invest in their storage in the period they "
             "start in. As for `fix_start_end`, the matching end stays (the end at least at the start), so "
             "storage built must still return its start energy, which caps that investment.\n\n"
@@ -578,11 +584,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         topic=_STORAGE,
         body=(
             "The solve is on representative periods (its timesets have `representative_period_weights`), and "
-            "the storage nodes use a `storage_binding_method` (`bind_within_solve`, `bind_within_period` or "
+            "the storages use a `storage_binding_method` (`bind_within_solve`, `bind_within_period` or "
             "`bind_intraperiod_blocks`) that moves the storage level from one representative period to the next "
             "without their weights, while the flows of each step count with the weight of its period. This is "
             "reasonable when the representative periods have equal weights or when the timing of the storage's "
-            "inflows does not matter (e.g. pumped hydro, large heat storage). Nodes with `storage_start_end_method` "
+            "inflows does not matter (e.g. pumped hydro, large heat storage). Storages with `storage_start_end_method` "
             "`fix_start_end` are not named (their binding method is not used). The debug log gives the "
             "timesets and the method of each node.\n\n"
             "**How to fix:** if the weights matter, use the `*_blended_weights` method, which weights the "
@@ -828,20 +834,26 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
     ),
     WarningSpec(
         code="W-0570",
-        message="benders solve '{solve}' is last and its final solve is off; no result tables written",
-        title="Benders solve without results",
+        message="benders solve '{solve}' is last, final solve off: its periods have no dispatch results",
+        title="Benders solve without dispatch results",
         topic=_OUTPUTS,
         entityless=True,
         body=(
             "The named solve is decomposed with Benders (`decomposition` = `benders`), it is the last solve of the "
             "run, and its final solve is off (`--benders-final-solve off` / `FLEXTOOL_BENDERS_FINAL_SOLVE=off`). "
             "The final solve is what solves the whole model once with the investments the Benders solve found, "
-            "and it is what writes the solve's results. Without it no result table (csv, parquet, results "
-            "database, plots) is written. The Benders bounds and gap are in the log, and the run ends normally.\n\n"
+            "and it is what writes the dispatch of the solve. Without it the Benders solve writes its investment "
+            "results: the investment and retirement decisions, the capacity tables and the investment and fixed "
+            "costs. Its periods have no dispatch: the dispatch tables (flows, node balances, prices, storage, "
+            "slacks, emissions) have no rows for them and their operation and penalty costs are empty. The "
+            "earlier solves' results are written as usual. When the Benders solve is the run's only solve, the "
+            "tables of the dispatch and every table per time step are not written at all, the cost tables have "
+            "only the investment and fixed cost categories, and `summary_solve` gives the Benders upper bound "
+            "as the objective and only the investment and fixed cost lines. Without an incumbent (no Benders "
+            "result) nothing is written. The run ends normally.\n\n"
             "**How to fix:** drop `--benders-final-solve off` (and unset `FLEXTOOL_BENDERS_FINAL_SOLVE`) if the "
             "whole model fits in memory. If it does not, add a dispatch solve after the Benders solve (for "
-            "example a rolling solve): it receives the investments, and the Benders solve then writes its "
-            "investments and their costs."
+            "example a rolling solve): it receives the investments and writes the dispatch."
         ),
     ),
     WarningSpec(
@@ -877,9 +889,10 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "valid. A configuration, licence or internal error in the final solve (an option the solver "
             "refuses, a missing solver or licence) is not this warning: it stops the run with an error, as "
             "without Benders. "
-            "When the Benders solve is followed by other solves, it writes its investments and their costs (as "
-            "with `--benders-final-solve off`) and the later solves give the dispatch; when it is the last solve, "
-            "no result table is written.\n"
+            "The Benders solve writes its investments and their costs (as with `--benders-final-solve off`, see "
+            "W-0570): later solves give the dispatch of the periods they realize; a period only the Benders solve "
+            "realizes has no dispatch rows, and a run whose only solve it is writes the investment results "
+            "only.\n"
             "* **objective outside the Benders bounds**: the final solve's objective is not between the lower and "
             "upper bound of the Benders solve (the line gives the three values). The results of the final solve "
             "are written. The decomposed and the whole model then do not agree on the cost of the same "
@@ -888,7 +901,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "solution at most the upper bound. A failure points to numerical trouble (scaling) or to a problem in "
             "the decomposition.\n\n"
             "**How to fix:** out of memory: `--benders-final-solve off` (`FLEXTOOL_BENDERS_FINAL_SOLVE=off`) "
-            "skips the final solve; add a dispatch solve after the Benders solve to get results. Otherwise check "
+            "skips the final solve; add a dispatch solve after the Benders solve to get the dispatch. Otherwise "
+            "check "
             "the solver log of the final solve and the scaling lines (`--debug` shows "
             "more). Try the solve without decomposition (`decomposition` = `none`) on a smaller case; if the "
             "two disagree, report it with the debug log."
@@ -900,7 +914,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Rolling solve: start level of an instance not known",
         topic=_STORAGE,
         body=(
-            "In a rolling solve, the storage nodes with `bind_within_solve` continue each roll from the level the "
+            "In a rolling solve, the storages with `bind_within_solve` continue each roll from the level the "
             "previous roll realised, and the closing roll ends them at the level the instance (one run of the "
             "rolling solve within its upper-level solve) started from. That start level was not recorded for this instance, so the "
             "closing roll ends at the carried level instead: the storage does not return to its start over the "
@@ -915,11 +929,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Nested rolling solve: no start level for the first roll",
         topic=_STORAGE,
         body=(
-            "The storage nodes are fixed by the upper-level solve (a nested solve), but neither that solve "
+            "The storages are fixed by the upper-level solve (a nested solve), but neither that solve "
             "gives them a start level for the first roll nor do they have `storage_state_start` with a "
             "`storage_start_end_method` that fixes the start. The first roll then cycles on itself: it ends at "
             "the level it starts from. The debug log names the roll.\n\n"
-            "**How to fix:** set `storage_state_start` and `storage_start_end_method` `fix_start` on the nodes, "
+            "**How to fix:** set `storage_state_start` and `storage_start_end_method` `fix_start` on the storages, "
             "so the first roll starts from a known level."
         ),
     ),
@@ -929,9 +943,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Rolling solve: start level of a period not known",
         topic=_STORAGE,
         body=(
-            "The rolls of the rolling solve continue a period that an earlier roll started (storage nodes with "
+            "The rolls of the rolling solve continue a period that an earlier roll started (storages with "
             "`bind_within_period`, `bind_within_timeblock` or `bind_intraperiod_blocks`), but the level the "
-            "node started the period at was not recorded. The roll continues the period from the carried level "
+            "storage started the period at was not recorded. The roll continues the period from the carried level "
             "and closes it there, so the storage does not return to the period's start level. The debug log "
             "names the roll and the period.\n\n"
             "**How to fix:** usually nothing; report it with the debug log (`--debug`) if the storage balance "
@@ -944,7 +958,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         title="Nested solve: fix_start differs from the upper plan",
         topic=_STORAGE,
         body=(
-            "The storage nodes are fixed by an upper-level solve (`storage_nested_fix_method`), and the lower "
+            "The storages are fixed by an upper-level solve (`storage_nested_method`), and the lower "
             "solve starts them from their explicit start (`storage_start_end_method` `fix_start` or "
             "`fix_start_end`, at the start of the model) instead of the level the upper solve planned. After the "
             "solve, the two start levels differ: the storage capacity or the start share is not the same in the "
@@ -964,8 +978,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "given, or 0 everywhere) and no investment option. Only existing capacity and capacity the model "
             "builds can be retired, so there is no retirement variable; retired-capacity terms of user "
             "constraints and group retirement limits are 0. Each entity is named once per run.\n\n"
-            "**How to fix:** give the entity `existing` capacity or an investment option, or choose an "
-            "`invest_method` without retirement."
+            "**How to fix:** give the entity `existing` capacity (a storage `number_of_existing_storages`) or an "
+            "investment option, or choose an `invest_method` without retirement."
         ),
     ),
     WarningSpec(
@@ -1015,27 +1029,19 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         severity=NOTE,
         entityless=True,
         body=(
-            "The realization solve takes from its stochastic solve the units online of the units and connections "
-            "with `startup_method` *linear_fix_in_uc* or *integer_fix_in_uc*, and the investments. Here there are "
-            "neither: no unit or connection with a _fix_in_uc method has units online in the realization solve "
-            "(units with *linear* or *integer* are decided again with the realized data; units without online "
-            "variables, or with `reduce_unit_detail_method` leaving them out, have none), and the stochastic solve "
-            "decides no investments (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
-            "investment in its rolls). Storage and the other states continue from the previous realization, "
-            "not from the stochastic solve, and reserve is met again with the realized data. So the realized "
-            "results do not depend on the stochastic solve, and its forecasts only change its own results. The "
-            "realization of a single solve dispatches its committed window with the realized data and no "
-            "look-ahead; the realization added to a rolling `separate_dispatch` solve dispatches each jump with "
-            "the realized data and then looks ahead with the forecasts made at the end of the jump. Two kinds of "
-            "rolling solve keep a realization solve that does not look ahead with the forecasts: in a model with "
-            "delayed units (note W-0594) a rolling `separate_dispatch` or `within_solve` solve, and a rolling "
-            "stochastic solve followed by a realization solve you configure yourself (that solve dispatches as you configured it). "
-            "The note is printed once per realization solve.\n\n"
-            "**How to fix:** nothing, if that is meant. For a commitment made in the stochastic solve that holds "
-            "in the realization, give those units `startup_method` *integer_fix_in_uc* or *linear_fix_in_uc*. "
-            "For a rolling solve that should keep nothing of a separate unit-commitment solve, use "
-            "`dispatch_realization_method` *within_solve*: each roll is then one solve (not in a model with "
-            "delayed units, note W-0594)."
+            "The realization solve takes from its stochastic solve only the investments, and here the stochastic "
+            "solve decides none (no `invest_periods` or `realized_invest_periods`; a rolling solve builds no "
+            "investment in its rolls). The units online are decided again with the realized data, storage and the "
+            "other states continue from the previous realization, not from the stochastic solve, and reserve is "
+            "met again with the realized data. So the realized results do not depend on the stochastic solve, and "
+            "its forecasts only change its own results. The realization of a single solve dispatches its committed "
+            "window with the realized data and no look-ahead, and a realization solve you "
+            "configure yourself dispatches as you configured it. The note is printed once per realization solve.\n\n"
+            "**How to fix:** nothing, if that is meant. For a commitment made against the forecasts that holds in "
+            "the realization, make the solve a market design (`solve_mode` `market_design`): a stochastic stage "
+            "that fixes the units online of a group (`fixes`) and a realization stage. For a rolling solve, "
+            "`dispatch_realization_method` *within_solve* realizes each jump in the roll itself and looks ahead "
+            "with the forecasts."
         ),
     ),
     WarningSpec(
@@ -1052,7 +1058,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "losses. The debug log gives the efficiency of each connection. The warning is printed once per "
             "solve.\n\n"
             "**How to fix:** nothing, if the efficiency is a unit conversion. For losses, use `transfer_method` "
-            "*regular* or *exact*."
+            "*regular* or *exclusive_mip*."
         ),
     ),
     WarningSpec(
@@ -1066,7 +1072,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "flow would be a cost in one direction and a revenue in the other. Its `other_operational_cost` is "
             "ignored (treated as zero) in the solve and in the cost results. The warning is printed once per "
             "solve.\n\n"
-            "**How to fix:** use `transfer_method` *variable_cost_only*, *regular* or *exact* for a connection "
+            "**How to fix:** use `transfer_method` *variable_cost_only*, *regular* or *exclusive_mip* for a connection "
             "with a variable cost, or remove the cost."
         ),
     ),
@@ -1083,7 +1089,7 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "*no_losses_no_variable_cost* connection unless both its nodes have a `unit_of_measure` and the two "
             "differ (then the efficiency is a unit conversion: W-0589). The debug log gives the efficiency that "
             "was ignored. The warning is printed once per solve.\n\n"
-            "**How to fix:** for losses, use `transfer_method` *regular* or *exact* (for a DC power-flow line, "
+            "**How to fix:** for losses, use `transfer_method` *regular* or *exclusive_mip* (for a DC power-flow line, "
             "accept a lossless line), or remove the efficiency."
         ),
     ),
@@ -1100,9 +1106,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "keeps online (for the ramp-down limit, the flow their capacity allows there is below what the limit "
             "asks for). That solve could not see the outage, because it lay "
             "beyond its horizon or only the realized data have it. FlexTool ends the carried obligation at the "
-            "first such step, and the rest of its minimum up-time is dropped. A realization solve keeps the units "
-            "online its stochastic solve committed up to such an outage and decides the unit again from the outage "
-            "on. A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
+            "first such step, and the rest of its minimum up-time is dropped. (The units online that a market stage "
+            "fixed are lowered to what such a step allows instead, note W-0599.) A solve that sees an outage coming still keeps the minimum up-time: it does not start a unit it "
             "cannot keep. The debug log gives the solve and the step of each unit. The note is printed once per "
             "run.\n\n"
             "**How to fix:** nothing, if the outage could not be foreseen. If it was planned, make sure the "
@@ -1126,8 +1131,8 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "nearest to the start of the solve, or of the roll in a rolling solve). The forecasts "
             "and the realization solve are ignored. Without a "
             "`realized: yes` branch, or at a time step no realized series covers, the run stops with an error.\n\n"
-            "**How to fix:** set `dispatch_realization_method` to `within_solve` or `separate_dispatch` to solve "
-            "the forecasts."
+            "**How to fix:** set `dispatch_realization_method` to `within_solve` to solve the forecasts, or make the "
+            "solve a market design (`solve_mode` `market_design`) with a stochastic stage."
         ),
     ),
     WarningSpec(
@@ -1149,30 +1154,6 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
-        code="W-0640",
-        message="investment solve '{solve}': dispatch_realization_method separate_dispatch ignored",
-        title="separate_dispatch on an investment solve",
-        topic=_SOLVES,
-        entityless=True,
-        body=(
-            "The solve is an investment solve (not rolling, with `invest_periods` or `realized_invest_periods`), "
-            "and it sets `dispatch_realization_method` `separate_dispatch`, which applies to dispatch solves only. "
-            "An investment solve does not read `dispatch_realization_method`: it solves its forecasts under its "
-            "`invest_solve_branching_method`, and with a `realized: yes` branch it gets the realization dispatch of "
-            "an investment solve under `operations_only` and `investments_after_reveal_period` (none under "
-            "`investments_at_reveal_period`, where nothing from the reveal period on can be realized). The value is "
-            "ignored.\n\n"
-            "**How to fix:** remove `dispatch_realization_method` from the solve. To dispatch in two steps, put a "
-            "dispatch solve after it in `model.solves`: no `invest_periods`, `realized_periods` = the periods to "
-            "dispatch, `stochastic_branches` with a `realized: yes` branch, `dispatch_realization_method` "
-            "`separate_dispatch`; leave those periods out of the `realized_periods` of the investment solve, but keep "
-            "them in its `realized_invest_periods`: a solve dispatches a period only after the period's investments "
-            "are realized, otherwise the run stops with an error (with `investments_after_reveal_period` these are "
-            "the periods up to the reveal period, with `investments_at_reveal_period` those before it). The dispatch "
-            "solve starts from the investments the investment solve realized."
-        ),
-    ),
-    WarningSpec(
         code="W-0641",
         message="solve '{solve}' dispatches {periods} on investments it does not realize",
         title="Dispatch on investments that are not realized",
@@ -1189,21 +1170,246 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         ),
     ),
     WarningSpec(
-        code="W-0594",
-        message="solve '{solve}' has delayed units: each jump is realized without look-ahead",
-        title="Realization without look-ahead: delayed units",
+        code="W-0595",
+        message="blend of unequal blocks in '{solve}': storage window not used",
+        title="Storage window ignored: a blend of blocks of different lengths",
+        topic=_STORAGE,
+        body=(
+            "The solve has a `representative_period_storage_window`, and some base period (named as "
+            "period/base period) is blended from representative blocks of different durations. The window cuts "
+            "each block from its start and lines the blocks up by position, which needs blocks of one length, so "
+            "the solve bounds its *_blended_weights storages with each block's highest and lowest level over the "
+            "whole block, as without a window (valid for any lengths, less tight).\n\n"
+            "**How to fix:** give the blocks of each blend the same length (`timeset_duration`), or leave "
+            "`representative_period_storage_window` empty."
+        ),
+    ),
+    WarningSpec(
+        code="W-0596",
+        message="age ignored: existing capacity is given per period",
+        title="Age ignored: existing capacity given per period",
+        topic=_LIFETIME,
+        body=(
+            "The entity has an `age_at_model_start` or a `build_year`, and its `existing` (a storage's "
+            "`number_of_existing_storages`) is a period map. A period map is the existing capacity of each period: "
+            "lifetime and age never end it, so the age is not used. The age and `lifetime_technical` end only a "
+            "constant `existing`. The warning names a storage once, by its storage name, and is printed once per "
+            "run.\n\n"
+            "**How to fix:** remove the age if the period map is the schedule you want; or give a constant "
+            "`existing` with its age, to let the capacity end at the end of its life."
+        ),
+    ),
+    WarningSpec(
+        code="W-0597",
+        message="compliance fee 0 makes a hard side of the user constraint free",
+        title="Compliance fee 0 on a hard side of a user constraint",
+        topic=_INPUTS,
+        body=(
+            "The user constraint has `fee_above` or `fee_below` 0 (as a constant, or as an unlimited ladder tier) on "
+            "a side that its `sense` makes hard: `fee_above` on a *less_than* or *equal* constraint, `fee_below` on "
+            "a *greater_than* or *equal* constraint. Deviating on that side costs nothing, so the constraint no "
+            "longer limits anything there. The warning is printed once per run; the debug log names the side.\n\n"
+            "**How to fix:** give the fee the price of deviating, or leave the fee out to keep the limit hard. A "
+            "free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
+        code="W-0599",
+        message="fixes of earlier market stages lowered to the data of '{solve}'",
+        title="Market stage: a fix lowered to the stage's data",
         topic=_SOLVES,
         severity=NOTE,
         body=(
-            "The solve is a rolling solve with `stochastic_branches` and `dispatch_realization_method` "
-            "`within_solve` or `separate_dispatch`, and the model has units with a `delay`. Such a solve realizes "
-            "each jump in a realization solve that dispatches it on the realized data, continuing from the "
-            "previous realization and keeping what it inherits from the roll's stochastic solve (note W-0588): the "
-            "realization itself does not look past the jump with the forecasts made at its end. The look-ahead "
-            "is not available with delays: within the roll a delay wraps the last time steps' flows back to its "
-            "first ones, and the forecasts that follow the jump would all wrap into the same first time steps. The "
-            "note names the delayed units and is printed once per run.\n\n"
-            "**How to fix:** nothing, if that is meant. For the look-ahead, model the units without `delay`."
+            "A stage of a market design holds the units online and the flows that earlier stages fixed, but its own "
+            "data allow less at some time steps: a lower `availability` or profile (a newer forecast), an outage "
+            "that leaves fewer units able to run at their `min_load`, or a fix averaged onto a step of another "
+            "length. FlexTool lowers each such fix to what the stage allows, keeping its sign: a flow to the "
+            "capacity times availability or to the profile limit, the units online to the units available, and "
+            "where a unit's fixed flow is below the `min_load` of its fixed units online, the units online to those "
+            "the flow can keep running (and the flow to what they can produce; also where a fixed output is below "
+            "its `capacity_min_coeff` share of that `min_load`). A flow fix below a `lower_limit` or `fixed` "
+            "profile is released: the stage decides it. The stage starts from the realized storage levels, so a "
+            "fixed discharge (charge) that would take a storage below its minimum (above its maximum) is lowered "
+            "until the level stays within them; where the storage also has flows the stage decides freely, or "
+            "several fixed flows could be lowered, the flow and online fixes of the storage's units and connections "
+            "are released "
+            "for the rest of their fixing window. A fixed reserve award is lowered to what the unit or connection "
+            "can hold in the stage (`max_share` of its capacity times `availability`). A lowered fix stays lowered "
+            "for the later stages. The run log "
+            "gives each lowered or released fix: the roll, the time step, the value before and after, and the "
+            "limit.\n\n"
+            "**How to fix:** nothing, if the later stage's data are meant to differ. Otherwise check the "
+            "`availability`, the profiles and the step lengths (`new_stepduration`) of the stages, or keep the "
+            "entity out of the stage's `fixes` group (for example wind and solar units)."
         ),
     ),
-) + BEHAVIOUR_SPECS
+    WarningSpec(
+        code="W-0653",
+        message="compliance fee 0 makes the flow group's flow limit free",
+        title="Compliance fee 0 on a flow-group limit",
+        topic=_INPUTS,
+        body=(
+            "The flow group has `fee_above_max_cumulative_flow`, `fee_below_min_cumulative_flow`, "
+            "`fee_above_max_instant_flow` or `fee_below_min_instant_flow` 0 (as a constant, or as an unlimited ladder "
+            "tier). Going above the max (or below the min) costs nothing, so the limit no longer limits anything "
+            "there. The warning is printed once per run; the debug log names the fee.\n\n"
+            "**How to fix:** give the fee the price of the violation, or leave the fee out to keep the limit hard. A "
+            "free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
+        code="W-0656",
+        message="compliance fee 0 makes the group's CO2 cap free",
+        title="Compliance fee 0 on a CO2 cap",
+        topic=_INPUTS,
+        body=(
+            "The group has `fee_above_co2_max_period` or `fee_above_co2_max_total` 0 (as a constant, or as an "
+            "unlimited ladder tier). Emitting above the cap costs nothing, so the cap no longer limits anything there. "
+            "The warning is printed once per run; the debug log names the fee.\n\n"
+            "**How to fix:** give the fee the price of an excess tonne (e.g. the excess-emission penalty), or leave "
+            "the fee out to keep the cap hard. A free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
+        code="W-0654",
+        message="compliance fee 0 makes a hard side of the profile free",
+        title="Compliance fee 0 on a hard side of a profile",
+        topic=_INPUTS,
+        body=(
+            "A `unit__node__profile`, `connection__profile` or `storage__profile` link has `fee_above` or "
+            "`fee_below` 0 (as a constant, or as an unlimited ladder tier) on a side that its `profile_method` makes "
+            "hard: `fee_above` on an *upper_limit* or *fixed* profile, `fee_below` on a *lower_limit* or *fixed* "
+            "profile. Deviating on that side costs nothing, so the profile no longer limits anything there. The "
+            "warning is printed once per run (the profiled flow or storage state); the debug log names the side.\n\n"
+            "**How to fix:** give the fee the price of deviating, or leave the fee out to keep the profile hard. A "
+            "free first tier with a finite quantity (a dead band) does not warn."
+        ),
+    ),
+    WarningSpec(
+        code="W-0643",
+        message="life extension not used: existing capacity is given per period",
+        title="Life extension of an existing schedule not used",
+        topic=_LIFETIME,
+        body=(
+            "The entity has `life_extension_cost` and `life_extension_years`, and its `existing` (a storage's "
+            "`number_of_existing_storages`) is a period map. A period map is the existing capacity of each period: "
+            "it has no end of life, so it is never extended. Only capacity the model builds, which has its own end "
+            "of life, can be extended. The warning names a storage once, by its storage name, and is printed once "
+            "per run.\n\n"
+            "**How to fix:** remove the life extension if the period map is the schedule you want; or give a "
+            "constant `existing` with its age and `lifetime_technical`, so that it reaches an end of life that "
+            "can be extended."
+        ),
+    ),
+    WarningSpec(
+        code="W-0645",
+        message="storage plan above the capacity of '{solve}': clipped",
+        title="Nested solve: the storage plan exceeds the capacity",
+        topic=_STORAGE,
+        body=(
+            "A solve with representative periods hands its storage level plan to this solve "
+            "(`plans_to_lower_solve_periods`, `storage_nested_method`), and at a horizon end the planned level is "
+            "above the storage capacity this solve has in that period (or below 0). The target is clipped to the "
+            "capacity. The debug log gives the planned level, the capacity and the difference per node (MWh). "
+            "Typically the upper solve invests in the storage in a period it does not realise "
+            "(`realized_invest_periods`), so this solve does not have that capacity, or the capacity data differ "
+            "between the solves.\n\n"
+            "**How to fix:** realise the upper solve's investments in the periods it hands plans for, or give both "
+            "solves the same storage capacity."
+        ),
+    ),
+    WarningSpec(
+        code="W-0646",
+        message="storage shortfall priced at half penalty_up in '{solve}'",
+        title="Nested solve: default shortfall price of follow_quantity",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages have `storage_nested_method` *follow_quantity* and no "
+            "`storage_nested_shortfall_penalty`: each MWh they end a horizon below the upper solve's planned level "
+            "costs half the `penalty_up` of their node. That keeps a shortfall cheaper than lost load.\n\n"
+            "**How to fix:** give `storage_nested_shortfall_penalty` (CUR/MWh, constant or per period), for "
+            "example the value of stored energy in the season."
+        ),
+    ),
+    WarningSpec(
+        code="W-0647",
+        message="storage shortfall price at or above the node's penalty_up in '{solve}'",
+        title="Nested solve: shortfall price at or above penalty_up",
+        topic=_STORAGE,
+        body=(
+            "The `storage_nested_shortfall_penalty` of these *follow_quantity* storages is at least the "
+            "`penalty_up` of their node: the solve then prefers lost load (the node's upward slack) to ending a "
+            "horizon below the upper solve's planned level.\n\n"
+            "**How to fix:** give a `storage_nested_shortfall_penalty` below the node's `penalty_up`, or leave it "
+            "empty for half of it."
+        ),
+    ),
+    WarningSpec(
+        code="W-0649",
+        message="long-duration storage without a plan below '{solve}'",
+        title="Long-duration storage without a level plan",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages hold at least 168 hours of their largest charge or discharge capacity (existing "
+            "capacity) and run in a rolling solve below a solve with representative periods, with "
+            "`storage_nested_method` *fix_nothing*. Each roll sees only its own horizon, so the storage cannot run "
+            "down or fill up over the year as the representative-period solve planned. The debug log gives the "
+            "hours per storage.\n\n"
+            "**How to fix:** give the storage `storage_nested_method` *follow_quantity* (or *fix_quantity*) and a "
+            "`*_blended_weights` `storage_binding_method`, and give the representative-period solve "
+            "`plans_to_lower_solve_periods`."
+        ),
+    ),
+    WarningSpec(
+        code="W-0648",
+        message="storage end below the upper solve's plan in '{solve}'",
+        title="Nested solve: fix_end below the plan of follow_quantity",
+        topic=_STORAGE,
+        body=(
+            "These *follow_quantity* storages end the model at your `storage_state_end` (`storage_start_end_method` "
+            "*fix_end* or *fix_start_end*), which wins over the hard floor at the planned level, and that end is "
+            "below the upper solve's plan. The storage then ends the model with less energy than the upper solve "
+            "planned. The debug log gives both levels per node (MWh; your end with the existing capacity).\n\n"
+            "**How to fix:** raise `storage_state_end`, or remove *fix_end* so that the plan sets the end."
+        ),
+    ),
+    WarningSpec(
+        code="W-0650",
+        message="no CO2 plan from an upper solve in '{solve}': limits split evenly over time",
+        title="Nested solve: no CO2 plan for cap_from_upper_level",
+        topic=_SOLVES,
+        body=(
+            "These groups have `co2_max_nested_method` *cap_from_upper_level*, but the solve that contains this "
+            "solve hands no CO2 plan for some of its periods: this solve is not contained in another solve, the "
+            "containing solve does not list the period in its `plans_to_lower_solve_periods`, or it has no CO2 "
+            "limit for the group. Each roll then gets the part of the limit its horizon reaches by hours "
+            "(*evenly_over_time*). The debug log names the periods per group.\n\n"
+            "**How to fix:** list the periods in the `plans_to_lower_solve_periods` of the solve that contains this "
+            "solve (one without representative periods that is not rolling), or set `co2_max_nested_method` to "
+            "*evenly_over_time*."
+        ),
+    ),
+    WarningSpec(
+        code="W-0651",
+        message="storage restarts from the plan of the upper solve in '{solve}'",
+        title="Nested solve: storage restarts from the upper plan",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages are fixed by the solve that contains this solve (`storage_nested_method` *fix_quantity*,"
+            " *follow_quantity* or *fix_usage*), and this solve starts where that solve's plan for them restarts: at the start of a "
+            "period for *bind_within_period* (also its *_blended_weights* form and *bind_within_timeblock* in a "
+            "rolling solve), or at the start of the containing solve for *bind_within_solve* in a rolling solve. "
+            "They start from the planned level there instead of the level realised before (for example by the "
+            "dispatch of the previous period under another storage solve), so the stored energy steps by the "
+            "difference. That is expected when the periods stand for separate years: each period then closes on "
+            "its own plan instead of buying or spilling the difference. The debug log gives both levels per "
+            "storage (MWh).\n\n"
+            "**How to fix:** nothing, unless the periods are meant to follow each other in time: then use "
+            "*bind_forward_only* or *bind_within_solve* in the storage solve so that its plan continues from the "
+            "level realised before it."
+        ),
+    ),
+) + WINDOW_SPECS + BEHAVIOUR_SPECS + MARKET_SPECS

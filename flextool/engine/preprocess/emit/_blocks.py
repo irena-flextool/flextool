@@ -44,6 +44,7 @@ from typing import TYPE_CHECKING, Iterable
 import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
 from flextool.engine.preprocess.params._coarse import coarse_membership_warnings, warn_coarse_membership
 from flextool.engine.preprocess._provider_io import _emit
 
@@ -1094,9 +1095,11 @@ def emit_block_data_for_solve(
 
     group_node: list[tuple[str, str]] = []
     group_process: list[tuple[str, str]] = []
-    for row in _read_input_rows(inp, "group__node.csv", provider):
-        if len(row) >= 2:
-            group_node.append((row[0], row[1]))
+    # A built-in storage's state node takes its node's block (group__follow_node).
+    for cls in STRUCTURAL_GROUP_NODE_CLASSES:
+        for row in _read_input_rows(inp, f"{cls}.csv", provider):
+            if len(row) >= 2:
+                group_node.append((row[0], row[1]))
     for row in _read_input_rows(inp, "group__process.csv", provider):
         if len(row) >= 2:
             group_process.append((row[0], row[1]))

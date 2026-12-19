@@ -86,7 +86,7 @@ def test_every_fetched_item_type_answers_on_the_closed_mapping(assistant_project
     from spinedb_api.exception import SpineDBAPIError
 
     path = assistant_project / "input_sources" / "tests.sqlite"
-    mapping, version, markers = _db.closed_mapping(path)
+    mapping, version, markers, _extensions = _db.closed_mapping(path)
     for item_type in _db.FETCHED:
         assert list(mapping.find_by_type(item_type)), item_type
     # The fixture database is migrated to this FlexTool's version.

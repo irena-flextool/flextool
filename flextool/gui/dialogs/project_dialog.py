@@ -8,6 +8,7 @@ from tkinter import ttk
 
 from flextool.gui.assistant import strings as assistant_strings
 from flextool.gui.dialogs import message_box
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.project_utils import (
     create_project,
     get_projects_dir,
@@ -60,7 +61,8 @@ class ProjectDialog(tk.Toplevel):
 
         # ── Modal behaviour ─────────────────────────────────────────
         self.transient(parent)
-        self.grab_set()
+        self._grab = ModalGrab(self)    # the grab once the dialog is viewable
+        self._grab.start()
 
         # ── Font metrics for DPI-aware sizing ──────────────────────
         from flextool.gui.ui_metrics import get_metrics
@@ -239,12 +241,12 @@ class ProjectDialog(tk.Toplevel):
             message_box.tell(self, "Select a project first", "Click a project in the list, then press Open the selected project.")
             return
         self.result = name
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     def _on_cancel(self) -> None:
         self.result = None
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     # ── Export / import ─────────────────────────────────────────────
@@ -277,7 +279,7 @@ class ProjectDialog(tk.Toplevel):
             *project_package.describe_import(report), docs=_DOCS_SHARING,
         )
         self.result = report.name
-        self.grab_release()
+        self._grab.release()
         self.destroy()
 
     # ── Delete project ──────────────────────────────────────────────

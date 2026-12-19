@@ -29,12 +29,13 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, to_database
+from spinedb_api import Map, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import common, v77, v83
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MARKER = m.BEHAVIOUR_CHANGE_MARKER_PREFIX + v83.V83_MIN_TIME_MARKER
 RISING = Map([0.4, 0.7, 1.0], [0.30, 0.40, 0.42])  # fuel 1.33, 1.75, 2.38: two lines, rising efficiency
@@ -251,7 +252,7 @@ def _marker(db) -> dict | None:
 @pytest.mark.parametrize("name", DB_ROWS)
 def test_m1_part_on_a_v82_database(name: str, v82_schema_db_url: str, tmp_path: Path) -> None:
     values, scenarios, defaults, writes, undecided, _db = CASES[name]
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": values}, scenarios, defaults)
         own = _methods(db)
         v83._v83_minimum_time_method(db)
@@ -271,7 +272,7 @@ def test_m3_planner_model_matches_the_engine(name: str, v82_schema_db_url: str, 
 
     values, scenarios, defaults, *_rest = CASES[name]
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": values}, scenarios, defaults)
         db.commit_session("M3")
         units, vals, scen, dflt, _inactive = v83._v83_unit_inputs(db)
@@ -300,7 +301,7 @@ def test_m3_gated_rows_after_part_1_keep_the_needed_times(name: str, v82_schema_
 
     values, scenarios, defaults, *_rest = CASES[name]
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": values}, scenarios, defaults)
         db.commit_session("M3")
         _units, vals, scen, dflt, _inactive = v83._v83_unit_inputs(db)
@@ -327,7 +328,7 @@ FT2_OFF = CASES["ft2_off"][0]
 
 
 def test_a_both_default_writes_nothing(v82_schema_db_url: str, tmp_path: Path) -> None:
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": PLAIN, "f": FT2_OFF}, {"S1": ["base"], "S2": ["base", "off"]}, {"minimum_time_method": "both"})
         v83._v83_minimum_time_method(db)
         assert _methods(db) == {}
@@ -337,7 +338,7 @@ def test_a_both_default_writes_nothing(v82_schema_db_url: str, tmp_path: Path) -
 def test_a_raw_null_default_is_no_default(v82_schema_db_url: str, tmp_path: Path) -> None:
     """The v3.x shape: ``default_value = b'null'``, ``default_type NULL`` (not NULL as a raw column)."""
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": PLAIN}, {"S": ["base"]}, {})
         db.commit_session("plain")
     con = sqlite3.connect(url.removeprefix("sqlite:///"))
@@ -347,7 +348,7 @@ def test_a_raw_null_default_is_no_default(v82_schema_db_url: str, tmp_path: Path
         con.commit()
     finally:
         con.close()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_minimum_time_method(db)
         assert _methods(db) == {("u", "base"): "min_uptime"}
 
@@ -366,14 +367,14 @@ def test_a_list_without_none_gets_it_and_off_reads_none(v82_schema_db_url: str, 
     url = _schema_copy(v82_schema_db_url, tmp_path)
     _raw(url, "DELETE FROM list_value WHERE value = ? AND parameter_value_list_id = (SELECT id FROM "
               "parameter_value_list WHERE name = 'minimum_time_methods')", b'"none"')
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["min_uptime", "min_downtime", "both"]
         _fill(db, {"u": FT2_OFF}, {"S1": ["base"], "S2": ["base", "off"]}, {})
         v83._v83_minimum_time_method(db)
         assert _members(db) == ["min_uptime", "min_downtime", "both", "none"]
         assert _methods(db) == {("u", "base"): "min_downtime", ("u", "off"): "none"}
         db.commit_session("v83 part 1")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _methods(db) == {("u", "base"): "min_downtime", ("u", "off"): "none"}
 
 
@@ -381,14 +382,14 @@ def test_a_corrupted_list_gets_min_uptime_back(v82_schema_db_url: str, tmp_path:
     """Item D: the first member overwritten with none, [none, min_downtime, both].  A value that was min_uptime now
     reads none and stays (explicit); min_uptime is appended and the plain unit gets it."""
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": PLAIN, "old": PLAIN | {"minimum_time_method": {"base": "min_uptime"}}}, {"S": ["base"]}, {})
         db.commit_session("before the corruption")
     lst = "(SELECT id FROM parameter_value_list WHERE name = 'minimum_time_methods')"
     _raw(url, f"DELETE FROM list_value WHERE value = ? AND parameter_value_list_id = {lst}", b'"none"')
     _raw(url, f"UPDATE list_value SET value = ? WHERE value = ? AND parameter_value_list_id = {lst}",
          b'"none"', b'"min_uptime"')
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["none", "min_downtime", "both"]
         assert _methods(db) == {("old", "base"): "none"}
         v83._v83_minimum_time_method(db)
@@ -398,7 +399,7 @@ def test_a_corrupted_list_gets_min_uptime_back(v82_schema_db_url: str, tmp_path:
 
 def test_a_scenario_where_the_unit_is_inactive_is_ignored(v82_schema_db_url: str, tmp_path: Path) -> None:
     """In S2 [base, dead] u is switched off; counted, its no_startup in dead would get a none."""
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": {"min_downtime": {"base": 2.0}, "startup_method": {"base": "linear", "dead": "no_startup"}}},
               {"S1": ["base"], "S2": ["base", "dead"]}, {}, inactive={"u": {"dead"}})
         v83._v83_minimum_time_method(db)
@@ -406,7 +407,7 @@ def test_a_scenario_where_the_unit_is_inactive_is_ignored(v82_schema_db_url: str
 
 
 def test_no_scenario_reads_all_alternatives_as_one(v82_schema_db_url: str, tmp_path: Path) -> None:
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": PLAIN}, {}, {})
         v83._v83_minimum_time_method(db)
         assert _methods(db) == {("u", "base"): "min_uptime"}
@@ -414,7 +415,7 @@ def test_no_scenario_reads_all_alternatives_as_one(v82_schema_db_url: str, tmp_p
 
 def test_marker_merges_writes_and_replaces_undecided(v82_schema_db_url: str, tmp_path: Path) -> None:
     masking = CASES["masking_conflict"][0]
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"u": PLAIN, "mc": masking}, {"S1": ["E", "base"], "S2": ["base"]}, {})
         v77._v77_set_marker(db, v83.V83_MIN_TIME_MARKER, json.dumps(
             {"since": 83, "writes": [["x", "A", "both"]], "undecided": [["y", "gone", ["S9"]]]}))
@@ -430,7 +431,7 @@ def test_rerun_writes_nothing_and_logs_already_applied(v82_schema_db_url: str, t
                                                        caplog: pytest.LogCaptureFixture) -> None:
     """In the session (a rerun of the part) and after the commit (a kill after the v83 commit, then a rerun)."""
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": FT2_OFF, "mc": CASES["masking_conflict"][0]},
               {"S1": ["base"], "S2": ["base", "off"], "S3": ["E", "base"]}, {})
         with caplog.at_level(logging.INFO):
@@ -446,7 +447,7 @@ def test_rerun_writes_nothing_and_logs_already_applied(v82_schema_db_url: str, t
             f"{m.ALREADY_APPLIED_PREFIX} v83 minimum_time_method: already written"]
         db.commit_session("v83")
     caplog.clear()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with caplog.at_level(logging.INFO):
             v83._v83_minimum_time_method(db)
         assert (_methods(db), _marker(db)) == (methods, marker)
@@ -459,7 +460,7 @@ def test_rerun_writes_nothing_and_logs_already_applied(v82_schema_db_url: str, t
 def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str, tmp_path: Path,
                                                           monkeypatch: pytest.MonkeyPatch) -> None:
     url = _schema_copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _fill(db, {"u": PLAIN}, {"S": ["base"]}, {})
         db.commit_session("plain")
 
@@ -469,12 +470,12 @@ def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str
         db.update_item("list_value", id=first["id"], value=raw, type=typ)
 
     patch_migration(monkeypatch, "_append_list_members", overwrite_first)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(m.FlexToolMigrationError,
                            match=r"A version 83 upgrade step changed an existing member of the value list "
                                  r"minimum_time_methods \('min_uptime'\); the upgrade stops"):
             v83._v83_minimum_time_method(db)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["min_uptime", "min_downtime", "both", "none"]
         assert _methods(db) == {}
         assert _marker(db) is None
@@ -482,7 +483,7 @@ def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str
 
 def test_guard_removal_form(v82_schema_db_url: str, tmp_path: Path) -> None:
     """A planned removal passes; a planned removal that did not happen stops."""
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         before = common._list_members(db, ["minimum_time_methods"])
         none_id = next(i for i, (_l, v, _t) in before.items() if v == b'"none"')
         with pytest.raises(m.FlexToolMigrationError, match=r"\('none' \(its planned removal did not happen\)\)"):
@@ -496,7 +497,7 @@ def test_guard_removal_form(v82_schema_db_url: str, tmp_path: Path) -> None:
 
 
 def test_undecided_unit_is_printed(v82_schema_db_url: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
-    with DatabaseMapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_schema_copy(v82_schema_db_url, tmp_path)) as db:
         _fill(db, {"mc": CASES["masking_conflict"][0]}, {"S1": ["E", "base"], "S2": ["base"]}, {})
         v83._v83_minimum_time_method(db)
     assert ("v83: minimum_time_method not written for unit mc: a value in alternative base would replace your "

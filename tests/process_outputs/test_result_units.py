@@ -99,7 +99,7 @@ def test_empty_context_gives_the_default_units():
     default = resolve_columns("nodeGroup_reserve_d_eegp", RESERVE_COLS)
     assert resolve_columns("nodeGroup_reserve_d_eegp", RESERVE_COLS, ctx=UnitContext()) == default
     assert resolve_columns("nodeGroup_reserve_d_eegp", RESERVE_COLS, ctx={"base": UnitContext()}) == default
-    assert row_units("node_capacity_ed_p", pd.Index(["east"]), UnitContext()) is None
+    assert row_units("storage_capacity_ed_p", pd.Index(["east"]), UnitContext()) is None
 
 
 def test_summarise_units_is_the_reducer_of_the_summaries():

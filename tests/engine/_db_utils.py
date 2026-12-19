@@ -15,7 +15,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _unpack_value(packed: Any) -> tuple[bytes | None, str | None]:
@@ -31,7 +32,7 @@ def json_to_db(json_path: Path, db_path: Path) -> str:
     with open(json_path, encoding="utf-8") as f:
         data = json.load(f)
     url = f"sqlite:///{db_path.resolve()}"
-    with DatabaseMapping(url, create=True) as db_map:
+    with open_database_mapping(url, create=True) as db_map:
         count, errors = import_data(db_map, unparse_value=_unpack_value, **data)
         if errors:
             raise RuntimeError(f"Import errors: {errors[:5]}")

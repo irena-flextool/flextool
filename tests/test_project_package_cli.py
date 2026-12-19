@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from flextool import project_package as pp
+from flextool import project_paths
 from flextool.cli import cmd_project_package as cli
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import frozen as fz
@@ -481,6 +482,23 @@ def test_export_leaves_out_programs_and_the_package_imports(workspace: dict) -> 
     assert any("helper.py is a program or script" in w for w in manifest.export_warnings)
     report = pp.import_project(out, workspace["projects"], "Recv")
     assert not (report.project_path / "input_sources" / "helper.py").exists()
+
+
+@pytest.mark.parametrize("tag", ["", "v85test"])
+def test_export_leaves_out_test_build_copies(workspace: dict, monkeypatch: pytest.MonkeyPatch, tag: str) -> None:
+    """A test build's input copies (``model.v85test.sqlite``, another build's ``plan.v84test.xlsx``) are neither in
+    the always-included list nor in the package, on a normal build and on a test build (switch on)."""
+    monkeypatch.setattr(project_paths, "TEST_BUILD_TAG", tag)
+    monkeypatch.setenv(project_paths.ENV_VAR, "1")
+    src = workspace["project"] / "input_sources"
+    shutil.copy2(src / "model.sqlite", src / "model.v85test.sqlite")
+    (src / "plan.v84test.xlsx").write_bytes(b"x")
+    fixed = pp.always_included(workspace["project"], [workspace["config"]])
+    assert [name for name, _size in fixed["inputs"]] == ["model.sqlite"]
+    _out, manifest = _export(workspace, [])
+    # The external source ext.sqlite is packaged into input_sources/ as well (the default).
+    assert sorted(name for name in manifest.files if "/input_sources/" in name) == [
+        "Proj/input_sources/ext.sqlite", "Proj/input_sources/model.sqlite"]
 
 
 def test_export_leaves_out_a_solver_option_folder_inside_the_project(workspace: dict) -> None:

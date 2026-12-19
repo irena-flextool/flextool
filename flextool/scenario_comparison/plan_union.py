@@ -31,6 +31,8 @@ from typing import Any
 
 import pandas as pd
 
+from flextool import project_paths
+
 try:
     from flextool.lean_parquet import read_lean_parquet
 except ImportError:  # pragma: no cover — defensive fallback
@@ -216,7 +218,7 @@ def union_raw_data(
     pieces: list[pd.DataFrame] = []
     found: list[str] = []
     for s in scenarios:
-        path = Path(project_path) / "output_parquet" / s / f"{result_key}.parquet"
+        path = project_paths.parquet_dir(project_path) / s / f"{result_key}.parquet"
         if not path.is_file():
             continue
         try:

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
 import pandas as pd
 import yaml
 
+from flextool import project_paths
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
@@ -73,7 +75,7 @@ def _seed_dispatch_colors_into_plot_settings(
         for cls in ("nodeGroup", "flowGroup", "unit", "connection"):
             names = discovered.get(cls) or []
             if names:
-                entity_colors[cls] = assign_palette_colors(names)
+                entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
         scenario_colors = assign_palette_colors(
             discovered.get("scenarios") or [], use_tab10=True
         )
@@ -322,6 +324,13 @@ def run(
             raise ValueError("Either db_url or scenario_folders must be provided")
         print(f"Reading scenario information from {db_url}...")
         scenario_folders = read_scenario_folders(db_url)
+    # Results of an earlier FlexTool are not compared (EarlierResultsError naming the first such folder); those of a
+    # later one are, after a warning naming both versions.
+    from flextool.run_record import check_results_format
+    for member in _member_dirs(scenario_folders, parquet_subdir).values():
+        later = check_results_format(member)
+        if later is not None:
+            logging.warning("%s", later)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
     scenario_folders, results = get_scenario_results(
@@ -342,7 +351,7 @@ def run(
     # only when the user did not pass an explicit ``--plot-dir`` and a sensible
     # project root exists.  An explicit ``--plot-dir`` always wins.
     if plot_dir_is_default and project_root is not None:
-        plot_dir = str(project_root / "output_plot_comparisons")
+        plot_dir = str(project_paths.plot_comparisons_dir(project_root))
 
     os.makedirs(plot_dir, exist_ok=True)
 

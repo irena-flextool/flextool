@@ -22,8 +22,8 @@ SU = 50.0          # battery existing 50 MWh, no virtual_unitsize → state_unit
 
 
 def _rolls(tmp_path_factory, alt: str, method: str) -> list:
-    values = [["node", "battery", "storage_binding_method", b64(method, "str")],
-              ["node", "battery", "self_discharge_loss", b64(0.0, "float")],
+    values = [["storage", "battery", "storage_binding_method", b64(method, "str")],
+              ["storage", "battery", "self_discharge_loss", b64(0.0, "float")],
               # 40 MWh into the battery at the last realized step of rolls 0 and 1: the 10 MW inverter cannot take
               # it out within the step, so the state handed to rolls 1 and 2 is ≥ 30 MWh.
               ["node", "battery", "inflow", time_map({"t0004": 40.0, "t0008": 40.0}, 0.0)],

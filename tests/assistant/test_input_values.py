@@ -238,6 +238,15 @@ def test_describe_parameter_uses_the_shipped_schema(ctx) -> None:
     assert out["schema_note"] == "This is the parameter as this FlexTool defines it."
     listing = _call(ctx, "describe_parameter", entity_class="node")
     assert "penalty_up" in {p["parameter"] for p in listing["parameters"]}
+    # A class listing gives each description's summary (its first line); one parameter gives the whole text.
+    storage = {p["parameter"]: p for p in _call(ctx, "describe_parameter", entity_class="storage")["parameters"]}
+    summary = storage["storage_method"]["description"]
+    method = _call(ctx, "describe_parameter", entity_class="storage", parameter="storage_method")
+    # The assistant gets the text as it is, with its Markdown (names in backticks, bold).
+    assert "\n- `round_trip_combined_limit` (default): " in method["description"]
+    first_line = method["description"].split("\n")[0]
+    assert summary.startswith("[choice] How the storage charges and discharges") and "\n" not in summary
+    assert first_line.startswith(summary.removesuffix("…"))
 
 
 def test_unknown_names_answer_with_similar_ones(ctx) -> None:
@@ -366,10 +375,12 @@ def test_time_range_on_a_period_time_map_keeps_every_period() -> None:
 
 
 #: unit coal_plant's parameters with a value in some alternative of tests.json (its parameter_values rows).
+#: lifetime_method: the v86 upgrade wrote reinvest_automatic where coal_plant has its lifetime_technical 30 (alternatives
+#: coal_invest and retire), the default it relied on before data version 86.
 COAL_PLANT_STORED = [
     "availability", "conversion_method", "cumulative_max_capacity", "discount_rate", "efficiency",
     "efficiency_at_min_load", "existing", "fixed_cost", "invest_cost", "invest_max_period", "invest_max_total",
-    "invest_method", "lifetime_technical", "min_downtime", "min_load", "min_uptime", "minimum_time_method",
+    "invest_method", "lifetime_method", "lifetime_technical", "min_downtime", "min_load", "min_uptime", "minimum_time_method",
     "net_salvage_value", "retire_max_total", "startup_cost", "startup_method", "virtual_unitsize"]
 
 

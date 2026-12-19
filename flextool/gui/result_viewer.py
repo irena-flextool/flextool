@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import yaml
 
+from flextool import project_paths
 from flextool.lean_parquet import read_lean_parquet
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.data_models import ProjectSettings
@@ -24,6 +25,7 @@ from flextool.gui.plot_config_reader import (
     PlotConfigData, PlotEntry, PlotGroup, PlotVariant, parse_plot_config,
 )
 from flextool.gui.settings_io import save_project_settings
+from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config, flatten_new_format
 from flextool.plot_outputs.orchestrator import prepare_plot_data
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
@@ -67,7 +69,7 @@ def _scenario_unit_context(viewer, scenario: str):
         from flextool.process_outputs._output_meta import load_unit_context
 
         project = getattr(viewer, "_project_path", None)
-        cache[scenario] = (load_unit_context(Path(project) / "output_parquet" / scenario)
+        cache[scenario] = (load_unit_context(project_paths.parquet_dir(project) / scenario)
                            if project is not None else None)
     return cache[scenario]
 
@@ -323,14 +325,12 @@ class ResultViewer(tk.Toplevel):
             self.geometry(f"{viewer_w}x{usable_h}+{left_gap}+{mon_y}")
 
         # Restore the saved geometry for the current monitor configuration,
-        # rescaled/clamped so a value saved at a different resolution does
-        # not run off-screen. Overrides the default placement above.
+        # clamped so a value saved at a different resolution does not run
+        # off-screen. Overrides the default placement above.
         from flextool.gui.ui_metrics import monitor_signature, resolve_saved_geometry
         clamped = resolve_saved_geometry(
             self._viewer_settings.window_geometry,
             monitor_signature(self),
-            self._viewer_settings.layout_cw,
-            cw,
             screen_w, screen_h,
             min_w=cw * 80, min_h=lh * 30,
         )
@@ -359,7 +359,7 @@ class ResultViewer(tk.Toplevel):
         # is not overwritten when this viewer opens.
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", "#2074d5"),
                 ("selected", "#2074d5"),
@@ -435,7 +435,8 @@ class ResultViewer(tk.Toplevel):
     def _build_left_column(self) -> None:
         """Build the left column: scenario listbox + plot tree."""
         left = ttk.Frame(self._paned, padding=5)
-        # Request a wider default left pane (40 chars)
+        # The default width is set once the window is laid out
+        # (_restore_sash_position: a share of the window, not this request).
         left.configure(width=self._char_width * 40)
         self._paned.add(left, weight=0)
 
@@ -557,7 +558,7 @@ class ResultViewer(tk.Toplevel):
             tree_frame,
             show="tree",
             selectmode="browse",
-            style="PlotTree.Treeview",
+            style=PLOT_TREE_STYLE,
         )
         self._plot_tree.grid(row=0, column=0, sticky="nsew")
 
@@ -686,6 +687,13 @@ class ResultViewer(tk.Toplevel):
 
         # ── Plot canvas ──────────────────────────────────────────────
         self._plot_canvas = PlotCanvas(right)
+        self._plot_canvas.on_size_changed = self._on_plot_size_changed
+        #: How the figure on screen fits the plot area: ``(plan, paged plan, page, fit_area.AreaFit)`` of a plan figure,
+        #: ``("step", step_plot_height(...))`` of a dispatch / ramp-envelope figure.  A resize that changes what
+        #: fits replots it (fit_area.page_to_area / fit_to_area, dispatch_plots.step_plot_height).
+        self._fit_state: tuple | None = None
+        #: The left column's default width when no position was saved (_restore_sash_position), else None.
+        self._default_left_px: int | None = None
         self._plot_canvas._cache.max_gb = self._viewer_settings.cache_gb
         self._plot_canvas.grid(row=1, column=0, sticky="nsew")
         self._plot_canvas.show_message("Select a plot to display")
@@ -763,11 +771,12 @@ class ResultViewer(tk.Toplevel):
         parquet is still there.  It is dropped after the ordering merge, so
         it keeps its place in ``executed_scenario_order`` for when a run
         succeeds again.  This matters with nothing checked, when every
-        folder on disk is listed.
+        folder on disk is listed.  Results written by a later FlexTool are
+        listed after a warning dialog, once per folder in a session.
         """
         from flextool.gui.scenario_key import resolve_source_number, format_key
-        from flextool.gui.scenario_lists import folder_results_usable
-        parquet_dir = self._project_path / "output_parquet"
+        from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
+        parquet_dir = project_paths.parquet_dir(self._project_path)
         if not parquet_dir.is_dir():
             return []
         on_disk = sorted(
@@ -799,7 +808,13 @@ class ResultViewer(tk.Toplevel):
                     exc_info=True,
                 )
 
-        return [s for s in resolved if folder_results_usable(parquet_dir / s)]
+        usable = [s for s in resolved if folder_results_usable(parquet_dir / s)]
+        warnings = later_results_warnings([parquet_dir / s for s in usable])
+        if warnings:
+            from flextool.gui.dialogs import message_box
+            message_box.tell(self, "Results of a later FlexTool", *warnings, kind="warning",
+                             docs="results.md#results-of-an-earlier-flextool")
+        return usable
 
     def _populate_scenarios(self) -> None:
         """Populate the scenario listbox."""
@@ -876,9 +891,11 @@ class ResultViewer(tk.Toplevel):
             self._plot_groups = list(parsed)
             self._template_default_durations = {}
 
+        # The tree shows names only: the group / entry numbers order the tree and key the remembered selection
+        # (``last_entry``), but they would take room in the narrow pane.
         for group in self._plot_groups:
             group_iid = f"group_{group.number}"
-            group_text = f"{group.number} {group.name}"
+            group_text = group.name
             # The unit / connection details (8) and the extras (9) start
             # collapsed; a remembered selection inside reopens its group.
             self._plot_tree.insert(
@@ -888,9 +905,8 @@ class ResultViewer(tk.Toplevel):
 
             for entry in group.entries:
                 entry_iid = f"entry_{entry.number}"
-                label = f"{entry.number} {entry.full_name}"
                 self._plot_tree.insert(
-                    group_iid, "end", iid=entry_iid, text=label,
+                    group_iid, "end", iid=entry_iid, text=entry.full_name,
                 )
                 self._tree_entry_map[entry_iid] = entry
 
@@ -943,7 +959,7 @@ class ResultViewer(tk.Toplevel):
         sees the most accurate available picture without erroring out.
         """
         comparison_plan_dir = (
-            self._project_path / "output_parquet_comparison" / "plot_plans"
+            project_paths.parquet_comparison_dir(self._project_path) / "plot_plans"
         )
         comparison_avail_path = comparison_plan_dir / "_availability.json"
 
@@ -961,7 +977,7 @@ class ResultViewer(tk.Toplevel):
         union: set[tuple[str, str]] = set()
         for scenario in viewer_scenarios:
             plan_dir = (
-                self._project_path / "output_parquet" / scenario / "plot_plans"
+                project_paths.parquet_dir(self._project_path) / scenario / "plot_plans"
             )
             union |= self._load_availability_from_dir(plan_dir)
         return union
@@ -989,7 +1005,7 @@ class ResultViewer(tk.Toplevel):
             # Merge availability across all selected scenarios
             available_pairs: set[tuple[str, str]] = set()
             for scenario in scenarios:
-                plan_dir = self._project_path / "output_parquet" / scenario / "plot_plans"
+                plan_dir = project_paths.parquet_dir(self._project_path) / scenario / "plot_plans"
                 available_pairs |= self._load_availability_from_dir(plan_dir)
 
         self._current_availability = available_pairs
@@ -1301,7 +1317,7 @@ class ResultViewer(tk.Toplevel):
         # With node units (some node not MWh), the units the selected scenario's run wrote.
         finder = getattr(self, "_tooltip_scenario_folder", None)
         folder = finder() if finder is not None else None
-        lines = [f"{entry.number} {entry.full_name}"]
+        lines = [entry.full_name]
         seen: set[tuple[str, str]] = set()
         for variant in entry.variants:
             key = (variant.letter, variant.result_key)
@@ -1330,7 +1346,7 @@ class ResultViewer(tk.Toplevel):
             scenarios = self._get_selected_scenarios()
         except (AttributeError, tk.TclError):
             return None
-        return self._project_path / "output_parquet" / scenarios[0] if scenarios else None
+        return project_paths.parquet_dir(self._project_path) / scenarios[0] if scenarios else None
 
     def _hide_tooltip(self, _event: tk.Event | None = None) -> None:
         """Destroy the tooltip if it exists."""
@@ -1416,7 +1432,7 @@ class ResultViewer(tk.Toplevel):
         # so a hard-coded TkDefaultFont made the variant letters look 2-3
         # sizes smaller than the adjacent tree text on every platform.
         letter_font = str(
-            ttk.Style().lookup("PlotTree.Treeview", "font")
+            ttk.Style().lookup(PLOT_TREE_STYLE, "font")
         ) or "TkDefaultFont"
 
         # Determine focus state
@@ -1819,7 +1835,7 @@ class ResultViewer(tk.Toplevel):
         # blue selection.
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", self._bg_color),
                 ("selected", self._bg_color),
@@ -1838,7 +1854,7 @@ class ResultViewer(tk.Toplevel):
         # PlotTree.Treeview).
         style = ttk.Style()
         style.map(
-            "PlotTree.Treeview",
+            PLOT_TREE_STYLE,
             background=[
                 ("selected !focus", "#2074d5"),
                 ("selected", "#2074d5"),
@@ -2515,8 +2531,7 @@ class ResultViewer(tk.Toplevel):
         """
         import json as _json
         meta_path = (
-            self._project_path
-            / "output_parquet_comparison"
+            project_paths.parquet_comparison_dir(self._project_path)
             / "_metadata.json"
         )
         if not meta_path.is_file():
@@ -2875,8 +2890,7 @@ class ResultViewer(tk.Toplevel):
         explicit invalidation.
         """
         manifest_path = (
-            self._project_path
-            / "output_parquet"
+            project_paths.parquet_dir(self._project_path)
             / "_axis_bounds.json"
         )
         try:
@@ -2974,8 +2988,7 @@ class ResultViewer(tk.Toplevel):
         import json as _json
 
         meta_path = (
-            self._project_path
-            / "output_parquet_comparison"
+            project_paths.parquet_comparison_dir(self._project_path)
             / "_metadata.json"
         )
         if meta_path.is_file():
@@ -3060,7 +3073,7 @@ class ResultViewer(tk.Toplevel):
         cache_key = (scenario, result_key)
         if cache_key == self._parquet_cache_key and self._parquet_cache_df is not None:
             return self._parquet_cache_df
-        path = self._project_path / "output_parquet" / scenario / f"{result_key}.parquet"
+        path = project_paths.parquet_dir(self._project_path) / scenario / f"{result_key}.parquet"
         if not path.exists():
             return None
         df = read_lean_parquet(path)
@@ -3076,7 +3089,7 @@ class ResultViewer(tk.Toplevel):
             return self._break_times_cache[scenario]
         from flextool.plot_outputs.format_helpers import load_timeline_breaks
 
-        breaks = load_timeline_breaks(self._project_path / "output_parquet" / scenario)
+        breaks = load_timeline_breaks(project_paths.parquet_dir(self._project_path) / scenario)
         result = breaks if len(breaks) else None
         self._break_times_cache[scenario] = result
         return result
@@ -3137,7 +3150,7 @@ class ResultViewer(tk.Toplevel):
                 plan = None
                 if not force_recompute:
                     plan_dir = (
-                        self._project_path / "output_parquet" / scenario
+                        project_paths.parquet_dir(self._project_path) / scenario
                         / "plot_plans"
                     )
                     plan = load_plot_plan(
@@ -3178,8 +3191,7 @@ class ResultViewer(tk.Toplevel):
                 start = self._start_var.get()
                 duration = self._duration_var.get()
                 plot_rows = (start, start + duration)
-                self._file_count = plan.total_file_count
-                self._file_index = min(self._file_index, max(0, self._file_count - 1))
+                paged, area = self._fit_plan(plan)
                 self._update_file_nav()
                 # build_figure_from_plan can be slow for plots with many
                 # bars / ticks (matplotlib does the heavy lifting). Run it
@@ -3190,7 +3202,7 @@ class ResultViewer(tk.Toplevel):
                 self._schedule_placeholder(gen, f"Rendering {variant.full_name}…")
                 self._executor.submit(
                     self._build_figure_from_plan_async,
-                    gen, plan, self._file_index, plot_rows, variant,
+                    gen, paged, self._file_index, plot_rows, variant, area,
                 )
                 return
         except Exception:
@@ -3230,7 +3242,7 @@ class ResultViewer(tk.Toplevel):
         )
 
     def _build_figure_from_plan_async(
-        self, generation: int, plan, file_index, plot_rows, variant,
+        self, generation: int, plan, file_index, plot_rows, variant, area=None,
     ) -> None:
         """Run plan-based figure building on the background executor.
 
@@ -3243,7 +3255,7 @@ class ResultViewer(tk.Toplevel):
         from flextool.plot_outputs.plan import build_figure_from_plan
         t0 = time.perf_counter()
         try:
-            fig = build_figure_from_plan(plan, file_index, plot_rows)
+            fig = build_figure_from_plan(plan, file_index, plot_rows, area)
         except Exception as exc:
             self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
             return
@@ -3400,8 +3412,59 @@ class ResultViewer(tk.Toplevel):
         except Exception:
             pass  # prefetch failure is not critical
 
+    def _fit_plan(self, plan) -> tuple:
+        """``(paged plan, area)``: *plan* paged to the plot area (fit_area.page_to_area) and the area's ``(width,
+        height)`` in inches to draw its pages in.  Sets the file navigation's page count and remembers what fits
+        (:attr:`_fit_state`)."""
+        from flextool.plot_outputs.fit_area import fit_to_area, page_to_area
+
+        area = self._plot_canvas.available_size_in() or (None, None)
+        paged = page_to_area(plan, *area)
+        self._file_count = paged.total_file_count
+        self._file_index = min(self._file_index, max(0, self._file_count - 1))
+        self._fit_state = (plan, paged, self._file_index, fit_to_area(paged, self._file_index, *area))
+        return paged, area
+
+    def _fit_step_plot(self) -> float | None:
+        """The plot area's height in inches for a dispatch or ramp-envelope figure, remembering the figure height
+        that fits it (:attr:`_fit_state`)."""
+        from flextool.scenario_comparison.dispatch_plots import step_plot_height
+
+        size = self._plot_canvas.available_size_in()
+        height = size[1] if size else None
+        self._fit_state = ("step", step_plot_height(height))
+        return height
+
+    def _on_plot_size_changed(self) -> None:
+        """Replot when the plot area's new size fits a different figure: other pages, subplot columns, drawing
+        width or free vertical length (the configured sizes are maximums).  A new paging keeps the first subplot
+        of the page on screen."""
+        from flextool.plot_outputs.fit_area import fit_to_area, page_holding, page_to_area
+        from flextool.scenario_comparison.dispatch_plots import step_plot_height
+
+        if self._fit_state is None:
+            return
+        mode = self._mode.get()
+        size = self._plot_canvas.available_size_in()
+        area = size or (None, None)
+        if self._fit_state[0] == "step":
+            if mode == "dispatch" and step_plot_height(area[1]) != self._fit_state[1]:
+                self._trigger_replot()
+            return
+        if mode not in ("single", "comparison"):
+            return
+        plan, paged, page, fit = self._fit_state
+        if plan is not self._live_plan or page != self._file_index:
+            return
+        new_paged = page_to_area(plan, *area)
+        new_page = page_holding(new_paged, paged.file_batches[page][0]) if paged.file_batches[page] else page
+        if new_paged.file_batches != paged.file_batches or fit_to_area(new_paged, new_page, *area) != fit:
+            self._file_index = new_page
+            self._trigger_replot()
+
     def _trigger_replot(self) -> None:
         """Called when scenario, entry, or variant changes."""
+        self._fit_state = None
         scenarios = self._get_selected_scenarios()
         if not scenarios:
             self._plot_canvas.show_message("No scenario selected")
@@ -3548,15 +3611,14 @@ class ResultViewer(tk.Toplevel):
         start = self._start_var.get()
         duration = self._duration_var.get()
         plot_rows = (start, start + duration)
-        self._file_count = plan.total_file_count
-        self._file_index = min(self._file_index, max(0, self._file_count - 1))
+        paged, area = self._fit_plan(plan)
         self._update_file_nav()
-        fig = build_figure_from_plan(plan, self._file_index, plot_rows)
+        fig = build_figure_from_plan(paged, self._file_index, plot_rows, area)
         if fig is not None:
             self._plot_canvas.display_figure(fig)
             logger.info(
                 "Comparison %s (merged-config): file %d/%d",
-                variant.result_key, self._file_index, plan.total_file_count,
+                variant.result_key, self._file_index, paged.total_file_count,
             )
         else:
             self._plot_canvas.show_message(
@@ -3606,9 +3668,9 @@ class ResultViewer(tk.Toplevel):
         if cache_key in self._break_times_cache:
             return self._break_times_cache[cache_key]
         if scenarios:
-            dirs = [self._project_path / "output_parquet" / scen for scen in scenarios]
+            dirs = [project_paths.parquet_dir(self._project_path) / scen for scen in scenarios]
         else:
-            dirs = [self._project_path / "output_parquet_comparison"]
+            dirs = [project_paths.parquet_comparison_dir(self._project_path)]
         breaks = load_timeline_breaks(*dirs)
         result = breaks if len(breaks) else None
         self._break_times_cache[cache_key] = result
@@ -3657,7 +3719,7 @@ class ResultViewer(tk.Toplevel):
             checked_set: set[str] = set(checked_from_settings)
         else:
             import json
-            meta_path = self._project_path / "output_parquet_comparison" / "_metadata.json"
+            meta_path = project_paths.parquet_comparison_dir(self._project_path) / "_metadata.json"
             checked_set = set()
             if meta_path.exists():
                 try:
@@ -3830,7 +3892,7 @@ class ResultViewer(tk.Toplevel):
         import json
         import tempfile
 
-        comp_dir = self._project_path / "output_parquet_comparison"
+        comp_dir = project_paths.parquet_comparison_dir(self._project_path)
         comp_dir.mkdir(parents=True, exist_ok=True)
         meta_path = comp_dir / "_metadata.json"
         payload = {"scenarios": list(scenario_names)}
@@ -3924,7 +3986,7 @@ class ResultViewer(tk.Toplevel):
             return
 
         scenario = scenarios[0]
-        parquet_dir = self._project_path / "output_parquet" / scenario
+        parquet_dir = project_paths.parquet_dir(self._project_path) / scenario
         if not parquet_dir.is_dir():
             return
 
@@ -4000,7 +4062,7 @@ class ResultViewer(tk.Toplevel):
         if self._dispatch_scenario == scenario and self._dispatch_mappings is not None:
             return True  # Already loaded
 
-        parquet_dir = self._project_path / "output_parquet" / scenario
+        parquet_dir = project_paths.parquet_dir(self._project_path) / scenario
         if not parquet_dir.is_dir():
             return False
 
@@ -4030,7 +4092,7 @@ class ResultViewer(tk.Toplevel):
 
         # Load TimeSeriesResults
         scenario_folders = build_scenario_folders_from_dir(
-            self._project_path / "output_parquet", [scenario]
+            project_paths.parquet_dir(self._project_path), [scenario]
         )
         files_by_name = collect_parquet_files(scenario_folders, output_subdir="")
         combined = combine_parquet_files(files_by_name, num_scenarios=1)
@@ -4068,8 +4130,7 @@ class ResultViewer(tk.Toplevel):
         viewer_set = {str(s) for s in viewer_scenarios}
 
         combined_path = (
-            self._project_path
-            / "output_parquet_comparison"
+            project_paths.parquet_comparison_dir(self._project_path)
             / "_dispatch_metadata.json"
         )
         if combined_path.exists():
@@ -4253,7 +4314,7 @@ class ResultViewer(tk.Toplevel):
             fig = build_ramp_envelope_figure(
                 env, f"{entity} \u2014 {scenario}: ramp envelope", unit=unit,
                 colors=ramp_band_colors(template), timeline=(start, start + self._duration_var.get()),
-                break_times=self._load_break_times(scenario),
+                break_times=self._load_break_times(scenario), max_height_in=self._fit_step_plot(),
             )
         else:
             trans = transition_hours(results, tag, env.index)
@@ -4266,6 +4327,7 @@ class ResultViewer(tk.Toplevel):
                 )
                 return
             data = histogram_data({tag: env}, {tag: trans}, {tag: timestep_hours(results, tag, env.index)})
+            self._fit_state = None      # the ramp frequency figure keeps its size
             fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit)
         if fig is None:
             self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
@@ -4410,6 +4472,7 @@ class ResultViewer(tk.Toplevel):
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
+            max_height_in=self._fit_step_plot(),
         )
 
         if fig is None:
@@ -4526,6 +4589,7 @@ class ResultViewer(tk.Toplevel):
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
+            max_height_in=self._fit_step_plot(),
         )
 
         if fig is None:
@@ -4576,11 +4640,13 @@ class ResultViewer(tk.Toplevel):
     def _restore_sash_position(self) -> None:
         """Restore saved sash positions after the window is laid out.
 
+        Without a saved position the left column gets
+        :func:`~flextool.gui.ui_metrics.default_left_pane_px` of the width.
         Clamps each saved pixel value to the current pane so a position
         captured at a different DPI / screen size cannot collapse one
         side to zero.
         """
-        from flextool.gui.ui_metrics import clamp_sash, rescale_pixels
+        from flextool.gui.ui_metrics import clamp_sash, default_left_pane_px, rescale_pixels
         try:
             self.update_idletasks()
             paned_total = self._paned.winfo_width()
@@ -4593,6 +4659,10 @@ class ResultViewer(tk.Toplevel):
                 paned_total,
                 min_px=self._char_width * 20,
             )
+            if target <= 0:
+                # Nothing saved: a share of the width, not what the trees ask for.
+                target = default_left_pane_px(paned_total, self._char_width)
+                self._default_left_px = target
             if target > 0:
                 self._paned.sashpos(0, target)
         except (tk.TclError, IndexError):
@@ -4638,7 +4708,11 @@ class ResultViewer(tk.Toplevel):
         self._viewer_settings.layout_cw = self._char_width
         self._viewer_settings.window_geometry[monitor_signature(self)] = self.geometry()
         try:
-            self._viewer_settings.left_pane_width = self._paned.sashpos(0)
+            # Saved only when the divider was dragged off the default: an untouched default stays a share of
+            # the window (default_left_pane_px), whatever size the window opens at next time.
+            position = self._paned.sashpos(0)
+            if self._default_left_px is None or abs(position - self._default_left_px) > 2:
+                self._viewer_settings.left_pane_width = position
         except (tk.TclError, IndexError):
             pass
         try:

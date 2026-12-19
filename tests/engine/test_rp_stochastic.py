@@ -21,6 +21,8 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
 from tests.engine import _rp_hourly_ref as H
 from tests.engine._lp_rows import row_terms
 from tests.engine._unit_db import build
@@ -63,14 +65,15 @@ def _rp_weights(weights: dict) -> api.Map:
 def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dict, fan: tuple,
           profile: dict, s: dict, K: float, D: float, s_in_group: bool = False,
           inflow: dict | None = None, branch_weights: dict | None = None,
-          realized: str | None = None, with_work: bool = False) -> dict:
+          realized: str | None = None, with_work: bool = False, solve: dict | None = None) -> dict:
     """Build, solve and return the steps of the tiny model.
 
     ``timesets`` = {name: (timeset_duration, representative_period_weights or None)}; ``fan`` = (period, start step);
     ``profile`` = {branch: {analysis_time: {step: p}}}; ``s`` = extra parameters of node ``s``; ``inflow`` (same
     nesting as ``profile``) replaces the constant inflow −D of ``s`` by a stochastic one; ``branch_weights``
     {branch: weight} (default 0.5 each); ``realized``: the branch of ``profile`` marked realized: yes (weight 0, not
-    a forecast; it gives the data before a mid-horizon fan); ``with_work``: return (steps, work folder)."""
+    a forecast; it gives the data before a mid-horizon fan); ``with_work``: return (steps, work folder); ``solve``:
+    extra parameters of solve ``sol``."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -96,8 +99,6 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
     values = [
         ("model", "flextool", "solves", api.Array(["sol"])),
         ("timeline", "tl", "timestep_duration", _m({t: 1.0 for t in _steps(n_steps)}, "time")),
-        ("node", "s", "node_type", "storage"),
-        ("node", "s", "virtual_unitsize", 1.0),
         ("node", "s", "inflow", -D if inflow is None else
          _m({b: _m({at: _m(series, "time") for at, series in windows.items()}, "analysis_time")
              for b, windows in inflow.items()}, "branch")),
@@ -115,17 +116,24 @@ def _tiny(tmp_path_factory, *, n_steps: int, timesets: dict, period_timeset: dic
         # The forecasts are solved: deterministic, the default since 4.7.0, would ignore them.
         ("solve", "sol", "dispatch_realization_method", "within_solve"),
     ]
+    values += [("solve", "sol", k, v) for k, v in (solve or {}).items()]
     for ts, (duration, weights) in timesets.items():
         values += [("timeset", ts, "timeline", "tl"),
                    ("timeset", ts, "timeset_duration", _m(duration, "time"))]
         if weights is not None:
             values.append(("timeset", ts, "representative_period_weights", _rp_weights(weights)))
-    values += [("node", "s", k, v) for k, v in s.items()]
+    # s is a storage of unit size 1 (MWh): its count is its capacity.
+    s_entities, s_values = storage_rows("s", unit_size_energy=1.0,
+                                        **{k: v for k, v in s.items() if k in NODE_PARAMETERS})
+    values += [("node", "s", k, v) for k, v in s.items() if k not in NODE_PARAMETERS]
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
     with open_database_mapping(url) as db:
         _count, errors = api.import_data(
             db, alternatives=[("tiny", "")], scenarios=[("tiny_s", False, "")],
             scenario_alternatives=[("tiny_s", "tiny", None)], entities=entities,
-            entity_alternatives=[("node", ("s",), "tiny", True), ("unit", ("src",), "tiny", True)],
+            entity_alternatives=[("node", ("s",), "tiny", True), ("storage", ("s",), "tiny", True),
+                                 ("unit", ("src",), "tiny", True)],
             parameter_values=[(c, e, p, v, "tiny") for c, e, p, v in values])
         assert not errors, errors[:5]
         db.commit_session("rp stochastic tiny model")
@@ -182,7 +190,7 @@ def test_h1b_forward_only_blended_first_period_fan_starts_equal(tmp_path_factory
     (2 − 1, 1 + 2) = (1, 3), low (2 + 1, 3 + 1) = (3, 4), no slack.  Before, fix_start pinned v_state at t0001
     inside the first block (a free offset) and the chain start was free."""
     steps = _first_fan(tmp_path_factory, high=_H1B_HIGH, low=_H1B_LOW,
-                       s={"existing": 4.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
+                       s={"number_of_existing_storages": 4.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_start",
                           "storage_state_start": 0.5})
     step = steps["sol"]
     inter = _values(step, "v_state_inter")
@@ -210,7 +218,7 @@ def test_h4_block_starts_tied_in_the_tie_window(tmp_path_factory):
     no non_anticipativity_storage_state_first row, so both blocks' starts are tied by
     non_anticipativity_rp_block_start (2 blocks × (2 forecasts − 1) = 2 rows); identical forecasts ⇒ equal states."""
     steps = _first_fan(tmp_path_factory, high=_H1B_HIGH, low=_H1B_HIGH, s_in_group=True,
-                       s={"existing": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"})
+                       s={"number_of_existing_storages": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"})
     step = steps["sol"]
     pb = build(step.flex_data)
     assert _rows(pb, "non_anticipativity_rp_block_start") == [
@@ -255,7 +263,7 @@ def test_h4_tied_block_start_costs_slack(tmp_path_factory):
     flat = {t: 0.5 for t in st}
     steps = _tiny(tmp_path_factory, n_steps=4, timesets=_FIRST_FAN_TS, period_timeset={"p1": "rp"},
                   fan=("p1", "t0001"), K=2.0, D=1.0, s_in_group=True,
-                  s={"existing": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
+                  s={"number_of_existing_storages": 3.0, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing",
                      "penalty_down": 100.0, "penalty_up": 1000.0},
                   profile={"high": {"t0001": flat}, "low": {"t0001": flat}},
                   inflow={"high": {"t0001": dict(zip(st, [-1.0, -1.0, 1.0, -3.0]))},
@@ -281,30 +289,49 @@ def test_h4_tied_block_start_costs_slack(tmp_path_factory):
 
 
 def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
-    """H3 (C = 3.75): drifts p1 b1 3, b2 0.75, b3 −2, p2_high −1, p2_low +1; every branch's first base period
+    """H3 (C = 4.2): drifts p1 b1 3, b2 0.75, b3 −2, p2_high −1, p2_low +1; every branch's first base period
     continues from the trunk period's last.  The chain start X = v_inter[b1] − 3 is a level in [0, C]
-    (rp_inter_period_start_min_state / _max_state) and v_inter[b2] = X + 3.75 ≤ C ⇒ X = 0: unique v_inter 3.0,
-    3.75, 1.75, 0.75 (high), 2.75 (low); both leaves end above the start (rp_inter_period_end_match).  (Before, the
-    chain start had no bound: with C = 3 it was −0.75.)  H5: the domains carry no label (p2) row."""
+    (rp_inter_period_start_min_state / _max_state).  Base period b2 blends block A (0.55; steps +1.5, +1.5: its
+    highest state is its end) and block B (0.45; steps −1, −1: its highest state, after the first step, is 1 above
+    its end), so the whole-block envelope gives v_inter[b2] + 0.55·0 + 0.45·1 = X + 3.75 + 0.45 ≤ C ⇒ X = 0 (the real
+    level of b2 peaks at X + 3.75 at its end: the envelope over-restricts by 0.45, see the module of
+    test_rp_storage_envelope).  The other envelopes are slack: b1 X + 3 ≤ C; b3 1.75 + 1 ≤ C; p2_high 0.75 + 0.5 ≤ C;
+    lower rows b2 3.75 − 0.55·1.5 ≥ 0, p2_low 2.75 − 0.5 ≥ 0.  Unique v_inter 3.0, 3.75, 1.75, 0.75 (high), 2.75
+    (low); both leaves end above the start (rp_inter_period_end_match).  (Before the forward start bound, with C = 3
+    the chain start was −0.75.)  H5: the domains carry no label (p2) row."""
+    steps = _h3(tmp_path_factory, capacity=4.2)
+    step = steps["sol"]
+    inter = _values(step, "v_state_inter")
+    assert inter == pytest.approx(_H3_INTER, abs=TOL)
+    _h3_rest(step)
+
+
+#: H3's chain levels where X = 0 holds and no slack is used.
+_H3_INTER = {("s", "p1", "t0001"): 3.0, ("s", "p1", "t0003"): 3.75, ("s", "p1", "t0005"): 1.75,
+             ("s", "p2_high", "t0007"): 0.75, ("s", "p2_low", "t0007"): 2.75}
+
+
+def _h3(tmp_path_factory, *, capacity: float, solve: dict | None = None) -> dict:
+    """The H3 model with storage capacity ``capacity``."""
     K, D = 4.0, 2.0
     trunk = _series(_steps(6), [1.5, 1.5, -1.0, -1.0, 0.0, 0.0], K, D)
-    steps = _tiny(
-        tmp_path_factory, n_steps=8,
+    return _tiny(
+        tmp_path_factory, n_steps=8, solve=solve,
         timesets={"ts1": ({"t0001": 2.0, "t0003": 2.0},
                           {"t0001": {"t0001": 1.0}, "t0003": {"t0001": 0.55, "t0003": 0.45},
                            "t0005": {"t0003": 1.0}}),
                   "ts2": ({"t0007": 2.0}, {"t0007": {"t0007": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0007"), K=K, D=D,
-        s={"existing": 3.75, "storage_binding_method": FO_B, "storage_start_end_method": "fix_nothing"},
+        s={"number_of_existing_storages": capacity, "storage_binding_method": FO_B,
+           "storage_start_end_method": "fix_nothing"},
         profile={"high": {"t0007": _series(["t0007", "t0008"], [-0.5, -0.5], K, D)},
                  "low": {"t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)},
                  "real": {"t0001": trunk, "t0007": _series(["t0007", "t0008"], [0.5, 0.5], K, D)}},
         realized="real")
-    step = steps["sol"]
-    inter = _values(step, "v_state_inter")
-    assert inter == pytest.approx({("s", "p1", "t0001"): 3.0, ("s", "p1", "t0003"): 3.75,
-                                   ("s", "p1", "t0005"): 1.75, ("s", "p2_high", "t0007"): 0.75,
-                                   ("s", "p2_low", "t0007"): 2.75}, abs=TOL)
+
+
+def _h3_rest(step) -> None:
+    """The H3 assertions besides the chain levels: no slack, the rp domains, weights and row sets."""
     assert float(step.solution.obj) == pytest.approx(0.0, abs=TOL)
     fd = step.flex_data
     assert set(_values(step, "v_state_rp_start")) == {("s", "p1", "t0001"), ("s", "p1", "t0003"),
@@ -326,8 +353,40 @@ def test_h3_forward_only_blended_trunk_to_branch_chain(tmp_path_factory):
     assert _rows(pb, "rp_inter_period_start_max_state") == ["rp_inter_period_start_max_state[s,p1,t0001]"]
     assert _rows(pb, "rp_inter_period_end_match") == [
         "rp_inter_period_end_match[s,p1,t0001,p2_high,t0007]", "rp_inter_period_end_match[s,p1,t0001,p2_low,t0007]"]
-    assert len(_rows(pb, "rp_inter_period_max_state")) == 5
+    assert len(_rows(pb, "rp_inter_period_max_state")) == len(_rows(pb, "rp_inter_period_min_state")) == \
+        5 * len({k for *_x, k in _values(step, "v_state_rp_max")})
     assert len(_rows(pb, "maxState_rp_start")) == 4
+
+
+def test_h3_whole_block_envelope_over_restricts_the_blend(tmp_path_factory):
+    """H3 at C = 3.75, where the real level of b2 peaks at exactly C at its end (X = 0): the whole-block envelope
+    asks X + 3.75 + 0.45 ≤ 3.75 (see H3), so the model spills.  The cheapest spill is q in block A (weight 1 in b1,
+    0.55 in b2): A's highest state stays its end, drift[A] = 3 − q, so v_inter[b1] = X + 3 − q and v_inter[b2] =
+    X + 3 − q + 0.55·(3 − q) − 0.45·2 = X + 3.75 − 1.55·q; the b2 row X + 3.75 − 1.55·q + 0.45 ≤ 3.75 ⇒ q =
+    0.45 / 1.55 with X = 0.  (A spill in B: at its first step it needs q = 1 at weight 0.45, at its second it
+    raises B's peak above its end by as much as it lowers the chain: no help; A's timestep weight 1.55·2/3 against
+    B's 1.45·2/3 makes A the cheaper.)  So v_inter b1 = 3 − 0.29032, b2 = 3.3, b3 = 1.3, p2_high 0.3, p2_low 2.3."""
+    q = 0.45 / 1.55
+    step = _h3(tmp_path_factory, capacity=3.75)["sol"]
+    inter = _values(step, "v_state_inter")
+    assert inter == pytest.approx({("s", "p1", "t0001"): 3.0 - q, ("s", "p1", "t0003"): 3.3,
+                                   ("s", "p1", "t0005"): 1.3, ("s", "p2_high", "t0007"): 0.3,
+                                   ("s", "p2_low", "t0007"): 2.3}, abs=TOL)
+    spill = {k: v for k, v in _values(step, "vq_state_down").items() if abs(v) > TOL}
+    assert {k[2] for k in spill} <= {"t0001", "t0002"} and {k[1] for k in spill} == {"p1"}
+    assert sum(spill.values()) == pytest.approx(q, abs=TOL)
+
+
+def test_h3_one_hour_windows_bound_the_blend_exactly(tmp_path_factory):
+    """H3 at C = 3.75 with representative_period_storage_window 1 h (each step its own window, the exact bound):
+    the b2 rows are X + 3.75 + 0.55·(−1.5) + 0.45·1 = X + 3.375 ≤ 3.75 (end of the first steps) and X + 3.75 ≤ 3.75
+    (the ends), so X = 0 and no spill: the chain levels of H3 at C = 4.2.  The branch periods' blocks get their
+    windows too (two per block, both rows per window)."""
+    steps = _h3(tmp_path_factory, capacity=3.75, solve={"representative_period_storage_window": 1.0})
+    step = steps["sol"]
+    assert _values(step, "v_state_inter") == pytest.approx(_H3_INTER, abs=TOL)
+    _h3_rest(step)
+    assert {k for *_x, k in _values(step, "v_state_rp_max")} == {"1", "2"}
 
 
 def test_h2b_within_solve_blended_every_branch_closes_on_the_trunk_start(tmp_path_factory):
@@ -345,7 +404,7 @@ def test_h2b_within_solve_blended_every_branch_closes_on_the_trunk_start(tmp_pat
         timesets={"ts1": ({"t0001": 2.0}, {"t0001": {"t0001": 1.0}}),
                   "ts2": ({"t0003": 2.0}, {"t0003": {"t0003": 1.0}})},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0003"), K=K, D=D,
-        s={"existing": 2.0, "storage_binding_method": WS_B, "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 2.0, "storage_binding_method": WS_B, "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         profile={"high": {"t0003": _series(["t0003", "t0004"], [-1.0, 0.0], K, D)},
                  "low": {"t0003": _series(["t0003", "t0004"], [-1.0, -1.0], K, D)},
@@ -377,7 +436,7 @@ def _h1(tmp_path_factory, *, high, low, s_in_group: bool = False) -> dict:
     st = _steps(4)
     return _tiny(tmp_path_factory, n_steps=4, timesets=_PLAIN_FAN_TS, period_timeset={"p1": "ts"},
                  fan=("p1", "t0001"), K=K, D=D, s_in_group=s_in_group,
-                 s={"existing": 5.0, "storage_binding_method": "bind_forward_only",
+                 s={"number_of_existing_storages": 5.0, "storage_binding_method": "bind_forward_only",
                     "storage_start_end_method": "fix_nothing"},
                  profile={"high": {"t0001": _series(st, high, K, D)}, "low": {"t0001": _series(st, low, K, D)}})
 
@@ -414,7 +473,7 @@ def _h2(tmp_path_factory, *, K: float, D: float, low: list[float]) -> dict:
         tmp_path_factory, n_steps=4, timesets={"ts1": ({"t0001": 2.0}, None), "ts2": ({"t0003": 2.0}, None)},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p2", "t0003"), K=K, D=D,
         branch_weights={"high": 0.3, "low": 0.7},
-        s={"existing": 2.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 2.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         profile={"high": {"t0003": _series(["t0003", "t0004"], [-1.0, 0.0], K, D)},
                  "low": {"t0003": _series(["t0003", "t0004"], low, K, D)},
@@ -479,7 +538,7 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     steps, work = _tiny(
         tmp_path_factory, n_steps=4, timesets={"ts1": ({"t0001": 2.0}, None), "ts2": ({"t0003": 2.0}, None)},
         period_timeset={"p1": "ts1", "p2": "ts2"}, fan=("p1", "t0001"), K=K, D=D, with_work=True,
-        s={"existing": 1.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
+        s={"number_of_existing_storages": 1.0, "storage_binding_method": "bind_within_solve", "storage_start_end_method": "fix_nothing",
            "penalty_down": 100.0, "penalty_up": 1000.0},
         # One forecast per branch, made at the fan's analysis time t0001 and covering p1 and p2 (item 255).
         profile={"high": {"t0001": _series(["t0001", "t0002", "t0003", "t0004"], [1.0, 0.0, -1.0, 0.0], K, D)},
@@ -557,9 +616,9 @@ def _lh2_methods(method: str) -> list:
     # O1 compares the blended methods: bind_within_timeblock and fix_nothing keep the batteries (plain
     # bind_within_solve + fix_start in the fixture) out of it; test_lh2_identical_forecasts_plain_within_solve
     # covers them.
-    return ([["node", n, "storage_binding_method", method] for n in LH2]
-            + [["node", n, "storage_binding_method", "bind_within_timeblock"] for n in BATTERIES]
-            + [["node", n, "storage_start_end_method", "fix_nothing"] for n in BATTERIES])
+    return ([["storage", n, "storage_binding_method", method] for n in LH2]
+            + [["storage", n, "storage_binding_method", "bind_within_timeblock"] for n in BATTERIES]
+            + [["storage", n, "storage_start_end_method", "fix_nothing"] for n in BATTERIES])
 
 
 _O1_DET: dict[str, float] = {}
@@ -606,7 +665,7 @@ def test_lh2_identical_forecasts_plain_within_solve(tmp_path_factory, fan):
 
 
 _PLAIN_BWS_DET: list[float] = []
-_PLAIN_BWS = [["node", n, "storage_binding_method", "bind_within_solve"] for n in BATTERIES]
+_PLAIN_BWS = [["storage", n, "storage_binding_method", "bind_within_solve"] for n in BATTERIES]
 
 
 @pytest.mark.parametrize("fan", _FANS, ids=_FAN_IDS)
@@ -649,5 +708,5 @@ def test_o6_rolling_on_representative_periods_is_an_error(tmp_path_factory, meth
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     with pytest.raises(FlexToolConfigError, match="rolling over representative periods is not supported"):
-        _lh2_run(tmp_path_factory, _ROLLING + [["node", n, "storage_binding_method", method] for n in LH2],
+        _lh2_run(tmp_path_factory, _ROLLING + [["storage", n, "storage_binding_method", method] for n in LH2],
                  drop=_NO_INVEST)

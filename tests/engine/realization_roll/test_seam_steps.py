@@ -47,16 +47,17 @@ def _seam(method: str, n_steps: int = 6) -> dict:
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
-    active = [("node", "elec"), ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
+    s_entities, s_active, s_values = sr._storage("elec", 1.0)
+    entities += s_entities
+    active = [("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
     made = [("t03", 2), ("t05", 4)][:n_steps // 2 - 1]
     wind = sr._series({"A": {at: {t: 1.0 for t in steps[i:i + 2]} for at, i in made},
                        "B": {at: {t: 0.0 for t in steps[i:i + 2]} for at, i in made},
                        "R": {at: {t: 0.0 for t in steps[i:]} for at, i in (("t01", 0), *made)}})
-    values = [*sr._node("elec", "storage", pack(-1.0, "float")),
-              ["node", "elec", "existing", pack(1.0, "float"), "init"],
-              ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
-              ["node", "elec", "storage_binding_method", pack(method, "str"), "init"],
+    values = [*sr._node("elec", "balance", pack(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+              ["storage", "elec", "storage_binding_method", pack(method, "str"), "init"],
               *sr._unit("gas", "elec", 2.0, gas), *sr._unit("peak", "elec", 10.0, 100.0),
               *sr._unit("wind", "elec", 1.0, 0.0),
               ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],

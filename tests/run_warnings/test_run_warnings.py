@@ -35,6 +35,19 @@ def records(caplog):
 # -- registry ---------------------------------------------------------------------------------------------------
 
 
+def test_every_code_is_given_once():
+    """The registry maps code -> spec, so a code given to two specs (e.g. a behaviour marker and an engine warning)
+    would silently keep only one of them."""
+    from collections import Counter
+
+    from flextool.run_warnings._engine_specs import ENGINE_SPECS
+    from flextool.run_warnings._input_specs import INPUT_SPECS
+    from flextool.run_warnings.registry import _SPECS
+
+    counts = Counter(spec.code for spec in (*_SPECS, *INPUT_SPECS, *ENGINE_SPECS))
+    assert {code: n for code, n in counts.items() if n > 1} == {}
+
+
 def test_registry_codes_and_fields():
     assert list(WARNINGS) == sorted(WARNINGS), "keep the registry in code order"
     for code, spec in WARNINGS.items():

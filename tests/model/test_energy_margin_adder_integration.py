@@ -61,6 +61,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -122,9 +123,9 @@ def _build_db(
             ("node", adder_node, "energy_margin_adder", adder_value, ALT)
         )
     if pvs:
-        from spinedb_api import DatabaseMapping, import_data
+        from spinedb_api import import_data
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             _count, errors = import_data(db, parameter_values=pvs)
             assert not errors, f"import_data errors: {errors}"
             db.commit_session(f"energy_margin_adder integration: {tag}")
@@ -150,7 +151,7 @@ def _build_db_period_map(tmp_path_factory, tag: str) -> str:
     Exercises the full ingestion wiring: the ``["1d_map"]`` spec added in
     ``_specs.py`` routes the Map into ``input/pd_energy_margin_adder`` and
     the emitter broadcasts each period's value over that period's (d, t)."""
-    from spinedb_api import DatabaseMapping, Map, import_data
+    from spinedb_api import Map, import_data
 
     from flextool.update_flextool.db_migration import migrate_database
 
@@ -162,7 +163,7 @@ def _build_db_period_map(tmp_path_factory, tag: str) -> str:
     value = Map(
         periods, [MAP_PERIOD_VALUES[p] for p in periods], index_name="period",
     )
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(
             db,
             parameter_values=[

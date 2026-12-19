@@ -7,6 +7,7 @@ and special rules for one Excel sheet.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,7 @@ class SheetSpec:
     """Description of a single Excel sheet to generate."""
 
     sheet_name: str
-    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'navigate', 'version'
+    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate', 'version'
     entity_classes: list[str]  # DB entity classes that contribute data
     entity_columns: list[str]  # Column header names for entity dimensions
     parameter_names: list[str] = field(default_factory=list)
@@ -42,6 +43,9 @@ class SheetSpec:
     # sheets (e.g. 'solve'), where scalar params have no constant home and the
     # scalar-only row is the only carrier.
     scalar_params_on_constant_sibling: set[str] = field(default_factory=set)
+    # Multi-index sheets of a parameter split by depth: True holds only its 2-level maps (period + time, ``_pt``),
+    # False only its maps of 3 levels or more (stochastic, ``_s``); None any depth (an unsplit ``_s`` sheet).
+    period_time: bool | None = None
     # Parameters left off the sheet by --omit-empty-columns: still listed in the reference block.
     omitted_params: list[str] = field(default_factory=list)
 
@@ -53,30 +57,59 @@ def load_settings() -> dict:
         return yaml.safe_load(f)
 
 
-def _has_facet_leaf_shape(entity_class: str, param_name: str) -> bool:
-    """Return True when ``(entity_class, param_name)`` is registered with a
-    facet-leaf shape (``LeafKind.FACET_PRICE_QUANTITY``).
+def _ladder_kind(entity_class: str, param_name: str) -> str | None:
+    """How ``(entity_class, param_name)`` takes tier ladders (``LeafKind.FACET_PRICE_QUANTITY`` shapes in
+    :data:`PARAM_ALLOWED_SHAPES`): ``"only"`` (``commodity.price_ladder_*``), ``"mixed"`` (a number or a ladder,
+    :data:`LADDER_PARAMS`: the compliance fees) or None.
 
-    Consults :data:`PARAM_ALLOWED_SHAPES` lazily to avoid pulling polars on
-    the export hot path.
+    Consults the registry lazily to avoid pulling polars on the export hot path.
     """
     if not entity_class or not param_name:
-        return False
-    try:
-        from flextool.engine.input._param_shapes import (
-            LeafKind,
-            PARAM_ALLOWED_SHAPES,
-            shape_to_axes,
-        )
-    except Exception:  # pragma: no cover — registry must be importable
-        return False
+        return None
+    from flextool.engine.input._param_shapes import LADDER_PARAMS, PARAM_ALLOWED_SHAPES, LeafKind, shape_to_axes
+
     allowed = PARAM_ALLOWED_SHAPES.get((entity_class, param_name))
-    if not allowed:
-        return False
-    for shape in allowed:
+    if not allowed or not any(shape_to_axes(s).leaf is LeafKind.FACET_PRICE_QUANTITY for s in allowed):
+        return None
+    return "mixed" if (entity_class, param_name) in LADDER_PARAMS else "only"
+
+
+def numeric_type_list(entity_class: str, param_name: str) -> tuple[str, ...]:
+    """The schema type list of the number shapes of a :data:`LADDER_PARAMS` parameter: its registered non-ladder
+    shapes, plus a rank-3 map when it also takes a stochastic-time map (:data:`STOCHASTIC_TIME_PARAMS`).  The
+    schema's own type list cannot tell: a ladder's map ranks (2, 3) are also those of a period + time map and a
+    stochastic-time map."""
+    from flextool.engine.input._param_shapes import (
+        PARAM_ALLOWED_SHAPES,
+        STOCHASTIC_TIME_PARAMS,
+        LeafKind,
+        Shape,
+        shape_rank,
+        shape_to_axes,
+    )
+
+    types: set[str] = set()
+    for shape in PARAM_ALLOWED_SHAPES[(entity_class, param_name)]:
         if shape_to_axes(shape).leaf is LeafKind.FACET_PRICE_QUANTITY:
-            return True
-    return False
+            continue
+        rank = shape_rank(shape)
+        types.add(f"{rank}d_map" if rank else ("str" if shape is Shape.SCALAR_STR else "float"))
+    if (entity_class, param_name) in STOCHASTIC_TIME_PARAMS:
+        types.add("3d_map")
+    return tuple(sorted(types))
+
+
+def is_ladder_value(entity_class: str, param_name: str, value: Any) -> bool:
+    """Whether *value* of a parameter that takes a number or a tier ladder (:data:`LADDER_PARAMS`, the compliance
+    fees) is a ladder: its tier level is named ``tier`` (:func:`is_ladder_path`), as the model reads it.  Such a
+    value goes to the parameter's ladder sheet, any other to the sheets of the number shapes."""
+    from flextool.engine.input._param_shapes import LADDER_PARAMS, is_ladder_path
+    from flextool.engine.input._spinedb_reader import SpineDbReader
+    from spinedb_api import Map
+
+    if (entity_class, param_name) not in LADDER_PARAMS or not isinstance(value, Map):
+        return False
+    return is_ladder_path(tuple(SpineDbReader._index_name_path(value)))
 
 
 def classify_param_types(
@@ -89,19 +122,23 @@ def classify_param_types(
     Returns a set that may contain ``'constant'``, ``'periodic'``,
     ``'timeseries'``, ``'stochastic'``, or ``'ladder'``.
 
-    When the registry tags ``(entity_class, param_name)`` with a
-    ``FACET_PRICE_QUANTITY`` leaf shape, the result becomes ``{'ladder'}``
-    — the param is NOT a generic stochastic / nested-periodic param and
-    must NOT share a sheet with constants.  ``stochastic`` is suppressed
-    even when the type-list contains ``3d_map`` (the depth-3 variant of
-    ``commodity.price_ladder_annual``); the third Map level carries the
-    ``{price, quantity}`` facet, NOT a temporal axis.
+    A parameter that takes only tier ladders (``commodity.price_ladder_*``) gets ``{'ladder'}``: its third map
+    level is the ``{price, quantity}`` facet, not a temporal axis, so it never shares a sheet with constants and
+    never goes to a stochastic sheet.  A parameter that takes a number or a ladder (:data:`LADDER_PARAMS`, the
+    compliance fees) gets the layouts of its number shapes (:func:`numeric_type_list`; ``'timeseries'`` when it
+    takes a time map, so that a blank template has the sheet) and ``'ladder'``; each writer takes only its own kind
+    of value (:func:`is_ladder_value`).
     """
-    # Registry override for facet-leaf params (commodity.price_ladder_*):
-    # route exclusively to the dedicated ``ladder`` layout regardless of
-    # the schema-declared type-list.
-    if _has_facet_leaf_shape(entity_class, param_name):
+    kind = _ladder_kind(entity_class, param_name)
+    if kind == "only":
         return {"ladder"}
+    if kind == "mixed":
+        from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
+
+        layouts = classify_param_types(numeric_type_list(entity_class, param_name)) | {"ladder"}
+        if Shape.MAP_TIME in PARAM_ALLOWED_SHAPES[(entity_class, param_name)]:
+            layouts.add("timeseries")
+        return layouts
 
     if param_type_list is None:
         return {"constant"}
@@ -153,27 +190,37 @@ def _has_time_indexed_values(
 
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
         if cls == entity_class and pname == param_name and isinstance(value, Map):
-            if _is_time_indexed_map(value):
+            if _is_time_indexed_map(value) and not is_ladder_value(cls, pname, value):
                 return True
     return False
 
 
-def _has_nested_map_values(
+def map_depth(value: Any) -> int:
+    """The number of index levels of a (nested) Map, following its first values: 2 for period → time."""
+    from spinedb_api import Map
+
+    depth = 0
+    while isinstance(value, Map):
+        depth += 1
+        value = value.values[0] if value.values else None
+    return depth
+
+
+def _has_period_time_values(
     db_contents: DatabaseContents,
     entity_class: str,
     param_name: str,
 ) -> bool:
-    """Whether any value of this parameter is a Map of Maps (e.g. period → time).
+    """Whether any value of this parameter is a 2-level Map (period → time).
 
-    Such values have no place on a constant, periodic or (1-D) timeseries
-    sheet; the multi-index stochastic writer holds them.
+    Such values have no place on a constant, periodic or (1-D) timeseries sheet, nor on the stochastic sheet of
+    3-level maps: a multi-index ``_pt`` sheet holds them.  A tier ladder of a parameter that takes a number or a
+    ladder is not one: the ladder sheet holds it.
     """
-    from spinedb_api import Map
-
     for (cls, _byname, pname, _alt), value in db_contents.parameter_values.items():
-        if cls == entity_class and pname == param_name and isinstance(value, Map):
-            if any(isinstance(v, Map) for v in value.values):
-                return True
+        if cls == entity_class and pname == param_name and map_depth(value) == 2 and not is_ladder_value(
+                cls, pname, value):
+            return True
     return False
 
 
@@ -279,6 +326,56 @@ def _sheet_name_in_order(name: str, sheet_order: list[str]) -> bool:
     return name in sheet_order
 
 
+def _add_multi_index_params(layout_params: dict[str, list[str]], types: set[str], db_contents: DatabaseContents,
+                            classes: list[str], pname: str) -> None:
+    """Route a parameter to the multi-index sheets.  One that takes a stochastic map has its _s sheet, and a _pt
+    sheet for its 2-level (period + time) values when the database holds one of *classes*: one sheet holds maps of
+    one depth.  One that takes no stochastic map has its _s sheet for its 2-level values (a period + time map, a
+    part-load curve per period), only when the database holds one."""
+    period_time = any(_has_period_time_values(db_contents, cls, pname) for cls in classes)
+    if "stochastic" in types or period_time:
+        layout_params["stochastic"].append(pname)
+    if "stochastic" in types and period_time:
+        layout_params["period_time"].append(pname)
+
+
+def _multi_index_specs(display_name: str, layout_params: dict[str, list[str]], classes: list[str],
+                       entity_cols: list[str], param_defs: dict[str, dict], sheet_order: list[str],
+                       direction_col: str | None = None, direction_map: dict[str, str] | None = None,
+                       ) -> list[SheetSpec]:
+    """One multi-index sheet per parameter and kind: ``<name>_s`` (any depth, or 3 levels and more when the
+    parameter also has a _pt sheet) or ``<name>_pt`` (2 levels) when the class has one parameter of the kind (unless
+    sheet_order names its ``<name>_<kind>_<parameter>`` sheet), else ``<name>_<kind>_<parameter>``.  Merged classes
+    (*direction_map*) get the filter row that tells them apart."""
+    split = set(layout_params["period_time"])
+    specs: list[SheetSpec] = []
+    for kind, params in (("s", layout_params["stochastic"]), ("pt", layout_params["period_time"])):
+        for pname in params:
+            specs.append(_multi_index_spec(display_name, kind, pname, len(params) == 1, classes, entity_cols,
+                                           param_defs, sheet_order, direction_col, direction_map))
+            specs[-1].period_time = (kind == "pt") if pname in split else None
+    return specs
+
+
+def _multi_index_spec(display_name: str, kind: str, pname: str, only: bool, classes: list[str],
+                      entity_cols: list[str], param_defs: dict[str, dict], sheet_order: list[str],
+                      direction_col: str | None, direction_map: dict[str, str] | None) -> SheetSpec:
+    one = only and not _sheet_name_in_order(f"{display_name}_{kind}_{pname}", sheet_order)
+    spec = SheetSpec(
+        sheet_name=f"{display_name}_{kind}" if one else f"{display_name}_{kind}_{pname}",
+        layout="stochastic",
+        entity_classes=list(classes),
+        entity_columns=entity_cols,
+        direction_column=direction_col,
+        direction_map=dict(direction_map or {}),
+        has_entity_alternative=False,
+    )
+    spec._raw_params = [pname]  # type: ignore[attr-defined]
+    spec._primary_class = classes[0]  # type: ignore[attr-defined]
+    spec._all_param_defs = param_defs  # type: ignore[attr-defined]
+    return spec
+
+
 def build_sheet_specs(
     db_contents: DatabaseContents,
     settings: dict | None = None,
@@ -370,6 +467,8 @@ def build_sheet_specs(
             "constant": [],
             "periodic": [],
             "timeseries": [],
+            "stochastic": [],
+            "period_time": [],
         }
         for pname, pdef in remaining_params.items():
             types = classify_param_types(
@@ -383,6 +482,7 @@ def build_sheet_specs(
                 layout_params["periodic"].append(pname)
             if "timeseries" in types:
                 layout_params["timeseries"].append(pname)
+            _add_multi_index_params(layout_params, types, db_contents, class_names, pname)
             # Check for actual time-indexed values across merged classes
             if "periodic" in types and "timeseries" not in types:
                 for cls_name in class_names:
@@ -431,6 +531,8 @@ def build_sheet_specs(
             spec._primary_class = class_names[0]  # type: ignore[attr-defined]
             spec._all_param_defs = all_param_defs  # type: ignore[attr-defined]
             specs.append(spec)
+        specs.extend(_multi_index_specs(group_name, layout_params, class_names, entity_cols, all_param_defs,
+                                        sheet_order, direction_col, direction_map))
 
         for cls_name in class_names:
             handled_classes.add(cls_name)
@@ -537,6 +639,11 @@ def build_sheet_specs(
             for pdef in db_contents.parameter_definitions.get(src_cls, []):
                 if pdef["name"] in unpack_params:
                     all_pdefs[pdef["name"]] = pdef
+        # Only the parameters the database defines: a database without the extension of a rule's parameters (user
+        # constraints) gets no sheet for it.
+        unpack_params = [name for name in unpack_params if name in all_pdefs]
+        if not unpack_params:
+            continue
 
         sheet_nm = f"{group_name}_c"
         spec = SheetSpec(
@@ -597,6 +704,7 @@ def build_sheet_specs(
             "periodic": [],
             "timeseries": [],
             "stochastic": [],
+            "period_time": [],
             "ladder": [],
         }
         for pdef in remaining_pdefs:
@@ -607,24 +715,18 @@ def build_sheet_specs(
                 param_name=pname,
             )
             if "ladder" in types:
-                # Facet-leaf params (price_ladder_*) get their own
-                # dedicated sheet per param; never co-occur with
-                # constant/periodic/timeseries/stochastic.
+                # Ladder values get a dedicated sheet per parameter; the number values of a parameter that takes
+                # both (the compliance fees) go to the sheets of the other layouts as well.
                 layout_params["ladder"].append(pname)
-                continue
+                if types == {"ladder"}:
+                    continue
             if "constant" in types:
                 layout_params["constant"].append(pname)
             if "periodic" in types:
                 layout_params["periodic"].append(pname)
             if "timeseries" in types:
                 layout_params["timeseries"].append(pname)
-            if "stochastic" in types:
-                layout_params["stochastic"].append(pname)
-            elif "2d_map" in (pdef.get("parameter_type_list") or ()) and _has_nested_map_values(
-                    db_contents, cls_name, pname):
-                # A 2-D map (e.g. period + time) without a stochastic type: written on its own
-                # multi-index sheet, only when the database holds such a value.
-                layout_params["stochastic"].append(pname)
+            _add_multi_index_params(layout_params, types, db_contents, [cls_name], pname)
             # For params with periodic capability but no 3d_map: check actual DB values
             if "periodic" in types and "timeseries" not in types:
                 if _has_time_indexed_values(db_contents, cls_name, pname):
@@ -685,34 +787,18 @@ def build_sheet_specs(
             spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
             specs.append(spec)
 
-        # Stochastic sheets: one per parameter
-        # Use _s when only one stochastic param, _s_paramname when multiple
-        n_stoch = len(layout_params["stochastic"])
-        for stoch_pname in layout_params["stochastic"]:
-            if n_stoch == 1:
-                sheet_nm = f"{display_name}_s"
-            else:
-                sheet_nm = f"{display_name}_s_{stoch_pname}"
-            stoch_spec = SheetSpec(
-                sheet_name=sheet_nm,
-                layout="stochastic",
-                entity_classes=[cls_name],
-                entity_columns=entity_cols,
-                has_entity_alternative=False,
-            )
-            stoch_spec._raw_params = [stoch_pname]  # type: ignore[attr-defined]
-            stoch_spec._primary_class = cls_name  # type: ignore[attr-defined]
-            stoch_spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
-            specs.append(stoch_spec)
+        specs.extend(_multi_index_specs(display_name, layout_params, [cls_name], entity_cols, remaining_param_defs,
+                                        sheet_order))
 
-        # Ladder sheets: one per facet-leaf param.  Sheet name is the
-        # DB param name verbatim (e.g. ``price_ladder_cumulative``) — the
-        # ``ladder`` writer renders the price/quantity facet as two real
-        # Excel parameter columns sharing the entity/tier/[period] index
-        # columns.
+        # Ladder sheets: one per parameter that takes tier ladders, named ``<class>_<parameter>`` (e.g.
+        # ``constraint_fee_above``), as several classes have fee parameters of one name; ``rename_sheets`` may
+        # give it a name of its own.  The ``ladder`` writer renders the price / quantity facet as two Excel
+        # parameter columns sharing the entity / [period] / tier index columns and names the parameter in a
+        # ``ladder`` row, so the importer does not depend on the sheet name (cut to 31 characters when longer).
         for ladder_pname in layout_params["ladder"]:
+            ladder_sheet = f"{base_name}_{ladder_pname}"
             ladder_spec = SheetSpec(
-                sheet_name=ladder_pname,
+                sheet_name=rename_sheets.get(ladder_sheet, ladder_sheet),
                 layout="ladder",
                 entity_classes=[cls_name],
                 entity_columns=entity_cols,
@@ -727,6 +813,13 @@ def build_sheet_specs(
     specs.append(SheetSpec(
         sheet_name="scenario",
         layout="scenario",
+        entity_classes=[],
+        entity_columns=[],
+        has_entity_alternative=False,
+    ))
+    specs.append(SheetSpec(
+        sheet_name="alternative",
+        layout="alternative",
         entity_classes=[],
         entity_columns=[],
         has_entity_alternative=False,
@@ -791,10 +884,20 @@ def build_sheet_specs(
     order_map = {name: i for i, name in enumerate(sheet_order)}
     max_order = len(sheet_order)
 
-    def sort_key(spec: SheetSpec) -> tuple[int, str]:
+    def sort_key(spec: SheetSpec) -> tuple[int, int, str]:
         if spec.sheet_name in order_map:
-            return (order_map[spec.sheet_name], spec.sheet_name)
-        return (max_order, spec.sheet_name)
+            return (order_map[spec.sheet_name], 0, spec.sheet_name)
+        # An unlisted multi-index sheet (<base>_s_<parameter>, <base>_pt[_<parameter>]) follows its class's
+        # listed sheets: its _s sheets first, then its _pt sheets.
+        match = re.match(r"(.+?)_(s|pt)(_.*)?$", spec.sheet_name) if spec.layout == "stochastic" else None
+        if match:
+            base = match.group(1)
+            listed = [i for n, i in order_map.items()
+                      if n in (f"{base}_c", f"{base}_p", f"{base}_t", f"{base}_s", f"{base}_pt")
+                      or n.startswith((f"{base}_s_", f"{base}_pt_"))]
+            if listed:
+                return (max(listed), 1 if match.group(2) == "s" else 2, spec.sheet_name)
+        return (max_order, 0, spec.sheet_name)
 
     specs.sort(key=sort_key)
 
@@ -856,7 +959,7 @@ def _filter_specs_by_groups(
     - Drops any data-layout spec that ends up with no surviving columns,
       unless its sheet name is listed under a selected group in
       ``always_include_with_groups``.
-    - Keeps ``navigate``, ``scenario``, ``version`` untouched.
+    - Keeps ``navigate``, ``scenario``, ``alternative``, ``version`` untouched.
     - Keeps ``link`` sheets only when every dimension class still owns a
       retained data sheet (or the link sheet itself is force-kept).
     """
@@ -876,7 +979,7 @@ def _filter_specs_by_groups(
         "constant", "periodic", "timeseries", "stochastic",
         "nested_periodic", "ladder",
     }
-    structural_layouts = {"navigate", "scenario", "version"}
+    structural_layouts = {"navigate", "scenario", "alternative", "version"}
 
     # Pass 1: filter data-layout specs; defer link sheets to pass 2.
     kept: list[SheetSpec] = []

@@ -18,7 +18,8 @@ from fractions import Fraction as Fr
 import polars as pl
 import pytest
 
-from tests.engine._unit_db import build, cstr_over, utf8
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import b64_auto, build, cstr_over, utf8
 from tests.model._piecewise_oracle_db import (
     array, balance_node, commodity_node, curve, curve_per_period, make_oracle_db, merge, scalar, str_map, text,
     time_settings, unit,
@@ -127,17 +128,18 @@ def _o2(e_params: dict, *, inflow=-30.0, extra_solve: list | None = None, power_
 
 
 CASES = {
-    "O1": lambda: _o1("integer_fix_in_uc", {"t01": -60.0, "t02": -130.0, "t03": -200.0}),
+    "O1": lambda: _o1("integer", {"t01": -60.0, "t02": -130.0, "t03": -200.0}),
     "O1-L": lambda: _o1("linear", {"t01": -200.0, "t02": -60.0, "t03": -200.0}, startup_cost=10.0),
     "O1-R": lambda: _o1("linear", {"t01": -200.0, "t02": -60.0, "t03": -200.0}, startup_cost=10.0,
                         extra_solve=[["solve", "s1", "reduce_unit_detail_method", text("online")]]),
     "O2a": lambda: _o2({}),
     "O2b": lambda: _o2({"existing": scalar(0.0), "invest_method": text("invest_no_limit"),
                         "lifetime_technical": scalar(1.0), "discount_rate": scalar(0.0),
+                        "lifetime_method": text("reinvest_automatic"),  # the default before data version 86
                         "invest_cost": scalar(33.652506)},
                        extra_solve=[["solve", "s1", "invest_periods", str_list(["p2030"])],
                                     ["solve", "s1", "realized_invest_periods", str_list(["p2030"])]]),
-    "O2c": lambda: _o2({"virtual_unitsize": scalar(50.0), "existing": scalar(2.0), "startup_method": text("integer_fix_in_uc"),
+    "O2c": lambda: _o2({"virtual_unitsize": scalar(50.0), "existing": scalar(2.0), "startup_method": text("integer"),
                         "startup_cost": scalar(0.0)}, inflow={"t01": -30.0, "t02": -5.0, "t03": -50.0}),
     "O2d": lambda: _o2({"startup_method": text("linear")},
                        extra_solve=[["solve", "s1", "reduce_unit_detail_method", text("integers")]]),
@@ -168,7 +170,7 @@ def _o5() -> tuple:
                        balance_node("heat", {"t01": -30.0, "t02": -25.0}),
                        unit("CHP", ["gas_node"], ["elec", "heat"], _pw(
                            curve([(0.3, 0.25), (0.6, 0.35), (1.0, 0.40)]), virtual_unitsize=scalar(100.0),
-                           existing=scalar(1.0), startup_method=text("integer_fix_in_uc"), startup_cost=scalar(0.0),
+                           existing=scalar(1.0), startup_method=text("integer"), startup_cost=scalar(0.0),
                            min_load=scalar(0.3))))
     vals += [["unit__inputNode", ["CHP", "gas_node"], "conversion_flow_coeff", scalar(1.0)],
              ["unit__outputNode", ["CHP", "elec"], "conversion_flow_coeff", scalar(1.0)],
@@ -464,17 +466,15 @@ def _storage_reserve_case(e_params: dict, extra_solve: list | None = None) -> tu
     """E (the O2a curve, 100 MW) draws from the storage node ``st`` (500 MWh) and holds upward reserve ``rs`` at elec
     with reserve_duration 2 h."""
     grp, key = ["rs", "up", "elecg"], ["rs", "up", "E", "elec"]
-    st = ([["node", "st", None]],
-          [["node", "st", "node_type", text("storage")], ["node", "st", "existing", scalar(500.0)],
-           ["node", "st", "storage_state_start", scalar(0.5)],
-           ["node", "st", "storage_start_end_method", text("fix_start")]])
+    storage = storage_rows("st", unit_size_energy=500.0, number_of_existing_storages=1.0, pack=b64_auto,
+                           described=True, storage_state_start=0.5, storage_start_end_method="fix_start")
+    st = ([["node", "st", None], *storage[0]], storage[1])
     res = ([["group", "elecg", None], ["group__node", ["elecg", "elec"], None], ["reserve", "rs", None],
             ["upDown", "up", None], ["reserve__upDown__group", grp, None], ["reserve__upDown__unit__node", key, None]],
            [["reserve__upDown__group", grp, "reserve_method", text("timeseries_only")],
             ["reserve__upDown__group", grp, "reservation", scalar(20.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", scalar(1000.0)],
             ["reserve__upDown__group", grp, "reserve_duration", scalar(2.0)],
-            ["reserve__upDown__unit__node", key, "is_enabled", text("yes")],
             ["reserve__upDown__unit__node", key, "max_share", scalar(1.0)],
             ["reserve__upDown__unit__node", key, "reliability", scalar(1.0)]])
     return merge(time_settings(3, ["p2030"], extra_solve=extra_solve), st, balance_node("elec", -30.0), res,

@@ -1,4 +1,4 @@
-"""explain_entity's readers: one unit, connection or node of one run, its inputs beside its results, and the
+"""explain_entity's readers: one unit, connection, node or storage of one run, its inputs beside its results, and the
 hints the two give together (item 209).
 
 **Inputs** are those of the run's scenario in the run's own input source
@@ -6,8 +6,9 @@ hints the two give together (item 209).
 (``[parameter, value, unit, from_alternative]``, a short map as its table, a longer one summarised), with
 ``invest_method`` and ``existing`` always shown (``"default"`` / ``"not set"`` when no alternative sets them), the
 parameters of its flow and profile links (:data:`LINK_CLASSES`) and the names of its other memberships (groups,
-reserves, flowGroups).  A node lists only its own links (profiles, groups), not the units and connections that
-feed it.
+reserves, flowGroups).  A node lists only its own links (groups, its storage with the storage's parameters and
+profiles), not the units and connections that feed it.  A storage's results are the ``storage_*`` tables under
+the storage's name; a node shows those of its storage too.
 
 **Results** are read per period, each block naming its table and unit: capacity (existing, invested, divested,
 in construction, total, never summed over periods), the flows per connected node (never summed over nodes; the
@@ -34,23 +35,29 @@ from flextool.assistant.results import _query
 from flextool.assistant.unit_wording import scaled, shown_unit
 from flextool.lean_parquet import to_long
 
-CLASSES = ("unit", "connection", "node")
+#: The classes with result tables of their own (a storage's are the storage_* tables, under its name).
+CLASSES = ("unit", "connection", "node", "storage")
+#: The classes explain_entity explains.
+INPUT_CLASSES = CLASSES
 #: The link classes whose parameters are inputs of the entity (the others are listed by name only).
 LINK_CLASSES = ("unit__inputNode", "unit__outputNode", "unit__node__profile", "connection__node__node",
-                "node__profile", "connection__profile")
+                "storage__profile", "connection__profile")
 #: The links of a node that are its own (a node's flow links are the inputs of its units and connections).
-NODE_LINK_PREFIXES = ("node__", "group__node")
-#: Parameters shown also when no alternative sets them: (parameter, what the row says without a default).
-ALWAYS_SHOWN = ("invest_method", "existing")
+NODE_LINK_PREFIXES = ("node__", "group__node", "storage__node")
+#: Parameters shown also when no alternative sets them (when the class has them).
+ALWAYS_SHOWN = ("invest_method", "existing", "number_of_existing_storages", "unit_size_energy")
 NOT_SET = "not set"
 DEFAULT = "default"
 #: The parameters kept by the cut step "investment-relevant inputs only".
 INVESTMENT_PREFIXES = ("invest", "retire", "existing", "lifetime", "payback", "cumulative", "net_salvage",
-                       "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "construction",
-                       "age_at_model_start", "build_year", "end_of_life")
-#: |value| below this is zero (slack and investment-value readings).
-ZERO = 1e-6
-#: Relative tolerance of a hint's equality (a result equal to its limit).
+                       "fixed_cost", "discount_rate", "unitsize", "virtual_unitsize", "unit_size_energy",
+                       "number_of_existing_storages", "construction", "age_at_model_start", "build_year",
+                       "end_of_life")
+#: |value| at or below this is zero (slack and investment-value readings): the results hold solver noise as exactly
+#: 0 (``process_outputs._solver_noise``).
+ZERO = 0.0
+#: Relative tolerance of a hint's equality (a result equal to its limit): a comparison of a result with an input
+#: limit for a hint, not a noise floor of a value.
 REL_TOL = 1e-6
 
 #: The texts explain_entity adds (hints and notes), checked by the plain-English test.
@@ -145,22 +152,26 @@ BLOCKS: dict[str, tuple[Block, ...]] = {
         Block("slack_up", "node_slack_up_d_e", "node"),
         Block("slack_down", "node_slack_down_d_e", "node"),
         Block("costs", "cost_node_discounted_d_ec", "node", "costs"),
-        Block("capacity", "node_capacity_ed_p", "node", "capacity", optional=True),
-        Block("storage_state", "node_state_dt_e", "node", "steps", optional=True),
-        Block("investment_value", "dual_invest_effective_node_d_e", "entity", optional=True),
+    ),
+    "storage": (
+        Block("capacity", "storage_capacity_ed_p", "storage", "capacity"),
+        Block("storage_state", "storage_state_dt_e", "storage", "steps"),
+        Block("costs", "cost_storage_discounted_d_ec", "storage", "costs", optional=True),
+        Block("investment_value", "dual_invest_effective_storage_d_e", "storage", optional=True),
     ),
 }
 PRICES_TABLE = "node_prices_dt_e"
 ANNUALIZED_COSTS = {"unit": "cost_unit_annualized_d_ec", "connection": "cost_connection_annualized_d_ec",
-                    "node": "cost_node_annualized_d_ec"}
+                    "node": "cost_node_annualized_d_ec", "storage": "cost_storage_annualized_d_ec"}
 #: The tables with time steps a further question about the entity reads (listed when the run has them).
 RELATED_TABLES = {
     "unit": ("unit_outputNode_dt_ee", "unit_inputNode_dt_ee", "unit_online_dt_e",
              "unit_curtailment_outputNode_dt_ee", "cost_unit_annualized_d_ec"),
     "connection": ("connection_dt_eee", "connection_leftward_dt_eee", "connection_rightward_dt_eee",
                    "connection_losses_dt_eee", "cost_connection_annualized_d_ec"),
-    "node": ("node_d_ep", "node_dt_ep", "node_prices_dt_e", "node_slack_up_dt_e", "node_slack_down_dt_e",
-             "cost_node_annualized_d_ec"),
+    "node": ("node_d_ep", "node_dt_ep", "node_prices_dt_e", "node_prices_d_e", "node_slack_up_dt_e",
+             "node_slack_down_dt_e", "cost_node_annualized_d_ec"),
+    "storage": ("storage_state_dt_e", "storage_usage_dt_e", "cost_storage_annualized_d_ec"),
 }
 CAPACITY_PARTS = ("existing", "invested", "divested", "in_construction", "total")
 #: The blocks whose values add up to "annualized" (the annualized_note).
@@ -401,7 +412,7 @@ READERS = {"series": read_series, "capacity": read_capacity, "costs": read_costs
 
 
 def classes_in_results(folder: Path, name: str) -> list[str]:
-    """The classes (unit, connection, node) whose result tables of the run have *name*: the entity's class when
+    """The classes (unit, connection, node, storage) whose result tables of the run have *name*: the entity's class when
     the input data cannot be read."""
     import polars as pl
 

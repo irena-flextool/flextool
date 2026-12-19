@@ -35,6 +35,7 @@ from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.sync_master_json_template import (
     sync_master_template,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -62,7 +63,7 @@ def _migrated_db(tmp_path: Path) -> DatabaseMapping:
 
 def _db_version(url: str) -> int:
     """Read the migrated ``model.version`` parameter-definition default."""
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -129,7 +130,7 @@ def _build_v71_solve_db(url: str) -> None:
     up_to=72)`` runs only the v72 step.  The v72 step is designed to
     tolerate such minimal DBs (it creates ``solve_advanced`` if absent).
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -170,7 +171,7 @@ def test_migration_reaches_v72_and_is_idempotent(tmp_path: Path) -> None:
 
     # Idempotent re-run of the v72 step — no crash, parameter still present.
     migrate_database(url, up_to=72)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         pdef = db.get_parameter_definition_item(
             entity_class_name="solve",

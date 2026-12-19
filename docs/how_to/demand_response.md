@@ -21,7 +21,8 @@ The demand (MW) is:
 
 So the price of *town* (`price_t` in the `node` results) is 40 €/MWh below 700 MW and 150 €/MWh between 700 and
 1000 MW. Above 1000 MW it is 3000 €/MWh. In *no_dr*, 80 MW is unserved at Friday 17–18 and 130 MW at 19–20
-(*Loss of load* in the node balance, and the `slack_up_t` of *town* per time step).
+(*Loss of load* in the `balance_t` of *town*, and per time step in the table `slack__upward__node_state__dt`; the plot
+*Loss of load (upward slack)*).
 
 The scenarios *dr_decrease_demand*, *dr_increase_demand* and *dr_shift_demand* of `examples.sqlite` are
 smaller versions of the same ideas on the node *west*.
@@ -89,13 +90,15 @@ can call 30 % of its 150 MW at night.
 ***base - dr_shift***
 
 Some consumption can be moved to another time, e.g. heating, cooling or industrial batches. Moving it means
-consuming less at one time and more at another, and that is a storage: a storage node connected to the demand node.
-Energy that flows from the storage node to *town* is consumption cut now. Energy that flows from *town* to the
-storage node is that consumption made up at another time. The alternative *dr_shift* adds:
+consuming less at one time and more at another, and that is a storage: a node with a storage (`storage_method`
+*node_is_the_storage*) connected to the demand node. Energy that flows from the storage node to *town* is
+consumption cut now. Energy that flows from *town* to the storage node is that consumption made up at another time.
+The alternative *dr_shift* adds:
 
-- node *town_shift*: `node_type` *storage*, `existing` 500 [MWh] (how much consumption can be moved),
-  `storage_binding_method` *bind_within_solve* (all the consumption that is moved is made up within the solve),
-  and `penalty_up` / `penalty_down` 3000;
+- node *town_shift*: `node_type` *balance* and `penalty_up` / `penalty_down` 3000;
+- storage *town_shift* on it (`storage__node`): `storage_method` *node_is_the_storage*, `unit_size_energy` 500
+  [MWh] with `number_of_existing_storages` 1 (how much consumption can be moved) and `storage_binding_method`
+  *bind_within_solve* (all the consumption that is moved is made up within the solve);
 - connection *shift_link* between *town* and *town_shift*: `existing` 150 [MW] (how much consumption can be moved
   in an hour), `efficiency` 1, `transfer_method` *variable_cost_only* and `other_operational_cost` 60 [€/MWh]. The
   cost applies in both directions and stands for the lost comfort or wear of moving consumption: 120 €/MWh for each
@@ -109,10 +112,38 @@ of 150 €/MWh, since a 110 €/MWh price difference does not pay the 120 €/MW
 `other_operational_cost`, consumption would also move from those hours to the 40 €/MWh hours. When several hours
 are equally cheap, the hours the solver picks are one choice of several equally good ones.
 
-Energy that is moved can also be lost (e.g. a building that cools down): give *town_shift* a
-`self_discharge_loss`. The storage does not require the moved consumption to be made up within the same day or
-within a given number of hours. That would need a storage balance every N hours, which is a possible future
-option.
+Energy that is moved can also be lost (e.g. a building that cools down): give the storage *town_shift* a
+`self_discharge_loss`. In *dr_shift* the moved consumption may be made up at any time of the solve; the next
+section limits how long it may wait.
+
+## How to make shifted demand come back within a few hours
+
+**(demand_response.sqlite, scenario: dr_shift_holding)**
+***base - dr_shift - dr_shift_holding***
+
+Consumers accept a shift of a few hours, not of a day. The storage parameters `storage_max_advance_time` and
+`storage_max_delay_time` [hours] set how long consumption may be moved earlier or later. They act around a
+baseline: `storage_state_reference_value` times the storage capacity, the level at which nothing is moved. The
+storage starts and ends at the baseline; above it, consumption has been moved earlier (made up before it was due),
+below it, consumption has been moved later. The alternative *dr_shift_holding* adds to *town_shift*:
+
+- `storage_state_reference_value` 0.5: the baseline is 250 MWh of the 500 MWh;
+- `storage_max_advance_time` 4 and `storage_max_delay_time` 4: consumption moves at most 4 hours either way;
+
+and gives *shift_link* the `transfer_method` *exclusive_mip*, so the link flows in one direction in each hour (with
+a link that may flow both ways in one hour, consumption could be moved back and forth in the same hour and so wait
+longer than 4 hours: warning W-0667, see [Storages, "Max holding time"](../reference/storages.md#max-holding-time)).
+
+In *dr_shift_holding* no demand goes unserved either: the storage again delivers 80 MW at Friday 17–18 and
+130 MW at 19–20 (420 MWh). The consumption cut at 20–21 may be made up until Saturday 00–01, and that hour has a
+price of 40 €/MWh: 130 MWh are made up there. The other 290 MWh must come back within 4 hours of 17:00–20:00, where
+every hour costs 150 €/MWh: consumption moved earlier to Friday 13–16 (the 50 MW left on *peak_plant* in each of
+those hours) and made up at Friday 21–23. The split between the two is one choice of several equally good ones (the
+storage ends 17:00 at 420 MWh, 170 MWh above the baseline, and reaches 0 MWh at 21:00, 250 MWh below it, in the
+solution the solver picks). The energy then costs 290 · 150 + 130 · 40 = 48 700 € instead of 420 · 40 = 16 800 €
+in *dr_shift*, where the consumption was made up on Friday night and on Saturday: the holding times cost 31 900 €
+over the two days. A storage balance every N hours (`storage_balance_window`, e.g. 24 for a daily balance) is the
+simpler alternative: it lets consumption move anywhere within each day, but never across midnight.
 
 ## How to model EV smart charging
 
@@ -122,9 +153,11 @@ option.
 A fleet of electric vehicles is a storage that is connected to the grid only while the cars are plugged in. Its
 energy is used for driving whether the cars are plugged in or not. The alternative *ev_charging* adds:
 
-- node *ev_battery*: `node_type` *storage*, `existing` 300 [MWh] (the fleet's battery energy),
-  `storage_binding_method` *bind_within_solve*, and `inflow` −40 [MW] at 07–08 and 16–17 each day (the driving,
+- node *ev_battery*: `node_type` *balance* and `inflow` −40 [MW] at 07–08 and 16–17 each day (the driving,
   160 MWh a day);
+- storage *ev_battery* on it (`storage__node`): `storage_method` *node_is_the_storage*, `unit_size_energy` 300
+  [MWh] with `number_of_existing_storages` 1 (the fleet's battery energy) and `storage_binding_method`
+  *bind_within_solve*;
 - unit *ev_charger* from *town* (`unit__inputNode`) to *ev_battery* (`unit__outputNode`): `existing` 60 [MW],
   `efficiency` 0.9, and `availability` 1 at 00–06 and 18–23, 0 at 07–17 while the cars are away.
 

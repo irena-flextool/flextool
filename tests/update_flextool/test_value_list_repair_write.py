@@ -9,9 +9,9 @@ Every database is a made-up copy of the schema database (``_value_list_cases``).
   defaults point to R (three default suspects); the group default is ``not_active`` in ``group_invest_methods``
   (shipped, no suspect).  "before" values (U1) are certain, "after" values (U2, U3) have no suggestion.  An entity
   with no own value (U4) reads the method parameter default.
-- ``make_lost_defaults`` (part B): the named defaults are ``NULL``; storage nodes A (start before the upgrade) and
+- ``make_lost_defaults`` (part B): the named defaults are ``NULL``; storages A (start before the upgrade) and
   B (start after it), no method, scenario s1 = [base] → two storage suspects (the v77 rule, see
-  ``test_list_default_restore``).  ``node.storage_start_end_method`` ships ``fix_nothing``,
+  ``test_list_default_restore``).  ``storage.storage_start_end_method`` ships ``fix_nothing``,
   ``unit.conversion_method`` ``constant_efficiency``, ``solve.solve_mode`` ``single_solve``.
 """
 from __future__ import annotations
@@ -98,7 +98,7 @@ def test_apply_hit_record_and_rerun(tmp_path, schema_db_url) -> None:
     output = tmp_path / "out" / "hit_repaired.sqlite"
     output.parent.mkdir()
     a, found = _prepare(case.path, output)
-    answers = {_by(found, c): SET for c in ("unit", "connection", "node")}
+    answers = {_by(found, c): SET for c in ("unit", "connection", "storage")}
     answers |= {_by(found, "unit", vs.VALUE, "U1"): SET, _by(found, "unit", vs.VALUE, "U2"): va.Answer(
         va.SET, "invest_total"), _by(found, "unit", vs.VALUE, "U3"): KEEP}
     assert len(found) == len(answers) == 6
@@ -141,7 +141,7 @@ def test_skip_keep_not_hit_and_legacy(tmp_path, schema_db_url) -> None:
     case = _hit(tmp_path, schema_db_url)
     out = tmp_path / "skip.sqlite"
     a, found = _prepare(case.path, out)
-    answers = {s.item: SET if s.suggestion else KEEP for s in found} | {_by(found, "node"): SKIP}
+    answers = {s.item: SET if s.suggestion else KEEP for s in found} | {_by(found, "storage"): SKIP}
     w = vw.write_copy(a, va.make_plan(a, found, answers), out, source=case.path)
     assert not w.part_a_record and vlh.RECORD_KEY not in _metadata(out)
     assert sql(out, "SELECT count(*) FROM parameter_definition WHERE name = 'invest_method' AND default_value = ?",
@@ -333,7 +333,7 @@ def test_record_parsers(tmp_path, schema_db_url) -> None:
     assert part_b() is None
 
 
-STORAGE = "node.storage_start_end_method"
+STORAGE = "storage.storage_start_end_method"
 LOST = ["unit.conversion_method", "solve.solve_mode", STORAGE]
 
 
@@ -341,8 +341,8 @@ def _lost(tmp_path, schema_db_url):
     """Three bug-reachable defaults and one reference default the bug could not reach (the user keeps it empty)."""
     (extra,) = sorted(f"{c}.{p}" for c, p in ldr.reference().keys() - ldr.bug_reachable())[:1]
     case = make_lost_defaults(tmp_path, LOST + [extra], schema_db=schema_db_url,
-                              before=[("node", "A", "storage_state_start", "base", 0.5)],
-                              after=[("node", "B", "storage_state_start", "base", 0.3)], scenarios={"s1": ["base"]})
+                              before=[("storage", "A", "storage_state_start", "base", 0.5)],
+                              after=[("storage", "B", "storage_state_start", "base", 0.3)], scenarios={"s1": ["base"]})
     return case, extra
 
 
@@ -395,7 +395,7 @@ def test_part_b_restore_storage_and_rerun(tmp_path, schema_db_url) -> None:
             item = db.get_item("parameter_definition", entity_class_name=cls, name=param)
             assert from_database(item["default_value"], item["default_type"]) == member
     assert not list_defaults_repairable_ro(out)
-    assert _effective(out, "node", "storage_start_end_method") == {"A": "fix_start", "B": "fix_nothing"}
+    assert _effective(out, "storage", "storage_start_end_method") == {"A": "fix_start", "B": "fix_nothing"}
     # rerun on the copy: asks nothing
     again = tmp_path / "again" / "x.sqlite"
     again.parent.mkdir()
@@ -426,7 +426,7 @@ def test_unanswered_storage_holds_the_storage_default(tmp_path, schema_db_url) -
     assert not w.part_b_record and ldr.PART_B_RECORD_KEY not in _metadata(out)
     assert va.STORAGE_HELD in w.lines and va.STORAGE_HELD in w.report.read_text(encoding="utf-8")
     assert sql(out, "SELECT pd.default_value FROM parameter_definition pd JOIN entity_class ec ON ec.id = "
-                    "pd.entity_class_id WHERE ec.name = 'node' AND pd.name = 'storage_start_end_method'") == [(None,)]
+                    "pd.entity_class_id WHERE ec.name = 'storage' AND pd.name = 'storage_start_end_method'") == [(None,)]
     with contextlib.closing(fz._connect_ro(out)) as con:
         assert ldr.empty_shipped_defaults(con) == [STORAGE]
     a2, found2 = _prepare(out, tmp_path / "again.sqlite")
@@ -442,8 +442,8 @@ def test_storage_questions_on_an_old_spinedb_revision_open_nothing(tmp_path, sch
     from flextool.cli import cmd_repair_value_list as cli
     from flextool.update_flextool import db_handle
 
-    case = make_lost_defaults(tmp_path, ["node.storage_start_end_method"], schema_db=schema_db_url,
-                              before=[("node", "A", "storage_state_start", "base", 0.5)], scenarios={"s1": ["base"]})
+    case = make_lost_defaults(tmp_path, ["storage.storage_start_end_method"], schema_db=schema_db_url,
+                              before=[("storage", "A", "storage_state_start", "base", 0.5)], scenarios={"s1": ["base"]})
     _set_back_revision(case.path)
     assert fz.schema_outdated_ro(case.path)
     opened = []

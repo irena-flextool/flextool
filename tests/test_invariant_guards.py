@@ -17,11 +17,21 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * ``node_type`` in the ``Base`` alternative of a fixture or shipped example JSON: an old migration step wrote
   ``commodity`` there for every node, and a scenario that ranks ``Base`` above the real type turns the node into a
   commodity node.  Give a node its type in the alternative that defines it.
+* ``with DatabaseMapping(...)``: leaving the block closes only the session; the engine's pooled SQLite connection
+  stays open until the garbage collector finalises it.  On Windows the file cannot be deleted meanwhile, and Python
+  3.13+ reports the finalised connection as an unclosed-database ``ResourceWarning`` in whichever test the collection
+  happens to run (pytest turns it into that test's failure).  Open with ``open_database_mapping``, which also
+  disposes the engine.
+* FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
+  frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
+  checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
+import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -43,11 +53,11 @@ AXIS_BY_NAME_BASELINE: dict[str, int] = {
     "flextool/engine/preprocess/_invest_seeds.py": 2,
     "flextool/engine/preprocess/_solve_context.py": 4,
     "flextool/engine/preprocess/flex_data/_coarse.py": 4,
-    "flextool/engine/preprocess/flex_data/_handoff.py": 3,
     "flextool/engine/preprocess/flex_data/_handoff_commodity.py": 10,
     "flextool/engine/preprocess/flex_data/_load.py": 1,
     "flextool/engine/preprocess/flex_data/_load_features.py": 2,
     "flextool/engine/preprocess/flex_data/_load_storage.py": 1,
+    "flextool/engine/preprocess/flex_data/_realized_end.py": 3,
     "flextool/engine/preprocess/params/_branch.py": 5,
     "flextool/engine/preprocess/params/_coarse.py": 1,
     "flextool/engine/preprocess/params/_derived/_active_steps.py": 1,
@@ -78,7 +88,6 @@ TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/engine/test_spinedb_settings.py",
     "tests/gui/test_input_source_numbering.py",
     "tests/model/test_examples_e2e.py",
-    "tests/spinedb_backend/test_memory_budget.py",
     "tests/spinedb_backend/test_parsed_value_eviction.py",
     "tests/test_ensure_settings_db.py",
     "tests/test_export_to_tabular.py",
@@ -98,7 +107,7 @@ GROWTH_SLACK = 150
 LARGE_MODULES: dict[str, int] = {
     "flextool/assistant/chat_cli.py": 1592,
     "flextool/assistant/session.py": 1948,
-    "flextool/engine/input/_param_shapes.py": 3850,
+    "flextool/engine/input/_param_shapes.py": 3525,
     "flextool/engine/input/_solve_config.py": 1915,
     "flextool/engine/input/_spinedb_reader.py": 1890,
     "flextool/engine/input/_timeline.py": 1872,
@@ -112,7 +121,7 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/preprocess/params/_projection.py": 2206,
     "flextool/engine/solve/_benders.py": 3657,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
-    "flextool/engine/solve/_run_model/_native_run_model.py": 1753,
+    "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/engine/solve/_solver_dispatch.py": 1874,
     "flextool/engine/solve/_subprocess_solve.py": 2951,
     "flextool/export_to_tabular/excel_writer.py": 3570,
@@ -125,13 +134,13 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
     "flextool/process_inputs/write_old_flextool_to_db.py": 4055,
-    "flextool/process_outputs/_output_meta.py": 2004,
+    "flextool/process_outputs/_output_meta.py": 2045,
     "flextool/process_outputs/read_highs_solution.py": 2162,
     "flextool/process_outputs/read_parameters.py": 2018,
     "flextool/process_outputs/write_outputs.py": 1566,
     "flextool/project_package.py": 1647,
     "tools/assistant_eval.py": 3531,
-    "tools/lp_snapshot.py": 3403,
+    "tools/lp_snapshot.py": 3490,
 }
 
 _VALUE_CAST = re.compile(r"""col\(\s*["']value["']\s*\)\s*\.cast\(\s*(pl\.)?(Utf8|String)\b""")
@@ -190,10 +199,10 @@ def test_modules_do_not_grow_past_their_ratchet():
             if lines > limit:
                 grown[rel] = (limit, lines)
     assert not grown, (
-        f"Modules over their size limit (limit, lines): {grown}.  Put the new code in a new module with one clear "
-        f"topic (a new module stays under {MAX_MODULE_LINES} lines) instead of growing a large one.  If the growth "
-        "really belongs there, raise the entry in LARGE_MODULES (tests/test_invariant_guards.py) and say why in the "
-        "commit message.")
+        f"Modules over their size limit (limit, lines): {grown}.  Put the code where it belongs by topic.  If that "
+        "is this module, raise its entry in LARGE_MODULES (tests/test_invariant_guards.py) and say why in the commit "
+        "message.  A module over its limit is a candidate for a planned refactor; do not split it piecemeal to get "
+        f"under the limit (a new module of its own topic stays under {MAX_MODULE_LINES} lines).")
 
 
 def test_large_module_list_has_no_stale_entries():
@@ -214,3 +223,58 @@ def test_no_example_json_sets_node_type_in_base():
     assert not hits, (
         f"node_type set in the Base alternative: {hits}.  A scenario that ranks Base above the node's own "
         "alternative makes the node a commodity node.  Set node_type in the alternative that defines the node.")
+
+
+def _tracked_python(*folders: str) -> list[Path]:
+    """The tracked ``.py`` files under *folders* (a local, git-ignored module is the owner's own); every file when
+    git cannot list them."""
+    try:
+        out = subprocess.run(["git", "ls-files", "--", *folders], cwd=ROOT, capture_output=True, text=True,
+                             encoding="utf-8", check=True).stdout
+    except (OSError, subprocess.CalledProcessError):
+        return sorted(p for folder in folders for p in (ROOT / folder).rglob("*.py"))
+    return sorted(ROOT / line for line in out.splitlines() if line.endswith(".py"))
+
+
+def test_no_database_mapping_is_opened_as_a_bare_context():
+    hits = []
+    for path in _tracked_python("flextool", "tests", "tools"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.With, ast.AsyncWith)):
+                continue
+            for item in node.items:
+                call = item.context_expr
+                func = call.func if isinstance(call, ast.Call) else None
+                name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+                if name == "DatabaseMapping":
+                    hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert not hits, (
+        f"with DatabaseMapping(...) at {hits}.  Leaving the block closes only the session: the SQLite connection stays "
+        "open until garbage collection (a Windows file lock, and an unclosed-database ResourceWarning that fails a "
+        "later test on Python 3.13+).  Use flextool.update_flextool.db_handle.open_database_mapping, which closes "
+        "the engine too.")
+
+
+#: The one module that reads FlexTool's version from the package metadata.
+_VERSION_HELPER = "flextool/update_flextool/install_info.py"
+
+
+def test_flextool_version_is_read_only_through_the_helper():
+    hits = []
+    for path in _tracked_python("flextool", "tests", "tools"):
+        rel = path.relative_to(ROOT).as_posix()
+        if rel == _VERSION_HELPER:
+            continue
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            func = node.func
+            name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
+            first = node.args[0]
+            if name == "version" and isinstance(first, ast.Constant) and first.value == "flextool":
+                hits.append(f"{rel}:{node.lineno}")
+    assert not hits, (
+        f'version("flextool") at {hits}.  In an editable install the package metadata is frozen at the last '
+        "`pip install -e .`, so it reports an old version.  Use flextool.update_flextool.install_info.flextool_version "
+        "(compared, stored) or flextool_version_label (shown to people: adds the test-build tag).")

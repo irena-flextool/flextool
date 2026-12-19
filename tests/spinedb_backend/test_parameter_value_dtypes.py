@@ -27,6 +27,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 # Late imports inside the helpers so the module collects even when
@@ -55,11 +56,10 @@ def _build_db(
 
     Returns the resulting Spine URL.
     """
-    from spinedb_api import DatabaseMapping
     from spinedb_api.parameter_value import to_database
 
     url = f"sqlite:///{sqlite_path}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         # SpineDbReader requires a named scenario to apply the filter.
         # The default "Base" alternative is created automatically; wrap
         # it in a scenario of the same name so the filter resolves.

@@ -15,12 +15,13 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import v83
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MEMBERS = ["no_startup", "linear", "linear_fix_in_uc", "integer", "integer_fix_in_uc"]
 #: The v83 texts, copied from plan §2 (the definitions not listed there keep their text).
@@ -120,7 +121,7 @@ def _add(db, cls: str, byname: tuple, name: str, alternative: str, value) -> Non
 def _seed(url: str) -> None:
     """Unit u1 binary in base and alt, u2 linear, u3 no_startup + binary in alt, connection c binary, user
     definition unit.my_method on startup_methods binary; u4's binary in alt is stored as a plain string."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("alternative", name="alt")
         db.add_item("entity", entity_class_name="node", name="n1")
         db.add_item("entity", entity_class_name="node", name="n2")
@@ -164,14 +165,14 @@ AFTER = {
 def test_binary_values_and_members(v82_schema_db_url: str, tmp_path: Path, capsys: pytest.CaptureFixture) -> None:
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["no_startup", "linear", "binary"]
         assert _values(db)[("unit", "u4", "startup_method", "alt")] == "binary"
         v83._v83_startup_method(db)
         assert _members(db) == MEMBERS
         assert _values(db) == AFTER
         db.commit_session("v83 part 2")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == MEMBERS
         assert _values(db) == AFTER
         assert (_default(db, "unit"), _default(db, "connection")) == ("no_startup", "no_startup")
@@ -184,16 +185,16 @@ def test_binary_values_and_members(v82_schema_db_url: str, tmp_path: Path, capsy
 
 def test_binary_default_is_rewritten(v82_schema_db_url: str, tmp_path: Path) -> None:
     url = _copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="unit", name="startup_method")
         raw, typ = to_database("binary")
         db.update_item("parameter_definition", id=pdef["id"], default_value=raw, default_type=typ)
         db.commit_session("binary default")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _default(db, "unit") == "binary"
         v83._v83_startup_method(db)
         db.commit_session("v83 part 2")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert (_default(db, "unit"), _default(db, "connection")) == ("integer_fix_in_uc", "no_startup")
         assert _members(db) == MEMBERS
         assert _description(db, "unit", "startup_method") == NEW[("unit", "startup_method")]
@@ -203,7 +204,7 @@ def test_null_default_gets_the_new_text(v82_schema_db_url: str, tmp_path: Path) 
     url = _copy(v82_schema_db_url, tmp_path)
     _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
               "'startup_method' AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _default(db, "unit") is None
         assert _description(db, "unit", "startup_method") == OLD_UNIT_STARTUP
         v83._v83_startup_method(db)
@@ -212,7 +213,7 @@ def test_null_default_gets_the_new_text(v82_schema_db_url: str, tmp_path: Path) 
 
 
 def test_each_old_text_is_replaced(v82_schema_db_url: str, tmp_path: Path) -> None:
-    with DatabaseMapping(_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_copy(v82_schema_db_url, tmp_path)) as db:
         reduce_old = _description(db, "solve", "reduce_unit_detail_method")
         assert REDUCE_OLD in reduce_old
         assert not any(_description(db, *key) == text for key, text in NEW.items())
@@ -223,7 +224,7 @@ def test_each_old_text_is_replaced(v82_schema_db_url: str, tmp_path: Path) -> No
 
 
 def test_edited_description_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:
-    with DatabaseMapping(_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_copy(v82_schema_db_url, tmp_path)) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="unit", name="startup_method")
         db.update_item("parameter_definition", id=pdef["id"], description=OLD_UNIT_STARTUP + " My note.")
         v83._v83_startup_method(db)
@@ -235,12 +236,12 @@ def test_rerun_writes_nothing(v82_schema_db_url: str, tmp_path: Path) -> None:
     """In the session (a rerun of the part) and after the commit (a kill after the v83 commit, then a rerun)."""
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_startup_method(db)
         v83._v83_startup_method(db)
         assert (_members(db), _values(db)) == (MEMBERS, AFTER)
         db.commit_session("v83 part 2")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_startup_method(db)
         assert (_members(db), _values(db)) == (MEMBERS, AFTER)
         with pytest.raises(NothingToCommit):
@@ -258,12 +259,12 @@ def test_guard_stops_on_a_changed_member_without_a_commit(v82_schema_db_url: str
         db.update_item("list_value", id=first["id"], value=raw, type=typ)
 
     patch_migration(monkeypatch, "_append_list_members", overwrite_first)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(m.FlexToolMigrationError,
                            match=r"A version 83 upgrade step changed an existing member of the value list "
                                  r"startup_methods \('no_startup'\); the upgrade stops"):
             v83._v83_startup_method(db)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["no_startup", "linear", "binary"]
         assert _values(db)[("unit", "u1", "startup_method", "base")] == "binary"
 
@@ -279,14 +280,14 @@ def test_binary_removal_passes_the_guard(v82_schema_db_url: str, tmp_path: Path,
         check(db, name, before, removed)
 
     patch_migration(monkeypatch, "_v83_check_members", recording)
-    with DatabaseMapping(_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_copy(v82_schema_db_url, tmp_path)) as db:
         v83._v83_startup_method(db)
         assert _members(db) == MEMBERS
     assert calls == [set(), {b'"binary"'}]
 
 
 def _binary_default(url: str) -> None:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name="unit", name="startup_method")
         raw, typ = to_database("binary")
         db.update_item("parameter_definition", id=pdef["id"], default_value=raw, default_type=typ)
@@ -300,7 +301,7 @@ def test_leftover_default_reference_stops_the_removal(v82_schema_db_url: str, tm
     url = _copy(v82_schema_db_url, tmp_path)
     _binary_default(url)
     patch_migration(monkeypatch, "_detach_list_defaults", lambda db, name, renames: [])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(m.FlexToolMigrationError,
                            match=r"remove the member\(s\) 'binary' of the value list startup_methods while still "
                                  r"in use \(unit\.startup_method default\)"):
@@ -312,7 +313,7 @@ def test_leftover_value_reference_stops_the_removal(v82_schema_db_url: str, tmp_
     """A binary value the rewrite missed (the write skipped) stops the part before the removal."""
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.update_parameter_value = lambda **kwargs: None
         with pytest.raises(m.FlexToolMigrationError, match=r"unit u1 \[base\] = binary \(startup_method\)"):
             v83._v83_startup_method(db)

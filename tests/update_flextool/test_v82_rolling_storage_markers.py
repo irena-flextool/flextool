@@ -18,42 +18,46 @@ contains solves.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from spinedb_api import Array, DatabaseMapping, to_database
 
 from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import v82
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
-def _db(*, rolling: bool = True, nested: bool = True) -> DatabaseMapping:
-    db = DatabaseMapping("sqlite://", create=True)
-    for cls in ("node", "solve"):
-        db.add_item("entity_class", name=cls)
-    db.add_item("alternative", name="base")
-    for name in ("node_type", "storage_binding_method", "storage_nested_fix_method"):
-        db.add_item("parameter_definition", entity_class_name="node", name=name)
-    for name in ("solve_mode", "contains_solves"):
-        db.add_item("parameter_definition", entity_class_name="solve", name=name)
-    values = {
-        ("node", "cyc"): {"node_type": "storage", "storage_binding_method": "bind_within_solve",
-                          "storage_nested_fix_method": "fix_quantity"},
-        ("node", "blend"): {"node_type": "storage", "storage_binding_method": "bind_within_solve_blended_weights"},
-        ("node", "wp"): {"node_type": "storage", "storage_binding_method": "bind_within_period",
-                         "storage_nested_fix_method": "fix_usage"},
-        ("node", "blocks"): {"node_type": "storage", "storage_binding_method": "bind_intraperiod_blocks"},
-        ("node", "fwd"): {"node_type": "storage", "storage_binding_method": "bind_forward_only",
-                          "storage_nested_fix_method": "fix_price"},
-        ("node", "bal"): {"node_type": "balance", "storage_binding_method": "bind_within_solve"},
-        ("solve", "up"): {"solve_mode": "single_solve"} | ({"contains_solves": Array(["st"])} if nested else {}),
-        ("solve", "st"): {"solve_mode": "rolling_window" if rolling else "single_solve"},
-    }
-    for (cls, entity), params in values.items():
-        db.add_item("entity", entity_class_name=cls, name=entity)
-        for name, value in params.items():
-            raw, typ = to_database(value)
-            db.add_item("parameter_value", entity_class_name=cls, entity_byname=(entity,),
-                        parameter_definition_name=name, alternative_name="base", value=raw, type=typ)
-    return db
+@contextmanager
+def _db(*, rolling: bool = True, nested: bool = True) -> Iterator[DatabaseMapping]:
+    with open_database_mapping("sqlite://", create=True) as db:
+        for cls in ("node", "solve"):
+            db.add_item("entity_class", name=cls)
+        db.add_item("alternative", name="base")
+        for name in ("node_type", "storage_binding_method", "storage_nested_fix_method"):
+            db.add_item("parameter_definition", entity_class_name="node", name=name)
+        for name in ("solve_mode", "contains_solves"):
+            db.add_item("parameter_definition", entity_class_name="solve", name=name)
+        values = {
+            ("node", "cyc"): {"node_type": "storage", "storage_binding_method": "bind_within_solve",
+                              "storage_nested_fix_method": "fix_quantity"},
+            ("node", "blend"): {"node_type": "storage", "storage_binding_method": "bind_within_solve_blended_weights"},
+            ("node", "wp"): {"node_type": "storage", "storage_binding_method": "bind_within_period",
+                             "storage_nested_fix_method": "fix_usage"},
+            ("node", "blocks"): {"node_type": "storage", "storage_binding_method": "bind_intraperiod_blocks"},
+            ("node", "fwd"): {"node_type": "storage", "storage_binding_method": "bind_forward_only",
+                              "storage_nested_fix_method": "fix_price"},
+            ("node", "bal"): {"node_type": "balance", "storage_binding_method": "bind_within_solve"},
+            ("solve", "up"): {"solve_mode": "single_solve"} | ({"contains_solves": Array(["st"])} if nested else {}),
+            ("solve", "st"): {"solve_mode": "rolling_window" if rolling else "single_solve"},
+        }
+        for (cls, entity), params in values.items():
+            db.add_item("entity", entity_class_name=cls, name=entity)
+            for name, value in params.items():
+                raw, typ = to_database(value)
+                db.add_item("parameter_value", entity_class_name=cls, entity_byname=(entity,),
+                            parameter_definition_name=name, alternative_name="base", value=raw, type=typ)
+        yield db
 
 
 def _marker(db, change: str) -> dict | None:
@@ -88,19 +92,18 @@ def test_reference_start_marker_names_reference_nodes_without_fix_start() -> Non
     """Part 7 (Phase 5): ``storage_reference_start`` names the storage nodes with use_reference_value and no
     fix_start (fix_end turns the reference off): they now start from the reference value instead of a free
     level."""
-    db = DatabaseMapping("sqlite://", create=True)
-    db.add_item("entity_class", name="node")
-    db.add_item("alternative", name="base")
-    for name in ("node_type", "storage_solve_horizon_method", "storage_start_end_method"):
-        db.add_item("parameter_definition", entity_class_name="node", name=name)
-    values = {"ref": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value"},
-              "ref_end": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value",
-                          "storage_start_end_method": "fix_end"},
-              "ref_fixed": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value",
-                            "storage_start_end_method": "fix_start"},
-              "free": {"node_type": "storage", "storage_solve_horizon_method": "free"},
-              "bal": {"node_type": "balance", "storage_solve_horizon_method": "use_reference_value"}}
-    with db:
+    with open_database_mapping("sqlite://", create=True) as db:
+        db.add_item("entity_class", name="node")
+        db.add_item("alternative", name="base")
+        for name in ("node_type", "storage_solve_horizon_method", "storage_start_end_method"):
+            db.add_item("parameter_definition", entity_class_name="node", name=name)
+        values = {"ref": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value"},
+                  "ref_end": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value",
+                              "storage_start_end_method": "fix_end"},
+                  "ref_fixed": {"node_type": "storage", "storage_solve_horizon_method": "use_reference_value",
+                                "storage_start_end_method": "fix_start"},
+                  "free": {"node_type": "storage", "storage_solve_horizon_method": "free"},
+                  "bal": {"node_type": "balance", "storage_solve_horizon_method": "use_reference_value"}}
         for entity, params in values.items():
             db.add_item("entity", entity_class_name="node", name=entity)
             for name, value in params.items():

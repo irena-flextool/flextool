@@ -32,18 +32,24 @@ briefly un-wiring the value_list constraint on
 the v55 value_list (which is what would otherwise exist after the full
 chain) does not contain them.  The v54 test file documents the same
 trick; we mirror its shape.
+
+The fixture (``tests/fixtures/stochastics.json``) is at data version 85, where ``storage_binding_method`` is a
+``storage`` definition: the tests load it in the node vocabulary before 85 (``db_utils.as_node_storage_data``),
+stamped 84, the last version with the node definition.  Like the v56 fixture before it, it is past 55, so the
+``up_to=54`` / ``up_to=55`` calls change nothing (see the note above the tests).
 """
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
 from spinedb_api import (
-    DatabaseMapping,
     from_database,
     to_database,
 )
 from spinedb_api.exception import NothingToCommit
+from flextool.update_flextool.db_handle import open_database_mapping
 
 # ``db_utils.json_to_db`` is the standard chain-integrity entry point
 # used by ``test_v52_migration.py`` and other v* migration tests.  It
@@ -53,7 +59,7 @@ _TESTS_ROOT = Path(__file__).resolve().parent.parent
 if str(_TESTS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TESTS_ROOT))
 
-from db_utils import json_to_db  # noqa: E402
+from db_utils import as_node_storage_data, as_written_now, json_to_db  # noqa: E402
 
 from flextool.update_flextool.db_migration import migrate_database  # noqa: E402
 
@@ -102,6 +108,15 @@ _PASS_THROUGH_CASES: tuple[tuple[str, str], ...] = (
 # ---------------------------------------------------------------------
 
 
+def _fixture_db(db_path: Path) -> str:
+    """:data:`_BASE_FIXTURE` in the node vocabulary before data version 85, stamped 84 (module docstring), as a
+    database at *db_path*; returns its URL."""
+    data = as_node_storage_data(json.loads(_BASE_FIXTURE.read_text(encoding="utf-8")), version=84)
+    json_path = db_path.with_suffix(".json")
+    json_path.write_text(json.dumps(data), encoding="utf-8")
+    return json_to_db(json_path, db_path)
+
+
 def _stage_v54_db_with_planted_rows(
     db_path: Path,
     *,
@@ -122,12 +137,12 @@ def _stage_v54_db_with_planted_rows(
     either.  (v53 already wired the list; subsequent phases keep it
     wired.)  This mirrors the v54 test pattern.
     """
-    url = json_to_db(_BASE_FIXTURE, db_path)
+    url = _fixture_db(db_path)
     migrate_database(url, up_to=54)
 
     # Un-wire the value_list so we can plant legacy names.  v53 wired
     # it; v54 does not touch the wiring.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = list(db.find_parameter_definitions(
             entity_class_name="node", name="storage_binding_method",
         ))
@@ -139,7 +154,7 @@ def _stage_v54_db_with_planted_rows(
         db.commit_session("temporarily un-wire value list to plant legacy names")
 
     if rows:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             for entity_name, scalar_value in rows:
                 val_bytes, val_type = to_database(scalar_value)
                 db.add_update_item(
@@ -172,7 +187,7 @@ def _stage_v54_db_with_planted_rows(
     # value_list validates every update_parameter_value; the
     # H2_trade.sqlite end-to-end check exercises that path on a real
     # 18-row DB.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         defs = list(db.find_parameter_definitions(
             entity_class_name="node", name="storage_binding_method",
         ))
@@ -191,7 +206,7 @@ def _stage_v54_db_with_planted_rows(
 def _read_storage_binding_value(url: str, entity_name: str):
     """Return ``(type, parsed_value)`` for the named node's
     ``storage_binding_method`` row, or ``(None, None)`` if absent."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for pv in db.find_parameter_values(
             entity_class_name="node",
             parameter_definition_name="storage_binding_method",
@@ -204,7 +219,7 @@ def _read_storage_binding_value(url: str, entity_name: str):
 def _value_list_members(url: str, list_name: str) -> set[str]:
     """Return the set of string members of the named value_list."""
     members: set[str] = set()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for lv in db.find_list_values(parameter_value_list_name=list_name):
             members.add(from_database(lv["value"], lv["type"]))
     return members
@@ -286,14 +301,12 @@ def test_v55_post_migration_description_matches_canonical(tmp_path: Path) -> Non
     that the canonical text is, in fact, what shipped fixtures
     expose; that's what this test checks now.
     """
-    from flextool.update_flextool.db_migration.v50_v55 import _STORAGE_BINDING_METHOD_DESCRIPTION_V55
-
     url = _stage_v54_db_with_planted_rows(
         tmp_path / "v55_description.sqlite",
         rows=[],
     )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         item = db.item(
             db.mapped_table("parameter_definition"),
             entity_class_name="node",
@@ -302,12 +315,16 @@ def test_v55_post_migration_description_matches_canonical(tmp_path: Path) -> Non
         description = item["description"]
     # Database version 77 appends one sentence to the v55 text; version 78
     # puts the [choice] marker in front of it; version 82 rewrites it (the
-    # rolling storage carry), so the shipped fixture carries the v82 text.
+    # rolling storage carry) and version 87 lays it out (summary line,
+    # bullets, paragraphs), so the shipped fixture carries the v82 text as
+    # the steps from 85 on write it.
     from flextool.update_flextool.db_migration.v82 import _v82_storage_texts
-    assert description == _v82_storage_texts()[("node", "storage_binding_method")], (
+    key = ("node", "storage_binding_method")
+    expected = as_written_now(key, _v82_storage_texts()[key])
+    assert description == expected, (
         "node.storage_binding_method description does not match the "
-        "canonical (v82) text.\n"
-        f"  expected (first 80 chars): {_STORAGE_BINDING_METHOD_DESCRIPTION_V55[:80]!r}\n"
+        "canonical (v82 text, v87 layout) text.\n"
+        f"  expected (first 80 chars): {expected[:80]!r}\n"
         f"  got      (first 80 chars): {description[:80]!r}"
     )
 
@@ -359,14 +376,14 @@ def test_v55_no_rows_path(tmp_path: Path) -> None:
     must migrate cleanly: only the value_list refresh fires; the
     data-rewrite loop is a no-op and must not raise.
     """
-    url = json_to_db(_BASE_FIXTURE, tmp_path / "v55_no_rows.sqlite")
+    url = _fixture_db(tmp_path / "v55_no_rows.sqlite")
     migrate_database(url, up_to=54)
 
     # Sanity: there really are no rows at this point.  The
     # stochastics fixture is a small toy model that does not define
     # storage_binding_method on any node; if that ever changes this
     # test stops exercising the no-rows path and we want to know.
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pvs = list(db.find_parameter_values(
             entity_class_name="node",
             parameter_definition_name="storage_binding_method",

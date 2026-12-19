@@ -96,9 +96,9 @@ EXPECTED_STEP_PREVIOUS_FIRST_ROWS = {
     ("p2040_low", "t0004"): ("t0006", "t0006", "p2035_low", "t0003", 1),
 }
 
-# flex_data.dtttdt rows of design §4 (all 12; first-of-period rows
-# carry the cross-period t_previous, unlike the CSV's within-period
-# cyclic ``previous`` column — pre-existing divergence, design §3.3).
+# flex_data.dtttdt rows of design §4 (all 12).  t_previous of a period's first step is the period's own last step
+# (cyclic within the period, as the CSV's ``previous``): p2040_* t0004 -> t0006; the cross-period predecessor is in
+# d_previous / t_previous_within_solve (p2035_* t0003).
 EXPECTED_DTTTDT = [
     ("p2035_high", "t0001", "t0003", "t0003", "p2035_high", "t0003"),
     ("p2035_high", "t0002", "t0001", "t0001", "p2035_high", "t0001"),
@@ -106,10 +106,10 @@ EXPECTED_DTTTDT = [
     ("p2035_low", "t0001", "t0003", "t0003", "p2035_low", "t0003"),
     ("p2035_low", "t0002", "t0001", "t0001", "p2035_low", "t0001"),
     ("p2035_low", "t0003", "t0002", "t0002", "p2035_low", "t0002"),
-    ("p2040_high", "t0004", "t0003", "t0006", "p2035_high", "t0003"),
+    ("p2040_high", "t0004", "t0006", "t0006", "p2035_high", "t0003"),
     ("p2040_high", "t0005", "t0004", "t0004", "p2040_high", "t0004"),
     ("p2040_high", "t0006", "t0005", "t0005", "p2040_high", "t0005"),
-    ("p2040_low", "t0004", "t0003", "t0006", "p2035_low", "t0003"),
+    ("p2040_low", "t0004", "t0006", "t0006", "p2035_low", "t0003"),
     ("p2040_low", "t0005", "t0004", "t0004", "p2040_low", "t0004"),
     ("p2040_low", "t0006", "t0005", "t0005", "p2040_low", "t0005"),
 ]
@@ -279,12 +279,8 @@ def test_stoch_model_side_dtttdt(stoch_run) -> None:
 
 
 def test_stoch_csv_dtttdt_parity_guard(stoch_run, stoch_wf) -> None:
-    """§5.5 parity guard (scoped per design §3.3): dtttdt's
-    ``d_previous`` / ``t_previous_within_solve`` equal
-    step_previous.csv's ``previous_period`` / ``previous_within_solve``
-    for ALL 12 rows, and full 6-column equality holds for the 8
-    interior rows (the period labels have no rows).  (Full-frame equality is impossible: ``t_previous``
-    vs ``previous`` legitimately differ on first-of-period rows.)"""
+    """§5.5 parity guard: dtttdt equals step_previous.csv in all six columns for ALL 12 rows (the period labels
+    have no rows); a period's first step has ``t_previous`` = ``previous`` = the period's own last step."""
     data = load_scenario(stoch_run)
     dtttdt = {
         (str(r["d"]), str(r["t"])): r
@@ -292,8 +288,6 @@ def test_stoch_csv_dtttdt_parity_guard(stoch_run, stoch_wf) -> None:
     }
     sp = pl.read_csv(stoch_wf / "solve_data" / "step_previous.csv")
     assert sp.height == len(dtttdt) == 12
-    first_steps = {("p2035_high", "t0001"), ("p2035_low", "t0001"),
-                   ("p2040_high", "t0004"), ("p2040_low", "t0004")}
     for r in sp.rows(named=True):
         key = (r["period"], r["time"])
         m = dtttdt[key]
@@ -301,11 +295,10 @@ def test_stoch_csv_dtttdt_parity_guard(stoch_run, stoch_wf) -> None:
         assert str(m["t_previous_within_solve"]) == (
             r["previous_within_solve"]
         ), key
-        if key not in first_steps:
-            assert str(m["t_previous"]) == r["previous"], key
-            assert str(m["t_previous_within_timeset"]) == (
-                r["previous_within_timeset"]
-            ), key
+        assert str(m["t_previous"]) == r["previous"], key
+        assert str(m["t_previous_within_timeset"]) == (
+            r["previous_within_timeset"]
+        ), key
 
 
 def test_stoch_na_domain_and_period_branch(stoch_wf) -> None:

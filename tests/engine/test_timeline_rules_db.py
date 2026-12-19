@@ -27,7 +27,9 @@ from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
+from tests.engine.test_timeline_default_db import THREE_ROLLS, three_rolls
 from tests.engine.test_years_represented_default import SOLVE, _solve_config
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "tests.json"
 ACTIVE_SOLVE = "y2020_2day_dispatch"
@@ -371,8 +373,28 @@ def _roll_case(data: dict) -> dict:
     return _lp_snapshot()._overlay(data, name="roll_rule5b", base="fullYear_roll", values=[])
 
 
+def test_rolling_solve_without_period_timeset_builds_the_same_lp_in_three_rolls(tmp_path_factory) -> None:
+    """As the 72-roll test below, on 3 rolls (``three_rolls``): the rolls of the case without ``period_timeset``
+    build the LP of the re-rolled plain ``fullYear_roll``.  This checks ``TimelineConfig``'s Rule 5b: a roll is a
+    synthetic solve, for which ``_apply_db_overrides`` skips ``apply_derived_a``, so the DB-side default
+    (``solve_period_timesets``) does not reach the rolls' fields; ``test_db_side_mapping_equals_create_assumptive_parts``,
+    ``test_db_producers_match_the_authored_twin`` and ``test_flexdata_fields_match_the_twin_without_any_seed``
+    check it."""
+    def case_data(data):
+        data = _roll_case(data)
+        assert not [v for v in data["parameter_values"] if v[0] == "solve" and v[2] == "period_timeset"
+                    and v[1] == "dispatch_fullYear_roll"]
+        return three_rolls(data, name="roll_rule5b_3", base="roll_rule5b")
+
+    case = _build_and_run(tmp_path_factory, case_data, "roll_rule5b_3")
+    twin = _build_and_run(
+        tmp_path_factory, lambda d: three_rolls(d, name="fullYear_roll_3", base="fullYear_roll"), "fullYear_roll_3")
+    assert len(case[0]) == len(twin[0]) == THREE_ROLLS
+    _assert_same_lp(case, twin)
+
+
 @pytest.mark.slow
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_solve_without_period_timeset_builds_the_same_lp(tmp_path_factory) -> None:
     """``fullYear_roll`` without ``period_timeset`` (sole timeset ``fullYear``) builds, roll by roll, the LP of
     plain ``fullYear_roll``: the rolls (synthetic names) keep their workdir path, the parent solve gets the
@@ -461,14 +483,13 @@ def test_price_ladder_without_periods_applies_without_period_timeset(tmp_path_fa
     """A period-less ``price_ladder_annual`` expands over the Rule 5b periods: the case builds the twin's LP
     (before the fix the ladder was skipped, with a warning, and the LP lacked it).  An upgraded database prints
     the behaviour-change notice naming the commodity."""
-    from spinedb_api import DatabaseMapping
 
     case = _build_and_run(tmp_path_factory, _ladder_case, "ladder_ann_depth2")
     twin = _build_and_run(tmp_path_factory, _ladder_case, "ladder_rule5b_twin")
     _assert_same_lp(case, twin)
 
     url = _build(tmp_path_factory, _ladder_case, "ladder_notice")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name="flextool_behaviour_change:price_ladder_periods_from_solve_periods", value="77")
         db.commit_session("behaviour-change marker")
     from flextool.engine import run_chain_from_db

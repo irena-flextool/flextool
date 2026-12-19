@@ -3,8 +3,8 @@
 The realization roll is wired, so every roll of a ``within_solve`` rolling solve is a realization roll R_k: the label ``p1`` dispatches the jump on the realized branch, the forecasts ``p1_<f>`` the
 rest of the horizon from the jump end on.  The period-cyclic placeholders at the first steps of ``p1`` and of
 each ``p1_<f>`` are null (``_step_relations.null_split_placeholders``), so the build passes G1-G4 and solves.
-bind_within_period and bind_intraperiod_blocks close per path (``test_seam_steps``).  A model with a delayed unit
-gets no plan (D12) and keeps today's realization; with that gate lifted, G3 refuses a split roll with a delay.
+bind_within_period and bind_intraperiod_blocks close per path (``test_seam_steps``).  A delayed unit's flows of the
+jump reach each tail (the shift table's source period).
 
 Every expected value is derived by hand in the test's docstring.  The objective of a roll is in EUR: the operating
 cost of its steps (branch-weighted) times 8760 h / the period's timeset hours (``years_represented`` 1).
@@ -14,7 +14,9 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine import _solve_copy_models as scm
+from tests.engine._unit_db import b64_auto
 from tests.engine.realization_roll import test_trunk_sites as ts
 
 pack, pmap, nested = scm.pack, scm.pmap, scm.nested
@@ -71,6 +73,14 @@ def _unit(name: str, node: str, capacity: float, cost) -> list:
     return [["unit", name, "efficiency", pack(1.0, "float"), "init"],
             ["unit", name, "existing", pack(capacity, "float"), "init"],
             ["unit__outputNode", [name, node], "other_operational_cost", cost, "init"]]
+
+
+def _storage(name: str, capacity: float) -> tuple[list, list, list]:
+    """``(entities, active, values)`` of a storage on node *name* holding *capacity* MWh (one storage of that
+    size), in the ``init`` alternative; its other storage parameters are rows of the caller."""
+    entities, values = storage_rows(name, unit_size_energy=capacity, number_of_existing_storages=1.0, pack=b64_auto,
+                                    alternative="init", described=True)
+    return entities, [("storage", name)], values
 
 
 def _node(name: str, node_type: str, inflow) -> list:
@@ -177,11 +187,12 @@ def _tw1(w_b: float, *, storage: list | None = None, delay: bool = False) -> dic
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
-    active = [("node", "elec"), ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
-    values = [*_node("elec", "storage", pack(-1.0, "float")),
-              ["node", "elec", "existing", pack(1.0, "float"), "init"],
-              ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-              ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+    s_entities, s_active, s_values = _storage("elec", 1.0)
+    entities += s_entities
+    active = [("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind")]
+    values = [*_node("elec", "balance", pack(-1.0, "float")), *s_values,
+              ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+              ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
               *_unit("gas", "elec", 2.0, {"t01": 10.0, "t02": 30.0}), *_unit("peak", "elec", 10.0, 30.0),
               *_unit("wind", "elec", 1.0, 0.0),
               ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
@@ -222,7 +233,7 @@ def test_forecasts_continue_from_the_last_jump_step(tmp_path, monkeypatch, w_b, 
         ts._rows(d.dt_ramp_link, "d", "t", "d_previous", "t_previous"))
     first = list(steps.values())[0]
     assert _value(first.solution.value("v_state"), n="elec", d="p1", t="t01") == pytest.approx(state, abs=1e-9)
-    assert _value(first.handoff.roll_end_state, node="elec") == pytest.approx(state, abs=1e-9)
+    assert _value(first.realized_end.roll_end_state, node="elec") == pytest.approx(state, abs=1e-9)
     assert _objectives(steps) == pytest.approx(objectives, rel=1e-9, abs=1e-6)
     change = _storage_change(steps, tmp_path)
     assert change.node_state_change_dt.loc[("p1", "t01"), "elec"] == pytest.approx(state, abs=1e-9)
@@ -305,8 +316,8 @@ def test_label_cells_cost_at_weight_one(tmp_path, monkeypatch):
 # Cyclic storage and blocks close per path (test_seam_steps has the multi-roll cases); a delay gets no plan.
 # ---------------------------------------------------------------------------
 
-_WITHIN_PERIOD = [["node", "elec", "storage_binding_method", pack("bind_within_period", "str"), "init"]]
-_BLOCKS = [["node", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"]]
+_WITHIN_PERIOD = [["storage", "elec", "storage_binding_method", pack("bind_within_period", "str"), "init"]]
+_BLOCKS = [["storage", "elec", "storage_binding_method", pack("bind_intraperiod_blocks", "str"), "init"]]
 _PATH_END = {"storage_split_path_end[elec,p1_A,t02,p1_B,t02]": {"v_state[elec,p1_A,t02]": 1.0,
                                                                 "v_state[elec,p1_B,t02]": -1.0}}
 
@@ -359,45 +370,25 @@ def test_split_roll_with_blocks_loops_each_path(tmp_path, monkeypatch):
     assert _value(first.solution.value("v_state"), n="elec", d="p1", t="t01") == pytest.approx(1.0, abs=1e-9)
 
 
-def test_split_roll_with_a_delay_is_refused(tmp_path, monkeypatch):
-    """T-w1 with a 1 h unit delay and the D12 gate lifted (``delayed_units`` empty): G3 refuses roll 0, not a
-    different LP.  The delay wraps the flow of p1's only step back into p1 (it must reach each tail)."""
-    from flextool.engine.solve import _realization_tail
-
-    monkeypatch.setattr(_realization_tail, "delayed_units", lambda solve_cfg: [])
-    with pytest.raises(RuntimeError, match=r"Internal error: dtt__delay_duration on period '\w+' of roll '\w+' is "
-                                           r"not path-aware"):
-        _run(_tw1(0.5, delay=True), tmp_path, monkeypatch)
-
-
-def test_a_delay_keeps_todays_realization(tmp_path, monkeypatch, caplog):
-    """D12: a model with a delayed unit gives no solve a realization-roll plan, even with the plan live, so the
-    rolling ``within_solve`` solve keeps today's realization solve (``st__realized_dispatch`` after each roll), and
-    note W-0594 names the solve and the unit once.  test_trunk_sites' model (jump 2, horizon 4, forecasts made at
-    t01, t03, t05, which today's fans need) with ``gen`` taking its input from node ``fuel`` with a 1 h delay."""
-    import logging
-
-    from flextool.engine.solve._run_model import _native_run_model
-
-    spec = ts._spec(real_at=ts.OVERLAP, forecast_at=ts.OVERLAP)
-    spec["entities"] += [["node", "fuel", None], ["unit__inputNode", ["gen", "fuel"], None]]
-    spec["entity_alternatives"].append(["node", ["fuel"], "init", True])
-    spec["parameter_values"] += [*_node("fuel", "balance", pack(100.0, "float")),
-                                 ["unit", "gen", "delay", pack(1.0, "float"), "init"]]
-    ts._live_plan(monkeypatch)
-    live = _native_run_model._roll_tail_plans
-    plans: list = []
-
-    def recording(solve_cfg, rolls, timelines):
-        plans.append((dict(rolls), live(solve_cfg, rolls, timelines)))
-        return plans[-1][1]
-
-    monkeypatch.setattr(_native_run_model, "_roll_tail_plans", recording)
-    caplog.set_level(logging.INFO)
-    built, steps = scm.run_spec(spec, tmp_path)
-    assert plans == [({}, {})]
-    names = [s for s, _, _ in built]
-    assert any("__realized_dispatch" in s for s in names) and any("__realized_dispatch" not in s for s in names)
-    notes = [r.getMessage() for r in caplog.records if "[W-0594]" in r.getMessage()]
-    assert notes == ["Note: solve 'st' has delayed units: each jump is realized without look-ahead ('gen') "
-                     "[W-0594]"], notes
+def test_split_roll_with_a_delay_crosses_from_the_label_to_each_tail(tmp_path, monkeypatch):
+    """T-w1 with a 1 h delay on ``peak`` (input from node ``fuel``): R_0 = p1 t01 (jump) + p1_A / p1_B t02 (tails), R_1
+    = p1 t02.  The fuel that ``peak`` takes in the jump (p1, t01) arrives one hour later in each tail: the shift rows
+    of R_0 are exactly (p1, t01) → (p1_A, t02) and (p1, t01) → (p1_B, t02), share 1 (no wrap into p1's own step, the
+    tails' fuel falls after the horizon).  Hand values (efficiency 1): peak's output at (p1, t01) is 0 (nothing
+    before the model start), at each tail's t02 the fuel of (p1, t01); in R_1 its output at (p1, t02) is the fuel R_0
+    realized at (p1, t01), the constant of the realized history."""
+    built, steps, datas = _run(_tw1(0.5, delay=True), tmp_path, monkeypatch)
+    assert len(built) == 2 and not any("__realized_dispatch" in s for s, _, _ in built)
+    shifts = datas[0].dtt__delay_duration
+    assert sorted(shifts.select(pl.col(c).cast(pl.Utf8) for c in ("d_source", "t_source", "d", "t_sink")).rows()) == [
+        ("p1", "t01", "p1_A", "t02"), ("p1", "t01", "p1_B", "t02")]
+    assert shifts["share"].to_list() == [1.0, 1.0]
+    r0, r1 = list(steps.values())
+    flows = r0.solution.value("v_flow")
+    fuel = _value(flows, p="peak", source="fuel", d="p1", t="t01")
+    assert _value(flows, p="peak", sink="elec", d="p1", t="t01") == pytest.approx(0.0, abs=1e-9)
+    for tail in ("p1_A", "p1_B"):
+        assert _value(flows, p="peak", sink="elec", d=tail, t="t02") == pytest.approx(fuel, abs=1e-6)
+    assert datas[1].p_delay_history_input is not None
+    out = _value(r1.solution.value("v_flow"), p="peak", sink="elec", d="p1", t="t02")
+    assert out == pytest.approx(fuel, abs=1e-6)

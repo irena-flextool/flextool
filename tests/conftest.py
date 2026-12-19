@@ -46,6 +46,7 @@ os.environ.setdefault("FLEXTOOL_AUTOSCALE_STRICT", "1")
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 from collections.abc import Iterator
@@ -100,7 +101,7 @@ if _CONSTRAINTS_CONFTEST.exists() and (
     _spec.loader.exec_module(_constraints_module)
 
 # ``coded_log``: the coded warnings of a test (tests/_support/coded_warnings.py).
-pytest_plugins = ["_engine_constraints_conftest", "tests._support.coded_warnings"]
+pytest_plugins = ["_engine_constraints_conftest", "tests._support.coded_warnings", "tests._support.watchdog"]
 REPO_ROOT = TEST_DIR.parent
 
 # Make db_utils importable from this directory
@@ -200,17 +201,9 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    # Materialize canonical example/template SQLites (templates/examples.sqlite,
-    # how to example databases/*.sqlite, ...) from their JSON sources so tests
-    # that reference these paths directly work on a fresh clone.  Idempotent —
-    # skips files already present in the working tree at the current FlexTool
-    # version, and rebuilds an older one (the engine refuses it).  Tests that need a
-    # guaranteed-current SQLite (e.g. after a ``FLEXTOOL_DB_VERSION`` bump
-    # invalidates the on-disk copy) should build their own from the JSON
-    # source under ``tmp_path`` rather than mutating these user-facing files.
-    from flextool.update_flextool.canonical_databases import materialize
-    materialize(overwrite=False)
-
+    # The canonical example SQLites of the checkout (templates/examples.sqlite, how to example databases/*.sqlite)
+    # are the user's: the suite never materializes or rebuilds them.  A test builds its copy from the JSON source in
+    # tmp_path (``examples_db_path``).
     config.addinivalue_line(
         "markers", "smoke: fast Layer-1 scenarios for the per-commit gate"
     )
@@ -274,7 +267,15 @@ def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
     """Skip opt-in GUI display tests by default; keep only them with
-    --gui-only; honor --regenerate filtering."""
+    --gui-only; skip ``release_only`` tests unless ``-m`` names the marker;
+    honor --regenerate filtering."""
+    # The addopts ``-m`` deselects release_only, but a command-line ``-m`` replaces it (CI's ``-m smoke``, the
+    # shards' ``-m``), so they are also skipped unless the expression names ``release_only``.
+    if not re.search(r"\brelease_only\b", config.getoption("markexpr", "") or ""):
+        skip_release = pytest.mark.skip(reason="release_only: run at a minor release with -m release_only")
+        for item in items:
+            if item.get_closest_marker("release_only") is not None:
+                item.add_marker(skip_release)
     if config.getoption("--gui-only", default=False):
         kept = [item for item in items if _is_gui_display_test(item)]
         dropped = [item for item in items if not _is_gui_display_test(item)]
@@ -483,13 +484,16 @@ def lh2_master_build_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
     spec["entity_alternatives"].append(
         ["unit__outputNode", ["liquefier_B", "lh2_A"], alt, True])
     spec["parameter_values"] += [
-        ["node", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["node", "lh2_B", "invest_cost", _val(40.0), alt],
+        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
         ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
          alt],
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["node", "lh2_B", "lifetime_technical", _val(20.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        # The lifetime_method default before data version 86.
+        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
     ]
     root = tmp_path_factory.mktemp("db_lh2mb")
     json_path = root / "lh2_master_build.json"
@@ -534,13 +538,16 @@ def lh2_master_hourly_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
                 "float" if isinstance(v, float) else "str"]
 
     spec["parameter_values"] += [
-        ["node", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
-        ["node", "lh2_B", "invest_cost", _val(40.0), alt],
+        ["storage", "lh2_B", "invest_method", _val("invest_no_limit"), alt],
+        ["storage", "lh2_B", "invest_cost_energy", _val(40.0), alt],
         ["unit", "liquefier_B", "invest_method", _val("invest_no_limit"),
          alt],
         ["unit", "liquefier_B", "invest_cost", _val(25.0), alt],
-        ["node", "lh2_B", "lifetime_technical", _val(20.0), alt],
+        ["storage", "lh2_B", "lifetime_technical", _val(20.0), alt],
         ["unit", "liquefier_B", "lifetime_technical", _val(20.0), alt],
+        # The lifetime_method default before data version 86.
+        ["storage", "lh2_B", "lifetime_method", _val("reinvest_automatic"), alt],
+        ["unit", "liquefier_B", "lifetime_method", _val("reinvest_automatic"), alt],
         # Small DISTINCT flow costs on the (potential) coupling
         # connections: the pure-hourly storage coupling is otherwise
         # heavily degenerate (flat optimal-flow faces), which gives the
@@ -838,39 +845,19 @@ def case14_db_url(tmp_path_factory: pytest.TempPathFactory) -> str:
 
 @pytest.fixture(scope="session")
 def examples_db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Session-scoped ISOLATED copy of ``templates/examples.sqlite``.
+    """Session-scoped ``examples.sqlite`` built from its canonical JSON (``templates_examples.json``) in tmp.
 
-    Several test files read the checked-in ``templates/examples.sqlite``
-    directly.  Under ``-n auto --dist loadfile`` those files run on
-    DIFFERENT xdist workers, so multiple worker PROCESSES open the SAME
-    sqlite file concurrently.  On Windows, sqlite lock contention on a
-    shared file can block indefinitely, and ``pytest-timeout`` (900s,
-    ``thread`` method) cannot interrupt a native lock wait — the job then
-    hangs until GitHub's 6h cap cancels it (observed:
-    ``test_parameter_group_coverage`` hung ~3h48m on windows-3.12).  It
-    also violates CLAUDE.md invariant #3 (tests must not read a
-    checked-in ``.sqlite``).
-
-    This fixture copies the materialized template to a per-worker temp
-    path so no two workers ever touch the same file.  Session scope +
-    ``tmp_path_factory`` yields exactly one copy per xdist worker (the
-    factory's basetemp is made unique per worker by pytest-xdist), which
-    removes all cross-worker contention while copying only once per
-    worker; a copy is byte-identical, so every reader's assertions are
-    unchanged.  Session scope also lets module-scoped consumer fixtures
-    depend on it without a ScopeMismatch.
+    One per xdist worker (``tmp_path_factory``'s basetemp is unique per worker), so no two workers open one SQLite
+    file (a Windows lock wait that ``pytest-timeout`` cannot interrupt hung a shard for hours), and the checkout's
+    ``templates/examples.sqlite`` is never read or written (invariant 3).  Session scope also lets module-scoped
+    consumer fixtures depend on it without a ScopeMismatch.
     """
-    src = REPO_ROOT / "templates" / "examples.sqlite"
-    if not src.is_file():
-        # pytest_configure normally materializes this from JSON; be
-        # defensive in case a caller invokes the fixture without that
-        # hook, or the file was removed mid-session.
-        from flextool.update_flextool.canonical_databases import materialize
-        materialize(overwrite=False)
-    if not src.is_file():
-        pytest.skip(f"templates/examples.sqlite not available at {src}")
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    src = package_data_path("schemas/canonical_databases/templates_examples.json")
     dest = tmp_path_factory.mktemp("examples_db_copy") / "examples.sqlite"
-    shutil.copy(src, dest)
+    initialize_database(str(src), str(dest))
     return dest
 
 
@@ -1078,6 +1065,30 @@ def _user_folders_stay_redirected() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _normal_build_by_default() -> Iterator[str]:
+    """Each test runs in-process as a normal build: ``project_paths.TEST_BUILD_TAG`` empty and the test-build switch
+    (``project_paths.ENV_VAR``) unset, on every branch; a test of the test-build mode sets the tag and the switch
+    itself.  A command the test runs in-process (``flextool-assistant``'s ``main``) may switch the mode on for its
+    own process, which here is the test process: both are put back after the test, so the later tests never see the
+    test build's names.  Processes a test starts read the build's own tag from the source."""
+    from flextool import project_paths
+
+    build_tag = project_paths.TEST_BUILD_TAG
+    project_paths.TEST_BUILD_TAG = ""
+    os.environ.pop(project_paths.ENV_VAR, None)
+    yield build_tag
+    project_paths.TEST_BUILD_TAG = build_tag
+    os.environ.pop(project_paths.ENV_VAR, None)
+
+
+@pytest.fixture
+def source_build_tag(_normal_build_by_default: str) -> str:
+    """The ``project_paths.TEST_BUILD_TAG`` of the source: the tag of a FlexTool process the test starts (in the
+    test process it is empty)."""
+    return _normal_build_by_default
+
+
+@pytest.fixture(autouse=True)
 def _reset_global_axis_enums() -> None:
     """Reset the cascade-wide axis_enums ContextVar before every test.
 
@@ -1094,7 +1105,7 @@ def _reset_global_axis_enums() -> None:
     ``autouse=True`` version of this fixture covering tests in that
     subtree.  SCEN-3 (``test_examples_scenario_solves[test_a_lot]``
     passes alone, fails in full sweep) hypothesised that polluters
-    from OUTSIDE ``tests/engine/`` (e.g. ``test_scenarios.py``,
+    from OUTSIDE ``tests/engine/`` (e.g. ``test_scenarios_*.py``,
     ``test_xlsx_workflow.py``, ``model/test_examples_e2e.py``) leak
     axis_enums state into subsequent tests because the local fixture
     didn't cover them.  Lifting the reset to the top-level conftest

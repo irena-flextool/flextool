@@ -65,12 +65,18 @@ def _declare_variables(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # vq_state_up[n,d,t], vq_state_down[n,d,t] ≥ 0
     #   ∀ n ∈ nodeBalance ∪ nodeBalancePeriod, (d,t) ∈ dt
+    #   (vq_state_up: n ∉ nodeBalance_penalty_up_off; vq_state_down: n ∉ nodeBalance_penalty_down_off)
     # Balance slack in MW (shortfall / surplus); enters the balance times
     # step_duration and is penalised in the objective.  Nodes with
     # penalty_method = off have none, so their balance is a hard equality.
+    # The internal state node of a built-in storage has one only on the side
+    # its inflow needs (penalty_method up_only / down_only).
     slack_idx = _balance_slack_index(b)
-    b.vq_state_up = m.add_var("vq_state_up", ("n", "d", "t"), slack_idx, lower=0.0)
-    b.vq_state_down = m.add_var("vq_state_down", ("n", "d", "t"), slack_idx, lower=0.0)
+    b.vq_state_up = m.add_var("vq_state_up", ("n", "d", "t"),
+                              _without_nodes(slack_idx, getattr(d, "nodeBalance_penalty_up_off", None)), lower=0.0)
+    b.vq_state_down = m.add_var("vq_state_down", ("n", "d", "t"),
+                                _without_nodes(slack_idx, getattr(d, "nodeBalance_penalty_down_off", None)),
+                                lower=0.0)
 
     # ─── VAR. ─── v_state ────────────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
@@ -81,20 +87,28 @@ def _declare_variables(b: _Build) -> None:
     if b.has_storage:
         b.v_state = m.add_var("v_state", ("n", "d", "t"), b.nodeState_dt, lower=0.0)
 
-    # ─── VAR. ─── v_state_inter / v_state_rp_start ───────────────────────────
+    # ─── VAR. ─── v_state_inter / v_state_rp_start / v_state_rp_max / v_state_rp_min ─
     # ─────────────────────────────────────────────────────────────────────────
     # v_state_inter[n,d,b] ≥ 0        ∀ n ∈ nodeState_rp, (d,b) ∈ rp_base_period
     # v_state_rp_start[n,d,t] ≥ 0     ∀ n ∈ nodeState_rp, (d,t) ∈ rp_block_first
+    # v_state_rp_max[n,d,t,k] ≥ 0, v_state_rp_min[n,d,t,k] ≥ 0
+    #   ∀ n ∈ nodeState_rp, (d,t,k) ∈ rp_block_windows (t = the block's first step, k = a window of the block)
     # Representative-period storage, in state units: the state at the end of
-    # base period b of period d, and the free starting state of each
-    # representative block.  Every period has its own base periods (two
-    # periods may share base-period names).  Upper bounds are the rows
-    # rp_inter_period_max_state and maxState_rp_start.
+    # base period b of period d, the free starting state of each
+    # representative block, and the highest and lowest state of each window of
+    # a block (its envelope; _rp_storage).  Every period has its own base
+    # periods (two periods may share base-period names).  Upper bounds are the
+    # rows rp_inter_period_max_state, maxState_rp_start and rp_block_max_state;
+    # the block states lie within the envelope (rp_block_state_max / _min).
     if b.has_rp:
         b.v_state_inter = m.add_var("v_state_inter", ("n", "d", "b"),
                                     d.nodeState_rp.join(d.rp_base_period_set, how="cross").select("n", "d", "b"),
                                     lower=0.0)
         b.v_state_rp_start = m.add_var("v_state_rp_start", ("n", "d", "t"), b.rp_start_idx, lower=0.0)
+        if _has_rows(b.rp_block_windows):
+            envelope = d.nodeState_rp.join(b.rp_block_windows, how="cross").select("n", "d", "t", "k")
+            b.v_state_rp_max = m.add_var("v_state_rp_max", ("n", "d", "t", "k"), envelope, lower=0.0)
+            b.v_state_rp_min = m.add_var("v_state_rp_min", ("n", "d", "t", "k"), envelope, lower=0.0)
 
     # Unit commitment (v_online, v_startup, v_shutdown): declared by _online.
     _online.add_variables(b)
@@ -163,14 +177,17 @@ def _balance_slack_index(b: _Build) -> pl.DataFrame:
                 period_dt = period_dt.with_columns(
                     pl.col(col).cast(ref_schema[col], strict=False))
         idx = pl.concat([b.nodeBalance_dt, period_dt]).unique()
-    penalty_off = getattr(d, "nodeBalance_penalty_off", None)
-    if _has_rows(penalty_off):
-        off_n = penalty_off.select("n")
-        if off_n.schema["n"] != idx.schema["n"]:
-            off_n = off_n.with_columns(
-                pl.col("n").cast(idx.schema["n"], strict=False))
-        idx = idx.join(off_n, on="n", how="anti")
-    return idx
+    return _without_nodes(idx, getattr(d, "nodeBalance_penalty_off", None))
+
+
+def _without_nodes(idx: pl.DataFrame, nodes: pl.DataFrame | None) -> pl.DataFrame:
+    """*idx* without the rows of the nodes in *nodes* (a set ``(n,)``; None or empty: *idx* itself)."""
+    if not _has_rows(nodes):
+        return idx
+    off_n = nodes.select("n")
+    if off_n.schema["n"] != idx.schema["n"]:
+        off_n = off_n.with_columns(pl.col("n").cast(idx.schema["n"], strict=False))
+    return idx.join(off_n, on="n", how="anti")
 
 
 # ---------------------------------------------------------------------------

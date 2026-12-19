@@ -74,7 +74,7 @@ in `flextool.engine.preprocess._provider_keys`; import as
 | `K.HANDOFF_DIVEST_CUMULATIVE` | Cumulative divestments carried forward | `entity, value` |
 | `K.HANDOFF_ROLL_END_STATE` | End-of-horizon storage state (downward roll) | `node, value` |
 | `K.HANDOFF_UPWARD_ROLL_END_STATE` | End-of-horizon storage state (upward roll) | `node, value` |
-| `K.HANDOFF_CUMULATIVE_CO2` | Cumulative CO2 per group/period for the next emission cap | `group, period, value` |
+| `K.HANDOFF_CUMULATIVE_CO2` | Cumulative CO2 per group/period for the next emission cap | `group, period, value, represented` |
 | `K.HANDOFF_CUMULATIVE_COMMODITY` | Cumulative commodity-ladder realised MWh | `commodity, tier, period, p_ladder_cum_realized_mwh` |
 | `K.HANDOFF_CUM_SIM_HOURS` | Cumulative simulated hours per period (commodity ladder denominator) | `period, p_ladder_cum_sim_hours` |
 | `K.HANDOFF_FIX_STORAGE_QUANTITY` | Fixed storage quantity at specific steps | `node, period, step, p_fix_storage_quantity` |
@@ -87,41 +87,39 @@ read as `Utf8` and cast on consumption (the legacy CSV-roundtrip
 contract). Building the frame as numeric `Float64` also works — polars
 casts on the consumer side. Match the natural handoff carrier's schema
 if in doubt; the easiest pattern is to start from a captured
-`SolveHandoff.<field>` frame and transform it (see the example below).
+`SolveHandoff.<field>` (or `OrchestrationStep.realized_end.<field>`) frame and transform it (see the example below).
 
 ## Lifecycle
 
 At the start of each sub-solve iteration, the orchestrator runs the
 following steps in order:
 
-1. **Sequential handoff translation.** The previous sub-solve's
-   `SolveHandoff` is fanned into `handoff/*` Provider keys
-   (`translate_handoff_to_provider`). A realised-dispatch roll takes
-   only `PIN_FIELDS` from its UC roll and `ROLL_FORWARD_FIELDS` from the
-   previous dispatch roll.
-2. **Parent handoff translation.** In nested cascades, the parent's
-   handoff is translated next, `PIN_FIELDS` only (realised investment /
-   existing / divest, fixed online, the nested storage fixes).
-3. **Routed carriers.** The carriers tied to the realised end — the
-   storage state (`handoff/roll_end_state`, `handoff/upward_roll_end_state`)
-   and the step carriers (online state, last flow, last step, online
-   history) — are written by the carry router (`solve/_carry_routing.py`):
-   the latest state realised before this sub-solve at its nesting level or
-   deeper, or empty when the sub-solve is the first of its level. The
-   running totals (`cumulative_*`, `cum_sim_hours`) are not routed: every
-   sub-solve passes them on, so they come from the sequential predecessor.
-4. **Override callable.** If `state.override_provider` is non-`None`,
+1. **Handoff translation.** One `SolveHandoff` (the investment chain
+   and the nested storage plans) is fanned into `handoff/*` Provider keys
+   (`translate_handoff_to_provider`): a nested sub-solve's parent's,
+   any other sub-solve's previous one's (a realization solve: the solve
+   it realizes).
+2. **Realized timeline.** The end states — the storage level
+   (`handoff/roll_end_state`, `handoff/upward_roll_end_state`), the step
+   group (online state, last flow, last step, online history) and the
+   window and holding states — come from the run's realized timeline
+   (`solve/_realized_timeline.py`, `RealizedTimeline.state_at`): the latest
+   end realised before this sub-solve at its nesting level or deeper, or
+   empty when the sub-solve is the first of its level.  The running totals
+   (`cumulative_*`, `cum_sim_hours`) are what the sub-solves before this
+   one realized, from the same store.
+3. **Override callable.** If `state.override_provider` is non-`None`,
    it is invoked. The returned dict is fanned into the parallel
    `override/*` Provider keys
    (`translate_overrides_to_provider`).
-5. **Preprocessing.** Per-solve preprocessing reads handoff values via
+4. **Preprocessing.** Per-solve preprocessing reads handoff values via
    `read_handoff_frame`, which checks the `override/*` slot first and
    falls back to `handoff/*`. Consumers stay key-stable.
-6. **Solve.** The LP is built (cold) or updated (warm) and dispatched
+5. **Solve.** The LP is built (cold) or updated (warm) and dispatched
    to the solver.
-7. **Produced handoff.** After the solve, the sub-solve's own
-   `SolveHandoff` is written under `produced_handoff/*`
-   (`translate_produced_handoff_to_provider`). The `handoff/*` keys keep
+6. **Produced handoff.** After the solve, the sub-solve's own
+   `SolveHandoff` and realized end are written under `produced_handoff/*`
+   (`translate_produced_handoff_to_provider`, `translate_end_to_provider`). The `handoff/*` keys keep
    the values the solve consumed, so a LP rebuilt from the post-solve
    provider is the LP that was solved; read `produced_handoff/*` for what
    the solve passes on (e.g. a roll's final running totals).

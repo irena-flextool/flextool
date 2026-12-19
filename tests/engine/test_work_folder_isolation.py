@@ -63,7 +63,7 @@ def _var_names(step) -> set[str]:
 def test_stale_dump_does_not_change_the_model(tmp_path_factory: pytest.TempPathFactory) -> None:
     url_a, scen_a = make_db(
         tmp_path_factory, alt="iso_exact", base_chain=NET_CHAIN,
-        values=[["connection", CONN, "transfer_method", b64("exact", "str")]],
+        values=[["connection", CONN, "transfer_method", b64("exclusive_mip", "str")]],
     )
     url_b, scen_b = make_db(
         tmp_path_factory, alt="iso_regular", base_chain=NET_CHAIN,

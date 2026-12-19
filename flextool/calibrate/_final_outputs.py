@@ -31,6 +31,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from flextool import project_paths
+
 # The formats this post-loop step can regenerate from parquet. ``parquet`` is
 # excluded on purpose (already present); the rest are the regular output
 # formats a normal run would emit.
@@ -80,7 +82,7 @@ def write_final_outputs(
         return []
 
     out_root = Path(out_root)
-    parquet_dir = out_root / "output_parquet" / scenario
+    parquet_dir = project_paths.parquet_dir(out_root) / scenario
     if not parquet_dir.is_dir():
         raise FileNotFoundError(
             f"no parquet output to replay for scenario '{scenario}': "

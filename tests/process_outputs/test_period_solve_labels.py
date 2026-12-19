@@ -46,3 +46,13 @@ def test_investment_tables_name_the_investment_solve() -> None:
     assert period_solve_labels(dispatch, invest, table="unit_outputNode_d_ee") == {
         "p2020": "dispatch", "p2025": "dispatch"}
     assert period_solve_labels(dispatch, invest) == {"p2020": "dispatch", "p2025": "dispatch"}
+
+
+def test_a_period_without_dispatch_is_named_by_its_investment_solve() -> None:
+    """p2035 is realized for its investments only (a Benders solve without its final solve result): every table
+    names it by that solve; p2030's dispatch label is unchanged in a dispatch table."""
+    dispatch = _sp([("dispatch", "p2030")])
+    invest = _sp([("benders", "p2035")])
+    assert period_solve_labels(dispatch, invest) == {"p2030": "dispatch", "p2035": "benders"}
+    assert period_solve_labels(dispatch, invest, table="unit_capacity_ed_p") == {
+        "p2030": "dispatch", "p2035": "benders"}

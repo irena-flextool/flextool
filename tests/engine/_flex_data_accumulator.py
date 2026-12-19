@@ -50,7 +50,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "group_co2_max_total.csv",
     "optional_yes.csv",
     "reserve__upDown__group.csv",
-    "group_loss_share.csv",
     "def_optional_yes.csv",
     "process_delayed.csv",
     "period_solve.csv",
@@ -75,12 +74,11 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "group_entity.csv",
     "process_delayed__duration.csv",
     "process__sink_nonSync.csv",
-    "entity__lifetime_method.csv",
     "process__ct_method.csv",
     "process__startup_method.csv",
     "node__inflow_method.csv",
     "node__storage_binding_method.csv",
-    "node__storage_nested_fix_method.csv",
+    "node__storage_nested_method.csv",
     "node__penalty_method.csv",
     "commodity_node_co2.csv",
     "process__group_inside_group_nonSync.csv",
@@ -149,8 +147,8 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     # used to live here as a guaranteed empty-seed contract; Phase 1b of
     # specs/provider_consolidation.md retired the empty seed.  The
     # post-solve accumulator computed by
-    # ``compute_co2_rolling_accumulator`` still flows through the
-    # handoff/Provider plumbing when it fires, but single-solve
+    # ``co2_realized_increment`` flows through the run's realized timeline and the
+    # Provider plumbing when it fires, but single-solve
     # scenarios never run that path — so the basename is conditional,
     # not part of the expected_basenames contract.
     # _pdt_params — Phase E-b lifted streamed writers
@@ -246,7 +244,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "first_timesteps.csv",
     "last_timesteps.csv",
     "realized_dispatch.csv",
-    "fix_storage_timesteps.csv",
+    "plan_timesteps.csv",
     "period__branch.csv",
     "solve_branch_weight.csv",
     "solve_branch__time_branch.csv",
@@ -260,7 +258,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     # — consumers fall through to ``_read_csv``'s empty-frame default
     # on first-roll Provider miss, and subsequent rolls receive
     # populated frames via ``_fan_out_ladder_accumulators`` /
-    # ``compute_co2_rolling_accumulator`` (via the handoff plumbing).
+    # the run's realized timeline (``translate_totals_to_provider``).
     # Listing those basenames in ``expected_basenames`` would re-
     # introduce the contract surface we just retired.
     "fix_storage_price.csv",
@@ -274,8 +272,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "timesets__timeline.csv",
     "p_use_row_scaling.csv",
     "scale_the_objective.csv",
-    "delay_duration.csv",
-    "dtt__delay_duration.csv",
     "rp_weights.csv",
     "rp_base_chain.csv",
     "rp_base_first.csv",
@@ -309,7 +305,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "rp_rep_period_set.csv",
     "period_block_set.csv",
     "dtt_set.csv",
-    "d_fix_storage_period_set.csv",
     "period_set.csv",
     "periodAll_set.csv",
     "block_set.csv",

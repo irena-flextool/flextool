@@ -117,7 +117,7 @@ class SolveResult:
     solves: list = field(default_factory=list)
     complete_solves: dict = field(default_factory=dict)
     active_time_lists: dict = field(default_factory=dict)
-    fix_storage_time_lists: dict = field(default_factory=dict)
+    plan_time_lists: dict = field(default_factory=dict)
     realized_time_lists: dict = field(default_factory=dict)
     parent_roll_lists: dict = field(default_factory=dict)
 
@@ -188,6 +188,9 @@ class RunnerState:
     # behaviour; opt-in by setting ``state.handoffs = {}``.  See
     # ``audit/handoff_csv_retirement.md`` for the migration plan.
     handoffs: "dict[str, SolveHandoff] | None" = None
+    # The run's realized history (``solve._realized_timeline.RealizedTimeline``): ``_run_model`` builds it before the
+    # first sub-solve, the cascade writes each sub-solve's realized totals into it.  ``None`` outside a run.
+    realized_timeline: object | None = None
     # Phase 5b — external override provider.  When set, the runner
     # invokes this callable at iteration start (after the sequential
     # + parent handoff translators) and fans the returned dict into
@@ -226,9 +229,20 @@ class RunnerState:
     # solve iteration.
     current_provider: object | None = None
     # The processes the solve that produced the routed roll-forward carriers of the current sub-solve left without
-    # online variables (``SolveHandoff.online_left_out``, set by ``_run_model`` with the routing): only their carried
+    # online variables (``RealizedEnd.online_left_out``, set by ``_run_model`` from the carried end state): only their carried
     # ramp flow starts cold; any other missing online carry raises.
     current_carry_online_left_out: frozenset = frozenset()
+    # The current sub-solve's roll of a market stage (``_market_clock.StageRoll``, set by ``_run_model``; ``None`` for
+    # any other sub-solve) and the fixes the cascade lowered to its data or released when it loaded it
+    # (``flex_data._fix_caps``: ``{"lowered": …, "released": …}``), which the cascade writes back to the fixes of the
+    # realized timeline after the roll solves (``solve._fix_ledger.close_market_roll``).
+    current_market_roll: object | None = None
+    current_fix_lowered: dict | None = None
+    # The clock of each market design of the run (``_market_clock.DesignClock``, placed on the step clock) and the
+    # run's market report (``engine.output._market_report.MarketReport``; ``None`` without a market design), set by
+    # ``_run_model``.
+    market_clocks: dict = field(default_factory=dict)
+    market_report: object | None = None
     # Per-level Provider cache — keyed by :func:`compute_level_key`.
     # The orchestration loop populates this so sub-solves at the same
     # "level" (matching LP matrix shape) share a :class:`FlexDataProvider`.

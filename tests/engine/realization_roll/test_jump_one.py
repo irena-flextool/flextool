@@ -1,11 +1,13 @@
-"""Jump = 1 step (design rev 7.1 §4 toy, §8.2 T-w2, §8.3 T-sd1 / T-b5 / T-b6 / T-a2): both realization methods.
+"""Jump = 1 step (design rev 7.1 §4 toy, §8.2 T-w2, §8.3 T-sd1 / T-b5 / T-b6 / T-a2): a rolling ``within_solve``
+solve and the two-stage market design that a rolling ``separate_dispatch`` solve becomes in data version 88 (the
+stages ``st_uc``, fixing the units online of the group ``fix_in_uc`` = {coal}, and ``st_dispatch``).
 
 Model (``_toy``): one period ``p1`` on t01-t04 (1 h steps, ``years_represented`` 1: factor 8760 / 4 = 2190 per
 step), a rolling solve ``st`` with jump 1 and horizon 2: roll r = t_{r+1}-t_{r+2} (r = 0..2), roll 3 = t04 (the
 horizon cut at the timeline end).  Node ``elec`` demand 10 MW.  ``wind`` 10 MW, upper-limit profile ``wp`` (in the
 stochastic group): realized ``R`` 0.5 at every step (authored once, at t01); forecast ``upper`` (weight 1) made at
 t_k is 0.80 + 0.01k at every step it covers (t_k..t04), ``lower`` (weight 3) 0.20 + 0.01k; made at t02, t03, t04
-(``within_solve``) and also at t01 (``separate_dispatch``, whose solve (1) of roll 0 fans from t01).  ``coal``: two
+(``within_solve``) and also at t01 (the market design, whose stochastic stage's roll 0 fans from t01).  ``coal``: two
 integer units of 5 MW (``virtual_unitsize`` 5, ``existing`` 2), 20 EUR/MWh, ``startup_cost`` 1 EUR/MW (5 EUR per
 unit start), no min load (except T-a2).
 
@@ -18,7 +20,7 @@ Hand rules used below (weights 1 / 3 -> 0.25 / 0.75):
   roll continues from 2 units online (no start).  If the carry were lost, roll r+1 would pay 1.75 x 5 EUR more.
 * Realization roll r < 3 (R_r): 100 + 130 - 2(r+2) = 226, 224, 222 EUR -> 494 940, 490 560, 486 180; roll 3 is its
   jump only (deterministic on R): 100 -> 219 000.
-* ``separate_dispatch`` solve (1) of roll r (r < 3): both steps on the forecasts made at t_{r+1}, units online tied
+* The stochastic stage's roll r (r < 3): both steps on the forecasts made at t_{r+1}, units online tied
   at t_{r+1} (2: the lower forecast needs 2): 2 x (130 - 2(r+1)) = 256, 252, 248 -> 560 640, 551 880, 543 120;
   roll 3: one step, 130 - 2 x 4 = 122 -> 267 180.
 """
@@ -42,7 +44,7 @@ def _strict(monkeypatch):
 
 
 def _made(method: str) -> list[int]:
-    return [1, 2, 3, 4] if method == "separate_dispatch" else [2, 3, 4]
+    return [1, 2, 3, 4] if method == "design" else [2, 3, 4]
 
 
 def _forecasts(method: str) -> dict:
@@ -61,7 +63,7 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
     active = [("node", "elec"), ("unit", "coal"), ("unit", "wind")]
-    startup = "integer_fix_in_uc" if method == "separate_dispatch" else "integer"
+    startup = "integer"
     values = [*srl._node("elec", "balance", pack(-10.0, "float")),
               *srl._unit("coal", "elec", 2.0, 20.0), *srl._unit("wind", "elec", 10.0, 0.0),
               ["unit", "coal", "virtual_unitsize", pack(5.0, "float"), "init"],
@@ -83,10 +85,10 @@ def _toy(method: str = "within_solve", *, outage: bool = False) -> dict:
                     ("lower", {f"t0{k}": 3.0 for k in _made(method)}, "no"),
                     ("R", {"t01": 0.0}, "yes")])
     spec = srl._model(STEPS, jump=1, horizon=2, fan=fan, entities=entities, active=active, values=values)
-    if method != "within_solve":
-        for row in spec["parameter_values"]:
-            if row[:3] == ["solve", "st", "dispatch_realization_method"]:
-                row[3] = pack(method, "str")
+    if method == "design":
+        from tests.engine._unit_db import as_market_design
+
+        as_market_design(spec, "st", members=("coal",))
     return spec
 
 
@@ -122,7 +124,7 @@ def within(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def separate(tmp_path_factory):
-    return scm.run_spec(_toy("separate_dispatch"), tmp_path_factory.mktemp("jump1_separate"))
+    return scm.run_spec(_toy("design"), tmp_path_factory.mktemp("jump1_separate"))
 
 
 REALIZATION = [494_940.0, 490_560.0, 486_180.0, 219_000.0]
@@ -172,19 +174,19 @@ def test_within_solve_jump_one(within):
     rolls = list(steps.values())
     _check_realization_rolls(rolls, [p for _, p, _ in built])
     for r in range(3):
-        carry = rolls[r].handoff.roll_end_online.with_columns(pl.col("process").cast(pl.Utf8))
+        carry = rolls[r].realized_end.roll_end_online.with_columns(pl.col("process").cast(pl.Utf8))
         assert dict(carry.select("process", "value").rows()) == {"coal": pytest.approx(2.0, abs=1e-9)}, r
     assert srl._objectives(steps) == pytest.approx(REALIZATION, rel=1e-9)
 
 
-def test_separate_dispatch_jump_one(separate):
-    """T-sd1 / T-b5: 8 solves, solve (1) then the realization roll per roll.  Solve (1) of roll r reads the forecasts
-    made at its first step t_{r+1}: 10 x (0.80 / 0.20 + 0.01(r+1)) MW at both its steps, no realized step; it pins
-    coal's 2 units online at t_{r+1}.  The realization rolls are T-w2's R_r (same ceilings, weights, units online
+def test_two_stage_design_jump_one(separate):
+    """T-sd1 / T-b5: 8 solves, the stochastic roll then the realization roll per jump.  The stochastic roll r reads
+    the forecasts made at its first step t_{r+1}: 10 x (0.80 / 0.20 + 0.01(r+1)) MW at both its steps, no realized
+    step; it fixes coal's 2 units online at t_{r+1} (its fixing window is its 1-h jump).  The realization rolls are T-w2's R_r (same ceilings, weights, units online
     and objectives); solve (1) objectives as in the module docstring."""
     built, steps = separate
     names = [s for s, _, _ in built]
-    assert len(names) == 8 and ["realized_dispatch" in s for s in names] == [False, True] * 4, names
+    assert names == ["st_uc", "st_dispatch"] * 4, names
     rolls = list(steps.values())
     for r in range(4):
         k = r + 1
@@ -202,11 +204,12 @@ def test_separate_dispatch_jump_one(separate):
     assert objectives[1::2] == pytest.approx(REALIZATION, rel=1e-9)
 
 
-def test_outage_in_the_jump_on_a_pinned_unit(tmp_path):
-    """T-a2: ``separate_dispatch`` with the outage (``_toy(outage=True)``): coal is unavailable at t02 on R only.
-    Solve (1) of roll 1 (forecasts made at t02, coal available) pins 2 units at t02 (the lower forecast needs 7.8 MW
-    > one unit).  R_1's jump t02 cannot hold coal online (availability 0 < min load 0.5): the pin yields, coal is
-    decided again (online 0 at t02, W-0592 names it), and ``peak`` covers 10 - 5 = 5 MWh at 100 = 500 EUR.  R_1's
+def test_outage_in_the_jump_on_a_fixed_unit(tmp_path):
+    """T-a2: the market design with the outage (``_toy("design", outage=True)``): coal is unavailable at t02 on R
+    only.  The stochastic roll 1 (forecasts made at t02, coal available) fixes 2 units at t02 (the lower forecast
+    needs 7.8 MW > one unit).  R_1's jump t02 cannot hold coal online (availability 0 < min load 0.5): the fix is
+    lowered to the units the realized data allow, 0 (W-0599 lists it), and ``peak`` covers 10 - 5 = 5 MWh at 100 =
+    500 EUR.  R_1's
     tails (made at t03, coal available, starts from 0 online, 5 EUR per unit): upper residual 10 - 8.3 = 1.7: one
     coal unit at its min load 2.5 MW (wind curtailed) 50 + 5 = 55 (peak: 170); lower residual 7.7: two units 154 +
     10 = 164 (one unit + peak 2.7: 100 + 5 + 270).  R_1 = 500 + 0.25 x 55 + 0.75 x 164 = 636.75 -> 1 394 482.5.
@@ -214,16 +217,16 @@ def test_outage_in_the_jump_on_a_pinned_unit(tmp_path):
     from tests._support.coded_warnings import capture_coded
 
     with capture_coded() as got:
-        built, steps = scm.run_spec(_toy("separate_dispatch", outage=True), tmp_path)
+        built, steps = scm.run_spec(_toy("design", outage=True), tmp_path)
     rolls = list(steps.values())
     assert len(rolls) == 8 and all(s.solution.optimal for s in rolls)
     r1 = rolls[3]
-    assert "realized_dispatch" in built[3][0]
+    assert built[3][0] == "st_dispatch"
     assert _cells(rolls[2], "v_online_integer", "coal")[("p1_lower", "t02")] == pytest.approx(2.0, abs=1e-9)
     assert _cells(r1, "v_online_integer", "coal")[("p1", "t02")] == pytest.approx(0.0, abs=1e-9)
     assert _cells(r1, "v_flow", "peak")[("p1", "t02")] == pytest.approx(0.5, abs=1e-9)  # 5 MW / 10
     assert r1.solution.obj == pytest.approx(636.75 * FACTOR, rel=1e-9)
-    assert got.names("W-0592") == ["coal"]
+    assert "W-0599" in got.codes() and not got.names("W-0592")
 
 
 def _min_up_toy() -> dict:

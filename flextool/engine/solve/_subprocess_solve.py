@@ -466,6 +466,7 @@ def _parse_highs_sol(
     n_rows: int,
     *,
     require_primal: bool,
+    facts: dict | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Parse a HiGHS style=0 ``.sol`` of a generic-name MPS into dense arrays.
 
@@ -509,7 +510,9 @@ def _parse_highs_sol(
         <name> <dual>
         ...
 
-        # Basis ...   (ignored)
+        # Basis
+        HiGHS_basis_file v2
+        Valid | None          (into *facts* ``basis_valid`` when *facts* is given; the rest is ignored)
     """
     col_value = np.zeros(n_cols, dtype=np.float64)
     col_dual = np.zeros(n_cols, dtype=np.float64)
@@ -557,6 +560,11 @@ def _parse_highs_sol(
                     bucket, arr = None, None
                     if line.startswith("# Basis"):
                         section = None
+                        if facts is not None:
+                            # ``HiGHS_basis_file v2`` then ``Valid`` or ``None`` (no basis: an interior point
+                            # without crossover).
+                            status = [s for s in (fh.readline().strip(), fh.readline().strip()) if s]
+                            facts["basis_valid"] = (status[-1] == "Valid") if status else None
                         break
                     section = "primal" if line.startswith("# Primal") else "dual"
                     continue
@@ -2537,8 +2545,9 @@ def _solve_highs_subprocess(
             )
         row_names = real_row_names.to_list()
         del real_row_names
+        sol_facts: dict = {}
         col_value, col_dual, row_dual = _parse_highs_sol(
-            sol_path, len(col_names), len(row_names), require_primal=optimal,
+            sol_path, len(col_names), len(row_names), require_primal=optimal, facts=sol_facts,
         )
         obj = _read_objective_from_sol(sol_path)
         h = _SolHighsShim(
@@ -2578,6 +2587,8 @@ def _solve_highs_subprocess(
                 if solved_space is not None:
                     sol.shim_primal_feasible = solved_space
         sol.shim_solver = "highs"
+        # Whether the solve ended at a vertex (a valid basis) or inside (interior point without crossover).
+        sol.shim_basis_valid = sol_facts.get("basis_valid")
         # The gap HiGHS stopped at, named in the limit warning.
         sol.shim_mip_gap = (
             _read_highs_mip_gap(gap_path) if sol.shim_status in LIMIT_SHIM_STATUSES else None

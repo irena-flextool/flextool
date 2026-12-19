@@ -14,12 +14,12 @@ import logging
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping
 
 from tests._support.coded_warnings import capture_coded
 from flextool.input_derivation._validators import (
     validate_connection_node_memberships,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _build_db(tmp_path: Path,
@@ -37,7 +37,7 @@ def _build_db(tmp_path: Path,
         node_names.add(n1)
         node_names.add(n2)
 
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_update_item("entity_class", name="node")
         db.add_update_item("entity_class", name="connection")
         db.add_update_item("entity_class", name="connection__node__node",
@@ -62,7 +62,7 @@ def _build_db(tmp_path: Path,
 def _run_validation(url: str, caplog) -> list[str]:
     """The connections W-0219 names."""
     logger = logging.getLogger("test_connection_node_warnings")
-    with capture_coded() as got, DatabaseMapping(url) as db:
+    with capture_coded() as got, open_database_mapping(url) as db:
         db.fetch_all("entity")
         validate_connection_node_memberships(db, logger)
     return got.names("W-0219")

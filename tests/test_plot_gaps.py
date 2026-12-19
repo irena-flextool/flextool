@@ -51,7 +51,7 @@ def _build(builder, df: pd.DataFrame):
         effective_plots, "test", [], ["node"], time_index,
         subplots_per_row=1, legend_position="right", xlabel=None, ylabel=None,
         axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True,
-        layout=layout, shared_color_map=None, period_labels=None, expected_x_length=None,
+        layout=layout, shared_color_map=None, period_labels=None,
     )
 
 

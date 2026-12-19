@@ -28,6 +28,7 @@ from flextool.engine.input._axis_enums import (
     schema_dtype,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.engine.input._storage_view import STRUCTURAL_GROUP_NODE_CLASSES
 
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -529,7 +530,8 @@ class BlockLayout:
                 return []
             return list(zip(df["group"].to_list(), df[dim].to_list()))
 
-        group_node = _pairs("group__node", "node")
+        # A built-in storage's state node takes its node's block (group__follow_node).
+        group_node = [pair for cls in STRUCTURAL_GROUP_NODE_CLASSES for pair in _pairs(cls, "node")]
         group_unit = _pairs("group__unit", "unit")
         group_connection = _pairs("group__connection", "connection")
 

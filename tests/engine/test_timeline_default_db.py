@@ -54,6 +54,7 @@ import pytest
 from tests._support.fields import field_diff
 from tests.engine.test_cyclic_fix_start import _lp_snapshot
 from tests.engine.test_silent_label_params import _build_and_run
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 TESTS_JSON = REPO / "tests" / "fixtures" / "tests.json"
@@ -370,7 +371,7 @@ def test_flexdata_fields_match_without_any_seed_on_the_generated_timeset_shape(t
     Twin: the identical model (same YAML, same seed -> identical topology) with
     ``generated_timeset.timeset_duration`` authored explicitly as the whole 48-step timeline."""
     from flextool.model_builder.encoding import make_map
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     yaml_path = tmp_path / "m.yaml"
     yaml_path.write_text(_GENERATED_YAML)
@@ -378,7 +379,7 @@ def test_flexdata_fields_match_without_any_seed_on_the_generated_timeset_shape(t
     case_url = _build_generated_db(tmp_path, "case", yaml_path)
     twin_url = _build_generated_db(tmp_path, "twin", yaml_path)
 
-    with DatabaseMapping(twin_url) as db:
+    with open_database_mapping(twin_url) as db:
         duration = make_map(["t0001"], [48.0], index_name="t")
         _num, errors = import_data(db, parameter_values=[
             ("timeset", "generated_timeset", "timeset_duration", duration, "generated")])
@@ -413,13 +414,53 @@ def _patch_roll_default(data: dict) -> dict:
     return _lp_snapshot()._overlay(data, name="roll_default", base="fullYear_roll", values=[])
 
 
+#: ``dispatch_fullYear_roll`` rolls 4 periods x 72 steps = 288 steps with jump 4 (72 rolls).  Jump 96 and horizon
+#: 144 give rolls starting at steps 0, 96 and 192: 3 rolls, the second and third crossing a period boundary.
+THREE_ROLLS = 3
+
+
+def three_rolls(data: dict, *, name: str, base: str) -> dict:
+    """Scenario ``name`` = ``base`` with ``dispatch_fullYear_roll`` re-rolled to jump 96, horizon 144 (3 rolls)."""
+    return _lp_snapshot()._overlay(data, name=name, base=base, values=[
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 96.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 144.0]])
+
+
+def test_rolling_whole_timeline_default_builds_the_same_lp_in_three_rolls(tmp_path_factory):
+    """As the 72-roll test below, on 3 rolls: ``fullYear_roll`` re-rolled with no ``timeset_duration`` anywhere
+    builds, roll by roll, the LP of the re-rolled plain ``fullYear_roll``.  This checks ``TimelineConfig``'s Rule 2
+    (``create_assumptive_parts``): a roll is a synthetic solve, for which ``_apply_db_overrides`` skips
+    ``apply_derived_a``, so the DB-side readers and their Rule 2 default (``timeset_duration_lf``) do not run here.
+    The tests (a) and (c) above check that default."""
+    lps = _lp_snapshot()
+
+    def case_data(data):
+        data = _patch_roll_default(data)
+        assert not [v for v in data["parameter_values"] if v[0] == "timeset" and v[2] == "timeset_duration"
+                    and v[4] in ("init", "fullYear")]
+        return three_rolls(data, name="roll_default_3", base="roll_default")
+
+    case_lp, case_obj = _build_and_run(tmp_path_factory, case_data, "roll_default_3")
+    twin_lp, twin_obj = _build_and_run(
+        tmp_path_factory, lambda d: three_rolls(d, name="fullYear_roll_3", base="fullYear_roll"), "fullYear_roll_3")
+
+    assert len(case_lp) == THREE_ROLLS and len(twin_lp) == THREE_ROLLS
+    assert [s for s, _, _ in case_lp] == [s for s, _, _ in twin_lp]
+    diffs = {}
+    for (solve, pa, off_a), (_, pb, off_b) in zip(case_lp, twin_lp):
+        msgs = lps.canonical_diff(lps.parse_mps(pa), lps.parse_mps(pb), _RTOL_LP, off_a, off_b)
+        if msgs:
+            diffs[solve] = msgs
+    assert not diffs, f"rolls differ from the twin: {diffs}"
+    assert sum(case_obj) == pytest.approx(sum(twin_obj), rel=1e-9)
+
+
 @pytest.mark.slow
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_rolling_whole_timeline_default_builds_the_same_lp(tmp_path_factory):
     """``fullYear_roll`` (72 rolls) with no ``timeset_duration`` anywhere must build the identical
-    LP, roll by roll, to plain ``fullYear_roll``.  Guards the per-roll re-evaluation: the DB-side
-    readers re-run every roll (critique.md item 6), and this is the only test that exercises the
-    default across every one of them, not just the first."""
+    LP, roll by roll, to plain ``fullYear_roll``: ``TimelineConfig``'s Rule 2 over every roll (the
+    DB-side readers do not run for the rolls, see the 3-roll test above)."""
     lps = _lp_snapshot()
     case_lp, case_obj = _build_and_run(tmp_path_factory, _patch_roll_default, "roll_default")
     twin_lp, twin_obj = _build_and_run(tmp_path_factory, lambda d: d, "fullYear_roll")

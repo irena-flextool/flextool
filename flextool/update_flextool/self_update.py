@@ -308,7 +308,12 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     """Idempotently materialize the per-installation runtime files that
     FlexTool needs but does not track in git.
 
-    Every step is **create-if-missing**, except that a
+    Every step is **create-if-missing**, except that the template SQLites
+    FlexTool owns (``templates/input_data_template.sqlite`` and the canonical
+    example DBs) are rebuilt when an earlier FlexTool left them at an older
+    data version (the old file kept as ``.v<version>.bak``), that the XLSX
+    templates are also rebuilt when their template SQLite is newer than
+    them, and that a
     ``solver_config/<solver>.opt`` that is an unedited copy of an earlier
     FlexTool default is replaced by the current one (item 233,
     :func:`_refresh_solver_config`): an existing user-edited file is never
@@ -352,6 +357,10 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
 
     # 1. Root input/settings DBs + their templates/ copies, from the
     #    bundled package JSON.  Created once; user edits then survive.
+    #    templates/input_data_template.sqlite is FlexTool's own (users do not
+    #    edit it): one left by an earlier FlexTool is rebuilt like the
+    #    canonical databases, so the empty Excel template made from it in
+    #    step 2 follows.  The settings templates carry no data version.
     try:
         for sqlite_rel, json_src in (
             ("input_data.sqlite", master_json),
@@ -367,11 +376,13 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
                 if verbose:
                     print(f"Seeding {sqlite_rel}")
                 initialize_database(json_src, sqlite_rel)
+        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute())
     except Exception as exc:
         logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
 
-    # 2. Canonical example DBs, the XLSX templates derived from them, and
-    #    the user-facing example_input.xlsx — all create-if-missing.
+    # 2. Canonical example DBs, the XLSX templates derived from them (also
+    #    rebuilt when older than their SQLite), and the user-facing
+    #    example_input.xlsx (create-if-missing).
     try:
         canonical_databases.materialize(overwrite=False)
         from flextool.export_to_tabular import export_to_excel
@@ -379,7 +390,10 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
             ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
             ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
         ):
-            if os.path.exists(sqlite_rel) and not os.path.exists(xlsx_rel):
+            # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
+            # and its workbook must follow (the binaries are generated, never edited by users).
+            if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
+                                               or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel)):
                 export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel)
         if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
             shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
@@ -506,12 +520,12 @@ def update_flextool(skip_git):
         except Exception as exc:
             print(f"Warning: failed to generate {xlsx_rel}: {exc}")
 
-    # Migrate user-owned SQLites (canonical ones are already at current
-    # version because they were just materialized from the canonical
-    # JSONs, which migrate-all keeps at FLEXTOOL_DB_VERSION).
+    # Migrate user-owned SQLites (the canonical ones and
+    # templates/input_data_template.sqlite are already at the current version:
+    # ensure_runtime_files built or rebuilt them from their package JSONs,
+    # which migrate-all keeps at FLEXTOOL_DB_VERSION).
     db_to_update = [
         "input_data.sqlite",
-        "templates/input_data_template.sqlite",
     ]
 
     # add the database used in the input_data tool

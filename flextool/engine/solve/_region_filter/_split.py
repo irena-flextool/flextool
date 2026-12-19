@@ -20,6 +20,7 @@ from flextool.engine.solve._region_filter._master_side import (
     _master_side_feature_groups,
 )
 from flextool.engine.solve._region_filter._checks import (
+    _validate_co2_on_severed_arcs,
     _validate_cross_region_connections,
     _validate_feature_groups_in_one_region,
     _validate_listed_units,
@@ -172,6 +173,9 @@ def split(
         data.process_source_sink, region_nodes,
         master_nodes=master_side,
     )
+    # A CO2 row on a severed arc would be lost (each side holds a half-flow, neither a CO2 row of the arc).
+    _validate_co2_on_severed_arcs(data, cross, "between regions")
+    _validate_co2_on_severed_arcs(data, region_master, "between a region and the Benders master")
 
     master_local_procs: set[str] = set()
     master_cns: set[str] = set()
@@ -197,15 +201,10 @@ def split(
             (r["p"], r["source"], r["sink"])
             for r in master_local.iter_rows(named=True)
         }
-        _rm_triples = {
-            (r["p"], r["source"], r["sink"])
-            for r in region_master.iter_rows(named=True)
-        }
         master_groups = (
             _master_side_feature_groups(
                 data, all_region_nodes, master_hosted_nodes)
-            | _co2_master_partition(data, _ml_triples, _rm_triples,
-                                    master_local_procs)
+            | _co2_master_partition(data, _ml_triples, master_local_procs)
         )
         # Master-local procs live wholly in the master (F3): regions
         # carry neither their arcs nor their entity rows.

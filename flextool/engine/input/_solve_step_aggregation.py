@@ -65,7 +65,25 @@ TIME_AGGREGATION: dict[tuple[str, str], Agg] = {
     ("connection", "availability"): Agg.MEAN,
     ("connection", "efficiency"): Agg.HARMONIC,
     ("connection", "other_operational_cost"): Agg.MEAN,
+    # A compliance fee is a price per unit of deviation per hour (priced limits).
+    ("constraint", "fee_above"): Agg.MEAN,
+    ("constraint", "fee_below"): Agg.MEAN,
+    # A flow-group compliance fee on the instant-flow rows: a price per MWh of deviation in a step.
+    ("flowGroup", "fee_above_max_instant_flow"): Agg.MEAN,
+    ("flowGroup", "fee_below_min_instant_flow"): Agg.MEAN,
+    # A profile compliance fee: a price per MWh of deviation in a step.  A storage__profile fee reaches the engine as
+    # the node__profile fee of the storage's state (or the internal unit's / connection's profile fee of a charge or
+    # discharge, _storage_view.PROFILE_FEES), so it is classified under those keys, as the storage parameters are
+    # under their node keys.
+    **{(cls, f"fee_{side}"): Agg.MEAN
+       for cls in ("unit__node__profile", "connection__profile", "node__profile")
+       for side in ("above", "below")},
     ("flowGroup", "max_instant_flow"): Agg.MEAN,
+    # A window limit and a window_total constant apply from a window's first step; a window boundary is a step
+    # boundary, so the mean of a solve step is the step's value where the value is constant within it.
+    ("flowGroup", "max_window_flow"): Agg.MEAN,
+    ("flowGroup", "min_window_flow"): Agg.MEAN,
+    ("constraint", "constant"): Agg.MEAN,
     ("flowGroup", "min_instant_flow"): Agg.MEAN,
     ("group", "co2_price"): Agg.MEAN,
     ("group", "inertia_limit"): Agg.MEAN,
@@ -121,12 +139,17 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("connection", "retire_min_period"),
     ("connection", "startup_cost"),
     ("connection__node", "constraint_flow_coeff"),
-    ("constraint", "constant"),
+    ("constraint", "constraint_window"),
+    ("flowGroup", "fee_above_max_cumulative_flow"),
+    ("flowGroup", "fee_below_min_cumulative_flow"),
+    ("flowGroup", "flow_window"),
     ("flowGroup", "max_cumulative_flow"),
     ("flowGroup", "min_cumulative_flow"),
     ("group", "capacity_margin_absolute"),
     ("group", "capacity_margin_relative"),
     ("group", "co2_max_period"),
+    ("group", "fee_above_co2_max_period"),
+    ("group", "fee_above_co2_max_total"),
     ("group", "cumulative_max_capacity"),
     ("group", "cumulative_min_capacity"),
     ("group", "invest_max_period"),
@@ -136,6 +159,9 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("group", "penalty_non_synchronous"),
     ("group", "retire_max_period"),
     ("group", "retire_min_period"),
+    ("group", "storage_balance_window"),
+    ("group", "storage_max_advance_time"),
+    ("group", "storage_max_delay_time"),
     ("node", "annual_flow"),
     ("node", "constraint_capacity_coeff"),
     ("node", "constraint_cumulative_pre_built_capacity_coeff"),
@@ -161,8 +187,13 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("node", "peak_inflow"),
     ("node", "retire_max_period"),
     ("node", "retire_min_period"),
+    ("node", "storage_balance_window"),
+    ("node", "storage_max_advance_time"),
+    ("node", "storage_max_delay_time"),
+    ("node", "storage_nested_shortfall_penalty"),
     ("node", "storage_state_reference_price"),
-    ("solve", "fix_storage_periods"),
+    ("solve", "plans_to_lower_solve_periods"),
+    ("solve", "fixes"),
     ("solve", "invest_periods"),
     ("solve", "period_timeset"),
     ("solve", "realized_invest_periods"),

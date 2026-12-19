@@ -89,14 +89,14 @@ def _weights(bases, rep_of_base):
 
 
 def _common_storage(lh2_method, start_share=None):
-    v = [["node", n, "storage_binding_method", lh2_method] for n in LH2]
+    v = [["storage", n, "storage_binding_method", lh2_method] for n in LH2]
     if start_share is None:
-        v += [["node", n, "storage_start_end_method", "fix_nothing"] for n in LH2]
+        v += [["storage", n, "storage_start_end_method", "fix_nothing"] for n in LH2]
     else:
-        v += [["node", n, "storage_start_end_method", "fix_start"] for n in LH2]
-        v += [["node", n, "storage_state_start", start_share] for n in LH2]
-    v += [["node", n, "storage_binding_method", "bind_within_timeblock"] for n in BAT]
-    v += [["node", n, "storage_start_end_method", "fix_nothing"] for n in BAT]
+        v += [["storage", n, "storage_start_end_method", "fix_start"] for n in LH2]
+        v += [["storage", n, "storage_state_start", start_share] for n in LH2]
+    v += [["storage", n, "storage_binding_method", "bind_within_timeblock"] for n in BAT]
+    v += [["storage", n, "storage_start_end_method", "fix_nothing"] for n in BAT]
     return v
 
 

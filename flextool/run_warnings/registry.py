@@ -19,6 +19,9 @@ W-0500..W-0599  ``flextool/run_warnings/_engine_specs.py``             the engin
 W-0600..W-0699  ``flextool/run_warnings/_behaviour_specs.py``          behaviour-change notices (merged into
                                                                        ``ENGINE_SPECS``; their texts are also
                                                                        read by ``engine/_behaviour_changes``)
+W-0700..W-0999  ``flextool/run_warnings/_engine_specs.py``             the engine, continued (W-070x: the
+                                                                       fixes of market stages, in
+                                                                       ``_market_specs.py``)
 ==============  =====================================================  =======================================
 
 Each module states its sub-ranges; the codes of all of them are merged into :data:`WARNINGS`.
@@ -80,9 +83,11 @@ _SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The flowGroup has `flow_aggregator` set to a method other than `none`, which asks for aggregated "
             "flow results (dispatch-plot bands and/or standalone indicators), but it has no "
-            "`flowGroup__unit__node` or `flowGroup__connection__node` members. Its flow results are empty.\n\n"
+            "`flowGroup__unit__node`, `flowGroup__connection__node` or `flowGroup__storage` members (active in the "
+            "scenario). Its flow results are empty.\n\n"
             "**How to fix:** add the flows the group should aggregate as `flowGroup__unit__node` / "
-            "`flowGroup__connection__node` entities, or set `flow_aggregator` to `none` (or remove it)."
+            "`flowGroup__connection__node` / `flowGroup__storage` entities, or set `flow_aggregator` to `none` (or "
+            "remove it)."
         ),
     ),
     WarningSpec(
@@ -141,7 +146,7 @@ WARNINGS: dict[str, WarningSpec] = {spec.code: spec for spec in sorted(_SPECS + 
                                                                    key=lambda s: s.code)}
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
-RETIRED: frozenset[str] = frozenset({"W-0509"})
+RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598"})
 
 
 def docs_url(code: str) -> str:

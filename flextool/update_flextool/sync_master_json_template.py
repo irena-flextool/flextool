@@ -3,7 +3,9 @@
 Workflow:
   1. Create a temporary DB from the current schemas/spinedb_schema.json
   2. Run db_migration on it (applies any new migration steps)
-  3. Export the migrated DB back to schemas/spinedb_schema.json
+  3. Export the migrated DB back to schemas/spinedb_schema.json, with the
+     extension section (``extensions.tag_section``) that tags its items and the
+     description variants (``extensions.attach_variants``)
 
 This ensures the master template always reflects the latest schema
 after db_migration has been updated.
@@ -27,6 +29,15 @@ from spinedb_api import export_data, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import RERUNNABLE_HEAD_STEP, migrate_repository_database
+from flextool.update_flextool.extensions import (
+    METADATA_PREFIX,
+    SCHEMA_KEY,
+    attach_variants,
+    extension_names,
+    import_sections,
+    tag_section,
+    write_installed,
+)
 
 from flextool._resources import package_data_path
 from flextool.sqlite_url import sqlite_url_string
@@ -36,7 +47,8 @@ SPINEDB_SCHEMA = SCHEMAS_DIR / "spinedb_schema.json"
 
 
 def _create_db_from_template(template_path: Path, db_path: Path) -> None:
-    """Create a fresh SQLite DB from a JSON template."""
+    """Create a fresh SQLite DB from a JSON template, with every extension installed (the rerun of the current
+    version's step then writes every extension's part)."""
     with open(template_path, encoding="utf-8") as f:
         template = json.load(f)
 
@@ -47,17 +59,24 @@ def _create_db_from_template(template_path: Path, db_path: Path) -> None:
                 db.remove_alternative(name=alt["name"])
             except Exception:
                 pass
-        import_data(db, **template)
+        import_data(db, **import_sections(template))
+        write_installed(db, extension_names())
         db.commit_session("Initialized from master template")
 
 
 def _export_db_to_json(db_path: Path) -> dict:
-    """Export a Spine DB to a JSON-serializable dict."""
+    """Export a Spine DB to a JSON-serializable dict, without the installed list: the schema holds every extension,
+    and a new database gets the list of the extensions it is given (``initialize_database``)."""
     url = sqlite_url_string(db_path)
     with open_database_mapping(url) as db:
         data = export_data(db)
     # export_data returns tuples; convert to lists for JSON
-    return {k: [list(item) for item in v] for k, v in data.items()}
+    out = {k: [list(item) for item in v] for k, v in data.items()}
+    if "metadata" in out:
+        out["metadata"] = [row for row in out["metadata"] if not str(row[0]).startswith(METADATA_PREFIX)]
+        if not out["metadata"]:
+            del out["metadata"]
+    return out
 
 
 def sync_master_template(*, verify_only: bool = False) -> bool:
@@ -83,8 +102,11 @@ def sync_master_template(*, verify_only: bool = False) -> bool:
             with open_database_mapping(sqlite_url_string(db_path)) as db:
                 head_step(db)
 
-        # Step 3: Export migrated DB
+        # Step 3: Export migrated DB, tag its items with their extensions (extensions.EXTENSIONS) and give the
+        # descriptions of extensions.DESCRIPTION_VARIANTS their variants (the database has every extension's text)
         new_data = _export_db_to_json(db_path)
+        new_data[SCHEMA_KEY] = tag_section(new_data)
+        attach_variants(new_data)
 
     # Step 4: Compare or overwrite
     new_json = json.dumps(new_data, indent=2, ensure_ascii=False) + "\n"

@@ -100,6 +100,8 @@ from flextool.engine.input._lifetime_roles import (
     ENTITY_CLASSES,
     LIFETIME_TECHNICAL,
     NO_REINVESTMENT,
+    REINVEST_AUTOMATIC,
+    REINVEST_CHOICE,
     START_YEAR,
     existing_age,
     source_entities_with,
@@ -118,8 +120,6 @@ KIND_INVEST = "invest"
 KIND_GENERATION = "generation"
 #: The life extension of a cohort (``_extend``): a cohort of its own, ``parent`` the cohort it extends.
 KIND_EXTEND = "extend"
-REINVEST_AUTOMATIC = "reinvest_automatic"
-REINVEST_CHOICE = "reinvest_choice"
 #: The ``lifetime_method`` values; an entity with another value has no cohort.
 LIFETIME_METHODS: tuple[str, ...] = (REINVEST_AUTOMATIC, REINVEST_CHOICE, NO_REINVESTMENT)
 #: The methods whose capacity ends its life (``reinvest_automatic`` capacity is renewed).
@@ -128,6 +128,9 @@ BOUNDED_METHODS: tuple[str, ...] = (REINVEST_CHOICE, NO_REINVESTMENT)
 _INF = float("inf")
 #: The behaviour change of the ``closest_seam`` default of ``end_of_life_method`` (``_behaviour_changes``).
 END_OF_LIFE_CLOSEST_SEAM = "end_of_life_closest_seam"
+#: The behaviour-change markers of the 4.8.0 upgrade to data version 86 whose notices this module prints.
+LIFETIME_METHOD_WRITTEN = "lifetime_method_written"
+EXISTING_SCHEDULE = "existing_schedule"
 
 
 def _cohort_schema() -> dict[str, pl.DataType]:
@@ -263,8 +266,11 @@ def cohort_calendar(rc: "RunCalendar", years: Mapping[str, float]) -> _Calendar:
 
 
 def _entity_methods(source: "InputSource") -> dict[str, str]:
-    """``{entity: lifetime_method}`` (default ``reinvest_automatic``) of every unit, node and connection."""
-    from flextool.engine.preprocess.params._existing import _all_entities_lf, _lifetime_method_with_default_lf
+    """``{entity: lifetime_method}`` of every unit, node and connection: the method its capacity follows
+    (:func:`._lifetime_inputs._lifetime_method_with_default_lf`: its own or the default, ``reinvest_automatic``
+    without a ``lifetime_technical``)."""
+    from flextool.engine.preprocess.params._existing import _all_entities_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _lifetime_method_with_default_lf
     df = _lifetime_method_with_default_lf(source, _all_entities_lf(source)).select("e", "method").collect()
     out: dict[str, str] = {}
     for e, m in df.iter_rows():
@@ -505,10 +511,24 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
     return rows
 
 
+def scheduled_existing(source: "InputSource") -> frozenset[str]:
+    """The units, nodes and connections whose scenario-resolved ``existing`` is a period map (a row with a period;
+    the storage view copies a storage's ``number_of_existing_storages`` map to its node or its internal parts): their
+    existing capacity is the schedule itself, which lifetime and age never cut (:func:`_existing_rows`)."""
+    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    rows = (_per_entity_param_lf(source, "existing").filter(~pl.col("is_scalar"))
+            .select(pl.col("e").cast(pl.Utf8)).unique().collect())
+    return frozenset(str(e) for e in rows["e"].to_list())
+
+
 def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Calendar) -> list[tuple]:
     """The rows (:func:`_cohort_schema` order, Utf8 labels) of the existing cohorts on the years ``years``, then the
     generations of the ``reinvest_automatic`` existing capacity of the processes and storage nodes
-    (:func:`chain_rows`, the existing plant's first generation :func:`_existing_first_generation`)."""
+    (:func:`chain_rows`, the existing plant's first generation :func:`_existing_first_generation`).
+
+    The existing capacity of a :func:`scheduled_existing` entity is its schedule: ``age`` 0, ``y_on = y[d0]``,
+    ``y_life = y_end = y_eol = +inf`` (in service in every period, retirable to the horizon), no replacement chain;
+    ``y_first_life_end = y[d0] + lifetime_technical[e, d0]`` keeps the ``no_reinvestment`` investment window."""
     from flextool.engine.preprocess.params._derived import run_start_period
     from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
     start = run_start_period(dict(years))
@@ -520,6 +540,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
                 for e, method in _entity_methods(source).items() if method in LIFETIME_METHODS]
     lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start])
     process_set, node_set, _ = _entity_classes_lookup(source)
+    scheduled = scheduled_existing(source)
     y0 = years[start]
     rows: list[tuple] = []
     chains: list[_ChainStart] = []
@@ -530,14 +551,18 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
         age = ages.get(e, 0.0)
         y_on = y0 - age
         root = f"{KIND_EXISTING}:{start}"
-        if method != REINVEST_AUTOMATIC and e not in process_set and e not in node_set:
+        if e in scheduled:
+            age, y_on = 0.0, y0
+            y_life = y_end = y_eol = _INF
+            y_first = y0 + (lifetime.get((e, start), 0.0) if method != REINVEST_AUTOMATIC else _INF)
+        elif method != REINVEST_AUTOMATIC and e not in process_set and e not in node_set:
             y_life, y_end, y_first, y_eol = 0.0, 0.0, 0.0, cal.eol(0.0, eol_method)
         else:
             y_life, y_end, y_eol = window_end(y_on, lifetime.get((e, start), 0.0), method, cal, eol_method)
             y_first = y0 + y_life
         rows.append((root, e, KIND_EXISTING, method, eol_method, None, start, y_on, age,
                      y_life, y_end, y_first, y_eol, cal.label(y_eol), *_NO_PRICES, root, None))
-        if method == REINVEST_AUTOMATIC and (e in process_set or e in node_set):
+        if method == REINVEST_AUTOMATIC and (e in process_set or e in node_set) and e not in scheduled:
             life = lifetime.get((e, start))
             if life is not None and 0.0 < life < _INF:
                 age_eff, g1_on, end = _existing_first_generation(age, life, y0, cal, eol_method)
@@ -557,6 +582,7 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
         y_on = y[d0] − age[e],   y_life = lifetime_technical[e, d0] (0 when missing; +inf for reinvest_automatic)
         y_end = y_on + y_life,   y_eol = round_end_of_life(y_end, end_of_life_method[e])
         y_first_life_end = y[d0] + y_life   (the no_reinvestment investment window: no age, no rounding)
+        e ∈ scheduled_existing: age 0, y_on = y[d0], y_life = y_end = y_eol = +inf, no chain
 
     The existing cohort is fixed when the run starts: ``_run_model`` builds this frame once and puts it on every
     sub-solve's Provider (:data:`._run_calendar.RUN_EXISTING_COHORT_KEY`); :func:`existing_cohorts` reads it there.
@@ -564,13 +590,151 @@ def run_existing_cohorts(source: "InputSource", rc: "RunCalendar | None") -> pl.
     (``rc`` ``None`` or empty) the end of life cannot be placed: every row has the cohort id ``existing``, null
     years and ``y_eol = +inf`` (in service in every period, no end of life).  A warning names, once per
     run, each process or storage node whose existing capacity is past its rounded end of life at the model start
-    (:func:`_past_end_of_life_warning`)."""
+    (:func:`_past_end_of_life_warning`), and each entity whose age is ignored because its ``existing`` is a
+    schedule (:func:`_age_ignored_warning`) and each entity whose existing schedule is not extended
+    (:func:`_extension_of_schedule_warning`); the notices of an upgraded database name the schedules that lifetime
+    and age no longer end (:func:`_existing_schedule_notice`) and the entities the upgrade wrote, or did not write,
+    ``lifetime_method`` on (:func:`_lifetime_method_written_notice`)."""
     years = dict(rc.years) if rc is not None else {}
     cal = cohort_calendar(rc, years) if rc is not None else None
     frame = _utf8_cohort_frame(_existing_rows(source, years, cal))
     _past_end_of_life_warning(source, frame, years)
+    _age_ignored_warning(source)
+    _existing_schedule_notice(source, years, cal)
+    _lifetime_method_written_notice(source)
+    _extension_of_schedule_warning(source)
     _existing_replacement_info(source, frame)
     return frame
+
+
+def _schedule_names(source: "InputSource", entities: Iterable[str], what: str) -> dict[str, str]:
+    """``{name: detail}`` of the :func:`scheduled_existing` ``entities`` for a warning: a storage once, by its storage
+    name (not its node or internal parts), with ``number_of_existing_storages``; a unit or connection with
+    ``existing``.  ``what`` ends the detail (``"... is given per period<what>"``)."""
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    classes = _entity_class_names(source)
+    found: dict[str, str] = {}
+    for e in sorted(entities):
+        if e in storage_of:
+            found.setdefault(storage_of[e], f"storage: number_of_existing_storages is given per period{what}")
+        else:
+            found.setdefault(e, f"{classes.get(e, 'entity')}: existing is given per period{what}")
+    return found
+
+
+def _extension_of_schedule_warning(source: "InputSource") -> None:
+    """Warn, once per run, about the :func:`scheduled_existing` entities with a life extension (both
+    ``life_extension_cost`` and ``life_extension_years``; one alone is an input error): a schedule has no end of life,
+    so the existing capacity is never extended; only capacity the model builds can be (W-0643).  A storage is named
+    once, by its storage name."""
+    from flextool.engine.input._lifetime_roles import LIFE_EXTENSION_COST, LIFE_EXTENSION_YEARS
+    scheduled = scheduled_existing(source)
+    if not scheduled:
+        return
+    extended: set[str] = set()
+    for cls in ENTITY_CLASSES:
+        with_value = source_entities_with(source, cls)
+        extended |= with_value(LIFE_EXTENSION_COST) & with_value(LIFE_EXTENSION_YEARS)
+    found = _schedule_names(source, scheduled & extended, ", so it has no end of life to extend")
+    if found:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0643", list(found), per_run=True, details=found)
+
+
+def _age_ignored_warning(source: "InputSource") -> None:
+    """Warn, once per run, about the :func:`scheduled_existing` entities with an ``age_at_model_start`` or a
+    ``build_year``: a per-period ``existing`` is the existing capacity of each period, so the age is not used
+    (W-0596).  A storage is named once, by its storage name (not its node or internal parts)."""
+    scheduled = scheduled_existing(source)
+    if not scheduled:
+        return
+    aged = sorted(scheduled & set(existing_ages(source)))
+    if not aged:
+        return
+    from flextool import run_warnings
+    found = _schedule_names(source, aged, "")
+    run_warnings.warn_grouped("W-0596", list(found), per_run=True, details=found)
+
+
+def _message_names(source: "InputSource") -> dict[str, tuple[str, str]]:
+    """``{engine entity: (class, name)}`` of the units, nodes and connections as a message names them: a storage's
+    node or internal parts by ``("storage", <storage name>)``."""
+    view = getattr(source, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
+    return {e: (("storage", storage_of[e]) if e in storage_of else (cls, e))
+            for e, cls in _entity_class_names(source).items()}
+
+
+def _existing_schedule_notice(source: "InputSource", years: Mapping[str, float], cal: "_Calendar | None") -> None:
+    """The ``existing_schedule`` notice (W-0644, an upgraded database whose marker names entities), once per run:
+    the marker's entities whose existing is a schedule this run (:func:`scheduled_existing`) and that have a
+    ``lifetime_technical`` or an age (:func:`existing_ages`).  Detail per entity: without a lifetime, that its age no
+    longer applies; else where the end of life of a constant existing would have taken it out of service (a bounded
+    method), or that no replacement is priced (``reinvest_automatic``).  A storage is named once, by its storage name."""
+    from flextool.engine import _behaviour_changes as bc
+    if not bc.has_marker(EXISTING_SCHEDULE):
+        return
+    named = {str(n) for n in bc.marker_json(EXISTING_SCHEDULE).get("entities") or []}
+    scheduled = scheduled_existing(source) if named else frozenset()
+    if not scheduled:
+        return
+    from flextool.engine.preprocess.params._derived import run_start_period
+    start = run_start_period(dict(years)) if years else None
+    lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start]) if start is not None else {}
+    lived = {e for e, _d in lifetime}
+    ages = existing_ages(source)
+    methods = _entity_methods(source)
+    eol_methods = end_of_life_methods(source)
+    names = _message_names(source)
+    detail: dict[str, str] = {}
+    for e in sorted(scheduled):
+        name = names.get(e, ("", e))[1]
+        if name not in named or name in detail or (e not in lived and e not in ages):
+            continue
+        if e not in lived:
+            detail[name] = f"{name}: its age no longer applies"
+        elif methods.get(e) == REINVEST_AUTOMATIC:
+            detail[name] = f"{name}: no replacement priced"
+        elif cal is not None:
+            _life, _end, y_eol = window_end(years[start] - ages.get(e, 0.0), lifetime[(e, start)],
+                                            methods.get(e, ""), cal, eol_methods.get(e, END_OF_LIFE_METHOD_DEFAULT))
+            label = cal.label(y_eol)
+            detail[name] = (f"{name}: a constant existing would have been out of service from {label}" if label
+                            else f"{name}: a constant existing would have stayed in service to the end of the horizon")
+        else:
+            detail[name] = f"{name}: lifetime_technical no longer ends it"
+    if detail:
+        bc.notice(EXISTING_SCHEDULE, "entities", list(detail), "; ".join(detail.values()) + ".")
+
+
+def _lifetime_method_written_notice(source: "InputSource") -> None:
+    """The ``lifetime_method_written`` notice (W-0642, an upgraded database whose marker names entities), once per
+    run: the units, connections and storages of this scenario on which the upgrade wrote ``lifetime_method``
+    (``<class> <name>``, the alternatives in the detail) and those it left without one because this scenario takes
+    their method from an alternative the written one would override (results change for them; every undecided
+    entity when the source does not name its scenario)."""
+    from flextool.engine import _behaviour_changes as bc
+    if not bc.has_marker(LIFETIME_METHOD_WRITTEN):
+        return
+    marker = bc.marker_json(LIFETIME_METHOD_WRITTEN)
+    present = set(_message_names(source).values())
+    written: dict[str, list[str]] = {}
+    for row in marker.get("writes") or []:
+        if isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present:
+            written.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
+    scenario = getattr(source, "scenario", None)
+    undecided: dict[str, list[str]] = {}
+    for row in marker.get("undecided") or []:
+        if not (isinstance(row, list) and len(row) >= 3 and (row[0], row[1]) in present):
+            continue
+        scenarios = row[3] if len(row) > 3 and isinstance(row[3], list) else None
+        if scenario is None or scenarios is None or scenario in scenarios or scenarios == ["(all alternatives)"]:
+            undecided.setdefault(f"{row[0]} {row[1]}", []).append(str(row[2]))
+    parts = [f"{n} (written in {', '.join(alts)})" for n, alts in written.items()]
+    parts += [f"{n} (not written in {', '.join(alts)}: set lifetime_method)" for n, alts in undecided.items()]
+    if parts:
+        bc.notice(LIFETIME_METHOD_WRITTEN, "entities", [*written, *undecided], "; ".join(parts) + ".")
 
 
 def _existing_replacement_info(source: "InputSource", frame: pl.DataFrame) -> None:
@@ -1056,9 +1220,9 @@ class ExistingEnd:
 
 def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
     """``{entity: ExistingEnd}`` of the existing capacity of the ``reinvest_choice`` / ``no_reinvestment``
-    entities (``reinvest_automatic`` capacity is renewed and has none)."""
+    entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has one)."""
     rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null())
+                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
                   .select("e", "y_end", "y_eol", "d_eol", "age"))
     return {str(e): ExistingEnd(y_end=float(y), y_eol=_INF if y_eol is None else float(y_eol),
                                 d_eol=None if d_eol is None else str(d_eol), age=float(age or 0.0))
@@ -1067,9 +1231,10 @@ def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
 
 def existing_eol(cohort: pl.DataFrame) -> dict[str, float]:
     """``{entity: y_end}``: the end of life (unrounded) of the existing capacity of the ``reinvest_choice`` /
-    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and has none)."""
+    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has
+    one)."""
     rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null())
+                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
                   .select("e", "y_end"))
     return {str(e): float(y) for e, y in rows.iter_rows()}
 

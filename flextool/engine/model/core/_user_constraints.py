@@ -1,8 +1,12 @@
 """User-defined constraints (process_constraint_*)."""
 
+from typing import NamedTuple
+
 import polars as pl
 from polar_high import Sum, Where, Param
+from polar_high.engine import Expr
 from flextool.engine.model import _coarse_flows
+from flextool.engine.model import _priced_limits
 from flextool.engine.model import _lead_time
 from flextool.engine.model import _online
 from flextool.engine.model import _extend
@@ -15,8 +19,10 @@ from flextool.engine.model._common import (
     PATH_D,
     d_period_path,
     on_paths,
+    branch_periods_inherit,
     path_rows,
     path_values,
+    with_share_reached,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build, _check_covers_dt
@@ -53,7 +59,7 @@ def _eq_user_constraints(b: _Build) -> None:
     v_invest_p, v_invest_n = b.v_invest_p, b.v_invest_n
     lookback = b.cap.prebuilt
 
-    # ─── EQ. ─── process_constraint_{equal,less_than,greater_than}[_period] ──
+    # ─── EQ. ─── process_constraint_{equal,less_than,greater_than}[_period], process_constraint_less_than[_period]_with_fee_below, process_constraint_greater_than[_period]_with_fee_above ──
     # ─────────────────────────────────────────────────────────────────────────
     # Σ_{(p,s,k) ∈ flow_constraint[cn]} v_flow[p,s,k,d,t]·unitsize[p]·flow_coef[p,s,k,cn]
     #   + Σ_{(p,s,k) ∈ flow_constraint[cn] ∩ twoway1var_arcs} v_flow_back[p,s,k,d,t]·unitsize[p]·flow_coef[p,s,k,cn]
@@ -64,11 +70,17 @@ def _eq_user_constraints(b: _Build) -> None:
     #   + Σ_e pre[e,d]·prebuilt_coef[e,cn]
     #   + Σ_e cap[e,d]·capacity_coef[e,cn]
     #   + Σ_{p ∈ process_online} v_online[p,d,t]·online_coef[p,cn]
+    #   − Σ_tier vq_constraint_above[_period][cn,tier,d,(t)] + Σ_tier vq_constraint_below[_period][cn,tier,d,(t)]
     #   = / ≤ / ≥  constant[cn] (or constant[cn,d] for a period map)
     #   ∀ (cn,d,t) ∈ cdt_{eq,le,ge} with a flow, state or online coefficient   (process_constraint_*)
     #   ∀ (cn,d) of the other constraints of cdt_{eq,le,ge}             (process_constraint_*_period)
     #   cdt_le / cdt_ge leave out the (cn,d) whose constant is inf (less_than) / −inf (greater_than): no
     #   constraint in that period (_direct.apply_constraint_no_limit)
+    #   the vq_constraint_* terms only on the rows with fee_above / fee_below in d (compliance fees, priced
+    #   limits): a fee on a side the sense makes hard makes it soft; a fee on the free side (fee_below of a
+    #   less_than, fee_above of a greater_than row) prices it, and the row becomes an equality in
+    #   process_constraint_less_than[_period]_with_fee_below / process_constraint_greater_than[_period]_with_fee_above
+    #   (one sense per row family; _priced_limits.plan_sides)
     # where, for e a process p (us = unitsize, existing = capacity = existing_count·unitsize) or a storage node n
     # (us = state_unitsize, existing = capacity, the storage capacity), MW (MWh):
     #   inv[e,d] = Σ_{(e,o,d) ∈ edd_invest_commission} v_invest[e,o]·us[e] + carried_commission[e,d]
@@ -95,9 +107,10 @@ def _eq_user_constraints(b: _Build) -> None:
     # at either end lands on both its arcs, so a two-variable connection counts by coef·(forward + reverse).  A
     # one-variable two-way arc (no_losses_no_variable_cost, DC power flow; signed flow = v_flow − v_flow_back) gives
     # its reverse flow v_flow_back the same coefficient: the same row for every transfer method
-    # (_user_constraint_flow_terms).
-    # The online term counts the units online (of unitsize) in each step; whole units with startup_method integer
-    # or integer_fix_in_uc, continuous with linear or linear_fix_in_uc.  v_online is the variable of the process's
+    # (_user_constraint_flow_terms).  A built-in storage's connection (connection__coeff_sink) takes only the
+    # coefficient of (p, k): its charge (into S|state) and its discharge (into its node) are counted apart.
+    # The online term counts the units online (of unitsize) in each step; whole units with startup_method integer,
+    # continuous with linear.  v_online is the variable of the process's
     # UC class (v_online_linear / v_online_integer).
     # Terms without data are absent.  The existing-capacity terms are constants and enter as Param terms.
     # A constraint without flow, state and online terms is the same in every step of a period, so it gets one row
@@ -302,10 +315,18 @@ def _eq_user_constraints(b: _Build) -> None:
         from flextool.engine.preprocess.flex_data import coarse_row_members
 
         uc_members = coarse_row_members(d, "user_constraint")
-    # constraint_period_method period_total: its constraints get the one annualised row per period below instead.
+    # constraint_period_method period_total: its constraints get the one annualised row per period below instead;
+    # window_total: one row per window (model/_window_rows.py).
     period_total = d.constraint_period_total
     pt_cns = (sorted(period_total.get_column("cn").cast(pl.Utf8).unique().to_list())
               if period_total is not None and period_total.height > 0 else [])
+    window_total = d.constraint_window_total
+    wt_cns = (sorted(window_total.get_column("cn").cast(pl.Utf8).unique().to_list())
+              if window_total is not None and window_total.height > 0 else [])
+    own_rows = pt_cns + wt_cns
+    pending: list[tuple[str, str, pl.DataFrame, list, str]] = []
+    unfixed: list[tuple[str, str, pl.DataFrame, list, str]] = []   # rows of constants only, as pending
+    fees = _user_constraint_fees(b)
     for over, sense, name in (
         (d.cdt_eq, "==", "process_constraint_equal"),
         (d.cdt_le, "<=", "process_constraint_less_than"),
@@ -313,38 +334,63 @@ def _eq_user_constraints(b: _Build) -> None:
     ):
         if not _has_rows(over):
             continue
-        if pt_cns:
-            over = over.filter(~pl.col("cn").cast(pl.Utf8).is_in(pt_cns))
+        if own_rows:
+            over = over.filter(~pl.col("cn").cast(pl.Utf8).is_in(own_rows))
             if over.height == 0:
                 continue
         is_op = pl.col("cn").cast(pl.Utf8).is_in(sorted(op_cns))
-        for rows, terms, live, family in ((over.filter(is_op), step_terms, live_step, name),
-                                          (over.filter(~is_op).select("cn", "d").unique(maintain_order=True),
-                                           period_terms, live_period, name + "_period")):
+        # level: "" for the rows per time step (cn, d, t), "_period" for the rows per period (cn, d)
+        for rows, terms, live, family, level in (
+                (over.filter(is_op), step_terms, live_step, name, ""),
+                (over.filter(~is_op).select("cn", "d").unique(maintain_order=True), period_terms, live_period,
+                 name + "_period", "_period")):
             if rows.height == 0:
                 continue
             has_var = (pl.repeat(True, rows.height, eager=True) if "*" in live
                        else _cn_d_key(rows).is_in(sorted(live)))
             empty_rows.append((rows.filter(~has_var).select("cn", "d"), sense))
+            if (~has_var).any():
+                unfixed.append((family, sense, rows.filter(~has_var), terms, level))
             rows = rows.filter(has_var)
-            if rows.height == 0:
-                continue
-            lhs: dict = {"contribution": _sum_terms(terms)}
-            for i, const in enumerate(const_terms):
-                lhs[f"prebuilt_const_{i}"] = const
+            if rows.height > 0:
+                pending.append((family, sense, rows, terms, level))
+    # The rows of constants only that a fee keeps (_check_user_constraints_without_terms) join the others.
+    build = _check_user_constraints_without_terms(b, empty_rows, const_terms, fees)
+    pending += [(family, sense, rows.filter(_cn_d_key(rows).is_in(sorted(build))), terms, level)
+                for family, sense, rows, terms, level in unfixed if build]
+    pending = [(family, sense, rows, terms, level,
+                None if uc_members is None or level != "" else _coarse_flows.row_partition(b, uc_members, rows))
+               for family, sense, rows, terms, level in pending if rows.height > 0]
+    slacks = {}
+    if fees:
+        step = [(s, r, p) for _f, s, r, _t, lvl, p in pending if lvl == ""]
+        period = [(s, r, None) for _f, s, r, _t, lvl, _p in pending if lvl == "_period"]
+        slacks = {**_declare_fee_slacks(b, fees, step, ""), **_declare_fee_slacks(b, fees, period, "_period")}
+    for family, sense, rows, terms, level, partition in pending:
+        contribution = _sum_terms(terms)
+        # None: the rows of this solve have only constants and a fee's deviation variable (the rows a fee keeps,
+        # _check_user_constraints_without_terms).
+        lhs: dict = {} if contribution is None else {"contribution": contribution}
+        for i, const in enumerate(const_terms):
+            lhs[f"prebuilt_const_{i}"] = const
+        lhs.update(_fee_slack_terms(slacks, level))
+        for row_family, row_sense, part in _fee_row_split(family, sense, rows, fees):
             _coarse_flows.add_row_rule_cstr(
-                b, family,
-                over      = rows,
-                sense     = sense,
+                b, row_family,
+                over      = part,
+                sense     = row_sense,
                 lhs_terms = lhs,
                 rhs_terms = {"constant": rhs_constant},
-                partition = (None if uc_members is None or "t" not in rows.columns
-                             else _coarse_flows.row_partition(b, uc_members, rows)),
+                partition = partition,
             )
-    _check_user_constraints_without_terms(b, empty_rows, const_terms)
     if pt_cns:
         _eq_user_constraints_period_total(b, pt_cns, invest_terms + capacity_terms, online_by_class, const_terms,
                                           rhs_constant)
+    if wt_cns:
+        from flextool.engine.model import _window_rows
+
+        _window_rows.add_window_total(b, wt_cns, flow_terms + online_terms, invest_terms + capacity_terms,
+                                      const_terms)
 
 
 def _user_constraint_built_terms(b: _Build, axis: str, unitsize: Param, pre: "Param | None", cap: "Param | None",
@@ -416,17 +462,25 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     """The rows of the user constraints with ``constraint_period_method`` ``period_total``: one per (cn, d)."""
     d = b.d
 
-    # ─── EQ. ─── process_constraint_{equal,less_than,greater_than}_period_total ──
+    # ─── EQ. ─── process_constraint_{equal,less_than,greater_than}_period_total, process_constraint_less_than_period_total_with_fee_below, process_constraint_greater_than_period_total_with_fee_above ──
     # ─────────────────────────────────────────────────────────────────────────────
     # Σ_t w[d,t]·( Σ_{(p,s,k) ∈ flow_constraint[cn]} v_flow[p,s,k,d,t]·unitsize[p]·flow_coef[p,s,k,cn]
     #              + Σ_{(p,s,k) ∈ flow_constraint[cn] ∩ twoway1var_arcs} v_flow_back[p,s,k,d,t]·unitsize[p]
     #                                                                   ·flow_coef[p,s,k,cn]
     #              + Σ_{p ∈ process_online} v_online[p,d,t]·online_coef[p,cn] )
-    #   + H[d]·( Σ_e inv[e,d]·invested_coef[e,cn] + Σ_e con[e,d]·in_construction_coef[e,cn]
+    #   + H[d]·( Σ_e inv[e,d]·invested_coef[e,cn] + Σ_e con[e,d]·in_construction_coef[e,cn]   (H as below, + Hr/share)
     #            + Σ_e v_divest[e,d]·us[e]·retired_coef[e,cn] + Σ_e pre[e,d]·prebuilt_coef[e,cn]
     #            + Σ_e cap[e,d]·capacity_coef[e,cn] )
-    #   = / ≤ / ≥  constant[cn] (or constant[cn,d] for a period map)
-    #   ∀ (cn,d) ∈ cdt_{eq,le,ge}, cn ∈ constraint_period_total, window_fraction[d] = 1
+    #   + (H[d] + Hr[cn,α(d)]/period_share[d])·( Σ_e inv[e,d]·invested_coef[e,cn] + … )   (the capacity terms below)
+    #   − f[d]·Σ_tier vq_constraint_above_period_total[cn,tier,d] + f[d]·Σ_tier vq_constraint_below_period_total[cn,tier,d]
+    #   = / ≤ / ≥  constant[cn]·f[d] − R[cn,α(d)]/period_share[d]   (constant[cn,d] for a period map)
+    #   ∀ (cn,d) ∈ cdt_{eq,le,ge}, cn ∈ constraint_period_total
+    #   f[d] = f_d_k[α(d)]: the share of the period's hours reached by the end of this solve's horizon (realized hours of
+    #     earlier solves + this solve's hours of d, over the period's hours; 1 for a solve that holds d whole)
+    #   R[cn,d] / Hr[cn,d] = Σ sd·tw·(flow and online terms) / Σ sd·tw over the realized steps of d in earlier rolls and
+    #     solves of the run (user_constraint_realized); α(d) = the period label of a forecast branch period d, else d
+    #   the vq terms and the _with_fee_<side> families as in process_constraint_* (compliance fees); the
+    #   deviation is in the constraint's unit per year
     #   split realization roll (d_period_path): the row on a branch period p_f sums the cells d ∈ {p, p_f} (p its
     #   base period: the jump, then the tail), each at its own weight; no row on p; H[p_f]
     #   and window_fraction[p_f] are the path's (Σ over p, p_f), the capacity terms stay on p_f
@@ -440,15 +494,16 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     # duration gets its own.  Every capacity term, and the existing / carried capacity constants, are multiplied by
     # H: each term is its per-step quantity integrated over the period, so a coefficient keeps its per-step meaning
     # (flow − 0.3·capacity ≤ 0 caps the annual capacity factor at 0.3).  State terms are rejected by the reader
-    # (a state summed over steps is not an energy).  A row needs the whole period in the solve: a period that the
-    # solve holds in part (window_fraction < 1, the look-ahead tail of a roll) has no row; a rolling solve whose
-    # rolls do not each realize whole periods has none at all (user_constraint_period_total_off, the run's
-    # pre-solve check names the constraints and the solve).  Stochastic branch periods are their own d (no
+    # (a state summed over steps is not an energy).  A solve that holds a period in part (a roll, its look-ahead part,
+    # a solve of a chain that splits the period) writes the row for the part reached by the end of its horizon, less
+    # what earlier rolls and solves realized (the co2_max_period / cumulative-flow carry): the constant pro rata to
+    # the hours reached (f), the realized terms R a constant, the capacity terms over the hours of its own steps and of
+    # the realized ones; a priced deviation is per year of the part reached (× f, as co2_max_period).  A whole period
+    # without history (f = 1, R = Hr = 0) is the plain row; f, R and Hr enter only where they differ from that, so such
+    # a row is unchanged.  Stochastic branch periods are their own d (no
     # probability weight: each forecast meets the limit).  Coarse flows and units online enter through their alias
     # on the fine steps (exact: Σ_t v·Δt).  Dims: flow and online terms (cn, d, t) summed over t; capacity terms
     # and constants (cn, d).
-    if d.user_constraint_period_total_off:
-        return
     rows_by_sense = [(rows.filter(pl.col("cn").cast(pl.Utf8).is_in(pt_cns)).select("cn", "d")
                       .unique(maintain_order=True), sense, name)
                      for rows, sense, name in ((d.cdt_eq, "==", "process_constraint_equal_period_total"),
@@ -465,13 +520,12 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
     w = d.p_step_duration * d.p_timestep_weight / d.p_period_share
     w_frame = _collected(w.frame).sort("d", "t")
     hours = Param(("d",), w_frame.group_by("d", maintain_order=True).agg(pl.col("value").sum()))
-    # Path rows are unreachable while _recursive_solve._check_period_total_rolls holds: a split roll never realizes
-    # a period whole, so the run builds no period_total row in it.  Converted so that G1 never meets an unconverted one.
-    path = d_period_path(b, *(name for _rows, _sense, name in rows_by_sense))
+    path = d_period_path(b, *(name for _rows, _sense, name in rows_by_sense),
+                         "process_constraint_less_than_period_total_with_fee_below",
+                         "process_constraint_greater_than_period_total_with_fee_above")
     if path is not None:
         hours = Param(("d",), path_values(hours.frame, (), path))
-    # The periods the solve holds whole (window_fraction 1, of the path under a split roll); the others have no row.
-    whole = None
+    # A roll's window can never exceed the period (the row would be over-annualised).
     if d.p_window_fraction is not None:
         frac = _collected(d.p_window_fraction.frame)
         if path is not None:
@@ -481,8 +535,13 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
             raise ValueError(f"{feature}: window_fraction above 1 for period(s) "
                              f"{sorted(over.get_column('d').cast(pl.Utf8).unique().to_list())}: the solve's "
                              "period_share and its step durations disagree (the row would be over-annualised)")
-        whole = (frac.filter(pl.col("value").cast(pl.Float64) >= 1.0 - 1e-9)
-                 .get_column("d").cast(pl.Utf8).to_list())
+    row_keys = pl.concat([(path_rows(rows, path) if path is not None else rows).select("cn", "d")
+                          for rows, _sense, _name in rows_by_sense], how="vertical_relaxed").unique(maintain_order=True)
+    carry = _period_total_carry(d, row_keys, rhs_constant)
+    if carry is not None:
+        hours = Param(("d",), join_aligned(_collected(hours.frame), carry.hours, on="d", how="left")
+                      .select("d", value=pl.col("value") + pl.col("extra").fill_null(0.0)))
+        rhs_constant = carry.rhs
 
     terms: list = []
     if _has_rows(d.flow_constraint_idx):
@@ -511,28 +570,210 @@ def _eq_user_constraints_period_total(b: _Build, pt_cns: list[str], capacity_ter
         if "*" not in live:
             live = {f"{cn}\x1f{row}" for cn, cell in (k.split("\x1f") for k in live) for row in rows_of.get(cell, ())}
     empty_rows: list[tuple[pl.DataFrame, str]] = []
+    pending: list[tuple[str, str, pl.DataFrame]] = []
+    unfixed: list[tuple[str, str, pl.DataFrame]] = []
+    fees = _user_constraint_fees(b)
     for rows, sense, name in rows_by_sense:
         if path is not None:
             rows = path_rows(rows, path)
-        if whole is not None:
-            rows = rows.filter(pl.col("d").cast(pl.Utf8).is_in(whole))
         has_var = (pl.repeat(True, rows.height, eager=True) if "*" in live
                    else _cn_d_key(rows).is_in(sorted(live)))
         empty_rows.append((rows.filter(~has_var), sense))
+        if (~has_var).any():
+            unfixed.append((name, sense, rows.filter(~has_var)))
         rows = rows.filter(has_var)
-        if rows.height == 0:
+        if rows.height > 0:
+            pending.append((name, sense, rows))
+    build = _check_user_constraints_without_terms(b, empty_rows, consts, fees, rhs_constant)
+    pending += [(name, sense, kept) for name, sense, rows in unfixed if build
+                for kept in (rows.filter(_cn_d_key(rows).is_in(sorted(build))),) if kept.height > 0]
+    slacks = (_declare_fee_slacks(b, fees, [(s, r, None) for _n, s, r in pending], "_period_total")
+              if fees else {})
+    contribution = _sum_terms(terms)
+    # None: the rows of this solve have only constants and a fee's deviation variable (the rows a fee keeps,
+    # _check_user_constraints_without_terms).
+    lhs: dict = {} if contribution is None else {"contribution": contribution}
+    for i, const in enumerate(consts):
+        lhs[f"prebuilt_const_{i}"] = const
+    lhs.update(_fee_slack_terms(slacks, "_period_total", None if carry is None else carry.fdk))
+    for name, sense, rows in pending:
+        for row_family, row_sense, part in _fee_row_split(name, sense, rows, fees):
+            b.m.add_cstr(
+                row_family,
+                over      = part,
+                sense     = row_sense,
+                lhs_terms = lhs,
+                rhs_terms = {"constant": rhs_constant},
+            )
+
+
+class _PeriodTotalCarry(NamedTuple):
+    """The terms of the period_total rows of a solve that holds periods in part (:func:`_period_total_carry`)."""
+    hours: pl.DataFrame     # [d, extra]: Hr[α(d)]/period_share[d], the realized hours the capacity terms add
+    rhs: Param              # (cn, d): constant·f[d] − R[cn,α(d)]/period_share[d]
+    fdk: "Param | None"     # (d,): f[d] where some f differs from 1, else None
+
+
+def period_total_share(d, periods: pl.DataFrame) -> "Param | None":
+    """``(d,)`` f of the periods ``periods`` (``d``): the share of each period's hours reached by the end of the solve's
+    horizon (``with_share_reached``); None when it is 1 for every one of them (nothing to scale)."""
+    rows = with_share_reached(d, periods.select("d").unique(maintain_order=True))
+    if rows.height == 0 or (rows.get_column("fdk") == 1.0).all():
+        return None
+    return Param(("d",), rows.select("d", value="fdk"))
+
+
+def _period_total_carry(d, row_keys: pl.DataFrame, constant: "Param | None") -> "_PeriodTotalCarry | None":
+    """The carry of the period_total rows ``row_keys`` (cn, d): f, the realized terms R and hours Hr of earlier rolls
+    and solves (``user_constraint_realized``, copied to the forecast branch periods of their period) and the
+    constraint's ``constant``; None for a solve that holds its row periods whole with no history (f = 1, no R): the
+    plain row."""
+    keys = with_share_reached(d, row_keys.select("cn", "d"))
+    hist = getattr(d, "user_constraint_realized", None)
+    has_hist = hist is not None and hist.height > 0
+    if not has_hist and (keys.get_column("fdk") == 1.0).all():
+        return None
+    share = branch_periods_inherit(d, _collected(d.p_period_share.frame).select("d", "value"), ())
+    keys = join_aligned(keys, share.select("d", share="value"), on="d", how="left")
+    if has_hist:
+        held = branch_periods_inherit(d, hist.select("cn", "d", R="value", Hr="hours"), ("cn",))
+        keys = join_aligned(keys, held, on=["cn", "d"], how="left")
+    else:
+        keys = keys.with_columns(R=pl.lit(None, dtype=pl.Float64), Hr=pl.lit(None, dtype=pl.Float64))
+    keys = keys.with_columns(pl.col("R").fill_null(0.0), pl.col("Hr").fill_null(0.0))
+    if constant is None:
+        keys = keys.with_columns(C=pl.lit(0.0))
+    else:
+        frame = _collected(constant.frame).select(*constant.dims, C="value")
+        if "d" in constant.dims:
+            frame = branch_periods_inherit(d, frame, ("cn",))
+        keys = join_aligned(keys, frame, on=list(constant.dims), how="left").with_columns(pl.col("C").fill_null(0.0))
+    rhs = Param(("cn", "d"), keys.select("cn", "d", value=pl.col("C") * pl.col("fdk")
+                                         - pl.col("R") / pl.col("share")))
+    hours = (keys.select("d", extra=pl.col("Hr") / pl.col("share"))
+             .group_by("d", maintain_order=True).agg(pl.col("extra").max()))
+    fdk = (Param(("d",), keys.select("d", value="fdk").unique(subset="d", maintain_order=True))
+           if (keys.get_column("fdk") != 1.0).any() else None)
+    return _PeriodTotalCarry(hours, rhs, fdk)
+
+
+# ---------------------------------------------------------------------------
+# Compliance fees (priced limits, model/_priced_limits)
+
+
+def _user_constraint_fees(b: _Build) -> dict:
+    """``{side: (fee, quantity, keys)}`` of the sides with a fee (``p_constraint_fee_<side>``): the fee per tier
+    (cn, d, [t], tier), the tier caps (cn, d, tier) and the priced (cn, d) (Utf8); empty without a fee."""
+    out = {}
+    for side in _priced_limits.SIDES:
+        fee = getattr(b.d, f"p_constraint_fee_{side}", None)
+        quantity = getattr(b.d, f"p_constraint_fee_{side}_quantity", None)
+        if fee is not None and quantity is not None:
+            out[side] = (fee, quantity, _priced_limits.fee_keys(quantity, ("cn", "d")))
+    return out
+
+
+def _declare_fee_slacks(b: _Build, fees: dict, entries: list, level: str) -> dict:
+    """The deviation variables ``vq_constraint_<side><level>`` of the rows of ``entries`` (``(sense, rows,
+    partition)``; level ``""`` per step, ``_period``, ``_period_total``) that have a fee on that side; kept on
+    ``b.user_cstr_fee_slacks`` under ``(side, level)`` for the objective and the outputs."""
+
+    out = {}
+    for side, (_fee, quantity, keys) in fees.items():
+        parts = [(rows.filter(_priced_limits.priced(rows, keys)), partition) for _sense, rows, partition in entries]
+        parts = [(rows, partition) for rows, partition in parts if rows.height > 0]
+        if not parts:
             continue
-        lhs: dict = {"contribution": _sum_terms(terms)}
-        for i, const in enumerate(consts):
-            lhs[f"prebuilt_const_{i}"] = const
-        b.m.add_cstr(
-            name,
-            over      = rows,
-            sense     = sense,
-            lhs_terms = lhs,
-            rhs_terms = {"constant": rhs_constant},
-        )
-    _check_user_constraints_without_terms(b, empty_rows, consts)
+        rows = pl.concat([r for r, _p in parts], how="vertical_relaxed")
+        steps = [p.select("cn", "d", "b_first", "t") for _r, p in parts if p is not None and p.height > 0]
+        var = _priced_limits.add_deviation(b, f"vq_constraint_{side}{level}", rows, quantity,
+                                           steps=pl.concat(steps, how="vertical_relaxed") if steps else None)
+        out[(side, level)] = var
+        b.user_cstr_fee_slacks[(side, level)] = var
+    return out
+
+
+def _fee_slack_terms(slacks: dict, level: str, scale: "Param | None" = None) -> dict:
+    """The left-side terms of the deviation variables of ``level``: −Σ_tier vq_above, +Σ_tier vq_below (each only on
+    the rows that have it), × ``scale`` (d,) when given (a period_total row's share of the period reached)."""
+    out = {}
+    for side, sign in (("above", -1.0), ("below", 1.0)):
+        var = slacks.get((side, level))
+        if var is not None:
+            term = _priced_limits.deviation(var)
+            out[f"fee_{side}"] = (term if scale is None else term * scale) * sign
+    return out
+
+
+def _fee_row_split(family: str, sense: str, rows: pl.DataFrame, fees: dict) -> list:
+    """``[(family, sense, rows)]`` of the rows of ``family``: the rows whose free side (``below`` of a less_than,
+    ``above`` of a greater_than row) has a fee become equalities in ``<family>_with_fee_<side>``
+    (``_priced_limits.plan_sides``); the others stay.  Without such a fee: ``[(family, sense, rows)]``."""
+    hard = {"==": ("above", "below"), "<=": ("above",), ">=": ("below",)}[sense]
+    free = [s for s in _priced_limits.SIDES if s not in hard]
+    if not free or free[0] not in fees:
+        return [(family, sense, rows)]
+    mask = _priced_limits.priced(rows, fees[free[0]][2])
+    plan = _priced_limits.plan_sides(hard, (free[0],))
+    out = [(family, sense, rows.filter(~mask)),
+           (_priced_limits.family_with_fee(family, plan), plan.sense, rows.filter(mask))]
+    return [entry for entry in out if entry[2].height > 0]
+
+
+def _period_fee(fee: Param, cns: pl.Series) -> Param:
+    """``fee`` as (cn, d, tier) for the per-period rows of the constraints ``cns``: a fee given as a time series must
+    be the same in every step of the period there (else :class:`FlexToolConfigError`: a row per period has no time
+    steps to price).  The fees of the other constraints (rows per time step) are not looked at."""
+    if "t" not in fee.dims:
+        return fee
+    frame = _collected(fee.frame).filter(pl.col("cn").cast(pl.Utf8).is_in(cns.cast(pl.Utf8).unique().to_list()))
+    per = frame.group_by("cn", "d", "tier").agg(pl.col("value").n_unique().alias("n"), pl.col("value").first())
+    varying = per.filter(pl.col("n") > 1)
+    if varying.height > 0:
+        names = sorted(varying.get_column("cn").cast(pl.Utf8).unique().to_list())
+        raise FlexToolConfigError(
+            f"User constraints {', '.join(names)}: a compliance fee that varies in time on a constraint whose rows "
+            "are per period (constraint_period_method period_total, or only capacity terms). Give a constant, a "
+            "period map or a ladder.")
+    return Param(("cn", "d", "tier"), per.select("cn", "d", "tier", "value").sort("cn", "d", "tier"))
+
+
+def _obj_user_constraint_fees(b: _Build) -> "Expr | None":
+    """The compliance fees of the user constraints."""
+    if not b.user_cstr_fee_slacks:
+        return None
+    fees = _user_constraint_fees(b)
+
+    # ─── OBJ. ─── user_constraint_fee ────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # + Σ_{(cn,tier,d,t)} vq_constraint_{above,below}[cn,tier,d,t] · fee_{above,below}[cn,d,(t),tier] · w_op[d,t]
+    # + Σ_{(cn,tier,d)} vq_constraint_{above,below}_period[_total][cn,tier,d] · fee_{above,below}[cn,d,tier]
+    #                                                                      · inflation_op[d] · bw[d] · wf[d]
+    #   w_op = b.op_factor;  bw = pd_branch_weight[d], 1 where it has no row
+    #   wf = p_window_fraction[d] on the _period rows (the share of the period the solve covers: a row of capacity
+    #     terms only is built in every roll, so the rolls of a period share its year's fee), f[d] on the _period_total
+    #     rows (the share of the period reached by the end of the solve's horizon, f_d_k: its deviation is per year of
+    #     that part, as co2_max_period's)
+    # The compliance fee [CUR per unit of the constraint] of each tier of the deviation: per hour on a row per
+    # time step (weighted like an operating cost), per year on a per-period row (an annualised period_total row,
+    # or a row of capacity terms only), discounted like operations; a stochastic branch period pays it with its
+    # probability.  A coarse row's deviation is a level over its coarse step, priced on every fine step.
+    pieces = []
+    for (side, level), var in b.user_cstr_fee_slacks.items():
+        fee = fees[side][0]
+        if level:
+            cells = _collected(var.frame)
+            weight = _priced_limits.period_weight(b, cells.select("d"))
+            if level == "_period":
+                # Built in every roll: each roll pays its window's share of the year (_priced_limits.window_share).
+                weight = weight * _priced_limits.window_share(b, cells.select("d"))
+            elif (share := period_total_share(b.d, cells.select("d"))) is not None:
+                # A period_total row of a part of the period: its deviation is per year of the part reached.
+                weight = weight * share
+            pieces.append(_priced_limits.fee_cost(var, _period_fee(fee, cells.get_column("cn")), weight))
+        else:
+            pieces.append(_priced_limits.fee_cost(var, fee, b.op_factor))
+    return _sum_terms(pieces)
 
 
 def _cn_d_key(frame: pl.DataFrame) -> pl.Series:
@@ -558,14 +799,24 @@ def _user_constraint_live_keys(terms: list) -> set[str]:
 
 
 def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.DataFrame, str]],
-                                          const_terms: list) -> None:
-    """User-constraint rows left without a variable in this solve: an error where ``constant sense constant``
-    cannot hold, else warning W-0004 (one line per solve, each constraint once per run) — the row is left out
-    either way."""
+                                          const_terms: list, fees: "dict | None" = None,
+                                          constant: "Param | None" = None) -> set[str]:
+    """User-constraint rows left without a variable in this solve (``constant sense constant``).  Returns the
+    :func:`_cn_d_key` keys of the rows that a compliance fee keeps (built with the fee's deviation as their
+    variable): a row whose constants break it, with a fee on the side they break (the fee prices the gap), and a
+    row that holds, with a fee on either side (a fee on its free side prices the distance to the constant).  The
+    other rows are left out: an error where the constants break the row (with no fee on that side), else warning
+    W-0004 (one line per solve, each constraint once per run).  ``constant``: the right side when it is not the
+    constraint's ``constant`` (a period_total row of a part of a period)."""
     d = b.d
     empty = [(rows, sense) for rows, sense in empty_rows if rows.height > 0]
     if not empty:
-        return
+        return set()
+    fee_sides: dict[str, set[str]] = {}
+    for side, (_fee, _quantity, frame) in (fees or {}).items():
+        for key in _cn_d_key(frame).to_list():
+            fee_sides.setdefault(key, set()).add(side)
+    build: set[str] = set()
     keys = ["cn", "d"]
 
     def by_cn_d(param: "Param | None", alias: str) -> pl.DataFrame | None:
@@ -574,7 +825,7 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
         frame = _collected(param.frame).with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
         return frame.rename({"value": alias}).select(*param.dims, alias)
 
-    rhs = by_cn_d(d.p_constraint_constant, "rhs")
+    rhs = by_cn_d(d.p_constraint_constant if constant is None else constant, "rhs")
     consts = [f for f in (by_cn_d(c, f"lhs_{i}") for i, c in enumerate(const_terms)) if f is not None]
     failing: list[str] = []
     holding: dict[str, list[str]] = {}
@@ -598,6 +849,11 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
             holds = {"==": abs(lhs - rhs_value) <= tol, "<=": lhs <= rhs_value + tol,
                      ">=": lhs >= rhs_value - tol}[sense]
             text = f"{lhs:g} {shown[sense]} {rhs_value:g}"
+            priced = fee_sides.get(f"{row['cn']}\x1f{row['d']}", set())
+            broken = None if holds else ("above" if lhs > rhs_value else "below")
+            if (holds and priced) or (broken is not None and broken in priced):
+                build.add(f"{row['cn']}\x1f{row['d']}")
+                continue
             if holds:
                 holding.setdefault(row["cn"], []).append(f"period {row['d']}: {text}")
             else:
@@ -612,6 +868,7 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
         from flextool import run_warnings
         run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
                                   details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
+    return build
 
 
 def _collected(frame) -> pl.DataFrame:

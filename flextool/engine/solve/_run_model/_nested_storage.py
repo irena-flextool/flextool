@@ -90,6 +90,91 @@ def _upper_level_interp(*, node: str, at: tuple, steps: list, parent_handoff, ti
     return None
 
 
+def plan_nodes(parent_handoff) -> set[str]:
+    """The storage nodes of the upper solve's level plan (``storage_level_plan``: a representative-period upper
+    solve; empty for None)."""
+    return _frame_nodes(getattr(parent_handoff, "storage_level_plan", None)) if parent_handoff is not None else set()
+
+
+def _plan_points(parent_handoff, node: str, time_index, store: "_RollingStorage") -> dict:
+    """``{period rank: (base timeline, [(base index, MWh), ...])}``: the known levels of ``node`` in the upper
+    solve's level plan, in time order: a ``start`` row at the start of its step, any other row at its end (the
+    plan's steps are base-timeline steps).  Rows that cannot be placed are left out; cached per node and plan."""
+    plan = getattr(parent_handoff, "storage_level_plan", None)
+    cached = store.plan_points.get(node)
+    if cached is not None and cached[0] is plan:
+        return cached[1]
+    out: dict = {}
+    if plan is not None and plan.height > 0:
+        rows = plan.filter(pl.col("node").cast(pl.Utf8) == node).select(
+            pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8), "start", pl.col("value").cast(pl.Float64))
+        for period, step, start, value in rows.iter_rows():
+            at = time_index.timeline_position(period, step)
+            if at is None or value is None:
+                continue
+            rank, root, index = at
+            out.setdefault(rank, (root, []))[1].append((index if start else index + 1, float(value)))
+        for rank in out:
+            out[rank][1].sort()
+    store.plan_points[node] = (plan, out)
+    return out
+
+
+def _plan_level(points: dict, at: tuple, time_index) -> "float | None":
+    """The planned level (MWh) at the instant ``at`` (``(period rank, base index)``) from :func:`_plan_points`: the
+    known level there; between two known levels the line between them by the hours elapsed (a base-period step the
+    blocks do not cover); before the first known level the first, after the last the last.  None when the plan has
+    nothing in that period."""
+    hit = points.get(at[0])
+    if hit is None or not hit[1]:
+        return None
+    root, known = hit
+    if at[1] <= known[0][0]:
+        return known[0][1]
+    for (i0, v0), (i1, v1) in zip(known, known[1:]):
+        if at[1] == i1:
+            return v1
+        if i0 < at[1] < i1:
+            total = time_index.hours(root, i0, i1)
+            if not total > 0:
+                return v1
+            return v0 + (v1 - v0) * time_index.hours(root, i0, at[1]) / total
+    return known[-1][1]
+
+
+def _plan_start(points: dict, at: tuple) -> "float | None":
+    """The plan's start level of the period at ``at`` when ``at`` is where that period's plan starts (its ``start``
+    row: the first known level, at the period's first step), else None."""
+    hit = points.get(at[0])
+    if hit is None or not hit[1] or hit[1][0][0] != at[1]:
+        return None
+    return hit[1][0][1]
+
+
+def check_plan_periods(*, state, solve: str, complete_solve_name: str, parent: "str | None",
+                       parent_complete: "str | None", parent_handoff, active_time_lists: dict) -> None:
+    """Raise when the representative-period upper solve ``parent_complete`` hands its plans for a period of
+    ``solve`` (``SolveConfig.hands_plans``) and has storages with a plan method, but no plan for that period: a
+    stochastic upper solve plans only the realised branch of a period, so one without a ``realized: yes``
+    branch there has none."""
+    if parent is None or parent_complete is None or not plan_nodes(parent_handoff):
+        return
+    plan = parent_handoff.storage_level_plan
+    planned = set(plan["period"].cast(pl.Utf8).to_list())
+    missing = sorted(str(p) for p, steps in (active_time_lists.get(solve) or {}).items()
+                     if steps and state.solve.hands_plans(parent_complete, str(p), complete_solve_name)
+                     and str(p) not in planned)
+    if missing:
+        from flextool.engine.input._solve_state import FlexToolConfigError
+        raise FlexToolConfigError(
+            f"Solve '{parent_complete}' uses representative periods and hands its storage plan for "
+            f"{', '.join(missing)} to solve '{complete_solve_name}' (plans_to_lower_solve_periods), but has no plan "
+            f"for {'it' if len(missing) == 1 else 'them'}: a stochastic solve hands the plan of the realised branch "
+            f"only. Give a branch of {', '.join(missing)} realized: yes in the stochastic_branches of "
+            f"'{parent_complete}', or remove {'it' if len(missing) == 1 else 'them'} from its "
+            "plans_to_lower_solve_periods.")
+
+
 def _upper_level_at(*, node: str, parent: str, parent_handoff, active_time_lists: dict, time_index,
                     first: "tuple[str, str]", warned: set, solve: str) -> "float | None":
     """The level (MWh) the upper sub-solve ``parent`` planned for ``node`` at the start of ``first`` (the lower
@@ -105,17 +190,127 @@ def _upper_level_at(*, node: str, parent: str, parent_handoff, active_time_lists
     return None if hit is None else hit[0]
 
 
+#: The lower-solve binding methods that bind a storage over periods: it gets the hard floor of follow_quantity at
+#: every period end (the *_blended_weights forms fall back to these in a solve without representative
+#: periods).
+BOUND_OVER_PERIODS: frozenset[str] = frozenset({"bind_within_solve", "bind_forward_only"})
+_NSM_KEY = "input/node__storage_nested_method"
+
+
+def follow_nodes(parent_handoff, provider, handed) -> set[str]:
+    """The storage nodes with ``storage_nested_method`` follow_quantity whose plan the upper solve hands down: in its
+    level plan (a representative-period upper solve) or in its planned levels (``storage_level``); none when the
+    upper solve hands no period to this solve (``handed``: ``SolveConfig.plan_periods_handed``)."""
+    if parent_handoff is None or not handed:
+        return set()
+    follow = {n for n, m in _node_methods(provider, _NSM_KEY, "storage_nested_method").items()
+              if m == "follow_quantity"}
+    return follow & (plan_nodes(parent_handoff) | _frame_nodes(getattr(parent_handoff, "storage_level", None)))
+
+
+def _shortfall_penalties(provider, nodes: set) -> list:
+    """``(node, "follow_price", CUR/MWh, period or None)`` of the ``storage_nested_shortfall_penalty`` the user gave
+    for ``nodes`` (a constant: period None; a period map: one row per period).  A node without one takes half the
+    penalty_up of its node (model.core._storage_links._follow_price)."""
+    rows: list = []
+    for key, has_period in (("input/p_node", False), ("input/pd_node", True)):
+        if not nodes or not provider.has(key):
+            continue
+        frame = provider.get(key)
+        if frame is None or frame.height == 0 or "nodeParam" not in frame.columns:
+            continue
+        value_col = frame.columns[-1]
+        hit = frame.filter((pl.col("nodeParam") == "storage_nested_shortfall_penalty")
+                           & pl.col("node").cast(pl.Utf8).is_in(sorted(nodes)))
+        for row in hit.iter_rows(named=True):
+            value = row[value_col]
+            if value is None or value == "":
+                continue
+            rows.append((str(row["node"]), "follow_price", float(value),
+                         str(row["period"]) if has_period else None))
+    return sorted(rows, key=lambda r: (r[0], r[3] or ""))
+
+
+def _follow_rows(*, solve: str, parent: str, parent_handoff, provider, lower: dict, h: tuple, upper: list,
+                 time_index, store: "_RollingStorage", period_branch: list, complete_active_time_list: dict,
+                 at_model_end: bool, handed: frozenset) -> list:
+    """The ``storage_roll_end`` rows of the follow_quantity nodes (:func:`follow_nodes`) of ``solve``:
+
+    * ``follow_quantity`` (MWh): the planned level at the horizon end ``h`` (the level plan, :func:`_plan_level`, or
+      the upper level interpolated, :func:`_upper_level_interp`): storage_follow_quantity_ge;
+    * ``follow_floor`` (MWh, with its period): the planned level at the end of each period whose last step the
+      horizon holds, for a storage bound over periods (:data:`BOUND_OVER_PERIODS`), and at the end of the model:
+      storage_follow_quantity_floor; ``follow_floor_user_end`` instead where a fix_end / fix_start_end of the user
+      ends the model (it wins over the floor and over the horizon-end target there: neither is written);
+    * ``follow_price`` (CUR/MWh, period or None): the user's storage_nested_shortfall_penalty.
+
+    Only for the periods the upper solve hands to this solve (``handed``)."""
+    follow = follow_nodes(parent_handoff, provider, handed)
+    if not follow:
+        return []
+    planned = plan_nodes(parent_handoff)
+    sbm = _node_methods(provider, _SBM_KEY, "storage_binding_method")
+    sse = _node_methods(provider, _SSE_KEY, "storage_start_end_method")
+    anchor = {str(b): str(p) for p, b in period_branch if b != p}
+    last_base = anchor.get(str(next(reversed(lower))), str(next(reversed(lower)))) if lower else None
+
+    def level(node: str, at: tuple) -> "float | None":
+        if node in planned:
+            return _plan_level(_plan_points(parent_handoff, node, time_index, store), at, time_index)
+        hit = _upper_level_interp(node=node, at=at, steps=upper, parent_handoff=parent_handoff, time_index=time_index)
+        return None if hit is None else hit[0]
+
+    rows: list = []
+    user_end = {n for n in follow if at_model_end and sse.get(n) in ("fix_end", "fix_start_end")}
+    if last_base in handed:
+        for node in sorted(follow - user_end):
+            value = level(node, h)
+            if value is not None:
+                rows.append((node, "follow_quantity", value))
+    for period, steps in lower.items():
+        if not steps:
+            continue
+        base = anchor.get(str(period), str(period))
+        if base not in handed:
+            continue
+        full = complete_active_time_list.get(base) or complete_active_time_list.get(str(period)) or []
+        if not full or str(full[-1].timestep) != str(steps[-1].timestep):
+            continue
+        end = time_index.end_of(str(period), str(steps[-1].timestep), steps[-1].duration)
+        if end is None:
+            continue
+        model_end = at_model_end and base == last_base
+        for node in sorted(follow):
+            if not (model_end or sbm.get(node) in BOUND_OVER_PERIODS):
+                continue
+            value = level(node, (end[0], end[2]))
+            if value is None:
+                continue
+            rows.append((node, "follow_floor_user_end" if model_end and node in user_end else "follow_floor", value,
+                         str(period)))
+    return rows + _shortfall_penalties(provider, follow)
+
+
 def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active_time_lists: dict, time_index,
-                     instance: tuple, store: "_RollingStorage", period_branch: list, rolling: bool = False) -> list:
+                     instance: tuple, store: "_RollingStorage", period_branch: list, rolling: bool = False,
+                     provider=None, complete_active_time_list: "dict | None" = None,
+                     at_model_end: bool = False, handed: frozenset = frozenset(),
+                     realised_usage: "dict | None" = None) -> list:
     """``storage_roll_end`` rows that restate an upper-level storage fix at the horizon end of ``solve``.
 
+    * ``plan_fix_quantity`` (MWh): the level a representative-period upper solve planned for the horizon end
+      (``storage_level_plan``, :func:`_plan_level`), for every horizon (node_balance_fix_quantity_eq_lower).
+    * follow_quantity nodes: :func:`_follow_rows` (``provider``, ``complete_active_time_list``: the complete
+      solve's steps per period, ``at_model_end``: the horizon holds the last step of the model, ``handed``: the
+      periods the upper solve hands to this solve).
     * ``fix_quantity`` (MWh): where the horizon ends inside an upper step, the upper level interpolated at that
       instant (:func:`_upper_level_interp`) replaces the containing step's end level
       (node_balance_fix_quantity_eq_lower).
     * ``usage_cap`` (MWh): the fix_usage cap of the horizon's last period (node_storage_usage_fix_le) counts the
       upper usage from the start of that period in the solve instance up to the horizon end, each upper window
       pro rata to the hours of it that lie in that span, less what the earlier sub-solves of the instance realised
-      in the period (``realised_storage_usage``): the cap is cumulative over the rolls, so the realised rolls
+      in the period (``realised_usage``: ``(base period, node) → MWh``, the run's realized timeline, quantity
+      ``storage_usage``): the cap is cumulative over the rolls, so the realised rolls
       together use at most what the upper solve planned.  Written only where it differs from the sum of the whole
       upper windows that overlap the horizon (the cap of a sub-solve aligned with the upper steps that starts the
       period).
@@ -137,8 +332,19 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
         return []
     h = (end[0], end[2])
     upper = _upper_steps(parent, active_time_lists, time_index)
+    follow = follow_nodes(parent_handoff, provider, handed) if provider is not None else set()
+    # A representative-period upper solve's level plan: the planned level at the horizon end, for every roll.
+    plan_rows = [(node, "plan_fix_quantity", value) for node in sorted(plan_nodes(parent_handoff) - follow)
+                 if (value := _plan_level(_plan_points(parent_handoff, node, time_index, store), h,
+                                          time_index)) is not None]
+    if follow:
+        plan_rows += _follow_rows(solve=solve, parent=parent, parent_handoff=parent_handoff, provider=provider,
+                                  lower=lower, h=h, upper=upper, time_index=time_index, store=store,
+                                  period_branch=period_branch,
+                                  complete_active_time_list=complete_active_time_list or {},
+                                  at_model_end=at_model_end, handed=handed)
     if not upper:
-        return []
+        return plan_rows
     rows: list = []
     for node in sorted(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))):
         hit = _upper_level_interp(node=node, at=h, steps=upper, parent_handoff=parent_handoff,
@@ -172,13 +378,14 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
                 part = float(value) * time_index.hours(root, lo, hi) / total if hi > lo and total > 0 else 0.0
                 old, new = per_node.get(node, (0.0, 0.0))
                 per_node[node] = (old + whole, new + part)
-            return {node: (old, new - store.usage_realised.get((instance, base, node), 0.0))
+            return {node: (old, new - (realised_usage or {}).get((base, node), 0.0))
                     for node, (old, new) in per_node.items()}
 
         # The periods of a roll before its horizon's last one (the realised part and the look-ahead of a roll that
         # crosses into the next period): their own cumulative cap up to the period's end in the roll, so the rolls
-        # that realise a period's tail are capped too (review M3).  Rolling solves only: a solve that is not
-        # rolling keeps the cap of its last period.
+        # that realise a period's tail are capped too.  Rolling solves only: in a solve that is not rolling every
+        # earlier period is held whole, and the model caps it by the upper usage of its windows
+        # (core._storage_links._fix_usage_target).
         if rolling:
             for p_mid, mid_steps in lower.items():
                 if p_mid == period:
@@ -199,7 +406,35 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
         from flextool.engine import _behaviour_changes
         _behaviour_changes.notice("nested_storage_fix_cumulative", "nodes", sorted({r[0] for r in rows}),
                                   solve=solve)
-    return rows
+    return rows + plan_rows
+
+
+def note_long_duration(*, state, complete_solve_name: str, parent_complete: "str | None", parent_handoff,
+                       store: "_RollingStorage") -> None:
+    """Note W-0649, once per run: the long-duration storages (``long_duration``) of a representative-period upper
+    solve that hands no plan for them to the rolling solve ``complete_solve_name`` below it."""
+    frame = getattr(parent_handoff, "long_duration", None) if parent_handoff is not None else None
+    if (frame is None or frame.height == 0
+            or state.solve.solve_modes.get(complete_solve_name) != "rolling_window"
+            or ("long_duration", parent_complete) in store.warned):
+        return
+    store.warned.add(("long_duration", parent_complete))
+    from flextool import run_warnings
+    run_warnings.note("W-0649", frame["node"].cast(pl.Utf8).to_list(), solve=complete_solve_name,
+                      details={n: f"{h:.0f} h of storage" for n, h in frame.iter_rows()})
+
+
+def log_plan_shortfall(*, solve: str, complete_solve_name: str, parent_complete: "str | None", handoff) -> None:
+    """The run-log line of a sub-solve that ended a horizon below the storage plan of its upper solve
+    (``plan_shortfall``, follow_quantity): the storages and their shortfall (MWh)."""
+    frame = getattr(handoff, "plan_shortfall", None)
+    if frame is None or frame.height == 0:
+        return
+    short = [(n, float(v)) for n, v in frame.iter_rows() if v is not None and float(v) > 1e-6]
+    if short:
+        _MODULE_LOGGER.info("Solve '%s' (%s) ends its horizon below the storage plan of solve '%s': %s; total %.6g MWh.",
+                            solve, complete_solve_name, parent_complete,
+                            ", ".join(f"{n} {v:.6g} MWh" for n, v in short), sum(v for _n, v in short))
 
 
 def _record_model_start(store: "_RollingStorage", handoff, routed_state, level: int = 0) -> None:
@@ -241,26 +476,50 @@ def _sequence_match_rows(*, provider, routed_state, store: "_RollingStorage", at
     return rows
 
 
-def _record_usage(store: "_RollingStorage", instance: tuple, handoff, period_branch: list) -> None:
-    """Add a solved sub-solve's realised fix_usage energy (``realised_storage_usage``) to its instance's total."""
-    frame = getattr(handoff, "realised_storage_usage", None)
-    if frame is None or frame.height == 0:
-        return
-    anchor = {str(b): str(p) for p, b in period_branch if b != p}
-    for node, period, value in frame.select(pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
-                                            "value").iter_rows():
-        if value is not None:
-            key = (instance, anchor.get(period, period), node)
-            store.usage_realised[key] = store.usage_realised.get(key, 0.0) + float(value)
+def _upper_restart_level(*, node: str, method: str, at: tuple, upper: list, parent_handoff, time_index,
+                         store: _RollingStorage, planned: bool) -> "float | None":
+    """The level (MWh) the upper solve's plan for ``node`` restarts from at the instant ``at`` (``(period rank,
+    base index)``), or None where its plan continues there.  ``method``: the node's binding method in the
+    lower solve; ``upper``: the upper sub-solve's steps (:func:`_upper_steps`).
+
+    * bind_within_period: where a period begins.  For a node of a representative-period plan, the plan's start of
+      the period (:func:`_plan_start`).  Otherwise ``at`` must be the upper's first step of the period (a timeblock
+      that starts inside the period does not count), and the level is the upper's ``scope_start_state`` row there
+      (a period the upper closes on itself), else its start level (``cycle_start_state``) at the upper's first step.
+    * bind_within_solve (a rolling lower solve): at the upper's first step, its start level; for a plan node, where
+      the plan's first period starts, the plan's start."""
+    if planned:
+        points = _plan_points(parent_handoff, node, time_index, store)
+        if method == "bind_within_solve" and (not points or at[0] != min(points)):
+            return None
+        return _plan_start(points, at) if method in ("bind_within_period", "bind_within_solve") else None
+    if method not in ("bind_within_period", "bind_within_solve") or not upper:
+        return None
+    upper_first = (upper[0][0], upper[0][2])
+    if method == "bind_within_period":
+        period_first = next(((rank, start) for rank, _root, start, *_rest in upper if rank == at[0]), None)
+        if period_first != at:
+            return None
+        frame = getattr(parent_handoff, "scope_start_state", None)
+        if frame is not None and frame.height > 0:
+            for period, step, value in frame.filter(pl.col("node").cast(pl.Utf8) == node).select(
+                    pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8), "value").iter_rows():
+                if value is not None and time_index.position(period, step) == at:
+                    return float(value)
+    if at != upper_first:
+        return None
+    return _upper_start_level(parent_handoff, node)
 
 
 def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: "str | None", parent_handoff,
                         provider, routed_state: "pl.DataFrame | None", active_time_lists: dict, time_index,
-                        model_start, is_rp: bool, store: _RollingStorage) -> "pl.DataFrame | None":
+                        model_start, is_rp: bool, store: _RollingStorage,
+                        handed: frozenset = frozenset(), period_branch: "list | None" = None
+                        ) -> "pl.DataFrame | None":
     """``routed_state`` with the start a nested lower level borrows from its upper solve (borrowed end ⇒ borrowed
     start).
 
-    A storage node whose horizon ends an upper-level solve fixes (``storage_nested_fix_method`` fix_quantity,
+    A storage node whose horizon ends an upper-level solve fixes (``storage_nested_method`` fix_quantity,
     fix_usage or fix_price: a node of the parent's ``fix_storage_*`` handoff) and that has no state realised before
     this sub-solve at its level or deeper starts from the level the upper solve planned for the same instant
     (:func:`_upper_level_at`): the lower level's accounting is then the upper's.  Only a node that continues from a
@@ -270,12 +529,24 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     then continues from it (:func:`_anchor_cyclic_in_rolling`, :func:`_scope_rows`: its cycle would otherwise wrap
     to the upper target at the roll's end); a node that cycles on itself is closed already.  An explicit fix_start
     (fix_start, fix_start_end) at the model start is used instead (the same parameter as the upper solve's start;
-    the two are compared once the sub-solve is solved).  Returns the routed state (MWh, sorted by node) or None.
+    the two are compared once the sub-solve is solved).  A node of a representative-period upper solve's level plan
+    (:func:`plan_nodes`) borrows the plan's level at that instant (:func:`_plan_level`).
+
+    A node the upper solve fixes by quantity or usage starts from the upper's level also when it carries a level,
+    where the upper's plan for it restarts (:func:`_upper_restart_level`): at the first step of a period
+    (bind_within_period) or at the upper solve's first step (bind_within_solve in a rolling solve), in a period the
+    upper solve hands its plans for to this solve (``handed``, plans_to_lower_solve_periods; a forecast branch
+    period by the period it branches from, ``period_branch``).  The carried
+    level belongs to another plan there (another period's storage solve, or the previous period of a plan that
+    closes each period on itself).  Such nodes are kept in ``store.restarted`` for :func:`_scope_rows`, and a carry
+    that differs from the restart is noted (W-0651).  Returns the routed state (MWh, sorted by node) or None.
     """
     if parent is None or parent_handoff is None:
         return routed_state
+    planned = plan_nodes(parent_handoff)
     quantity_usage = (_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
-                      | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)))
+                      | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None)) | planned
+                      | follow_nodes(parent_handoff, provider, handed))
     nested = quantity_usage | _frame_nodes(getattr(parent_handoff, "fix_storage_price", None))
     if not nested:
         return routed_state
@@ -286,9 +557,35 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
     first = _carry_routing.first_step(active_time_lists.get(solve) or {})
     if first is None:
         return routed_state
-    at_start = model_start is not None and time_index.position(*first) == model_start
+    first_at = time_index.position(*first)
+    at_start = model_start is not None and first_at == model_start
     borrowed: dict[str, float] = {}
     compare: list[str] = []
+    restarted: list[tuple[str, float, float]] = []
+    anchor = {str(b): str(p) for p, b in period_branch or () if b != p}
+    if first_at is not None and not is_rp and rolling and anchor.get(str(first[0]), str(first[0])) in handed:
+        upper = _upper_steps(parent, active_time_lists, time_index)
+        carry = dict(zip(routed_state["node"].cast(pl.Utf8).to_list(), routed_state["value"].to_list())) \
+            if routed_state is not None else {}
+        for node in sorted(quantity_usage & carried):
+            if sse.get(node) in ("fix_start", "fix_start_end") and at_start:
+                continue
+            value = _upper_restart_level(node=node, method=sbm.get(node, "bind_forward_only"), at=first_at,
+                                         upper=upper, parent_handoff=parent_handoff,
+                                         time_index=time_index, store=store, planned=node in planned)
+            if value is not None:
+                restarted.append((node, float(carry[node]), value))
+                borrowed[node] = value
+    store.restarted[solve] = frozenset(n for n, _c, _v in restarted)
+    jumps = [(n, c, v) for n, c, v in restarted if abs(c - v) > 1e-6 * max(1.0, abs(v))]
+    if jumps:
+        from flextool import run_warnings
+        from flextool.engine import _behaviour_changes
+        names = [n for n, _c, _v in jumps]
+        run_warnings.note("W-0651", names, solve=complete_solve_name,
+                          details={n: f"carried {c:.6g} MWh, plan of solve '{parent}' {v:.6g} MWh"
+                                   for n, c, v in jumps})
+        _behaviour_changes.notice("nested_storage_start_at_plan_start", "nodes", names, solve=complete_solve_name)
     for node in sorted(nested - carried):
         method = sbm.get(node, "bind_forward_only")
         if not (method == "bind_forward_only"
@@ -298,21 +595,27 @@ def _borrow_upper_start(*, state, solve: str, complete_solve_name: str, parent: 
         if sse.get(node) in ("fix_start", "fix_start_end") and at_start:
             compare.append(node)
             continue
-        value = _upper_level_at(node=node, parent=parent, parent_handoff=parent_handoff,
-                                active_time_lists=active_time_lists, time_index=time_index, first=first,
-                                warned=store.warned, solve=solve)
+        if node in planned:
+            value = (None if first_at is None else
+                     _plan_level(_plan_points(parent_handoff, node, time_index, store), first_at, time_index))
+        else:
+            value = _upper_level_at(node=node, parent=parent, parent_handoff=parent_handoff,
+                                    active_time_lists=active_time_lists, time_index=time_index, first=first,
+                                    warned=store.warned, solve=solve)
         if value is not None:
             borrowed[node] = value
     if compare:
-        upper = getattr(parent_handoff, "cycle_start_state", None)
-        if upper is not None and upper.height > 0:
-            store.borrowed_check[solve] = (compare, dict(zip(upper["node"].cast(pl.Utf8).to_list(),
-                                                             upper["value"].to_list())))
+        upper_start = getattr(parent_handoff, "cycle_start_state", None)
+        if upper_start is not None and upper_start.height > 0:
+            store.borrowed_check[solve] = (compare, dict(zip(upper_start["node"].cast(pl.Utf8).to_list(),
+                                                             upper_start["value"].to_list())))
     if not borrowed:
         return routed_state
     from flextool.engine import _behaviour_changes
     names = sorted(borrowed)
-    _behaviour_changes.notice("nested_storage_start_borrowed", "nodes", names, solve=complete_solve_name)
+    fresh = [n for n in names if n not in carried]
+    if fresh:
+        _behaviour_changes.notice("nested_storage_start_borrowed", "nodes", fresh, solve=complete_solve_name)
     key = ("borrowed", complete_solve_name)
     if key not in store.warned:
         store.warned.add(key)

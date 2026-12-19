@@ -31,7 +31,7 @@ from flextool.scenario_comparison.dispatch_plots import (  # noqa: E402
 
 NODE = "n"
 GROUP = "g"
-PV_COL = f"(pv, {NODE})"  # the group dispatch column of the pv flow into n
+PV_COL = "pv"  # the dispatch column of the pv flow into n (group and node views)
 STEPS = [("y2030", "t1"), ("y2030", "t2"), ("y2050", "t1"), ("y2050", "t2")]
 
 
@@ -84,7 +84,7 @@ def test_group_dispatch_keeps_periods_apart():
 def test_node_dispatch_keeps_periods_apart():
     df, demand = prepare_node_dispatch_data(_results(ONE), "s", NODE)
     assert list(df.index) == STEPS
-    assert df["pv_out"].tolist() == [10, 20, 100, 200]
+    assert df[PV_COL].tolist() == [10, 20, 100, 200]
     assert df["LossOfLoad"].tolist() == [1, 0, 3, 0]
     assert demand.tolist() == [11, 20, 103, 200]
 
@@ -99,7 +99,7 @@ def test_file_order_is_kept():
     assert list(demand.index) == steps
     df_n, demand_n = prepare_node_dispatch_data(_results(data), "s", NODE)
     assert list(df_n.index) == steps
-    assert df_n["pv_out"].tolist() == [100, 200, 10, 20]
+    assert df_n[PV_COL].tolist() == [100, 200, 10, 20]
 
 
 def test_scenario_frames_hold_only_their_own_steps():
@@ -120,7 +120,7 @@ def test_scenario_frames_hold_only_their_own_steps():
         assert demand.tolist() == [-x for x in inflow]
         df_n, demand_n = prepare_node_dispatch_data(res, sc, NODE)
         assert list(df_n.index) == steps, sc
-        assert df_n["pv_out"].tolist() == pv
+        assert df_n[PV_COL].tolist() == pv
         assert list(demand_n.index) == steps
 
 
@@ -171,7 +171,7 @@ def test_combined_parquet_scenarios_with_different_periods(tmp_path):
     for sc, (steps, pv) in data.items():
         df, _ = prepare_node_dispatch_data(res, sc, NODE)
         assert list(df.index) == steps, sc
-        assert df["pv_out"].tolist() == pv
+        assert df[PV_COL].tolist() == pv
 
 
 def _write_combined(tmp_path, data):
@@ -219,7 +219,7 @@ def test_scenarios_sharing_steps_keep_their_own_order(tmp_path):
         assert demand.tolist() == [-x for x in inflow]
         df_n, demand_n = prepare_node_dispatch_data(res, sc, NODE)
         assert list(df_n.index) == steps, sc
-        assert df_n["pv_out"].tolist() == pv
+        assert df_n[PV_COL].tolist() == pv
         assert demand_n.tolist() == [-x for x in inflow]
 
 

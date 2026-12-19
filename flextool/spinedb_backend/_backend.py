@@ -57,27 +57,11 @@ from flextool.spinedb_backend._axis_enums import (
 from flextool.sqlite_url import sqlite_url_string
 
 
-# ---------------------------------------------------------------------------
-# v56 Batch F — three entity classes carry an explicit ``is_enabled``
-# parameter that replaces the pre-v56 ``entity_alternative.active``
-# gating.  The Backend post-filters entities/parameter_values of these
-# three classes against the resolved ``is_enabled`` value in the active
-# scenario.  See ``flextool.update_flextool.db_migration.
-# v56_methods._migrate_v56_reactivate_is_enabled_parameter`` for the migration that
-# materialises the parameter on legacy DBs.
-# ---------------------------------------------------------------------------
-
-_IS_ENABLED_CLASSES: frozenset[str] = frozenset({
-    "constraint",
-    "reserve__upDown__unit__node",
-    "reserve__upDown__connection__node",
-})
-
-#: Classes with entities the input derivation does not see: the ``is_enabled = no`` entities of
-#: :data:`_IS_ENABLED_CLASSES` and the ``unit__inputNode`` arcs with ``startup_input_method`` ``startup_only`` (not
-#: an arc of the model: the unit only takes start-up energy from the node; the engine reads it through
-#: ``SpineDbReader.startup_arcs``).
-_HIDING_CLASSES: frozenset[str] = _IS_ENABLED_CLASSES | {"unit__inputNode"}
+#: Classes with entities the input derivation does not see: the ``unit__inputNode`` arcs with
+#: ``startup_input_method`` ``startup_only`` (not an arc of the model: the unit only takes start-up energy from the
+#: node; the engine reads it through ``SpineDbReader.startup_arcs``).  Entities switched off by an entity alternative
+#: are dropped by the scenario filter itself.
+_HIDING_CLASSES: frozenset[str] = frozenset({"unit__inputNode"})
 
 
 
@@ -130,12 +114,9 @@ class SpineDBBackend:
     # large databases) with one bulk ``find_parameter_values()`` call
     # plus a Python partition (~22ms total) — a ~60x speed-up.
     _parameter_value_index: dict | None = None
-    # v56 Batch F — lazy cache of ``frozenset[int]`` disabled-entity ids
-    # per entity_class in ``_IS_ENABLED_CLASSES``.  Populated on the first
-    # ``find_entities`` / ``entities`` / ``parameter_values`` call for
-    # that class.  Lifetime is tied to ``_open`` / ``close`` of this
-    # Backend instance (single scenario filter).
-    _disabled_entity_id_cache: dict | None = None
+    # Lazy cache of the hidden ``startup_only`` arc ids (:meth:`_hidden_entity_ids`).  Lifetime is tied to
+    # ``_open`` / ``close`` of this Backend instance (single scenario filter).
+    _hidden_entity_ids_cache: frozenset[int] | None = None
 
     def __init__(
         self,
@@ -212,7 +193,7 @@ class SpineDBBackend:
                 pass
             self._db = None
         self._parameter_value_index = None
-        self._disabled_entity_id_cache = None
+        self._hidden_entity_ids_cache = None
 
     def __enter__(self) -> "SpineDBBackend":
         if self._db is None:
@@ -251,15 +232,8 @@ class SpineDBBackend:
         :meth:`spinedb_api.DatabaseMapping.find_entities`, exposed so
         consumers in :mod:`flextool.input_derivation` (DC power flow,
         process method, commodity ladder) can perform DB-driven
-        derivations without reaching past the Backend boundary.
-
-        v56 Batch F — for the three entity classes in
-        :data:`_IS_ENABLED_CLASSES` the result is post-filtered against
-        the explicit ``is_enabled`` parameter_value: entities whose
-        ``is_enabled`` resolves to ``"no"`` in the active scenario are
-        dropped.  Replaces the entity_alternative-based gating that
-        spinedb_api's scenario_filter applied pre-v56 (the migration
-        drops those rows for the three classes).
+        derivations without reaching past the Backend boundary.  The
+        ``startup_only`` arcs of :data:`_HIDING_CLASSES` are left out.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -273,27 +247,13 @@ class SpineDBBackend:
         return entities
 
     def _hidden_entity_ids(self, entity_class_name: str) -> frozenset[int]:
-        """Entity IDs of *entity_class_name* the input derivation does not see: the ``is_enabled = no`` entities
-        (:meth:`_disabled_entity_ids`) and, for ``unit__inputNode``, the ``startup_only`` arcs
-        (:meth:`_startup_only_arc_ids`)."""
-        hidden = frozenset()
-        if entity_class_name in _IS_ENABLED_CLASSES:
-            hidden = self._disabled_entity_ids(entity_class_name)
-        if entity_class_name == "unit__inputNode":
-            hidden = hidden | self._startup_only_arc_ids()
-        return hidden
-
-    def _startup_only_arc_ids(self) -> frozenset[int]:
-        """Entity IDs of the ``unit__inputNode`` arcs whose ``startup_input_method`` is ``startup_only`` under the
-        active scenario filter (lazy-cached with :meth:`_disabled_entity_ids`).  Before v79 the definition does
-        not exist: no arc is hidden."""
-        cache = self._disabled_entity_id_cache
-        if cache is None:
-            cache = {}
-            self._disabled_entity_id_cache = cache
-        key = ("startup_only", "unit__inputNode")
-        if key in cache:
-            return cache[key]
+        """Entity IDs of *entity_class_name* the input derivation does not see: for ``unit__inputNode`` the arcs
+        whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached).  Before
+        v79 the definition does not exist: no arc is hidden."""
+        if entity_class_name != "unit__inputNode":
+            return frozenset()
+        if self._hidden_entity_ids_cache is not None:
+            return self._hidden_entity_ids_cache
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
         try:
@@ -305,51 +265,7 @@ class SpineDBBackend:
             pv_rows = []
         result = frozenset(pv["entity_id"] for pv in pv_rows
                            if pv.get("type") == "str" and pv.get("parsed_value") == "startup_only")
-        cache[key] = result
-        return result
-
-    def _disabled_entity_ids(self, entity_class_name: str) -> frozenset[int]:
-        """Return entity IDs of *entity_class_name* whose effective
-        ``is_enabled`` parameter_value is ``"no"`` under the active
-        scenario filter.
-
-        Lazy-cached per class on first call.  The scenario filter is
-        applied DB-wide at ``_open`` time (see
-        :meth:`scenario_filter_from_dict`), so
-        :meth:`spinedb_api.DatabaseMapping.find_parameter_values` already
-        returns the scenario-priority winner per (entity, parameter):
-        one row per entity, with the highest-priority alternative's
-        value resolved.  We treat any returned row carrying
-        ``parsed_value == "no"`` as disabling its entity.
-
-        On a pre-v56 database the ``is_enabled`` parameter_definition
-        does not exist; ``find_parameter_values`` then yields nothing
-        and every entity is treated as enabled — preserving legacy
-        behaviour for callers that open an un-migrated DB read-only.
-        """
-        cache = self._disabled_entity_id_cache
-        if cache is None:
-            cache = {}
-            self._disabled_entity_id_cache = cache
-        if entity_class_name in cache:
-            return cache[entity_class_name]
-        if self._db is None:
-            raise RuntimeError("SpineDBBackend is closed")
-        try:
-            pv_rows = self._db.find_parameter_values(
-                entity_class_name=entity_class_name,
-                parameter_definition_name="is_enabled",
-            )
-        except Exception:  # noqa: BLE001 — pre-v56 DBs lack the pdef
-            pv_rows = []
-        disabled: set[int] = set()
-        for pv in pv_rows:
-            if pv.get("type") != "str":
-                continue
-            if pv.get("parsed_value") == "no":
-                disabled.add(pv["entity_id"])
-        result = frozenset(disabled)
-        cache[entity_class_name] = result
+        self._hidden_entity_ids_cache = result
         return result
 
     def find_parameter_values(
@@ -566,9 +482,7 @@ class SpineDBBackend:
         row_origins: list[dict[str, Any]] = []
         for i, ent_class in enumerate(classes_list):
             dim_proj = dimens_list[i] if i < len(dimens_list) else None
-            # v56 Batch F — filter is_enabled="no" entities out of the
-            # three affected classes.  Replaces the entity_alternative
-            # gating spinedb_api's scenario_filter applied pre-v56.
+            # The startup_only arcs are not entities of the model.
             disabled_ids: frozenset[int] = frozenset()
             if ent_class in _HIDING_CLASSES:
                 disabled_ids = self._hidden_entity_ids(ent_class)
@@ -665,13 +579,8 @@ class SpineDBBackend:
         # N, so once N > ~2 this is a net win.
         index = self._get_parameter_value_index()
         params: list = []
-        # v56 Batch F — when a (class, param) pair belongs to an
-        # is_enabled-gated class, drop parameter_value rows for entities
-        # whose ``is_enabled`` resolves to ``"no"`` in the active
-        # scenario.  Without this filter the cascade would re-introduce
-        # disabled entities through their non-is_enabled
-        # parameter_values (e.g. ``constraint.constant`` /
-        # ``reserve__upDown__unit__node.reliability``).
+        # The values of the hidden startup_only arcs are dropped, so they do not come back through
+        # their other parameter values.
         for cl_par in cl_pars:
             bucket = index.get((cl_par[0], cl_par[1]), ())
             ent_class = cl_par[0]
@@ -859,8 +768,9 @@ class SpineDBBackend:
                             "map_index": idx_path,
                         })
             elif ptype in ("array", "time_series"):
-                # Reject array-valued ``node.storage_binding_method`` at
-                # ingestion.  The 2026-04 list-valued design (now reverted)
+                # Reject array-valued ``storage_binding_method`` at
+                # ingestion (a storage's, read as its node's through the
+                # storage view).  The 2026-04 list-valued design (now reverted)
                 # silently flattened arrays into one row per element,
                 # which downstream additive logic in
                 # ``calc_storage_vre.py`` and the constraint emitter
@@ -888,12 +798,12 @@ class SpineDBBackend:
                         "bind_forward_only",
                     ]
                     message = (
-                        "node.storage_binding_method must be a single "
+                        "storage.storage_binding_method must be a single "
                         "string, not an array.\n"
                         f"Offending entity: {ent_str}\n"
                         f"Array contents: {arr_repr}\n"
                         f"Allowed single-string values: {allowed}\n"
-                        "Pick `bind_within_solve_blended_weights` if the node "
+                        "Pick `bind_within_solve_blended_weights` if the storage "
                         "uses representative-period blended weights, "
                         "otherwise pick the dominant non-RP method from "
                         "your array.\n"

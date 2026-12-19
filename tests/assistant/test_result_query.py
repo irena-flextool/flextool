@@ -462,18 +462,18 @@ def test_budget_and_a_large_table_aggregated_without_expanding(tmp_path: Path, t
 
 def test_a_table_with_a_row_and_a_column_level_of_one_name(tmp_path: Path, tests_db: Path) -> None:
     def tables(folder: Path) -> None:
-        frame = pd.DataFrame([[1.0]], index=pd.Index(["east"], name="node"),
-                             columns=pd.MultiIndex.from_tuples([("clash", "west")], names=["scenario", "node"]))
+        frame = pd.DataFrame([[1.0]], index=pd.Index(["east"], name="storage"),
+                             columns=pd.MultiIndex.from_tuples([("clash", "west")], names=["scenario", "storage"]))
         folder.mkdir(parents=True, exist_ok=True)
-        write_lean_parquet(frame, folder / "node_state_dt_e.parquet")
+        write_lean_parquet(frame, folder / "storage_state_dt_e.parquet")
 
     project = make_project(tmp_path, tests_db)
     record_run(project, "clash_1", "clash", succeed_writing(tables))
     ctx = make_context(project)
-    for args in ({}, {"group_by": ["node"], "agg": "max"}):
-        message = _refused(ctx, "query_result", run="clash_1", table="node_state_dt_e", **args)
-        assert message == ('The table "node_state_dt_e" uses the name "node" for a row level and a column level, so '
-                           'it cannot be queried.')
+    for args in ({}, {"group_by": ["storage"], "agg": "max"}):
+        message = _refused(ctx, "query_result", run="clash_1", table="storage_state_dt_e", **args)
+        assert message == ('The table "storage_state_dt_e" uses the name "storage" for a row level and a column '
+                           'level, so it cannot be queried.')
 
 
 def _overview_tables(scale: dict) -> callable:

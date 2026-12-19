@@ -64,9 +64,15 @@ def _chain(fixture_json: Path, scenario: str) -> list[str]:
     return chain
 
 
-def _deterministic_rolling_json(tmp_path_factory) -> Path:
-    """``stochastics.json`` without branches (the c8 / c10 rolling vehicle)."""
+def _deterministic_rolling_json(tmp_path_factory, storage: bool = True) -> Path:
+    """``stochastics.json`` without branches (the c8 / c10 rolling vehicle); without *storage*, also without the
+    storage ``hydro_reservoir`` (its rows)."""
     data = json.loads(STOCHASTICS_JSON.read_text())
+    if not storage:
+        for key in ("entities", "entity_alternatives", "parameter_values"):
+            data[key] = [r for r in data[key] if r[0] not in ("storage", "storage__node", "storage__profile",
+                                                               "group__storage")
+                         or "hydro_reservoir" not in json.dumps(r[1])]
     data["parameter_values"] = [
         pv for pv in data["parameter_values"]
         if pv[2] not in ("stochastic_branches", "include_stochastics")
@@ -86,14 +92,14 @@ _RUNS: dict = {}
 _WORK: dict = {}
 
 
-def _run(tmp_path_factory, veh: str, values: list, *, warm: bool = True) -> dict:
+def _run(tmp_path_factory, veh: str, values: list, *, warm: bool = True, storage: bool = True) -> dict:
     from flextool.engine import run_chain_from_db
 
-    key = json.dumps([veh, values, warm])
+    key = json.dumps([veh, values, warm, storage])
     if key not in _RUNS:
         entities: list = []
         if veh == "roll":
-            fj, chain, entities = _deterministic_rolling_json(tmp_path_factory), \
+            fj, chain, entities = _deterministic_rolling_json(tmp_path_factory, storage), \
                 _chain(STOCHASTICS_JSON, "1_week_rolling_wind"), ELEC_G
         elif veh == "stoch":
             fj, chain, entities = STOCHASTICS_JSON, _chain(STOCHASTICS_JSON, "2_day_stochastic_dispatch"), ELEC_G
@@ -220,6 +226,7 @@ def test_nested_chain_margin_in_invest_sub_solves_only(tmp_path_factory) -> None
         assert st.flex_data.period_invest is not None and st.flex_data.period_invest.height == 0, name
 
 
+#: Without the storage ``hydro_reservoir`` (``_run(storage=False)``), its node a commodity node.
 NO_STORAGE = [["node", "hydro_reservoir", "node_type", s("commodity")]]
 
 
@@ -233,7 +240,8 @@ def test_rolling_with_invest_periods_builds_no_margin(tmp_path_factory, storage)
     data."""
     extra = [] if storage else NO_STORAGE
     steps = _run(tmp_path_factory, "roll",
-                 margin("elec_g") + extra + [["solve", "1week_rolling", "invest_periods", periods_array(["period1"])]])
+                 margin("elec_g") + extra + [["solve", "1week_rolling", "invest_periods", periods_array(["period1"])]],
+                 storage=storage)
     assert len(steps) == 7
     for name, st in steps.items():
         assert st.flex_data.solve_is_rolling, name
@@ -241,7 +249,7 @@ def test_rolling_with_invest_periods_builds_no_margin(tmp_path_factory, storage)
         assert st.flex_data.period_invest.height == 1, name
         assert _rows(st) == 0, name
         assert _slack(st) == {}, name
-    _assert_same_objs(steps, _run(tmp_path_factory, "roll", extra))
+    _assert_same_objs(steps, _run(tmp_path_factory, "roll", extra, storage=storage))
 
 
 def test_recourse_keeps_branch_periods(tmp_path_factory) -> None:

@@ -62,6 +62,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -90,7 +91,7 @@ def _build_mini_nested_db(db_path: Path) -> str:
     then ``import_data`` for the handful of scenario entities/params — no
     checked-in ``.sqlite`` is read (CLAUDE.md invariant #3).
     """
-    from spinedb_api import Array, DatabaseMapping, Map, import_data
+    from spinedb_api import Array, Map, import_data
 
     from flextool.update_flextool.initialize_database import initialize_database
 
@@ -167,7 +168,7 @@ def _build_mini_nested_db(db_path: Path) -> str:
         "parameter_values": [(c, e, p, v, "mini") for (c, e, p, v) in raw_values],
     }
 
-    with DatabaseMapping(url, create=False) as db_map:
+    with open_database_mapping(url, create=False) as db_map:
         count, errors = import_data(db_map, **data)
         if errors:
             raise RuntimeError(f"mini_nested import errors: {errors}")

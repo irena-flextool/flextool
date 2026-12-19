@@ -23,6 +23,7 @@ import pytest
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.preprocess.params import _direct as dp
 from polar_high import Param
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parents[2]
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -34,7 +35,7 @@ FIXTURES_DIR = TEST_DIR / "fixtures"
 )
 def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
     from db_utils import json_to_db
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     db_path = tmp_path / "reserve_duration.sqlite"
     url = json_to_db(FIXTURES_DIR / "tests.json", db_path)
@@ -42,7 +43,7 @@ def test_reserve_duration_reads_from_real_spinedb(tmp_path: Path):
     # Append the reserve_duration value under the pre-existing ``reserve``
     # alternative (already ranked into the network_coal_wind_reserve
     # scenario).  Append-only: no existing value is touched.
-    with DatabaseMapping(url) as dbm:
+    with open_database_mapping(url) as dbm:
         count, errors = import_data(
             dbm,
             # tests.json now ships at v71 WITH the reserve_duration

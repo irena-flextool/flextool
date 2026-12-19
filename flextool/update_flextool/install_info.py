@@ -20,6 +20,7 @@ import json
 import logging
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from urllib.request import Request, urlopen
 
@@ -33,16 +34,32 @@ def git_checkout_root() -> Path | None:
 
     Relies on the imported package's own location: an editable install imports
     ``flextool`` straight from the source tree, so its parent directory holds
-    both ``.git`` and ``pyproject.toml``.  A wheel install imports from
-    ``site-packages`` and fails this test (returns ``None``).
+    both ``.git`` and ``pyproject.toml`` (:func:`is_checkout_root`).  A wheel
+    install imports from ``site-packages`` and fails this test (returns ``None``).
     """
     import flextool
 
     pkg_dir = Path(flextool.__file__).resolve().parent  # …/flextool
     repo_root = pkg_dir.parent
-    if (repo_root / ".git").is_dir() and (repo_root / "pyproject.toml").is_file():
-        return repo_root
-    return None
+    return repo_root if is_checkout_root(repo_root) else None
+
+
+def is_checkout_root(root: Path) -> bool:
+    """Whether *root* is the top of a git checkout of FlexTool: it has ``pyproject.toml`` and ``.git``, a directory
+    in a clone or, in a worktree (``git worktree add``), a file that points to the worktree's git directory
+    (``gitdir: …``).  The callers only run git with the checkout as the working directory, which git resolves either
+    way."""
+    git = root / ".git"
+    if not (root / "pyproject.toml").is_file():
+        return False
+    if git.is_dir():
+        return True
+    if git.is_file():
+        try:
+            return git.read_text(encoding="utf-8").startswith("gitdir:")
+        except OSError:
+            return False
+    return False
 
 
 def is_git_install() -> bool:
@@ -50,12 +67,41 @@ def is_git_install() -> bool:
     return git_checkout_root() is not None
 
 
-def flextool_version() -> str:
-    """Installed FlexTool version, or ``"unknown"`` if it cannot be read."""
+def flextool_version() -> str | None:
+    """This FlexTool's version, ``None`` when it cannot be read.
+
+    The one place FlexTool reads its own version.  In an editable git checkout the package metadata is frozen at the
+    last ``pip install -e .``, so the checkout's ``pyproject.toml`` is read instead; otherwise (a wheel install, or a
+    checkout whose ``pyproject.toml`` has no readable version) the installed package metadata.  Compare this plain
+    version; show :func:`flextool_version_label` to people.
+    """
+    root = git_checkout_root()
+    if root is not None:
+        try:
+            version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+        except (OSError, ValueError, KeyError, TypeError):
+            version = None
+        if isinstance(version, str) and version:
+            return version
     try:
         return _im.version("flextool")
     except _im.PackageNotFoundError:
-        return "unknown"
+        return None
+
+
+def version_label(version: str | None, test_build: str | None) -> str:
+    """*version* as people read it: ``"4.8.0.dev0 (test build v85test)"`` when *test_build* names a test build,
+    else the version alone (``"unknown"`` for ``None``)."""
+    text = version or "unknown"
+    return f"{text} (test build {test_build})" if test_build else text
+
+
+def flextool_version_label() -> str:
+    """This FlexTool's version as people read it: :func:`flextool_version` plus the test-build tag
+    (:data:`flextool.project_paths.TEST_BUILD_TAG`) when it is set."""
+    from flextool import project_paths
+
+    return version_label(flextool_version(), project_paths.TEST_BUILD_TAG)
 
 
 def toolbox_installed() -> bool:
@@ -74,8 +120,8 @@ def describe_install() -> str:
     """One-line, user-facing description of the current install."""
     root = git_checkout_root()
     if root is not None:
-        return f"git checkout at {root}\n(version {flextool_version()})"
-    return f"PyPI install (version {flextool_version()})"
+        return f"git checkout at {root}\n(version {flextool_version_label()})"
+    return f"PyPI install (version {flextool_version_label()})"
 
 
 def manual_toolbox_command() -> str:

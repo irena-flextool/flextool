@@ -55,6 +55,9 @@ class _Canvas:
     def show_message(self, text):
         self.message = text
 
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
+
 
 class _Viewer(ResultViewer):
     """Skips the heavy ``__init__``; the comparison display bodies are the real ones."""

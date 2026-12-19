@@ -108,12 +108,12 @@ def _assert_equals_tied(coarse: dict, tied: dict) -> None:
 # ---------------------------------------------------------------------------
 # Exact connections: one direction per coarse step
 
-_EXACT = [["connection", "pipe_AB", "transfer_method", _s("exact")],
+_EXACT = [["connection", "pipe_AB", "transfer_method", _s("exclusive_mip")],
           ["solve", "lh2_week", "solver_mip_gap", _f(1e-9)]]
 
 
 def test_exact_connection_is_coarse_with_one_direction_per_day(tmp_path_factory) -> None:
-    """pipe_AB (lh2_A <-> lh2_B, both daily) with the exact transfer method is coarse: its direction switch has 7
+    """pipe_AB (lh2_A <-> lh2_B, both daily) with the exclusive_mip transfer method is coarse: its direction switch has 7
     columns (one per day), its direction rows are one averaged row per day (maxFlow_exact_{forward,reverse}_coarse:
     v_flow ≤ Ū_b · v_exact_forward[pipe_AB,d,b]) and none per hour; its flows have 7 columns per arc.  Before: an
     exact connection kept the solve's step (168 columns, 168 rows per direction)."""
@@ -468,6 +468,24 @@ def test_instant_flow_on_part_of_a_coarse_step_stays_per_step(tmp_path_factory, 
     assert set(terms) == {"v_flow[pipe_AB,lh2_A,lh2_B,y2030,t0025]", "v_flow[pipe_AB,lh2_B,lh2_A,y2030,t0025]"}
     _tied_fine(monkeypatch)
     _assert_equals_tied(coarse, _case(tmp_path_factory, "rr_fg_partial_fine", _fg(_partial_cap()), _FG_ENTS))
+
+
+@pytest.mark.parametrize("partial", [False, True], ids=["whole_day", "part_of_the_day"])
+def test_instant_flow_fee_deviation_follows_the_rows(tmp_path_factory, partial) -> None:
+    """fee_above_max_instant_flow 5 on fg_pipe: the deviation has one column per row, so with the cap on the whole
+    day (one maxInstant_flow_coarse row per day) one column per day, and with the cap on the first 12 hours of each
+    day only (12 rows a day, as above) one column per hour row: 7 vs 84 columns; each row holds its own column."""
+    cap = _partial_cap() if partial else _tmap_lh2(lambda h: 10.0 if h % 24 < 12 else 30.0)
+    values = _fg(cap) + [["flowGroup", "fg_pipe", "fee_above_max_instant_flow", _f(5.0)]]
+    fd = last_stochastic(_case(tmp_path_factory, f"rr_fg_fee_{partial}", values, _FG_ENTS)).flex_data
+    pb = build(fd)
+    cols = _cols(pb, "vq_instant_flow_above[fg_pipe,")
+    family = "maxInstant_flow" if partial else "maxInstant_flow_coarse"
+    rows = row_terms(pb, family, "fg_pipe,")
+    assert len(cols) == len(rows) == (7 * 12 if partial else 7)
+    for row, terms in rows.items():
+        devs = [c for c in terms if c.startswith("vq_instant_flow_above[")]
+        assert len(devs) == 1 and _keys(devs[0])[-1] == _keys(row)[-1], (row, devs)
 
 
 def test_instant_flow_equals_tied_fine_model(tmp_path_factory, monkeypatch) -> None:

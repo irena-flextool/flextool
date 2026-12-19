@@ -569,6 +569,10 @@ def add_constraints(b: "_Build") -> None:
         #   A start-up within this solve keeps its full minimum up-time (the solve sees the outage), except a start-up
         #   at a realization pin kept before the unit's first blocked pinned step: uptime_lookback holds no term of it
         #   at and after that step (its up-time ends at the outage, as the pinned commitment did not see it).
+        # In a roll of a market stage, no row at (p,d,t) where p's units online are fixed (p_fix_online) at t, at every
+        #   step of its look-back and at the online predecessor of each (dt_ramp_link / dt_online_wrap; a carried or
+        #   free start is known): its start-ups follow from fixed values only, which the fixing stage respected and a
+        #   lowered fix may not (flex_data._fix_caps.market_min_time_rows_between_fixes; also minimum_downtime).
         # A coarse process: rows and look-back only at the first fine steps of its coarse steps (its only start-ups),
         #   so elapsed(b′ → b) = Σ of the coarse durations from b′ up to b: a start-up counts while the steps since
         #   its start last less than min_uptime, i.e. min_uptime in whole coarse steps, rounded up.  A row whose
@@ -643,21 +647,18 @@ def add_constraints(b: "_Build") -> None:
 
     # ─── EQ. ─── online_fix_eq_{linear,integer} ──────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # v_online[p,d,t] = p_fix_online[p,d,t]   ∀ (p,d,t) ∈ online_rows with a p_fix_online value
+    # v_online[p,d,t] = pin[p,d,t]   ∀ (p,d,t) ∈ online_rows with a p_fix_online value
+    #   pin = p_fix_online, rounded to the nearest whole unit (½ up) in online_fix_eq_integer unless the solve relaxes
+    #   integers (a market fix is a duration-weighted mean and can be fractional on a coarser step)
     #   (a coarse process: at the first fine step of each coarse step; its pin is the same on every fine step of
     #   the step, or the process keeps the solve's step, flex_data.coarse_pin_varies)
-    # In a realization solve, pins the units online of the processes with startup_method linear_fix_in_uc
-    # (online_fix_eq_linear) or integer_fix_in_uc (online_fix_eq_integer, also when the solve relaxes integers:
-    # reduce_unit_detail_method integers*) to the parent's commitment; the units online of linear and integer
-    # processes are not pinned (p_fix_online has none: the realization re-decides them with the realized data).
-    # At a free start of the realization (its roll 0, a single-solve realization,
-    # a period that does not continue the previous one) its units online are free like the parent's; a free start
-    # relaxes any predecessor the parent had, so the pinned commitment stays feasible.  A later roll carries the
-    # previous realization's units online in both stages (the stochastic roll k and realization roll k).
-    # A unit pinned above N at a step (N as in minimum_uptime; an outage only the realized data have) keeps its
-    #   pins before the first such step and loses them there and at every later step it reaches along the timeline
-    #   (dt_ramp_link): it is decided again under its own rows from the outage on
-    #   (flex_data.carried_obligations_yield_to_outages, W-0592).
+    # In a roll of a market stage, pins the units online of any online process an earlier planning roll of its design
+    # fixed (solve._fix_ledger, the fixes `online`), whatever its startup_method, lowered before the build to the
+    # units the roll's data allow (the units built and N below; whole units unless integers are relaxed) and to
+    # those a fixed flow keeps above min load (flex_data._fix_caps).
+    # At a free start of a stage roll (the first roll, a period that does not continue the previous one) its units
+    # online are free like the fixing roll's; a free start relaxes any predecessor, so the fixed commitment stays
+    # feasible.  A later roll of any stage carries the realization's units online.
     # Only declared v_online cells are pinned.  p_fix_online is Utf8-keyed: it is joined to
     # the native-typed index through Utf8 copies of (p, d, t).
     if d.p_fix_online is not None and d.p_fix_online.frame.height > 0:
@@ -675,6 +676,8 @@ def add_constraints(b: "_Build") -> None:
                    .select("p", "d", "t", "value"))
             if pin.height == 0:
                 continue
+            if kind == "integer" and not d.relax_integrality:
+                pin = pin.with_columns((pl.col("value") + 0.5).floor())
             over = pin.select("p", "d", "t").unique()
             m.add_cstr(
                 f"online_fix_eq_{kind}",

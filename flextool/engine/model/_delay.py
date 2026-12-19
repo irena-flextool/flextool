@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
-from polar_high import Sum, Where
+from polar_high import Param, Sum, Where
 from polar_high.engine import Expr, Var
 
 from flextool.engine.input._axis_enums import cast_dim
@@ -54,16 +54,15 @@ def load_data(inp_dir: str | Path, sd_dir: str | Path, *, provider=None) -> dict
         process_source_undelayed      (p, source)
         process_source_sink_delayed   (p, source, sink)
         process_source_sink_undelayed (p, source, sink)
-        dtt__delay_duration           (d, t_source, t_sink, td)
+        dtt__delay_duration           (d_source, t_source, d, t_sink, td, share)
         p_process_delay_weight        Param (p, td)
 
     ``inp_dir`` / ``sd_dir`` are the input and solve_data directories; files are read through ``provider``.
     ``td`` (delay duration, hours) is Float64 in every table.
 
     ``process_delayed__duration``, ``dtt__delay_duration`` and ``p_process_delay_weight`` are always None here: on
-    every DB path ``_derived.apply_delay_params`` writes the three together (``apply_derived_g``, DELAY-1 on a
-    synthetic sub-solve).  A reader-less CSV reload reads them from the emitted CSVs instead
-    (``_csv_reload._field_seeds``).
+    every DB path ``_derived.apply_delay_params`` writes the weights and the durations together (``apply_derived_g``,
+    DELAY-1 on a synthetic sub-solve), and ``_derived.apply_delay_shifts`` the time shift at the end of the load.
     """
     sd = Path(sd_dir)
 
@@ -171,9 +170,11 @@ def check_delay_tables(d) -> None:
 
     * it has delayed input arcs (``process_source_sink_delayed``);
     * it has ``process_delayed__duration`` rows;
+    * it has a time-shift table (``dtt__delay_duration``; it may have no row: in a sub-solve that holds its periods
+      in part, a delay longer than the part delivers nothing inside it, only the realized history does);
     * ``td`` has the same dtype in ``process_delayed__duration``,
       ``dtt__delay_duration`` and ``p_process_delay_weight``;
-    * every ``(p, td)`` has ``dtt__delay_duration`` rows and a weight.
+    * every ``(p, td)`` has a weight.
 
     Delayed connections are not indirect and are not checked here (no
     delayed term applies to them).
@@ -216,8 +217,8 @@ def check_delay_tables(d) -> None:
     if missing.height > 0:
         _fail("no delay durations (process_delayed__duration)",
               sorted(missing["p"].to_list()))
-    if dtt is None or dtt.height == 0:
-        _fail("no time-shift rows (dtt__delay_duration)", names)
+    if dtt is None:
+        _fail("no time-shift table (dtt__delay_duration)", names)
     if pw is None or pw.frame.height == 0:
         _fail("no delay weights (p_process_delay_weight)", names)
     dtypes = {"process_delayed__duration": pdd.schema["td"],
@@ -228,12 +229,6 @@ def check_delay_tables(d) -> None:
               + ", ".join(f"{k} {v}" for k, v in dtypes.items()), names)
     used = (pdd.with_columns(pl.col("p").cast(pl.Utf8))
             .join(units, on="p", how="semi"))
-    no_shift = used.join(dtt.select("td").unique(), on="td", how="anti")
-    if no_shift.height > 0:
-        _fail("delay duration(s) without time-shift rows "
-              "(dtt__delay_duration): "
-              + ", ".join(f"{p} {td!r}" for p, td in no_shift.iter_rows()),
-              sorted(set(no_shift["p"].to_list())))
     no_weight = used.join(
         pw.frame.select(pl.col("p").cast(pl.Utf8), "td"),
         on=["p", "td"], how="anti")
@@ -249,14 +244,17 @@ def check_delay_tables(d) -> None:
 
 
 def delayed_input_expr(d, v_flow: Var) -> Expr | None:
-    """The delayed input of each delayed indirect unit, MWh per step, open dims (p, d, t); None without delays.
+    """The delayed input of each delayed indirect unit, MW, open dims (p, d, t); None without delays.
 
     I_delayed[p,d,t] = Σ_{s : (p,s,p) ∈ process_source_sink_delayed}
-                       Σ_{(d,t_s,t,δ) ∈ dtt__delay_duration, (p,δ) ∈ process_delayed__duration}
-                           v_flow[p,s,p,d,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s]
-      t = sink-side step of conversion_indirect, t_s = source-side step δ hours earlier
+                       Σ_{(d_s,t_s,d,t,δ) ∈ dtt__delay_duration, (p,δ) ∈ process_delayed__duration}
+                           v_flow[p,s,p,d_s,t_s] · unitsize[p] · delay_weight[p,δ] · conv_in[p,s] · share[d_s,t_s,d,t,δ]
+      t = sink-side step of conversion_indirect, (d_s, t_s) = a source-side step δ hours earlier, share = the part of
+      its delayed flow that falls in t (the overlap over t's duration; 1 at whole-hour delays on 1-h steps, then not
+      multiplied); d_s = d except in a split realization roll's branch period, whose first steps take the label's jump
       conv_in = source conversion_flow_coeff (default 1)
-    conversion_indirect adds this term on its input side in place of the delayed unit's undelayed inputs.
+    conversion_indirect adds this term on its input side in place of the delayed unit's undelayed inputs, plus the
+    constant :func:`delayed_history_input`.
     Raises :class:`DelayDataError` when a delayed indirect unit's tables do not line up.
     """
     if not has_feature(d):
@@ -277,25 +275,46 @@ def delayed_input_expr(d, v_flow: Var) -> Expr | None:
     if indirect_inputs_delayed.height == 0:
         return None
 
-    # (p, source, sink, td, d, t_source, t): each delayed input arc × its delay durations × the time shifts.
+    # (p, source, sink, td, d_source, t_source, d, t): each delayed input arc × its delay durations × the time shifts.
     pst_td = indirect_inputs_delayed.join(d.process_delayed__duration, on="p", how="inner")
     if pst_td.height == 0:
         return None
-    full_map = pst_td.join(d.dtt__delay_duration, on="td", how="inner")
+    shifts = d.dtt__delay_duration
+    if shifts.height == 0:
+        return None
+    full_map = pst_td.join(shifts.select("d_source", "t_source", "d", "t_sink", "td"), on="td", how="inner")
     if full_map.height == 0:
         return None
     full_map = full_map.rename({"t_sink": "t"})
 
-    # A view of v_flow (same columns) indexed by the source-side step t_source, so that the Where on
-    # full_map attaches the sink-side t and td as new open dims.
+    # A view of v_flow (same columns) indexed by the source-side step (d_source, t_source), so that the Where on
+    # full_map attaches the sink-side (d, t) and td as new open dims.
     v_flow_at_source = Var(
         name=v_flow.name + "__at_t_source",
-        dims=("p", "source", "sink", "d", "t_source"),
-        frame=v_flow.frame.rename({"t": "t_source"}),
+        dims=("p", "source", "sink", "d_source", "t_source"),
+        frame=v_flow.frame.rename({"d": "d_source", "t": "t_source"}),
         lower=v_flow.lower, upper=v_flow.upper, integer=v_flow.integer,
     )
     expr = Where(v_flow_at_source, full_map) * d.p_unitsize * d.p_process_delay_weight
     # Without the Param every coefficient is 1 and the factor is skipped.
     if getattr(d, "p_process_source_conversion_flow_coeff", None) is not None:
         expr = expr * d.p_process_source_conversion_flow_coeff
-    return Sum(expr, over=("source", "sink", "td", "t_source"))
+    if (shifts.get_column("share") != 1.0).any():
+        expr = expr * Param(("d_source", "t_source", "d", "t", "td"),
+                            shifts.rename({"t_sink": "t", "share": "value"})
+                            .select("d_source", "t_source", "d", "t", "td", "value"))
+    return Sum(expr, over=("source", "sink", "td", "d_source", "t_source"))
+
+
+def delayed_history_input(d) -> "Param | None":
+    """The constant input (MW, dims (p, d, t)) that the delayed flows realized before the sub-solve deliver to its
+    steps (``p_delay_history_input``, ``preprocess/params/_derived/_delay.delay_history_input``); None without one.
+
+    H[p,d,t] = Σ_s Σ_δ delay_weight[p,δ] · conv_in[p,s] · Σ_c value[c] · overlap(c shifted by δ, t) / duration[d,t]
+      c = a realized cell of the input flow of (p, s) before the sub-solve's first step in d's base period (MW), on
+      the clock of dtt__delay_duration; only in a period the sub-solve holds in part (a whole period wraps)
+    """
+    hist = getattr(d, "p_delay_history_input", None)
+    if hist is None or not has_feature(d):
+        return None
+    return hist

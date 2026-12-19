@@ -13,7 +13,8 @@ Unit detail (``reduce_unit_detail_method``; the parts each value takes are in :d
 
 * ``integers`` — ``relax_integrality`` (``v_online_integer`` continuous, same names and rows) and ``process_exact``
   cleared: an ``exact`` connection behaves as ``regular`` (both directions keep their own flow and losses, only the
-  direction binary and its two rows go).
+  direction binary and its two rows go; an ``exclusive_mip`` built-in storage, whose connection is ``exclusive_mip``,
+  behaves as ``simultaneous_allowed``).
 * ``ramps`` — ramp limits and ramp costs: the four ramp-limit sets, the ramp speeds, the ramp-cost set and its
   ``p_ramp_cost_arc``, and the carried roll-end flow (``p_roll_continue_flow`` and its duration; nothing reads it
   without them).  ``dt_ramp_link`` / ``dt_online_wrap`` / ``dt_ramp_carry`` stay: online_change and the minimum
@@ -159,7 +160,8 @@ ONLINE_USES: dict[str, str] = {
     "reserves": "a reserve it provides (process_reserve_upDown_node_active; kept conservatively)",
     "inertia": "inertia counted from the units online (an inertia arc at a node of an inertia group)",
     "ramp_limits": "ramp limits: the start-up and shut-down allowance reads the units started and stopped",
-    "parent_commitment": "the pin to the parent solve's commitment (p_fix_online)",
+    "parent_commitment": "the pin to an earlier solve's commitment (p_fix_online: a stochastic solve's, a market "
+                         "stage's fix)",
     "startup_energy": "a start-up draw (process_startup_node with startup_energy not 0)",
     "piecewise_linear": ("a part-load curve that burns fuel at zero output (process_piecewise with η₀ < η₁ in some "
                          "period: process_piecewise_needs_online)"),
@@ -177,7 +179,7 @@ RESERVE_FIELDS: tuple[str, ...] = (
     "p_reserve_upDown_group_penalty_reserve", "p_reserve_upDown_group_reserve_duration",
     "p_reserve_upDown_group_increase_reserve_ratio", "p_process_reserve_upDown_node_max_share",
     "p_process_reserve_upDown_node_large_failure_ratio_value",
-    "p_process_reserve_upDown_node_increase_reserve_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve", "reserve_released_dt",
 )
 INERTIA_FIELDS: tuple[str, ...] = (
     "groupInertia", "process_sink_inertia", "process_source_inertia", "pdtGroup_inertia_limit",
@@ -203,7 +205,7 @@ class ReduceReport:
 
     ``removed``: feature -> sorted names of the entities (processes, or user constraints for
     ``user_constraints``) it was left out for; only features with something left out appear.  Keys:
-    ``integer_online`` (units / connections with startup_method integer or integer_fix_in_uc now continuous),
+    ``integer_online`` (units / connections with startup_method integer now continuous),
     ``exact`` (exact connections now regular), ``ramp_limits``, ``ramp_costs``, ``min_load``,
     ``capacity_min_coeff``, ``min_up_down``, ``online``, ``startup_energy`` (units whose start-up input draw went
     with the online variables), ``online_unused`` (online variables without a use left out under ``integers*``),
@@ -801,7 +803,7 @@ _REMOVED_TEXT: dict[str, str] = {
     "online": "online variables and start-up costs left out for {}",
     "integer_online": "integer units online made continuous for {}",
     "online_unused": "online variables left out (nothing in this solve uses them) for {}",
-    "exact": "exact connections behave as regular for {}",
+    "exact": "exclusive_mip connections behave as regular for {}",
     "ramp_limits": "ramp limits left out for {}",
     "ramp_costs": "ramp costs left out for {}",
     "min_load": "min load left out for {}",
@@ -816,8 +818,8 @@ _REMOVED_TEXT: dict[str, str] = {
     "non_synchronous": "non-synchronous limits left out for {}",
     "dc_power_flow": "DC power flow left out: lossless transport limited by capacity for {}",
 }
-_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs", "min_load", "capacity_min_coeff",
-              "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
+_UNIT_KEYS = ("online", "integer_online", "online_unused", "exact", "ramp_limits", "ramp_costs",
+              "min_load", "capacity_min_coeff", "min_up_down", "min_load_efficiency", "piecewise_linear", "piecewise_capacity_form", "user_constraints")
 _SYSTEM_KEYS = ("reserves", "inertia", "non_synchronous", "dc_power_flow")
 _NOTE_TEXT: dict[str, str] = {
     "reserves_from_capacity": "the reserves of {} now come from built capacity, not online capacity",
@@ -940,12 +942,12 @@ def cold_start_online_flow_carry(d: "FlexData", left_out: "set[str] | frozenset[
     their online variables out.
 
     For a solve that keeps online variables and continues from a solve whose ``reduce_unit_detail_method`` left
-    them out (``left_out``: the processes the producer had no online variables for, ``SolveHandoff.online_left_out``
+    them out (``left_out``: the processes the producer had no online variables for, ``RealizedEnd.online_left_out``
     — every online process under ``online*``, those without a use under ``integers*``): the producer realised the
     flows of their ramp arcs but no units online, so this solve gets a ramp-carry flow without an online carry,
     which ``params._ramp_links.check_online_ramp_carry_consistency`` refuses (the ramp split would read a false "0
     units online before").  Their carried flow is dropped instead, so their ramp and commitment start as at the
-    start of a solve (no ramp row, units online free at the first step).  The carry routing itself is unchanged.  Only the processes of ``left_out`` start cold: a
+    start of a solve (no ramp row, units online free at the first step).  The carried end state itself is unchanged.  Only the processes of ``left_out`` start cold: a
     process the producer kept online and still carries no online carry is a real inconsistency, and the check
     raises for it.  Returns the data (``d`` itself when nothing is dropped) and the sorted names of the processes
     that start cold.

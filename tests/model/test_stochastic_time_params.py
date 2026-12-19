@@ -2,7 +2,7 @@
 (#78).
 
 ``docs/how_to/stochastics.md``: "The tool recognizes a stochastic timeseries from the dimensions of the data" — a three-level
-map ``branch → analysis_time → time``.  For the parameters whose schema allows it (``node.availability``,
+map ``branch → analysis_time → time``.  For the parameters whose schema allows it (``storage.availability``,
 ``node.penalty_up`` / ``penalty_down``, ``unit.availability`` / ``efficiency`` / ``min_load``, the unit arcs'
 ``other_operational_cost``, ``reserve__upDown__group.reservation``):
 
@@ -30,7 +30,8 @@ import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import b64, is_realization, make_db, utf8
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import b64, b64_auto, is_realization, make_db, utf8
 from tests.model.test_balance_penalty_shapes import (
     BRANCH_PERIODS,
     BRANCHES,
@@ -53,6 +54,11 @@ COAL_OUT = ["coal_plant", "demand_node"]
 GAS_IN = ["gas_plant", "gas_market"]
 STOCH_UNIT = [["group__unit", ["add_stochastics", "coal_plant"], None]]
 STOCH_NODE = [["group__node", ["add_stochastics", "demand_node"], None]]
+#: The second entity of the storage availability: a storage on an isolated node (a balance node's availability
+#: is a storage parameter since data version 85).
+AVAIL_PROBE = storage_rows("avail_probe", unit_size_energy=1.0, number_of_existing_storages=1.0, pack=b64_auto,
+                           described=True)
+AVAIL_PROBE_ENTITIES = [["node", "avail_probe", None], *AVAIL_PROBE[0]]
 ROLLING_SEPARATE_DISPATCH_JSON = STOCHASTICS_JSON.parent / "rolling_separate_dispatch.json"
 
 
@@ -170,7 +176,7 @@ SINGLE_FIELDS = {
                              "solve_data/pdtProcess_source", ["process", "source"], "other_operational_cost", True),
     "p_pdt_varCost_sink": (["p", "sink"], tuple(COAL_OUT), None, 10.0, None,
                            "solve_data/pdtProcess_sink", ["process", "sink"], "other_operational_cost", True),
-    "p_node_availability": (["n"], ("hydro_reservoir",), ("demand_node",), 1.0, 0.5,
+    "p_node_availability": (["n"], ("hydro_reservoir",), ("avail_probe",), 1.0, 0.5,
                             "solve_data/pdtNode", ["node"], "availability", False),
     "p_penalty_up": (["n"], ("demand_node",), ("downriver",), 10000.0, 7000.0,
                      "solve_data/pdtNode", ["node"], "penalty_up", False),
@@ -188,8 +194,8 @@ def _single_values(labelled: bool, at: dict, timesteps: list[str]) -> list:
              ["unit__inputNode", COAL_IN, "other_operational_cost", r3(10.0)],
              ["unit__inputNode", GAS_IN, "other_operational_cost", _ptmap(5.0, timesteps)],
              ["unit__outputNode", COAL_OUT, "other_operational_cost", r3(10.0)],
-             ["node", "hydro_reservoir", "availability", r3(1.0)],
-             ["node", "demand_node", "availability", _ptmap(0.5, timesteps)],
+             ["storage", "hydro_reservoir", "availability", r3(1.0)],
+             *AVAIL_PROBE[1], ["storage", "avail_probe", "availability", _ptmap(0.5, timesteps)],
              ["node", "demand_node", "penalty_up", r3(10000.0)],
              ["node", "downriver", "penalty_up", _ptmap(7000.0, timesteps)]]
             + _reserve_values(r3(100.0), _ptmap(50.0, timesteps)))
@@ -197,7 +203,7 @@ def _single_values(labelled: bool, at: dict, timesteps: list[str]) -> list:
 
 def _single(tmp_path_factory, labelled: bool) -> dict:
     return _run(tmp_path_factory, SINGLE, _single_values(labelled, AT_SINGLE, T48),
-                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True))
+                STOCH_UNIT + STOCH_NODE + _reserve_entities(second=True) + AVAIL_PROBE_ENTITIES)
 
 
 def _assert_branch_values(cells: dict, ent: tuple, mult: float, periods=BRANCH_PERIODS) -> None:
@@ -529,14 +535,15 @@ def test_rank3_in_deterministic_solve_raises_no_realized_branch(tmp_path_factory
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True)
 
 
-def test_rank3_dispatch_sibling_uses_realized_branch(tmp_path_factory) -> None:
-    """A rolling + ``separate_dispatch`` solve's auto-spawned realization solve has no ``stochastic_branches`` of
-    its own; since 4.7.0 each of its rolls realizes the jump with its parent's realized branch (read from the roll's
-    plan) and looks ahead with the forecasts made at the end of the jump.  A rank-3 availability authored on
-    ``coal_plant`` resolves to the REALIZED branch's own value (0.73) on the jump ``period1`` (owner decision
-    #82(4): a realized branch from elsewhere still counts; only the TRUE no-realized-branch-anywhere case (above)
-    raises), not the class default (1.0) and not a raise, and to each forecast's own value on its look-ahead
-    period: upper 0.81, lower 0.62, mid 0.95 (the last roll, its jump only, has none)."""
+def test_rank3_realization_stage_uses_realized_branch(tmp_path_factory) -> None:
+    """The realization stage ``1week_rolling_dispatch`` of the rolling two-stage market design (the form of a rolling
+    ``separate_dispatch`` solve since data version 88; ``within_solve`` with the stochastic stage's branches): each
+    roll realizes the jump with the realized branch and looks ahead with the forecasts made at the end of the jump.
+    A rank-3 availability authored on ``coal_plant`` resolves to the REALIZED branch's own value (0.73) on the jump
+    ``period1`` (owner decision #82(4): a realized branch from elsewhere still counts; only the TRUE
+    no-realized-branch-anywhere case (above) raises), not the class default (1.0) and not a raise, and to each
+    forecast's own value on its look-ahead period: upper 0.81, lower 0.62, mid 0.95 (the last roll, its jump only,
+    has none)."""
     from flextool.engine import run_chain_from_db
 
     at = {f"t{s:04d}": [f"t{i:04d}" for i in range(s, 73)] for s in (1, 25, 49)}
@@ -548,13 +555,13 @@ def test_rank3_dispatch_sibling_uses_realized_branch(tmp_path_factory) -> None:
                         fixture_json=ROLLING_SEPARATE_DISPATCH_JSON)
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"),
                               keep_solutions=True, warm=False)
-    dispatch = [s for name, s in steps.items() if "realized_dispatch" in name]
+    dispatch = [s for name, s in steps.items() if name.startswith("1week_rolling_dispatch_roll_")]
     assert dispatch, list(steps)
     want = {"period1": 0.73, "period1_upper": 0.81, "period1_lower": 0.62, "period1_mid": 0.95}
     assert len(dispatch) == 3
     for k, step in enumerate(dispatch):
         coal = {key: v for key, v in _cells(step, "p_process_availability", ["p"]).items() if key[0] == "coal_plant"}
-        assert coal, "coal_plant missing from the dispatch sibling's availability"
+        assert coal, "coal_plant missing from the realization roll's availability"
         assert {d for _p, d, _t in coal} == ({"period1"} if k == 2 else set(want)), (k, sorted(coal)[:4])
         for (_p, d, t), v in coal.items():
             assert v == pytest.approx(want[d], rel=1e-12), (k, d, t)

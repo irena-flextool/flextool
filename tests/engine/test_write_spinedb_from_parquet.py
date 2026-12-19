@@ -21,7 +21,7 @@ Assertions:
   (c) the connection-triple node ordering (source / sink) in the replay
       matches native (the one caveat flagged in the scoping doc).
 
-Reuses the same harness as ``tests/test_scenarios.py`` (``run_chain_from_db``
+Reuses the same harness as ``tests/_scenario_cases.py`` (``run_chain_from_db``
 → ``write_outputs``) and the session-scoped DB fixtures from
 ``tests/conftest.py``.
 """
@@ -32,7 +32,8 @@ import sys
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import from_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parent.parent  # tests/
 REPO_ROOT = TEST_DIR.parent
@@ -129,7 +130,7 @@ def _dump_param_values(db_url: str, alternative: str) -> dict:
     two DBs can be diffed structurally (the serialized blobs themselves may
     differ in irrelevant metadata)."""
     out: dict = {}
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         for pv in db.get_parameter_value_items(alternative_name=alternative):
             key = (
                 pv["entity_class_name"],
@@ -154,7 +155,7 @@ def _render(value):
 
 
 def _entities(db_url: str) -> set:
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         return {
             (e["entity_class_name"], tuple(e["entity_byname"]))
             for e in db.get_entity_items()
@@ -482,7 +483,7 @@ def _collect_solve_labels(db_url: str, alternative: str) -> set:
     labels; native and replay must agree on the exact set (the precise
     per-solve dedup / last-solve-winner check)."""
     labels: set = set()
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         for pv in db.get_parameter_value_items(alternative_name=alternative):
             if (pv["entity_class_name"],
                     pv["parameter_definition_name"]) not in _SOLVE_AXIS_PARAMS:

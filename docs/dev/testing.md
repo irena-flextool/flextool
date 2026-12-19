@@ -171,7 +171,8 @@ fails when a projected canonical drifts from its source.
 ### Golden objectives & scenario goldens
 
 `tests/scenarios.yaml` defines a parametrised end-to-end scenario
-set that runs in `tests/test_scenarios.py`:
+set that runs in `tests/test_scenarios_<group>.py` (one module per
+`group` of the entries; the shared driver is `tests/_scenario_cases.py`):
 
 1. Build the session-scoped SQLite DB from
    `tests/fixtures/<fixture>.json`.
@@ -194,7 +195,7 @@ Benders gap-to-monolithic check — see
 
 ## Layer 3 — full integration
 
-The `tests/test_scenarios.py` driver above covers Layer 3 for the
+The `tests/_scenario_cases.py` driver above covers Layer 3 for the
 in-tree scenarios (`tests/scenarios.yaml` parametrises it, goldens
 live in `tests/expected/<scenario>/`). The separate `execution_tests/`
 directory contains Spine Toolbox workflow execution tests
@@ -245,11 +246,12 @@ Defined in `pyproject.toml` and re-asserted in `tests/conftest.py`:
 |-----------------|---------------------------------------------------------------|
 | `smoke`         | Layer-1 + scenarios on the per-commit CI gate (<1 min)        |
 | `solver`        | Touches a real solver (HiGHS), 5–60 s each                    |
-| `slow`          | >~30 s — nightly only                                         |
-| `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios.py`) |
+| `slow`          | >~30 s; CI runs them in the sharded Tests workflow            |
+| `decomposition` | Tier 8 objective-decomposition parity (`tests/test_scenarios_*.py`) |
 | `perturbation`  | Tier 6 single-multiplier perturbation tests                   |
 | `emission`      | Tier 7 MPS row-count emission tests                           |
 | `csv_reload`    | CSV reload contract tests in `tests/csv_reload/` — opt-in     |
+| `release_only`  | Fringe, expensive tests run locally at each minor release — opt-in |
 | `gui`           | Opens a real Tk window — opt-in with `--run-gui` (see "GUI tests" below) |
 
 The `smoke` marker is attached automatically to scenarios in
@@ -265,16 +267,28 @@ deselects them, and because a command-line `-m` replaces that one, the
 conftest also skips them unless the `-m` expression names `csv_reload`.
 Run them with `pytest -m csv_reload tests/csv_reload/`.
 
-`.github/workflows/ci.yml` defines the three-tier CI gate:
+`release_only` marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
+rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
+v3.22.0, hash-seed determinism probes beyond the `main` cascade, 72-roll twins of rules that a short rolling twin
+checks per commit.  No CI job runs them.  The default `addopts` deselects them, and `tests/conftest.py` skips them
+unless the `-m` expression names `release_only` (a command-line `-m` replaces the addopts one).  At each minor
+release (x.Y.0) the release procedure runs them locally:
+`pytest -m release_only -n 8`.  Mark a test `release_only`
+only when a cheaper test of the same behaviour stays in the per-commit run.
 
-- **smoke** — every push and PR; runs
-  `pytest -m "smoke or (not slow and not solver)"` with a 1-minute
-  timeout.
-- **full** — push to `master` and nightly cron; full Layer-1 plus
-  Layer-2 MPS parity (30-minute timeout).
-- **slow** — nightly only; `-m slow`.
-- **gui-tests** — every push and PR, a required check: the Tk tests
-  under xvfb (see "GUI tests" below).
+`.github/workflows/ci.yml` gates every push and PR:
+
+- **smoke** — `ruff check .` and `pytest -m smoke` (5-minute timeout).
+- **docs-check** — `tests/docs` and a strict mkdocs build.
+- **gui-tests** — a required check: the Tk tests under xvfb (see "GUI
+  tests" below).
+- **enum-mode** — nightly and on a manual run, non-gating: the axis-Enum
+  mode LP parity.
+
+The whole suite, the `slow` tests included, runs in `.github/workflows/tests.yml`:
+4 time-balanced shards per OS / Python cell (without `nightly_heavy` and `release_only`), and the `nightly_heavy` tests in its
+nightly-heavy job (nightly, and on a manual run unless its `nightly_heavy` input
+is unticked).
 
 ### GUI tests
 
@@ -311,11 +325,31 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 |---|---|---|---|
 | `FLEXTOOL_NATIVE_PARITY_SWEEP` | unset (skipped) | `1` | Run the slow parity sweep of `tests/engine/test_orchestration.py` over every fixture (about 5 min per fixture). |
 | `FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN` | unset | `1` | Rewrite `tests/engine/data/solver_handoff_golden.json` from the current code (`tests/engine/test_solver_handoff_golden.py`; the test then skips). Only when a change to what the solvers are handed is intended. |
+| `FLEXTOOL_TEST_WATCHDOG_DIR` | `<temp>/flextool_test_watchdog` | folder | Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under `$RUNNER_TEMP` and upload the folder. |
 | `FLEXTOOL_TEST_RSS_BUDGET_MB` | `1500` | MB | RSS budget of the input-derivation memory test `tests/spinedb_backend/test_memory_budget.py`, for machines with unrelated memory pressure. |
 | `FLEXTOOL_TEST_KEYRING_LOG` | set by the suite | file | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers: every process appends a call that reached a system keyring backend, or a store or removal on the default keyring, to this file, and the session fails when it is not empty (`tests/user_dirs_guard.py`). Not for use by hand. |
 | `FLEXTOOL_TEST_SANDBOX` | set by the suite | folder | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers and the processes the tests start: `HOME` (`USERPROFILE` on Windows), `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `APPDATA` and `LOCALAPPDATA` point into this temp folder, so a fallback to the platform's user folder stays inside it (`tests/user_dirs_guard.py`). Not for use by hand. |
 | `FLEXTOOL_TEST_REAL_HOME`, `FLEXTOOL_TEST_REAL_USER_DIRS` | set by the suite | folders | The real home folder and the real FlexTool user folders, as the first process of the session found them before it redirected `HOME` and `XDG_*`. In every pytest process a `flextool.user_dirs` call that would give a folder under one of these, or under the real home's `.config`, `.cache`, `.local`, `Library` or `AppData`, is recorded in `FLEXTOOL_TEST_KEYRING_LOG` (the session fails) and raises. Not for use by hand. |
 | `FLEXTOOL_SHIM_RECORD` | set by the tests | file | Set by `tests/engine/commercial_shim/test_item230_commercial_shims.py` (opt-in, `-m commercial_shim`): each commercial-CLI shim in `tests/engine/commercial_shim/shims/` appends one JSON line per call to this file (arguments, stdin script, the parameters as the solver package reports them after the solve, status, MIP gap); the tests assert on it. Not for use by hand. |
+
+### Hang watchdog
+
+Every test runs under two timers.  pytest-timeout (`timeout = 900`, `timeout_method = "thread"` in
+`pyproject.toml`; `@pytest.mark.timeout(N)` or `--timeout=N` change it) fails an ordinary hang.  Its timer is a
+Python thread, so it cannot run while a test is stuck in C code that holds the GIL (seen on macOS: a highspy or
+polars call that never returns).  For that case `tests/_support/watchdog.py` arms `faulthandler`'s watchdog, a C
+thread, for the same timeout plus 60 s (ini `flextool_watchdog_grace`): it writes every Python thread's stack and
+ends the process, xdist replaces the worker and reports the test as failed (`node down: Not properly terminated`).
+No timeout (`--timeout=0`) arms neither.
+
+xdist does not forward a worker's stderr, so the stacks go to a file: `<worker>-<pid>.log` (`main-<pid>.log`
+without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else `<temp>/flextool_test_watchdog`.  The file starts with the
+node id of the test the timer was armed for, and a process that ends cleanly deletes its file, so a file left
+behind names the test of a killed worker: with the stacks after `Timeout (h:mm:ss)!` when the watchdog killed it,
+without them when pytest-timeout did (its own dump went to the lost stderr).  In CI, the `test` and
+`nightly-heavy` jobs of `tests.yml`, the jobs of `tests-old-python.yml` and the `enum-mode` job of `ci.yml` print
+these files in a "Watchdog dumps" step and upload them as the artifact `watchdog-<job>` (on the run's summary
+page), both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.
 
 ## Running the tests
 
@@ -329,7 +363,7 @@ pytest tests/                # activation truth (slow)
 Regenerate a single scenario's golden CSVs in place:
 
 ```bash
-pytest tests/test_scenarios.py --regenerate coal
+pytest tests/test_scenarios_*.py --regenerate coal
 ```
 
 This runs only the matching `scenario` parametrize-case, writes fresh
@@ -352,8 +386,8 @@ test so scenarios that share solve names cannot cross-contaminate.
   `tests/engine/` (or the matching `loaders/` / `constraints/`
   / `objective/` subdirectory) — pytest auto-discovers.
 - **New scenario golden.** Append a scenario entry to
-  `tests/scenarios.yaml`, then
-  `pytest tests/test_scenarios.py --regenerate <name>` and commit the
+  `tests/scenarios.yaml` (with its `group`), then
+  `pytest tests/test_scenarios_*.py --regenerate <name>` and commit the
   resulting `tests/expected/<name>/` directory.
 - **New fixture content (append-only).** Use
   `flextool.update_flextool.extend_tests_fixture` with a YAML delta

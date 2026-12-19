@@ -11,7 +11,7 @@ signature-stable seam for them in :func:`compute_step`.
 Loop shape (per iteration ``k`` in ``range(iterations + 1)``; ``k=0`` is the
 BASELINE)::
 
-    1. write_calib_alt(url, scenario, adders)     # k=0 writes empty/zero
+    1. write_calib_alt(url, scenario, adders)     # k=0 clears the alt, writes empty
     2. clear (or, in debug, archive) the prior output_parquet
     3. run = run_solve(...);  outcome = assess_solve(run..., started_at=...)
        -> not outcome.succeeded  ⇒  raise CalibError   (fail-closed)
@@ -33,7 +33,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from flextool.calibrate._db_alt import calib_alt_name, write_calib_alt
+from flextool import project_paths
+from flextool.calibrate._db_alt import calib_alt_name, calib_alt_node_values, restore_calib_alt, write_calib_alt
 from flextool.calibrate._guard import guard_freeze
 from flextool.calibrate._readers import (
     read_curtailment_by_sink,
@@ -358,7 +359,7 @@ def _prepare_out_root(out_root: Path, scenario: str, iteration: int, debug: bool
     folder is preserved under ``out_iter_<k-1>/<scenario>/`` for inspection; a
     stray folder present before the baseline (k=0) is simply removed.
     """
-    parquet_root = Path(out_root) / "output_parquet"
+    parquet_root = project_paths.parquet_dir(out_root)
     prior = parquet_root / scenario
     if not prior.exists():
         return
@@ -388,11 +389,26 @@ def run_calibration(
     raises adders and drives slack down across iterations.  C1c adds the
     over-build guard on top without changing the loop.
 
+    The first write (k = 0) clears the calibration alternative's node values (an
+    earlier calibration's margins must not reach the baseline solve); when the
+    run fails (an exception, an interrupt), the earlier values are put back, so
+    the database holds the latest calibration that finished.
+
     Raises
     ------
     CalibError
         If any iteration's solve cannot be trusted (fail-closed).
     """
+    earlier = calib_alt_node_values(url, scenario)
+    try:
+        return _calibration_loop(url, scenario, config)
+    except BaseException:
+        restore_calib_alt(url, scenario, earlier)
+        raise
+
+
+def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResult:
+    """The iterations of :func:`run_calibration`."""
     # W — the invest-timeline annualisation weight; a fixed property of the
     # scenario's invest grid, so compute it ONCE and thread it to every
     # sizing step.  Reads the DB only here (see _sizing.invest_weight_W).
@@ -442,8 +458,9 @@ def run_calibration(
         # 1. Materialise the current adders in the calibration alternative
         #    (k=0 writes an empty/zero alt so the scenario is solved THROUGH
         #    the calib alt from the very first iteration; the alt stack is
-        #    then constant across the run).
-        write_calib_alt(url, scenario, adders)
+        #    then constant across the run).  k=0 also clears the alt's node
+        #    values: an earlier calibration of the scenario leaves nothing.
+        write_calib_alt(url, scenario, adders, clear=(k == 0))
 
         # 2. Give this iteration a clean output dir (archive in debug mode).
         _prepare_out_root(config.out_root, scenario, k, config.debug)

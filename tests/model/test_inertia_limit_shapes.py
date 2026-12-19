@@ -37,7 +37,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from flextool.engine.input._param_shapes import ResolvedShape, Shape, promote_param_to_dt, require_time_coverage
+from flextool.engine.input._param_shapes import ResolvedShape, Shape, promote_param_to_dt
+from flextool.engine.input._limit_coverage import require_time_coverage
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import RunCache, b64, build, flow, utf8
 

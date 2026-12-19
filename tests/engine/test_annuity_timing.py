@@ -27,6 +27,7 @@ import pytest
 from tests.engine._unit_db import PLANT, RunCache, b64, utf8
 from tests.engine.test_chain_costs import _no_battery_invest
 from tests.engine.test_user_constraint_capacity_terms import SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 R = 0.05
 N = 10
@@ -91,7 +92,6 @@ def test_investment_is_worth_its_cost_at_every_offset(tmp_path_factory, off) -> 
 def test_notice_names_entities_whose_annuity_changes(tmp_path_factory, coded_log) -> None:
     """With the upgrade's ``annuity_timing`` marker naming the plant, a run at offset 0 names it once; at offset 1
     its annuity is that of before and no notice is printed."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX
@@ -99,7 +99,7 @@ def test_notice_names_entities_whose_annuity_changes(tmp_path_factory, coded_log
 
     def lines(alt: str, off: float) -> list[str]:
         url, scen = make_db(tmp_path_factory, alt=alt, values=_values(off), base_chain=_no_battery_invest(SINGLE))
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=MARKER_PREFIX + "annuity_timing",
                         value=f'{{"since": 81, "entities": ["{PLANT}"]}}')
             db.commit_session("behaviour-change marker")

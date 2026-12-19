@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -53,7 +54,7 @@ def _engine_env() -> dict[str, str]:
     return env
 
 
-def test_successful_run_writes_both_files(base_db, tmp_path):
+def test_successful_run_writes_both_files(base_db, tmp_path, source_build_tag):
     result = subprocess.run(
         [
             sys.executable, "-m", "flextool_run_supervisor", base_db,
@@ -71,6 +72,11 @@ def test_successful_run_writes_both_files(base_db, tmp_path):
     assert status is not None, result.stdout
     assert status["state"] == "succeeded" and status["exit_code"] == 0 and status["error"] is None
     assert status["verdict"] == "optimal"
+    # The version of this FlexTool's pyproject.toml (never the metadata of an older `pip install -e .`), and the tag
+    # of a test build.
+    pyproject = tomllib.loads((REPO / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert status["versions"]["flextool"] == pyproject
+    assert status["versions"]["test_build"] == (source_build_tag or None)
     assert status["launcher"] == "flextool-run" and status["log_capture"] == "parent"
     assert [s["name"] for s in status["solves"]] == [SOLVE]
     assert [(s["state"], s["acceptance"]) for s in status["solves"]] == [("accepted", "optimal")]

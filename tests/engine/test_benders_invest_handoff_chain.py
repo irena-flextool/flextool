@@ -153,7 +153,8 @@ def test_benders_routing_and_handoff_through_orchestrator(
         assert step.benders_results == "full"
         assert not isinstance(step.solution, SnapshotSolution)
     else:
-        assert step.benders_results == "none"
+        # The run's only solve: its investment-only results are written all the same.
+        assert step.benders_results == "invest_slice"
         assert isinstance(step.solution, SnapshotSolution), (
             "Benders step should carry a SnapshotSolution invest carrier, "
             f"got {type(step.solution).__name__}"

@@ -1,10 +1,11 @@
 """Data version 83: the step ``_migrate_v83_schema_batch`` (parts 0, 1, 2 and 5) and the refresh of a database already
 at 83 (plan §0 "Head-step rules at 83", §7 V1b).
 
-Databases: the v82 schema (``v82_schema_db_url``: the bundled v25 template migrated to 82), the current schema
-(``schema_db_url``, at the head version 84, whose refresh also carries the v83 members and texts), v75b
-(``_rerun.build_v75b``) and ``tests.json`` data imported into the v82 schema; all
-built in ``tmp_path``.  Expected values come from the plan's rules: the members appended at the end in their plan order, the
+Databases: the v82 schema (``v82_schema_db_url``: the bundled v25 template migrated to 82), the v84 schema
+(``v84_schema_db_url``, the same migrated to 84: the refresh of a database that already passed 83 is, since 85, the
+4.7.0 refresh of a database stamped 84, ``head._refresh_v84_release``, before step 85), the current schema
+(``schema_db_url``), v75b (``_rerun.build_v75b``) and ``tests.json`` data (its storages as storage nodes again,
+``tests.db_utils.as_node_storage_data``) imported into the v82 schema; all built in ``tmp_path``.  Expected values come from the plan's rules: the members appended at the end in their plan order, the
 shipped default ``deterministic``, the description texts of plan §2 (``test_v83_startup_method.NEW``, copied from
 the plan), the hash of the empty-default names as ``list_default_restore.empty_hash`` defines it (sha1 of the sorted
 names, newline-joined, first 12 hex), and the T1 model of C rev 3 §10.3 worked out by hand at the test.
@@ -22,8 +23,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from spinedb_api import DatabaseMapping, import_data, to_database
-from spinedb_api.exception import NothingToCommit
+from spinedb_api import import_data, to_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import head, runner, v83
@@ -31,14 +31,20 @@ from flextool.update_flextool import list_default_restore as ldr
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.fixture_schema import unpack_value
 
+from tests.db_utils import as_node_storage_data, as_written_now, name_at_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._value_list_cases import add_commit, make_lost_defaults, repair_part_b, sql
 from tests.update_flextool.test_v83_startup_method import NEW, OLD_UNIT_STARTUP
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import resolve_description
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 SCHEMA = Path(__file__).resolve().parents[2] / "flextool" / "schemas" / "spinedb_schema.json"
-STARTUP_MEMBERS = ["no_startup", "linear", "linear_fix_in_uc", "integer", "integer_fix_in_uc"]
-DISPATCH_MEMBERS = ["within_solve", "separate_dispatch", "deterministic"]
+#: The members after v83, at the current version: v88 removes linear_fix_in_uc, integer_fix_in_uc and
+#: separate_dispatch.
+V88_REMOVED = ("linear_fix_in_uc", "integer_fix_in_uc", "separate_dispatch")
+STARTUP_MEMBERS = ["no_startup", "linear", "integer"]
+DISPATCH_MEMBERS = ["within_solve", "deterministic"]
 #: The ``model.discount_offset_operations`` description a development build of v82 shipped (no 0-1 range).
 DEV_V82_OPERATIONS_TEXT = (
     "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from the start "
@@ -48,7 +54,7 @@ DEV_V82_OPERATIONS_TEXT = (
 
 def _shipped_texts() -> dict[tuple[str, str], str]:
     data = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    return {(r[0], r[1]): r[4] for r in data["parameter_definitions"]}
+    return {(r[0], r[1]): resolve_description(r[4]) for r in data["parameter_definitions"]}
 
 
 def _copy(url: str, folder: Path, name: str = "db.sqlite") -> str:
@@ -87,10 +93,11 @@ def _definition(db, cls: str, name: str) -> dict:
 
 
 def _add_values(db) -> None:
-    """A unit and a solve with values on the three lists v83 changes (none names a member a test removes)."""
+    """A unit and a solve with values on the three lists v83 changes (none names a member a test or a later step
+    removes)."""
     for cls, name, param, member in (("unit", "u1", "startup_method", "linear"),
                                      ("unit", "u1", "minimum_time_method", "min_uptime"),
-                                     ("solve", "s1", "dispatch_realization_method", "separate_dispatch")):
+                                     ("solve", "s1", "dispatch_realization_method", "within_solve")):
         if not db.get_item("entity", entity_class_name=cls, name=name):
             db.add_entity(entity_class_name=cls, name=name)
         raw, typ = to_database(member)
@@ -111,13 +118,10 @@ def _commit_count(url: str) -> int:
         con.close()
 
 
-def _assert_second_refresh_commits_nothing(url: str, values_before: dict) -> None:
-    """The values are unchanged, a direct second refresh has nothing to commit, and a second open adds no commit."""
-    with DatabaseMapping(url) as db:
+def _assert_second_open_commits_nothing(url: str, values_before: dict) -> None:
+    """The values are unchanged and a second open adds no commit."""
+    with open_database_mapping(url) as db:
         assert _values(db) == values_before
-        with pytest.raises(NothingToCommit):
-            head._refresh_head_schema(db)
-            db.commit_session("rerun")
     commits = _commit_count(url)
     assert f"already up-to-date at version {FLEXTOOL_DB_VERSION}" in _migrate(url)
     assert _commit_count(url) == commits
@@ -131,7 +135,7 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
     the defaults of plan §2 / §2a, and the file is current."""
     url = _copy(v82_schema_db_url, tmp_path)
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "model", "version")["parsed_value"] == FLEXTOOL_DB_VERSION
         assert [(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")
                 if "binary" in (d["description"] or "")] == []
@@ -141,31 +145,32 @@ def test_v25_to_83_lists_defaults_and_texts(v82_schema_db_url: str, tmp_path: Pa
         assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "deterministic"
         assert _definition(db, "unit", "startup_method")["parsed_value"] == "no_startup"
         for key, text in NEW.items():
-            assert _definition(db, *key)["description"] == text, key
+            # Migrated to the current version: the text as the later steps write it (v87 lays it out in lines).
+            assert _definition(db, *key)["description"] == as_written_now(key, text), key
     assert runner._current_version_ro(_path(url), None) == FLEXTOOL_DB_VERSION
 
 
 @pytest.mark.parametrize("default", ["null", "binary"])
 def test_v25_to_83_startup_method_default(v82_schema_db_url: str, tmp_path: Path, default: str) -> None:
     """A ``NULL`` and a ``binary`` ``unit.startup_method`` default both end with the new description (by text alone,
-    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc``."""
+    CR-1 B2); ``NULL`` stays ``NULL``, ``binary`` becomes ``integer_fix_in_uc`` (v83), then ``integer`` (v88)."""
     url = _copy(v82_schema_db_url, tmp_path)
     if default == "null":
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
                   "'startup_method' AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')")
     else:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             raw, typ = to_database("binary")
             db.update_item("parameter_definition", id=_definition(db, "unit", "startup_method")["id"],
                            default_value=raw, default_type=typ)
             db.commit_session("binary default")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "unit", "startup_method")["description"] == OLD_UNIT_STARTUP
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = _definition(db, "unit", "startup_method")
-        assert pdef["description"] == NEW[("unit", "startup_method")]
-        assert pdef["parsed_value"] == (None if default == "null" else "integer_fix_in_uc")
+        assert pdef["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
+        assert pdef["parsed_value"] == (None if default == "null" else "integer")
 
 
 def test_v75_seed_to_83_writes_within_solve(tmp_path: Path, tmp_path_factory) -> None:
@@ -174,7 +179,7 @@ def test_v75_seed_to_83_writes_within_solve(tmp_path: Path, tmp_path_factory) ->
     ``stoch`` and nowhere else; the ``within_solve`` default becomes ``deterministic``."""
     url = v75b_url(tmp_path_factory, tmp_path / "seed.sqlite")
     printed = _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = {(pv["entity_byname"][0], pv["alternative_name"]): pv["parsed_value"]
                    for pv in db.find_parameter_values(entity_class_name="solve",
                                                       parameter_definition_name="dispatch_realization_method")}
@@ -193,7 +198,7 @@ def test_v75_seed_to_83_lists_no_realization_notice(tmp_path: Path, tmp_path_fac
     _migrate(url)
     names = {f"flextool_behaviour_change:{v83.V83_WITHIN_SOLVE_MARKER}",
              f"flextool_behaviour_change:{v83.V83_SEPARATE_DISPATCH_MARKER}"}
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert db.get_item("parameter_value", entity_class_name="solve", entity_byname=("stoch_2p",),
                            parameter_definition_name="solve_mode", alternative_name="init")["parsed_value"] \
             == "single_solve"
@@ -203,13 +208,13 @@ def test_v75_seed_to_83_lists_no_realization_notice(tmp_path: Path, tmp_path_fac
 # ─── refresh of a database at 83 ─────────────────────────────────────────
 
 
-def test_old_texts_at_83_are_refreshed_once(schema_db_url: str, tmp_path: Path, monkeypatch) -> None:
-    """A database at 83 carrying an old v83 text (``unit.startup_method``, with a ``NULL`` default) and a superseded
+def test_old_texts_at_83_are_refreshed_once(v84_schema_db_url: str, tmp_path: Path, monkeypatch) -> None:
+    """A database stamped 84 carrying an old v83 text (``unit.startup_method``, with a ``NULL`` default) and a superseded
     v82 text (``model.discount_offset_operations``) is not current; one open replaces both texts (the default stays
     ``NULL``, an edited text is kept, the values are unchanged), and a second open is current, takes no lock and
     commits nothing (S5)."""
-    url = _copy(schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    url = _copy(v84_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
         for (cls, name), text in ((("unit", "startup_method"), OLD_UNIT_STARTUP),
                                   (("model", "discount_offset_operations"), DEV_V82_OPERATIONS_TEXT),
                                   (("connection", "startup_method"), "my own text")):
@@ -220,13 +225,15 @@ def test_old_texts_at_83_are_refreshed_once(schema_db_url: str, tmp_path: Path, 
     _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
               "'startup_method' AND entity_class_id = (SELECT id FROM entity_class WHERE name = 'unit')")
     path = _path(url)
-    assert head._head_defaults_stale_ro(path)
+    # head._head_defaults_stale_ro is about the superseded texts of the current release (none at 85); at 84 the walk
+    # to the current version runs whatever the texts: the precondition is the one it fed, below.
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
     shipped = _shipped_texts()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         unit = _definition(db, "unit", "startup_method")
-        assert unit["description"] == NEW[("unit", "startup_method")] and unit["parsed_value"] is None
+        assert (unit["description"] == as_written_now(("unit", "startup_method"), NEW[("unit", "startup_method")])
+                and unit["parsed_value"] is None)
         assert (_definition(db, "model", "discount_offset_operations")["description"]
                 == shipped[("model", "discount_offset_operations")] != DEV_V82_OPERATIONS_TEXT)
         assert _definition(db, "connection", "startup_method")["description"] == "my own text"
@@ -239,17 +246,17 @@ def test_old_texts_at_83_are_refreshed_once(schema_db_url: str, tmp_path: Path, 
     # The package re-exports a function of the module's name: patch the module itself.
     monkeypatch.setattr(importlib.import_module("flextool.update_flextool.migrate_before_run"), "migration_lock",
                         no_lock)
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
 @pytest.mark.parametrize("name, member", [("startup_methods", "integer"), ("minimum_time_methods", "both"),
                                           ("dispatch_realization_methods", "deterministic")])
-def test_missing_member_at_83_is_not_current(schema_db_url: str, tmp_path: Path, name: str, member: str) -> None:
-    """A database stamped 83 without a member v83 adds is not current (N3); the refresh appends it (no value or
+def test_missing_member_at_83_is_not_current(v84_schema_db_url: str, tmp_path: Path, name: str, member: str) -> None:
+    """A database stamped 84 without a member v83 adds is not current (N3); the refresh appends it (no value or
     default is written: a ``within_solve`` default stays, the values are unchanged), and a second refresh commits
     nothing."""
-    url = _copy(schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    url = _copy(v84_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
         if name == "dispatch_realization_methods":
             raw, typ = to_database("within_solve")
             db.update_item("parameter_definition", id=_definition(db, "solve", "dispatch_realization_method")["id"],
@@ -261,39 +268,41 @@ def test_missing_member_at_83_is_not_current(schema_db_url: str, tmp_path: Path,
         db.commit_session(f"no {member}")
         values_before = _values(db)
     path = _path(url)
-    assert head._head_schema_missing_ro(path)
+    # At 84 the walk to the current version runs whatever the members.
     assert runner._current_version_ro(path, None) is None
     _migrate(url)
-    with DatabaseMapping(url) as db:
-        assert _members(db, name) == [x for x in before if x != member] + [member]
+    with open_database_mapping(url) as db:
+        assert _members(db, name) == [x for x in before if x != member and x not in V88_REMOVED] + [member]
         if name == "dispatch_realization_methods":
             assert _definition(db, "solve", "dispatch_realization_method")["parsed_value"] == "within_solve"
-    assert not head._head_schema_missing_ro(path)
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
-    _assert_second_refresh_commits_nothing(url, values_before)
+    _assert_second_open_commits_nothing(url, values_before)
 
 
-def test_missing_v82_definition_at_83_is_added(schema_db_url: str, tmp_path: Path) -> None:
-    """A database at 83 without ``unit.life_extension_cost`` (a v82 definition) is not current, and the materialized
-    file is stale; the refresh adds the definition with its shipped fields and keeps an edited description."""
+def test_missing_v82_definition_at_83_is_added(schema_db_url: str, v84_schema_db_url: str, tmp_path: Path) -> None:
+    """A database stamped 84 without ``unit.life_extension_cost`` (a v82 definition) is not current, and the
+    materialized file is stale (a file at the current version is not); the refresh adds the definition with its
+    shipped fields and keeps an edited description (``node.life_extension_cost``, ``storage`` at the current
+    version)."""
     from flextool.update_flextool.canonical_databases import _stale_version
 
-    url = _copy(schema_db_url, tmp_path)
+    assert _stale_version(_path(_copy(schema_db_url, tmp_path, "current.sqlite"))) is None
+    url = _copy(v84_schema_db_url, tmp_path)
     path = _path(url)
-    assert _stale_version(path) is None
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.remove_item("parameter_definition", _definition(db, "unit", "life_extension_cost")["id"])
         db.update_parameter_definition(id=_definition(db, "node", "life_extension_cost")["id"],
                                        description="my own text")
         db.commit_session("an older v83 database")
-    assert head._head_schema_missing_ro(path) and _stale_version(path) == FLEXTOOL_DB_VERSION
+    # At 84 the file is stale by its version.
+    assert runner._current_version_ro(path, None) is None and _stale_version(path) == 84
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         unit = _definition(db, "unit", "life_extension_cost")
         assert (unit["description"], tuple(unit["parameter_type_list"]), unit["parameter_group_name"],
                 unit["default_value"]) == (_shipped_texts()[("unit", "life_extension_cost")], ("float", "1d_map"),
                                            "investment", None)
-        assert _definition(db, "node", "life_extension_cost")["description"] == "my own text"
+        assert _definition(db, *name_at_v85(("node", "life_extension_cost")))["description"] == "my own text"
     assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION and _stale_version(path) is None
 
 
@@ -315,14 +324,14 @@ def test_part_b_record_stays_valid_across_the_upgrade(v82_schema_db_url: str, tm
         (ldr.PART_B_RECORD_KEY, ldr.part_b_record_value("2026-11-23", 0, 4, 0, empty), commit))
     url = f"sqlite:///{case.path.resolve().as_posix()}"
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _definition(db, "model", "version")["parsed_value"] == FLEXTOOL_DB_VERSION
     with contextlib.closing(sqlite3.connect(case.path)) as con:
         assert ldr.empty_shipped_defaults(con) == sorted(names)
         assert ldr.parse_part_b_record(con).empty == empty
     assert ldr.list_defaults_lost_ro(case.path) is None
     repaired = repair_part_b(case.path, tmp_path / "out" / "repaired.sqlite")
-    with DatabaseMapping(f"sqlite:///{repaired.resolve().as_posix()}") as db:
+    with open_database_mapping(f"sqlite:///{repaired.resolve().as_posix()}") as db:
         assert {n: _definition(db, *n.split("."))["parsed_value"] for n in names} == {
             "solve.dispatch_realization_method": "deterministic", "solve.solve_mode": "single_solve",
             "unit.conversion_method": "constant_efficiency", "unit.startup_method": "no_startup"}
@@ -350,7 +359,7 @@ def test_migrated_min_downtime_unit_keeps_its_result(v82_schema_db_url: str, tmp
     migrated results equal the pre-C ones."""
     from tests.engine._unit_db import add_override_alternative, b64, flow, run, time_map, uc, utf8
 
-    data = json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))
+    data = as_node_storage_data(json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8")))
     chain = ["init", "west", "coal"]
     values = uc("coal_plant", 0.5, "linear") + [
         ["unit", "coal_plant", "min_downtime", b64(2.0, "float")],
@@ -362,7 +371,7 @@ def test_migrated_min_downtime_unit_keeps_its_result(v82_schema_db_url: str, tmp
                                    chain + ["m2"])
     alternatives = set(chain) | {"m2", "off"}
     url = _copy(v82_schema_db_url, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db, unparse_value=unpack_value,
             alternatives=[a for a in data["alternatives"] if a[0] in alternatives and a[0] != "Base"],
@@ -374,7 +383,7 @@ def test_migrated_min_downtime_unit_keeps_its_result(v82_schema_db_url: str, tmp
         assert not errors, errors[:3]
         db.commit_session("tests.json data at 82")
     _migrate(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = {pv["alternative_name"]: pv["parsed_value"]
                    for pv in db.find_parameter_values(entity_class_name="unit", entity_byname=("coal_plant",),
                                                       parameter_definition_name="minimum_time_method")}

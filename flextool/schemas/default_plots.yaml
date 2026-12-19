@@ -24,10 +24,13 @@
 #     - 'm' sums the dimension
 #     - 'a' averages the dimension
 #     - 'x' no specific role
-# - subplots_per_row: Number of subplots per row (default 2)
+# - subplots_per_row: Number of subplots per row (default 2); in the result viewer the maximum: a line or area plot
+#   uses fewer columns when they would not fit the plot area
 # - legend: Legend placement ('right', 'all', or default)
 # - bar_orientation: Orientation for bar charts only (default 'horizontal', also 'vertical')
-# - base_length: "Length" of each subplot in the orientation of the bars or height for time plots (in inches, default 4)
+# - base_length: "Length" of each subplot in the orientation of the bars or height for time plots (in inches, default 4);
+#   in the result viewer a vertical length (time plots, vertical bars) is the maximum: it shrinks to fit the plot area
+#   (to at least 2 inches)
 # - max_subplots_per_file: Maximum subplots per file before splitting (default 6). When exceeded, creates multiple files with _1, _2, etc. suffixes
 # - max_items_per_plot: Maximum items (bars, lines, or stacks) per plot/subplot (default 10).
 #     With subplots: splits each subplot and appends _1, _2, etc. to subplot names. Without subplots: creates multiple files
@@ -54,6 +57,9 @@
 #     When enabled, the axis is extended by 10% to make room for labels within the plot area.
 # - always_include_zero_in_axis: true/false (default true). Zero will always be within the axis bounds (preventing automatic behaviour where it can be hard to see the scale of the plot)
 # - skip_data_with_only_zeroes: true/false (default false). Drops all-zero columns (and all-zero rows for bar charts) before plotting
+# - fixed_layout: true/false (default false). In the result viewer the plot keeps subplots_per_row and all subplot rows
+#   of a file on one page: the drawing width and the subplot height shrink to fit the plot area (to 3 and 2 inches),
+#   then the plot area scrolls. Without it a narrow viewer drops subplot columns and a short one pages the rows.
 #
 # --- Comparison-mode add-ons -------------------------------------------------
 # These two optional fields drive the comparison view (multiple scenarios shown
@@ -456,7 +462,7 @@ plots:
     unit_curtailment_outputNode_dt_ee:
       default:
         variant: h
-        map_dimensions_for_plots: [dt_ee, tt_lu]
+        map_dimensions_for_plots: [dt_ee, tt_su]
         color_entity_class: unit
         legend: all
         subplots_per_row: 2
@@ -466,6 +472,8 @@ plots:
         ylabel: '{A}/h'
         axis_tick_format: '1,.0f'
         scenario_rule: l
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_see, tt_llu]
       chunks:
         plot_name: 'Curtail. amount weekly avg'
         variant: w
@@ -780,9 +788,78 @@ plots:
           map_dimensions_for_plots: [dt_se, tt_lu]
           legend: shared
 
-  'Connection leftward':
+  'Storage flows':
     group: 2
     order: 3
+    # A built-in storage's flows at its node, as the unit flows: the discharge into the node positive and the
+    # charging draw from it negative (losses and self discharge are the storage's, in storage_flow_*_ep and the
+    # Storages group's debug entry).  A node_is_the_storage storage has none: its flows are its units' and
+    # connections'.
+    storage_node_flow_d_eep:
+      default:
+        variant: p
+        map_dimensions_for_plots: [d_eep, b_eug]
+        color_entity_class: storage
+        ylabel: Node
+        value_label: dynamic
+        xlabel: '{A} (annualized)'
+        max_items_per_plot: 40
+        max_subplots_per_file: 6
+        skip_data_with_only_zeroes: true
+        scenario_rule: g
+        comparison_overrides:
+          legend: shared
+      sum_periods:
+        plot_name: 'Storage flows total'
+        variant: a
+        map_dimensions_for_plots: [d_eep, y_beg]
+        color_entity_class: storage
+        ylabel: Node
+        value_label: dynamic
+        xlabel: '{A} (horizon total)'
+        axis_bounds: shared
+        max_items_per_plot: 40
+        max_subplots_per_file: 6
+        skip_data_with_only_zeroes: true
+        scenario_rule: g
+        comparison_overrides:
+          legend: shared
+    storage_node_flow_dt_ee:
+      default:
+        variant: h
+        legend: all
+        # The storages stacked, a subplot per node: discharging above zero, charging below.
+        map_dimensions_for_plots: [dt_ee, tt_su]
+        color_entity_class: storage
+        max_items_per_plot: 12
+        max_subplots_per_file: 6
+        base_length: 5
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_see, tt_luu]
+          legend: shared
+          ylabel: '{A}'
+      chunks:
+        plot_name: 'Storage flows weekly avg'
+        variant: w
+        legend: all
+        map_dimensions_for_plots: [dt_ee, ti_su]
+        color_entity_class: storage
+        time_average_duration: 168
+        max_items_per_plot: 30
+        max_subplots_per_file: 6
+        base_length: 5
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_see, ti_luu]
+          legend: shared
+          ylabel: '{A}'
+
+  'Connection leftward':
+    group: 2
+    order: 4
     connection_leftward_d_eee:
       debug:
         variant: p
@@ -848,7 +925,7 @@ plots:
 
   'Connection rightward':
     group: 2
-    order: 4
+    order: 5
     connection_rightward_d_eee:
       debug:
         variant: p
@@ -930,7 +1007,7 @@ plots:
         color_category: costs
         scenario_rule: e
         comparison_overrides:
-          base_length: 10
+          base_length: 6
           max_subplots_per_file: 1
           xlabel: M CUR/a (annualized)
       sum_periods:
@@ -944,7 +1021,7 @@ plots:
         color_category: costs
         scenario_rule: b
         comparison_overrides:
-          base_length: 10
+          base_length: 6
           max_items_per_plot: 40
           max_subplots_per_file: 1
           legend: shared
@@ -1031,7 +1108,7 @@ plots:
         scenario_rule: e
         comparison_overrides:
           max_items_per_plot: 40
-          base_length: 8
+          base_length: 6
           ylabel: M CUR (discounted)
       sum_periods:
         plot_name: 'Costs discounted total'
@@ -1061,7 +1138,7 @@ plots:
         color_category: costs
         scenario_rule: b
         comparison_overrides:
-          base_length: 10
+          base_length: 6
           legend: shared
 
   # Per-entity cost break-downs (period level).  Index = (period, entity)
@@ -1093,7 +1170,7 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
+          base_length: 6
     cost_unit_discounted_d_ec:
       default:
         plot_name: 'Cost by unit discounted'
@@ -1115,7 +1192,7 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
+          base_length: 6
   'Cost by connection':
     group: 3
     order: 4
@@ -1139,7 +1216,7 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
+          base_length: 6
     cost_connection_discounted_d_ec:
       default:
         plot_name: 'Cost by connection discounted'
@@ -1161,7 +1238,7 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
+          base_length: 6
   'Cost by node':
     group: 3
     order: 5
@@ -1185,7 +1262,7 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
+          base_length: 6
     cost_node_discounted_d_ec:
       default:
         plot_name: 'Cost by node discounted'
@@ -1207,34 +1284,58 @@ plots:
           map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
           max_subplots_per_file: 2
-          base_length: 8
-
-  # Capacities for units, nodes and connections
-  'Capacity nodes':
-    group: 4
-    order: 0
-    node_capacity_ed_p:
+          base_length: 6
+  'Cost by storage':
+    group: 3
+    order: 6
+    cost_storage_annualized_d_ec:
       default:
         variant: p
-        # Bars per entity, a panel per period, the capacity components (existing, invested,
-        # in_construction, divested, total) side by side, coloured by categories.capacity.
-        map_dimensions_for_plots: [ed_p, bu_g]
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
-        xlabel: '{A}'
+        ylabel: M CUR/a
         skip_data_with_only_zeroes: true
-        axis_bounds: shared
-        value_label: dynamic
-        color_category: capacity
+        color_category: costs
         comparison_overrides:
-          map_dimensions_for_plots: [ed_sp, eb_gu]
-          max_subplots_per_file: 2
-          base_length: 4
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
           legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
+    cost_storage_discounted_d_ec:
+      default:
+        plot_name: 'Cost by storage discounted'
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
+
+  # Capacities for units and connections
   'Capacity units':
     group: 4
-    order: 1
+    order: 0
     unit_capacity_ed_p:
       default:
         variant: p
@@ -1260,7 +1361,7 @@ plots:
           legend: shared
   'Capacity connections':
     group: 4
-    order: 2
+    order: 1
     connection_capacity_ed_p:
       default:
         variant: p
@@ -1280,23 +1381,50 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 4
-  'Node marginal investment value':
+  'Storage capacity':
     group: 4
-    order: 3
-    dual_invest_effective_node_d_e:
+    order: 2
+    storage_capacity_ed_p:
       default:
         variant: p
-        map_dimensions_for_plots: [d_e, b_e]
-        color_entity_class: node
+        # Bars per entity, a panel per period, the capacity components (existing, invested,
+        # in_construction, divested, total) side by side, coloured by categories.capacity.
+        map_dimensions_for_plots: [ed_p, bu_g]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
-        base_length: 4
-        skip_data_with_only_zeroes: false
-        xlabel: 'CUR/{kA}  (+ = more investment here would lower total cost)'
-        scenario_rule: g
+        xlabel: '{A}'
+        skip_data_with_only_zeroes: true
+        axis_bounds: shared
+        value_label: dynamic
+        color_category: capacity
         comparison_overrides:
+          map_dimensions_for_plots: [ed_sp, eb_gu]
           max_subplots_per_file: 2
+          base_length: 4
+          legend: shared
+  'Storage flow capacity':
+    group: 4
+    order: 3
+    storage_flow_capacity_ed_p:
+      default:
+        variant: p
+        # A bar per storage, a panel per period, the capacity components side by side, coloured by
+        # categories.capacity.
+        map_dimensions_for_plots: [ed_p, bu_g]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        xlabel: '{R}'
+        skip_data_with_only_zeroes: true
+        axis_bounds: shared
+        value_label: dynamic
+        color_category: capacity
+        comparison_overrides:
+          map_dimensions_for_plots: [ed_sp, eb_gu]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 4
   'Unit marginal investment value':
     group: 4
     order: 4
@@ -1346,13 +1474,26 @@ plots:
         scenario_rule: g
         comparison_overrides:
           base_length: 8
-  'Emissions CO2 per nodeGroup':
+  'Emissions CO2 whole model per period':
     group: 5
     order: 1
+    CO2_d:
+      default:
+        variant: p
+        # One bar per period: annual rates of different periods do not add up.
+        map_dimensions_for_plots: [d_x, b_x]
+        xlabel: t CO2 (annualized)
+        comparison_overrides:
+          map_dimensions_for_plots: [d_sx, b_gx]
+          legend: shared
+  'Emissions CO2 per nodeGroup':
+    group: 5
+    order: 2
     CO2_d_g:
       default:
         variant: p
-        map_dimensions_for_plots: [d_g, s_b]
+        # One bar per period in a subplot per group (periods are not stacked).
+        map_dimensions_for_plots: [d_g, b_u]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
@@ -1372,16 +1513,17 @@ plots:
         scenario_rule: g
   'Process CO2 emissions':
     group: 5
-    order: 2
+    order: 3
     process_co2_d_eee:
       default:
         variant: p
-        map_dimensions_for_plots: [d_eeee, b_xbxx]
-        color_entity_class: process
+        # One bar per process, its periods stacked.
+        map_dimensions_for_plots: [d_eeee, s_xbxx]
         subplots_per_row: 2
         max_items_per_plot: 40
         max_subplots_per_file: 8
         xlabel: t CO2 (annualized)
+        skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_seeee, u_gxbxe]
           legend: shared
@@ -1394,12 +1536,13 @@ plots:
         max_items_per_plot: 40
         max_subplots_per_file: 8
         xlabel: t CO2 (horizon total)
+        skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [d_seeee, y_gxbxe]
           legend: shared
   'CO2 period limited shadow price':
     group: 5
-    order: 3
+    order: 4
     co2_price_period_d_g:
       default:
         variant: p
@@ -1413,7 +1556,7 @@ plots:
           legend: shared
   'CO2 cumulative limit shadow price':
     group: 5
-    order: 4
+    order: 5
     co2_price_total_d_g:
       default:
         variant: p
@@ -1450,7 +1593,7 @@ plots:
         variant: a
         legend: all
         bar_orientation: vertical
-        base_length: 12
+        base_length: 6
         max_items_per_plot: 50
         subplots_per_row: 1
         max_subplots_per_file: 1
@@ -1498,21 +1641,23 @@ plots:
     nodeGroup_gdt_p:
       debug:
         variant: h
-        map_dimensions_for_plots: [gdt_p, ltt_u]
+        map_dimensions_for_plots: [gdt_p, ftt_u]
         max_items_per_plot: 10
-        subplots_per_row: 3
-        max_subplots_per_file: 9
+        subplots_per_row: 2
+        max_subplots_per_file: 8
+        fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
         ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]
         scenario_rule: l
       chunks:
         variant: w
-        map_dimensions_for_plots: [gdt_p, lti_u]
+        map_dimensions_for_plots: [gdt_p, fti_u]
         time_average_duration: 168
         max_items_per_plot: 10
-        subplots_per_row: 3
-        max_subplots_per_file: 9
+        subplots_per_row: 2
+        max_subplots_per_file: 8
+        fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
         ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]
@@ -1696,7 +1841,7 @@ plots:
       default:
         variant: p
         bar_orientation: vertical
-        base_length: 8
+        base_length: 6
         map_dimensions_for_plots: [d_g, b_s]
         max_items_per_plot: 40
         ylabel: '{A} (annualized)'
@@ -1709,7 +1854,7 @@ plots:
         plot_name: 'NodeGroup inflow total'
         variant: a
         bar_orientation: vertical
-        base_length: 8
+        base_length: 6
         map_dimensions_for_plots: [d_g, y_s]
         max_items_per_plot: 40
         ylabel: '{A} (horizon total)'
@@ -1744,19 +1889,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [dt_sg, ti_lu]
           max_subplots_per_file: 6
-  'NodeGroup ramp envelope':
-    group: 6
-    order: 7
-    nodeGroup_ramp_envelope_dt_gp:
-      debug:
-        variant: h
-        map_dimensions_for_plots: [dt_gp, tt_ul]
-        subplots_per_row: 2
-        max_items_per_plot: 10
-        max_subplots_per_file: 4
-        legend: all
-        ylabel: '{R}, change toward the next step'
-        scenario_rule: u
   'Node':
     group: 7
     order: 0
@@ -1844,14 +1976,30 @@ plots:
           map_dimensions_for_plots: [sdt_se, mti_lu]
           legend: shared
           ylabel: 'Currency / {A}'
-  'Node state':
+  'Node period prices':
     group: 7
     order: 2
-    node_state_dt_e:
+    node_prices_d_e:
+      default:
+        variant: p
+        map_dimensions_for_plots: [sd_e, ag_b]
+        max_items_per_plot: 40
+        xlabel: 'Currency/{A}'
+        ylabel: Node
+        comparison_overrides:
+          map_dimensions_for_plots: [sd_se, au_gb]
+          legend: shared
+          max_items_per_plot: 40
+
+  # Storages (shown after Nodes: plot_config_reader.GROUP_DISPLAY_ORDER)
+  'Storage state':
+    group: 10
+    order: 0
+    storage_state_dt_e:
       default:
         variant: h
         map_dimensions_for_plots: [dt_e, tt_l]
-        color_entity_class: node
+        color_entity_class: storage
         max_items_per_plot: 10
         max_subplots_per_file: 6
         ylabel: '{A}'
@@ -1860,33 +2008,84 @@ plots:
           skip_data_with_only_zeroes: true
           legend: shared
       chunks:
-        plot_name: 'Node state weekly avg'
+        plot_name: 'Storage state weekly avg'
         variant: w
         map_dimensions_for_plots: [dt_e, ui_l]
-        color_entity_class: node
+        color_entity_class: storage
         time_average_duration: 168
         max_items_per_plot: 10
         max_subplots_per_file: 6
         ylabel: '{A}'
-
-  # Unit and connection (process) details
         comparison_overrides:
           map_dimensions_for_plots: [dt_se, ti_lu]
           skip_data_with_only_zeroes: true
           legend: shared
-  'Node ramp envelope':
-    group: 7
+  'Storage marginal investment value':
+    group: 10
+    order: 1
+    dual_invest_effective_storage_d_e:
+      default:
+        variant: p
+        map_dimensions_for_plots: [d_e, b_e]
+        color_entity_class: storage
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        base_length: 4
+        skip_data_with_only_zeroes: false
+        xlabel: 'CUR/{kA}  (+ = more investment here would lower total cost)'
+        scenario_rule: g
+        comparison_overrides:
+          max_subplots_per_file: 2
+  'Storage level of representative periods':
+    group: 10
+    order: 2
+    storage_state_rp_dt_e:
+      default:
+        variant: h
+        map_dimensions_for_plots: [dt_e, tt_l]
+        color_entity_class: storage
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        ylabel: '{A}'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_se, tt_lu]
+          skip_data_with_only_zeroes: true
+          legend: shared
+  'Storage plan of an upper solve':
+    group: 10
     order: 3
-    node_ramp_envelope_dt_ep:
+    storage_plan_dt_ep:
+      default:
+        variant: h
+        map_dimensions_for_plots: [dt_ep, tt_ul]
+        color_entity_class: storage
+        subplots_per_row: 2
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        ylabel: '{A}'
+        scenario_rule: u
+  'Storage flows and losses':
+    group: 10
+    order: 4
+    # Debug: each built-in storage's flows with its losses, a subplot per storage (the flows at the node are the
+    # "Storage flows" of the Flows group).
+    storage_flow_dt_ep:
       debug:
         variant: h
         map_dimensions_for_plots: [dt_ep, tt_ul]
-        subplots_per_row: 2
+        color_category: storage_flows
         max_items_per_plot: 10
-        max_subplots_per_file: 4
+        max_subplots_per_file: 6
         legend: all
-        ylabel: '{R}, change toward the next step'
-        scenario_rule: u
+        skip_data_with_only_zeroes: true
+        ylabel: '{A}/h'
+        comparison_overrides:
+          map_dimensions_for_plots: [dt_sep, tt_luu]
+          legend: shared
+
+  # Unit and connection (process) details
   'Unit cf for inputs':
     group: 8
     order: 0
@@ -2258,7 +2457,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 6
         legend: all
-        ylabel: CUR/MW
+        ylabel: CUR/MWh
         scenario_rule: l
       default:
         variant: h
@@ -2267,7 +2466,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 6
         legend: all
-        ylabel: CUR/MW
+        ylabel: CUR/MWh
         scenario_rule: l
   'Extras VRE potential':
     group: 9
@@ -2322,6 +2521,19 @@ plots:
         max_items_per_plot: 40
         xlabel: 'CUR/{R}/a'
         scenario_rule: g
+  'Extras CO2 plan of an upper solve':
+    group: 9
+    order: 5
+    group_co2_plan_dt_gp:
+      debug:
+        variant: h
+        map_dimensions_for_plots: [sdt_gp, xtt_ul]
+        subplots_per_row: 2
+        max_items_per_plot: 10
+        max_subplots_per_file: 6
+        legend: all
+        ylabel: t
+        scenario_rule: u
 
 rename:
   # [display_name, export_to_excel]
@@ -2369,12 +2581,14 @@ rename:
   cost_unit_annualized_d_ec: [cost_unit_annualized__d, true]
   cost_connection_annualized_d_ec: [cost_connection_annualized__d, true]
   cost_node_annualized_d_ec: [cost_node_annualized__d, true]
+  cost_storage_annualized_d_ec: [cost_storage_annualized__d, true]
   cost_unit_discounted_d_ec: [cost_unit_discounted__d, true]
   cost_connection_discounted_d_ec: [cost_connection_discounted__d, true]
   cost_node_discounted_d_ec: [cost_node_discounted__d, true]
+  cost_storage_discounted_d_ec: [cost_storage_discounted__d, true]
   discountFactors_d_p: [discount_factors__d, true]
   dual_invest_effective_connection_d_e: [connection_invest_marginal__d, true]
-  dual_invest_effective_node_d_e: [node_invest_marginal__d, true]
+  dual_invest_effective_storage_d_e: [storage_invest_marginal__d, true]
   dual_invest_effective_unit_d_e: [unit_invest_marginal__d, true]
   entity_annuity_d_p: [entity_annuity, true]
   nodeGroup_unit_node_inertia_dt_gee: [group__unit__node_inertia__dt, true]
@@ -2393,7 +2607,16 @@ rename:
   nodeGroup_VRE_share_d_g: [group_node_VRE_share__d, true]
   nodeGroup_VRE_share_g: [group_node_VRE_share__horizon, true]
   nodeGroup_VRE_share_dt_g: [group_node_VRE_share__dt, true]
+  CO2_d: [co2__d, true]
   CO2_d_g: [group_CO2__d, true]
+  group_co2_plan_dt_gp: [group__co2_plan__period__t, true]
+  market_online_dt_e: [market_online__dt, true]
+  market_flow_dt_eee: [market_flow__dt, true]
+  market_reserve_dt_eppe: [market_reserve__dt, true]
+  market_prices_dt_e: [market_prices__dt, true]
+  market_imbalance_online_dt_e: [market_imbalance_online__dt, true]
+  market_imbalance_flow_dt_eee: [market_imbalance_flow__dt, true]
+  market_imbalance_reserve_dt_eppe: [market_imbalance_reserve__dt, true]
   co2_price_period_d_g: [group_CO2_price_period__d, true]
   co2_price_total_d_g: [group_CO2_price_total__d, true]
   node_d_ep: [node__d, true]
@@ -2401,12 +2624,24 @@ rename:
   node_ramp_envelope_dt_ep: [node_ramp_envelope__dt, true]
   timestep_hours_dt: [timestep_hours__dt, false]
   transition_hours_dt: [transition_hours__dt, false]
-  node_capacity_ed_p: [node_capacity__d, true]
-  node_cohort_capacity_ed_p: [node_cohort_capacity__d, true]
-  node_retirement_ed_p: [node_retirement__d, true]
   node_prices_dt_e: [node_prices__dt, true]
-  node_state_dt_e: [node_state__dt, true]
-  node_storage_usage_dt_e: [node_storage_usage__dt, true]
+  node_prices_d_e: [node_prices__d, true]
+  storage_capacity_ed_p: [storage_capacity__d, true]
+  storage_cohort_capacity_ed_p: [storage_cohort_capacity__d, true]
+  storage_flow_capacity_ed_p: [storage_flow_capacity__d, true]
+  storage_flow_d_ep: [storage_flow__d, true]
+  storage_node_flow_dt_ee: [storage_node_flow__dt, true]
+  storage_node_flow_d_eep: [storage_node_flow__d, true]
+  storage_flow_dt_ep: [storage_flow__dt, true]
+  storage_retirement_ed_p: [storage_retirement__d, true]
+  storage_slack_down_d_e: [slack__downward__storage__d, true]
+  storage_slack_down_dt_e: [slack__downward__storage__dt, true]
+  storage_slack_up_d_e: [slack__upward__storage__d, true]
+  storage_slack_up_dt_e: [slack__upward__storage__dt, true]
+  storage_state_dt_e: [storage_state__dt, true]
+  storage_state_rp_dt_e: [storage_state_rp__dt, true]
+  storage_plan_dt_ep: [storage_plan__dt, true]
+  storage_usage_dt_e: [storage_usage__dt, true]
   process_co2_d_eee: [process__d_co2, true]
   years_represented__d: [years_represented__d, false]
   period_share_of_year__d: [period_share_of_year__d, false]
@@ -2415,6 +2650,13 @@ rename:
   reserve_prices_dt_ppg: [reserve_price__upDown__group__dt, true]
   nodeGroup_reserve_dt_eegp: [reserve__upDown__group__dt, true]
   nodeGroup_reserve_d_eegp: [reserve__upDown__group__d, true]
+  constraint_fee_dt_cstp: [constraint__fee__dt, true]
+  constraint_fee_d_cstp: [constraint__fee__d, true]
+  flowGroup_fee_dt_glstp: [flowGroup__fee__dt, true]
+  flowGroup_fee_d_glstp: [flowGroup__fee__d, true]
+  group_fee_d_glstp: [group__fee__d, true]
+  profile_fee_dt_eefstp: [profile__fee__dt, true]
+  profile_fee_d_eefstp: [profile__fee__d, true]
   nodeGroup_reserve_provider_dt_eegee: [reserve__group__provider__dt, true]
   nodeGroup_slack_capacity_margin_d_g: [slack__capacity_margin__d, true]
   nodeGroup_capacity_margin_d_g: [capacity_margin__d, true]

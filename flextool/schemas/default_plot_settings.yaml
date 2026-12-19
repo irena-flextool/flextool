@@ -119,34 +119,51 @@ categories:
     # Supply side (positive contributions to the node)
     From units:         '#2ca02c'   # green — generation delivered to node
     From connections:   '#17a2b8'   # teal — imports from neighbouring nodes
+    From storages:      '#43a047'   # bright green — discharge of the node's built-in storages
     Inflow:             '#7dd87a'   # light green — exogenous inflow (wind, hydro)
     # Draw side (negative contributions to the node)
     To units:           '#1f77b4'   # strong blue — consumption / storage charge
     To connections:     '#5b8fbf'   # steel blue — exports to neighbouring nodes
+    To storages:        '#2e7d32'   # dark green — charging of the node's built-in storages
     Self discharge:     '#808080'   # gray — storage self-discharge loss
     # Slacks (infeasibility; red family matches costs-category slacks)
     Loss of load:       '#d62728'   # strong red — upward slack (unmet demand)
     Excess load:        '#ff7f7f'   # light red — downward slack (spill / dump)
 
+  # The flows of a built-in storage (flextool/process_outputs/out_storage.py, the "Storage flows" plot): the
+  # charge blue (drawn from the node, as consumption), the discharge green as From storages in node_flows, the
+  # losses in grays.
+  storage_flows:
+    charge:             '#1f77b4'   # strong blue — into the storage
+    discharge:          '#43a047'   # bright green — into the node (From storages)
+    charge_loss:        '#9e9e9e'   # light gray — lost on the way in
+    discharge_loss:     '#6b6b6b'   # gray — lost on the way out
+    self_discharge:     '#808080'   # gray — as Self discharge in node_flows
+
   # NodeGroup flow components emitted by
   # flextool/process_outputs/out_group.py::nodeGroup_flows().  The column
-  # index there has two levels, ``type`` and ``item``; legend labels arrive
-  # as either ``"<type> | <item>"`` (bar plans, via _format_legend_labels)
-  # or Python tuple repr ``"('<type>', '<item>')"`` (time-series stacks).
+  # index there has two levels, ``type`` and ``item``; the legend shows them
+  # as names (``PV``, ``battery discharge`` / ``battery charge``, ``link
+  # import`` / ``link export``, ``Demand``, ``Internal losses, connections``).
   #
   # Coloring is split by ``type``:
   #
   #   * The per-participant flow types — ``from_unitGroup`` / ``to_unitGroup``
   #     / ``from_unit`` / ``to_unit`` / ``from_connectionGroup`` /
-  #     ``to_connectionGroup`` / ``from_connection`` / ``to_connection`` —
-  #     are colored by their ``item`` (the participating entity), looked up
-  #     in the ``entities`` section below: ``*unit*`` items in ``entities.unit``,
-  #     ``*connection*`` items in ``entities.connection`` and the ``*Group``
-  #     aggregates in ``entities.group``.  The ``to_*`` (draw) side uses the
-  #     entity's ``neg_color`` when one is set, else its ``color``.  So a unit
-  #     keeps the same color here as in its node-flow / dispatch plots, and an
-  #     item with no ``entities`` entry falls back to the tab10/tab20 palette.
-  #     These types are therefore NOT listed here.
+  #     ``to_connectionGroup`` / ``from_connection`` / ``to_connection`` /
+  #     ``from_storage`` / ``to_storage`` — are colored by their ``item`` (the
+  #     participating entity), looked up in the ``entities`` section below:
+  #     ``*unit*`` items in ``entities.unit``, ``*connection*`` items in
+  #     ``entities.connection``, storages in ``entities.storage`` and the
+  #     ``*Group`` aggregates in ``entities.flowGroup``.  The ``to_*`` (draw)
+  #     side uses the entity's ``neg_color`` when one is set, else its
+  #     ``color``.  These types are therefore NOT listed here.
+  #   * Every flow of a plot gets a color clearly different from the others
+  #     (one color per flow in all subplots): a color listed here or under
+  #     ``entities`` is kept unless an earlier flow of the plot already has
+  #     one too close to it (the group's own terms below first, then the
+  #     flows in stacking order); such a flow, and a flow not listed, takes
+  #     the next free color of the tab10 / tab20 / tab20b / tab20c palette.
   #
   #   * The group-property aggregates below — ``inflow``, ``internal_losses``
   #     and ``slack`` — aren't entities, so they keep explicit category
@@ -184,17 +201,20 @@ categories:
   # so a project with no per-entity dispatch colors renders exactly as before.
   # (The dashed ``Curtailed`` line and the solid ``Demand`` line are drawn
   # with fixed red / black and are not configured here.)
-  # Ramp envelope bands (scenario_comparison/ramp_plots.py, the Result viewer's
-  # "Ramp envelope" view and the comparison run's ramp_envelope_* plots): one
-  # color per band, the up part stacked above zero and the down part below it
-  # in the same color.  The net-load ramp is drawn black and the demand ramp
-  # gray (fixed).  Keys are exact; the stacking order is fixed (units nearest
-  # the zero axis, then storage, VRE, connections).
-  ramp_envelope:
-    units:        '#4e79a7'   # steel blue — unit flows
-    storage:      '#76b7b2'   # teal — flows from / to storages
-    vre:          '#edc948'   # yellow — VRE curtailment release / extra curtailment
-    connections:  '#b07aa1'   # purple — connection flows
+  # Ramp envelope (the Result viewer's "Ramp envelope" view of a node or node
+  # group in Dispatch mode, and the comparison run's ramp_envelope_* plots,
+  # scenario_comparison/ramp_plots.py): one colour per band, its up part
+  # stacked above zero and its down part below, units nearest zero, then
+  # storage, VRE and connections; the demand ramp (a solid line) and the
+  # net-load ramp (a dotted line) over them.  Keys are exact; the order of the
+  # bands and the legend is fixed.
+  ramp_envelope_bands:
+    connections:      '#e377c2'   # pink — connection flows
+    vre:              '#2ca02c'   # green — VRE curtailment release / extra curtailment
+    storage:          '#1f77b4'   # blue — flows from / to storages
+    units:            '#8c564b'   # brown — unit flows
+    ramp_demand:      '#e6b800'   # gold — the demand ramp (solid line)
+    ramp_net_load:    '#000000'   # black — the net-load ramp (dotted line)
 
   dispatch:
     # Positive side, visual top-to-bottom (top of the stacked area / legend)
@@ -291,9 +311,16 @@ entities:
   node:
     # Per-project node colors, keyed by node name (case-insensitive).
     # Entry order defines stacking order; an optional ``neg_color`` colors
-    # the negative side.  These colors apply to the node's state time-series
-    # plot ("Node state").  The node *balance* plot ("Node") stays
+    # the negative side.  These colors apply to the plots with a bar or line
+    # per node (e.g. "Loss of load (upward slack) total").  The node *balance*
+    # plot ("Node") stays
     # category-coloured (see categories.node_flows above), by design.
     # (Left empty here — fill in per project.)  Accepted formats, e.g.:
     #   <node_name>: "#4FC3F7"                                # bare color (both sides)
     #   <node_name>: { color: "#43A047", neg_color: "#2e7d32" } # distinct negative side
+  storage:
+    # Per-project storage colors, keyed by storage name (case-insensitive).
+    # Entry order defines stacking order.  These colors apply to the storage
+    # plots ("Storage state", "Storage marginal investment value").
+    # (Left empty here — fill in per project.)  Accepted formats, e.g.:
+    #   <storage_name>: "#43A047"

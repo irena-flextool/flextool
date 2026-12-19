@@ -12,16 +12,15 @@ This module owns the ~36 ``emit_*`` functions that build the
   ``period_first_of_solve``, ``period_first``, ``p_model``,
   ``p_nested_model``, ``solve_current``, ``first_timesteps``,
   ``last_timesteps``,
-  ``realized_dispatch``, ``fix_storage_timesteps``.
+  ``realized_dispatch``, ``plan_timesteps``.
 * Branch: ``period__branch``,
   ``solve_branch_weight``, ``solve_branch__time_branch``.
 * Empty / seed: ``p_entity_invested``, ``p_entity_divested``, the three
   rolling-accumulator seeds, the four fix-storage seeds.
 * Headers / timesets: header-only seeds, ``timesets_in_use``,
   ``timesets__timeline``.
-* Scaling / delay / RP: ``p_use_row_scaling``,
-  ``scale_the_objective``, ``delay_duration``,
-  ``dtt__delay_duration``, and the two representative-period CSVs
+* Scaling / RP: ``p_use_row_scaling``,
+  ``scale_the_objective``, and the two representative-period CSVs
   (``rp_weights``, ``rp_base_chain``, ``rp_base_first``,
   ``rp_base_last``, ``rp_block_first``, ``rp_block_last``,
   ``rp_block_start_last``, ``timestep_weight``).
@@ -388,18 +387,18 @@ def emit_stochastic_invest_method(
                _to_utf8_frame(("method",), [(method,)]))
 
 
-def emit_na_online_fix_in_uc(uc_only: bool, *, provider) -> None:
-    """Emit ``solve_data/na_online_fix_in_uc``: one ``value`` row ``yes`` when the solve is solve (1) of
-    ``dispatch_realization_method`` ``separate_dispatch`` (single or rolling, the stochastic solve a realization solve
-    follows), header-only otherwise.
-
-    The non-anticipativity role of the solve (``model._non_anticipativity.na_role``): ``yes`` ties across the
-    forecasts only the units online of the ``_fix_in_uc`` units, the decisions the realization solve takes over.
-    Emitted for every solve, so a Provider shared by the sub-solves of a level never keeps a previous solve's
-    marker.
-    """
-    _emit(provider, "solve_data/na_online_fix_in_uc.csv",
-          _to_utf8_frame(("value",), [("yes",)] if uc_only else []))
+def emit_market_ties(cells: "pl.DataFrame | None", fixes: "dict[str, str] | None", *, provider) -> None:
+    """Emit what a roll of a stochastic planning stage of a market design ties across its forecasts
+    (``specs/market_simulation/m4/spec.md``): ``solve_data/market_tie_cells`` (period, step), the cells of its fans'
+    period labels that start before the later of the end of its jump and the end of its fixing window (they join
+    the non-anticipativity window, ``_per_solve.emit_per_solve_sets``), and ``solve_data/market_ties`` (kind,
+    group), the decision types the stage fixes and the group (or ``all``) of each (the role ``market``,
+    ``model._non_anticipativity.na_role``).  Header-only for every other sub-solve, so a Provider shared by the
+    sub-solves of a level never keeps a previous roll's ties."""
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIE_CELLS}.csv",
+          cells if cells is not None else _to_utf8_frame(("period", "step"), []))
+    _emit(provider, f"{K.SOLVE_DATA_MARKET_TIES}.csv",
+          _to_utf8_frame(("kind", "group"), sorted((fixes or {}).items()) if cells is not None else []))
 
 
 def _compute_first_and_last_periods(
@@ -643,31 +642,31 @@ def emit_fan_label_steps(
     _emit(provider, "solve_data/label_steps.csv", label_steps if label_steps is not None else empty)
 
 
-def derive_fix_storage_timesteps(
+def derive_plan_timesteps(
     active_time_list: dict[str, list[tuple[str, ...]]],
     solve: str,
-    fix_storage_periods: list[tuple[str, str]],
+    plans_to_lower_solve_periods: list[tuple[str, str]],
 ) -> pl.DataFrame:
-    """Build the ``fix_storage_timesteps`` frame (period, step)."""
+    """Build the ``plan_timesteps`` frame (period, step)."""
     rows: list[tuple[Any, ...]] = []
     for period, active_time in active_time_list.items():
-        if any(t[1] == period for t in fix_storage_periods):
+        if any(t[1] == period for t in plans_to_lower_solve_periods):
             for i in active_time:
                 rows.append((period, i.timestep))
     return _to_utf8_frame(("period", "step"), rows)
 
 
-def emit_fix_storage_timesteps(
+def emit_plan_timesteps(
     active_time_list: dict[str, list[tuple[str, ...]]],
     solve: str,
-    fix_storage_periods: list[tuple[str, str]],
+    plans_to_lower_solve_periods: list[tuple[str, str]],
     *, provider,
 ) -> None:
-    """Emit ``fix_storage_timesteps`` to the Provider."""
+    """Emit ``plan_timesteps`` to the Provider."""
     _emit(
-        provider, "solve_data/fix_storage_timesteps.csv",
-        derive_fix_storage_timesteps(
-            active_time_list, solve, fix_storage_periods,
+        provider, "solve_data/plan_timesteps.csv",
+        derive_plan_timesteps(
+            active_time_list, solve, plans_to_lower_solve_periods,
         ),
     )
 
@@ -1003,76 +1002,6 @@ def emit_scale_the_objective(
 
 
 # ---------------------------------------------------------------------------
-# Sub-dispatch 7 — delay durations
-# ---------------------------------------------------------------------------
-
-
-def _compute_delay_duration_set(
-    delay_durations: dict[str, Any],
-) -> set[str]:
-    """Shared compute for the two delayed-duration CSVs."""
-    delay_duration_set: set[str] = set()
-    for entity, dur in delay_durations.items():
-        if isinstance(dur, list):
-            for delay_duration in dur:
-                delay_duration_set.add(str(delay_duration[0]))
-        else:
-            delay_duration_set.add(str(dur))
-    return delay_duration_set
-
-
-def derive_delay_duration(
-    delay_durations: dict[str, Any],
-) -> pl.DataFrame:
-    """Build the ``delay_duration`` frame (delay_duration)."""
-    rows = [(str(d),) for d in _compute_delay_duration_set(delay_durations)]
-    return _to_utf8_frame(("delay_duration",), rows)
-
-
-def derive_dtt__delay_duration(
-    active_time_list: dict[str, list[tuple[str, ...]]],
-    delay_durations: dict[str, Any],
-) -> pl.DataFrame:
-    """Build the ``dtt__delay_duration`` frame
-    (period, time_source, time_sink, delay_duration) with cyclic
-    end-of-period wrap-around.
-    """
-    delay_duration_set = _compute_delay_duration_set(delay_durations)
-    rows: list[tuple[Any, ...]] = []
-    for period_name, time_steps in active_time_list.items():
-        for k, time_step in enumerate(time_steps):
-            for delay_duration in delay_duration_set:
-                offset = int(float(delay_duration))
-                if k + offset < len(time_steps):
-                    sink_step = time_steps[k + offset].timestep
-                else:
-                    sink_step = time_steps[
-                        k - len(time_steps) + offset
-                    ].timestep
-                rows.append((
-                    period_name, time_step.timestep,
-                    sink_step, str(delay_duration),
-                ))
-    return _to_utf8_frame(
-        ("period", "time_source", "time_sink", "delay_duration"), rows,
-    )
-
-
-def emit_delayed_durations(
-    active_time_list: dict[str, list[tuple[str, ...]]],
-    solve: str,
-    delay_durations: dict[str, Any],
-    *, provider,
-) -> None:
-    """Emit ``delayed_durations`` to the Provider."""
-    _emit(provider, "solve_data/delay_duration.csv",
-                   derive_delay_duration(delay_durations))
-    _emit(provider, "solve_data/dtt__delay_duration.csv",
-                   derive_dtt__delay_duration(active_time_list,
-                                                delay_durations))
-
-
-# ---------------------------------------------------------------------------
 # Sub-dispatch 7 — representative period writers
 # ---------------------------------------------------------------------------
 
@@ -1098,7 +1027,8 @@ def _compute_rp_frames(
     ``rp_base_first.csv`` / ``rp_base_last.csv`` (period, base_start), ``rp_period_previous.csv``
     (period, prev_period), ``rp_block_first.csv`` / ``rp_block_last.csv`` (period, step),
     ``rp_block_start_last.csv`` (period, rep_start, last_step), ``rp_base_period_set.csv``
-    (period, base_start), ``rp_rep_period_set.csv`` (period: the rep starts), ``timestep_weight.csv``
+    (period, base_start), ``rp_rep_period_set.csv`` (period: the rep starts), ``rp_base_step.csv`` (period,
+    base_start, step, position: the timeline steps of each base period), ``timestep_weight.csv``
     (period, time, weight).
     """
     chain_rows: list[tuple[Any, ...]] = []
@@ -1110,6 +1040,7 @@ def _compute_rp_frames(
     base_period_rows: list[tuple[Any, ...]] = []
     rep_period_rows: list[tuple[Any, ...]] = []
     weights_rows: list[tuple[Any, ...]] = []
+    base_step_rows: list[tuple[Any, ...]] = []
     cost_rows: list[tuple[Any, ...]] = []
     for p_name, p_rp_w, p_ts_dur, p_tl_steps in per_period_inputs:
         sub = _compute_rp_period_frames(p_rp_w, p_ts_dur, p_name, p_tl_steps)
@@ -1122,6 +1053,7 @@ def _compute_rp_frames(
         base_period_rows.extend((p_name,) + r for r in sub["rp_base_period_set.csv"].iter_rows())
         rep_period_rows.extend(sub["rp_rep_period_set.csv"].iter_rows())
         weights_rows.extend((p_name,) + r for r in sub["rp_weights.csv"].iter_rows())
+        base_step_rows.extend((p_name,) + r for r in sub["rp_base_step.csv"].iter_rows())
         cost_rows.extend(sub["timestep_weight.csv"].iter_rows())
     out: dict[str, pl.DataFrame] = {}
     out["rp_weights.csv"] = _to_utf8_frame(("period", "base_start", "rep_start", "weight"), weights_rows)
@@ -1135,6 +1067,7 @@ def _compute_rp_frames(
     out["rp_base_period_set.csv"] = _to_utf8_frame(("period", "base_start"), base_period_rows)
     out["rp_rep_period_set.csv"] = _to_utf8_frame(("period",), rep_period_rows)
     out["timestep_weight.csv"] = _to_utf8_frame(("period", "time", "weight"), cost_rows)
+    out["rp_base_step.csv"] = _to_utf8_frame(("period", "base_start", "step", "position"), base_step_rows)
     return out
 
 
@@ -1246,6 +1179,19 @@ def _compute_rp_period_frames(
         ("period",), [(r,) for r in rp_starts],
     )
 
+    # 5c. rp_base_step.csv — the timeline steps of each base period with their position (1, 2, ...): from the
+    # base start up to the next base start (or the end of the timeline), at most as many steps as the longest
+    # representative block of its blend.  The output rebuilds the stored level on these steps.
+    rp_len = {start: last - first + 1 for (first, last), start in zip(rp_ranges, rp_starts)}
+    base_step_rows: list[tuple[Any, ...]] = []
+    for i, base in enumerate(base_starts):
+        first = step_to_idx[base]
+        end = step_to_idx[base_starts[i + 1]] if i + 1 < n_base else len(timeline_steps)
+        longest = max((rp_len[r] for r, w in rp_weights[base].items() if w > 1e-10 and r in rp_len), default=0)
+        for pos in range(min(end - first, longest)):
+            base_step_rows.append((base, timeline_steps[first + pos], str(pos + 1)))
+    out["rp_base_step.csv"] = _to_utf8_frame(("base_start", "step", "position"), base_step_rows)
+
     # 6. timestep_weight.csv — normalised per-timestep weight.
     w_r: dict[str, float] = {r: 0.0 for r in rp_starts}
     for base_weights in rp_weights.values():
@@ -1285,6 +1231,7 @@ _RP_BASENAME_TO_PROVIDER_KEY: dict[str, str] = {
     "rp_base_period_set.csv": K.SOLVE_DATA_RP_BASE_PERIOD_SET,
     "rp_rep_period_set.csv": K.SOLVE_DATA_RP_REP_PERIOD_SET,
     "rp_period_previous.csv": K.SOLVE_DATA_RP_PERIOD_PREVIOUS,
+    "rp_base_step.csv": K.SOLVE_DATA_RP_BASE_STEP,
     "timestep_weight.csv": "solve_data/timestep_weight",
 }
 
@@ -1398,6 +1345,7 @@ _EMPTY_RP_HEADERS: dict[str, tuple[str, ...]] = {
     "rp_block_start_last.csv": ("period", "rep_start", "last_step"),
     "rp_base_period_set.csv": ("period", "base_start"),
     "rp_rep_period_set.csv": ("period",),
+    "rp_base_step.csv": ("period", "base_start", "step", "position"),
     "timestep_weight.csv": ("period", "time", "weight"),
 }
 

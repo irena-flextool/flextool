@@ -155,6 +155,22 @@ def _split(b: "_Build", over: pl.DataFrame,
     return fine, coarse, int(with_b["__part"].sum())
 
 
+def covered_steps(over: pl.DataFrame, partition: pl.DataFrame) -> pl.DataFrame:
+    """The rows ``(key…, d, b_first, t)`` of ``partition`` (:func:`row_partition` / ``coarse_row_partition``) whose
+    coarse step ``over`` (``key…, d, t``) has a row at every fine step: the steps that :func:`add_row_rule_cstr`
+    makes coarse rows (the others stay per solve step, :func:`_split`).  Keys compared as Utf8; ``partition``'s
+    dtypes kept."""
+    keys = [c for c in partition.columns if c not in ("b_first", "t", "w")]
+    on = [f"__{c}" for c in (*keys, "t")]
+    have = (over.select(*(pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in (*keys, "t"))).unique()
+            .with_columns(__hit=pl.lit(True)))
+    probe = (partition.select(*keys, "b_first", "t")
+             .with_columns(*(pl.col(c).cast(pl.Utf8).alias(f"__{c}") for c in (*keys, "t"))))
+    full = (probe.join(have, on=on, how="left", maintain_order="left")
+            .with_columns(__all=pl.col("__hit").fill_null(False).all().over([*keys, "b_first"])))
+    return full.filter(pl.col("__all")).select(*keys, "b_first", "t")
+
+
 def _no_event(name: str) -> None:
     """Raise when ``name`` is an event variable (start-ups / shut-downs: the ``first`` mode of
     ``output._coarse_flows.COARSE_VARS``) on the fine grid: an event is registered at a coarse step's first fine step
@@ -233,7 +249,8 @@ def add_cstr(b: "_Build", name: str, *, over: pl.DataFrame, sense: str, lhs_term
         raise ValueError(f"{name}: {partial} rows of coarse processes do not cover their whole coarse step")
     if fine.height > 0:
         m.add_cstr(name, over=fine, sense=sense, lhs_terms=lhs_terms, rhs_terms={**rhs_terms, **(fine_rhs or {})})
-    # ─── EQ. ─── <family>_coarse: maxFlow_coarse, maxFlow_negCap_coarse, maxFlow_back_coarse, maxOutputSum_coarse,
+    # ─── EQ. ─── <family>_coarse: maxFlow_coarse, maxFlow_negCap_coarse, maxFlow_back_coarse, combinedFlowLimit_coarse,
+    #             maxOutputSum_coarse,
     #             maxOutputSum_negCap_coarse, conversion_indirect_coarse,
     #             conversion_piecewise_coarse, minInputShare_coarse,
     #             profile_flow_{upper_limit,lower_limit,fixed}_coarse, maxFlow_online{sfx}_coarse,
@@ -248,6 +265,7 @@ def add_cstr(b: "_Build", name: str, *, over: pl.DataFrame, sense: str, lhs_term
     #             (add_row_rule_cstr): dc_flow_eq_coarse, capacityMargin_coarse, inertia_constraint_coarse,
     #             non_sync_constraint_coarse, {max,min}Instant_flow_coarse,
     #             process_constraint_{equal,less_than,greater_than}_coarse,
+    #             process_constraint_less_than_with_fee_below_coarse, process_constraint_greater_than_with_fee_above_coarse,
     #             non_anticipativity_storage_use_coarse   ({sfx} = _linear / _integer) ─────────────────────────
     # Σ_{t∈b} w[K,d,b,t] · ( LHS_t − RHS_t )  {≤,=,≥}  E[K,d,b]      w = Δt / Δ_b,  Δ_b = Σ_{t∈b} Δt
     #   ∀ coarse row key K (a coarse process p, or a row key whose every member is coarse: row_partition — a group

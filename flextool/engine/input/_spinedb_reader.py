@@ -239,68 +239,51 @@ class SpineDbReader:
                 for eid, name, _ in ents:
                     self._entity_by_id[eid] = (cls_id, name)
 
-            # v56 Batch F — drop is_enabled="no" entities of the three
-            # gated classes from the caches.  Mirrors
-            # :meth:`flextool.spinedb_backend._backend.SpineDBBackend.
-            # _disabled_entity_ids` so the cascade direct-param path
-            # (``InputSource.entities`` / ``InputSource.parameter`` via
-            # this reader) sees the same effective entity set as the
-            # input_derivation Backend.
-            _IS_ENABLED_CLASSES = (
-                "constraint",
-                "reserve__upDown__unit__node",
-                "reserve__upDown__connection__node",
-            )
-            for gated_cls_name in _IS_ENABLED_CLASSES:
-                gated_cls_id = self._class_name_to_id.get(gated_cls_name)
-                if gated_cls_id is None:
-                    continue
-                is_enabled_pdef = self._pdef_by_class_name.get(
-                    (gated_cls_id, "is_enabled"),
-                )
-                if is_enabled_pdef is None:
-                    continue
-                disabled_ids: set[int] = set()
-                for eid, v in self._param_rows.get(
-                    (gated_cls_id, is_enabled_pdef["id"]), [],
-                ):
-                    if v == "no":
-                        disabled_ids.add(eid)
-                if not disabled_ids:
-                    continue
-                # Drop disabled entities from the per-class entity list.
-                self._entities_by_class[gated_cls_id] = [
-                    row for row in self._entities_by_class[gated_cls_id]
-                    if row[0] not in disabled_ids
-                ]
-                # Drop disabled entities from every parameter_value row
-                # cache of the same class.  Walk every (cls_id, pdef_id)
-                # key whose cls_id matches; rebuild the row list without
-                # the disabled entries.
-                for (cls_id_key, pdef_id_key), rows in list(
-                    self._param_rows.items(),
-                ):
-                    if cls_id_key != gated_cls_id:
-                        continue
-                    filtered = [
-                        r for r in rows if r[0] not in disabled_ids
-                    ]
-                    if filtered:
-                        self._param_rows[(cls_id_key, pdef_id_key)] = (
-                            filtered
-                        )
-                    else:
-                        # Empty buckets behave the same as missing
-                        # buckets for ``parameter()`` (it uses
-                        # ``.get(..., [])``); keep the cache compact.
-                        del self._param_rows[(cls_id_key, pdef_id_key)]
-                # Drop disabled entries from the entity_id → (cls, name)
-                # map so downstream joiners can't accidentally re-emit
-                # them.
-                for did in disabled_ids:
-                    self._entity_by_id.pop(did, None)
-
+            self._add_shipped_fallback()
             self._hide_startup_only_arcs()
+            self._apply_storage_view()
+
+    def _add_shipped_fallback(self) -> None:
+        """Add the entity classes and parameter definitions of the shipped schema that the database lacks (an
+        extension it does not have installed, :mod:`flextool.update_flextool.extensions`): a class without
+        entities, a definition with the shipped default and no values, under negative ids that never collide with
+        database ids.  The run then reads the database as a full one in which those parameters are unset."""
+        from spinedb_api import to_database
+
+        from flextool.update_flextool.extensions import (
+            shipped_classes,
+            shipped_definition_default,
+            shipped_definitions,
+        )
+
+        next_id = -1
+        for cls, dims in shipped_classes().items():
+            if cls in self._class_name_to_id:
+                continue
+            self._class_id_to_name[next_id] = cls
+            self._class_name_to_id[cls] = next_id
+            self._class_dim_names[next_id] = list(dims) if dims else None
+            next_id -= 1
+        for cls, name in shipped_definitions():
+            cls_id = self._class_name_to_id[cls]
+            if (cls_id, name) in self._pdef_by_class_name:
+                continue
+            default = shipped_definition_default(cls, name)
+            self._pdef_by_class_name[(cls_id, name)] = {
+                "id": next_id,
+                "name": name,
+                "default_value": default,
+                "default_type": None if default is None else to_database(default)[1],
+                "value_list_id": None,
+            }
+            next_id -= 1
+
+    def _apply_storage_view(self) -> None:
+        """Project the ``storage`` class into the node vocabulary the engine reads (:mod:`._storage_projection`);
+        the view is kept as :attr:`storage_view`."""
+        from flextool.engine.input._storage_projection import apply_storage_view
+
+        apply_storage_view(self)
 
     #: The unit__inputNode parameters a hidden ``startup_only`` arc keeps (read through :meth:`startup_arcs` and
     #: ``params._direct.p_startup_energy_from_source``).
@@ -310,9 +293,9 @@ class SpineDbReader:
         """Hide the ``unit__inputNode`` arcs whose ``startup_input_method`` is ``startup_only``.
 
         Such an arc is not an arc of the model: the unit only takes start-up energy from the node, through the
-        units started.  Like an ``is_enabled = no`` entity, it is dropped from the entity list and from every
-        parameter value of the class, so no arc consumer (process topology, method fork, conversion, capacity,
-        input shares, ramps, profiles, user constraints, reserves) sees it.  Its ``startup_input_method`` /
+        units started.  Like an entity switched off by an entity alternative, it is dropped from the entity list and
+        from every parameter value of the class, so no arc consumer (process topology, method fork, conversion,
+        capacity, input shares, ramps, profiles, user constraints, reserves) sees it.  Its ``startup_input_method`` /
         ``startup_energy`` values stay (:data:`STARTUP_ARC_PARAMETERS`), with the arc's (unit, node) kept in
         ``_hidden_elements`` so their frames name the unit and the node (:meth:`_entity_dim_values`).
         :meth:`startup_arcs` lists every arc with a start-up role (``startup_and_input`` arcs stay ordinary arcs).
@@ -391,7 +374,7 @@ class SpineDbReader:
     REALIZATION_SOLVE_DROPPED_PARAMS: tuple[str, ...] = (
         "invest_periods",
         "realized_invest_periods",
-        "fix_storage_periods",
+        "plans_to_lower_solve_periods",
         "stochastic_branches",
         "invest_solve_branching_method",
         "decomposition",
@@ -614,8 +597,7 @@ class SpineDbReader:
         # rather than just the deepest row's raw label.  Falls back to the
         # legacy deepest-wins path when classification is not possible
         # (no enums + silent labels, etc.).
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
-        if (entity_class, parameter_name) in PERIOD_TIME_PARAMS:
+        if self._period_time_placement(entity_class, parameter_name, rows):
             non_null = [(eid, v) for eid, v in rows if v is not None]
             if non_null:
                 rows_axes = self._classify_pt_rows(
@@ -670,10 +652,9 @@ class SpineDbReader:
             raise KeyError(
                 f"unknown parameter ({entity_class!r}, {parameter_name!r})"
             )
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
-        if (entity_class, parameter_name) not in PERIOD_TIME_PARAMS:
-            return set()
         rows = self._param_rows.get((cls_id, pdef["id"]), [])
+        if not self._period_time_placement(entity_class, parameter_name, rows):
+            return set()
         non_null = [(eid, v) for eid, v in rows if v is not None]
         if not non_null:
             # No explicit rows — the parameter resolves from its default.
@@ -732,6 +713,28 @@ class SpineDbReader:
             if self._entity_by_id[eid][0] == cls_id:
                 dims_of[eid] = tuple(elements)
         return dims_of
+
+    def _period_time_placement(self, entity_class: str, parameter_name: str,
+                               rows: "list[tuple[int, Any]]") -> bool:
+        """Whether the rows of ``entity_class.parameter_name`` are placed by the period / time classifier: a
+        :data:`._param_shapes.PERIOD_TIME_PARAMS` key, unless it is a :data:`._param_shapes.LADDER_PARAMS` key whose
+        rows are all ladders (a tier level named ``tier``; read positionally like the commodity ladders).  Ladder
+        and period / time rows of one parameter cannot share a frame: the fee reader reads each kind on its own view
+        (:func:`._param_shapes.resolve_ladder_param`), so meeting both here raises."""
+        from flextool.engine.input._param_shapes import LADDER_PARAMS, PERIOD_TIME_PARAMS, is_ladder_path
+        key = (entity_class, parameter_name)
+        if key not in PERIOD_TIME_PARAMS:
+            return False
+        if key not in LADDER_PARAMS:
+            return True
+        ladder = [is_ladder_path(tuple(self._index_name_path(v))) for _eid, v in rows if v is not None]
+        if not any(ladder):
+            return True
+        if all(ladder):
+            return False
+        raise FlexToolConfigError(
+            f"{entity_class}.{parameter_name}: internal error -- fee ladders and period / time values read in one "
+            "frame; read the parameter through resolve_ladder_param.")
 
     def without_entities(self, entity_class: str, parameter_name: str,
                          entities: "Iterable[tuple[str, ...]]") -> "SpineDbReader":
@@ -1224,9 +1227,8 @@ class SpineDbReader:
         # parameter no longer collide by position.  Returns ``None`` when
         # nothing can be classified (no enums + silent labels, etc.); the
         # legacy positional path below then runs, byte-for-byte as before.
-        from flextool.engine.input._param_shapes import PERIOD_TIME_PARAMS
         if (_PERIOD_TIME_PLACEMENT_ENABLED
-                and (entity_class, parameter_name) in PERIOD_TIME_PARAMS):
+                and self._period_time_placement(entity_class, parameter_name, rows)):
             pt = self._unroll_period_time_rows(
                 rows, ent_cols, parameter_name, entity_class,
             )

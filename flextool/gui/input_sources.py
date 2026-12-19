@@ -5,9 +5,10 @@ import shutil
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
+from flextool import project_paths
 from flextool.gui.data_models import InputSourceInfo, ProjectSettings, ScenarioInfo
 from flextool.gui.settings_io import save_project_settings
 from flextool.sqlite_url import sqlite_url_string
@@ -28,7 +29,9 @@ class PlanningNote:
     ``gui_message_list_design.md`` §3.1 "Planning notes").
 
     *kind* ``"unreadable"``: an external file whose data version cannot be read (skipped); ``"frozen_unreadable"``:
-    a file whose frozen marker cannot be read (not migrated).  The message list shows each as a
+    a file whose frozen marker cannot be read (not migrated); ``"stale_original"`` (a test build only): the original
+    of the test copy *name* that an older test build upgraded, so the copy cannot be made again from it
+    (:func:`flextool.project_paths.stale_original`; *path* is the original).  The message list shows each as a
     ``database_unreadable`` message while the latest plan has it.  *text* is the technical detail (log line).
     """
 
@@ -36,6 +39,15 @@ class PlanningNote:
     name: str
     path: Path
     text: str
+
+
+@dataclass(frozen=True)
+class NewerDatabase:
+    """A sqlite source whose FlexTool data *version* is newer than this FlexTool: the GUI warns about it once."""
+
+    name: str
+    path: Path
+    version: int
 
 
 @dataclass(frozen=True)
@@ -98,6 +110,10 @@ class InputSourceManager:
         self._check_cache: dict[tuple[str, Path], tuple[tuple[int, int], Any]] = {}
         # The notes of the latest plan_db_migrations (replaced at each plan; the message list reads them).
         self.planning_notes: list[PlanningNote] = []
+        # The sources newer than this FlexTool in the latest plan_db_migrations, and those warned about this
+        # session by (resolved path, version).
+        self.newer_databases: list[NewerDatabase] = []
+        self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
 
@@ -113,11 +129,9 @@ class InputSourceManager:
         """
         sources: list[InputSourceInfo] = []
         if self.input_dir.is_dir():
-            for filepath in sorted(self.input_dir.iterdir()):
-                if filepath.suffix.lower() not in SUPPORTED_EXTENSIONS:
-                    continue
-                if not filepath.is_file():
-                    continue
+            files = [f for f in sorted(self.input_dir.iterdir())
+                     if f.suffix.lower() in SUPPORTED_EXTENSIONS and f.is_file()]
+            for filepath in project_paths.input_files(files):
                 file_type = filepath.suffix.lstrip(".").lower()
                 sources.append(
                     InputSourceInfo(
@@ -128,6 +142,7 @@ class InputSourceManager:
                     )
                 )
 
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             ext = Path(ext_name).suffix.lower()
             if ext not in SUPPORTED_EXTENSIONS:
@@ -321,7 +336,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import resolve_source_number, LEGACY_SOURCE_NUMBER
 
-        parquet_dir = self.project_path / "output_parquet"
+        parquet_dir = project_paths.parquet_dir(self.project_path)
         counts: dict[int, int] = {}
         if not parquet_dir.is_dir():
             return counts
@@ -508,7 +523,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import resolve_source_number
 
-        parquet = self.project_path / "output_parquet"
+        parquet = project_paths.parquet_dir(self.project_path)
         out: list[tuple[Path, str]] = []
         if not parquet.is_dir():
             return out
@@ -554,7 +569,7 @@ class InputSourceManager:
         """
         from flextool.gui.scenario_key import format_subdir
 
-        parquet = self.project_path / "output_parquet"
+        parquet = project_paths.parquet_dir(self.project_path)
         moved = 0
         conflicts: list[str] = []
         for folder, scen in self.result_folders_for_number(old_number):
@@ -667,7 +682,8 @@ class InputSourceManager:
         first two lists: it is in *frozen_to_migrate*, unless the user
         declined it this session or a registered source is already its
         migrated copy.  Every probe reads the file with sqlite3 read-only,
-        so planning never changes a file.  The notes (files that could not
+        so planning never changes a database; it removes the migration lock
+        files no one holds (:meth:`_remove_leftover_locks`).  The notes (files that could not
         be planned, :class:`PlanningNote`) are also kept in
         :attr:`planning_notes` until the next plan.
         """
@@ -687,10 +703,10 @@ class InputSourceManager:
 
         candidates: list[tuple[str, Path, bool]] = []
         if self.input_dir.is_dir():
-            for filepath in sorted(self.input_dir.iterdir()):
-                if filepath.suffix.lower() != ".sqlite" or not filepath.is_file():
-                    continue
+            for filepath in project_paths.input_files(
+                    f for f in sorted(self.input_dir.iterdir()) if f.suffix.lower() == ".sqlite" and f.is_file()):
                 candidates.append((filepath.name, filepath, False))
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             if Path(ext_name).suffix.lower() != ".sqlite":
                 continue
@@ -699,7 +715,21 @@ class InputSourceManager:
                 continue
             candidates.append((ext_name, abs_path, True))
 
+        self._remove_leftover_locks(path for _name, path, _external in candidates)
+        from flextool.update_flextool.frozen import read_db_version_ro
+
+        newer_databases: list[NewerDatabase] = []
         for name, path, external in candidates:
+            if project_paths.active() and project_paths.is_copy(path):
+                original = project_paths.stale_original(path)
+                if original is not None:
+                    planning_notes.append(PlanningNote("stale_original", name, original,
+                                                       project_paths.stale_original_text(original)))
+            version = read_db_version_ro(path)
+            if version is not None and version > target_version:
+                # Never migrated (frozen or not); the caller warns about it.
+                newer_databases.append(NewerDatabase(name, path, version))
+                continue
             try:
                 frozen = self._frozen_needing_migration(path, target_version)
             except FrozenCheckError as exc:
@@ -740,9 +770,30 @@ class InputSourceManager:
                 planning_notes.append(PlanningNote("unreadable", name, path, "its FlexTool version cannot be read"))
 
         for note in planning_notes:
-            logger.info("%s: not migrated: %s", note.name, note.text)
+            if note.kind != "stale_original":  # project_paths warned about it
+                logger.info("%s: not migrated: %s", note.name, note.text)
         self.planning_notes = list(planning_notes)
+        self.newer_databases = newer_databases
         return internal_to_migrate, external_to_migrate, frozen_to_migrate, planning_notes
+
+    def _remove_leftover_locks(self, databases: Iterable[Path]) -> None:
+        """Remove the migration lock files in ``input_sources/`` and beside *databases* that no one holds: FlexTool
+        4.7 and older left them after every migration, and a crash still does."""
+        from flextool._file_lock import remove_if_free
+        from flextool.update_flextool.migrate_before_run import LOCK_SUFFIX, migration_lock_path
+
+        locks = {migration_lock_path(path.resolve()) for path in databases}
+        if self.input_dir.is_dir():
+            locks.update(f.resolve() for f in self.input_dir.iterdir() if f.name.endswith(LOCK_SUFFIX))
+        for lock in sorted(locks):
+            if lock.is_file() and remove_if_free(lock):
+                logger.info("Removed the leftover migration lock file %s.", lock)
+
+    def newer_to_warn(self) -> list[NewerDatabase]:
+        """The newer databases of the latest plan not yet warned about this session; they count as warned now."""
+        fresh = [db for db in self.newer_databases if (db.path.resolve(), db.version) not in self._newer_warned]
+        self._newer_warned.update((db.path.resolve(), db.version) for db in fresh)
+        return fresh
 
     # ── Frozen sources ────────────────────────────────────────────────
 
@@ -768,10 +819,11 @@ class InputSourceManager:
     def _registered_sqlite_paths(self) -> list[Path]:
         paths: list[Path] = []
         if self.input_dir.is_dir():
-            paths.extend(
+            paths.extend(project_paths.input_files(
                 p for p in sorted(self.input_dir.iterdir())
                 if p.suffix.lower() == ".sqlite" and p.is_file()
-            )
+            ))
+        project_paths.external_refs(self.settings.external_refs, self.project_path)
         for ext_name, rel_path in self.settings.external_refs.items():
             if Path(ext_name).suffix.lower() == ".sqlite":
                 abs_path = (self.project_path / rel_path).resolve()

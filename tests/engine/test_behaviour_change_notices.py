@@ -7,6 +7,7 @@ import dataclasses
 import pytest
 
 from flextool.engine import _behaviour_changes as bc
+from flextool.update_flextool import install_info
 
 CHANGE = "storage_default_fix_nothing"
 
@@ -54,7 +55,7 @@ def test_every_database_change_has_a_note_code() -> None:
 def test_text_names_version_and_silence(monkeypatch) -> None:
     change = dataclasses.replace(bc.BEHAVIOUR_CHANGES[CHANGE], since=None, published=None)
     monkeypatch.setitem(bc.BEHAVIOUR_CHANGES, CHANGE, change)
-    monkeypatch.setattr(bc, "_installed_version", lambda: "4.1.1")
+    monkeypatch.setattr(install_info, "flextool_version", lambda: "4.1.1")
     text = bc.notice_text(CHANGE, "storage nodes", ["a"])
     assert text.startswith("Behaviour changed in the FlexTool release after 4.1.1 (not yet published): ")
     assert text.endswith(change.silence)

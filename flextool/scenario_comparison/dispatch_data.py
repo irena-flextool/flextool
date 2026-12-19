@@ -172,8 +172,13 @@ def _connection_series_at_node(
     conn_right: pd.DataFrame | None,
     process: str,
     node: str,
+    storage_flow: pd.DataFrame | None = None,
 ) -> pd.Series | None:
     """Signed net connection flow at *node*, from the correct ward frame.
+
+    A built-in storage in a flow group is listed under its own name (the results name its internal connection by
+    it): its net flow at *node* is the column ``(storage, node)`` of *storage_flow* (``storage_node_flow_dt_ee``),
+    with the connection's signs (discharge into the node positive).
 
     ``connection_leftward`` / ``connection_rightward`` are keyed by the
     connection's left / right end node respectively (see
@@ -189,11 +194,30 @@ def _connection_series_at_node(
     it would resolve to the left frame only.
     """
     col_key = (process, node)
-    if conn_left is not None and col_key in conn_left.columns:
-        return conn_left[col_key]
-    if conn_right is not None and col_key in conn_right.columns:
-        return conn_right[col_key]
+    for frame in (conn_left, conn_right, storage_flow):
+        if frame is not None and col_key in frame.columns:
+            return frame[col_key]
     return None
+
+
+def _add_split(columns: dict[str, pd.Series], series: pd.Series, positive: str, negative: str) -> None:
+    """Add the positive part of *series* to column *positive* and its negative part to *negative* of *columns*
+    (each only when it is not all zero; added to a column already there)."""
+    for name, part in ((positive, series.clip(lower=0)), (negative, series.clip(upper=0))):
+        if part.abs().sum() > 0:
+            columns[name] = columns[name].add(part, fill_value=0) if name in columns else part
+
+
+def _add_storages(columns: dict[str, pd.Series], storage_flow: pd.DataFrame | None, nodes,
+                  skip=frozenset()) -> None:
+    """The built-in storages at *nodes* (``storage_node_flow_dt_ee``: their net flow at their node, columns
+    ``(storage, node)``) as ``<storage> discharge`` (into the node) and ``<storage> charge`` (the draw from it),
+    except the ``(storage, node)`` pairs in *skip* (in a flow group's band)."""
+    if storage_flow is None:
+        return
+    for col in storage_flow.columns:
+        if isinstance(col, tuple) and len(col) == 2 and col[1] in nodes and col not in skip:
+            _add_split(columns, storage_flow[col], f"{col[0]} discharge", f"{col[0]} charge")
 
 
 def _resolve_special_slots(
@@ -276,14 +300,11 @@ def _order_dispatch_columns(
     def _entity_base(col: str) -> str:
         """Bare entity a column belongs to, for config-order matching.
 
-        Reuses the color resolver's extractor so node-level columns
-        (``<unit>_out`` / ``<unit>_in`` / ``<conn>_left`` / ``<conn>_right``)
-        and mixed-sign ``_pos``/``_neg`` splits map to the same bare entity the
-        ``entities`` file lists.  Without this the per-node path's columns
-        never matched ``config_order`` (only ``_pos``/``_neg`` was stripped),
-        so per-node stacking ignored the picker order.  Aggregate/nodeGroup
-        names (no such suffix) are returned unchanged, so that path is
-        unaffected.
+        Reuses the color resolver's extractor so the flow columns
+        (``<unit> consumption``, ``<connection> import`` / ``export``,
+        ``<storage> discharge`` / ``charge``) and mixed-sign ``_pos``/``_neg``
+        splits map to the same bare entity the ``entities`` file lists.
+        Aggregate names (no such suffix) are returned unchanged.
         """
         return _extract_dispatch_entity_name(col) or col
 
@@ -616,6 +637,10 @@ def prepare_dispatch_data(
         # dropped from the dispatch.
         conn_left = _slice_scenario_df(results, 'connection_leftward_dt_eee', scenario)
         conn_right = _slice_scenario_df(results, 'connection_rightward_dt_eee', scenario)
+        storage_flow = _slice_scenario_df(results, 'storage_node_flow_dt_ee', scenario)
+        # The (connection or storage, node) pairs in a flow group's band: a storage among them has no columns of
+        # its own.
+        in_aggregate: set[tuple] = set()
         if connection_df is not None and not connection_df.empty:
             group_aggregates = connection_df[connection_df['group'] == output_node_group]['group_aggregate'].unique()
 
@@ -636,20 +661,26 @@ def prepare_dispatch_data(
                         ]
                         for _, row in members.iterrows():
                             agg_pairs[(row['process'], row['node'])] = None
+                in_aggregate.update(agg_pairs)
                 for process, node in agg_pairs:
                     series = _connection_series_at_node(
-                        conn_left, conn_right, process, node,
+                        conn_left, conn_right, process, node, storage_flow,
                     )
                     if series is not None:
                         flow_sum = flow_sum.add(series, fill_value=0)
-
-                if flow_sum.abs().sum() > 0:
-                    if group_agg in df_dispatch:
-                        df_dispatch[group_agg] = df_dispatch[group_agg].add(flow_sum, fill_value=0)
-                    else:
-                        df_dispatch[group_agg] = flow_sum
+                # The band's net flow into the group, as its import and export (the PNG plot's wording).
+                _add_split(df_dispatch, flow_sum, f"{group_agg} import", f"{group_agg} export")
 
         # --- Process Not_in_aggregate entries (individual columns) ---
+        # A flow outside the bands whose name is a band's (a unit named as a flow group) gets its kind added, so
+        # that the two stay apart.
+        bands = {str(a) for frame in (unit_to_group_df, group_to_unit_df, connection_df)
+                 if frame is not None and not frame.empty
+                 for a in frame[frame['group'] == output_node_group]['group_aggregate'].unique()}
+
+        def own(name, kind: str) -> str:
+            return f"{name} ({kind})" if str(name) in bands else str(name)
+
         # Unit to node not in aggregate
         not_agg_unit_to_node = mappings.get_for_scenario('not_in_aggregate_unit_to_node', scenario)
         if not_agg_unit_to_node is not None and not not_agg_unit_to_node.empty:
@@ -658,12 +689,10 @@ def prepare_dispatch_data(
 
             if unit_output is not None:
                 for _, row in entries.iterrows():
-                    unit = row['unit']
-                    node = row['node']
-                    col_key = (unit, node)
-                    col_name = f"({row['process']}, {node})"
+                    col_key = (row['unit'], row['node'])
                     if col_key in unit_output.columns:
-                        df_dispatch[col_name] = unit_output[col_key]
+                        unit = own(row['process'], 'unit')
+                        _add_split(df_dispatch, unit_output[col_key], unit, f"{unit} consumption")
 
         # Node to unit not in aggregate
         not_agg_node_to_unit = mappings.get_for_scenario('not_in_aggregate_node_to_unit', scenario)
@@ -673,30 +702,13 @@ def prepare_dispatch_data(
 
             if unit_input is not None:
                 for _, row in entries.iterrows():
-                    unit = row['unit']
-                    node = row['node']
-                    col_key = (unit, node)
-                    col_name = f"({row['process']}, {node})"
+                    col_key = (row['unit'], row['node'])
                     if col_key in unit_input.columns:
-                        # ``unit_inputNode_dt_ee`` is already stored negated
-                        # (consumption = negative; see out_flows.py).  Use it
-                        # as-is — negating again would flip consumers to
-                        # positive (rendering them as producers).  Mirrors the
-                        # aggregate ``Group_to_unit`` path above.
-                        #
-                        # A unit that both produces to AND consumes from the
-                        # same node (e.g. a reversible/storage unit with
-                        # input_node == output_node) shares this col_name with
-                        # the unit_to_node path above.  Add into the existing
-                        # column so both directions survive — the net mixed-sign
-                        # column is then split into _pos/_neg by
-                        # ``_order_dispatch_columns`` — instead of overwriting
-                        # and silently dropping the production side.  Mirrors the
-                        # ``not_in_aggregate_node_to_connection`` path below.
-                        if col_name in df_dispatch:
-                            df_dispatch[col_name] = df_dispatch[col_name].add(unit_input[col_key], fill_value=0)
-                        else:
-                            df_dispatch[col_name] = unit_input[col_key]
+                        # ``unit_inputNode_dt_ee`` is already stored negated (consumption = negative; see
+                        # out_flows.py): its negative part is the consumption.  A unit that also produces to the
+                        # node keeps both columns (its output above, its consumption here).
+                        unit = own(row['process'], 'unit')
+                        _add_split(df_dispatch, unit_input[col_key], unit, f"{unit} consumption")
 
         # Connections not in an aggregate (individual columns).  As with the
         # aggregate path, the two mapping tables are keyed by flow direction
@@ -721,11 +733,12 @@ def prepare_dispatch_data(
             )
             if series is None:
                 continue
-            col_name = f"({process}, {node})"
-            if col_name in df_dispatch:
-                df_dispatch[col_name] = df_dispatch[col_name].add(series, fill_value=0)
-            else:
-                df_dispatch[col_name] = series
+            connection = own(process, 'connection')
+            _add_split(df_dispatch, series, f"{connection} import", f"{connection} export")
+
+        # Built-in storages at the group's nodes (their internal connections are not in the result tables), each
+        # by its charge and discharge, unless in a flow group's band.
+        _add_storages(df_dispatch, storage_flow, set(nodes_in_group), skip=in_aggregate)
 
         # NOTE: the ``not_in_aggregate_connection`` ("connection total") table
         # is intentionally NOT rendered here.  It is, by construction, the
@@ -849,72 +862,31 @@ def prepare_node_dispatch_data(
         # (avoids pandas fragmentation PerformanceWarnings from per-column inserts).
         df_dispatch: dict[str, pd.Series] = {}
 
-        # --- Unit outputs to this node (positive) ---
+        # --- Unit outputs to this node (positive) and inputs from it (negative) ---
         unit_output = _slice_scenario_df(results, 'unit_outputNode_dt_ee', scenario)
         if unit_output is not None:
             for col in unit_output.columns:
-                col_node = col[1] if isinstance(col, tuple) else col
-                if col_node == node:
-                    unit_name = col[0] if isinstance(col, tuple) else col
-                    series = unit_output[col].clip(lower=0)
-                    if series.abs().sum() > 0:
-                        df_dispatch[f"{unit_name}_out"] = series
-
-        # --- Unit inputs from this node (negative) ---
+                if isinstance(col, tuple) and col[1] == node:
+                    _add_split(df_dispatch, unit_output[col].clip(lower=0), str(col[0]), f"{col[0]} consumption")
         unit_input = _slice_scenario_df(results, 'unit_inputNode_dt_ee', scenario)
         if unit_input is not None:
             for col in unit_input.columns:
-                col_node = col[1] if isinstance(col, tuple) else col
-                if col_node == node:
-                    unit_name = col[0] if isinstance(col, tuple) else col
-                    # ``unit_inputNode_dt_ee`` is already negated (consumption =
-                    # negative; see out_flows.py).  Use it as-is; negating again
-                    # would flip to positive and the ``clip(upper=0)`` below
-                    # would then silently drop all unit consumption.
-                    series = unit_input[col]
-                    neg_part = series.clip(upper=0)
-                    if neg_part.abs().sum() > 0:
-                        df_dispatch[f"{unit_name}_in"] = neg_part
+                if isinstance(col, tuple) and col[1] == node:
+                    # ``unit_inputNode_dt_ee`` is already negated (consumption = negative; see out_flows.py).
+                    _add_split(df_dispatch, unit_input[col].clip(upper=0), str(col[0]), f"{col[0]} consumption")
 
-        # --- Connection leftward flows (node receives) ---
-        conn_left = _slice_scenario_df(results, 'connection_leftward_dt_eee', scenario)
-        if conn_left is not None:
-            for col in conn_left.columns:
-                col_node = col[1] if isinstance(col, tuple) else col
-                if col_node == node:
-                    conn_name = col[0] if isinstance(col, tuple) else col
-                    series = conn_left[col]
-                    pos_part = series.clip(lower=0)
-                    neg_part = series.clip(upper=0)
-                    if pos_part.abs().sum() > 0:
-                        col_label = f"{conn_name}_left"
-                        if col_label in df_dispatch:
-                            df_dispatch[col_label] = df_dispatch[col_label].add(pos_part, fill_value=0)
-                        else:
-                            df_dispatch[col_label] = pos_part
-                    if neg_part.abs().sum() > 0:
-                        col_label = f"{conn_name}_left_neg"
-                        df_dispatch[col_label] = neg_part
+        # --- Connections at this node: the leftward frame holds the flow at a connection's left end, the rightward
+        # frame at its right end, each signed (into the node positive) ---
+        for frame_name in ('connection_leftward_dt_eee', 'connection_rightward_dt_eee'):
+            frame = _slice_scenario_df(results, frame_name, scenario)
+            if frame is None:
+                continue
+            for col in frame.columns:
+                if isinstance(col, tuple) and col[1] == node:
+                    _add_split(df_dispatch, frame[col], f"{col[0]} import", f"{col[0]} export")
 
-        # --- Connection rightward flows (node sends) ---
-        conn_right = _slice_scenario_df(results, 'connection_rightward_dt_eee', scenario)
-        if conn_right is not None:
-            for col in conn_right.columns:
-                col_node = col[1] if isinstance(col, tuple) else col
-                if col_node == node:
-                    conn_name = col[0] if isinstance(col, tuple) else col
-                    series = conn_right[col]
-                    pos_part = series.clip(lower=0)
-                    neg_part = series.clip(upper=0)
-                    if pos_part.abs().sum() > 0:
-                        col_label = f"{conn_name}_right"
-                        if col_label in df_dispatch:
-                            df_dispatch[col_label] = df_dispatch[col_label].add(pos_part, fill_value=0)
-                        else:
-                            df_dispatch[col_label] = pos_part
-                    if neg_part.abs().sum() > 0:
-                        col_label = f"{conn_name}_right_neg"
-                        df_dispatch[col_label] = neg_part
+        # --- Built-in storages on this node (charge and discharge) ---
+        _add_storages(df_dispatch, _slice_scenario_df(results, 'storage_node_flow_dt_ee', scenario), {node})
 
         # --- Loss of load (slack up) ---
         if results.node_slack_up_dt_e is not None:

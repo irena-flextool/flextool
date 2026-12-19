@@ -3,7 +3,7 @@
 Small models read a general rule plus "Here invest_method is invest_total" backwards (failure analysis
 2026-11-12 §3.3: invest_max_period 250 taken as a binding cap under invest_total; "penalty is not used" under the
 default regular).  Each expected text is written from the user documentation (reference/units.md invest_method,
-reference/nodes.md inflow_method and penalty_method), not from the code.
+reference/nodes.md inflow_method and penalty_method, reference/storages.md), not from the code.
 """
 from __future__ import annotations
 
@@ -110,9 +110,29 @@ def test_every_inflow_method_has_its_conclusion() -> None:
 ])
 def test_existing_with_and_without_a_virtual_unitsize(size, expected) -> None:
     assert _notes("unit", "existing", size) == [expected]
-    if size is None:
-        assert _notes("node", "existing", size) == [
-            "Here virtual_unitsize is not set, so existing is the capacity itself (MWh)."]
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    (50.0, "Here unit_size_energy is 50, so the existing capacity is number_of_existing_storages × 50, in the "
+           "storage's unit of measure."),
+    (None, "Here unit_size_energy is not set: the storage needs one (above 0) to run."),
+    (0.0, "Here unit_size_energy is 0: it must be above 0, so the storage stops the run."),
+])
+def test_a_storage_counts_units_of_its_unit_size(size, expected) -> None:
+    """reference/storages.md: the existing capacity is number_of_existing_storages × unit_size_energy, in the node's
+    unit of measure, and unit_size_energy is required (above 0).  The note sees the storage's unit_size_energy (its
+    control), not the count, so it names the product, not its value.  A node has no existing or storage parameters any more."""
+    assert _notes("storage", "number_of_existing_storages", size) == [expected]
+    assert notes_for("node", "existing") == []
+    assert notes_for("node", "storage_state_start") == []
+    assert notes_for("storage", "storage_state_start") == [
+        "A share of the storage capacity (0 to 1), not an amount of energy."]
+
+
+def test_storage_investment_needs_an_invest_method() -> None:
+    assert _notes("storage", "invest_max_total", None) == [
+        "Here invest_method is not_allowed (default), so the storage cannot invest and invest_max_total is not "
+        "used."]
 
 
 def test_the_method_sets_cover_the_schema_lists() -> None:

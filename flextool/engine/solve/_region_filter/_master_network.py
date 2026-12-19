@@ -13,7 +13,12 @@ from flextool.engine.preprocess._reduce_detail import STARTUP_FIELDS
 from flextool.engine.input._axis_enums import get_global_axis_enums, schema_dtype
 
 from flextool.engine.solve._region_filter._regions import load_region_membership
-from flextool.engine.solve._region_filter._frames import _filter_frame, _filter_param, _is_in_keep
+from flextool.engine.solve._region_filter._frames import (
+    _filter_frame,
+    _filter_param,
+    _is_in_keep,
+    filter_storage_view_fields,
+)
 from flextool.engine.solve._region_filter._arcs import _classify_arcs, _master_local_procs, master_units
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
@@ -23,7 +28,7 @@ from flextool.engine.solve._region_filter._master_side import (
     _master_side_constraint_ids,
     _master_side_feature_groups,
 )
-from flextool.engine.solve._region_filter._checks import _validate_user_constraints
+from flextool.engine.solve._region_filter._checks import _validate_co2_on_severed_arcs, _validate_user_constraints
 
 
 # ---------------------------------------------------------------------------
@@ -51,6 +56,8 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "storage_use_reference_value", "p_storage_state_reference_value",
     "p_storage_state_reference_price",
     "node_profile_upper", "node_profile_lower", "node_profile_fixed",
+    "node_profile_priced", "p_node_profile_fee_above", "p_node_profile_fee_above_quantity",
+    "p_node_profile_fee_below", "p_node_profile_fee_below_quantity",
     "p_node_availability", "p_roll_continue_state",
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
@@ -63,13 +70,16 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     # recourse, not part of the network-only master.  (The commodity
     # frames + ``p_commodity_price`` are REQUIRED-present by the PROCESSES
     # feature, so they are EMPTIED rather than nulled below.)
-    "flow_from_co2_priced", "flow_from_co2_priced_noEff",
+    "flow_from_co2_priced", "flow_from_co2_priced_noEff", "flow_to_co2_priced",
     "p_co2_content", "p_co2_price",
     "group_co2_max_period", "flow_from_co2_capped",
     "flow_from_co2_capped_noEff", "p_co2_max_period", "group_d_co2_capped",
     "group_co2_max_total", "flow_from_co2_capped_total",
     "flow_from_co2_capped_total_noEff", "p_co2_max_total",
+    "flow_to_co2_capped", "flow_to_co2_capped_total",
     "flow_constraint_idx", "p_flow_constraint_coef", "p_constraint_constant",
+    "p_constraint_fee_above", "p_constraint_fee_above_quantity",
+    "p_constraint_fee_below", "p_constraint_fee_below_quantity",
     "cdt_eq", "cdt_le", "cdt_ge",
     "p_node_constraint_invested_capacity_coeff",
     "p_process_constraint_invested_capacity_coeff",
@@ -119,6 +129,8 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
     "storage_use_reference_value", "p_storage_state_reference_value",
     "p_storage_state_reference_price",
     "node_profile_upper", "node_profile_lower", "node_profile_fixed",
+    "node_profile_priced", "p_node_profile_fee_above", "p_node_profile_fee_above_quantity",
+    "p_node_profile_fee_below", "p_node_profile_fee_below_quantity",
     "p_node_availability", "p_roll_continue_state",
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
@@ -133,6 +145,8 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
 _MASTER_CN_KEYED_FIELDS: tuple[str, ...] = (
     "flow_constraint_idx", "p_flow_constraint_coef",
     "p_constraint_constant", "cdt_eq", "cdt_le", "cdt_ge",
+    "p_constraint_fee_above", "p_constraint_fee_above_quantity",
+    "p_constraint_fee_below", "p_constraint_fee_below_quantity",
     "p_node_constraint_invested_capacity_coeff",
     "p_process_constraint_invested_capacity_coeff",
     "p_node_constraint_state_coeff",
@@ -147,10 +161,11 @@ _MASTER_CN_KEYED_FIELDS: tuple[str, ...] = (
     "p_process_constraint_online_coeff",
 )
 
-#: Arc-keyed CO2-priced flow frames → keep master-local arc rows
-#: (coupling-arc rows hard-error in :func:`_co2_master_partition`).
+#: Arc-keyed CO2-priced flow frames (emissions and removal credits) →
+#: keep master-local arc rows (rows on severed arcs are refused by
+#: :func:`~flextool.engine.solve._region_filter._checks._validate_co2_on_severed_arcs`).
 _MASTER_CO2_ARC_FIELDS: tuple[str, ...] = (
-    "flow_from_co2_priced", "flow_from_co2_priced_noEff",
+    "flow_from_co2_priced", "flow_from_co2_priced_noEff", "flow_to_co2_priced",
 )
 
 #: ``g``-keyed CO2-cap frames → keep rows of the all-master capped
@@ -161,6 +176,7 @@ _MASTER_CO2_GROUP_FIELDS: tuple[str, ...] = (
     "group_d_co2_capped",
     "group_co2_max_total", "flow_from_co2_capped_total",
     "flow_from_co2_capped_total_noEff", "p_co2_max_total",
+    "flow_to_co2_capped", "flow_to_co2_capped_total",
 )
 
 #: Pure lookup tables consumed by the kept CO2 rows via joins — carried
@@ -279,6 +295,9 @@ def master_network_data(
     cross_keys: set[tuple[str, str, str]] = {
         (r["p"], r["source"], r["sink"]) for r in cross.iter_rows(named=True)
     }
+    # As in ``split`` (identical messages): a CO2 row on a severed arc would be lost.
+    _validate_co2_on_severed_arcs(data, cross, "between regions")
+    _validate_co2_on_severed_arcs(data, region_master, "between a region and the Benders master")
     master_cns: set[str] = set()
     master_groups_feature: set[str] = set()
     master_groups_co2: set[str] = set()
@@ -336,7 +355,7 @@ def master_network_data(
         master_groups_feature = _master_side_feature_groups(
             data, all_region_nodes, master_hosted_nodes)
         master_groups_co2 = _co2_master_partition(
-            data, master_local_keys, region_master_keys, _ml_procs)
+            data, master_local_keys, _ml_procs)
         # Arc keep-set = cross ∪ region↔master coupling ∪ master-local
         # (audit 0.D: the coupling-arc-only case is load-bearing).
         cross_keys = cross_keys | region_master_keys | master_local_keys
@@ -469,6 +488,10 @@ def master_network_data(
     new.process_profile_upper = _keep_proc(data.process_profile_upper)
     new.process_profile_lower = _keep_proc(data.process_profile_lower)
     new.process_profile_fixed = _keep_proc(data.process_profile_fixed)
+    new.process_profile_priced = _keep_cross_triple(data.process_profile_priced)
+    for _f in ("p_process_profile_fee_above", "p_process_profile_fee_above_quantity",
+               "p_process_profile_fee_below", "p_process_profile_fee_below_quantity"):
+        setattr(new, _f, _keep_cross_triple_param(getattr(data, _f)))
 
     # ---- Per-arc / per-process variable-cost frames (flow cost) ----
     new.pssdt_varCost_eff_connection = _keep_cross_triple(
@@ -639,5 +662,7 @@ def master_network_data(
     # Every master flow keeps the solve's step: the regions pin the master's half-flows per fine step.
     new.processCoarse = None
     new.process_coarse_step = None
+    # The built-in storages of the master-hosted nodes (none on the plain path): their state nodes and connections.
+    filter_storage_view_fields(new, data, master_set)
 
     return new

@@ -8,21 +8,22 @@ version never gained the ``output-spinedb`` option (create-if-absent only).
 
 import json
 
-from spinedb_api import DatabaseMapping, import_data, from_database
+from spinedb_api import import_data, from_database
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.update_flextool.self_update import _sync_settings_param_defs
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _settings_param_defs(db_url):
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         return {d["name"] for d in
                 db.get_parameter_definition_items(entity_class_name="settings")}
 
 
 def _default_values(db_url):
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         return {
             v["parameter_definition_name"]: from_database(v["value"], v["type"])
             for v in db.get_parameter_value_items(entity_class_name="settings")
@@ -56,7 +57,7 @@ def test_sync_backfills_output_spinedb_and_preserves_user_values(tmp_path):
     assert "output-spinedb" not in _settings_param_defs(db_url)
 
     # The user sets a NON-default value, which the sync must not clobber.
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         import_data(db, parameter_values=[
             ["settings", "default", "output-csv", True, "default"]])
         db.commit_session("user edit")

@@ -50,12 +50,16 @@ _HANDOFF_EMPTY_SCHEMAS: dict[str, tuple[str, ...]] = {
                                    "end_rank", "end_root", "end_index", "end_branch"),
     K.HANDOFF_ONLINE_HISTORY:     ("process", "period", "step",
                                    "startup", "shutdown", "duration", "hours_to_end"),
-    K.HANDOFF_FIX_ONLINE:         ("process", "period", "step", "value"),
     K.HANDOFF_CUMULATIVE_CO2:     ("group", "period", "value", "represented"),
     K.HANDOFF_CUMULATIVE_COMMODITY: ("commodity", "tier", "period",
                                       "p_ladder_cum_realized_mwh"),
     K.HANDOFF_CUM_SIM_HOURS:      ("period", "p_ladder_cum_sim_hours"),
     K.HANDOFF_CUMULATIVE_FLOWGROUP: ("group", "period", "flow", "hours", "weight"),
+    K.HANDOFF_CUMULATIVE_USER_CONSTRAINT: ("constraint", "period", "value", "hours"),
+    K.HANDOFF_WINDOW_START_STATE: ("kind", "entity", "period", "start", "value"),
+    K.HANDOFF_WINDOW_REALIZED:    ("kind", "entity", "period", "start", "value", "hours", "limit"),
+    K.HANDOFF_HOLDING_HISTORY: ("node", "period", "start", "duration", "q_in", "q_out", "baseline"),
+    K.HANDOFF_DELAY_HISTORY: ("process", "source", "period", "lag", "duration", "value"),
     K.HANDOFF_FIX_STORAGE_QUANTITY: ("node", "period", "step", "p_fix_storage_quantity"),
     K.HANDOFF_FIX_STORAGE_PRICE:    ("node", "period", "step", "p_fix_storage_price"),
     K.HANDOFF_FIX_STORAGE_USAGE:    ("node", "period", "step", "p_fix_storage_usage"),
@@ -70,26 +74,13 @@ def _empty_handoff_frame(key: str) -> pl.DataFrame:
     )
 
 
-# The two carrier FLOWS, as partial translates that never clobber each
-# other's keys: OC1 rolling separate_dispatch takes a dispatch roll's
-# ROLL-FORWARD (realized trajectory) from the previous dispatch roll and its
-# PIN (commitment + capacity) from its UC roll; a nested sub-solve takes only
-# the PIN from its parent (the roll-forward carriers tied to the realised end
-# are routed by solve._carry_routing).  A new carrier (e.g. a realization pin of
-# another variable family) adds one row to SolveHandoff._FIELDS, to one of these
-# sets, to _FIELD_TO_KEY and to _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys
-# constant, a FlexData field with its loader, and for a pin its constraint (EQ.
-# header, CONSTRAINT_FAMILIES entry) and its _reduce_detail field list entry:
-# the full recipe is in docs/dev/architecture.md (realization solve carriers).
-ROLL_FORWARD_FIELDS: frozenset = frozenset((
-    "roll_end_state", "upward_roll_end_state", "roll_end_online", "roll_end_flow",
-    "roll_end_step", "online_history", "cumulative_co2", "cumulative_commodity",
-    "cum_sim_hours", "cumulative_flowgroup",
-))
-PIN_FIELDS: frozenset = frozenset((
-    "realized_commission", "divest_cumulative", "realized_cohort", "realized_retire",
-    "fix_online", "fix_storage_quantity", "fix_storage_price", "fix_storage_usage",
-))
+# The handoff carries the investment chain and the nested storage plans; a sub-solve takes one handoff whole (its
+# nesting parent's, else its sequential predecessor's, ``solve._run_model``).  What was realized before a sub-solve
+# comes from the run's realized timeline: the end states (translate_end_to_provider), the window and holding history
+# (translate_windows_to_provider), the delay history (translate_delay_history_to_provider) and the running totals
+# (translate_totals_to_provider).  A new carrier adds one row to SolveHandoff._FIELDS, to _FIELD_TO_KEY and to
+# _HANDOFF_EMPTY_SCHEMAS, plus a _provider_keys constant and a FlexData field with its loader: the full recipe is in
+# docs/dev/engine.md (Solve-to-solve handoff).
 
 
 # SolveHandoff field → its ``handoff/<field>`` Provider key.
@@ -98,27 +89,13 @@ _FIELD_TO_KEY: tuple[tuple[str, str], ...] = (
     ("divest_cumulative",   K.HANDOFF_DIVEST_CUMULATIVE),
     ("realized_cohort",     K.HANDOFF_REALIZED_COHORT),
     ("realized_retire",     K.HANDOFF_REALIZED_RETIRE),
-    ("roll_end_state",      K.HANDOFF_ROLL_END_STATE),
-    ("upward_roll_end_state", K.HANDOFF_UPWARD_ROLL_END_STATE),
-    ("roll_end_online",     K.HANDOFF_ROLL_END_ONLINE),
-    ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
-    ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
-    ("online_history",      K.HANDOFF_ONLINE_HISTORY),
-    ("fix_online",          K.HANDOFF_FIX_ONLINE),
-    ("cumulative_co2",      K.HANDOFF_CUMULATIVE_CO2),
-    ("cumulative_commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
-    ("cum_sim_hours",       K.HANDOFF_CUM_SIM_HOURS),
-    ("cumulative_flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
     ("fix_storage_quantity", K.HANDOFF_FIX_STORAGE_QUANTITY),
     ("fix_storage_price",    K.HANDOFF_FIX_STORAGE_PRICE),
     ("fix_storage_usage",    K.HANDOFF_FIX_STORAGE_USAGE),
 )
 
 
-def translate_handoff_to_provider(
-    handoff: "SolveHandoff | None", provider,
-    fields: "frozenset | set | None" = None,
-) -> None:
+def translate_handoff_to_provider(handoff: "SolveHandoff | None", provider) -> None:
     """Write each consumed ``SolveHandoff`` field as a Provider entry.
 
     Called at iteration start *before* preprocessing runs.  When
@@ -127,20 +104,11 @@ def translate_handoff_to_provider(
     consumers can read unconditionally and check ``height > 0`` to
     decide whether prior-carrier data is available.
 
-    ``fields`` (OC1 rolling separate_dispatch): when given, only those
-    SolveHandoff field names are written — a PARTIAL translate that leaves
-    every other Provider key untouched.  Used to compose a dispatch roll's
-    handoff from two sources (pin from its UC roll + roll-forward from the
-    previous dispatch roll) without each full translate clobbering the
-    other's keys.  ``None`` (default) writes every field (the full translate).
-
     The translated keys are listed in
     ``flextool.engine.preprocess._provider_keys`` under the ``HANDOFF_*``
     constants.  See :data:`_HANDOFF_EMPTY_SCHEMAS` for column shapes.
     """
     for field_name, key in _FIELD_TO_KEY:
-        if fields is not None and field_name not in fields:
-            continue
         frame = getattr(handoff, field_name, None) if handoff is not None else None
         if frame is None:
             frame = _empty_handoff_frame(key)
@@ -161,6 +129,90 @@ def translate_produced_handoff_to_provider(handoff: "SolveHandoff", provider) ->
         if frame is None:
             frame = _empty_handoff_frame(key)
         provider.put(K.produced_handoff_key(key), frame)
+
+
+# ``RealizedEnd`` field (``solve._realized_timeline``) → its ``handoff/<field>`` Provider key(s): the storage level
+# goes to both storage keys (the upward key is the same state, read first by the storage loader).
+END_KEYS: tuple[tuple[str, str], ...] = (
+    ("roll_end_state",      K.HANDOFF_ROLL_END_STATE),
+    ("roll_end_state",      K.HANDOFF_UPWARD_ROLL_END_STATE),
+    ("roll_end_online",     K.HANDOFF_ROLL_END_ONLINE),
+    ("roll_end_flow",       K.HANDOFF_ROLL_END_FLOW),
+    ("roll_end_step",       K.HANDOFF_ROLL_END_STEP),
+    ("online_history",      K.HANDOFF_ONLINE_HISTORY),
+)
+
+
+def translate_end_to_provider(end, provider, *, produced: bool = False) -> None:
+    """Write the frames of a ``RealizedEnd`` (``solve._realized_timeline``) as their ``handoff/<field>`` Provider
+    entries (an empty header-only frame where it holds none): the end state a sub-solve continues from
+    (``RealizedTimeline.state_at``), or with ``produced`` its own realized end under the ``produced_handoff/<field>``
+    keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
+    for field_name, key in END_KEYS:
+        frame = getattr(end, field_name, None) if end is not None else None
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
+
+
+# Window and holding frame of the run's realized timeline (``solve._realized_windows.carried_frames``) → its
+# ``handoff/<field>`` Provider key.
+WINDOW_KEYS: tuple[tuple[str, str], ...] = (
+    ("window_start_state", K.HANDOFF_WINDOW_START_STATE),
+    ("window_realized", K.HANDOFF_WINDOW_REALIZED),
+    ("holding_history", K.HANDOFF_HOLDING_HISTORY),
+)
+
+
+def translate_windows_to_provider(timeline, solve: str, provider, *, produced: bool = False) -> None:
+    """Write the window starts, the realized window parts and the holding history ``solve`` reads from the run's
+    realized timeline (``solve._realized_windows.carried_frames``, after ``RealizedTimeline.state_at``) as their
+    ``handoff/<field>`` Provider entries (an empty header-only frame where it reads none); ``produced``: what a solve
+    continuing ``solve``'s own end would read, under the ``produced_handoff/<field>`` keys (for inspection)."""
+    from flextool.engine.solve._realized_windows import carried_frames
+
+    frames = carried_frames(timeline, solve, produced=produced)
+    for field_name, key in WINDOW_KEYS:
+        frame = frames.get(field_name)
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
+
+
+def translate_delay_history_to_provider(timeline, solve: str, provider, active_time_list: dict,
+                                        delay_durations: "dict | None") -> None:
+    """Write the delayed units' realized input flows ``solve`` reads from the run's realized timeline before its first
+    steps (``solve._realized_delay.delay_history``, after ``RealizedTimeline.state_at``) as ``handoff/delay_history``
+    (an empty header-only frame without one)."""
+    from flextool.engine.solve._realized_delay import delay_history, first_hours, max_delay
+
+    longest = max_delay(delay_durations)
+    frame = (delay_history(timeline, solve, first_hours(timeline, active_time_list), longest)
+             if longest > 0.0 else None)
+    provider.put(K.HANDOFF_DELAY_HISTORY, frame if frame is not None else _empty_handoff_frame(K.HANDOFF_DELAY_HISTORY))
+
+
+# Running total of the run's realized timeline (``solve._realized_timeline.TOTALS``) → its ``handoff/<field>``
+# Provider key, the frame its readers take (the storage use is read by the cascade itself).
+TOTAL_KEYS: tuple[tuple[str, str], ...] = (
+    ("co2", K.HANDOFF_CUMULATIVE_CO2),
+    ("commodity", K.HANDOFF_CUMULATIVE_COMMODITY),
+    ("sim_hours", K.HANDOFF_CUM_SIM_HOURS),
+    ("flowgroup", K.HANDOFF_CUMULATIVE_FLOWGROUP),
+    ("user_constraint", K.HANDOFF_CUMULATIVE_USER_CONSTRAINT),
+)
+
+
+def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = None, produced: bool = False) -> None:
+    """Write the running totals of the run's realized timeline (``solve._realized_timeline.RealizedTimeline``) as
+    their ``handoff/<field>`` Provider entries: what ``solve`` reads, realized by the sub-solves that started before it
+    (an empty header-only frame where nothing is).  ``produced``: the totals after ``solve``'s own write, under the
+    ``produced_handoff/<field>`` keys (for inspection, as :func:`translate_produced_handoff_to_provider`)."""
+    for quantity, key in TOTAL_KEYS:
+        frame = timeline.total(quantity) if produced else timeline.total(quantity, solve=solve)
+        if frame is None:
+            frame = _empty_handoff_frame(key)
+        provider.put(K.produced_handoff_key(key) if produced else key, frame)
 
 
 # Mapping from user-facing handoff Provider keys to their override
@@ -334,8 +386,10 @@ def dump_provider_sources(
 
 
 __all__ = [
+    "TOTAL_KEYS",
     "translate_handoff_to_provider",
     "translate_produced_handoff_to_provider",
+    "translate_totals_to_provider",
     "translate_overrides_to_provider",
     "read_handoff_frame",
     "dump_provider_sources",

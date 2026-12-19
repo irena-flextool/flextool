@@ -304,18 +304,21 @@ def _scope_rows(*, complete_solve_name: str, solve: str, instance: tuple, scoped
     names: list[str] = []
     missing: list[str] = []
     shm = _node_methods(provider, "input/node__storage_solve_horizon_method", "storage_solve_horizon_method")
+    restarted = store.restarted.get(solve, frozenset())
     for node, method in sorted(scoped.items()):
         scope = _first_scope(active_time_list, complete_active_time_list, period_branch)
         if scope is None:
             continue
         (period, step), continued, holds_end = scope
         guided = method == "bind_intraperiod_blocks" and shm.get(node) == "use_reference_value"
-        if (first_roll and not continued and node in nested_fixed and not holds_end
+        if ((first_roll or node in restarted) and not continued and node in nested_fixed and not holds_end
                 and method != "bind_intraperiod_blocks"):
             # The first roll of a nested level begins a period that its horizon cuts: its first step
             # would wrap to the horizon end, which the upper solve fixes, so the cycle would start at the upper level
             # of that moment.  It starts instead from the level the upper solve starts from (borrowed, in the carry)
-            # or from fix_start, and continues the scope forward from there.
+            # or from fix_start, and continues the scope forward from there.  A later roll that begins a period
+            # where the upper solve's plan restarts (``store.restarted``) does so too: it starts from the upper's
+            # start of the period (_nested_storage._borrow_upper_start).
             key = (instance, node, period, step)
             if node in carry:
                 store.scope_start[key] = float(carry[node])

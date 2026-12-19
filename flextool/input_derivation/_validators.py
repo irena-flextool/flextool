@@ -41,20 +41,30 @@ from flextool.engine.input._lifetime_roles import (
     BUILD_YEAR,
     LIFE_EXTENSION_COST,
     LIFE_EXTENSION_YEARS,
+    LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
     NET_SALVAGE_VALUE,
     NO_REINVESTMENT,
     PAYBACK_TIME,
+    REINVEST_CHOICE,
     START_YEAR,
     existing_age,
+    resolve_lifetime_method,
     role_sources,
 )
+from flextool.engine.input._db_reader import parameter_definition_default
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._co2_methods import CO2_MAX_PERIOD_METHODS, CO2_MAX_TOTAL_METHODS
-from flextool.engine.preprocess.params._existing import DIVEST_NOT_ALLOWED, INVEST_NOT_ALLOWED
+from flextool.engine.preprocess.params._existing import (
+    DIVEST_NOT_ALLOWED,
+    INVEST_NOT_ALLOWED,
+    LIMIT_METHODS,
+    REQUIRED_MAXIMA,
+)
 from flextool import run_warnings
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR, METHOD_LP, METHOD_MIP
+from flextool.spinedb_backend._storage_view_mapping import is_projected
 
 
 __all__ = [
@@ -68,7 +78,6 @@ __all__ = [
     "validate_group_output_memberships",
     "validate_connection_node_memberships",
     "warn_node_connections",
-    "validate_node_invest_without_storage",
     "validate_units_of_measure",
     "validate_connection_delay",
     "validate_unit_input_shares",
@@ -260,7 +269,7 @@ def _map_keys_all_levels(value, out: set[str]) -> None:
         _map_keys_all_levels(sub, out)
 
 
-_SOLVE_PERIOD_PARAMS = ("realized_periods", "invest_periods", "realized_invest_periods", "fix_storage_periods")
+_SOLVE_PERIOD_PARAMS = ("realized_periods", "invest_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
 
 
 def _period_and_timestep_names(src) -> tuple[set[str], set[str]]:
@@ -310,7 +319,7 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
 
     Period names: the keys of every ``solve.period_timeset``, the entries of the 1-D period arrays of a solve
-    (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``fix_storage_periods``) and the index
+    (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``plans_to_lower_solve_periods``) and the index
     keys at every level of their Map variants (never Map values: nested-investment variants map period to a Map).
     Timestep names: the keys of every ``timeline.timestep_duration``.  Both sets are built first (only when some
     inflow is a map), then each map is classified right after its parse, which is evicted at once: the rank is
@@ -593,9 +602,16 @@ def _time_levels(levels: list[tuple[str | None, list]], allowed, periods: set[st
       :func:`validate_period_keys` reports; else it is a time level.  On 2 levels an unnamed outer level that hits
       no period is not checked (a branch level of a 2-level stochastic profile).
     """
-    from flextool.engine.input._param_shapes import _infer_silent_default_labels, _normalise_label
+    from flextool.engine.input._param_shapes import (
+        _FACET_SHAPES,
+        _infer_silent_default_labels,
+        _normalise_label,
+        is_ladder_path,
+    )
 
     depth = len(levels)
+    if allowed and set(allowed) & _FACET_SHAPES and is_ladder_path(tuple(name for name, _keys in levels)):
+        return []  # a tier ladder of a parameter that also takes time maps (a compliance fee): no time level
     if depth == 3:
         return [1, 2]
     if depth not in (1, 2):
@@ -920,7 +936,7 @@ def validate_group_limit_flags(db, logger: logging.Logger) -> None:
         for g in sorted(flagged - set(values)):
             run_warnings.warn("W-0102", g, limit=limit,
                               details={g: f"{flag} = {on}: {_GROUP_LIMIT_ABSENT[limit]}"})
-    default = _definition_default(db, "group", "co2_method")
+    default = parameter_definition_default(db, "group", "co2_method")
     methods = {pv["entity_byname"][0]: str(pv["parsed_value"])
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name="co2_method")
                if pv["type"] is not None}
@@ -972,7 +988,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
             if (n1 in nodes) == (n2 in nodes):
                 continue
             run_warnings.warn("W-0104", (conn, g), details={
-                (conn, g): "a DC power-flow line" if conn in dc_pf else "use transfer_method exact"})
+                (conn, g): "a DC power-flow line" if conn in dc_pf else "use transfer_method exclusive_mip"})
 
 
 def validate_min_load_efficiency_inputs(db, logger: logging.Logger) -> None:
@@ -1028,7 +1044,7 @@ def _has_time_level(parsed, timesteps: set[str]) -> bool:
 def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                         inertia_from_flow: bool = False) -> list[tuple[str, str]]:
     """``[(item, input node)]`` that a multi-line piecewise_linear unit's input can meet by burning above its curve
-    (W7): an enabled upward reserve at an input node, a flowGroup with a minimum flow through an input (flowGroup
+    (W7): an active upward reserve at an input node, a flowGroup with a minimum flow through an input (flowGroup
     membership stays on the input also for a one-input unit) and, when the unit's inertia counts from its flow
     (``inertia_from_flow``: no online variables in some solve), an ``inertia_constant`` on an input whose node is in
     a group with ``has_inertia`` yes; for a unit whose input items stay on its input (not a one-input, one-output
@@ -1036,10 +1052,9 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
     constraint with a coefficient on an input, an input-side ramp limit."""
     items: list[tuple[str, str]] = []
     on = set(inputs)
-    disabled = {k for k, v in _str_values(db, "reserve__upDown__unit__node", "is_enabled").items() if v == "no"}
     for ent in db.find_entities(entity_class_name="reserve__upDown__unit__node"):
         r, ud, u, n = ent["entity_byname"][:4]
-        if u == unit and ud == "up" and n in on and tuple(ent["entity_byname"]) not in disabled:
+        if u == unit and ud == "up" and n in on:
             items.append((f"upward reserve '{r}'", n))
     minimum = {pv["entity_byname"][0] for par in ("min_instant_flow", "min_cumulative_flow")
                for pv in db.find_parameter_values(entity_class_name="flowGroup", parameter_definition_name=par)
@@ -1061,7 +1076,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
                     items.append((f"inertia for group '{g}'", n))
     if remapped:
         return items
-    default_pm = str(_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
+    default_pm = str(parameter_definition_default(db, "unit__node__profile", "profile_method") or "upper_limit")
     pm = _str_values(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         byname = tuple(ent["entity_byname"])
@@ -1069,7 +1084,7 @@ def _piecewise_w7_items(db, unit: str, inputs: list[str], remapped: bool,
         method = pm.get(byname, default_pm)
         if u == unit and n in on and method in ("lower_limit", "fixed"):
             items.append((f"profile '{prof}' ({method})", n))
-    default_sense = str(_definition_default(db, "constraint", "sense") or "equal")
+    default_sense = str(parameter_definition_default(db, "constraint", "sense") or "equal")
     senses = {k[0]: v for k, v in _str_values(db, "constraint", "sense").items()}
     for pv in db.find_parameter_values(entity_class_name="unit__inputNode",
                                        parameter_definition_name="constraint_flow_coeff"):
@@ -1130,7 +1145,7 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     from flextool.engine.input._piecewise_curve import curves_by_unit, piecewise_unit_flags, rises_first, segment
     from flextool.input_derivation._piecewise import parse_piecewise_curves
 
-    default_ct = str(_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
+    default_ct = str(parameter_definition_default(db, "unit", "conversion_method") or "constant_efficiency")
     cts = {k[0]: v for k, v in _str_values(db, "unit", "conversion_method").items()}
     units = _entity_names(db, "unit")
     pw = sorted(u for u in units if cts.get(u, default_ct) == "piecewise_linear")
@@ -1183,8 +1198,8 @@ def validate_piecewise_linear_inputs(db, logger: logging.Logger) -> None:
     # W7 inertia: a unit without online variables (or a solve that leaves them out) counts inertia from its flow.
     startup = {k[0]: v for k, v in _str_values(db, "unit", "startup_method").items()}
     min_time = {k[0]: v for k, v in _str_values(db, "unit", "minimum_time_method").items()}
-    default_startup = str(_definition_default(db, "unit", "startup_method") or "no_startup")
-    default_min_time = str(_definition_default(db, "unit", "minimum_time_method") or "none")
+    default_startup = str(parameter_definition_default(db, "unit", "startup_method") or "no_startup")
+    default_min_time = str(parameter_definition_default(db, "unit", "minimum_time_method") or "none")
     # Only the solves the scenario runs (a solve that no model runs leaves nothing out).
     from flextool.engine.input._timeline_rules import time_structure_from_backend
     run = set(_used_solves(time_structure_from_backend(_RowsView(db))))
@@ -1288,7 +1303,8 @@ def validate_group_output_memberships(db, logger: logging.Logger) -> None:
     * ``group.print_dispatch: yes`` with no ``group__node`` row
     * ``group.print_indicators: yes`` with no ``group__node`` row
     * ``flowGroup.flow_aggregator`` set to a non-``none`` method with no
-      ``flowGroup__unit__node`` **or** ``flowGroup__connection__node`` row
+      ``flowGroup__unit__node``, ``flowGroup__connection__node`` or ``flowGroup__storage`` row (a storage's is
+      its connection's ``flowGroup__connection__node``, the storage view)
 
     Additionally, a double-counting guard warns when a single flow arc
     ``(process, node)`` belongs to two or more *dispatch-bound* flowGroups
@@ -1370,13 +1386,17 @@ def validate_group_output_memberships(db, logger: logging.Logger) -> None:
     # balance double-counts that arc.  Standalone-only overlap is legitimate
     # (separate aggregator series), so it is excluded here.  Only a warning
     # is emitted — the user may have intended overlapping membership.
+    # A built-in storage's membership (flowGroup__storage) is its internal connection's arc at its node (the storage
+    # view); the warning names the storage.
+    view = getattr(db, "storage_view", None)
+    storage_of = view.storage_of() if view is not None else {}
     pn_to_aggregators: dict[tuple[str, str], list[str]] = {}
     for cls in ("flowGroup__unit__node", "flowGroup__connection__node"):
         for ent in db.find_entities(entity_class_name=cls):
             byname = ent["entity_byname"]
             if not byname or len(byname) < 3:
                 continue
-            flowgroup, process, node = byname[0], byname[1], byname[2]
+            flowgroup, process, node = byname[0], storage_of.get(byname[1], byname[1]), byname[2]
             if flowgroup not in dispatch_bound_flowgroups:
                 continue
             pn_to_aggregators.setdefault((process, node), []).append(flowgroup)
@@ -1449,7 +1469,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
                 if byname[0] in anti_energy:
                     supplied.add(byname[1])
                     drained.add(byname[1])
-    default_transfer = str(_definition_default(db, "connection", "transfer_method") or "regular")
+    default_transfer = str(parameter_definition_default(db, "connection", "transfer_method") or "regular")
     transfer = {k[0]: v for k, v in _str_values(db, "connection", "transfer_method").items()}
     group_methods = {k[0]: v for k, v in _str_values(db, "group", "transfer_method").items()
                      if v != "use_connection_transfer_methods"}
@@ -1495,9 +1515,9 @@ def warn_node_connections(db) -> None:
       storage state is the other side).  When in doubt the check stays silent: a missed warning is better than a
       wrong one.
     """
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_method = str(_definition_default(db, "node", "inflow_method") or "use_original")
+    default_method = str(parameter_definition_default(db, "node", "inflow_method") or "use_original")
     methods = {k[0]: v for k, v in _str_values(db, "node", "inflow_method").items()}
     inflow_alt: dict[str, str] = {}
     inflow_in: set[str] = set()   # a positive inflow somewhere: the inflow supplies the node
@@ -1535,26 +1555,6 @@ def warn_node_connections(db) -> None:
             run_warnings.warn("W-0302", node, details={node: f"node_type {node_type}"})
         elif node not in drained and node not in inflow_out:
             run_warnings.warn("W-0303", node, details={node: f"node_type {node_type}"})
-
-
-def validate_node_invest_without_storage(db, logger: logging.Logger) -> None:
-    """Warn when a node that is not a storage node has an ``invest_method`` that invests or retires.
-
-    Node investment and retirement are storage capacity (``state_unitsize``, MWh): only a node with
-    ``node_type`` ``storage`` gets ``v_invest_n`` / ``v_divest_n``.  An ``invest_method`` on a balance,
-    commodity or other node is ignored (no variable); this names the node so that a leftover method is
-    noticed.  ``db`` is scenario-filtered.
-    """
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
-    node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    for (name, *_rest), method in sorted(_str_values(db, "node", "invest_method").items()):
-        if method in _NO_INVEST and method in _NO_RETIRE:
-            continue
-        node_type = node_types.get(name, default_type)
-        if node_type == "storage":
-            continue
-        run_warnings.warn("W-0304", name, details={name: f"invest_method {method}, node_type {node_type}"})
-
 
 
 #: Group parameters that limit the capacity of the group's members as one sum (invest, retire, cumulative).
@@ -1627,9 +1627,14 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     warning (every node is MWh).
     """
     node_units = node_units_of_measure(db)
-    for (node, *_rest), value in sorted(_str_values(db, "node", "unit_of_measure").items()):
+    # A built-in storage's internal state node carries a unit (the projection's): its storage's row is checked and
+    # named instead (D16).
+    own_units = {(cls, tuple(pv["entity_byname"])[0]): str(pv["parsed_value"])
+                 for cls in ("node", "storage") for pv in _pv_rows(db, cls, "unit_of_measure")
+                 if pv["type"] is not None and not is_projected(pv)}
+    for (_cls, name), value in sorted(own_units.items(), key=lambda kv: kv[0][1]):
         if uom.looks_like_rate(value):
-            run_warnings.warn("W-0305", node, details={node: (
+            run_warnings.warn("W-0305", name, details={name: (
                 f"unit_of_measure '{value}': flows would be labelled '{uom.rate_of(uom.normalise(value))}'; "
                 f"set '{uom.amount_of_rate(value)}'")})
     if not node_units:
@@ -1670,11 +1675,19 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
             member_capacity.setdefault(ent["entity_byname"][0], []).append((cls[7:], ent["entity_byname"][1]))
     connection_ends = {ent["entity_byname"][0]: list(ent["entity_byname"][1:])
                        for ent in db.find_entities(entity_class_name="connection__node__node")}
-    default_node_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_node_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
     limited = {pv["entity_byname"][0] for limit in _GROUP_CAPACITY_LIMITS
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
                if pv["type"] is not None}
+    # The storages in investment limits (group__storage; the storage view's group__storage_node holds the node of
+    # each), each counted in its own unit (D60): its unit_of_measure, else its state node's (its node's).
+    state_of = {ent["entity_byname"][0]: ent["entity_byname"][1]
+                for ent in db.find_entities(entity_class_name="storage__state_node")}
+    storage_units = {name: uom.normalise(value) for (cls, name), value in own_units.items() if cls == "storage"}
+    storage_members: dict[str, set[str]] = {}
+    for ent in db.find_entities(entity_class_name="group__storage"):
+        storage_members.setdefault(ent["entity_byname"][0], set()).add(ent["entity_byname"][1])
     for g in sorted(set(group_nodes) | set(power_groups) | limited):
         nodes = sorted(group_nodes.get(g, []))
         if mixed(nodes):
@@ -1686,9 +1699,14 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
                 g: f"{' and '.join(features)}; not in MWh: {_named_units(not_power, node_units)}"})
         if g in limited:
             capacity_units: dict[str, list[str]] = {}
-            for n in nodes:
+            storages = sorted(st for st in storage_members.get(g, set()) if st in state_of)
+            counted = {state_of[st] for st in storages}
+            for n in sorted(set(nodes) - counted):
                 if node_types.get(n, default_node_type) == "storage":  # only storage nodes have capacity
                     capacity_units.setdefault(uom.node_unit(n, node_units), []).append(n)
+            for st in storages:
+                unit = storage_units.get(st) or uom.node_unit(state_of[st], node_units)
+                capacity_units.setdefault(unit, []).append(st)
             for cls, member in sorted(member_capacity.get(g, [])):
                 side = unit_capacity.get(member, []) if cls == "unit" else connection_ends.get(member, [])
                 capacity_units.setdefault(uom.units_of(side, node_units), []).append(member)
@@ -1763,7 +1781,7 @@ def warn_existing_not_whole_units(db, provider) -> None:
 
     With ``virtual_unitsize`` set, ``existing`` is the number of units (capacity = existing × virtual_unitsize; the
     ``params._existing`` capacity cascade), so the unit count is ``existing`` itself.  An integer online variable
-    (``process_online_integer``: ``startup_method`` ``integer`` or ``integer_fix_in_uc``) counts whole units up to that count, so a count such
+    (``process_online_integer``: ``startup_method`` ``integer``) counts whole units up to that count, so a count such
     as 2.5 cannot all be online.  Without ``virtual_unitsize`` the entity is one unit of its existing capacity, a
     whole number by construction, so it is not checked.  Nodes and investments have no integer variables, so they
     are not checked either.  Reads the integer set from the Provider (after ``emit_process_method_projections``).
@@ -1818,6 +1836,22 @@ def validate_group_increase_reserve_ratio(db, logger: logging.Logger) -> None:
         if methods.get(key) in RESERVE_DYNAMIC_METHODS:
             continue
         run_warnings.warn("W-0109", key, details={key: f"reserve_method {methods.get(key)}"})
+
+
+def validate_reserve_links_without_max_share(db) -> None:
+    """Warn once per active reserve link (unit, connection or storage) without a ``max_share``: it holds no reserve
+    (``model._reserve``: the ``reserve_process_*`` rows cap it at 0).  ``db`` is scenario-filtered; an explicit 0 is
+    a deliberate input and is not reported."""
+    missing: list[tuple] = []
+    for cls in ("reserve__upDown__unit__node", "reserve__upDown__connection__node",
+                "reserve__upDown__storage"):
+        given = {tuple(pv["entity_byname"]) for pv in db.find_parameter_values(
+            entity_class_name=cls, parameter_definition_name="max_share") if pv["type"] is not None}
+        for ent in db.find_entities(entity_class_name=cls):
+            key = tuple(ent["entity_byname"])
+            if key not in given:
+                missing.append(key)
+    run_warnings.warn_grouped("W-0110", sorted(missing))
 
 
 def _min_load_floors(parsed, periods: set[str]) -> dict[str | None, float]:
@@ -1893,14 +1927,14 @@ STARTUP_ROLES: tuple[str, ...] = ("startup_and_input", "startup_only")
 #: unit__inputNode parameters that only act on an arc's flow: no effect on a startup_only arc (W2).
 _FLOW_ONLY_ARC_PARAMETERS: tuple[str, ...] = (
     "conversion_flow_coeff", "input_share_min", "input_share_max", "ramp_method", "ramp_speed_up",
-    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant", "is_non_synchronous",
+    "ramp_speed_down", "ramp_cost", "other_operational_cost", "inertia_constant",
 )
 
 
 def startup_input_methods(db) -> dict[tuple[str, str], str]:
     """``{(unit, node): startup_input_method}`` of every ``unit__inputNode`` arc of the scenario (the explicit value,
     else the definition's default ``just_input``)."""
-    default = _definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
+    default = parameter_definition_default(db, "unit__inputNode", "startup_input_method") or "just_input"
     explicit = {(k[0], k[1]): v for k, v in _str_values(db, "unit__inputNode", "startup_input_method").items()}
     return {(u, n): explicit.get((u, n), str(default))
             for u, nodes in _arcs(db, "unit__inputNode").items() for n in nodes}
@@ -1968,15 +2002,13 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
         errors.append("constraint_flow_coeff is set on startup_only arc(s), which have no flow: "
                       f"{', '.join(f'({u}, {n})' for u, n in flow_coeff_only)}. Remove it, or use "
                       "startup_input_method startup_and_input.")
-    disabled = {tuple(k) for k, v in _str_values(db, "reserve__upDown__unit__node", "is_enabled").items()
-                if v == "no"}
     named: list[str] = []
     for cls, unit_at, node_at in (("unit__node__profile", 0, 1), ("flowGroup__unit__node", 1, 2),
                                   ("reserve__upDown__unit__node", 2, 3)):
         for ent in db.find_entities(entity_class_name=cls):
             byname = tuple(ent["entity_byname"])
             arc = (byname[unit_at], byname[node_at])
-            if arc in only and arc not in outputs and byname not in disabled:
+            if arc in only and arc not in outputs:
                 named.append(f"{cls} ({', '.join(byname)})")
     if named:
         errors.append("these entities name a startup_only arc, which has no flow: "
@@ -1996,7 +2028,7 @@ def validate_startup_inputs(db, provider, logger: logging.Logger) -> None:
     for arc, params in sorted(flow_params.items()):
         run_warnings.warn("W-0207", arc, details={arc: ", ".join(params)})
     node_types = {k[0]: v for k, v in _str_values(db, "node", "node_type").items()}
-    default_type = str(_definition_default(db, "node", "node_type") or "balance")
+    default_type = str(parameter_definition_default(db, "node", "node_type") or "balance")
     commodity_nodes = {ent["entity_byname"][1] for ent in db.find_entities(entity_class_name="commodity__node")}
     for u, n in sorted(roles):
         if node_types.get(n, default_type) == "commodity" and n not in commodity_nodes:
@@ -2196,18 +2228,6 @@ def validate_output_min_coeff(db, provider, logger: logging.Logger) -> None:
 # code for the pass.
 
 
-def _definition_default(db, entity_class: str, parameter: str):
-    """The parsed default value of a parameter definition (None when unset or unreadable)."""
-    for item in db.find_parameter_definitions(entity_class_name=entity_class, name=parameter):
-        if item["default_type"] is None or item["default_value"] is None:
-            return None
-        try:
-            return api.from_database(item["default_value"], item["default_type"])
-        except Exception:  # noqa: BLE001 - an unreadable default is treated as unset
-            return None
-    return None
-
-
 def _entity_names(db, entity_class: str) -> set[str]:
     return {ent["entity_byname"][0] for ent in db.find_entities(entity_class_name=entity_class)}
 
@@ -2234,6 +2254,31 @@ def value_alternatives(db, entity_class: str, parameter: str) -> dict[str, list[
     return out
 
 
+def storages_with_values(db, scenario_name: str | None) -> dict[str, str]:
+    """``{storage: its node}`` of the storages that have a value in an alternative of *scenario_name*, with their
+    ``storage__node`` link, read from the whole database (before the scenario filter); empty without a scenario.
+    :func:`warn_inactive_storages` compares them with the filtered database."""
+    if scenario_name is None or not db.find_entity_classes(name="storage"):
+        return {}
+    alternatives = {sa["alternative_name"] for sa in db.get_items("scenario_alternative")
+                    if sa["scenario_name"] == scenario_name}
+    with_values = {pv["entity_byname"][0] for pv in db.find_parameter_values(entity_class_name="storage")
+                   if pv["alternative_name"] in alternatives}
+    return {byname[0]: byname[1] for e in db.find_entities(entity_class_name="storage__node")
+            if (byname := tuple(e["entity_byname"]))[0] in with_values}
+
+
+def warn_inactive_storages(db, linked: dict[str, str] | None) -> None:
+    """Warning W-0318 for each storage of *linked* (:func:`storages_with_values`) that the scenario leaves out while
+    its node is in the scenario: data the user gave is silently absent from the model."""
+    if not linked:
+        return
+    active = {e["name"] for e in db.find_entities(entity_class_name="storage")}
+    nodes = {e["name"] for e in db.find_entities(entity_class_name="node")}
+    off = sorted(storage for storage, node in linked.items() if storage not in active and node in nodes)
+    run_warnings.warn_grouped("W-0318", off, details={s: f"node {linked[s]} is active" for s in off})
+
+
 _PROFILE_LINKS = (
     # (class, what the profile holds at 0)
     ("unit__node__profile", "the flow"),
@@ -2253,6 +2298,10 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     * Warning: a ``node__profile`` / ``connection__profile`` link with no authored ``profile_method`` (the
       default is ``none``): the profile is not applied.  An explicit ``none`` is silent.
 
+    A link that the storage view projects from ``storage__profile(S, p)`` (on the storage's node, its internal state
+    node, unit or connection) is named and judged as the user entered it: ``storage__profile (S, p)`` with that
+    link's own ``profile_method`` (no authored method: W-0306 for every ``profile_target``).
+
     ``profile_alternatives`` (:func:`value_alternatives` of ``profile.profile`` over the whole database) lets the
     error name the alternatives that hold the profile's value; without it the message says to check the
     scenario's alternatives.  Only the links whose entities are in the scenario are checked.
@@ -2261,21 +2310,34 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                  for pv in db.find_parameter_values(entity_class_name="profile", parameter_definition_name="profile")
                  if pv["type"] is not None}
     present = {cls: _entity_names(db, cls) for cls in ("unit", "connection", "node", "profile")}
+    view = getattr(db, "storage_view", None)
+    # The links the storage view put on a node, an internal unit or connection: ``{(class, link): (storage,
+    # profile)}``, named and judged by the storage__profile link the user entered (D16).
+    entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
+               if view is not None else {})
+    entered_method = _str_values(db, "storage__profile", "profile_method")
+    entered_default = parameter_definition_default(db, "storage__profile", "profile_method")
+    entered_default = str(entered_default) if entered_default is not None else "none"
     errors: list[str] = []
     for link_class, held in _PROFILE_LINKS:
         links = [tuple(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=link_class)]
         if not links:
             continue
         authored = _str_values(db, link_class, "profile_method")
-        default = _definition_default(db, link_class, "profile_method")
+        default = parameter_definition_default(db, link_class, "profile_method")
         default = str(default) if default is not None else "none"
         owner = link_class.split("__")[0]
         for link in sorted(links):
             if link[0] not in present[owner] or link[-1] not in present["profile"]:
                 continue
             profile = link[-1]
-            method = authored.get(link, default)
-            name = f"{link_class} ({', '.join(link)})"
+            method, explicit = authored.get(link, default), link in authored
+            shown_class, shown = link_class, link
+            key = entered.get((link_class, link))
+            if key is not None:
+                shown_class, shown = "storage__profile", key
+                method, explicit = entered_method.get(key, entered_default), key in entered_method
+            name = f"{shown_class} ({', '.join(shown)})"
             if method in ("upper_limit", "fixed") and profile not in with_data:
                 elsewhere = (profile_alternatives or {}).get(profile)
                 if elsewhere:
@@ -2290,11 +2352,11 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
                 else:
                     where = f"profile '{profile}' has no value in this scenario"
                     fix = "Give the profile a value in an alternative of the scenario"
-                how = "profile_method is " + (method if link in authored else f"{method} (the default)")
+                how = "profile_method is " + (method if explicit else f"{method} (the default)")
                 errors.append(f"{name}: {where}, so it holds {held} at 0 ({how}). {fix}, set profile_method "
                               "lower_limit or none, or remove the link.")
-            elif link not in authored and method == "none" and link_class != "unit__node__profile":
-                run_warnings.warn("W-0306", link, cls=link_class)
+            elif not explicit and method == "none" and (key is not None or link_class != "unit__node__profile"):
+                run_warnings.warn("W-0306", shown, cls=shown_class)
     if errors:
         raise FlexToolConfigError("Profile links without profile data:\n  " + "\n  ".join(errors))
 
@@ -2305,7 +2367,7 @@ def _max_flow_unconstrained(db) -> float:
         vals = _numeric_values(pv["parsed_value"]) if pv["type"] is not None else []
         if vals:
             return max(vals)
-    default = _definition_default(db, "model", "max_flow_for_unconstrained_variables")
+    default = parameter_definition_default(db, "model", "max_flow_for_unconstrained_variables")
     return float(default) if isinstance(default, (int, float)) else 1e6
 
 
@@ -2351,7 +2413,7 @@ def validate_zero_conversion_coeff(db) -> None:
         if group in limiting:
             tied.add((unit, node))
     authored = _str_values(db, "unit__node__profile", "profile_method")
-    default = _definition_default(db, "unit__node__profile", "profile_method")
+    default = parameter_definition_default(db, "unit__node__profile", "profile_method")
     for ent in db.find_entities(entity_class_name="unit__node__profile"):
         link = tuple(ent["entity_byname"])
         if authored.get(link, str(default)) in ("upper_limit", "fixed"):
@@ -2524,7 +2586,7 @@ _NEGATIVE_EXISTING = ("unit", "connection", "node")
 # invest_method values that forbid investing / retiring: the one definition in preprocess/params/_existing.py.
 _NO_INVEST = INVEST_NOT_ALLOWED
 _NO_RETIRE = DIVEST_NOT_ALLOWED
-_BOUNDED_LIFETIME = frozenset(("reinvest_choice", NO_REINVESTMENT))
+_BOUNDED_LIFETIME = frozenset((REINVEST_CHOICE, NO_REINVESTMENT))
 
 
 def _nonzero_names(src, cls: str, param: str, bad=lambda v: v != 0.0) -> set[str]:
@@ -2586,41 +2648,26 @@ def _existing_age_errors(src) -> list[str]:
 
 
 def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
-    """Errors for the ``cls`` entities that need a lifetime and have none.
-
-    The payback time (``payback_time``, else the technical lifetime) is needed when the annuity uses it (investing
-    with a non-zero ``invest_cost``, retiring with a non-zero net salvage value); the technical lifetime
-    (``lifetime_technical``) when the lifetime window does: ``lifetime_method`` ``reinvest_choice`` /
-    ``no_reinvestment`` on an entity that invests or retires, or has ``existing`` capacity (its end of life is
-    start + lifetime).  The default ``reinvest_automatic`` without investment needs none.  The payback time is read
-    under the name the entity gives it (:func:`role_sources`).
+    """Errors for the ``cls`` entities whose annuity needs a payback time and has none: investing with a non-zero
+    ``invest_cost``, or retiring with a non-zero net salvage value, without ``payback_time`` or
+    ``lifetime_technical`` (read under the name the entity gives it, :func:`role_sources`).  An entity without a
+    ``lifetime_technical`` never reaches an end of life, whatever its ``lifetime_method``
+    (:func:`._lifetime_roles.resolve_lifetime_method`), so the lifetime window needs none.
     """
-    entities_with = _entities_with(src, cls)
-    with_payback = set(role_sources(PAYBACK_TIME, entities_with))
-    with_technical = set(entities_with(LIFETIME_TECHNICAL))
-    db = getattr(src, "_db", src)
-    default_method = str(_definition_default(db, cls, "lifetime_method") or "reinvest_automatic")
-    life_methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
+    with_payback = set(role_sources(PAYBACK_TIME, _entities_with(src, cls)))
     invest_cost = _nonzero_names(src, cls, "invest_cost")
     salvage = _nonzero_names(src, cls, NET_SALVAGE_VALUE)
-    bounded = {e for e in set(methods) | set(life_methods)
-               if life_methods.get(e, default_method) in _BOUNDED_LIFETIME}
-    existing = _nonzero_names(src, cls, "existing", lambda v: v > 0.0) & bounded if bounded else set()
     errors: list[str] = []
-    for ent in sorted(set(methods) | existing):
-        method = methods.get(ent, "not_allowed")
+    for ent in sorted(methods):
+        method = methods[ent]
         why = None
         if ent not in with_payback and method not in _NO_INVEST and ent in invest_cost:
-            why, name = f"it can invest (invest_method {method}) and has an invest_cost", LIFETIME_TECHNICAL
+            why = f"it can invest (invest_method {method}) and has an invest_cost"
         elif ent not in with_payback and method not in _NO_RETIRE and ent in salvage:
-            why, name = f"it can retire (invest_method {method}) and has a {NET_SALVAGE_VALUE}", LIFETIME_TECHNICAL
-        elif ent not in with_technical and ent in bounded and (method != "not_allowed" or ent in existing):
-            what = "invests or retires" if method != "not_allowed" else "has existing capacity"
-            why = (f"its lifetime_method is {life_methods.get(ent, default_method)} and it {what}, so its capacity "
-                   "ends after the lifetime")
-            name = LIFETIME_TECHNICAL
+            why = f"it can retire (invest_method {method}) and has a {NET_SALVAGE_VALUE}"
         if why is not None:
-            errors.append(f"{cls} '{ent}' has no {name}, but {why}. Give the {name} in years.")
+            errors.append(f"{cls} '{ent}' has no {LIFETIME_TECHNICAL}, but {why}. Give the {LIFETIME_TECHNICAL} in "
+                          "years.")
     return errors
 
 
@@ -2632,10 +2679,13 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
     capacity never reaches an end of life, so there is nothing to extend: W-0225)."""
     entities_with = _entities_with(src, cls)
     cost, years = entities_with(LIFE_EXTENSION_COST), entities_with(LIFE_EXTENSION_YEARS)
+    with_life = entities_with(LIFETIME_TECHNICAL)
     db = getattr(src, "_db", src)
-    default_method = str(_definition_default(db, cls, "lifetime_method") or "reinvest_automatic")
+    default_method = str(parameter_definition_default(db, cls, "lifetime_method") or LIFETIME_METHOD_DEFAULT)
     methods = {k[0]: v for k, v in _str_values(src, cls, "lifetime_method").items()}
-    automatic = sorted(e for e in cost | years if methods.get(e, default_method) not in _BOUNDED_LIFETIME)
+    automatic = sorted(e for e in (cost | years) & with_life
+                       if resolve_lifetime_method(methods.get(e, default_method), e in with_life)
+                       not in _BOUNDED_LIFETIME)
     for ent in automatic:
         method = methods.get(ent, default_method)
         given = " and ".join(name for name, ents in ((LIFE_EXTENSION_COST, cost), (LIFE_EXTENSION_YEARS, years))
@@ -2655,6 +2705,27 @@ def _life_extension_pairs(src, cls: str, errors: list[str]) -> None:
         run_warnings.warn_grouped("W-0225", lifeless, cls=cls)
 
 
+def _missing_maxima(src, cls: str, methods: dict[str, str]) -> list[str]:
+    """The entities of *cls* whose ``invest_method`` (*methods*, ``{entity: method}``) reads a maximum
+    (:data:`REQUIRED_MAXIMA`) that the scenario does not give, and the ``cumulative_limits`` ones with neither
+    cumulative limit.  A missing maximum has no meaning of its own: 0 forbids the investment (retirement), ``inf``
+    sets no limit."""
+    given = {name: {pv["entity_byname"][0] for pv in _pv_rows(src, cls, name) if pv["type"] is not None}
+             for name in (*REQUIRED_MAXIMA, "cumulative_max_capacity", "cumulative_min_capacity")}
+    errors = []
+    for ent, method in sorted(methods.items()):
+        for name in REQUIRED_MAXIMA:
+            if method in LIMIT_METHODS[name] and ent not in given[name]:
+                what = "investment" if name.startswith("invest") else "retirement"
+                errors.append(f"{cls} '{ent}' has invest_method {method}, which reads {name}, but the scenario gives "
+                              f"no {name}. Give it a value: 0 forbids the {what}, inf sets no limit.")
+        if method in LIMIT_METHODS["cumulative_max_capacity"] and not (
+                ent in given["cumulative_max_capacity"] or ent in given["cumulative_min_capacity"]):
+            errors.append(f"{cls} '{ent}' has invest_method {method}, which needs cumulative_max_capacity and / or "
+                          "cumulative_min_capacity, but the scenario gives neither. Give the limit (inf: no limit).")
+    return errors
+
+
 def validate_basic_sanity(src) -> None:
     """Values that make no sense, or are almost surely a typing mistake (#170).
 
@@ -2670,12 +2741,15 @@ def validate_basic_sanity(src) -> None:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
       applies to every period, a period that only one of the two names is not compared), ``invest_min/max_total``,
       ``retire_min/max_total`` (unit, connection, node, group); the problem would be infeasible;
+    * a maximum the entity's ``invest_method`` reads and the scenario does not give (:func:`_missing_maxima`):
+      ``invest_max_period``, ``retire_max_period``, ``invest_max_total``, ``retire_max_total``, or for
+      ``cumulative_limits`` neither ``cumulative_max_capacity`` nor ``cumulative_min_capacity`` (unit, connection,
+      node, group; a storage under its node's name); 0 and ``inf`` are values;
     * ``lifetime_technical`` or ``payback_time`` ≤ 0 on a unit / connection / node that can invest or retire
       (``invest_method`` other than ``not_allowed``): the investment would be charged for no years.
-    * no ``lifetime_technical`` on a unit / connection / node whose annuity or lifetime window needs it
-      (:func:`_missing_lifetime`): investing with an ``invest_cost`` or retiring with a ``net_salvage_value``
-      (without ``payback_time``), or a ``lifetime_method`` ``reinvest_choice`` / ``no_reinvestment`` with
-      investment, retirement or ``existing``;
+    * no ``lifetime_technical`` on a unit / connection / node whose annuity needs it (:func:`_missing_lifetime`):
+      investing with an ``invest_cost`` or retiring with a ``net_salvage_value`` (without ``payback_time``); without
+      a ``lifetime_technical`` the capacity never reaches an end of life, whatever its ``lifetime_method``;
     * ``discount_rate`` < 0 (unit / connection / node); 0 is the straight-line annuity.
     * ``life_extension_years`` ≤ 0 (charged for no years), ``life_extension_cost`` < 0, only one of the two on an
       entity, or either on a ``reinvest_automatic`` entity (:func:`_life_extension_pairs`; an extension needs both,
@@ -2764,6 +2838,8 @@ def validate_basic_sanity(src) -> None:
                             f"{lo} or raise {hi}.")
                         break
 
+    for cls in ("unit", "connection", "node", "group"):
+        errors.extend(_missing_maxima(src, cls, methods[cls]))
     for cls in ("unit", "connection", "node"):
         investing = {e for e, m in methods[cls].items() if m != "not_allowed"}
         for name in (LIFETIME_TECHNICAL, PAYBACK_TIME):
@@ -2804,7 +2880,7 @@ def warn_profiles_as_percent(src, provider) -> None:
 
     db = getattr(src, "_db", src)
     authored = _str_values(src, "unit__node__profile", "profile_method")
-    default = _definition_default(db, "unit__node__profile", "profile_method")
+    default = parameter_definition_default(db, "unit__node__profile", "profile_method")
     limiting = {ent["entity_byname"][2] for ent in db.find_entities(entity_class_name="unit__node__profile")
                 if authored.get(tuple(ent["entity_byname"]), str(default)) in ("upper_limit", "fixed")}
     if not limiting:
@@ -3223,6 +3299,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
     for (cls, par), takes_time in sorted(_period_axis_params().items()):
         for pv in _pv_rows(src, cls, par):
+            if is_projected(pv):
+                continue  # a storage's value on its node: checked (and named) as the storage's own row
             kind = pv["type"]
             entity = ", ".join(str(b) for b in pv["entity_byname"])
             where = f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}')"

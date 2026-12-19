@@ -11,7 +11,7 @@ left the connection two-way.
 
 Fixtures (JSON, never a checked-in .sqlite): ``case14_dc_power_flow.json`` ``dc_opf_test``; ``tests.json``
 network chain with a group ``gwe`` over west and east overriding west_east (regular) to ``unidirectional``
-and to ``exact``.
+and to ``exclusive_mip``.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ def cases(tmp_path_factory) -> dict:
     out = {}
     url, scen = make_db(tmp_path_factory, alt="gto_case14", values=[], base_chain=["base"], fixture_json=CASE14)
     out["case14"] = (url, scen, list(run(tmp_path_factory, url, scen).values())[-1])
-    for method in ("unidirectional", "exact"):
+    for method in ("unidirectional", "exclusive_mip"):
         ents, vals = _group(method)
         url, scen = make_db(tmp_path_factory, alt=f"gto_{method}", values=vals, base_chain=NET, entities=ents)
         out[method] = (url, scen, list(run(tmp_path_factory, url, scen).values())[-1])
@@ -55,7 +55,7 @@ def _connection_methods(step, url: str, scenario: str) -> tuple[dict, dict]:
     return engine, derived
 
 
-@pytest.mark.parametrize("case", ["case14", "unidirectional", "exact"])
+@pytest.mark.parametrize("case", ["case14", "unidirectional", "exclusive_mip"])
 def test_classifier_applies_group_override(cases, case) -> None:
     """The engine classifier's connection methods equal the input derivation's override-aware
     ``input/process_method``."""
@@ -63,7 +63,7 @@ def test_classifier_applies_group_override(cases, case) -> None:
     engine, derived = _connection_methods(step, url, scen)
     assert engine == derived
     expected = {"case14": "method_2way_1var_off", "unidirectional": "method_1way_1var_off",
-                "exact": "method_2way_2var_MIP_exclude"}[case]
+                "exclusive_mip": "method_2way_2var_MIP_exclude"}[case]
     conn = "line_10_11" if case == "case14" else "west_east"
     assert engine[conn] == expected
 
@@ -101,9 +101,9 @@ def test_conflicting_group_overrides_raise(tmp_path_factory) -> None:
     from flextool.engine.input._spinedb_reader import SpineDbReader
     from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
 
-    ents, vals = _two_groups("unidirectional", "exact")
+    ents, vals = _two_groups("unidirectional", "exclusive_mip")
     url, scen = make_db(tmp_path_factory, alt="gto_conflict", values=vals, base_chain=NET, entities=ents)
-    with pytest.raises(FlexToolConfigError, match=r"west_east \(gwe: unidirectional, gwe2: exact\)"):
+    with pytest.raises(FlexToolConfigError, match=r"west_east \(gwe: unidirectional, gwe2: exclusive_mip\)"):
         _classify_process_method(SpineDbReader(url, scen))
     with pytest.raises(FlexToolConfigError, match="west_east"):
         run(tmp_path_factory, url, scen)

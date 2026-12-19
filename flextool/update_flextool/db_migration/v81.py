@@ -191,7 +191,7 @@ def _v81_superseded() -> dict[tuple[str, str], tuple[str | None, str]]:
     """``{(class, name): (default, description)}``: the default and description pairs of v81 definitions that
     FlexTool shipped and has since superseded (the current pair is in :func:`_v81_definitions`; for a definition
     that v81 does not add, only the description of :func:`_v81_texts` is current and the default stays).  A
-    database at 81 that has exactly such a pair gets the current one (:func:`_refresh_head_schema`)."""
+    database at 81 that has exactly such a pair gets the current one (:func:`_v81_refresh`)."""
     out: dict[tuple[str, str], tuple[str | None, str]] = {}
     for cls, (cap, _what, per) in _V81_CAPACITY.items():
         out[(cls, "end_of_life_method")] = (V81_SUPERSEDED_END_OF_LIFE_METHOD_DEFAULT,

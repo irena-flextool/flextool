@@ -17,7 +17,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import align_join_dtypes, rename_to_axis
-from flextool.engine.input._param_shapes import drop_no_limit_rows, without_no_limit_rows
+from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._common import _entity_rows, _has_rows, _var_view, dispatch_periods
 

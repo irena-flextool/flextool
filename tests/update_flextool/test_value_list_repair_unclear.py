@@ -51,7 +51,7 @@ def _checklist(path: Path, add: tuple[str, ...], values: dict[str, str] | None =
             value, typ = to_database(member)
             db.add_list_value(parameter_value_list_name="invest_methods", value=value, type=typ, index=top + k)
         value, typ = to_database("not_allowed")
-        for cls in ("unit", "connection", "node"):
+        for cls in ("unit", "connection", "storage"):
             d = db.get_item("parameter_definition", entity_class_name=cls, name="invest_method")
             db.update_parameter_definition(id=d["id"], default_value=value, default_type=typ)
         for entity, member in (values or {}).items():

@@ -62,7 +62,7 @@ in the same process; their `_run.log` holds only FlexTool's own console output.
 
 | CLI module | Purpose |
 |---|---|
-| `flextool.cli.cmd_read_tabular_input` | Parse Excel/ODS/CSV using JSON specification &rarr; write Spine DB |
+| `flextool.cli.cmd_read_tabular_input` | Replace an input database by a workbook of any FlexTool format (or a folder of 3.x CSV files), at the current data version |
 | `flextool.cli.cmd_read_self_describing_tabular_input` | Read self-describing Excel with embedded metadata &rarr; Spine DB |
 | `flextool.cli.cmd_read_old_flextool` | Import old FlexTool v2 .xlsm files &rarr; Spine DB |
 
@@ -71,6 +71,7 @@ in the same process; their `_run.log` holds only FlexTool's own console output.
 | Script | CLI module | Purpose |
 |---|---|---|
 | `migrate_database.py` | `flextool.cli.cmd_migrate_database` | Upgrade DB schema to latest version |
+| &mdash; | `flextool.cli.cmd_extensions` (`flextool-extensions`) | Create a new database with a choice of extensions, list and add extensions ([Database extensions](#database-extensions)) |
 | &mdash; | `flextool.cli.cmd_export_to_tabular` | Export Spine DB &rarr; Excel (.xlsx) |
 | `update_flextool.py` | `flextool.cli.cmd_update_flextool` | Git pull + project migration |
 | &mdash; | `flextool.cli.cmd_time_runs` (`flextool-time-runs`) | Time scenario runs phase by phase ([Check that exercises run fast enough](#check-that-exercises-run-fast-enough)) |
@@ -84,8 +85,10 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-gui` | `flextool.gui.__main__:main` |
 | `flextool-read-old` | `flextool.cli.cmd_read_old_flextool:main` |
 | `flextool-migrate-database` | `flextool.cli.cmd_migrate_database:main` |
+| `flextool-extensions` | `flextool.cli.cmd_extensions:main` (create a new database with core only or a choice of extensions, list and add extensions: [Database extensions](#database-extensions)) |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
 | `flextool-repair-value-list` | `flextool.cli.cmd_repair_value_list:main` (repair a database that warning W-0490 names, and restore method parameter defaults an old upgrade left empty: [Repairing a value list](#repairing-a-value-list-w-0490)) |
+| `flextool-flatten-storages` | `flextool.cli.cmd_flatten_storages:main` (convert old storages, a storage node with one connection or with a charging and / or a discharging unit, into built-in storages in a copy of the database: [Converting existing storages](reference/storages.md#converting-existing-storages)) |
 | `flextool-project` | `flextool.cli.cmd_project_package:main` |
 | `flextool-time-runs` | `flextool.cli.cmd_time_runs:main` |
 | `flextool-trust-workspace` | `flextool.cli.cmd_trust_workspace:main` (trust a workspace's or project's solver option files on this computer: [Which option folders are trusted](solvers/index.md#which-option-folders-are-trusted)) |
@@ -395,9 +398,14 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
-### Import with specification file
+### Import a workbook of any format
 
-The older format uses a separate JSON specification file to define how Excel/ODS/CSV columns map to database entities.
+`flextool-read-tabular-input` replaces the data of an input database by a workbook, as the FlexTool window converts
+one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
+CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
+data version and only then puts it in place of the target (a missing target is created; after a failed step the
+target is unchanged; a frozen target is refused).  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+--tabular-file-path` run it.
 
 ```bash
 python -m flextool.cli.cmd_read_tabular_input \
@@ -407,10 +415,10 @@ python -m flextool.cli.cmd_read_tabular_input \
 
 | Argument | Description |
 |---|---|
-| `target_db_url` | URL to FlexTool input database |
-| `--tabular-file-path PATH` | Path to Excel or ODS input file |
-| `--csv-directory-path PATH` | Path to directory containing CSV input files |
-| `--migration-follows` | Accept version mismatch (migration will run after import) |
+| `target_db_url` | The input database (a local sqlite file) |
+| `--tabular-file-path PATH` | A FlexTool workbook (xlsx, ods, or a FlexTool 2.x xlsm) |
+| `--csv-directory-path PATH` | A folder of input CSV files in the FlexTool 3.x format |
+| `--migration-follows` | For the FlexTool window: the target is a prepared v25 database that the caller migrates after; only the 3.x specification reader runs |
 
 ### Import old FlexTool v2 files
 
@@ -466,7 +474,7 @@ Sensitivity overrides that the sensitivity import does not translate are listed 
 
 **Online variables and minimum load.** With `use online` 1, a unit with a `min load`, a `startup cost` or a min up / down time gets online variables, as in FlexTool 2: `startup_method` linear, its `min_load` and `startup_cost`, and `minimum_time_method` for its times. Its `conversion_method` is `min_load_efficiency` (with `efficiency_at_min_load`) when `eff at min load` is set and differs from `efficiency`, else `constant_efficiency`; the minimum load applies either way. With `use online` 0 FlexTool 2 has no online variables and ignores `eff at min load`, and so does the import (min up / down times are kept with `minimum_time_method` none). A storage unit gets these on its discharger. FlexTool 2 leaves online variables, minimum load, start-ups and reserves out of its investment run; FlexTool 4 keeps them in the investment solve too, so the investments take them into account (the report names the units and reserves). A sensitivity of `use online` or of a unit type's `min load`, `eff at min load`, `efficiency`, `startup cost`, `min uptime (h)` or `min downtime (h)` sets the unit's online parameters for that scenario in the same way. So does a `min load` or `efficiency` sensitivity on the `units` sheet, which FlexTool 2 ignored (it reads them only from `unit_type`); the report lists these.
 
-**Storage units.** A unit with `eff charge` becomes a charger (grid to a storage node), the storage node and a discharger (storage node to grid). FlexTool 2 limits the charge from the grid to the unit's capacity; a FlexTool 4 unit's capacity is on its output side, so the charger's output gets `capacity_max_coeff` = `eff charge`, below or above 1 (the grid-side charge is then at most the capacity, and so is its ramp). The `fixed cost/kW/year` goes to the discharger, which has the unit's capacity and investment. Only a storage with an inflow series may spill (`penalty_down` 0), as in FlexTool 2; other storage nodes get the loss of load penalty.
+**Storage units.** A unit with `eff charge` becomes a charger (grid to a storage node), the storage node and a discharger (storage node to grid). The upgrade to the current data version makes each storage node a *node_is_the_storage* storage of the same name (the storage size moves to its `unit_size_energy` and `number_of_existing_storages`); `flextool-flatten-storages` can then convert a charger and discharger pair into a built-in storage when the two are one flow capacity with one efficiency (see [Storages](reference/storages.md#converting-existing-storages)). FlexTool 2 limits the charge from the grid to the unit's capacity; a FlexTool 4 unit's capacity is on its output side, so the charger's output gets `capacity_max_coeff` = `eff charge`, below or above 1 (the grid-side charge is then at most the capacity, and so is its ramp). The `fixed cost/kW/year` goes to the discharger, which has the unit's capacity and investment. Only a storage with an inflow series may spill (`penalty_down` 0), as in FlexTool 2; other storage nodes get the loss of load penalty.
 
 **Node-level capacity margin and non-synchronous share.** A gridNode `capacity margin (MW)` or `non synchronous share` goes to a group `<node>_group` with that one node (FlexTool 2's node equations are its nodeGroup equations over one node), with the same settings as a nodeGroup's. If the workbook already has a grid or nodeGroup of that name, the report says the values were not carried over. A gridNode sensitivity of either goes to that group; for a node without a value in the workbook it is reported.
 
@@ -507,9 +515,48 @@ flextool-migrate-database input.sqlite
 
 A migration is all or nothing. Before the first step it copies the database to `<database>.premigration.bak` in the same folder, so that folder needs free space as large as the database (without it the database is not migrated, and the message says so). When a step fails or the migration is cancelled (Ctrl+C), that copy is moved back over the database in one rename, so the database is exactly as it was; after a completed migration the copy is deleted. The same holds for `flextool-run --migrate`, `execute_flextool_workflow.py`, `flextool-update` and the FlexTool window. Only a migration that is killed outright, or a restore that fails, leaves the copy: the console names it and says how to put it back (close the programs that use the database, delete the database and rename the `.premigration.bak` file to the database's name). The next migration of that database refuses to start while the copy is there (the commands exit with code 1), names the copy and when it was made, and says how to go on, so the original is never overwritten: put the copy back as above, or delete it once the database is known to be good. A database already at the current version has nothing to migrate and is not held up by a leftover copy. On Windows, when another program holds the database open, the copy is written over it instead of renamed (the console says so).
 
-The model run (`flextool-run`, `run_flextool.py`, `python -m flextool.cli.cmd_run_flextool`) does not run a database that is not at the current FlexTool version: it stops with a message naming this command. With `--migrate` it migrates the database first, the same way as this command: a frozen database is not migrated, and the run stops with the frozen message and exit code 2. Runs started at the same time with `--migrate` on one database migrate it once: the migration holds a lock on `<database>.migrate.lock` next to the database (the file stays there; it can be deleted when no run is starting), and the other runs print "Waiting for another migration of <database> ...", wait for it and then find the database current. Every in-place migration takes this lock: this command, the Toolbox **Migrate database** tool, the FlexTool window's refresh, `--migrate` and `execute_flextool_workflow.py`. A database that is already current does not wait for the lock and gets no lock file. On Windows a run waits for the lock at most 10 minutes (set `FLEXTOOL_MIGRATION_LOCK_TIMEOUT` to a number of seconds to change it; it is not read on Linux or macOS) and then stops with a message naming the lock file. A file system without file locks (some network mounts) stops the migration with a message: copy the database to a local folder. On a network folder that several machines share, the lock may only coordinate runs on one machine (CIFS, NFS mounted with `local_lock`): start the migration from one machine first. The settings databases (`--settings-db-url`, the output database) are not migrated. `execute_flextool_workflow.py` migrates the input database before it runs the model, the FlexTool window migrates its input sources when it refreshes them, and the Spine Toolbox workflow runs its **Migrate database** tool before FlexTool.
+The model run (`flextool-run`, `run_flextool.py`, `python -m flextool.cli.cmd_run_flextool`) does not run a database that is not at the current FlexTool version: it stops with a message naming this command. With `--migrate` it migrates the database first, the same way as this command: a frozen database is not migrated, and the run stops with the frozen message and exit code 2. Runs started at the same time with `--migrate` on one database migrate it once: the migration holds a lock on `<database>.migrate.lock` next to the database (the file is removed when the migration ends; the FlexTool window also removes one left by a crash or by FlexTool 4.7 and older when no one holds it), and the other runs print "Waiting for another migration of <database> ...", wait for it and then find the database current. Every in-place migration takes this lock: this command, the Toolbox **Migrate database** tool, the FlexTool window's refresh, `--migrate` and `execute_flextool_workflow.py`. A database that is already current does not wait for the lock and gets no lock file. On Windows a run waits for the lock at most 10 minutes (set `FLEXTOOL_MIGRATION_LOCK_TIMEOUT` to a number of seconds to change it; it is not read on Linux or macOS) and then stops with a message naming the lock file. A file system without file locks (some network mounts) stops the migration with a message: copy the database to a local folder. On a network folder that several machines share, the lock may only coordinate runs on one machine (CIFS, NFS mounted with `local_lock`): start the migration from one machine first. The settings databases (`--settings-db-url`, the output database) are not migrated. `execute_flextool_workflow.py` migrates the input database before it runs the model, the FlexTool window migrates its input sources when it refreshes them, and the Spine Toolbox workflow runs its **Migrate database** tool before FlexTool.
 
 A frozen database older than this FlexTool (or at the current version but with an older SpineDB schema) is refused with exit code 2 and a message naming the two options: `--copy-to NEW.sqlite` migrates a copy (the copy is not frozen; it records the label, the old version and the SHA-256 of the frozen file it was made from) and `--allow-migrate-frozen` migrates the frozen file itself. A frozen database that is already current, or newer than this FlexTool, is left unchanged, also with `--allow-migrate-frozen`. If FlexTool cannot read the file to check for the marker (another program holds a lock on it), it does not migrate it and says so. `flextool-update` skips frozen databases and lists them, and `execute_flextool_workflow.py` stops on one.
+
+### Database extensions
+
+Some parts of the data structure are extensions: a database has them only when it uses them, so that it lists fewer
+classes and parameters. A database without an extension runs as a database with it in which none of its parameters
+has a value. The extensions:
+
+| Extension | What it holds |
+|---|---|
+| `user_constraints` | The `constraint` class with its parameters, and every `constraint_*_coeff` parameter of units, connections, storages and their flows |
+| `reserves` | The `reserve` and `upDown` classes, the `reserve__upDown__group`, `reserve__upDown__unit__node`, `reserve__upDown__connection__node` and `reserve__upDown__storage` classes with their parameters, and the non-synchronous limits (`has_non_synchronous`, `non_synchronous_limit`, `penalty_non_synchronous`, `is_non_synchronous`) |
+| `complex_investments` | Complex investments and retirements: the *retire_…*, *invest_retire_…* and *cumulative_limits* entries of `invest_method`, the retirement limits, `cumulative_max_capacity` / `cumulative_min_capacity`, `lifetime_method`, `end_of_life_method`, `life_extension_cost` / `life_extension_years`, `net_salvage_value`, `construction_lead_time` / `construction_lead_time_method`, `payback_time`, the age of existing capacity (`age_at_model_start`, `build_year` and the model's `start_year`), the group's `invest_method` and investment, retirement and cumulative limits, the capacity margin and the energy margin (plain investment, `lifetime_technical` and the discount rates are core; without the extension a constant `existing` is new at the model start, and a period map of `existing` describes a declining fleet) |
+| `stochastics` | Stochastics: the solve's `stochastic_branches`, `dispatch_realization_method` and `invest_solve_branching_method`, and the group's `include_stochastics` (without it a stochastic-time value is not read per forecast) |
+| `complex_solves` | Complex solves: Benders decomposition (`decomposition`, `benders_max_iter`, `benders_tolerance`, `benders_in_out_weight`, the group's `decomposition_method`), representative periods (`representative_period_weights`, `representative_period_storage_window`, the group's `use_for_representative_periods`, the `*_blended_weights` entries of `storage_binding_method`), the detail reduction of a solve (`reduce_unit_detail_method`, `reduce_system_detail_method`), market stages (the `market_design` entry of `solve_mode`, `market_stages`, `decision_offset`, `lead_time`, `fixing_duration`, `fixes`) (rolling and nested solves are core, with the storage and CO2 plans an upper solve hands down: `plans_to_lower_solve_periods`). The representative-periods tool installs it |
+| `transfer_physics` | DC power flow: the connection's `reactance`, the group's `transfer_method`, `base_MVA`, `reference_node` and `candidate_precapacity_to_avoid_big_m` (the connection's `transfer_method` and `is_DC` are core) |
+
+A database upgraded from an earlier FlexTool, and the example databases, have every extension. A new database has
+every extension unless it is created with fewer:
+
+```bash
+flextool-extensions new input.sqlite                                  # every extension
+flextool-extensions new input.sqlite --core-only                      # no extension
+flextool-extensions new input.sqlite --extensions user_constraints    # these (and the ones they need)
+flextool-extensions list input.sqlite                                 # [x] installed, [ ] not
+flextool-extensions add input.sqlite user_constraints                 # add later
+```
+
+`add` writes the extension's classes, parameters and value-list entries as this FlexTool has them, and records the
+extension in the database (a `flextool_extension:<name>` row of its `metadata` table, which travels with the file).
+A parameter the database already has keeps its fields; only a description that mentions the added extension's parameters is updated, and only where it is still FlexTool's text. The database must be at this FlexTool's version (migrate
+it first) and not frozen. An extension cannot be removed. `python -m flextool.update_flextool.initialize_database
+flextool/schemas/spinedb_schema.json NEW.sqlite` and `flextool-read-matpower` (with its default template) take the same
+`--core-only` and `--extensions` options (they apply only to FlexTool's schema, not to another template;
+`flextool-read-matpower` always adds `transfer_physics`, since the case is a DC power flow); the
+other imports create databases with every extension, except a FlexTool Excel workbook, which keeps the extensions
+of the database it was exported from and adds any extension whose data it holds ([Excel as input/output](excel_interface.md#round-trip-and-version-control)). A later upgrade of the database changes only the extensions it
+has. A description that mentions parameters of an extension reads differently in a database without it, and adding
+the extension updates it (unless it was edited). The AI assistant's tools say when a class or parameter belongs to
+an extension the input source does not have. The GUI does the same: see [Database extensions in the GUI](flextool_gui_interface.md#database-extensions).
 
 ### Freeze a released database
 

@@ -112,7 +112,8 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "process_source_sink_ramp_limit_source_down",
     "process_source_sink_ramp_cost",
     # Online / UC.
-    "process_online", "process_online_linear", "process_online_integer", "process_exact", "relax_integrality",
+    "process_online", "process_online_linear", "process_online_integer", "process_exact",
+    "relax_integrality",
     "process_minload", "process_min_load_eff",
     "p_online_dt", "pdt_online_linear", "pdt_online_integer",
     "pdt_uptime_set", "pdt_downtime_set",
@@ -155,7 +156,7 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync",
     # Capacity-margin periods: constant within one solve's rolls; a height change forces a cold rebuild.
     "period_invest",
-    "group_node", "process_unit",
+    "group_node", "group_follow_node", "process_unit",
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
     # Reserves.
@@ -219,6 +220,8 @@ def _fingerprint(data: "FlexData") -> tuple:
     # constraint family in/out — track it explicitly.
     out.append(("p_nested_solve_first",
                 getattr(data, "p_nested_solve_first", None)))
+    # The window of the representative-period storage bounds sets how many envelope variables each block has.
+    out.append(("rp_storage_window", getattr(data, "rp_storage_window", None)))
     # The storage nodes that continue from a carried state swap their start rows (fix_start pin / carry terms).
     carry = getattr(data, "p_roll_continue_state", None)
     out.append(("storage_carried_nodes",

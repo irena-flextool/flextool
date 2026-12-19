@@ -23,7 +23,7 @@ Handoff-side (handoff_writers.py):
 
   * ``p_entity_unitsize.csv``                            (loop-invariant)
   * ``solve__p_entity_pre_existing.csv``                 (loop-invariant)
-  * ``node__storage_nested_fix_method.csv``              (loop-invariant)
+  * ``node__storage_nested_method.csv``              (loop-invariant)
   * ``p_node_type.csv``                                  (loop-invariant)
   * ``entity.csv``                                       (loop-invariant)
   * ``entityDivest.csv``                                 (loop-invariant)
@@ -74,7 +74,7 @@ _PHASE_G_TARGETS = (
     # handoff_writers.py targets
     "p_entity_unitsize.csv",
     "solve__p_entity_pre_existing.csv",
-    "node__storage_nested_fix_method.csv",
+    "node__storage_nested_method.csv",
     "p_node_type.csv",
     "entity.csv",
     "entityDivest.csv",

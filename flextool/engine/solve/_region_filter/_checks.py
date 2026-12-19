@@ -216,6 +216,19 @@ def _validate_feature_groups_in_one_region(
             regions = sorted({region_of[n] for n in members.get(g, ()) if n in region_of})
             if len(regions) > 1:
                 errors.append(f"{what} group {g!r} has nodes in regions {', '.join(regions)}")
+    # A storage_balance_window or max holding time group sums the states of its storages: split between regions, each
+    # region would hold its own part of the sum.
+    window_members = getattr(data, "group_storage_member", None)
+    if window_members is not None and any(
+            getattr(data, f, None) is not None for f in ("pg_storage_balance_window", "pg_storage_max_advance_time",
+                                                          "pg_storage_max_delay_time")):
+        stores: dict[str, set[str]] = {}
+        for g, n in window_members.select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)).iter_rows():
+            stores.setdefault(g, set()).add(n)
+        for g in sorted(stores):
+            regions = sorted({region_of[n] for n in stores[g] if n in region_of})
+            if len(regions) > 1:
+                errors.append(f"storage window group {g!r} has storages in regions {', '.join(regions)}")
     limit_groups = _limit_groups(data)
     max_errors: list[str] = []
     ge = data.group_entity
@@ -259,7 +272,7 @@ def _validate_feature_groups_in_one_region(
 def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
                                        region_master: pl.DataFrame,
                                        in_master: "frozenset[str] | set[str]" = frozenset()) -> None:
-    """Raise when a connection severed by the split has online variables, the exact transfer method or reserve.
+    """Raise when a connection severed by the split has online variables, the exclusive_mip transfer method or reserve.
 
     A severed connection is replaced by half-flows (other processes) in the regions, so its own rows are gone:
     its online status and direction switch would be free columns without flow rows, and its reserve (limited by
@@ -282,7 +295,7 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
             "of the line in one region, or take the nodes out of the dc_power_flow_with_angles group.")
     checks = (("a startup_method (online variables)",
                [getattr(data, "process_online_linear", None), getattr(data, "process_online_integer", None)]),
-              ("the exact transfer method", [getattr(data, "process_exact", None)]),
+              ("the exclusive_mip transfer method", [getattr(data, "process_exact", None)]),
               ("reserve", [getattr(data, "process_reserve_upDown_node_active", None)]))
     problems = []
     for what, frames in checks:
@@ -293,7 +306,7 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     if problems:
         raise FlexToolConfigError(
             "Benders decomposition: connection(s), or unit(s) with one input and one output, between regions (or "
-            "between a region and the master) cannot have online variables, the exact transfer method or reserve, "
+            "between a region and the master) cannot have online variables, the exclusive_mip transfer method or reserve, "
             "because the split replaces them with half-flows in each region: " + "; ".join(problems) + ".  Remove "
             "these from the connections or units, put both of their nodes in one region, or leave them out of the "
             "solve (reduce_system_detail_method "
@@ -308,11 +321,61 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
             "constraint.")
 
 
-#: The flowGroup flow limits (``_cumulative_invest``: maxCumulative_flow_*, maxInstant_flow, ...): Params ``(g, ...)``.
+#: The CO2 frames keyed by an arc ``(p, source, sink)`` and a CO2 group ``g``: ``(field, CO2 term, emission?)``.  An
+#: emission and a removal credit of the same term pair up on one arc (a fuel connection inside a CO2 group).
+_CO2_ARC_FIELDS: tuple[tuple[str, str, bool], ...] = (
+    ("flow_from_co2_priced", "CO2-priced", True), ("flow_from_co2_priced_noEff", "CO2-priced", True),
+    ("flow_to_co2_priced", "CO2-priced", False),
+    ("flow_from_co2_capped", "CO2-capped (period)", True), ("flow_from_co2_capped_noEff", "CO2-capped (period)", True),
+    ("flow_to_co2_capped", "CO2-capped (period)", False),
+    ("flow_from_co2_capped_total", "CO2-capped (total)", True),
+    ("flow_from_co2_capped_total_noEff", "CO2-capped (total)", True),
+    ("flow_to_co2_capped_total", "CO2-capped (total)", False),
+)
+
+
+def _validate_co2_on_severed_arcs(data: FlexData, severed: pl.DataFrame | None, where: str) -> None:
+    """Raise when a CO2 term (priced or capped, emission or removal credit) on an arc the split severs (an arc between
+    two regions or between a region and the Benders master: *severed*, ``(p, source, sink)`` rows; *where* names the
+    kind for the message) would be lost.  Each region holds only a half-flow of such an arc, and neither the regions
+    nor the master keep a CO2 row for it.
+
+    An arc with both an emission and a removal credit of the same term, group and commodity (a connection whose two
+    nodes are in the CO2 group: what it draws from one node it delivers to the other) is accepted: the two cancel
+    in the whole model up to the CO2 of the connection's losses, which is the part the decomposition leaves out.
+    Every other CO2 row on a severed arc is refused, naming the unit or connection and the CO2 group."""
+    if severed is None or severed.height == 0:
+        return
+    arcs = {(str(p), str(s), str(k)) for p, s, k in severed.select("p", "source", "sink").iter_rows()}
+    sides: dict[tuple[str, str, str, str, str, str], set[bool]] = {}
+    for fld, term, emission in _CO2_ARC_FIELDS:
+        frame = getattr(data, fld, None)
+        if frame is None or frame.height == 0:
+            continue
+        for p, s, k, c, g in frame.select(pl.col("p", "source", "sink", "c", "g").cast(pl.Utf8)).iter_rows():
+            if (p, s, k) in arcs:
+                sides.setdefault((p, s, k, g, c, term), set()).add(emission)
+    hits = sorted({(p, s, k, g, f"{term} {'emission' if kinds == {True} else 'removal credit'}")
+                   for (p, s, k, g, _c, term), kinds in sides.items() if len(kinds) == 1})
+    if hits:
+        from flextool.engine.solve._region_filter._arcs import _unit_names
+
+        units = _unit_names(data)
+        raise FlexToolConfigError(
+            f"Benders decomposition: CO2 term(s) on a flow the split cuts ({where}): "
+            + "; ".join(f"{'unit' if p in units else 'connection'} {p} {s}→{k} ({what} of CO2 group {g!r})"
+                        for p, s, k, g, what in hits)
+            + ".  Each side holds only half of such a flow, so its CO2 cost, cap term or removal credit would be "
+            "lost.  Put both nodes of the unit or connection in one region, put both in the CO2 group (its emission "
+            "and credit then cancel), or solve the model without Benders decomposition.")
+
+
+#: The flowGroup flow limits (``_cumulative_invest``: maxCumulative_flow_*, maxInstant_flow, ...; ``_window_rows``:
+#: maxWindow_flow, ...): Params ``(g, ...)``.
 _FLOW_LIMIT_PARAM_FIELDS: tuple[str, ...] = (
     "p_group_max_cumulative_flow", "p_group_min_cumulative_flow",
     "pd_max_cumulative_flow", "pd_min_cumulative_flow",
-    "pdt_max_instant_flow", "pdt_min_instant_flow",
+    "pdt_max_instant_flow", "pdt_min_instant_flow", "pdt_max_window_flow", "pdt_min_window_flow",
 )
 
 
@@ -365,10 +428,10 @@ def _warn_integer_region(region: str, rdata: FlexData) -> None:
     names = sorted(in_region & {str(p) for f in integer_sets
                                 if f is not None and f.height > 0 for p in f.get_column("p").to_list()})
     if names:
-        msg = (f"Benders: region {region} has integer variables (startup_method integer or integer_fix_in_uc, "
-               f"or exact transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
+        msg = (f"Benders: region {region} has integer variables (startup_method integer, "
+               f"or exclusive_mip transfer method: {', '.join(names)}). Benders cuts come from the duals of the region "
                "subproblem, which are not valid for a mixed-integer subproblem; the decomposition may stop at a "
                "wrong solution. Set reduce_unit_detail_method = integers (or a level that contains it) on the solve "
-               "to solve the regions as LPs, or use startup_method linear or linear_fix_in_uc and a non-exact "
+               "to solve the regions as LPs, or use startup_method linear and a non-exact "
                "transfer method in decomposed regions.")
         _logger.warning(f"Warning: {msg}")   # the console handler prints it (once; no extra print)

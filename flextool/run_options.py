@@ -401,6 +401,9 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_RUN_STOP_FILE", "set by the GUI for a calibration / representative-period job and inherited "
              "by its flextool-run supervisors: the file whose appearance stops their engine runs (recorded as "
              "killed); the supervisor leaves it out of the engine's environment"),
+        _dev("FLEXTOOL_TEST_BUILD", "set to 1 by the FlexTool window of a test build (project_paths.TEST_BUILD_TAG "
+             "set) and inherited by the runs it starts: input sources are used through <name>.<tag> copies, results "
+             "go to output_*.<tag> folders; a normal build ignores it"),
         # --- dev: user folders ----------------------------------------------------------------------------
         _dev("FLEXTOOL_USER_HOME", "folder in place of FlexTool's user config and cache folders (config/, cache/); "
              "the test suite sets it for every test"),
@@ -410,6 +413,8 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         # --- test suite -----------------------------------------------------------------------------------
         _test("FLEXTOOL_NATIVE_PARITY_SWEEP", "run the slow parity sweep over every fixture"),
         _test("FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN", "1 rewrites the solver hand-off golden record"),
+        _test("FLEXTOOL_TEST_WATCHDOG_DIR", "folder of the test workers' watchdog files (default <temp>/"
+              "flextool_test_watchdog)"),
         _test("FLEXTOOL_TEST_RSS_BUDGET_MB", "RSS budget of the input-derivation memory test (1500)"),
         _test("FLEXTOOL_TEST_KEYRING_LOG", "set by the root conftest: the file the session's keyring violations go to"),
         _test("FLEXTOOL_TEST_SANDBOX", "set by the root conftest: the session's temp folder that HOME, XDG_* and "

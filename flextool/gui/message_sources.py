@@ -12,10 +12,12 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   (:meth:`~flextool.gui.input_sources.InputSourceManager.list_defaults_findings`), with the same button.  Not
   dismissable and not attention (a note: it opens the list by itself at two project opens per set of empty
   defaults); only the repair tool's part B record ends it.  TODO(v5.0.0): remove with W-0491.
-- ``database_upgraded``: one message per database with a pending upgrade event (posted by :func:`post_upgrades`
-  after a migration run), for the databases that are input sources of the open project.
+- ``database_upgraded``: the pending upgrade events (one per database, posted by :func:`post_upgrades` after a
+  migration run) of the databases that are input sources of the open project, all in one message: the database's
+  own message for one, a grouped message listing each database (``GuiMessage.covers``) for several.
 - ``database_unreadable``: one message per :class:`~flextool.gui.input_sources.PlanningNote` of the latest
-  migration plan (a file whose data version or frozen marker cannot be read).
+  migration plan (a file whose data version or frozen marker cannot be read; in a test build, the original of a test
+  copy that an older test build upgraded).
 - ``solver_defaults_updated``: the open project's pending event (posted when its old solver settings were
   updated); its text is the shared behaviour-change text (:func:`~flextool.gui.settings_io.solver_defaults_message`).
 - ``update_available``: the stored offered FlexTool version, for a PyPI install with the start-up update check on.
@@ -38,6 +40,7 @@ from flextool.gui.messages import (
     MessageCenter,
     MessageSource,
     MessageStore,
+    covers_instance,
     database_key,
     project_key,
 )
@@ -57,6 +60,7 @@ _SOLVER = MESSAGE_SPECS["solver_defaults_updated"]
 _UPDATE = MESSAGE_SPECS["update_available"]
 
 _OLDER_FLEXTOOL = "An older FlexTool may not be able to run it any more."
+_OLDER_FLEXTOOL_THEM = "An older FlexTool may not be able to run them any more."
 _GONE_WHEN_READABLE = ("Close other programs that use it and press Refresh; this message goes away once FlexTool "
                        "can read the file.")
 
@@ -68,8 +72,10 @@ class UpgradeResult:
     *before* / *after*: the data version read before and after (``None`` when it could not be read); *copy_of*:
     the frozen file's name when *path* is its upgraded copy; *messages*: those of ``check_and_upgrade_database``;
     *notices*: the behaviour-change ids whose markers the upgrade added; *undecided*: the units the upgrade could
-    not decide a ``minimum_time_method`` for; *undecided_nodes*: the storage nodes it could not decide a
-    ``storage_start_end_method`` for.
+    not decide a ``minimum_time_method`` for; *undecided_nodes*: the storages it could not decide a
+    ``storage_start_end_method`` for; *undecided_lifetime*: the units, connections and storages (``<class>
+    <name>``) it wrote no ``lifetime_method`` on although they relied on the old default; *kept_copy*: the copy of the database from before the upgrade that the upgrade
+    kept (``<name>.v84.bak``, ``<name>.v84.2.bak`` ...), ``None`` when it kept none.
     """
     name: str
     path: Path
@@ -82,6 +88,8 @@ class UpgradeResult:
     notices: tuple[str, ...] = ()
     undecided: tuple[str, ...] = ()
     undecided_nodes: tuple[str, ...] = ()
+    undecided_lifetime: tuple[str, ...] = ()
+    kept_copy: Path | None = None
 
 
 def post_upgrades(center: MessageCenter | None, results: Iterable[UpgradeResult], run: str) -> None:
@@ -102,7 +110,8 @@ def post_upgrades(center: MessageCenter | None, results: Iterable[UpgradeResult]
         if r.before is not None and r.before == r.after:
             facts["schema"] = True
         old = (pending.get(key) or {}).get("facts") or {}
-        for fact, new in (("notices", r.notices), ("undecided", r.undecided), ("undecided_nodes", r.undecided_nodes)):
+        for fact, new in (("notices", r.notices), ("undecided", r.undecided), ("undecided_nodes", r.undecided_nodes),
+                          ("undecided_lifetime", r.undecided_lifetime)):
             merged = list(dict.fromkeys([*_str_list(old.get(fact)), *new]))
             if merged:
                 facts[fact] = merged
@@ -136,15 +145,27 @@ def _box_line(message: str) -> str:
 
 
 # -- texts -----------------------------------------------------------------------------------------------------------
-def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
-    """Title and paragraphs of a ``database_upgraded`` message, from the facts of its event."""
-    before, after, copy_of = facts.get("from"), facts.get("to"), facts.get("copy_of")
+def _versions(facts: dict) -> str:
+    """``"from data version 80 to 82"`` (or ``"to data version 82"`` when the version before is not known)."""
+    before, after = facts.get("from"), facts.get("to")
     if before is not None and after is not None and before != after:
-        versions = f"from data version {before} to {after}"
-    else:
-        versions = f"to data version {after}" if after is not None else "to the current data version"
-    notes = _notice_paragraphs(_str_list(facts.get("notices")),
-                               [(text, code, _str_list(facts.get(key))) for key, code, text in _UNDECIDED_LISTS])
+        return f"from data version {before} to {after}"
+    return f"to data version {after}" if after is not None else "to the current data version"
+
+
+def _upgrade_notes(facts: dict, of: str | None = None) -> tuple[str, ...]:
+    """The notice paragraphs of one upgrade event (:func:`_notice_paragraphs`, without the closing note)."""
+    return _notice_paragraphs(_str_list(facts.get("notices")),
+                              [(text, code, _str_list(facts.get(key))) for key, code, text in _UNDECIDED_LISTS], of)
+
+
+def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of a ``database_upgraded`` message of one database, from the facts of its event."""
+    copy_of = facts.get("copy_of")
+    versions = _versions(facts)
+    notes = _upgrade_notes(facts)
+    if notes:
+        notes = (*notes, _NOTES_CLOSING)
     if copy_of:
         return "An upgraded copy was added", (
             f"This is an upgraded copy of the frozen database {copy_of} ({versions}), added as a new input "
@@ -157,28 +178,62 @@ def upgraded_text(facts: dict) -> tuple[str, tuple[str, ...]]:
         f"FlexTool upgraded it {versions} so that this FlexTool can run it. {_OLDER_FLEXTOOL}", *notes)
 
 
+def upgraded_group_text(events: Iterable[tuple[str, dict]]) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of the one ``database_upgraded`` message of several databases (*events*: the label and
+    facts of each database's event, in the order to list them): a line per database with its data versions (or
+    its frozen original), then each database's notices with its name in their headings, the closing note once."""
+    events = list(events)
+    lines, notes = [], []
+    for label, facts in events:
+        copy_of = facts.get("copy_of")
+        if copy_of:
+            lines.append(f"{label}: an upgraded copy of the frozen database {copy_of} ({_versions(facts)}), added as "
+                         "a new input source; the frozen file is unchanged")
+        elif facts.get("schema"):
+            lines.append(f"{label}: database format updated")
+        else:
+            lines.append(f"{label}: {_versions(facts)}")
+        notes.extend(_upgrade_notes(facts, of=label))
+    return f"{len(events)} databases were upgraded", (
+        f"FlexTool upgraded these databases so that this FlexTool can run them. {_OLDER_FLEXTOOL_THEM}",
+        "\n".join(lines), *notes, *((_NOTES_CLOSING,) if notes else ()))
+
+
 #: How many undecided units (or nodes) the upgrade message names (the code after the list names them all).
 UNDECIDED_SHOWN = 10
 _UNDECIDED = ("Since the upgrade did not decide the minimum up/down methods for the following units, they are "
               "currently operated without those limits even though they have minimum up/down time parameter "
               "values. Please choose a method to activate the limits.")
-_UNDECIDED_NODES = ("The upgrade could not keep the results of the following nodes unchanged: their "
+_UNDECIDED_NODES = ("The upgrade could not keep the results of the following storages unchanged: their "
                     "storage_start_end_method fixes the storage state at the start or end, but in some scenarios "
                     "they have no storage_state_start or storage_state_end value. A run of such a scenario stops "
                     "with an error. Please add the missing value, or set storage_start_end_method so that it leaves "
                     "that state free (for example fix_nothing).")
+_UNDECIDED_LIFETIME = ("The upgrade did not write lifetime_method on the following units, connections and storages: "
+                       "in some scenarios they take it from another alternative that the written value would "
+                       "override. Where they have no method of their own, their capacity now retires at the end of its "
+                       "lifetime_technical. Please set lifetime_method on them.")
 #: The undecided lists of a ``database_upgraded`` event: (facts key, the code that names them all, paragraph).
-#: W-0231 names the units at each run; the nodes are named by the run's error, after the notice W-0601.
-_UNDECIDED_LISTS = (("undecided", "W-0231", _UNDECIDED), ("undecided_nodes", "W-0601", _UNDECIDED_NODES))
+#: W-0231 names the units at each run; the nodes are named by the run's error, after the notice W-0601; W-0642 names
+#: the lifetime entities at each run.
+_UNDECIDED_LISTS = (("undecided", "W-0231", _UNDECIDED), ("undecided_nodes", "W-0601", _UNDECIDED_NODES),
+                    ("undecided_lifetime", "W-0642", _UNDECIDED_LIFETIME))
 
 
-def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]]]) -> tuple[str, ...]:
+_NOTES_CLOSING = ("Each run names the affected entities in its Notes; delete a note's marker in the database's "
+                  "Metadata tab once checked.")
+
+
+def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]]],
+                       of: str | None = None) -> tuple[str, ...]:
     """The paragraphs naming the behaviour notices an upgrade added (*ids*; unknown ids skipped), results-changing
     ones first, each group a heading and one line per notice (``<code>: <console text>``, in code order); each
     *undecided* list ``(paragraph, code, names)`` with names under the results heading, as its paragraph and the
-    names (capped at :data:`UNDECIDED_SHOWN`) followed by the code.  ``()`` when there are none.  Headings end in
-    ":" and lines have no sentence end, so the group adds one sentence (plus the sentences of each undecided
-    list's paragraph: two for the units, three for the nodes)."""
+    names (capped at :data:`UNDECIDED_SHOWN`) followed by the code.  ``()`` when there are none.  *of*: the
+    database the headings name (``None``: "this model" / "the upgrade", for a database's own message).  Headings
+    end in ":" and lines have no sentence end; the caller adds :data:`_NOTES_CLOSING` (one sentence) after them
+    (plus the sentences of each undecided list's paragraph: two for the units, three for the nodes and for the
+    lifetime entities)."""
     from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS, RESULTS_UNCHANGED
 
     known = sorted((i for i in dict.fromkeys(ids) if i in BEHAVIOUR_TEXTS), key=lambda i: BEHAVIOUR_TEXTS[i][0])
@@ -191,17 +246,15 @@ def _notice_paragraphs(ids: list[str], undecided: list[tuple[str, str, list[str]
     out: list[str] = []
     undecided = [(text, code, names) for text, code, names in undecided if names]
     if changing or undecided:
-        out.append("These FlexTool changes affect the results of this model:")
+        out.append(f"These FlexTool changes affect the results of {of or 'this model'}:")
         if changing:
             out.append(lines(changing))
         for text, code, names in undecided:
             more = len(names) - UNDECIDED_SHOWN
             out += [text, ", ".join(names[:UNDECIDED_SHOWN]) + (f" and {more} more" if more > 0 else "") + f" ({code})"]
     if unchanged:
-        out += ["The upgrade added these behaviour notes:", lines(unchanged)]
-    if out:
-        out.append("Each run names the affected entities in its Notes; delete a note's marker in the database's "
-                   "Metadata tab once checked.")
+        out += [f"The upgrade of {of} added these behaviour notes:" if of else "The upgrade added these behaviour notes:",
+                lines(unchanged)]
     return tuple(out)
 
 
@@ -213,6 +266,10 @@ def unreadable_text(note: PlanningNote) -> tuple[str, tuple[str, ...]]:
             "upgrade. Another program may be using the file, or it may be damaged.",
             _GONE_WHEN_READABLE,
             f"Details: {note.text}")
+    if note.kind == "stale_original":
+        return "An older test build upgraded this file", (
+            note.text,
+            "This message goes away once the original is rebuilt or restored and the list is refreshed.")
     return "FlexTool cannot read this database file", (
         "FlexTool could not read which data version this file has, so it did not upgrade it. The file may be open "
         "in another program, damaged, or not a FlexTool database.",
@@ -235,19 +292,19 @@ def repair_tooltip(os_name: str = os.name) -> str:
 
 
 LIST_DEFAULTS_TITLE = "Method parameter defaults lost in an old upgrade"
-_STORAGE_DEFAULT = "node.storage_start_end_method"
+_STORAGE_DEFAULT = "storage.storage_start_end_method"
 
 
 def list_defaults_text(names: Iterable[str]) -> tuple[str, tuple[str, ...]]:
     """Title and paragraph of a ``list_defaults_lost`` message (W-0491) for the empty bug-reachable *names*: the
-    storage sentence only when ``node.storage_start_end_method`` is among them (the one default that can change
+    storage sentence only when ``storage.storage_start_end_method`` is among them (the one default that can change
     results)."""
     first = "An earlier upgrade left some method parameter defaults of this database empty."
     stays = "This message stays until the repair is recorded."
     if _STORAGE_DEFAULT in set(names):
         return LIST_DEFAULTS_TITLE, (
             f"{first} Results can differ only in storage start and end handling (storage_start_end_method). The "
-            "repair tool makes a repaired copy and lists those storage nodes to check: use \"Copy repair command\" "
+            "repair tool makes a repaired copy and lists those storages to check: use \"Copy repair command\" "
             f"and paste it into a terminal. {stays}",)
     return LIST_DEFAULTS_TITLE, (
         f"{first} Results do not change. The repair tool makes a repaired copy with FlexTool's defaults: use "
@@ -340,18 +397,26 @@ def list_defaults_source(findings: Callable[[], Iterable[tuple[Path, LostDefault
 
 
 def upgraded_source(database_keys: Callable[[], Iterable[str]]) -> MessageSource:
-    """``database_upgraded`` messages of the pending events of the databases in *database_keys()* (the input
-    sources of the open project)."""
+    """The ``database_upgraded`` message of the pending events of the databases in *database_keys()* (the input
+    sources of the open project): that database's own message for one event, one grouped message listing every
+    database (by name) for several, none for none."""
     def source(store: MessageStore) -> list[GuiMessage]:
         keys = set(database_keys())
-        out = []
-        for subject, entry in store.pending("database_upgraded").items():
-            if subject not in keys:
-                continue
+        events = sorted(((subject, entry) for subject, entry in store.pending("database_upgraded").items()
+                         if subject in keys),
+                        key=lambda item: (str(item[1].get("label", "")).casefold(), item[0]))
+        if not events:
+            return []
+        if len(events) == 1:
+            subject, entry = events[0]
             title, paragraphs = upgraded_text(entry.get("facts") or {})
-            out.append(GuiMessage(_UPGRADED, subject, entry.get("label", ""), title, paragraphs,
-                                  instance=str(entry.get("run", ""))))
-        return out
+            return [GuiMessage(_UPGRADED, subject, entry.get("label", ""), title, paragraphs,
+                               instance=str(entry.get("run", "")))]
+        covers = tuple((subject, str(entry.get("run", ""))) for subject, entry in events)
+        title, paragraphs = upgraded_group_text((str(entry.get("label", "")), entry.get("facts") or {})
+                                                for _subject, entry in events)
+        return [GuiMessage(_UPGRADED, events[0][0], "", title, paragraphs, instance=covers_instance(covers),
+                           covers=covers)]
     return source
 
 
@@ -440,6 +505,6 @@ def project_sources(main: Any, project_dir: Path, project_name: str) -> list[Mes
         upgraded_source(database_keys),
         solver_defaults_source(project_dir, project_name),
         update_source(enabled=lambda: update_check_enabled(getattr(main, "global_settings", None)),
-                      is_git=lambda: git, installed=install_info.flextool_version,
+                      is_git=lambda: git, installed=install_info.flextool_version_label,
                       is_newer=install_info.is_newer_than_installed),
     ]

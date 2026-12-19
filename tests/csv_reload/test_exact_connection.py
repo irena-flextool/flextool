@@ -1,4 +1,4 @@
-"""The ``exact`` transfer method's ``process_exact`` set survives a ``--csv-dump`` reload.
+"""The ``exclusive_mip`` transfer method (``exact`` before data version 85)'s ``process_exact`` set survives a ``--csv-dump`` reload.
 
 Moved from ``tests/engine/test_exact_connection.py`` (c24 S1-8): the CSV
 reload (``_csv_reload.load_from_dump``) derives ``process_exact`` from
@@ -26,7 +26,7 @@ def test_process_exact_csv_round_trip(tmp_path_factory) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.engine._csv_reload import copy_runner_meta, load_from_dump
 
-    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exact"), base_chain=LL)
+    url, scen = make_db(tmp_path_factory, alt="ex_dump", values=_dissipate("exclusive_mip"), base_chain=LL)
     wf = tmp_path_factory.mktemp("ex_dump_wf")
     steps = run_chain_from_db(url, scen, work_folder=wf, csv_dump=True, keep_solutions=True)
     step = list(steps.values())[-1]

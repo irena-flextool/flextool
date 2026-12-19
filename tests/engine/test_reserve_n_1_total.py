@@ -61,8 +61,7 @@ def _several_failures(tpf, alt: str):
     ents = ents + [["group__node", ["electricity", "heat"], None],
                    [REL, ["n_1", "up", CHP, "west"], None], [REL, ["n_1", "up", CHP, "heat"], None]]
     for node in ("west", "heat"):
-        vals = vals + [[REL, ["n_1", "up", CHP, node], "is_enabled", b64("yes", "str")],
-                       [REL, ["n_1", "up", CHP, node], "large_failure_ratio", b64(1.0, "float")],
+        vals = vals + [[REL, ["n_1", "up", CHP, node], "large_failure_ratio", b64(1.0, "float")],
                        [REL, ["n_1", "up", CHP, node], "max_share", b64(0.2, "float")],
                        [REL, ["n_1", "up", CHP, node], "reliability", b64(0.9, "float")]]
     vals = vals + [[REL, ["n_1", "up", PLANT, "west"], "large_failure_ratio", b64(1.0, "float")],

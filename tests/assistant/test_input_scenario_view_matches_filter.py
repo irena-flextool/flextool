@@ -3,8 +3,7 @@
 The view is computed from one unfiltered load (``flextool.assistant.inputs._db``); the oracle applies
 ``apply_scenario_filter_to_subqueries`` to the same database and reads the entities and parameter values that the
 filter keeps.  Both must give the same active entities (including those decided by ``entity_alternative`` and by
-inactive elements of multi-dimensional entities) and the same winning value of every parameter.  FlexTool's
-``is_enabled`` gating sits on top of the Spine rules and is checked apart.
+inactive elements of multi-dimensional entities) and the same winning value of every parameter.
 """
 from __future__ import annotations
 
@@ -50,10 +49,10 @@ def test_view_equals_the_scenario_filter(input_db: _db.InputDB, tests_db: Path, 
     oracle_entities, oracle_values = _oracle(tests_db, scenario)
     view = input_db.view(scenario)
     ours = {(cls, byname) for cls, ents in input_db.entities.items() for byname in ents
-            if view.spine_active(cls, byname)[0]}
+            if view.active(cls, byname)[0]}
     assert ours == oracle_entities
     our_values = {key: (item.alternative, item.value) for key, item in view.winners().items()
-                  if view.spine_active(key[0], key[1])[0]}
+                  if view.active(key[0], key[1])[0]}
     assert our_values == oracle_values
 
 
@@ -63,21 +62,18 @@ def test_the_fixture_exercises_entity_alternatives_and_elements(input_db: _db.In
     multi-dimensional entity whose element is inactive (unit__outputNode coal_chp/heat in scenario coal, where
     unit coal_chp has no entity_alternative)."""
     view = input_db.view("lossless_2way")
-    assert view.spine_active("reserve__upDown__group", ("n_1", "up", "electricity")) == (
+    assert view.active("reserve__upDown__group", ("n_1", "up", "electricity")) == (
         False, "it is set inactive in alternative 'lossless_2way'")
     coal = input_db.view("coal")
-    active, reason = coal.spine_active("unit__outputNode", ("coal_chp", "heat"))
+    active, reason = coal.active("unit__outputNode", ("coal_chp", "heat"))
     assert active is False and "unit 'coal_chp' is not active" in reason
 
 
-def test_is_enabled_no_drops_a_gated_entity(input_db: _db.InputDB) -> None:
-    """tests.json: reserve__upDown__unit__node primary/up/coal_plant/west has is_enabled "no" in alternative reserve,
-    primary/up/wind_plant/west "yes" there; scenario all has alternative reserve (and not Base).  Both are active by
-    the Spine rules (the class is active by default, coal_plant / wind_plant / west are active in all)."""
+def test_an_inactive_reserve_link_is_not_active(input_db: _db.InputDB) -> None:
+    """tests.json: reserve__upDown__unit__node primary/up/coal_plant/west is inactive in alternatives Base and reserve,
+    primary/up/wind_plant/west inactive in Base and active in reserve; scenario all has alternative reserve (and not
+    Base), coal_plant, wind_plant and west are active in it."""
     view = input_db.view("all")
-    coal = ("primary", "up", "coal_plant", "west")
-    wind = ("primary", "up", "wind_plant", "west")
-    assert view.spine_active("reserve__upDown__unit__node", coal) == (True, None)
-    assert view.active("reserve__upDown__unit__node", coal) == (
-        False, "is_enabled is 'no' (from alternative 'reserve')")
-    assert view.active("reserve__upDown__unit__node", wind) == (True, None)
+    assert view.active("reserve__upDown__unit__node", ("primary", "up", "coal_plant", "west")) == (
+        False, "it is set inactive in alternative 'reserve'")
+    assert view.active("reserve__upDown__unit__node", ("primary", "up", "wind_plant", "west")) == (True, None)

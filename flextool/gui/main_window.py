@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import glob
 import hashlib
 import logging
 import os
@@ -11,12 +12,14 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, simpledialog
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
 
+from flextool import project_paths
 from flextool import run_record
 from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
-from flextool._resources import package_data_path
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.project_utils import (
     get_projects_dir,
     list_projects,
@@ -36,7 +39,14 @@ from flextool.gui.assistant.entry import AssistantEntry
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
 from flextool.gui._menus import popup_at_pointer
 from flextool.gui.check_tree import CheckTreeController
-from flextool.gui.data_models import ExecutedScenarioInfo, GlobalSettings, ProjectSettings, ScenarioInfo
+from flextool.gui.data_models import (
+    DEFAULT_FONT_SIZE_PT,
+    FONT_SIZE_CHOICES_PT,
+    ExecutedScenarioInfo,
+    GlobalSettings,
+    ProjectSettings,
+    ScenarioInfo,
+)
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import (
     AvailableScenarioManager,
@@ -217,9 +227,10 @@ def upgrade_one(
     *mode* ``"plain"``, ``"frozen_in_place"`` or ``"frozen_copy"`` (then *copy_path* is the copy).  The data
     version is read read-only before (from *path*) and after (from the copy for a frozen copy); an after-read
     that fails on an upgraded file counts as the target version.  The behaviour-change markers are read the same
-    way (plain SQLite, while no mapping is open): the result names the notices the upgrade added and, with the
-    minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes;
-    either read failing lists none.
+    way (plain SQLite, while no mapping is open), and the kept copies beside *path* (the new one is the copy the
+    upgrade kept): the result names the notices the upgrade added and, with the
+    minimum_time_method notice the units it could not decide, with the storage_start_end_method notice the nodes,
+    with the lifetime_method notice the units, connections and storages; either read failing lists none.
     """
     from flextool.engine._behaviour_changes import added_notices, undecided_names
     from flextool.gui.db_version_check import _read_flextool_version, get_target_flextool_version
@@ -228,6 +239,7 @@ def upgrade_one(
 
     before = _read_flextool_version(sqlite_url_string(path))
     before_m = read_markers_ro(path)
+    kept_before = set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak"))
     if mode == "frozen_copy":
         assert copy_path is not None
         upgraded, failed, messages = _migrate_frozen_copy(
@@ -244,6 +256,7 @@ def upgrade_one(
     notices: tuple[str, ...] = ()
     undecided: tuple[str, ...] = ()
     undecided_nodes: tuple[str, ...] = ()
+    undecided_lifetime: tuple[str, ...] = ()
     if upgraded and not failed:
         after = _read_flextool_version(sqlite_url_string(result_path))
         if after is None:
@@ -257,13 +270,33 @@ def upgrade_one(
                 undecided = undecided_names(after_m, "minimum_time_method_written")
             if "storage_fix_method_rewritten" in notices:
                 undecided_nodes = undecided_names(after_m, "storage_fix_method_rewritten")
+            if "lifetime_method_written" in notices:
+                undecided_lifetime = undecided_names(after_m, "lifetime_method_written", columns=2)
+    kept = sorted(set(path.parent.glob(f"{glob.escape(path.name)}.v*.bak")) - kept_before)
     return UpgradeResult(name, result_path, before, after, copy_of, upgraded, failed, list(messages),
-                         notices, undecided, undecided_nodes)
+                         notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
 
 def _is_ghost_iid(iid: str) -> bool:
     """True for a retired "ghost" input-source row (no live file)."""
     return iid.startswith(_GHOST_IID_PREFIX)
+
+
+#: Widget classes that type the keys they get (an editable combobox is a TCombobox that is not read-only).
+_TEXT_ENTRY_CLASSES = frozenset({"Entry", "TEntry", "TCombobox", "Spinbox", "TSpinbox", "Text"})
+
+
+def _is_text_entry(widget: tk.Misc) -> bool:
+    """Whether *widget* types the keys it gets, so the main window's single-key shortcuts must leave them."""
+    cls = widget.winfo_class()
+    if cls not in _TEXT_ENTRY_CLASSES:
+        return False
+    return not (cls == "TCombobox" and str(widget.cget("state")) == "readonly")
+
+
+def _class_binds_space(widget: tk.Misc) -> bool:
+    """Whether *widget*'s class acts on space (buttons press, check / radio buttons toggle, a Treeview toggles)."""
+    return "<Key-space>" in widget.bind_class(widget.winfo_class())
 
 # Animated spinner frames for output action progress indication
 _SPINNER_FRAMES = ["\u25d0", "\u25d3", "\u25d1", "\u25d2"]  # rotating circle (Geometric Shapes; render on Windows Tk, unlike the old U+29D6/7 hourglasses)
@@ -333,7 +366,7 @@ class MainWindow(tk.Tk):
         scale_theme_fonts(self, dpi_factor)
 
         # Load global settings early so the user's saved font size drives
-        # setup_fonts on the very first call — avoids a 10pt → saved-size
+        # setup_fonts on the very first call — avoids a default → saved-size
         # flash that would otherwise be visible at every startup. The
         # YAML loader is pure file IO (no Tk dependency), so it's safe to
         # call here before any widgets exist.
@@ -344,7 +377,7 @@ class MainWindow(tk.Tk):
         # render at the same size as body text (monospace already runs a
         # touch shorter than the proportional body font at equal points).
         from flextool.gui.ui_metrics import setup_fonts
-        _body_pt = self.global_settings.font_size_pt or 10
+        _body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         _code_pt = self._resolve_code_pt(_body_pt)
         setup_fonts(self, body_pt=_body_pt, code_pt=_code_pt)
 
@@ -392,14 +425,11 @@ class MainWindow(tk.Tk):
         )
 
         # ── Treeview row height and selection visibility ──────────
-        # Add ~25% vertical padding so rows don't touch the row above —
-        # otherwise large fonts (high-DPI) clip and small fonts make
-        # the trees look cramped.  Min of 24px keeps trees readable on
-        # setups where DPI auto-detection underreports or where the
-        # user has chosen a small font size.
+        # Row heights follow the tree font (get_metrics); the Result
+        # viewer's plot list has its own, tighter style.
+        from flextool.gui.ui_metrics import apply_tree_row_heights
+        apply_tree_row_heights(_metrics)
         style = ttk.Style()
-        row_height = _metrics.row_height
-        style.configure("Treeview", rowheight=row_height)
 
         # Make LabelFrame titles track the body font live (named-font
         # string reference, not a snapshot Font object).
@@ -517,10 +547,15 @@ class MainWindow(tk.Tk):
 
         # ── Row 0: Project selector ──────────────────────────────────
         row = 0
-        ttk.Label(outer, text="Project:").grid(row=row, column=0, sticky="w", padx=(0, 5))
+        project_label = ttk.Label(outer, text="Project:")
+        project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
+        # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
+        # The list shows as many projects as fit on the monitor (at least ten), sized each time it opens.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
-        self.project_combo.grid(row=row, column=0, sticky="w", padx=(60, 5))
+        self.project_combo.configure(postcommand=self._fit_project_combo_height)
+        self.project_combo.grid(row=row, column=0, sticky="w",
+                                padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
         self.project_combo.bind("<F2>", self._on_combo_rename)
         self.project_combo.bind("<Double-Button-1>", self._on_combo_rename)
@@ -1151,7 +1186,7 @@ class MainWindow(tk.Tk):
 
         self.select_all_btn = ttk.Button(
             bottom_left, text="Select all [A]",
-            command=self._on_select_all,
+            command=self._select_all_available,
         )
         self.select_all_btn.grid(row=0, column=0, padx=(0, 10))
 
@@ -1193,15 +1228,18 @@ class MainWindow(tk.Tk):
         self.bind_all("<F9>", lambda e: self._on_add_to_execution())
         self.bind_all("<Control-Key-a>", self._on_ctrl_a)
         self.bind_all("<Control-Key-A>", self._on_ctrl_a)
-        # Plain 'a' also selects all (only in Treeviews, not text entries)
-        self.bind_all("<Key-a>", self._on_key_a)
-        self.bind_all("<Key-A>", self._on_key_a)
-        # 'e' toggles checkboxes on selected executed scenarios
-        self.bind_all("<Key-e>", self._on_key_e)
-        self.bind_all("<Key-E>", self._on_key_e)
-        # 'v' focuses available scenarios, 'x' focuses executed scenarios
-        self.bind_all("<Key-v>", self._on_key_v)
-        self.bind_all("<Key-x>", self._on_key_x)
+        # The single keys work from every widget of the main window (bound on the root's tag, which only the main
+        # window's widgets carry, so other windows and dialogs never get them), except while typing in a text
+        # entry (_is_text_entry): 'a' selects all available scenarios, space checks / unchecks the selected
+        # available scenarios, 'e' all executed scenarios, 'v' / 'x' focus the available / executed list.
+        for sequence, action in (
+            ("<Key-a>", self._select_all_available), ("<Key-A>", self._select_all_available),
+            ("<Key-space>", self._on_check_selected),
+            ("<Key-e>", self._on_check_executed), ("<Key-E>", self._on_check_executed),
+            ("<Key-v>", lambda: self._focus_tree(self.available_tree)),
+            ("<Key-x>", lambda: self._focus_tree(self.executed_tree)),
+        ):
+            self.bind(sequence, lambda e, act=action: self._on_main_window_key(e, act))
 
         # ── Window close handler ─────────────────────────────────────
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -1249,9 +1287,11 @@ class MainWindow(tk.Tk):
         # small (e.g. laptop) display runs off-screen, and the weight=1 spacer
         # columns stretch the content apart instead of staying compact.
         # Height: fill the monitor minus taskbar space so the tree lists show
-        # as many rows as fit — extra height becomes more rows, not whitespace.
+        # as many rows as fit — extra height becomes more rows, not whitespace;
+        # never taller than the monitor (large text on a 768-px screen), where
+        # the tree lists give up rows and the buttons below them stay visible.
         win_width = min(nat_width, mon_w)
-        win_height = max(nat_height, mon_h - lh * 4)
+        win_height = min(max(nat_height, mon_h - lh * 4), mon_h)
         self.geometry(f"{win_width}x{win_height}+{mon_x}+{mon_y}")
         # minsize must also stay within the screen, or the window can't be
         # shrunk to fit and the WM may re-inflate it past the display edge.
@@ -1259,12 +1299,10 @@ class MainWindow(tk.Tk):
 
         # Restore the saved geometry for the current monitor configuration
         # (the user's last manual placement on this layout), overriding the
-        # default above. Clamped/rescaled against the full virtual desktop.
+        # default above. Clamped against the full virtual desktop.
         clamped = resolve_saved_geometry(
             self.global_settings.main_window_geometry,
             monitor_signature(self),
-            self.global_settings.main_window_layout_cw,
-            cw,
             screen_w, screen_h,
             min_w=min(nat_width, mon_w), min_h=lh * 20,
         )
@@ -1596,6 +1634,11 @@ class MainWindow(tk.Tk):
         elif not self.current_project:
             self.project_combo.set("")
 
+    def _fit_project_combo_height(self) -> None:
+        """The project dropdown's ``postcommand``: as many rows as fit on the monitor (``fit_combobox_height``)."""
+        from flextool.gui.ui_metrics import fit_combobox_height
+        fit_combobox_height(self.project_combo)
+
     def _on_project_combo_selected(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         selected = self.project_combo.get()
         if selected and selected != self.current_project:
@@ -1712,7 +1755,7 @@ class MainWindow(tk.Tk):
                 value=current
             )
             self._font_size_var.set(current)
-            for sz in (9, 10, 11, 12, 14):
+            for sz in FONT_SIZE_CHOICES_PT:
                 size_menu.add_radiobutton(
                     label=f"{sz} pt",
                     variable=self._font_size_var,
@@ -1743,7 +1786,7 @@ class MainWindow(tk.Tk):
             command=lambda: self._set_code_font_size(0),
         )
         code_menu.add_separator()
-        for sz in (8, 9, 10, 11, 12, 14):
+        for sz in FONT_SIZE_CHOICES_PT:
             code_menu.add_radiobutton(
                 label=f"{sz} pt",
                 variable=self._code_font_size_var,
@@ -1809,18 +1852,18 @@ class MainWindow(tk.Tk):
         except Exception:
             logger.warning("Failed to save font size", exc_info=True)
 
-        from flextool.gui.ui_metrics import setup_fonts, get_metrics
+        from flextool.gui.ui_metrics import apply_tree_row_heights, setup_fonts, get_metrics
         _code_pt = self._resolve_code_pt(size_pt)
         setup_fonts(self, body_pt=size_pt, code_pt=_code_pt)
         # Treeview rowheight depends on line-height — recompute & re-apply.
         _m = get_metrics(self)
-        ttk.Style().configure("Treeview", rowheight=_m.row_height)
+        apply_tree_row_heights(_m)
         self._char_width = _m.cw
         self._line_height = _m.lh
         # Section headers use _bold_font = SunValleyBodyStrongFont (an sv_ttk
-        # pixel font), which setup_fonts does NOT touch — it tracks the body
-        # via the one-time scale_theme_fonts pass, not this slider. So header
-        # size is intentionally decoupled from the live body-font slider here.
+        # pixel font). On X11 setup_fonts rescales the SunValley fonts with
+        # the body size too; elsewhere they keep the startup DPI scaling and
+        # the slider only grows/shrinks the Tk fonts.
 
     def _on_font_size_custom(self) -> None:
         """Prompt for a custom font size in points."""
@@ -1859,7 +1902,7 @@ class MainWindow(tk.Tk):
             logger.warning("Failed to save code font size", exc_info=True)
 
         from flextool.gui.ui_metrics import setup_fonts
-        body_pt = self.global_settings.font_size_pt or 10
+        body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         # Reconfigures the shared TkFixedFont named font in place, so every
         # open log/code view (incl. the execution progress window) restyles
         # live — they reference the named font, not a private copy.
@@ -2021,9 +2064,7 @@ class MainWindow(tk.Tk):
         self.global_settings.exec_jobs_layout_cw = 0
         self.global_settings.exec_jobs_geometry = {}
         self.global_settings.main_window_geometry = {}
-        self.global_settings.main_window_layout_cw = 0
         self.global_settings.assistant_window_geometry = {}
-        self.global_settings.assistant_window_layout_cw = 0
         try:
             save_global_settings(get_projects_dir(), self.global_settings)
         except Exception:
@@ -2337,7 +2378,6 @@ class MainWindow(tk.Tk):
             self.global_settings.main_window_geometry[monitor_signature(self)] = (
                 self.geometry()
             )
-            self.global_settings.main_window_layout_cw = self._char_width
             save_global_settings(get_projects_dir(), self.global_settings)
         except Exception:
             logger.exception("Error saving main-window geometry during close")
@@ -2673,7 +2713,7 @@ class MainWindow(tk.Tk):
         except (ValueError, IndexError):
             return
         subdir = resolve_subdir_for_read(self.project_settings.bare_output_owners, src_num, values[2])
-        log_path = get_projects_dir() / self.current_project / "output_parquet" / subdir / RUN_LOG_FILE
+        log_path = get_projects_dir() / project_paths.parquet_dir(self.current_project) / subdir / RUN_LOG_FILE
         window = OutputLogWindow(self, f"Run log: {subdir}")
         if info is not None and info.unusable_reason:
             window.append_line(f"# {info.unusable_reason}")
@@ -2745,9 +2785,13 @@ class MainWindow(tk.Tk):
         menu = self._styled_popup_menu(self)
         menu.add_command(label="Edit", command=self._on_edit_source)
         menu.add_command(label="Convert", command=self._on_convert_source)
-        source = self._frozen_menu_source(item)
+        source = self._sqlite_menu_source(item)
         if source is not None:
             menu.add_separator()
+            menu.add_command(
+                label="Database extensions\u2026",
+                command=lambda s=source: self._on_database_extensions(s),
+            )
             if source.status == "frozen_old":
                 menu.add_command(
                     label="Migrate frozen database\u2026",
@@ -2769,14 +2813,39 @@ class MainWindow(tk.Tk):
         menu.add_command(label="Refresh", command=self._on_refresh_sources)
         popup_at_pointer(menu, event)
 
-    def _frozen_menu_source(self, item: str):
-        """The live sqlite source of a right-clicked row, for the Freeze / Unfreeze actions (else ``None``)."""
+    def _sqlite_menu_source(self, item: str):
+        """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
+        ``None``)."""
         if not item or self.input_source_mgr is None:
             return None
         name = _source_name_from_iid(item)
         if not name.lower().endswith(".sqlite"):
             return None
         return next((s for s in self.input_source_mgr._sources if s.name == name), None)
+
+    def _on_database_extensions(self, source) -> None:
+        """Right-click "Database extensions…": list the database's extensions and add the ticked ones."""
+        from flextool.gui.dialogs.extensions_dialog import DOCS, DatabaseExtensionsDialog
+
+        assert self.input_source_mgr is not None
+        path = self.input_source_mgr.resolve_path(source)
+
+        def no_uncommitted_changes() -> bool:
+            if not self.db_editor_mgr.has_uncommitted_changes(path):
+                return True
+            message_box.tell(
+                dialog, "Commit or discard your changes first",
+                f"{source.name} has changes in the database editor that are not committed. "
+                "Commit or discard them, then add the extensions.",
+                kind="warning", docs=DOCS,
+            )
+            return False
+
+        dialog = DatabaseExtensionsDialog(self, path, source.name, before_add=no_uncommitted_changes)
+        try:
+            dialog.wait_window()
+        except tk.TclError:
+            pass
 
     def _on_freeze_source(self, source) -> None:
         """Right-click "Freeze database…": ask a label and write the frozen marker (``flextool-freeze``)."""
@@ -3182,19 +3251,27 @@ class MainWindow(tk.Tk):
 
         Returns ``(failure lines, copy errors)``: the lines of the "upgrade failed" box (``failure_lines``) and the
         errors of external files that could not be copied into the project.  Each upgraded file gets a
-        ``database_upgraded`` event in the message list (one per database, design §3.1); the files that could not
+        ``database_upgraded`` event in the message list (the list shows them all in one message); the files that could not
         be planned are the input source manager's ``planning_notes``.  Step-level progress is streamed to the
-        Execution window; a modal dialog keeps the interface locked until the run finishes.
+        Execution window; a modal dialog keeps the interface locked until the run finishes.  A database upgraded
+        across data version 85 has its storages converted (a test build's copy) or offered for conversion
+        (:mod:`flextool.gui.storage_conversion`).
         """
         from flextool.gui.execution_manager import JobType
 
         assert self.input_source_mgr is not None
         mgr = self.input_source_mgr
 
+        from flextool.gui import storage_conversion
+
         internal_to_migrate, external_to_migrate, frozen_to_migrate, _notes = mgr.plan_db_migrations()
         copy_errors: list[str] = []
+        # A test build converts the storages of its copies once (those upgraded below, and any left unconverted).
+        test_copies = ([p for p in mgr._registered_sqlite_paths() if project_paths.is_copy(p)]
+                       if project_paths.active() else [])
+        to_convert = storage_conversion.pending_test_copies(test_copies)
 
-        if not internal_to_migrate and not external_to_migrate and not frozen_to_migrate:
+        if not internal_to_migrate and not external_to_migrate and not frozen_to_migrate and not to_convert:
             return [], copy_errors
 
         consent: str = "in_place"
@@ -3241,10 +3318,13 @@ class MainWindow(tk.Tk):
                 mgr.decline_frozen(entry.path)
                 logger.info("%s is frozen and was not migrated (the user chose Cancel).", entry.source_name)
 
-        if not final_list:
+        if not final_list and not to_convert:
             return [], copy_errors
 
         total = len(final_list)
+        title, note = (("Migrating databases", None) if final_list else
+                       ("Converting storages", "The interface is locked until the storages of the test copies are "
+                                               "converted. The summary is shown in the Execution window."))
 
         # Stream step-level progress to the Execution window (like conversion),
         # set up before the modal gate grabs input.
@@ -3259,7 +3339,8 @@ class MainWindow(tk.Tk):
             )
             job_id = job.job_id
             exec_mgr.append_stdout(
-                job_id, f"Migrating {total} database file(s) to the current version.\n"
+                job_id, f"Migrating {total} database file(s) to the current version.\n" if total
+                else "Converting the storages of test copies.\n"
             )
             self._open_or_raise_execution_window()
             if self.execution_window is not None:
@@ -3267,8 +3348,9 @@ class MainWindow(tk.Tk):
 
         dialog = MigrationProgressDialog(
             self,
-            title="Migrating databases",
-            initial_status=f"Preparing to migrate {total} file(s)…",
+            title=title,
+            initial_status=f"Preparing to migrate {total} file(s)…" if total else "Preparing…",
+            note=note,
         )
 
         def _emit(line: str) -> None:
@@ -3279,6 +3361,8 @@ class MainWindow(tk.Tk):
 
         run_id = datetime.now().isoformat(timespec="seconds")
         results: list[UpgradeResult] = []
+        # Databases upgraded across version 85 whose storages could be converted (a normal build asks below).
+        offers: list[storage_conversion.Offer] = []
         outcome = {"failed": False}
 
         def _worker() -> None:
@@ -3317,6 +3401,16 @@ class MainWindow(tk.Tk):
                         _emit(f"[{i}/{total}] {name}: already up to date.")
                     if result.failed:
                         outcome["failed"] = True
+                    # A normal build keeps what it would convert, to ask below.
+                    found = storage_conversion.after_upgrade(result, mode)
+                    if found is not None:
+                        offers.append(found)
+                # A test build converts each copy once: those just upgraded, and any a busy database held back.
+                for path in storage_conversion.pending_test_copies(test_copies):
+                    if dialog.cancel_requested:
+                        break
+                    dialog.update_status(f"Converting the storages of {path.name}…")
+                    storage_conversion.convert_test_copy(path, _emit)
             finally:
                 if exec_mgr is not None and job_id is not None:
                     if outcome["failed"]:
@@ -3335,7 +3429,26 @@ class MainWindow(tk.Tk):
 
         controller = getattr(self, "_messages", None)
         post_upgrades(getattr(controller, "center", None), results, run_id)
+        for found in offers:
+            storage_conversion.offer(self, found)
         return failure_lines(results, cancelled=dialog.cancel_requested), copy_errors
+
+    def _warn_newer_databases(self) -> None:
+        """One warning box for the input databases newer than this FlexTool that were not warned about this session
+        (the latest migration plan found them; they are left as they are)."""
+        from flextool.engine.input._db_reader import newer_version_message
+        from flextool.gui.dialogs import message_box
+
+        newer = self.input_source_mgr.newer_to_warn()
+        if not newer:
+            return
+        title = ("This database is newer than this FlexTool" if len(newer) == 1
+                 else "These databases are newer than this FlexTool")
+        message_box.tell(
+            self, title,
+            *(newer_version_message(db.version, subject=db.name) for db in newer),
+            kind="warning",
+        )
 
     def _refresh_input_sources(self, trigger: str = "other") -> None:
         """Re-scan input sources and repopulate the treeview; *trigger* (``"project_open"`` / ``"refresh"`` /
@@ -3365,6 +3478,7 @@ class MainWindow(tk.Tk):
                 else "They stay outside the project and were not upgraded.",
                 kind="error", docs=_DOCS_MIGRATION,
             )
+        self._warn_newer_databases()
         sources = self.input_source_mgr.refresh()
 
         # Clear input sources tree
@@ -4056,8 +4170,6 @@ class MainWindow(tk.Tk):
             read_specification_changelog_version,
             unsupported_specification_message,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
         info = detect_excel_format(xlsx_path)
 
         # Reject specification Excels whose template layout predates the
@@ -4077,40 +4189,17 @@ class MainWindow(tk.Tk):
                 )
                 return
 
-        Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
-        needs_migration = False
-
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Current version — import directly against the current schema
-            template = package_data_path("schemas/spinedb_schema.json")
-        elif info.format == ExcelFormat.OLD_V2:
-            # The old FlexTool 2.x importer targets a FROZEN schema version
-            # (v56): it writes v56-era parameters that do not exist in the v25
-            # base, so initialising from v25 would silently drop them (and
-            # mis-derive every node as 'commodity').  Init from the frozen
-            # import template; cmd_read_old_flextool migrates the result to the
-            # current schema after writing.
-            from flextool.process_inputs.write_old_flextool_to_db import (
-                OLD_FLEXTOOL_IMPORT_SCHEMA,
-            )
-            template = package_data_path(OLD_FLEXTOOL_IMPORT_SCHEMA)
-        else:
-            # Older Excel (SPECIFICATION or older SELF_DESCRIBING):
-            # init from v25 base, migrate to the Excel's version, import, then
-            # migrate the rest of the way to current after import.
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            needs_migration = True
-
-        if not template.exists():
-            message_box.tell(
-                self, "FlexTool's template file is missing",
-                f"FlexTool could not find {template}. The installation may be incomplete: update or reinstall "
-                "FlexTool.",
-                kind="error", docs=_DOCS_TROUBLESHOOTING,
-            )
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
             return
+        needs_migration = plan.migrate_after
 
         # Narrate the plan so the log explains what is happening.
         plan_lines: list[str] = []
@@ -4145,33 +4234,18 @@ class MainWindow(tk.Tk):
             plan_lines += ["Detected current-version input; importing to SQLite."]
         intro = "\n".join(plan_lines)
 
-        initialize_database(str(template), str(work_sqlite))
+        # The final migration to current happens after the import (_run_conversion_subprocess).
+        try:
+            prepare_import_database(plan, work_sqlite)
+        except FileNotFoundError as exc:
+            message_box.tell(
+                self, "FlexTool's template file is missing",
+                f"{exc} The installation may be incomplete.", kind="error", docs=_DOCS_TROUBLESHOOTING,
+            )
+            return
 
-        if needs_migration and info.version is not None and info.version > 25:
-            # Bring the empty schema up to the Excel's version so parameter
-            # names match during import.  The final migration to current
-            # happens after import via _run_conversion_subprocess.
-            migrate_database(str(work_sqlite), up_to=info.version)
-
-        # Build the appropriate subprocess command
-        if info.format == ExcelFormat.SELF_DESCRIBING:
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path),
-                target_db_url,
-                "--keep-entities",
-            ]
-        elif info.format == ExcelFormat.SPECIFICATION:
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                target_db_url,
-                "--tabular-file-path",
-                str(xlsx_path),
-                "--migration-follows",
-            ]
-        elif info.format == ExcelFormat.OLD_V2:
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        if info.format == ExcelFormat.OLD_V2:
             # The sensitivities must be written before the migration, inside
             # the same import, so the optional master workbook is asked now.
             from flextool.gui.dialogs.add_dialog import ask_old_flextool_master
@@ -4182,22 +4256,8 @@ class MainWindow(tk.Tk):
             if master_path is False:
                 work_sqlite.unlink(missing_ok=True)
                 return
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_old_flextool",
-                str(xlsx_path),
-                target_db_url,
-            ]
             if master_path is not None:
                 cmd += ["--master", str(master_path)]
-        else:
-            message_box.tell(
-                self, "FlexTool does not recognise this Excel file",
-                f"FlexTool cannot tell which kind of FlexTool Excel '{source_name}' is. It reads its own Excel "
-                "files, FlexTool 3.x specification Excels and FlexTool 2.x .xlsm files.",
-                kind="error", docs=_DOCS_EXCEL,
-            )
-            return
 
         # Build version note for the log window.  For specification Excels the
         # meaningful version is the changelog (layout) version, not info.version
@@ -4237,8 +4297,9 @@ class MainWindow(tk.Tk):
         from flextool.process_inputs import (
             detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
+        )
 
         project_path = get_projects_dir() / self.current_project
         input_dir = project_path / "input_sources"
@@ -4250,39 +4311,21 @@ class MainWindow(tk.Tk):
 
         info = detect_excel_format(xlsx_path)
         flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
+        try:
+            plan = plan_workbook_import(xlsx_path, info)
+        except UnknownWorkbook as exc:
+            message_box.tell(self, "FlexTool does not recognise this Excel file", str(exc), kind="error",
+                             docs=_DOCS_EXCEL)
+            return
+        if info.format == ExcelFormat.SELF_DESCRIBING and not plan.migrate_after:
+            return      # already current: nothing to do
 
         # Create a temporary directory for the intermediate sqlite
         import tempfile
         tmp_dir = Path(tempfile.mkdtemp(prefix="flextool_update_"))
         tmp_sqlite = tmp_dir / "temp_import.sqlite"
         tmp_db_url = sqlite_url_string(tmp_sqlite)
-
-        # Choose template and build import command (same logic as _convert)
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Already current — nothing to do
-            try:
-                tmp_dir.rmdir()
-            except OSError:
-                pass
-            return
-        elif info.format == ExcelFormat.SELF_DESCRIBING:
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            import_cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), tmp_db_url, "--keep-entities",
-            ]
-        else:
-            # SPECIFICATION format
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            import_cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                tmp_db_url, "--tabular-file-path", str(xlsx_path),
-                "--migration-follows",
-            ]
+        import_cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, tmp_db_url)]
 
         export_cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
@@ -4292,16 +4335,8 @@ class MainWindow(tk.Tk):
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
         ]
 
-        # Initialize the temp database
-        initialize_database(str(template), str(tmp_sqlite))
-
-        # Pre-migrate to Excel's version for self-describing
-        if (
-            info.format == ExcelFormat.SELF_DESCRIBING
-            and info.version is not None
-            and 25 < info.version < CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            migrate_database(str(tmp_sqlite), up_to=info.version)
+        # Initialize the temp database (and migrate it up to the workbook's version)
+        prepare_import_database(plan, tmp_sqlite)
 
         # Set up execution job
         self._ensure_execution_mgr()
@@ -4348,11 +4383,24 @@ class MainWindow(tk.Tk):
                 mgr.append_stdout(job.job_id, "\nStep 2: Migrating database to current version...")
                 try:
                     from flextool.update_flextool.db_migration import migrate_database as _migrate
-                    _migrate(str(tmp_sqlite))
+                    _migrate(str(tmp_sqlite), keep_copy=False)
                     mgr.append_stdout(job.job_id, "Database migration completed.")
                 except Exception as mig_exc:
                     mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
                     return
+
+                # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
+                # the workbook as it was (FlexTool 4.7 can still read it).
+                from flextool.update_flextool.migration_backup import (
+                    KEPT_COPY_VERSION,
+                    keeps_copy,
+                    kept_workbook_path,
+                )
+                if (info.version is not None and keeps_copy(xlsx_path)
+                        and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION):
+                    kept = kept_workbook_path(xlsx_path, info.version)
+                    _shutil.copy2(xlsx_path, kept)
+                    mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")
 
                 # Step 3: export back to Excel
                 mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
@@ -4539,7 +4587,7 @@ class MainWindow(tk.Tk):
 
                     try:
                         from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, progress_callback=_mig_progress)
+                        migrate_database(migrate_db_path, progress_callback=_mig_progress, keep_copy=False)
                         mgr.append_stdout(
                             job.job_id,
                             f"Schema migration complete "
@@ -4754,57 +4802,11 @@ class MainWindow(tk.Tk):
         if db_path.exists():
             _unlink_sqlite(db_path)
 
-        # Detect format and build command
-        from flextool.process_inputs import (
-            detect_excel_format, ExcelFormat, CURRENT_FLEXTOOL_DB_VERSION,
+        # The template, the pre-migration, the importer and the final migration of this workbook's format.
+        from flextool.process_inputs.workbook_import import (
+            UnknownWorkbook, plan_workbook_import, prepare_import_database,
         )
-        from flextool.update_flextool.initialize_database import initialize_database
-        from flextool.update_flextool.db_migration import migrate_database
-        info = detect_excel_format(xlsx_path)
         flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
-        migrate_db_path: str | None = None
-
-        if info.format == ExcelFormat.SELF_DESCRIBING and (
-            info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            # Current version — import directly against the current schema
-            template = package_data_path("schemas/spinedb_schema.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), target_db_url, "--keep-entities",
-            ]
-        elif info.format == ExcelFormat.SELF_DESCRIBING:
-            # Older self-describing: init from v25 base, pre-migrate to
-            # the Excel's version, import, then migrate to current.
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_self_describing_tabular_input",
-                str(xlsx_path), target_db_url, "--keep-entities",
-            ]
-            migrate_db_path = str(db_path)
-        else:
-            template = package_data_path("schemas/pre_v26/flextool_template_v25.json")
-            cmd = [
-                sys.executable, SAFE_PATH_FLAG, "-m",
-                "flextool.cli.cmd_read_tabular_input",
-                target_db_url, "--tabular-file-path", str(xlsx_path),
-                "--migration-follows",
-            ]
-            migrate_db_path = str(db_path)
-
-        # Initialize database from template
-        initialize_database(str(template), str(db_path))
-
-        # For older self-describing Excel, bring the empty schema up to the
-        # Excel's version so parameter names match during import.
-        if (
-            info.format == ExcelFormat.SELF_DESCRIBING
-            and info.version is not None
-            and 25 < info.version < CURRENT_FLEXTOOL_DB_VERSION
-        ):
-            migrate_database(str(db_path), up_to=info.version)
 
         # Create auxiliary job in the execution window
         job = self.execution_mgr.add_auxiliary_job(
@@ -4813,6 +4815,16 @@ class MainWindow(tk.Tk):
             f"conversion:{source_name}",
             insert_before_source=source_name,
         )
+        try:
+            plan = plan_workbook_import(xlsx_path)
+            prepare_import_database(plan, db_path)
+        except (UnknownWorkbook, FileNotFoundError) as exc:
+            self.execution_mgr.append_stdout(job.job_id, str(exc))
+            self.execution_mgr.finish_job(job.job_id, False)
+            self._xlsx_preconversion_done(success=False)
+            return
+        cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, target_db_url)]
+        migrate_db_path = str(db_path) if plan.migrate_after else None
 
         self.execution_mgr.append_stdout(job.job_id, f"Converting {source_name} ...")
         self.execution_mgr.append_stdout(job.job_id, " ".join(cmd))
@@ -4843,7 +4855,7 @@ class MainWindow(tk.Tk):
                     self.execution_mgr.append_stdout(job.job_id, "\nMigrating database...")
                     try:
                         from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path)
+                        migrate_database(migrate_db_path, keep_copy=False)
                         self.execution_mgr.append_stdout(job.job_id, "Migration completed.")
                     except Exception as exc:
                         self.execution_mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
@@ -5055,35 +5067,28 @@ class MainWindow(tk.Tk):
         """Select all items in the focused Treeview, if any."""
         return self._select_all_in_focused_tree(event)
 
-    def _on_key_a(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Select all items in the focused Treeview on plain 'a' press.
+    def _select_all_available(self) -> None:
+        """Select every row of Available scenarios and give the list the focus (key 'a', "Select all [A]")."""
+        tree = self.available_tree
+        tree.focus_set()
+        children = tree.get_children()
+        if not children:
+            return
+        tree.selection_set(children)
+        if not tree.focus():
+            tree.focus(children[0])     # the item arrow keys move from
 
-        Only fires when focus is on a Treeview (not text entries).
-        """
+    def _on_main_window_key(self, event: tk.Event, action: Callable[[], None]) -> str | None:  # type: ignore[type-arg]
+        """Run *action* for a single-key shortcut pressed anywhere in the main window, unless the key belongs to
+        the focused widget: a text entry types every key, and a widget whose class binds space (a button, check
+        button, radio button or menu button presses itself; a check list checks its own rows) keeps space."""
         widget = event.widget
-        # Only handle 'a' when a Treeview has focus (skip entries, text widgets)
-        w = widget
-        while w is not None:
-            if isinstance(w, ttk.Treeview):
-                return self._select_all_in_focused_tree(event)
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        return None
-
-    def _on_select_all(self) -> None:
-        """Select all items in whichever treeview last had focus."""
-        # Try each tree — select all in the one that has focus, or the first non-empty one
-        for tree in (self.input_sources_tree, self.available_tree, self.executed_tree):
-            if str(tree.focus_get()) == str(tree) or tree.focus_get() is tree:
-                children = tree.get_children()
-                if children:
-                    tree.selection_set(children)
-                return
-        # Fallback: select all in available_tree
-        children = self.available_tree.get_children()
-        if children:
-            self.available_tree.selection_set(children)
+        if not isinstance(widget, tk.Misc) or _is_text_entry(widget):
+            return None
+        if event.keysym == "space" and _class_binds_space(widget):
+            return None
+        action()
+        return "break"
 
     def _select_all_in_focused_tree(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
         """Select all items in the focused Treeview, if any."""
@@ -5119,37 +5124,6 @@ class MainWindow(tk.Tk):
             return
         self.executed_tree.selection_set(children)
         self._executed_check_ctrl.toggle_selected()
-
-    def _on_key_e(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Toggle checkboxes on selected executed scenarios on 'e' press."""
-        widget = event.widget
-        w = widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._on_check_executed()
-        return "break"
-
-    def _on_key_v(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Focus the available scenarios tree on 'v' press."""
-        w = event.widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._focus_tree(self.available_tree)
-        return "break"
-
-    def _on_key_x(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
-        """Focus the executed scenarios tree on 'x' press."""
-        w = event.widget
-        while w is not None:
-            if isinstance(w, (tk.Entry, ttk.Entry, tk.Text)):
-                return None
-            w = getattr(w, "master", None)
-        self._focus_tree(self.executed_tree)
-        return "break"
 
     def _on_tree_focus_in(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """When a treeview gets focus, clear selection in the other trees.
@@ -5208,18 +5182,16 @@ class MainWindow(tk.Tk):
             return
         self._last_dpi = new_dpi
         # Re-apply font sizes so points render at the new DPI.
-        from flextool.gui.ui_metrics import setup_fonts, get_metrics
-        from tkinter import ttk
-        body_pt = self.global_settings.font_size_pt or 10
+        from flextool.gui.ui_metrics import apply_tree_row_heights, setup_fonts, get_metrics
+        body_pt = self.global_settings.font_size_pt or DEFAULT_FONT_SIZE_PT
         code_pt = self._resolve_code_pt(body_pt)
         setup_fonts(self, body_pt=body_pt, code_pt=code_pt)
         _m = get_metrics(self)
-        ttk.Style().configure("Treeview", rowheight=_m.row_height)
+        apply_tree_row_heights(_m)
         self._char_width = _m.cw
         self._line_height = _m.lh
-        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font, not
-        # reconfigured by setup_fonts — headers track the body via the
-        # startup scale_theme_fonts pass, not this slider.
+        # _bold_font (SunValleyBodyStrongFont) is an sv_ttk pixel font:
+        # setup_fonts rescales it with the body size on X11 only.
 
     def _focus_tree(self, tree: ttk.Treeview) -> None:
         """Give keyboard focus to a treeview, ensuring arrow keys work."""
@@ -6445,8 +6417,8 @@ class MainWindow(tk.Tk):
             dlg.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
         except tk.TclError:
             pass
-        dlg.grab_set()
-        dlg.focus_set()
+        # The grab once the dialog is viewable (a window manager maps it later than update_idletasks returns).
+        ModalGrab(dlg, focus=lambda: dlg).start()
 
     # ── Output generation button handlers ─────────────────────────
 
@@ -6484,7 +6456,7 @@ class MainWindow(tk.Tk):
         # underscore-prefixed manifest entries.
         executed_subdirs: set[str] = set()
         project_path = get_projects_dir() / self.current_project
-        parquet_root = project_path / "output_parquet"
+        parquet_root = project_paths.parquet_dir(project_path)
         if parquet_root.is_dir():
             for entry in parquet_root.iterdir():
                 if entry.is_dir() and not entry.name.startswith("_"):
@@ -6685,7 +6657,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        plots_dir = project_path / "output_plots"
+        plots_dir = project_paths.plots_dir(project_path)
         if plots_dir.is_dir():
             try:
                 open_folder(plots_dir)
@@ -6698,7 +6670,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        excel_dir = project_path / "output_excel"
+        excel_dir = project_paths.excel_dir(project_path)
         if excel_dir.is_dir():
             try:
                 open_folder(excel_dir)
@@ -6719,9 +6691,9 @@ class MainWindow(tk.Tk):
             subdir = resolve_subdir_for_read(
                 self.project_settings.bare_output_owners, *ids[0]
             )
-            csv_dir = project_path / "output_csv" / subdir
+            csv_dir = project_paths.csv_dir(project_path) / subdir
         else:
-            csv_dir = project_path / "output_csv"
+            csv_dir = project_paths.csv_dir(project_path)
         if csv_dir.is_dir():
             try:
                 open_folder(csv_dir)
@@ -6734,7 +6706,7 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        comp_dir = project_path / "output_plot_comparisons"
+        comp_dir = project_paths.plot_comparisons_dir(project_path)
         if comp_dir.is_dir():
             try:
                 open_folder(comp_dir)
@@ -6770,21 +6742,21 @@ class MainWindow(tk.Tk):
         if not self.current_project:
             return
         project_path = get_projects_dir() / self.current_project
-        results_db = project_path / "results.sqlite"
+        results_db = project_paths.results_db(project_path)
         if not results_db.is_file():
             message_box.tell(
                 self, "Run the scenarios again to make the results database",
-                "results.sqlite does not exist yet. Tick its Auto-gen box and run the scenarios again.",
+                f"{results_db.name} does not exist yet. Tick its Auto-gen box and run the scenarios again.",
             )
             return
 
-        source_name = "results.sqlite"
+        source_name = results_db.name
         if self.db_editor_mgr.is_editor_running(source_name):
             # Already open in a Spine DB Editor we launched — don't spawn a
             # duplicate window (there is no row button here to flash).
             message_box.tell(
                 self, "The results database is already open",
-                "results.sqlite is already open in the Spine DB Editor.",
+                f"{source_name} is already open in the Spine DB Editor.",
             )
             return
         db_url = sqlite_url_string(results_db)
@@ -6795,8 +6767,8 @@ class MainWindow(tk.Tk):
             # as a fallback. askyesnocancel: Yes=Update, No=default app,
             # Cancel=do nothing.
             choice = self._ask_install_toolbox(
-                "Install Spine Toolbox to open results.sqlite",
-                "The Spine DB Editor, which opens results.sqlite",
+                f"Install Spine Toolbox to open {source_name}",
+                f"The Spine DB Editor, which opens {source_name}",
             )
             if choice == "update":
                 self._on_update_flextool(preselect_toolbox=True)

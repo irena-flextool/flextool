@@ -52,7 +52,7 @@ EMPTIABLE: dict[str, dict[str, Kind]] = {
     "get_entity": {"scenario": T, "source": T},
     "get_parameter": {"parameters": L, "entities": L, "parameter": T, "entity": L, "scenario": T, "source": T,
                       "time_range": OBJ},
-    "describe_parameter": {"parameter": T},
+    "describe_parameter": {"parameter": T, "source": T},
     "compare_inputs": {"source": T, "entity_class": T, "alternative": T},
     "list_result_tables": {"topic": T},
     "query_result": dict(_QUERY),

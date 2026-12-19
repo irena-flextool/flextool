@@ -53,15 +53,18 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Map, from_database, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import v81, v82
 from flextool.update_flextool.db_migration import migrate_database
-from tests.db_utils import json_to_db
+from flextool.update_flextool.db_migration.v86 import V86_RENAMES
+from tests.db_utils import before_v86_text, before_v87_text, json_to_db, names_before_v85
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.extensions import import_sections
 
 TESTS_JSON = Path(__file__).resolve().parents[1] / "fixtures" / "tests.json"
 CLASSES = ("unit", "connection", "node")
@@ -122,13 +125,20 @@ def _values(db) -> dict:
 def _shipped(*, as_v81: bool = False) -> tuple[dict, dict[str, list[str]]]:
     """``({(class, name): description}, lists)`` of the shipped schema.  ``as_v81``: a description that a later step
     rewrote (v82: the ones naming the model's discount parameters or what reinvest_automatic does) is the v81
-    text, as a database migrated to 81 has it."""
+    text, as a database migrated to 81 has it.  A definition v85 moved to ``storage`` is under its node name
+    (:func:`tests.db_utils.names_before_v85`); a text v86 edited or v87 laid out is the one before them
+    (:func:`tests.db_utils.before_v86_text`, :func:`tests.db_utils.before_v87_text`)."""
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        schema = json.load(f)
+        schema = import_sections(json.load(f))  # each description as a database with every extension has it
     lists: dict[str, list[str]] = {}
     for name, value in schema["parameter_value_lists"]:
         lists.setdefault(name, []).append(value)
-    texts = {(r[0], r[1]): r[4] for r in schema["parameter_definitions"]}
+    before_v85 = names_before_v85()
+    # The 4.8.0 text where data version 86 edited it (build_year and age_at_model_start apply to a
+    # constant existing only); a definition v86 renamed is under its name at 85.
+    at_85 = {(cls, new): (cls, old) for cls, old, new in V86_RENAMES}
+    texts = {before_v85.get(at_85.get((r[0], r[1]), (r[0], r[1])), at_85.get((r[0], r[1]), (r[0], r[1]))):
+             before_v86_text((r[0], r[1]), before_v87_text((r[0], r[1]), r[4])) for r in schema["parameter_definitions"]}
     if as_v81:
         texts.update({key: v81._v81_texts()[key] for key in v82._v82_texts() if key in v81._v81_texts()})
     return texts, lists
@@ -138,7 +148,7 @@ def _shipped(*, as_v81: bool = False) -> tuple[dict, dict[str, list[str]]]:
 def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v81") / "seed.sqlite")
     migrate_database(url, up_to=80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alts = sorted(a["name"] for a in db.get_items("alternative"))
         assert len(alts) >= 4
         db.add_entity(entity_class_name="connection", name="c1")
@@ -154,7 +164,7 @@ def migrated(tmp_path_factory: pytest.TempPathFactory) -> dict:
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         migrate_database(url, up_to=81)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = {"defs": _defs(db), "lists": _lists(db), "values": _values(db),
                  "markers": {md["name"]: md["value"] for md in db.get_items("metadata")}}
     return {"url": url, "alts": alts, "before": before, "after": after, "printed": printed.getvalue()}
@@ -345,7 +355,7 @@ def test_rerun_commits_nothing(migrated, part: str, monkeypatch) -> None:
     step = getattr(v81, part)
     if part == "_v81_refresh":
         step = functools.partial(step, texts={})
-    with DatabaseMapping(migrated["url"]) as db:
+    with open_database_mapping(migrated["url"]) as db:
         _rerun_changes_nothing(db, step, monkeypatch)
         assert _defs(db) == migrated["after"]["defs"] and _values(db) == migrated["after"]["values"]
 
@@ -370,7 +380,7 @@ def test_collision_keeps_the_new_value(tmp_path_factory, capsys) -> None:
     lifetime_technical has none, nothing goes to payback_time, the old definition goes, and the list has no
     duplicate."""
     url = _tests_json_at(tmp_path_factory, "v81_collision", 80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         coal = db.get_item("parameter_value", entity_class_name="unit", entity_byname=("coal_plant",),
                            parameter_definition_name="lifetime_technical", alternative_name="coal_invest")
         assert coal, "tests.json: coal_plant has a lifetime_technical in alternative coal_invest"
@@ -394,7 +404,7 @@ def test_collision_keeps_the_new_value(tmp_path_factory, capsys) -> None:
             "  unit coal_plant [coal_invest] = 99.0\n") in printed
     assert "payback_time" not in printed
     _, shipped_lists = _shipped()
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert not db.get_items("parameter_definition", entity_class_name="unit", name="lifetime")
         stored_after = db.get_item("parameter_value", entity_class_name="unit", entity_byname=("coal_plant",),
                                    parameter_definition_name="lifetime_technical", alternative_name="coal_invest")
@@ -423,7 +433,7 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> dict:
     is not copied, the odd ones get theirs."""
     url = v75b_url(tmp_path_factory, tmp_path_factory.mktemp("v81_large") / "seed.sqlite")
     migrate_database(url, up_to=80)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt = sorted(a["name"] for a in db.get_items("alternative"))[0]
         db.add_parameter_definition(entity_class_name="node", name="net_salvage_value", parameter_type_list=("float",))
 
@@ -448,7 +458,7 @@ def large(tmp_path_factory: pytest.TempPathFactory) -> dict:
     printed = io.StringIO()
     with contextlib.redirect_stdout(printed):
         migrate_database(url, up_to=81)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         after = {"defs": _defs(db), "values": _values(db)}
     return {"url": url, "alt": alt, "before": before, "after": after, "printed": printed.getvalue()}
 
@@ -487,6 +497,6 @@ def test_large_database_definitions_are_those_of_a_small_one(large, migrated) ->
 
 
 def test_large_database_rerun_commits_nothing(large, monkeypatch) -> None:
-    with DatabaseMapping(large["url"]) as db:
+    with open_database_mapping(large["url"]) as db:
         _rerun_changes_nothing(db, v81._migrate_v81_schema_batch, monkeypatch)
         assert _values(db) == large["after"]["values"]

@@ -29,7 +29,7 @@ PIN = "storage_state_start_binding_cyclic_period"
 
 def _step(tmp_path_factory, alt: str, method: str):
     url, scen = make_db(tmp_path_factory, alt=alt, base_chain=CHAIN,
-                        values=[["node", "battery", "storage_binding_method", b64(method, "str")]])
+                        values=[["storage", "battery", "storage_binding_method", b64(method, "str")]])
     return list(run(tmp_path_factory, url, scen).values())[-1]
 
 
@@ -77,9 +77,9 @@ def test_stochastic_within_solve_pins_the_wrap_of_the_first_step(tmp_path_factor
 
     data = json.loads((REPO / "tests" / "fixtures" / "stochastics.json").read_text())
     data = _lp_snapshot()._overlay(data, name="custom", base="2_day_stochastic_dispatch", values=[
-        ["node", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
-        ["node", "hydro_reservoir", "storage_start_end_method", "fix_start"],
-        ["node", "hydro_reservoir", "storage_state_start", 0.5]])
+        ["storage", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
+        ["storage", "hydro_reservoir", "storage_start_end_method", "fix_start"],
+        ["storage", "hydro_reservoir", "storage_state_start", 0.5]])
     work = tmp_path_factory.mktemp("cfs_stoch")
     (work / "f.json").write_text(json.dumps(data))
     url = json_to_db(work / "f.json", work / "f.sqlite")
@@ -105,12 +105,12 @@ def test_stochastic_within_solve_pins_the_wrap_of_the_first_step(tmp_path_factor
 def test_fix_start_end_pins_the_start(tmp_path_factory, method):
     """``storage_start_end_method`` *fix_start_end* fixes the start like *fix_start* (the schema: "fix start and
     end"): the node is in storage_fix_start and its first step starts from the start energy.  With fix_start_end the
-    storage_binding_method is ignored (reference/nodes.md), so a cyclic node chains forward: the start energy is in the
+    storage_binding_method is ignored (reference/storages.md), so a cyclic node chains forward: the start energy is in the
     first step's balance, not on a wrap target.  Before (item 133) it was in neither set, so the storage started
     from free energy; later a cyclic node got the wrap-target pin (and, with the end pin, two pins on one state)."""
     url, scen = make_db(tmp_path_factory, alt=f"cfse_{method[5:12]}", base_chain=CHAIN, values=[
-        ["node", "battery", "storage_binding_method", b64(method, "str")],
-        ["node", "battery", "storage_start_end_method", b64("fix_start_end", "str")]])
+        ["storage", "battery", "storage_binding_method", b64(method, "str")],
+        ["storage", "battery", "storage_start_end_method", b64("fix_start_end", "str")]])
     fd = list(run(tmp_path_factory, url, scen).values())[-1].flex_data
     assert "battery" in utf8(fd.storage_fix_start)["n"].to_list()
     assert "battery" in utf8(fd.storage_bind_forward_only)["n"].to_list()

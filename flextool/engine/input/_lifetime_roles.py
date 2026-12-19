@@ -18,7 +18,8 @@ describes the plant as constructed: an investment with a construction lead time 
 (:func:`flextool.engine.preprocess.params._period_values.at_online_period`).  The database readers and
 the input checks each pass :func:`role_sources` their own way of listing the entities that have a value of a
 parameter.  The ``lifetime_method`` value :data:`NO_REINVESTMENT` retires the capacity at
-the end of its technical lifetime and allows investment only in the first technical lifetime.
+the end of its technical lifetime and allows investment only in the first technical lifetime; an entity without a
+``lifetime_technical`` never reaches an end of life (:func:`resolve_lifetime_method`).
 """
 from __future__ import annotations
 
@@ -43,6 +44,10 @@ ROLE_CHAIN: Mapping[str, tuple[str, ...]] = {
 }
 
 NO_REINVESTMENT = "no_reinvestment"
+REINVEST_AUTOMATIC = "reinvest_automatic"
+REINVEST_CHOICE = "reinvest_choice"
+#: The ``lifetime_method`` of an entity without one (the schema default; a database without the definition).
+LIFETIME_METHOD_DEFAULT = REINVEST_CHOICE
 
 AGE_AT_MODEL_START = "age_at_model_start"
 BUILD_YEAR = "build_year"
@@ -79,6 +84,16 @@ def existing_age(age: float | None, build_year: float | None,
         return 0.0, (f"{BUILD_YEAR} {build_year:g} is after model.{START_YEAR} {start_year:g}: capacity built after "
                      "the model start is an investment")
     return float(start_year) - float(build_year), None
+
+
+def resolve_lifetime_method(method: str | None, has_lifetime: bool) -> str:
+    """The ``lifetime_method`` an entity's capacity follows: without a ``lifetime_technical`` value the capacity
+    never reaches an end of life whatever the method says (``reinvest_automatic``, one plant to the horizon);
+    otherwise its own method (explicit, or the schema default the source broadcasts), else
+    :data:`LIFETIME_METHOD_DEFAULT`.  The engine readers and the input checks share it."""
+    if not has_lifetime:
+        return REINVEST_AUTOMATIC
+    return method or LIFETIME_METHOD_DEFAULT
 
 
 def role_sources(role: str, entities_with: Callable[[str], Iterable[str]]) -> dict[str, str]:

@@ -22,6 +22,7 @@ import pytest
 
 from flextool.export_to_tabular.export_to_excel import export_to_excel
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FLEXTOOL_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATES_JSON = (
@@ -115,9 +116,8 @@ class TestXlsxWorkflow(unittest.TestCase):
         )
         self.assertTrue(target_db.exists(), "SQLite database was not created")
 
-        from spinedb_api import DatabaseMapping
 
-        with DatabaseMapping(f"sqlite:///{target_db}") as db:
+        with open_database_mapping(f"sqlite:///{target_db}") as db:
             scenarios = [x["name"] for x in db.get_scenario_items()]
 
         self.assertTrue(len(scenarios) > 0, "No scenarios found in converted database")
@@ -186,9 +186,8 @@ class TestXlsxWorkflow(unittest.TestCase):
             f"Conversion failed:\nstdout: {result.stdout}\nstderr: {result.stderr}",
         )
 
-        from spinedb_api import DatabaseMapping
 
-        with DatabaseMapping(target_url) as db:
+        with open_database_mapping(target_url) as db:
             scenarios = {x["name"] for x in db.get_scenario_items()}
 
         scenario_name = "coal"

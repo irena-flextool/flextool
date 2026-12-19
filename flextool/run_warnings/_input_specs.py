@@ -38,8 +38,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     # -- groups, flowGroups, reserves (W-01xx) ----------------------------------------------------------------
     _w("W-0100", "capacity-margin group has storage nodes with demand; not covered",
        "Storage node with demand in a capacity-margin group", _GROUPS,
-       "A group with `capacity_margin_method` `absolute` or `relative_of_peak_demand` has a storage node with "
-       "demand (a negative `inflow`, e.g. a heat node with a tank). The capacity margin covers the demand of the "
+       "A group with `capacity_margin_method` `absolute` or `relative_of_peak_demand` has a storage node (the "
+       "node of a `node_is_the_storage` storage) with demand (a negative `inflow`, e.g. a heat node with a tank). The capacity margin covers the demand of the "
        "group's nodes without a storage state, so that demand is left out of the margin. The debug log names the "
        "nodes.\n\n"
        "**How to fix:** model the demand on a balance node of the group, connected to the storage node, if the "
@@ -73,7 +73,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "(`no_losses_no_variable_cost`, and the lines of a `dc_power_flow_with_angles` group, which use it "
        "internally) can flow both ways at once at no cost, so the optimiser can loosen the limit by up to the "
        "line capacity. The case is named as (connection, group). `is_DC` connections are not reported.\n\n"
-       "**How to fix:** use `transfer_method: exact` for the connection (a DC power-flow line: check the results "
+       "**How to fix:** use `transfer_method: exclusive_mip` for the connection (a DC power-flow line: check the results "
        "for simultaneous flows both ways)."),
     _w("W-0105", "group's member nodes have different units of measure",
        "Group of nodes in different units of measure", _UOM,
@@ -104,6 +104,14 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "is ignored.\n\n"
        "**How to fix:** use a dynamic `reserve_method` (`dynamic_only`, `timeseries_and_dynamic`, "
        "`dynamic_and_large_failure` or `all`), or remove the ratio."),
+    _w("W-0110", "reserve link has no max_share; it provides no reserve",
+       "Reserve link without max_share", _GROUPS,
+       "A `reserve__upDown__unit__node`, `reserve__upDown__connection__node` or `reserve__upDown__storage` "
+       "link has no `max_share`, the largest share of the capacity that may be held as that reserve. Without it the "
+       "unit, connection or storage holds none of that reserve. Before FlexTool 4.8 such a link held reserve up to "
+       "its whole capacity when no link of the model had a `max_share`.\n\n"
+       "**How to fix:** give the link a `max_share` (1 for its whole capacity), or remove the link (or make it "
+       "inactive in the alternative) if it should not provide the reserve."),
 
     # -- units and connections (W-02xx) -----------------------------------------------------------------------
     _w("W-0200", "min_load_efficiency unit has no efficiency_at_min_load; flat curve",
@@ -140,9 +148,8 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
     _w("W-0205", "existing of a {cls} is not a whole number of units (integer online)",
        "Fractional unit count with integer online variables", _UNITS,
        "With `virtual_unitsize` set, `existing` is the number of units (capacity = existing × "
-       "virtual_unitsize). The entity has integer online variables (`startup_method` *integer* or "
-       "*integer_fix_in_uc*), which count whole "
-       "units, so a count such as 2.5 cannot all be online. Results are otherwise unchanged. The debug log gives "
+       "virtual_unitsize). The entity has integer online variables (`startup_method` *integer*), which count "
+       "whole units, so a count such as 2.5 cannot all be online. Results are otherwise unchanged. The debug log gives "
        "the counts and the unit size.\n\n"
        "**How to fix:** give `existing` as a whole number of units, or change `virtual_unitsize`."),
     _w("W-0206", "start-up input has no startup_energy; start-ups draw nothing",
@@ -274,7 +281,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "The process has a `minimum_time_method` (`min_uptime`, `min_downtime` or `both`), which needs online "
        "variables, and `startup_method: no_startup`; it is run with `startup_method: linear`.\n\n"
        "**How to fix:** nothing; set `startup_method` yourself to choose another member (`integer` for whole "
-       "units, a `_fix_in_uc` member to keep the stochastic solve's units online in a separate realization).",
+       "units).",
        severity=NOTE),
     _w("W-0230", "startup_method set to linear: piecewise curve burns fuel at zero output",
        "startup_method set to linear for a rising piecewise curve", _UNITS,
@@ -282,7 +289,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "first point to the second), which needs online variables, so the unit is run with "
        "`startup_method: linear`. The debug log gives the points.\n\n"
        "**How to fix:** nothing; set `startup_method` yourself to choose another member (`integer` for whole "
-       "units, a `_fix_in_uc` member to keep the stochastic solve's units online in a separate realization).",
+       "units).",
        severity=NOTE),
     _w("W-0231", "min_uptime / min_downtime not in minimum_time_method; ignored",
        "Minimum time without its minimum_time_method", _UNITS,
@@ -319,11 +326,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "only bring energy into it. Nothing takes energy out, so those flows stay at 0, or only the penalty slack "
        "(`penalty_down`) can absorb them.\n\n"
        "**How to fix:** add a unit or connection that takes from it, or give it a negative inflow."),
-    _w("W-0304", "non-storage node has an invest_method; it cannot invest",
-       "invest_method on a node that is not a storage node", _NODES,
-       "Node investment and retirement are storage capacity: only a node with `node_type: storage` can invest or "
-       "retire. The node's `invest_method` is ignored. The debug log gives the method and the node type.\n\n"
-       "**How to fix:** remove the `invest_method`, or make the node a storage node."),
     _w("W-0305", "node's unit_of_measure looks like a rate, not an amount",
        "unit_of_measure that names a rate", _UOM,
        "`unit_of_measure` is the amount unit (m3, MWh), not the rate (m3/h, MW); with a rate the flows would be "
@@ -331,7 +333,7 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "**How to fix:** set the amount unit (e.g. `m3` for `m3/h`)."),
     _w("W-0306", "profile link ({cls}) has no profile_method; the profile is not applied",
        "Profile link without profile_method", _PROFILES,
-       "A `node__profile` / `connection__profile` link without an authored `profile_method` gets the default "
+       "A `storage__profile` / `connection__profile` link without an authored `profile_method` gets the default "
        "`none`, so the profile is not applied. An explicit `none` is not reported.\n\n"
        "**How to fix:** set `profile_method` `upper_limit`, `lower_limit` or `fixed`, or remove the link."),
     _w("W-0307", "profile above 1.5 limits a unit flow; it looks like a percentage",
@@ -370,6 +372,66 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "log lists the values and the closest periods.\n\n"
        "**How to fix:** rename the keys to periods of the model (or add the periods to "
        "`model.periods_available`)."),
+    _w("W-0313", "storage has no active node; it is left out",
+       "Storage without a node", _NODES,
+       "The storage is active in the scenario, but no `storage__node` links it to an active node (the link is "
+       "missing, or its node is not active in the scenario). The storage is not in the model.\n\n"
+       "**How to fix:** link the storage to its balance node with `storage__node`, or make the storage inactive "
+       "where its node is."),
+    _w("W-0314", "storage energy and flow capacity: {how}",
+       "How a built-in storage invests", _NODES,
+       "A built-in storage that may invest or retire has an energy capacity and a flow capacity. "
+       "`tie_energy_power_ratio_method` decides when it is given: *tie_by_unit_size* invests and retires both parts "
+       "together in the ratio of the unit sizes, also when each part has its own invest cost (each cost then applies "
+       "to its part of the tied unit); *not_tied* invests each part on its own. Without it the invest costs decide. "
+       "Without `invest_cost_energy` the parts are one plant, invested and retired together in the ratio of the unit "
+       "sizes and priced by `invest_cost_flow`. With `invest_cost_energy`, the flow capacity is invested on its own "
+       "only when it has its own `invest_cost_flow`; without it, it follows the energy. Parts invested on their own "
+       "are also retired on their own. Fixed costs do not decide: each part pays its own on its own capacity. The "
+       "investment and retirement limits count the energy capacity (MWh).\n\n"
+       "**How to fix:** nothing if that is what you want; otherwise set `tie_energy_power_ratio_method`, or give or "
+       "remove one of the invest costs.",
+       severity=NOTE),
+    _w("W-0315", "storage pays other_operational_cost on a flow it does not have",
+       "Operational cost on a missing direction", _NODES,
+       "A built-in storage has `other_operational_cost`, but `other_operational_cost_method` puts it only on a "
+       "direction its `storage_method` (`charge_only` or `discharge_only`) leaves out, so the cost is "
+       "never paid.\n\n"
+       "**How to fix:** set `other_operational_cost_method` to the direction the storage has, or remove the "
+       "cost."),
+    _w("W-0317", "storage unit_of_measure and unit_conversion do not go together",
+       "Storage unit without a conversion, or a conversion without a unit", _NODES,
+       "A built-in storage has a `unit_of_measure` different from its node's, but no `unit_conversion`, so one unit "
+       "of the storage counts as one unit of the node (conversion 1). For a hydrogen storage in kg on an "
+       "electricity node in MWh that is far off. Or it has a `unit_conversion` other than 1 but no "
+       "`unit_of_measure`: its values are converted, but its results are labelled in its node's unit. The debug "
+       "log says which.\n\n"
+       "**How to fix:** give `unit_conversion` (node units per storage unit, e.g. 0.0333 MWh/kg) with the "
+       "storage's `unit_of_measure`, or give the storage the node's unit and no conversion."),
+    _w("W-0318", "storage is inactive but its node is active; left out",
+       "Storage switched off on an active node", _NODES,
+       "The storage has values in the scenario's alternatives and is linked by `storage__node` to a node that is "
+       "active in the scenario, but the storage itself is not active there (its entity alternative is off, or it "
+       "has none and the `storage` class is inactive by default). The storage is not in the model, so its node has "
+       "no storage. A database migrated from FlexTool 4.7 makes each storage active where its node had "
+       "`node_type` storage; a scenario that switches on the node in another alternative leaves the storage off.\n\n"
+       "**How to fix:** make the storage active in an alternative of the scenario (entity alternative), or switch "
+       "off its node too if the storage should not be there."),
+    _w("W-0319", "storage_state_reference_value unused with {method}",
+       "Storage reference value not used", _NODES,
+       "The storage has `storage_state_reference_value`, but the engine does not use it because of the method the "
+       "note names (the debug log gives the reason per storage): its `storage_solve_horizon_method` is not *use_reference_value*; or `storage_start_end_method` "
+       "*fix_end* or *fix_start_end* fixes the end of the model (the `storage_state_end` share applies); or "
+       "`storage_binding_method` ties the end of each solve to its start (*bind_within_solve*, *bind_within_period*, "
+       "*bind_within_timeblock*, *bind_within_solve_blended_weights*, *bind_within_period_blended_weights*, and "
+       "*bind_intraperiod_blocks* except where a rolling_window solve holds the last period of the roll in part, "
+       "where its blocks chain forward and the reference applies). The end state of each solve follows the method "
+       "that is set.\n\n"
+       "**How to fix:** if the end state of each solve should be the reference value, set "
+       "`storage_solve_horizon_method` to *use_reference_value* with `storage_start_end_method` *fix_nothing* or "
+       "*fix_start* and a forward `storage_binding_method` (*bind_forward_only*, "
+       "*bind_forward_only_blended_weights*); otherwise nothing (or remove the value).",
+       severity=NOTE),
 
     # -- commodities, DC power flow, plots (W-04xx) -----------------------------------------------------------
     _w("W-0400", "price ladder of the commodity cannot be read; skipped",
@@ -414,6 +476,15 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "a feature the model does not have), so those plots are skipped.\n\n"
        "**How to fix:** nothing, or remove the plots from the plot settings.",
        severity=NOTE),
+    _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
+       "Plot of a result table removed in 4.8.0", _PLOTS,
+       "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "
+       "(`node_state_dt_e` is `storage_state_dt_e`, `node_capacity_ed_p` is `storage_capacity_ed_p`, "
+       "`dual_invest_effective_node_d_e` is `dual_invest_effective_storage_d_e`, and so on). Your plot settings "
+       "still name an old table. This FlexTool no longer writes it, so its results have nothing for that plot "
+       "(results written by an earlier FlexTool are not plotted at all: re-run the scenario). The plot settings "
+       "file is not changed.\n\n"
+       "**How to fix:** in your plot settings, replace the old table name with the one the warning names."),
     # -- the input database (W-049x) --------------------------------------------------------------------------
     # TODO(v5.0.0): remove W-0490 with flextool/update_flextool/value_list_history.py (keep the code retired).
     _w("W-0490", "a spinedb_api bug may have changed the value list on {date}",
@@ -464,13 +535,13 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "library had stored them in a form the upgrade could not read. The line names them (up to three; the run "
        "log lists all of them with FlexTool's defaults). An empty default works like FlexTool's default, because "
        "FlexTool uses its default when none is stored. Only `storage_start_end_method` can change results; "
-       "when the line names it, an unaffected database keeps the start of storage nodes with their own start "
+       "when the line names it, an unaffected database keeps the start of storages with their own start "
        "value fixed (`fix_start`), and this one leaves it free. The GUI lists a \"Method parameter defaults lost "
        "in an old upgrade\" message for it when it opens the project, with a button that copies the repair "
        "command.\n\n"
        "**How to fix:** run the repair tool on the database: `flextool-repair-value-list \"<database>\"` (or "
        "`python -P -m flextool.cli.cmd_repair_value_list \"<database>\"`). It writes a repaired copy next to the "
-       "original, puts FlexTool's defaults back and lists each such storage node to check. Then use the copy in "
+       "original, puts FlexTool's defaults back and lists each such storage to check. Then use the copy in "
        "place of the original. The note stops once the database holds the tool's repair record. The steps are "
        "in [Repairing a value list](../terminal_workflow.md#repairing-a-value-list-w-0490).",
        severity=NOTE, examples=3),

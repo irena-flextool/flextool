@@ -231,9 +231,9 @@ def _committed_fan_online_cells(sd: Path, flex_data: "FlexData | None", *,
 def snap_carried_online(frame: pl.DataFrame, integer: bool, zero: float,
                         columns: "tuple[str, ...]" = ("value",)) -> pl.DataFrame:
     """*frame* with its *columns* (units online, start-ups or shut-downs read from a solution) rounded for the next
-    solve: an *integer* column to the nearest integer, a continuous one to 0 where ``|value| <= zero``
-    (``output._coarse_flows.var_zero_tolerance``: the solve's primal feasibility tolerance in its own scale, so the
-    move to 0 is one the solver itself accepts as feasible; a nonzero value above it is kept as it is).  The
+    solve: an *integer* column to the nearest integer, a continuous one to 0 where ``|value| <= zero`` (0 for values
+    read from a solution, whose noise ``output._solution_noise.snap_solution`` already set to exactly 0; a nonzero
+    value above it is kept as it is).  The
     solver's last-digit noise depends on the platform and the thread count; rounded, near-zero and whole-unit values
     are the same on every platform in the next LP (the realization pins, the carried units online and minimum up /
     down time) and in its outage cuts (W-0592).  ``+ 0.0`` turns a rounded ``-0.0`` into ``0.0``."""

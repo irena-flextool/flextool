@@ -21,9 +21,11 @@ import polars as pl
 import pytest
 
 from flextool.engine.preprocess.params import _coarse
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds, row_terms
-from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, build, last_stochastic, make_db,
+from tests.engine._unit_db import (FLEXTOOL_ROOT, axis_vocabulary, b64, b64_auto, build, last_stochastic, make_db,
                                    record_roll_carry, replay_roll_carry, run, utf8, without_realization)
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -632,14 +634,14 @@ def test_coarse_ramp_roll_carry(tmp_path_factory) -> None:
 
 
 def test_co2_accumulator_counts_every_step_of_a_coarse_flow(tmp_path) -> None:
-    """compute_co2_rolling_accumulator reads a coarse flow (one LP column for the 3 steps of its coarse step) at
+    """co2_realized_increment reads a coarse flow (one LP column for the 3 steps of its coarse step) at
     every step: the realized tonnes equal those of the same flow written per step, 100 t/MWh · 10 · unitsize 5 ·
     Δt 2 h · 3 steps = 30000 t (the LP column alone would count one step, 10000 t)."""
     from types import SimpleNamespace
 
     from polar_high import Param
 
-    from flextool.engine.preprocess.emit._co2_accumulators import compute_co2_rolling_accumulator
+    from flextool.engine.preprocess.emit._co2_accumulators import co2_realized_increment
     from tests.engine.test_co2_accumulator_entity_axis import _Provider, _Sol
 
     steps = ["t1", "t2", "t3"]
@@ -667,9 +669,8 @@ def test_co2_accumulator_counts_every_step_of_a_coarse_flow(tmp_path) -> None:
 
     tonnes = {}
     for kind, ts in (("coarse", ["t1"]), ("fine", steps)):
-        out = compute_co2_rolling_accumulator(fd, _Sol(flows(ts)), work_folder=tmp_path, prior_cumulative_co2=None,
-                                              provider=provider)
-        tonnes[kind] = out["p_co2_cum_realized_tonnes"][0]
+        out = co2_realized_increment(fd, _Sol(flows(ts)), work_folder=tmp_path, provider=provider)
+        tonnes[kind] = out["value"][0]
     assert tonnes["coarse"] == pytest.approx(30000.0, rel=1e-12)
     assert tonnes["fine"] == pytest.approx(tonnes["coarse"], rel=1e-12)
 
@@ -682,7 +683,6 @@ def test_behaviour_notice(tmp_path_factory, coded_log, marker) -> None:
     """An upgraded database (marker present) prints one notice naming each coarse process whose results can
     change and why (here hpipe's varying cost and src's varying efficiency; src2 is exact and not named).
     Without the marker, nothing."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
 
@@ -690,7 +690,7 @@ def test_behaviour_notice(tmp_path_factory, coded_log, marker) -> None:
     url, scen = make_db(tmp_path_factory, alt=alt, values=_hand_values(_half(1.0, 5.0), _half(0.5, 1.0)),
                         base_chain=_HAND_CHAIN, entities=_HAND_ENTITIES)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     coded_log()
@@ -712,17 +712,18 @@ STOCH = FIX / "stochastics.json"
 # stochastics.json with a second reservoir 'upper' feeding hydro_reservoir through 'upper_turbine'; both in the
 # coarse group 'daily', so the turbine is a coarse process.  hydro_reservoir is in the stochastic group
 # add_stochastics: its net flow (the turbine's included) is tied between the forecasts over the committed steps.
+_UPPER_ENTITIES, _UPPER_VALUES = storage_rows("upper", unit_size_energy=3000.0, number_of_existing_storages=1.0,
+                                              storage_start_end_method="fix_start", storage_state_start=0.5,
+                                              pack=b64_auto, described=True)
 _STOCH_ENTITIES = [["group", "daily", None], ["group__node", ["daily", "hydro_reservoir"], None],
-                   ["node", "upper", None], ["group__node", ["daily", "upper"], None],
+                   ["node", "upper", None], *_UPPER_ENTITIES, ["group__node", ["daily", "upper"], None],
                    ["unit", "upper_turbine", None], ["unit__inputNode", ["upper_turbine", "upper"], None],
                    ["unit__outputNode", ["upper_turbine", "hydro_reservoir"], None]]
 
 
 def _stoch_values(step: float) -> list:
     return [["group", "daily", "new_stepduration", _f(step)],
-            ["node", "upper", "node_type", _s("storage")], ["node", "upper", "existing", _f(3000.0)],
-            ["node", "upper", "inflow", _f(200.0)], ["node", "upper", "storage_start_end_method", _s("fix_start")],
-            ["node", "upper", "storage_state_start", _f(0.5)],
+            *_UPPER_VALUES, ["node", "upper", "inflow", _f(200.0)],
             ["node", "upper", "penalty_up", _f(5000.0)], ["node", "upper", "penalty_down", _f(5000.0)],
             ["unit", "upper_turbine", "efficiency", _f(1.0)], ["unit", "upper_turbine", "existing", _f(300.0)]]
 

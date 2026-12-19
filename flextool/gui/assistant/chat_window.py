@@ -1184,9 +1184,8 @@ class ChatWindow(tk.Toplevel):
         settings = self._global_settings
         geometries = getattr(settings, "assistant_window_geometry", None) if settings is not None else None
         if isinstance(geometries, dict) and geometries:
-            saved = resolve_saved_geometry(geometries, monitor_signature(self),
-                                           int(getattr(settings, "assistant_window_layout_cw", 0) or 0), cw,
-                                           screen_w, screen_h, min_w=min_size[0], min_h=min_size[1])
+            saved = resolve_saved_geometry(geometries, monitor_signature(self), screen_w, screen_h,
+                                           min_w=min_size[0], min_h=min_size[1])
         if saved:
             self.geometry(saved)
             self.deiconify()
@@ -1260,8 +1259,6 @@ class ChatWindow(tk.Toplevel):
             geometries = {}
         geometries[signature] = geometry
         settings.assistant_window_geometry = geometries
-        if hasattr(settings, "assistant_window_layout_cw"):
-            settings.assistant_window_layout_cw = self._cw
 
     # --- closing the window -------------------------------------------------------------------------------
     def close(self, *, ask: bool = True) -> None:

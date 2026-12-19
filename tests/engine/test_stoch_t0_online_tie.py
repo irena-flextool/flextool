@@ -1,14 +1,12 @@
-"""OC1 #1 — the ONLINE commitment tie over the JUMP + the separate_dispatch
-sibling v_online PIN.
+"""OC1 #1 — the ONLINE commitment tie over the JUMP, and the realization holding it.
 
-Unit commitment on the committed/realized section (the "jump") is here-and-
-now: it is chosen before the scenario is known, so ``v_online`` is tied EQUAL
-across the forecast branches over the whole jump.  The dispatch sibling then
-FIXES that committed ``v_online`` over the jump while flows realize.  Solve (1)
-of ``separate_dispatch`` ties only what the sibling takes over: the units online
-of the ``_fix_in_uc`` units (the ``uc_only`` role,
-``_non_anticipativity.na_role``); a ``linear`` peaker is decided per forecast
-there, and again by the sibling.
+Unit commitment on the committed/realized section (the "jump") is here-and-now: it is chosen before the scenario is
+known, so ``v_online`` is tied EQUAL across the forecast branches over the whole jump.  The fixture's
+``separate_dispatch`` solve is, since data version 88, the market design ``stoch_rd`` with the single-solve stages
+``stoch_rd_uc`` (the stochastic stage: ties across its forecasts only the units online of the group ``fix_in_uc``,
+which it fixes, the ``market`` role of ``_non_anticipativity.na_role``) and ``stoch_rd_dispatch`` (the realization:
+holds those units online, ``online_fix_eq``, and dispatches the realized branch); a ``linear`` peaker outside the
+group is decided per forecast in the stochastic stage, and again in the realization.
 
 Mechanism (``_non_anticipativity.add_dispatch_constraints``): the online non-
 anticipativity families join the tied steps ``dt_non_anticipativity``, ELSE
@@ -17,11 +15,9 @@ tied steps inside a fan are the committed cells of its period label
 (``solve_data/committed_in_fan``), whether or not a realization solve takes
 over the realized window, so here the tie holds over the whole jump.
 
-Sibling pin (sub-slice b): a ``fix_online`` SolveHandoff carrier ferries
-the parent's committed ``v_online`` on the tied steps (read from the first
-sorted FORECAST branch — the NA-tied value, NOT the degenerate weight-0
-realized branch — re-keyed to the anchor period) into the sibling, where
-``online_fix_eq`` pins the sibling's ``v_online`` to it.
+Realization fix: the stochastic stage writes its tied ``v_online`` (read from the first sorted FORECAST branch —
+the NA-tied value, NOT the degenerate weight-0 realized branch — under the period label) to the fix ledger, and the
+realization's ``online_fix_eq`` holds its ``v_online`` at it.
 
 Fixture (``stoch_t0_commit.json``, built from JSON per CLAUDE.md invariant 3):
 a fan-at-first ``separate_dispatch`` stochastic dispatch solve (no invest periods:
@@ -33,8 +29,8 @@ min_load 0.5, startup_cost 1, other_operational_cost 10 CUR/MWh) backs up
 against 100 MW demand.
 
 Hand-calc (H = 8760/3 = 2920 h/step):
-  * PARENT ``stoch_rd`` (linear peaker, ``sep_chain``): its units online are
-    not tied (not ``_fix_in_uc``).  ``low`` has no wind -> peaker covers the
+  * PARENT ``stoch_rd_uc`` (linear peaker, ``sep_chain``): its units online are
+    not tied (not in ``fix_in_uc``).  ``low`` has no wind -> peaker covers the
     full 100 MW -> v_online = 2.0 every step.  ``high`` has wind 80 MW, so the
     peaker serves 20 MW with 0.4 <= v_online <= 0.8 (min_load 0.5*v*50 <= 20 <=
     v*50).  The ``rlz`` branch is the realized designation, not a forecast: the
@@ -42,17 +38,17 @@ Hand-calc (H = 8760/3 = 2920 h/step):
       = 0.5*10*2920*(20*3)  [high]  =   876 000
       + 0.5*10*2920*(100*3) [low]   = 4 380 000  ->  5 256 000.
     (t0001 is a free start in both forecasts; nothing gains from a start-up later.)
-  * PARENT with an ``integer_fix_in_uc`` peaker and high wind CF 1.0
-    (``integer_chain``) or ``within_solve`` (``plain_chain``, every tie): the
+  * PARENT with an ``integer`` peaker in ``fix_in_uc`` and high wind CF 1.0
+    (``integer_chain``) or the single ``within_solve`` solve ``stoch_rd`` (``plain_chain``, every tie): the
     jump tie forces ``high`` to low's 2 units (hedge); min_load floors high's
     output at 0.5*2*50 = 50 MW: 0.5*10*2920*(50*3) + 4 380 000 = 6 570 000.
-  * SIBLING ``stoch_rd__realized_dispatch``: dispatches the realized rlz wind
+  * SIBLING ``stoch_rd_dispatch`` (in ``plain_chain`` the engine-added ``stoch_rd__realized_dispatch``): dispatches the realized rlz wind
     0.5 -> wind 50, peaker 50.  The peaker is linear, so its units online are
     not pinned: the sibling decides them again, anywhere in [1, 2] (50 MW needs
     one unit of 50 MW, the min_load floor 0.5*v*50 <= 50 allows two, and the
     first step is a free start: a tie).  Objective =
-    50 MW * 10 * 2920 * 3 = 4 380 000.  With a binary peaker
-    (``integer_chain``) the sibling keeps the parent's tied commitment.
+    50 MW * 10 * 2920 * 3 = 4 380 000.  With the integer peaker in ``fix_in_uc``
+    (``integer_chain``) the realization holds the stochastic stage's tied commitment.
 """
 from __future__ import annotations
 
@@ -69,8 +65,9 @@ FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_t0_commit.json"
 
 SCENARIO = "stoch_t0_commit"
-PARENT = "stoch_rd"
-SIBLING = "stoch_rd__realized_dispatch"
+PARENT = "stoch_rd_uc_roll_0"
+SIBLING = "stoch_rd_dispatch_roll_0"
+PLAIN_PARENT = "stoch_rd"   # plain_chain: the single within_solve solve
 REALIZED = "p2035"          # the period label: no dispatch in the parent, the sibling's realized period
 HIGH = "p2035_high"
 LOW = "p2035_low"
@@ -131,26 +128,26 @@ def _write_variant(tmp_path: Path, name: str, mutate) -> Path:
     return out
 
 
-def _drop_separate_dispatch(d: dict) -> None:
-    """``within_solve`` in place of separate_dispatch: the ``realized: yes``
-    designation of ``rlz`` still adds the same realization solve, and the tie
-    holds over the whole realized window (deterministic, the default since
-    4.7.0, would ignore the forecasts)."""
-    for r in d["parameter_values"]:
-        if r[2] == "dispatch_realization_method":
-            r[3] = [base64.b64encode(json.dumps("within_solve").encode()).decode(), "str"]
+def _plain_within_solve(d: dict) -> None:
+    """``stoch_rd`` a single ``within_solve`` solve in place of the market design: the ``realized: yes``
+    designation of ``rlz`` adds a realization solve (keeping only the investments), and the tie holds over the
+    whole realized window (deterministic, the default since 4.7.0, would ignore the forecasts)."""
+    from tests.engine._unit_db import as_single_within_solve
+
+    as_single_within_solve(d, "stoch_rd")
 
 
 def _to_integer_online(d: dict) -> None:
-    """Integer online: ``startup_method=binary`` (-> METHOD_MIP ->
-    v_online_integer) and ``high`` wind CF -> 1.0 so high's own optimum is 0
-    units — the jump tie forces it UP to low's 2 units (a genuine integer
+    """Integer online: ``startup_method=integer`` (-> METHOD_MIP ->
+    v_online_integer) in the group ``fix_in_uc`` (as an upgraded integer_fix_in_uc unit is), and ``high`` wind
+    CF -> 1.0 so high's own optimum is 0 units — the jump tie forces it UP to low's 2 units (a genuine integer
     hedge: ``low`` has no wind, so 100 MW of demand / 50 MW per unit = 2)."""
+    d["entities"].append(["group__unit", ["fix_in_uc", "peaker"], None])
     def _encs(x):
         return [base64.b64encode(json.dumps(x).encode()).decode(), "str"]
     for r in d["parameter_values"]:
         if r[1] == "peaker" and r[2] == "startup_method":
-            r[3] = _encs("integer_fix_in_uc")
+            r[3] = _encs("integer")
         if r[1] == "wprof" and r[2] == "profile":
             m = json.loads(base64.b64decode(r[3][0]).decode())
             for branch in m["data"]:
@@ -175,11 +172,10 @@ def _at(fr: pl.DataFrame, d: str, t: str) -> float:
     return float(row["value"][0])
 
 
-def _obj(wf: Path, solve: str) -> float:
-    return float(
-        pl.read_parquet(wf / "output_raw" / f"v_obj__{solve}.parquet")
-        ["objective"][0]
-    )
+def _obj(chain, solve: str) -> float:
+    """The objective of sub-solve *solve* (a planning stage writes no output, so the step's own)."""
+    steps, _ = chain
+    return float(steps[solve].obj)
 
 
 @pytest.fixture(scope="module")
@@ -191,7 +187,7 @@ def sep_chain(tmp_path_factory):
 def plain_chain(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("stoch_t0_commit_plain")
     jf = _write_variant(tmp, "stoch_t0_commit_plain.json",
-                        _drop_separate_dispatch)
+                        _plain_within_solve)
     return _run_chain(jf, tmp)
 
 
@@ -208,8 +204,8 @@ def integer_chain(tmp_path_factory):
 
 @pytest.mark.solver
 def test_parent_linear_v_online_not_tied(sep_chain):
-    """Solve (1) of separate_dispatch does not tie a linear peaker's units
-    online (the sibling decides them again): ``low`` commits its 2 units,
+    """The stochastic stage does not tie the units online of a linear peaker outside its group (the realization
+    decides them again): ``low`` commits its 2 units,
     ``high`` only what its 20 MW need (0.4..0.8 units, module docstring), at
     every step of the jump."""
     fr = _online(sep_chain, PARENT, "v_online_linear")
@@ -243,24 +239,21 @@ def test_first_step_is_a_free_start_in_every_forecast(sep_chain):
 @pytest.mark.solver
 def test_parent_objective(sep_chain):
     """Hand-calc parent objective (operational only; no start-up: a free first step): high's peaker untied."""
-    _, wf = sep_chain
-    assert _obj(wf, PARENT) == pytest.approx(PARENT_OBJECTIVE, rel=1e-6)
+    assert _obj(sep_chain, PARENT) == pytest.approx(PARENT_OBJECTIVE, rel=1e-6)
 
 
 @pytest.mark.solver
 def test_tied_parent_objectives(integer_chain, plain_chain):
-    """An integer_fix_in_uc peaker stays tied in solve (1) of separate_dispatch, and within_solve keeps every tie:
-    both parents hedge high to low's 2 units (6 570 000, module docstring)."""
-    for chain in (integer_chain, plain_chain):
-        _, wf = chain
-        assert _obj(wf, PARENT) == pytest.approx(TIED_PARENT_OBJECTIVE, rel=1e-6)
+    """An integer peaker of fix_in_uc stays tied in the stochastic stage, and within_solve keeps every tie: both
+    hedge high to low's 2 units (6 570 000, module docstring)."""
+    for chain, parent in ((integer_chain, PARENT), (plain_chain, PLAIN_PARENT)):
+        assert _obj(chain, parent) == pytest.approx(TIED_PARENT_OBJECTIVE, rel=1e-6)
 
 
 @pytest.mark.solver
 def test_integer_sibling_objective(integer_chain):
     """The pinned sibling runs both units at min_load: 50 MW = the realized residual demand (4 380 000)."""
-    _, wf = integer_chain
-    assert _obj(wf, SIBLING) == pytest.approx(SIBLING_OBJECTIVE, rel=1e-6)
+    assert _obj(integer_chain, SIBLING) == pytest.approx(SIBLING_OBJECTIVE, rel=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +277,7 @@ def test_sibling_linear_v_online_decided_again(sep_chain):
 
 @pytest.mark.solver
 def test_sibling_integer_v_online_pinned_to_parent_commitment(integer_chain):
-    """A binary peaker's units online ARE pinned in the sibling to the parent's
+    """The integer peaker of fix_in_uc has its units online held in the realization at the stochastic stage's
     tied commitment over the jump (the realized period ``p2035``), every step."""
     parent = _online(integer_chain, PARENT, "v_online_integer")
     sib = _online(integer_chain, SIBLING, "v_online_integer")
@@ -296,13 +289,13 @@ def test_sibling_integer_v_online_pinned_to_parent_commitment(integer_chain):
 def test_sibling_feasible_no_voll_and_objective(sep_chain):
     """The pin is feasible — the sibling stays OPTIMAL with ZERO balance
     slack (no VOLL) — and lands the realized-dispatch objective."""
-    steps, wf = sep_chain
+    steps, _ = sep_chain
     sol = steps[SIBLING].solution
     for vq in ("vq_state_up", "vq_state_down"):
         if vq in sol._vars:
             nz = sol.value(vq).filter(pl.col("value") > 1e-6)
             assert nz.height == 0, f"sibling {vq} has {nz.height} nonzero rows"
-    assert _obj(wf, SIBLING) == pytest.approx(SIBLING_OBJECTIVE, rel=1e-6)
+    assert _obj(sep_chain, SIBLING) == pytest.approx(SIBLING_OBJECTIVE, rel=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -315,7 +308,7 @@ def test_plain_stochastic_ties_online_over_realized_window(plain_chain):
     whole realized window, so online is already tied over it by the existing
     machinery (``dtna_online`` == ``dtna``) — the jump path leaves this
     UNCHANGED.  The parent's v_online is equal across forecasts every step."""
-    fr = _online(plain_chain, PARENT, "v_online_linear")
+    fr = _online(plain_chain, PLAIN_PARENT, "v_online_linear")
     for t in STEPS:
         assert _at(fr, HIGH, t) == pytest.approx(_at(fr, LOW, t), abs=1e-9)
         assert _at(fr, HIGH, t) == pytest.approx(TIED_COMMIT, abs=1e-9)

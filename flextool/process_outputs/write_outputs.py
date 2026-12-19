@@ -14,6 +14,7 @@ import polars as pl
 import yaml
 from spinedb_api import from_database, Array
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool import project_paths
 from flextool import run_record
 # The lines around the solve summary printed at the end of a run (the GUI folds similar rows between them).
 from flextool.console_markers import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START
@@ -44,13 +45,21 @@ from flextool.process_outputs.out_ancillary import (
     connection, connection_wards, connection_cf,
     reserves, investment_duals, inertia_results,
     slack_variables, input_sets, dc_power_flow,
-    co2_duals, capacity_margin, reserve_requirement,
+    co2_duals, capacity_margin, reserve_requirement, co2_plan,
 )
-from flextool.process_outputs.out_capacity import cohort_capacity, connection_capacity, node_capacity, unit_capacity
+from flextool.process_outputs.out_capacity import (
+    cohort_capacity,
+    connection_capacity,
+    storage_capacity,
+    storage_flow_capacity,
+    unit_capacity,
+)
 from flextool.process_outputs.out_costs import (
     generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
 )
 from flextool.process_outputs.out_flowgroup import flowGroup_indicators
+from flextool.process_outputs.out_market import market_results
+from flextool.process_outputs.out_fees import co2_fees, constraint_fees, flowgroup_fees, profile_fees
 from flextool.process_outputs.out_flows import (
     unit_outputNode, unit_inputNode,
     unit_cf_outputNode, unit_cf_inputNode,
@@ -62,7 +71,16 @@ from flextool.process_outputs.out_group import (
     nodeGroup_total_inflow, nodeGroup_flows, nodeGroup_ramp_envelope,
 )
 from flextool.process_outputs.out_node import (
-    node_summary, node_additional_results, node_ramp_envelope, node_storage_usage,
+    node_summary, node_additional_results, node_ramp_envelope,
+)
+from flextool.process_outputs.out_storage import (
+    hide_internal_entities,
+    storage_flow,
+    storage_slack,
+    storage_state,
+    storage_plan,
+    storage_state_rp,
+    storage_usage,
 )
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
@@ -117,6 +135,22 @@ def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> st
         )
     used[key] = table_name
     return csv_filename
+
+
+def _replay_table(path: str) -> "pd.DataFrame | pd.Series | pd.Index":
+    """A result table read back from its parquet in the shape the solve held it (the parquet writer below
+    prepends a ``scenario`` level to a frame or Series and a ``scenario`` column to an Index): a Series stays a
+    Series also with one row, an Index (a set such as ``nodeGroupIndicators``) is an Index again, and a frame
+    loses its ``scenario`` level."""
+    df = read_lean_parquet(path)
+    if list(df.columns.names) == ['scenario']:
+        return df.squeeze(axis='columns')
+    if df.columns.nlevels == 1:
+        dims = df.drop(columns='scenario')
+        if dims.shape[1] == 1:
+            return pd.Index(dims.iloc[:, 0], name=dims.columns[0])
+        return pd.MultiIndex.from_frame(dims)
+    return df.droplevel('scenario', axis=1)
 
 
 def _frame_axes(df) -> tuple[list, list]:
@@ -365,6 +399,7 @@ def _read_outputs(
     solve_name=None,
     solve_steps=None,
     flex_data_provider=None,
+    dispatch_required=True,
 ):
     """Read solver output files and return (par, s, v).
 
@@ -409,7 +444,8 @@ def _read_outputs(
         p = union_params(last_par, output_dir)
         s = union_sets(last_s, output_dir)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
         return p, s, v
     if solve_steps is not None:
         if solution is None:
@@ -419,7 +455,8 @@ def _read_outputs(
         p = read_parameters_multi(solve_steps, solution)
         s = read_sets_multi(solve_steps, solution)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
         return p, s, v
     if flex_data is None or solution is None:
         raise ValueError(
@@ -429,7 +466,8 @@ def _read_outputs(
     p = read_parameters_static(flex_data, solution, solve_name=solve_name or "solve")
     s = read_sets_static(flex_data, solution, solve_name=solve_name or "solve")
     _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-    v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider))
+    v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
+                       dispatch_required=dispatch_required)
     return p, s, v
 
 
@@ -499,9 +537,14 @@ def print_namespace_structure(namespace, name='r', max_items=3, output_file='nam
 SUMMARY_TITLE = "Diagnostic results from all solves. Output at (UTC): "
 
 
-def summary_solve_text(par, s, v, r, timestamp=None) -> str:
+def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = False) -> str:
     """The content of ``summary_solve.csv`` (the GNU MathProg format): the run's costs, period factors,
-    emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC)."""
+    emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC).
+
+    *investment_only*: the run has no dispatch (its only solve is a Benders solve without its final solve
+    result).  The objective row is the Benders upper bound; only the investment-type and fixed cost lines and the
+    period factors follow (no calculated totals, operation, penalty, emission or slack rows, which need a
+    dispatch)."""
     # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not.
     from flextool.engine.preprocess.params._cost_lines import PRE_EXISTING_LINES
 
@@ -530,7 +573,11 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     # the writer-side guard that matches v3.32.0's numeric solve
     # ordering.
     f.write('\n')
-    f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
+    if investment_only:
+        f.write('"Solve","Objective","The Benders upper bound (investment, operation and penalty costs); the run '
+                'has no dispatch, so only the investment and fixed costs are reported below"\n')
+    else:
+        f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
     sorted_solves = sorted(
         v.obj.index,
         key=lambda s: [int(t) if t.isdigit() else t
@@ -560,21 +607,22 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     realized_periods = s.d_realized_period.union(s.d_realize_invest)
     total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000
 
-    f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
-    f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
-    # The total the objectives count: the calculated total without the objective constants of existing capacity
-    # (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which the
-    # optimised objective leaves out (include_existing_fixed_cost is not set by a run).
-    constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
-    f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
-            '"The solver objective for one deterministic solve that realizes every period it optimises; with '
-            'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
-            'only); for several solves or a stochastic solve, the realized run total priced as the objectives '
-            'price it"\n')
+    if not investment_only:
+        f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
+        f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
+        # The total the objectives count: the calculated total without the objective constants of existing
+        # capacity (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which
+        # the optimised objective leaves out (include_existing_fixed_cost is not set by a run).
+        constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
+        f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
+                '"The solver objective for one deterministic solve that realizes every period it optimises; with '
+                'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
+                'only); for several solves or a stochastic solve, the realized run total priced as the objectives '
+                'price it"\n')
 
-    # Operational costs for realized periods (M CUR)
-    operational_costs = r.costOper_d.sum(axis=0) / 1000000
-    f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
+        # Operational costs for realized periods (M CUR)
+        operational_costs = r.costOper_d.sum(axis=0) / 1000000
+        f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
 
     # The investment-type costs by cost line (M CUR), each counted in the period its event is reported in.
     # A positive salvage value shows as a negative cost.  The pre-existing lines only where they are not 0.
@@ -595,8 +643,14 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     f.write(f'"Fixed cost removal due to divested entities (M CUR)",{fixed_costs_divested:.12g}\n')
 
     # Penalty (slack) costs for realized periods (M CUR)
-    penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
-    f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
+    if not investment_only:
+        penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
+        f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
+        # The compliance fees of every priced-limit family (part of the operational total above, not of the slack
+        # penalties); a line only in a run with a fee, so the summaries of the other runs keep their lines.
+        fee_d = getattr(r, "costFee_d", None)
+        if fee_d is not None and len(fee_d):
+            f.write(f'"Compliance fees for realized periods (M CUR)",{fee_d.sum(axis=0) / 1000000:.12g}\n')
 
     # Period information table
     f.write('\nPeriod')
@@ -630,6 +684,8 @@ def summary_solve_text(par, s, v, r, timestamp=None) -> str:
     for d in period_in_use:
         f.write(f',{p_inflation_factor_investment_yearly[d]:.12g}')
     f.write('\n\n')
+    if investment_only:
+        return f.getvalue()
 
     # Emissions section
     f.write('Emissions\n')
@@ -735,20 +791,32 @@ ALL_OUTPUTS = [
     unit_startup_energy,
     node_summary,
     node_additional_results,
+    storage_state,
+    storage_state_rp,
+    storage_plan,
+    storage_flow,
+    storage_slack,
     investment_duals,
     inertia_results,
     slack_variables,
     capacity_margin,
     reserve_requirement,
+    constraint_fees,
+    flowgroup_fees,
+    co2_fees,
+    profile_fees,
     unit_capacity,
     connection_capacity,
-    node_capacity,
+    storage_capacity,
+    storage_flow_capacity,
     cohort_capacity,
     nodeGroup_indicators,
     nodeGroup_VRE_share,
     flowGroup_indicators,
     CO2,
     co2_duals,
+    co2_plan,
+    market_results,
     nodeGroup_flows,
     unit_outputNode,
     unit_inputNode,
@@ -762,8 +830,22 @@ ALL_OUTPUTS = [
     unit_ramps,
     node_ramp_envelope,
     nodeGroup_ramp_envelope,
-    node_storage_usage,
+    storage_usage,
     dc_power_flow,
+]
+
+#: The output functions of a run without any dispatch (its only solve is a Benders solve whose final solve is off
+#: or failed): the investments, capacities, their costs and the input sets; every other table needs a dispatch.
+INVESTMENT_ONLY_OUTPUTS = [
+    input_sets,
+    generic,
+    cost_summaries,
+    cost_breakdown_by_entity,
+    unit_capacity,
+    connection_capacity,
+    storage_capacity,
+    storage_flow_capacity,
+    cohort_capacity,
 ]
 
 
@@ -935,7 +1017,8 @@ def _note_parquet(parquet_dir: str, *, written: bool) -> None:
 
     During an engine run the active recorder takes it.  Without one (``flextool-write-outputs`` rewriting the
     outputs of an earlier run) an existing ``_run_status.json`` gets ``outputs.parquet_state = partial`` while
-    the files are rewritten, then ``written`` with ``outputs.by = write_outputs`` and a new ``written_at`` (so a
+    the files are rewritten, then ``written`` with ``outputs.by = write_outputs``, this FlexTool's
+    ``results_format`` and a new ``written_at`` (so a
     comparison built from the old files, or during the rewrite, is not taken as this folder's results).  A run
     whose recorder stopped (another run took the folder over) leaves the file alone: it is the other run's record.
     """
@@ -954,7 +1037,7 @@ def _note_parquet(parquet_dir: str, *, written: bool) -> None:
     outputs = dict(status.get("outputs") or {})
     if written:
         outputs.update(parquet_state="written", by="write_outputs", written_at=run_record.now_iso(),
-                       previous=None, reason=None)
+                       previous=None, reason=None, results_format=run_record.RESULTS_FORMAT)
     else:
         outputs.update(parquet_state="partial", previous=None, reason=None)
     status["outputs"] = outputs
@@ -969,7 +1052,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
     """
     Write FlexTool outputs to various formats.
 
@@ -1087,14 +1170,16 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         with open(output_config_path, 'r', encoding='utf-8') as f:
             settings = yaml.safe_load(f)
 
+    parquet_root = str(project_paths.parquet_dir(output_location))
+    csv_root = str(project_paths.csv_dir(output_location))
     if subdir:
-        parquet_dir = os.path.join(output_location, 'output_parquet', subdir)
-        csv_dir = os.path.join(output_location, 'output_csv', subdir)
-        plot_dir = os.path.join(output_location, 'output_plots', subdir)
+        parquet_dir = os.path.join(parquet_root, subdir)
+        csv_dir = os.path.join(csv_root, subdir)
+        plot_dir = os.path.join(project_paths.plots_dir(output_location), subdir)
     else:
-        parquet_dir = os.path.join(output_location, 'output_parquet')
-        csv_dir = os.path.join(output_location, 'output_csv')
-        plot_dir = os.path.join(output_location, 'output_plots')
+        parquet_dir = parquet_root
+        csv_dir = csv_root
+        plot_dir = str(project_paths.plots_dir(output_location))
 
     # Read and process data
     start = log_time("Read configuration files", start, timing_recorder)
@@ -1104,6 +1189,11 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     summary_text = None
     # If results already exist as parquet files, read them
     if read_parquet_dir:
+        # Results of an earlier FlexTool are not read (its tables differ): EarlierResultsError.  Those of a later
+        # one are read as far as they can be, after a warning naming both versions.
+        later = run_record.check_results_format(parquet_dir)
+        if later is not None:
+            logging.warning("%s", later)
         from flextool.plot_outputs.format_helpers import TIMELINE_BREAKS_FILE, load_timeline_breaks
         break_index = load_timeline_breaks(parquet_dir)
         results = {}
@@ -1113,13 +1203,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             if filename.endswith('.parquet') and filename != TIMELINE_BREAKS_FILE:
                 key = filename[:-8]  # Remove '.parquet' extension
                 filepath = os.path.join(parquet_dir, filename)
-                results[key] = read_lean_parquet(filepath)
+                results[key] = _replay_table(filepath)
                 if key in INVESTMENT_PERIOD_TABLES:
                     replay_invest_labels.update(read_lean_parquet_solve_labels(filepath))
-                if len(results[key].columns.names) == 1:
-                    results[key] = results[key].squeeze()
-                else:
-                    results[key] = results[key].droplevel('scenario', axis=1)
         # The units the run that wrote the parquets resolved: each table's footer first, then the node units of
         # its _unit_context.json (none: every node is MWh) for what the footers do not hold.
         unit_ctx = replay_unit_context(parquet_dir)
@@ -1134,8 +1220,16 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             solve_name=solve_name or scenario_name,
             solve_steps=solve_steps,
             flex_data_provider=flex_data_provider,
+            dispatch_required=not last_solve_investment_only,
         )
         start = log_time("Read flextool outputs", start, timing_recorder)
+        # The periods of Benders solves without their final solve result (their markers).  No solve of the run has
+        # a dispatch and such a Benders solve gave the results: only the tables of INVESTMENT_ONLY_OUTPUTS.
+        from flextool.process_outputs._no_dispatch_periods import read_benders_periods
+        benders_periods = read_benders_periods(raw_output_dir or 'output_raw')
+        no_dispatch = bool(benders_periods) and len(s.dt_realize_dispatch) == 0
+        if no_dispatch:
+            output_funcs = output_funcs or INVESTMENT_ONLY_OUTPUTS
         # The node units and the nodes each result column carries; empty when every node is MWh.  Every
         # renderer of this call gets it in memory; only replays read it from _unit_context.json.
         unit_ctx = unit_context_from(s, par, flex_data_provider)
@@ -1152,7 +1246,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         warn_piecewise_excess(par, s, unit_ctx.node_units)
         start = log_time("Post-processed outputs", start, timing_recorder)
         try:
-            summary_text = summary_solve_text(par, s, v, r)
+            summary_text = summary_solve_text(par, s, v, r, investment_only=no_dispatch)
         except Exception as exc:  # noqa: BLE001 - the console summary must not fail a run that writes no CSV
             logging.warning("The solve summary could not be built: %s", exc)
 
@@ -1168,6 +1262,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         output_funcs = output_funcs or ALL_OUTPUTS
 
         all_results = {}
+        investment_tables: set[str] = set()
         for func in output_funcs:
             func_results = func(par, s, v, r, debug)
             if not func_results:
@@ -1180,9 +1275,19 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             for result_df, table_name in func_results:
                 # Use excel_sheet as the key to allow multiple outputs per function
                 all_results[table_name] = result_df
+                if func in INVESTMENT_ONLY_OUTPUTS:
+                    investment_tables.add(table_name)
 
+        # The periods of a Benders solve without its final solve result have no dispatch rows (and without any
+        # dispatch no operation and penalty cost categories); a run without a dispatch period writes no dispatch
+        # table that has no row.
+        from flextool.process_outputs._no_dispatch_periods import apply_no_dispatch_periods
+        operational = set(getattr(all_results.get("costs_dt_p"), "columns", ())) | {"capacity margin penalty"}
+        all_results = apply_no_dispatch_periods(all_results, s, benders_periods,
+                                                investment_tables=investment_tables, operational=operational)
         from flextool.process_outputs.reduced_cells import mask_reduced_cells
         mask_reduced_cells(all_results, s.reduced_cells)
+        hide_internal_entities(all_results, s)
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 
@@ -1217,7 +1322,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             # Only ever the scenario's own folder under output_parquet/ (without a subdir, an API call, the
             # folder itself on purpose).
             (require_strictly_inside if subdir else require_inside)(
-                parquet_dir, os.path.join(output_location, 'output_parquet'))
+                parquet_dir, parquet_root)
             for filename in os.listdir(parquet_dir):
                 if _is_run_record_file(filename):
                     continue
@@ -1378,7 +1483,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Only empty csv dir when not processing single result
         if not single_result:
             # Only ever the scenario's own folder under output_csv/ (without a subdir, the folder itself).
-            (require_strictly_inside if subdir else require_inside)(csv_dir, os.path.join(output_location, 'output_csv'))
+            (require_strictly_inside if subdir else require_inside)(csv_dir, csv_root)
             for filename in os.listdir(csv_dir):
                 file_path = os.path.join(csv_dir, filename)
                 if os.path.isfile(file_path):
@@ -1407,6 +1512,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             for table_name, df in results.items():
                 csv_filename = _csv_filename(table_name, rename_raw, used_csv_names)
                 csv_path = os.path.join(csv_dir, csv_filename)
+                if isinstance(df, pd.Index):
+                    df = pd.DataFrame(index=df)     # a set: its members, as the run writes them
                 df_copy = df.reset_index()
                 df_copy.columns.names = [None] * df_copy.columns.nlevels
                 _describe_csv(table_name, csv_filename, df, df_copy)
@@ -1419,9 +1526,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             rename_raw = settings.get('rename', {})
             used_csv_names = reserved_csv_names(with_summary=True)
             for table_name, df in results.items():
-                if isinstance(df, (pd.MultiIndex, pd.Index)):
-                    df = df.to_frame(index=False)
-                if 'solve' not in df.index.names and 'period' in df.index.names:
+                is_set = isinstance(df, (pd.MultiIndex, pd.Index))
+                if is_set:
+                    df = pd.DataFrame(index=df)     # a set: its members as the columns, no row number
+                if not is_set and 'solve' not in df.index.names and 'period' in df.index.names:
                     if 'time' in df.index.names:
                         # Use per-timestep mapping for dispatch data (correct per-roll solve names)
                         # Build a dict from (period, time) → solve to avoid sort-merge reordering
@@ -1486,7 +1594,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # Write to excel
     if 'excel' in write_methods:
         rename_raw = settings.get('rename', {})
-        excel_dir = os.path.join(output_location, 'output_excel')
+        excel_dir = str(project_paths.excel_dir(output_location))
         os.makedirs(excel_dir, exist_ok=True)
         # Named after the result folder (the window's are <scenario>_<source number>), so that each folder has
         # its own workbook; the command line and Spine Toolbox write subdir == scenario_name.
@@ -1516,7 +1624,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # Write to SpineDB results database
     if 'spinedb' in write_methods:
         db_url = results_db_url or (
-            sqlite_url_string(os.path.join(output_location or '.', 'results.sqlite'))
+            sqlite_url_string(os.path.join(output_location or '.', project_paths.name(project_paths.RESULTS_DB)))
         )
         if read_parquet_dir:
             # Replay path: ``s`` / ``par`` are UNDEFINED here (assigned only

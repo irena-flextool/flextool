@@ -10,7 +10,9 @@ Every database is built from a JSON template (the bundled v25 template, or the v
 migrated up to the version before the step; its definition default is then set to the old member and the database is
 migrated to the current version (the default reads the new member, which is in the list), and once more (nothing to
 migrate, nothing changes).  The v25 step is checked in one open mapping, as the migration runs it (a later update of
-the definition succeeds), and from a v24 database (the v2 template) through the whole chain.
+the definition succeeds), and from a v24 database (the v2 template) through the whole chain.  At the current version
+a node storage definition is a ``storage`` one (v85 moves it with its default): it is read there
+(``tests.db_utils.name_now``).
 """
 from __future__ import annotations
 
@@ -19,23 +21,25 @@ import io
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database, to_database
+from spinedb_api import from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import v01_v25 as m
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
-from tests.db_utils import json_to_db
+from tests.db_utils import json_to_db, name_now
+from flextool.update_flextool.db_handle import open_database_mapping
 
 SEED = Path(__file__).resolve().parent / "data" / "v75_seed_stoch_two_period.json"
 V25_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v25.json")
 V2_TEMPLATE = package_data_path("schemas/pre_v26/flextool_template_v2.json")
 
 #: (step, class, parameter, old member, new member).  The new names are the steps' own renames: v55
-#: storage_binding_methods, v56 storage_nested_fix_method no -> fix_nothing, v62 lagrangian -> benders /
+#: storage_binding_methods, v56 storage_nested_fix_method (storage_nested_method from v86) no -> fix_nothing, v62 lagrangian -> benders /
 #: lagrangian_region -> benders_regional, v77 solve_mode single_shot -> single_solve.  (The v80 capacity_margin_methods
-#: defaults are in test_v80_limit_inf_descriptions.py.)
+#: defaults are in test_v80_limit_inf_descriptions.py.)  One case per step runs per commit; the other members of a
+#: step go through the same code and run at each minor release (``RELEASE_ONLY``).
 CASES = [
     (55, "node", "storage_binding_method", "bind_within_timeset", "bind_within_timeblock"),
     (55, "node", "storage_binding_method", "bind_using_blended_weights", "bind_within_solve_blended_weights"),
@@ -45,6 +49,7 @@ CASES = [
     (62, "group", "decomposition_method", "lagrangian_region", "benders_regional"),
     (77, "solve", "solve_mode", "single_shot", "single_solve"),
 ]
+RELEASE_ONLY = {"bind_using_blended_weights", "bind_within_model", "lagrangian_region"}
 
 
 def _default(db, cls: str, name: str):
@@ -59,7 +64,7 @@ def _members(db, cls: str, name: str) -> list:
 
 
 def _set_default(url: str, cls: str, name: str, value: str) -> None:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
         assert value in _members(db, cls, name)
         val, typ = to_database(value)
@@ -68,12 +73,14 @@ def _set_default(url: str, cls: str, name: str, value: str) -> None:
 
 
 def _snapshot(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {(d["entity_class_name"], d["name"]): (d["parsed_value"], d["parameter_value_list_name"], d["description"])
                 for d in db.get_items("parameter_definition")}
 
 
-@pytest.mark.parametrize(("step", "cls", "name", "old", "new"), CASES, ids=[f"v{c[0]}-{c[3]}" for c in CASES])
+@pytest.mark.parametrize(("step", "cls", "name", "old", "new"), [
+    pytest.param(*c, id=f"v{c[0]}-{c[3]}", marks=[pytest.mark.release_only] if c[3] in RELEASE_ONLY else [])
+    for c in CASES])
 def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, name, old, new) -> None:
     path = tmp_path_factory.mktemp(f"v{step}_{old}") / "db.sqlite"
     with contextlib.redirect_stdout(io.StringIO()):
@@ -86,10 +93,11 @@ def test_old_member_default_reads_the_new_member(tmp_path_factory, step, cls, na
     _set_default(url, cls, name, old)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    with DatabaseMapping(url) as db:
+    now = name_now((cls, name))
+    with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
-        assert _default(db, cls, name) == new
-        assert new in _members(db, cls, name) and old not in _members(db, cls, name)
+        assert _default(db, *now) == new
+        assert new in _members(db, *now) and old not in _members(db, *now)
     after = _snapshot(url)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
@@ -105,7 +113,7 @@ def test_v25_renamed_storage_binding_default_survives_a_later_update(tmp_path_fa
         initialize_database(str(V2_TEMPLATE), str(path))
         migrate_database(url, up_to=24)
     _set_default(url, "node", "storage_binding_method", "bind_within_timeblock")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         m.update_timestructure(db)
         db.commit_session("v25 time structure")
         pdef = db.get_item("parameter_definition", entity_class_name="node", name="storage_binding_method")
@@ -127,7 +135,8 @@ def test_v25_renamed_storage_binding_default_through_the_whole_chain(tmp_path_fa
     _set_default(url, "node", "storage_binding_method", "bind_within_timeblock")
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    with DatabaseMapping(url) as db:
+    now = name_now(("node", "storage_binding_method"))
+    with open_database_mapping(url) as db:
         assert _default(db, "model", "version") == FLEXTOOL_DB_VERSION
-        assert _default(db, "node", "storage_binding_method") == "bind_within_timeblock"
-        assert "bind_within_timeblock" in _members(db, "node", "storage_binding_method")
+        assert _default(db, *now) == "bind_within_timeblock"
+        assert "bind_within_timeblock" in _members(db, *now)

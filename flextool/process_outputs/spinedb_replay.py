@@ -51,9 +51,6 @@ _CONNECTION_PREFIX = "connection_"
 # positive = first→second node) used to detect bidirectional (2-way)
 # connections on the replay path.
 _NET_FLOW_KEYS = ("connection_dt_eee", "connection_d_eee")
-# Net-flow magnitude below which a sign is treated as numerical noise (not a
-# genuine reverse flow).
-_FLOW_SIGN_EPS = 1e-9
 
 
 def _frame_column_labels(df) -> list:
@@ -393,8 +390,9 @@ def _connection_is_bidirectional(results: dict, connection: str) -> bool:
         series = _net_flow_series(df, connection)
         if series is None or len(series) == 0:
             continue
-        has_pos = bool((series > _FLOW_SIGN_EPS).any())
-        has_neg = bool((series < -_FLOW_SIGN_EPS).any())
+        # The net flows are exactly 0 within the solver's noise (process_outputs._solver_noise).
+        has_pos = bool((series > 0.0).any())
+        has_neg = bool((series < 0.0).any())
         if has_pos and has_neg:
             return True
     return False

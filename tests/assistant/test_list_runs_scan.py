@@ -259,7 +259,7 @@ def test_overview(lctx, cost_reads) -> None:
                                                              for k in range(6, 0, -1)]
     assert "shown" not in capacity["connection"]
     assert capacity["storage"] == {
-        "table": "node_capacity_ed_p", "unit": "MWh",
+        "table": "storage_capacity_ed_p", "unit": "MWh",
         "columns": ["entity", "existing", "invested", "total", "in_construction"],
         "rows": [["pumped_hydro_reservoir_03", 1000.0, 0.0, 1000.0, 0.0],
                  ["battery_storage_west_01", 0.0, 455.5, 455.5, 0.0],

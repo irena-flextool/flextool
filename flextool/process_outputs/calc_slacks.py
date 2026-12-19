@@ -70,6 +70,8 @@ def compute_slacks(par, s, v, r) -> None:
       p_inflation_factor_operations_yearly``.  No step_duration, no
       timestep_weight, no period_share division (it is already a per-period
       quantity).
+
+    The slack variables are read snapped (exactly 0 within the solver's noise, engine.output._solution_noise).
     """
     # Per-step scaling factor for all per-(d, t) cost terms:
     # step_duration × timestep_weight.  Combined once for readability.

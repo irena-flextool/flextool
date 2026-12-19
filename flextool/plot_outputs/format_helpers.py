@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 
 import numpy as np
 import pandas as pd
@@ -188,13 +189,59 @@ def _get_value_formatter(axis_tick_format, idx: int):
         return FuncFormatter(_sig_figs_fmt)
     if spec == 'dynamic':
         return DynamicFormatter()
-    def _fmt_with_spec(x, pos, _spec=str(spec)):
+    return SpecFormatter(str(spec))
+
+
+class SpecFormatter(Formatter):
+    """Value-axis formatter of a format spec (``axis_tick_format``, e.g. ``',.0f'``, ``'.0%'``).
+
+    A spec with a fixed precision (``.<n>f`` / ``.<n>%``) gets more decimals where it would hide the values: ticks
+    of different values that would read alike (``0``, ``0``, ``0`` for 0, 1e-6, 2e-6) get the fewest decimals that
+    tell them apart, and a single nonzero value that would read as zero gets two significant digits.  Values the
+    spec shows apart keep it unchanged.
+    """
+
+    _MAX_EXTRA_DECIMALS = 15
+
+    def __init__(self, spec: str):
+        self.spec = spec
+        match = re.fullmatch(r'(.*\.)(\d+)([f%])', spec)
+        self._parts = (match.group(1), int(match.group(2)), match.group(3)) if match else None
+
+    def _format(self, x, decimals: int | None = None) -> str:
+        spec = self.spec if decimals is None else f'{self._parts[0]}{decimals}{self._parts[2]}'
         try:
-            return format(x, _spec)
+            return format(x, spec)
         except (ValueError, TypeError) as e:
-            logging.error(f"axis_tick_format: cannot format value {x!r} with spec {_spec!r}: {e}")
+            logging.error(f"axis_tick_format: cannot format value {x!r} with spec {spec!r}: {e}")
             return str(x)
-    return FuncFormatter(_fmt_with_spec)
+
+    def __call__(self, x, pos=None) -> str:
+        label = self._format(x)
+        if self._parts is None or not isinstance(x, (int, float)) or not math.isfinite(x) or x == 0:
+            return label
+        base = self._parts[1]
+        for decimals in range(base, base + self._MAX_EXTRA_DECIMALS + 1):
+            label = self._format(x, decimals)
+            digits = label.lstrip('-+ ').replace(',', '').replace('.', '').rstrip('%').lstrip('0')
+            if len(digits) >= 2 or (digits and decimals == base):
+                return label
+        return label
+
+    def format_ticks(self, values):
+        labels = [self._format(v) for v in values]
+        if self._parts is None:
+            return labels
+        finite = [v for v in values if isinstance(v, (int, float)) and math.isfinite(v)]
+        distinct = len(set(finite))
+        base = self._parts[1]
+        decimals = base
+        while (len({self._format(v, decimals) for v in finite}) < distinct
+               and decimals < base + self._MAX_EXTRA_DECIMALS):
+            decimals += 1
+        if decimals == base:
+            return labels
+        return [self._format(v, decimals) for v in values]
 
 
 def generate_split_filename(
@@ -233,17 +280,23 @@ def split_into_chunks(items, chunk_size):
         yield items[i:i + chunk_size]
 
 
-def _chunk_average_df(df: pd.DataFrame, chunk_size: int) -> pd.DataFrame:
+def _chunk_average_df(df: pd.DataFrame, chunk_size: int, block_starts=()) -> pd.DataFrame:
     """Chunk-average a DataFrame along its (simple) index.
 
-    Divides the index into consecutive blocks of `chunk_size` rows,
-    averages each block, and labels the result with the first original
-    index label of each chunk.
+    Divides the rows into consecutive chunks of `chunk_size` rows, averages each chunk, and labels the result with
+    the first original index label of each chunk.  *block_starts*: the row positions at which a new time block
+    starts (a timeline break); chunks restart there, so no chunk mixes two blocks, and the last chunk of a block
+    may be shorter.
     """
-    chunk_ids = np.arange(len(df)) // chunk_size
-    first_labels = df.index[::chunk_size]
+    n = len(df)
+    starts = np.unique(np.concatenate(([0], np.asarray(block_starts, dtype=np.intp))))
+    starts = starts[(starts >= 0) & (starts < n)]
+    block = np.searchsorted(starts, np.arange(n), side='right') - 1
+    within = np.arange(n) - starts[block]
+    first = np.flatnonzero(within % chunk_size == 0)
+    chunk_ids = np.cumsum(within % chunk_size == 0) - 1
     averaged = df.groupby(chunk_ids).mean()
-    averaged.index = first_labels[:len(averaged)]
+    averaged.index = df.index[first]
     averaged.index.name = df.index.name
     return averaged
 

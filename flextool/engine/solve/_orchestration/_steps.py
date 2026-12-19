@@ -50,6 +50,9 @@ class SnapshotSolution:
     """
 
     _vars: "dict[str, pl.DataFrame]"
+    #: The noise floors the values were snapped with (``output._solution_noise.NoiseFloors``; read by
+    #: ``family_threshold``), ``None`` when unknown.
+    flextool_noise_floors: object = None
 
     def value(self, name: str) -> "pl.DataFrame":
         return self._vars[name]
@@ -115,6 +118,10 @@ class OrchestrationStep:
         same ``keep_solutions`` gating as ``solution`` (Phase C.5):
         only the LAST step retains ``flex_data`` by default.  ``None``
         on the failed-load path.
+    realized_end : RealizedEnd | None
+        The end state the solve realized (``solve._realized_timeline.RealizedEnd``: storage level, units online, ramp
+        flows and their step, the online history, the window and holding states), as written to the run's realized
+        timeline.  None when the solve built no handoff.
     flex_data_provider : FlexDataProvider | None
         The per-sub-solve :class:`FlexDataProvider` populated by the
         cascade's writers.  Subject to the same ``keep_solutions``
@@ -133,6 +140,7 @@ class OrchestrationStep:
     warm_used: bool = False
     flex_data: "FlexData | None" = None
     flex_data_provider: "object | None" = None
+    realized_end: "object | None" = None
     is_benders: bool = False
     """True when this step was produced by the Benders region driver.  It
     carries a full :class:`Solution` when its final solve was accepted
@@ -152,7 +160,8 @@ class OrchestrationStep:
     """Benders steps only — what the solve gives the result tables (item 287): ``"full"`` (its final solve, the
     whole model with the Benders investments fixed, was accepted: ``solution`` is that solve's and every table is
     written as for a monolithic solve), ``"invest_slice"`` (its investments and their costs only: final solve off
-    or not accepted, followed by other solves) or ``"none"``.  ``optimal`` of a Benders step stays the Benders
+    or not accepted; as the last solve the run's tables are these) or ``"none"`` (no result: a failed slice write,
+    or a Benders solve without an incumbent).  ``optimal`` of a Benders step stays the Benders
     convergence (``near_optimal`` ``False``), whatever the final solve gave, so the CLI exit-code scan still
     reports a non-converged Benders solve."""
     captured_vars: "dict[str, pl.DataFrame]" = field(default_factory=dict)

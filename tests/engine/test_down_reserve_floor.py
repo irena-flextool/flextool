@@ -52,7 +52,6 @@ def _reserve(unit: str, node: str, ud: str, *, group: str = "electricity",
          b64(reservation, "float")],
         ["reserve__upDown__group", ["rx", ud, group], "penalty_reserve",
          b64(penalty, "float")],
-        [rel, ["rx", ud, unit, node], "is_enabled", b64("yes", "str")],
         [rel, ["rx", ud, unit, node], "max_share", b64(1.0, "float")],
         [rel, ["rx", ud, unit, node], "reliability", b64(1.0, "float")],
     ]

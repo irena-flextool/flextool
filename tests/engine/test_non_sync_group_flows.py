@@ -203,11 +203,11 @@ def test_howto_battery_connection_inside(tmp_path_factory) -> None:
     ("1var_inside", False), ("1var_dc_crossing", False)])
 def test_one_variable_crossing_warning(tmp_path_factory, case: str, expect: bool) -> None:
     """A one-variable west_north with one end in {west, east} warns once (naming the connection and the group,
-    recommending exact); a regular or exact line, a one-variable line with both ends in the group and an is_DC
+    recommending exclusive_mip); a regular or exclusive_mip line, a one-variable line with both ends in the group and an is_DC
     one-variable line (its two-way flow tightens the limit) do not."""
     nodes = ["west", "east", "north"] if case == "1var_inside" else ["west", "east"]
     ents, vals = _ns_group("gwe", nodes, 0.3)
-    method = {"1var": "no_losses_no_variable_cost", "regular": "regular", "exact": "exact"}[case.split("_")[0]]
+    method = {"1var": "no_losses_no_variable_cost", "regular": "regular", "exact": "exclusive_mip"}[case.split("_")[0]]
     vals = vals + WIND + [["connection", "west_north", "transfer_method", b64(method, "str")]]
     if method == "no_losses_no_variable_cost":
         vals.append(["connection", "west_north", "efficiency", b64(1.0, "float")])
@@ -218,7 +218,7 @@ def test_one_variable_crossing_warning(tmp_path_factory, case: str, expect: bool
     hits = [n for call in got.calls if call.code == "W-0104" for n in call.names]
     if expect:
         assert hits == ["west_north, gwe"], hits
-        assert got.detail("W-0104", "west_north, gwe") == "use transfer_method exact"
+        assert got.detail("W-0104", "west_north, gwe") == "use transfer_method exclusive_mip"
     else:
         assert not hits, hits
 
@@ -258,7 +258,7 @@ def test_two_groups_joined_by_a_line(tmp_path_factory, dc: bool) -> None:
 def test_dc_power_flow_line_crossing_warning(tmp_path_factory) -> None:
     """west_north is a line of a dc_power_flow_with_angles group {west, north} (classified one-variable through
     the group override) and crosses {west, east}: one warning names the line and the group and the loophole,
-    without recommending exact (a DC power-flow line has no exact option)."""
+    without recommending exclusive_mip (a DC power-flow line has no exclusive_mip option)."""
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     ents += [["group", "gdc", None], ["group__node", ["gdc", "west"], None], ["group__node", ["gdc", "north"], None]]
     vals = vals + WIND + [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")]]

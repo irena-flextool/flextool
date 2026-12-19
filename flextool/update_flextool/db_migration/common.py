@@ -1,8 +1,9 @@
 """The helpers the migration steps share: commits, bounded removals, definitions, value lists, texts."""
 import json
 import logging
+import math
 
-from spinedb_api import from_database, import_data, SpineDBAPIError, to_database
+from spinedb_api import Map, from_database, import_data, SpineDBAPIError, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
@@ -136,6 +137,66 @@ def _remove_items_bounded(db, item_type: str, ids, message: str) -> None:
         _commit_step(db, f"{message} (removed {item_type} items, batch {n}/{len(batches)})")
 
 
+# --- extensions -------------------------------------------------------------------------------------------------
+# A database from data version 88 (``extensions.FIRST_VERSION``) on has only core and the extensions its installed
+# list names.  A step part of an extension runs only when the list has it (:func:`extension_installed`), and the
+# shared adders below never write an item of an extension the list lacks.  Below 88 every database is full (step 88
+# marks every extension installed), so nothing is skipped there.
+
+
+def _staged_version(db) -> int:
+    """The ``model.version`` of the session (the stamp :func:`runner._stage_version` staged after the last step)."""
+    pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
+    if not pdef or pdef["default_value"] is None:
+        return 0
+    return int(from_database(pdef["default_value"], pdef["default_type"]))
+
+
+def uninstalled_now(db):
+    """The schema items of the extensions the database lacks (``extensions.SchemaItems``), or ``None`` below data
+    version 88, where every database has every extension."""
+    from flextool.update_flextool.extensions import FIRST_VERSION, read_installed, uninstalled_items
+
+    if _staged_version(db) < FIRST_VERSION:
+        return None
+    return uninstalled_items(read_installed(db))
+
+
+def extension_installed(db, name: str, requires=()) -> bool:
+    """Whether a step part of the extension *name* runs on the database: always below data version 88, else when its
+    installed list has *name*.  An installed extension that lacks one of the definitions ``(class, name)`` of
+    *requires* stops the migration (:class:`FlexToolMigrationError` naming it): the step would otherwise leave the
+    extension half migrated.  It never infers the answer from which definitions happen to be there."""
+    from flextool.update_flextool.extensions import FIRST_VERSION, read_installed
+
+    if _staged_version(db) >= FIRST_VERSION and name not in read_installed(db):
+        return False
+    missing = [f"{cls}.{par}" for cls, par in requires
+               if not db.get_item("parameter_definition", entity_class_name=cls, name=par)]
+    if missing:
+        raise FlexToolMigrationError(
+            f"The database has the extension {name}, but not its parameter definition {', '.join(missing)}: it was "
+            "deleted by hand.  The migration stops; add the definition back (e.g. from a copy of the database "
+            "before the deletion) and migrate again.")
+    return True
+
+
+def _uninstalled_definition(skip, cls: str, name: str) -> bool:
+    return skip is not None and (cls in skip.classes or (cls, name) in skip.definitions)
+
+
+def _installed_definition_rows(db, rows):
+    """*rows* ``[class, name, ...]`` without the definitions of uninstalled extensions."""
+    skip = uninstalled_now(db)
+    return [row for row in rows if not _uninstalled_definition(skip, row[0], row[1])]
+
+
+def _installed_list_rows(db, rows):
+    """Value-list rows ``[list, value]`` without the entries of uninstalled extensions."""
+    skip = uninstalled_now(db)
+    return [row for row in rows if skip is None or (row[0], row[1]) not in skip.value_list_entries]
+
+
 def _ensure_parameter_group(db, name, color, priority):
     """Get-or-create a ``parameter_group`` so a new parameter can be
     attached to it.
@@ -148,8 +209,12 @@ def _ensure_parameter_group(db, name, color, priority):
     migration tests seed — never ran v44 and so has no parameter_groups.
     Use the non-raising ``get_item`` (``db.item`` raises SpineDBAPIError
     when absent); the create only fires on such group-less DBs and must
-    mirror v44/v45's canonical colour/priority for the group.
+    mirror v44/v45's canonical colour/priority for the group.  A group of an extension the database lacks is not
+    created (:func:`uninstalled_now`).
     """
+    skip = uninstalled_now(db)
+    if skip is not None and name in skip.parameter_groups:
+        return
     if not db.get_item("parameter_group", name=name):
         db.add_update_item(
             "parameter_group",
@@ -264,7 +329,7 @@ def remove_parameters_manual(db,obj_param_names):
     return 0
 
 def add_parameters_manual(db,new_parameters):
-    (num,log) = import_data(db, object_parameters = new_parameters)
+    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, new_parameters))
     try:
         _commit_step(db,"Added new parameters")
     except SpineDBAPIError:
@@ -272,7 +337,7 @@ def add_parameters_manual(db,new_parameters):
     return 0
 
 def add_relationships_manual(db, new_relationships):
-    (num,log) = import_data(db, relationship_parameters = new_relationships)
+    (num,log) = import_data(db, relationship_parameters = _installed_definition_rows(db, new_relationships))
     try:
         _commit_step(db,"Added new parameters")
     except SpineDBAPIError:
@@ -290,10 +355,42 @@ def _list_members(db, names) -> dict:
     return members
 
 
+def _renamed_later_members(db, lists) -> list:
+    """*lists* without the members that a later step renames (v81 ``V81_LIST_MEMBER_RENAMES``, v85
+    ``V85_TRANSFER_RENAME``) where the list already has the new name, and without the rows of a list that a later
+    step renames (v86 ``storage_nested_fix_method``) where only the new list is there: a step rerun over later content
+    (a database stamped older than its content) does not bring the old name back, which would move the members after
+    it to the end of the list when the later step removes it again."""
+    from flextool.update_flextool.db_migration.v81 import V81_LIST_MEMBER_RENAMES
+    from flextool.update_flextool.db_migration.v85 import V85_TRANSFER_LISTS, V85_TRANSFER_RENAME
+    from flextool.update_flextool.db_migration.v86 import V86_NESTED_LIST, V86_OLD_NESTED_LIST
+
+    if (db.get_item("parameter_value_list", name=V86_NESTED_LIST)
+            and not db.get_item("parameter_value_list", name=V86_OLD_NESTED_LIST)):
+        if any(row[0] == V86_OLD_NESTED_LIST for row in lists):
+            _already_applied(86, f"value list {V86_OLD_NESTED_LIST} is {V86_NESTED_LIST}")
+        lists = [row for row in lists if row[0] != V86_OLD_NESTED_LIST]
+
+    renames = {**V81_LIST_MEMBER_RENAMES, **{name: V85_TRANSFER_RENAME for name in V85_TRANSFER_LISTS}}
+    present: dict[str, set] = {}
+
+    def later(name: str, member) -> bool:
+        new = renames.get(name, {}).get(member) if isinstance(member, str) else None
+        if new is None:
+            return False
+        if name not in present:
+            present[name] = {lv["parsed_value"] for lv in db.get_items("list_value", parameter_value_list_name=name)}
+        return new in present[name]
+
+    return [row for row in lists if not later(row[0], row[1])]
+
+
 def _import_value_lists_checked(db, lists):
     """``import_data`` of the value lists *lists* with a post-condition guard: an import adds members, it never
     rewrites one.  spinedb_api 0.31-0.34 could overwrite a list's first member here (and every default and value
-    that used it), see value_list_history."""
+    that used it), see value_list_history.  A member a later step renames is left out where the list has its new
+    name (:func:`_renamed_later_members`), and so is a member of an extension the database lacks."""
+    lists = _renamed_later_members(db, _installed_list_rows(db, lists))
     before = _list_members(db, dict.fromkeys(name for name, *_ in lists))
     num_log = import_data(db, parameter_value_lists=lists)
     after = _list_members(db, dict.fromkeys(name for name, *_ in lists))
@@ -325,7 +422,7 @@ def add_new_parameters(db, filepath):
     (num,log) = _import_value_lists_checked(db, template["parameter_value_lists"])
 
     #With objective parameters, no duplicates are created. These will replace the old ones or create new. There will always be imports.
-    (num,log) = import_data(db, object_parameters = template["object_parameters"])
+    (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, template["object_parameters"]))
 
     try:
         _commit_step(db,"Added new parameters")
@@ -386,6 +483,29 @@ _DEFINITION_RENAMES: tuple[tuple[int, str, str, str, str], ...] = (
     (82, "model", "inflation_rate", "model", "social_discount_rate"),
     (82, "model", "inflation_offset_investment", "model", "discount_offset_investment"),
     (82, "model", "inflation_offset_operations", "model", "discount_offset_operations"),
+    # v85: the storage parameters move from node to storage (v85.V85_MOVED; existing and virtual_unitsize become
+    # the count and the unit size).
+    *((85, "node", name, "storage", name) for name in (
+        "age_at_model_start", "availability", "build_year", "constraint_state_coeff",
+        "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity",
+        "cumulative_min_capacity", "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period",
+        "invest_max_total", "invest_method", "invest_min_period", "invest_min_total", "life_extension_cost",
+        "life_extension_years", "lifetime_method", "lifetime_technical", "net_salvage_value", "payback_time",
+        "retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total", "self_discharge_loss",
+        "storage_binding_method", "storage_nested_fix_method", "storage_solve_horizon_method",
+        "storage_start_end_method", "storage_state_end", "storage_state_reference_price",
+        "storage_state_reference_value", "storage_state_start")),
+    # The energy capacity coefficients are named for the energy beside the flow's (constraint_flow_*_coeff).
+    *((85, "node", f"constraint{kind}_capacity_coeff", "storage", f"constraint_energy{kind}_capacity_coeff")
+      for kind in ("", "_cumulative_pre_built", "_in_construction", "_invested", "_retired")),
+    (85, "node", "invest_cost", "storage", "invest_cost_energy"),
+    (85, "node", "fixed_cost", "storage", "fixed_cost_energy"),
+    (85, "node", "existing", "storage", "number_of_existing_storages"),
+    (85, "node", "virtual_unitsize", "storage", "unit_size_energy"),
+    (85, "node__profile", "profile_method", "storage__profile", "profile_method"),
+    # v86: the storage plan renames (v86.V86_RENAMES).
+    (86, "storage", "storage_nested_fix_method", "storage", "storage_nested_method"),
+    (86, "solve", "fix_storage_periods", "solve", "plans_to_lower_solve_periods"),
 )
 
 #: The definition names a later step brings back after an earlier step removed or renamed them: (class, name) ->
@@ -421,7 +541,10 @@ def _later_definition(db, version: int, cls: str, name: str) -> tuple[str, str] 
 
 def _upsert_definition(db, version: int, cls: str, name: str, **fields) -> None:
     """``add_update_item`` of definition *cls*.*name* with *fields*, unless it is absent and a later name of it
-    exists (:func:`_later_definition`): then step *version* is already applied to it."""
+    exists (:func:`_later_definition`): then step *version* is already applied to it; nor when it belongs to an
+    extension the database lacks (:func:`uninstalled_now`)."""
+    if _uninstalled_definition(uninstalled_now(db), cls, name):
+        return
     later = _later_definition(db, version, cls, name)
     if later is not None:
         _already_applied(version, f"{cls}.{name} is {later[0]}.{later[1]}")
@@ -500,7 +623,13 @@ def _pdef_or_none(db, entity_class_name: str, name: str):
 
 def _append_list_members(db, name: str, members) -> None:
     """Append the *members* missing (by parsed value) from the existing value list *name*, in the given order, at
-    1 + the largest stored index.  A stored member is never reordered or rewritten."""
+    1 + the largest stored index.  A stored member is never reordered or rewritten; a member of an extension the
+    database lacks is not added."""
+    skip = uninstalled_now(db)
+    if skip is not None:
+        members = [m for m in members if (name, m) not in skip.value_list_entries]
+        if not members:
+            return
     items = db.get_items("list_value", parameter_value_list_name=name)
     have = {x["parsed_value"] for x in items}
     index = max((x["index"] for x in items), default=-1)
@@ -529,6 +658,40 @@ def _replace_text_pairs(db, texts: dict[tuple[str, str], tuple[str, str]]) -> No
                               {k: new for k, (_old, new) in texts.items()})
 
 
+def is_laid_out(text: str) -> bool:
+    """Whether *text* is a description as data version 87 lays it out (:data:`.v87_layout.V87_DESCRIPTION_LAYOUT`):
+    the text edits of the earlier steps leave it alone, so an earlier step run again on a database at 87 (a stamp
+    below its content) changes nothing that the walk on to 87 would not restore."""
+    from flextool.update_flextool.db_migration.v87_layout import LAID_OUT_TEXTS
+
+    return text in LAID_OUT_TEXTS
+
+
+def edited_text(edits, text: str) -> str:
+    """*text* with each ``(old part, new part)`` of *edits* replaced where it has the old part and not yet the new
+    one (a description the user edited keeps its other text; a second run changes nothing).  A laid-out text
+    (:func:`is_laid_out`) is returned as it is."""
+    if is_laid_out(text):
+        return text
+    for old, replacement in edits:
+        if old in text and replacement not in text:
+            text = text.replace(old, replacement)
+    return text
+
+
+def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ...]]) -> None:
+    """The descriptions of the definitions ``(class, name)`` of *edits* with their parts replaced
+    (:func:`edited_text`); a definition the database lacks is skipped.  Idempotent."""
+    for (cls, name), parts in edits.items():
+        pdef = _pdef_or_none(db, cls, name)
+        if pdef is None:
+            continue
+        text = pdef["description"] or ""
+        new = edited_text(parts, text)
+        if new != text:
+            db.update_parameter_definition(id=pdef["id"], description=new)
+
+
 def _pair_is(old: tuple[object, str] | None, default, description: str | None) -> bool:
     """Whether a parsed default and a description are exactly the shipped pair *old* (``None``: no pair)."""
     return old is not None and (default, description or "") == old
@@ -553,3 +716,35 @@ def _replace_superseded_pairs(db, superseded: dict[tuple[str, str], tuple[str | 
         else:
             db.update_parameter_definition(id=pdef["id"], default_value=fields["default_value"],
                                            default_type=fields["default_type"], description=fields["description"])
+
+
+# --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------
+
+def _values(v) -> list[float]:
+    return [float(x) for x in v.values] if isinstance(v, Map) else [float(v)]
+
+
+def _times(n, u: float):
+    """``n × u``: the engine's existing capacity of a count ``n`` (a scalar or a period Map) and a unit size."""
+    if isinstance(n, Map):
+        return Map(list(n.indexes), [float(x) * u for x in n.values], index_name=n.index_name)
+    return float(n) * u
+
+
+def _count_of(e: float, u: float) -> float:
+    """A float ``n`` with ``n × u == e`` exactly (``e / u`` or a neighbour of it); ``e / u`` when there is none."""
+    n = e / u
+    for cand in (n, math.nextafter(n, math.inf), math.nextafter(n, -math.inf)):
+        if cand * u == e:
+            return cand
+    return n
+
+
+def _same(a, b) -> bool:
+    """Equal parsed values: Maps by their indexes and (nested) values, numbers as floats."""
+    if isinstance(a, Map) or isinstance(b, Map):
+        return (isinstance(a, Map) and isinstance(b, Map) and list(map(str, a.indexes)) == list(map(str, b.indexes))
+                and all(_same(x, y) for x, y in zip(a.values, b.values)))
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool):
+        return float(a) == float(b)
+    return a == b

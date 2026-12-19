@@ -35,6 +35,13 @@ from typing import TYPE_CHECKING, Any
 
 import spinedb_api as api
 
+from flextool.engine.input._market_config import (
+    MARKET_DESIGN,
+    check_market_designs,
+    read_market_parameters,
+    resolve_stage_modes,
+    stages_of_designs,
+)
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.sqlite_url import sqlite_url_string
 
@@ -257,12 +264,11 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "invest_periods",
     "realized_periods",
     "realized_invest_periods",
-    "fix_storage_periods",
+    "plans_to_lower_solve_periods",
     "solve_period_years_represented",
     "stochastic_branches",
     "invest_solve_branching_method",
     "dispatch_realization_method",
-    "hole_multipliers",
     "decomposition",
     "benders_max_iter",
     "benders_tolerance",
@@ -270,6 +276,12 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "scaling",
     "reduce_unit_detail_method",
     "reduce_system_detail_method",
+    "rp_storage_window",
+    "market_stages",
+    "decision_offset",
+    "lead_time",
+    "fixing_duration",
+    "fixes",
     "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
@@ -297,6 +309,7 @@ OTHER_DICT_FIELDS: dict[str, str] = {
     "realized_dispatch_parent": "realization solve (set per copy: its parent)",
     "roll_tail_plan": "sub-solve (a realization roll; set per run by native_run_model)",
     "roll_branch_rows": "sub-solve (a realization roll; set per run by native_run_model)",
+    "market_rolls": "sub-solve (a roll of a market stage; set per run by the stage clock, _market_clock)",
     "derived_solves": "solve made from another solve (its parent and the fields it does not copy)",
     "_split_records": "database solve with a 2-D period map (read, not yet split)",
 }
@@ -306,7 +319,7 @@ SPLIT_PERIOD_PARAMS: dict[str, str] = {
     "invest_periods": "invest_periods",
     "realized_periods": "realized_periods",
     "realized_invest_periods": "realized_invest_periods",
-    "fix_storage_periods": "fix_storage_periods",
+    "plans_to_lower_solve_periods": "plans_to_lower_solve_periods",
 }
 
 #: The fields the engine-automatic realization solve ``<solve>__realized_dispatch`` does not take from its parent:
@@ -316,7 +329,7 @@ SPLIT_PERIOD_PARAMS: dict[str, str] = {
 REALIZATION_SOLVE_DROPS: frozenset[str] = frozenset((
     "invest_periods",
     "realized_invest_periods",
-    "fix_storage_periods",
+    "plans_to_lower_solve_periods",
     "stochastic_branches",
     "invest_solve_branching_method",
     "decomposition",
@@ -409,7 +422,6 @@ class SolveConfig:
         highs: HiGHSConfig,
         solver_settings: SolverSettings,
         solve_period_years_represented: defaultdict,
-        hole_multipliers: defaultdict,
         contains_solves: defaultdict,
         stochastic_branches: defaultdict,
         periods_available: dict,
@@ -427,6 +439,7 @@ class SolveConfig:
         dispatch_realization_method: dict | None = None,
         reduce_unit_detail_method: dict | None = None,
         reduce_system_detail_method: dict | None = None,
+        rp_storage_window: dict | None = None,
     ) -> None:
         # Base fields (read directly from DB in load_from_db).
         self.model = model
@@ -436,7 +449,6 @@ class SolveConfig:
         self.highs = highs
         self.solver_settings = solver_settings
         self.solve_period_years_represented = solve_period_years_represented
-        self.hole_multipliers = hole_multipliers
         self.contains_solves = contains_solves
         self.stochastic_branches = stochastic_branches
         self.periods_available = periods_available
@@ -489,7 +501,7 @@ class SolveConfig:
         )
 
         # v75 per-solve dispatch-realization method (solve-name ->
-        # "within_solve"/"separate_dispatch"/"deterministic"); only authored
+        # "within_solve"/"deterministic"); only authored
         # solves appear.  Resolved at access time via
         # :meth:`dispatch_realization_method_for` (absent -> "deterministic").
         self.dispatch_realization_method: dict = (
@@ -497,7 +509,7 @@ class SolveConfig:
             if dispatch_realization_method is not None else {}
         )
         # The ``stochastic_branches`` rows of the solves that run
-        # ``deterministic``, moved aside by :meth:`apply_deterministic_realization`:
+        # ``deterministic``, moved aside by ``_deterministic_realization.apply_deterministic_realization``:
         # such a solve reads its ``realized: yes`` branch only.
         self.deterministic_branches: dict[str, list] = {}
 
@@ -509,6 +521,18 @@ class SolveConfig:
         self.reduce_system_detail_method: dict = (
             reduce_system_detail_method if reduce_system_detail_method is not None else {}
         )
+        # solve-name → representative_period_storage_window (hours; the window of the representative-period
+        # storage bounds), only the solves that author it; resolved by :meth:`rp_storage_window_for`.
+        self.rp_storage_window: dict = rp_storage_window if rp_storage_window is not None else {}
+
+        # The market-stage parameters (``_market_config.MARKET_FIELDS``), solve-name -> authored value, only the
+        # solves that author them: ``market_stages`` of a market design, the timing and ``fixes`` of its stages.
+        # Resolved with their defaults by ``_market_config.market_design``.
+        self.market_stages: dict[str, list[str]] = {}
+        self.decision_offset: dict[str, float] = {}
+        self.lead_time: dict[str, float] = {}
+        self.fixing_duration: dict[str, float] = {}
+        self.fixes: dict[str, dict[str, str]] = {}
 
         # Computed fields — populated by load_from_db after construction.
         self.roll_counter: dict[str, int] = {}
@@ -516,7 +540,7 @@ class SolveConfig:
         self.invest_periods: defaultdict = defaultdict(list)
         self.realized_periods: defaultdict = defaultdict(list)
         self.realized_invest_periods: defaultdict = defaultdict(list)
-        self.fix_storage_periods: defaultdict = defaultdict(list)
+        self.plans_to_lower_solve_periods: defaultdict = defaultdict(list)
         # Solve entities whose value of a period parameter is a 2D map
         # (``periods_to_tuples`` fans them out into ``<solve>_<outer>``
         # duplicates), keyed by parameter name.  Read by
@@ -540,9 +564,9 @@ class SolveConfig:
         # ``<solve>__realized_dispatch``) and :meth:`register_realization_solve`
         # (an author-declared deterministic solve right after its parent, see
         # ``solve._realization.configured_realization_solve``).  Consumers:
-        # roll interleaving, the PIN translation, the CarryRouter siblings and
-        # the realized-branch projection in ``_run_model``, the fix_online
-        # producer and the silent last-wins pair.  The realization solve is
+        # roll interleaving, the handoff source (the solve it realizes), the realized
+        # timeline siblings and the realized-branch projection in ``_run_model``, and
+        # the silent last-wins pair.  The realization solve is
         # deterministic (no ``stochastic_branches``), so
         # ``create_stochastic_periods`` leaves its
         # ``solve_branch__time_branch`` scaffolding empty; the projection post-pass
@@ -552,18 +576,16 @@ class SolveConfig:
         # no-op, preserving byte-parity on deterministic fixtures).
         self.realized_dispatch_parent: dict[str, str] = {}
 
-        # The realization roll R_k of each roll of a rolling within_solve / separate_dispatch solve
+        # The realization roll R_k of each roll of a rolling within_solve solve
         # (``solve._realization_tail``), keyed by sub-solve: its plan (``RollTail``) and the ``stochastic_branches``
         # rows it reads (a list in database order).  Set by ``native_run_model`` before the stochastic expansion;
         # empty without realization rolls (the readers then take the complete solve's rows).
         self.roll_tail_plan: dict[str, Any] = {}
         self.roll_branch_rows: dict[str, list] = {}
+        # The rolls of the market stages (``_run_model._market_clock.StageRoll``: stage, rank, decision time, delivery
+        # window), keyed by sub-solve; set by the stage clock during the solve-tree walk, empty without a market design.
+        self.market_rolls: dict[str, Any] = {}
 
-        # User constraints with constraint_period_method period_total (load_from_db); the rolls that leave their
-        # rows out and the solves that write them (RecursiveSolveBuilder._check_period_total_rolls).
-        self.period_total_constraints: list[str] = []
-        self.period_total_off_solves: set[str] = set()
-        self.period_total_enforcing_solves: set[str] = set()
 
         # Mutable tracking — populated during the recursive solve loop.
         self.real_solves: list[str] = []
@@ -688,12 +710,6 @@ class SolveConfig:
             mode=DictMode.DEFAULTDICT,
             str_to_list=True,
         )
-        hole_multipliers: defaultdict = params_to_dict(
-            db=db,
-            cl="solve",
-            par="timeline_hole_multiplier",
-            mode=DictMode.DEFAULTDICT,
-        )
         delay_durations: dict = params_to_dict(
             db=db, cl="unit", par="delay", mode=DictMode.DICT
         )
@@ -767,8 +783,12 @@ class SolveConfig:
         reduce_system_detail_method: dict = params_to_dict(
             db=db, cl="solve", par="reduce_system_detail_method", mode=DictMode.DICT,
         )
+        rp_storage_window: dict = params_to_dict(
+            db=db, cl="solve", par="representative_period_storage_window", mode=DictMode.DICT,
+        )
 
-        # rolling_times: assemble per-solve [jump, horizon, duration].
+        # rolling_times: assemble per-solve [jump, horizon, duration]; a missing jump / horizon is None, which
+        # _check_rolling_times refuses for a rolling_window solve.
         rolling_duration: dict = params_to_dict(
             db=db, cl="solve", par="rolling_duration", mode=DictMode.DICT
         )
@@ -787,8 +807,8 @@ class SolveConfig:
             list,
             {
                 key: [
-                    rolling_solve_jump.get(key, 0),
-                    rolling_solve_horizon.get(key, 0),
+                    rolling_solve_jump.get(key),
+                    rolling_solve_horizon.get(key),
                     rolling_duration.get(key, -1),
                 ]
                 for key in all_keys
@@ -842,7 +862,6 @@ class SolveConfig:
             highs=highs,
             solver_settings=solver_settings,
             solve_period_years_represented=solve_period_years_represented,
-            hole_multipliers=hole_multipliers,
             contains_solves=contains_solves,
             stochastic_branches=stochastic_branches,
             periods_available=periods_available,
@@ -860,6 +879,7 @@ class SolveConfig:
             dispatch_realization_method=dispatch_realization_method,
             reduce_unit_detail_method=reduce_unit_detail_method,
             reduce_system_detail_method=reduce_system_detail_method,
+            rp_storage_window=rp_storage_window,
         )
 
         # Computed fields.  Every per-solve parameter is read under the database solve names first; a 2-D
@@ -867,32 +887,25 @@ class SolveConfig:
         # them, so each solve it stands for gets every parameter of its database solve, whatever the order of
         # the reads.
         obj.database_solves = list(solves_temp)
+        for name, values in read_market_parameters(db).items():
+            setattr(obj, name, values)
+        # A market stage rolls: one without solve_mode is a rolling_window solve, a single_solve one decides once
+        # (check_market_designs refuses any other mode).
+        resolve_stage_modes(obj)
         obj.roll_counter = obj.make_roll_counter()
         obj.timesets_used_by_solves = obj.get_period_timesets(db=db)
         for par, field_name in SPLIT_PERIOD_PARAMS.items():
             setattr(obj, field_name, obj.periods_to_tuples(db=db, cl="solve", par=par, split=True))
-        period_method: dict = params_to_dict(
-            db=db, cl="constraint", par="constraint_period_method", mode=DictMode.DICT
-        )
-        disabled = {name for name, value in params_to_dict(
-            db=db, cl="constraint", par="is_enabled", mode=DictMode.DICT
-        ).items() if value == "no"}
-        # Only a constraint with a sense has rows (flex_data builds cdt_* from the sense); one without would
-        # trigger a spurious rolling warning or the "no solve enforces" error.
-        with_sense = {name for name, value in params_to_dict(
-            db=db, cl="constraint", par="sense", mode=DictMode.DICT
-        ).items() if value in ("equal", "less_than", "greater_than")}
-        obj.period_total_constraints = sorted(
-            name for name, value in period_method.items()
-            if value == "period_total" and name not in disabled and name in with_sense
-        )
         # Before the 2-D map split, so the message names the solve of the database.
         obj._check_branches_named_like_their_fan_period()
+        obj._check_rolling_times()
+        check_market_designs(obj, db)
         obj._split_2d_period_maps()
         # After every period dict, so the 2D-map duplicate solves exist.
         obj._check_realized_invest_periods()
         obj._check_split_realized_periods()
-        obj.apply_deterministic_realization()
+        from flextool.engine.input._deterministic_realization import apply_deterministic_realization
+        apply_deterministic_realization(obj)
         obj.check_invest_branching()
         obj.check_derived_solves()
 
@@ -1053,6 +1066,40 @@ class SolveConfig:
         if problems:
             raise FlexToolConfigError("; ".join(problems))
 
+    def _check_rolling_times(self) -> None:
+        """Raise when a running ``rolling_window`` solve lacks a positive horizon or jump, or its horizon is shorter.
+
+        ``rolling_solve_horizon`` (how far a roll looks ahead) and ``rolling_solve_jump`` (the interval between
+        roll starts) must both be given and > 0, and the horizon must be at least the jump: a shorter horizon
+        leaves the hours between the end of one roll and the start of the next unsolved.
+        """
+        running = dict.fromkeys(
+            s for solves in list(self.model_solve.values()) + list(self.contains_solves.values()) for s in solves)
+        problems: list[str] = []
+        for s in running:
+            if self.solve_modes.get(s) != "rolling_window":
+                continue
+            jump, horizon = self.rolling_times[s][:2] if s in self.rolling_times else (None, None)
+            values: dict[str, float] = {}
+            for name, raw in (("rolling_solve_horizon", horizon), ("rolling_solve_jump", jump)):
+                try:
+                    value = float(raw) if raw is not None else None
+                except (TypeError, ValueError):
+                    value = None
+                if value is None or not value > 0.0:
+                    shown = "no value" if raw is None else f"{raw}"
+                    problems.append(f"solve '{s}' has solve_mode rolling_window but {name} is {shown}: "
+                                    f"give {name} a positive number of hours")
+                else:
+                    values[name] = value
+            if len(values) == 2 and values["rolling_solve_horizon"] < values["rolling_solve_jump"]:
+                problems.append(
+                    f"solve '{s}': rolling_solve_horizon ({values['rolling_solve_horizon']:g} h) is shorter than "
+                    f"rolling_solve_jump ({values['rolling_solve_jump']:g} h), so the hours between rolls are "
+                    "never solved: make the horizon at least as long as the jump")
+        if problems:
+            raise FlexToolConfigError("; ".join(problems))
+
     def make_roll_counter(self) -> dict[str, int]:
         """Return a roll counter initialised to 0 for every rolling-window
         solve.  Single-solve mode entries are intentionally absent from
@@ -1084,7 +1131,7 @@ class SolveConfig:
                 + list(self.contains_solves.values())
             )
             for item in sublist
-        ]
+        ] + stages_of_designs(self, list(self.market_stages))
         for entity in entities:
             if entity["name"] not in solves_in_model:
                 continue
@@ -1098,7 +1145,7 @@ class SolveConfig:
                             f"solve '{param['entity_name']}': period_timeset is a 2-D map. It takes one timeset "
                             "per period (a 1-D map period -> timeset). To split the solve into one solve per "
                             "period group, give period_timeset all of its periods and make invest_periods, "
-                            "realized_invest_periods, realized_periods or fix_storage_periods a 2-D map."
+                            "realized_invest_periods, realized_periods or plans_to_lower_solve_periods a 2-D map."
                         )
                     timesets_used_by_solves[param["entity_name"]].append(
                         (
@@ -1176,10 +1223,11 @@ class SolveConfig:
                 "A solve made from another one has lost its parent's settings: " + "; ".join(problems)
                 + ". This is a FlexTool bug; please report it.")
 
-    def solves_in_run(self) -> list[str]:
+    def solves_in_run(self, *, stages: bool = True) -> list[str]:
         """The solves the model runs, in order: ``model.solves`` and the solves they contain (transitively; a
-        ``contains_solves`` entry may be one name or a list).  After :meth:`_split_2d_period_maps` a split solve
-        appears as its ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
+        ``contains_solves`` entry may be one name or a list), and with *stages* the stage solves of a market design
+        (``market_stages``) after it.  After :meth:`_split_2d_period_maps` a split solve appears as its
+        ``<solve>_<outer>`` solves.  For a model without ``model.solves``, every database solve
         (``create_assumptive_parts`` picks the sole one later).  The realization solves FlexTool adds later are not
         listed: they take their parent's solver settings (:meth:`derive_realization_solve`)."""
         if not self.model_solve:
@@ -1193,13 +1241,15 @@ class SolveConfig:
             out.append(s)
             children = self.contains_solves.get(s) or []
             stack.extend([children] if isinstance(children, str) else children)
+            if stages and self.solve_modes.get(s) == MARKET_DESIGN:
+                stack.extend(self.market_stages.get(s, []))
         return out
 
     def _split_2d_period_maps(self) -> None:
         """Make the solves that the 2-D period maps read by :meth:`periods_to_tuples` stand for.
 
         A database solve ``s`` whose ``invest_periods`` / ``realized_periods`` / ``realized_invest_periods`` /
-        ``fix_storage_periods`` is a 2-D map ``{outer: [period, ...]}`` runs as one solve ``s_<outer>`` per
+        ``plans_to_lower_solve_periods`` is a 2-D map ``{outer: [period, ...]}`` runs as one solve ``s_<outer>`` per
         outer key (the docs: "the model will generate these solves, with the periods given").  Each is
         :meth:`derive_solve` of ``s`` (every per-solve parameter of ``s``) with:
 
@@ -1268,7 +1318,7 @@ class SolveConfig:
                 overrides["timesets_used_by_solves"] = timesets
                 if fan_rows:
                     kept = self._split_fan_rows(fan_rows, overrides, periods, timeline_order,
-                                                stand_for_fix_storage="fix_storage_periods" in by_par)
+                                                stand_for_plans="plans_to_lower_solve_periods" in by_par)
                     overrides["stochastic_branches"] = [copy.deepcopy(fan_rows[i]) for i in kept]
                     kept_rows.update(kept)
                     has_period.update(periods)
@@ -1289,14 +1339,14 @@ class SolveConfig:
 
     @staticmethod
     def _split_fan_rows(fan_rows: list, overrides: dict[str, Any], periods: list[str], timeline_order: list[str],
-                        *, stand_for_fix_storage: bool) -> list[int]:
+                        *, stand_for_plans: bool) -> list[int]:
         """The indexes of the ``stochastic_branches`` rows ``(period, branch, analysis_time, realized, weight)`` of
         a database solve that one of its split solves keeps, as the solve written by hand has them (one fan per
         solve; a second fan in its horizon stops the run, item 229).  The split solve's periods are *periods*; its
         period lists are in *overrides* (``(row, period)`` tuples, or ``NO_ENTRY``).
 
         The split solve stands for the periods it realizes: ``realized_periods`` and ``realized_invest_periods``,
-        and ``fix_storage_periods`` only when that is a 2-D map (*stand_for_fix_storage*; a 1-D list is kept over
+        and ``plans_to_lower_solve_periods`` only when that is a 2-D map (*stand_for_plans*; a 1-D list is kept over
         all periods of every split solve, so it would add the look-ahead periods).  With none of them, all of its
         periods.  It keeps
 
@@ -1306,7 +1356,7 @@ class SolveConfig:
         3. else every row: then none of them reveals in the solve, and the run stops with the message that says so
            (``_stochastic.py``, with the advice for a 2-D map row).
         """
-        fields = ["realized_periods", "realized_invest_periods"] + (["fix_storage_periods"] if stand_for_fix_storage
+        fields = ["realized_periods", "realized_invest_periods"] + (["plans_to_lower_solve_periods"] if stand_for_plans
                                                                      else [])
         stand_for = {str(t[1]) for name in fields
                      for t in (overrides.get(name) if overrides.get(name) not in (None, NO_ENTRY) else [])}
@@ -1427,9 +1477,9 @@ class SolveConfig:
         handoff (hence the insert IMMEDIATELY after the parent, not an
         append) and last-wins hands it the realized window it then owns.
 
-        Note on multi-period storage: dropping ``fix_storage_periods`` is
+        Note on multi-period storage: dropping ``plans_to_lower_solve_periods`` is
         correct even when the realized window spans MULTIPLE periods.
-        ``fix_storage_periods`` pins storage at period boundaries for
+        ``plans_to_lower_solve_periods`` pins storage at period boundaries for
         ROLLING / multi-solve handoff continuity; a single monolithic
         ``single_solve`` instead links storage across its periods through
         the ordinary storage-balance constraints and respects the
@@ -1459,39 +1509,29 @@ class SolveConfig:
         return {solve: parent for solve, (parent, _outer) in self.map2d_duplicate_of.items()}
 
     def derive_realization_solve(self, parent: str, sibling: str) -> None:
-        """Give the realization solve *sibling* of *parent* its per-solve settings (:meth:`derive_solve`): every
-        field of the parent except :data:`REALIZATION_SOLVE_DROPS`, with ``solve_modes`` set to the parent's mode
-        (``rolling_window`` or ``single_solve``) and ``realized_periods`` to the parent's realized window.  The
-        realization solve of a single solve has the parent's periods from its first to its last realized period
-        (:meth:`realization_window`): it dispatches no look-ahead period with the realized data (item 255).
+        """Give the realization solve *sibling* of the single solve *parent* its per-solve settings
+        (:meth:`derive_solve`): every field of the parent except :data:`REALIZATION_SOLVE_DROPS`, a ``single_solve``
+        with the parent's periods from its first to its last realized period (:meth:`realization_window`) and the
+        parent's realized periods among them: it dispatches no look-ahead period with the realized data (item 255).
+        The engine adds no realization solve to a rolling solve: each roll of a rolling ``within_solve`` solve is its
+        own realization roll (``_realization_tail``).
 
         Applied to the driving ``runner.state.solve`` (:meth:`spawn_realized_dispatch_sibling`) and to the outer
         cascade ``state.solve``, where the ``run()`` closure reads each solve's solver and scaling
         (``_orchestration._guards._spawn_realized_dispatch_siblings``): the sibling runs on its parent's solver,
         ``solver_arguments``, ``solver_mip_gap`` and ``scaling``."""
-        parent_mode = self.solve_modes.get(parent, "single_solve")
-        mode = "rolling_window" if parent_mode == "rolling_window" else "single_solve"
-        realized = copy.deepcopy(self.realized_periods.get(parent, []))
-        if mode == "single_solve":
-            # The realization of an investment solve starts at its reveal: the periods before it are the parent's.
-            window = {str(p) for p, _ts in SolveConfig.realization_window(self, parent)[0]}
-            realized = [t for t in realized if str(t[1]) in window]
+        # Only the committed periods: a look-ahead period dispatched with the realized data would let the committed
+        # periods' operation (storage) use information the stochastic solve did not have (item 255).  The
+        # realization of an investment solve starts at its reveal: the periods before it are the parent's.
+        timesets, years = SolveConfig.realization_window(self, parent)
+        window = {str(p) for p, _ts in timesets}
         overrides: dict[str, Any] = {
-            "solve_modes": mode,
-            "realized_periods": realized,
+            "solve_modes": "single_solve",
+            "realized_periods": [t for t in copy.deepcopy(self.realized_periods.get(parent, []))
+                                 if str(t[1]) in window],
+            "timesets_used_by_solves": timesets,
+            "solve_period_years_represented": years,
         }
-        if mode == "single_solve":
-            # Only the committed periods: a look-ahead period dispatched with the realized data would let the
-            # committed periods' operation (storage) use information the stochastic solve did not have (item
-            # 255).  A rolling sibling's rolls take the windows of the rolls they realize instead (``_run_model``
-            # step 1b): the whole horizon for a realization roll (``_realization_tail``), else the jump.
-            timesets, years = SolveConfig.realization_window(self, parent)
-            overrides["timesets_used_by_solves"] = timesets
-            overrides["solve_period_years_represented"] = years
-        # A rolling sibling needs a roll_counter entry (make_roll_counter ran at config load).
-        roll_counter = getattr(self, "roll_counter", None)
-        if mode == "rolling_window" and roll_counter is not None:
-            overrides["roll_counter"] = roll_counter.get(parent, 0)
         SolveConfig.derive_solve(self, parent, sibling, overrides=overrides, drops=REALIZATION_SOLVE_DROPS)
 
     def realization_window(self, parent: str) -> "tuple[list, list]":
@@ -1501,7 +1541,7 @@ class SolveConfig:
         investment solve (:func:`is_investment_solve`) the window starts at the later of its first realized period
         and its reveal period (:meth:`reveal_period`): the investment solve realizes the operations before the
         reveal itself, so its realization does not dispatch them again, and starts from the storage they end with
-        (``_carry_routing``).
+        (``RealizedTimeline.state_at``).
 
         A period the parent does not realize between two it realizes is dispatched too, so storage runs through
         it as in the parent, but not reported: the realization solve's ``realized_periods`` are the parent's in the
@@ -1523,13 +1563,10 @@ class SolveConfig:
                  if str(row[0]) in span])
 
     def realization_reader_values(self, parent: str) -> dict[str, Any]:
-        """The ``solve`` parameter values the reader gives the realization solve of *parent* instead of the
-        parent's, for ``SpineDbReader.register_derived_solve(replace=...)``: for a single solve, ``period_timeset``
-        and ``years_represented`` of its first to last realized period (:meth:`realization_window`), as maps with the
-        index name ``period`` (as :meth:`copy_reader_values`); empty for a rolling solve (each roll of its
-        realization solve takes the window of the roll it realizes, ``_run_model`` step 1b)."""
-        if (getattr(self, "solve_modes", None) or {}).get(parent, "single_solve") == "rolling_window":
-            return {}
+        """The ``solve`` parameter values the reader gives the realization solve of the single solve *parent*
+        instead of the parent's, for ``SpineDbReader.register_derived_solve(replace=...)``: ``period_timeset`` and
+        ``years_represented`` of its first to last realized period (:meth:`realization_window`), as maps with the
+        index name ``period`` (as :meth:`copy_reader_values`)."""
         timesets, years = SolveConfig.realization_window(self, parent)
         return {
             "period_timeset": (api.Map([str(p) for p, _ in timesets], [str(ts) for _, ts in timesets],
@@ -1558,9 +1595,8 @@ class SolveConfig:
         """Register the author-declared *realization_solve* as the realization solve of *parent*.
 
         The solve keeps its authored configuration; registering it gives it the same treatment as an
-        engine-spawned sibling: it takes its parent's pins (investment, NA-tied units online), the
-        stochastic parameters projected onto the parent's realized branch, and the parent's realized
-        window through a silent last-wins.
+        engine-spawned sibling: it takes its parent's handoff (the investments), the stochastic parameters
+        projected onto the parent's realized branch, and the parent's realized window through a silent last-wins.
         """
         self.realized_dispatch_parent[realization_solve] = parent
 
@@ -1664,10 +1700,24 @@ class SolveConfig:
         ``[]`` for an investment solve (:func:`is_investment_solve`) with ``stochastic_branches``, whose forecasts
         operate each on their own from the reveal (nothing tied); ``None`` for every other solve, which ties the
         storage, units online and reserve of its forecasts over its committed window (the realized-dispatch,
-        committed-in-fan and fix-storage steps)."""
+        committed-in-fan and plan steps)."""
         if self.stochastic_branches.get(solve_name) and is_investment_solve(self, solve_name):
             return []
         return None
+
+    def plan_periods_handed(self, upper: str, lower: str) -> frozenset[str]:
+        """The periods for which the solve *upper* hands its plans (storage levels; CO2 too, under CO2-H) to the
+        solve *lower*: the periods of *upper*'s ``plans_to_lower_solve_periods`` when *lower* is one of the solves
+        *upper* contains (``contains_solves``), else none.  Both are complete-solve names (a roll is named by its
+        solve, a split solve of a 2-D period map by its own name)."""
+        if lower not in (self.contains_solves.get(upper) or ()):
+            return frozenset()
+        return frozenset(str(period) for _key, period in self.plans_to_lower_solve_periods.get(upper, ()))
+
+    def hands_plans(self, upper: str, period: str, lower: str) -> bool:
+        """Whether the solve *upper* hands its plans for *period* to the solve *lower*
+        (:meth:`plan_periods_handed`)."""
+        return str(period) in self.plan_periods_handed(upper, lower)
 
     def check_invest_branching(self) -> None:
         """Raise :class:`FlexToolConfigError` naming the solve (the solve the user wrote for a solve of a 2-D period
@@ -1722,76 +1772,22 @@ class SolveConfig:
     def dispatch_realization_method_for(self, solve_name: str) -> str:
         """Resolve ``solve.dispatch_realization_method`` for *solve_name*.
 
-        Returns the normalised lower-case member: ``"deterministic"``,
-        ``"within_solve"`` or ``"separate_dispatch"``.  Absent / blank ->
+        Returns the normalised lower-case member: ``"deterministic"`` or
+        ``"within_solve"``.  Absent / blank ->
         ``"deterministic"``, the shipped default: like every ``solve``
         parameter of this class, the definition default is not read, so the
         fall-back is hard-coded.  An unrecognised value also reads
         ``"deterministic"`` here; ``_dispatch_realization_raw_guard`` refuses
         it before the solve runs.  An investment solve (:func:`is_investment_solve`) does not read the
-        method: it reads ``"within_solve"`` (it solves its forecasts; a ``separate_dispatch`` there is ignored,
-        warning W-0640 from :meth:`apply_deterministic_realization`).  Authoring case is ignored.  Without
+        method: it reads ``"within_solve"`` (it solves its forecasts).  Authoring case is ignored.  Without
         ``stochastic_branches``, ``deterministic`` and ``within_solve`` give
-        the same model (``separate_dispatch`` needs a ``realized: yes``
-        branch).
+        the same model.
         """
         if is_investment_solve(self, solve_name):
             return "within_solve"
         raw = self.dispatch_realization_method.get(solve_name)
         value = "" if raw is None else str(raw).strip().lower()
-        return value if value in ("within_solve", "separate_dispatch") else "deterministic"
-
-    def apply_deterministic_realization(self) -> None:
-        """Make each solve with ``stochastic_branches`` that runs ``deterministic`` a deterministic solve.
-
-        The forecasts, ``invest_solve_branching_method`` and the realization solve are ignored: the solve's
-        ``stochastic_branches`` rows move to :attr:`deterministic_branches` (the solve then reads only its
-        ``realized: yes`` branch, flattened into one timeline, ``native_run_model`` step 3.7), and
-        :meth:`invest_branching_method_for` reads it as ``operations_only``.  A dispatch solve runs ``deterministic`` when its method is blank,
-        absent or ``deterministic``, with one warning W-0593 per database solve (a solve of a 2-D period map is named
-        by the solve the user wrote).  An investment solve (:func:`is_investment_solve`) never does: it does not read
-        the method and solves its forecasts; a ``separate_dispatch`` on it is ignored with one warning W-0640 per
-        database solve.  Raises :class:`FlexToolConfigError` naming the solve when no
-        row says ``realized: yes`` (the same exact match as the stochastic pass), or when the ``realized: yes``
-        rows name more than one branch (one realized series per solve, as for ``within_solve``).  Only a blank,
-        absent or ``deterministic`` value counts; an unknown value is left for ``_dispatch_realization_raw_guard``.
-        Over the solves the model runs (:meth:`solves_in_run`, after the 2-D map split)."""
-        from flextool import run_warnings
-
-        warned: set[str] = set()
-        for s in self.solves_in_run():
-            rows = self.stochastic_branches.get(s) or []
-            raw = self.dispatch_realization_method.get(s)
-            # A realization solve has no rows here (engine-spawned ones drop stochastic_branches, an author-declared
-            # one is deterministic; a realization roll's forecasts come from its plan), so it is never made
-            # deterministic.
-            method = str("" if raw is None else raw).strip().lower()
-            name = self.map2d_duplicate_of.get(s, (s,))[0]
-            if is_investment_solve(self, s):
-                if method == "separate_dispatch" and name not in warned:
-                    warned.add(name)
-                    run_warnings.warn("W-0640", solve=name)
-                continue
-            if not rows or method not in ("", "deterministic"):
-                continue
-            realized = list(dict.fromkeys(row[1] for row in rows if len(row) > 3 and row[3] == "yes"))
-            if not realized:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic (the "
-                    "default of a dispatch solve since FlexTool 4.7.0), "
-                    "but no branch with realized: yes. Mark the branch that holds "
-                    "the realized data with realized: yes, or set dispatch_realization_method within_solve or "
-                    "separate_dispatch to solve the forecasts.")
-            if len(realized) > 1:
-                raise FlexToolConfigError(
-                    f"Solve '{name}' has stochastic_branches and dispatch_realization_method deterministic, and its "
-                    f"realized: yes rows name different branches: {', '.join(repr(str(b)) for b in realized)}. "
-                    "A deterministic solve reads one realized series: name the same branch in every realized: yes "
-                    "row. Check stochastic_branches.")
-            self.deterministic_branches[s] = self.stochastic_branches.pop(s)
-            if name not in warned:
-                warned.add(name)
-                run_warnings.warn("W-0593", solve=name)
+        return value if value == "within_solve" else "deterministic"
 
     def _reduce_detail_for(self, solve_name: str, values: dict, param: str, valid: tuple[str, ...]) -> str:
         """The authored ``solve.<param>`` of *solve_name*: its roll suffix stripped, a realization solve mapped to
@@ -1841,6 +1837,23 @@ class SolveConfig:
         """Resolve ``solve.reduce_system_detail_method`` for *solve_name*, as :meth:`reduce_unit_detail_for`."""
         return self._reduce_detail_for(solve_name, self.reduce_system_detail_method,
                                        "reduce_system_detail_method", REDUCE_SYSTEM_DETAIL_METHODS)
+
+    def rp_storage_window_for(self, solve_name: str) -> "float | None":
+        """``solve.representative_period_storage_window`` of *solve_name* (hours), None when not authored (the
+        representative-period storage bounds take each block whole).  A value that is not a positive number stops
+        the run."""
+        raw = self.rp_storage_window.get(solve_name)
+        if raw is None or str(raw).strip() == "":
+            return None
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            value = float("nan")
+        if not value > 0.0:
+            raise FlexToolConfigError(
+                f"solve '{solve_name}': representative_period_storage_window = '{raw}' is not a positive number of "
+                "hours (leave it empty to bound each representative block whole).")
+        return value
 
     def benders_config_for(self, solve_name: str) -> tuple[int, float, float]:
         """Resolve ``(max_iter, tol, in_out_weight)`` for *solve_name*.

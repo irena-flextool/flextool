@@ -31,6 +31,9 @@ class DatabaseContents:
     alternatives: list[str] = field(default_factory=list)
     """Alternative names."""
 
+    alternative_descriptions: dict[str, str] = field(default_factory=dict)
+    """Alternative name -> description (only the alternatives that have one)."""
+
     scenarios: list[dict] = field(default_factory=list)
     """Each: {'name': str, 'alternatives': [(alt_name, rank), ...]}."""
 
@@ -49,10 +52,11 @@ class DatabaseContents:
     list_values: dict[str, list] = field(default_factory=dict)
     """value_list_name -> [allowed_values]."""
 
-    behaviour_markers: list[tuple[str, str]] = field(default_factory=list)
+    metadata_rows: list[tuple[str, str]] = field(default_factory=list)
     """Database metadata ``(name, value)`` of the behaviour-change markers
-    (``flextool_behaviour_change:<id>``); carried through xlsx so an
-    exported and re-imported model keeps its behaviour-change notices."""
+    (``flextool_behaviour_change:<id>``) and the installed extensions
+    (``flextool_extension:<name>``); carried through xlsx so an exported and
+    re-imported model keeps its behaviour-change notices and its extensions."""
 
 
 def _convert_numpy(value: Any) -> Any:
@@ -94,7 +98,7 @@ def read_database(db_url: str) -> DatabaseContents:
         _read_param_to_group(dc)
         _read_version(dc)
         _read_list_values(db, dc)
-        _read_behaviour_markers(db, dc)
+        _read_metadata_rows(db, dc)
     finally:
         db.close()
     return dc
@@ -163,8 +167,10 @@ def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
 
 
 def _read_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read alternative names."""
-    dc.alternatives = [item["name"] for item in db.get_alternative_items()]
+    """Read alternative names and descriptions."""
+    items = db.get_alternative_items()
+    dc.alternatives = [item["name"] for item in items]
+    dc.alternative_descriptions = {item["name"]: item["description"] for item in items if item["description"]}
 
 
 def _read_scenarios(db: DatabaseMapping, dc: DatabaseContents) -> None:
@@ -222,13 +228,14 @@ def _read_version(dc: DatabaseContents) -> None:
             return
 
 
-def _read_behaviour_markers(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read the behaviour-change markers from the database metadata."""
+def _read_metadata_rows(db: DatabaseMapping, dc: DatabaseContents) -> None:
+    """Read the behaviour-change markers and the installed extensions from the database metadata."""
     from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
+    from flextool.update_flextool.extensions import METADATA_PREFIX
 
-    dc.behaviour_markers = sorted(
+    dc.metadata_rows = sorted(
         (str(md["name"]), str(md["value"])) for md in db.get_items("metadata")
-        if str(md["name"]).startswith(BEHAVIOUR_CHANGE_MARKER_PREFIX)
+        if str(md["name"]).startswith((BEHAVIOUR_CHANGE_MARKER_PREFIX, METADATA_PREFIX))
     )
 
 

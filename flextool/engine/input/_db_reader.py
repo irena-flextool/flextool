@@ -54,9 +54,17 @@ def check_version(db: api.DatabaseMapping, logger: logging.Logger) -> None:
             "(The FlexTool window migrates its input sources when it refreshes them, and Spine Toolbox runs the "
             "'Migrate database' tool before FlexTool.)"
         )
-    raise FlexToolConfigError(
-        f"The input database is at FlexTool data version {shown}, newer than this FlexTool (version "
-        f"{FLEXTOOL_DB_VERSION}). Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
+    raise FlexToolConfigError(newer_version_message(found))
+
+
+def newer_version_message(found: float, subject: str = "The input database") -> str:
+    """The sentence for a database at data version *found*, newer than this FlexTool (the run error, the GUI box)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+    shown = int(found) if float(found).is_integer() else found
+    return (
+        f"{subject} is at FlexTool data version {shown}, newer than this FlexTool (version {FLEXTOOL_DB_VERSION}). "
+        "Update FlexTool (flextool-update, or pip install --upgrade flextool) to run it."
     )
 
 
@@ -94,6 +102,21 @@ def _database_location(db: api.DatabaseMapping) -> str:
     if getattr(url, "drivername", "").startswith("sqlite") and database:
         return f'"{database}"' if any(ch.isspace() for ch in database) else database
     return str(url)
+
+
+def parameter_definition_default(db, entity_class: str, parameter: str):
+    """The parsed schema default of a parameter definition (None when unset or unreadable).  A definition the
+    database lacks (an extension it does not have installed) takes the shipped schema's default."""
+    for item in db.find_parameter_definitions(entity_class_name=entity_class, name=parameter):
+        if item["default_type"] is None or item["default_value"] is None:
+            return None
+        try:
+            return api.from_database(item["default_value"], item["default_type"])
+        except Exception:  # noqa: BLE001 - an unreadable default is treated as unset
+            return None
+    from flextool.update_flextool.extensions import shipped_definition_default
+
+    return shipped_definition_default(entity_class, parameter)
 
 
 def get_single_entities(db: api.DatabaseMapping, entity_class_name: str) -> list[str]:

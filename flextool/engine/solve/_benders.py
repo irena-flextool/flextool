@@ -66,9 +66,10 @@ coordinator's structured exceptions into plain-English diagnostics.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass, field
-from typing import Callable, NoReturn
+from typing import TYPE_CHECKING, Callable, NoReturn
 
 import highspy
 import numpy as np
@@ -95,6 +96,9 @@ from polar_high.benders import _check_cuts_satisfied as _ph_check_cuts_satisfied
 from polar_high.benders import _cut_separates as _ph_cut_separates
 import polar_high.benders as _ph_benders
 import polar_high.decomposition as _ph_decomposition
+
+if TYPE_CHECKING:
+    from flextool.engine.output._solution_noise import NoiseFloors
 
 from flextool.engine.solve import _region_filter
 from flextool.run_options import OPTIONS as RUN_OPTIONS
@@ -900,6 +904,10 @@ class BendersResult:
     # master trade-connection invest.  Empty dict when the model has no
     # investment.
     invest_solution_vars: dict[str, pl.DataFrame] = field(default_factory=dict)
+    # The noise floors of the solves that gave ``invest_solution_vars`` at the incumbent (master and regions,
+    # ``output._solution_noise.merge_floors``): the investment-only results (``--benders-final-solve off``) snap
+    # their derived capacities within them.  ``None`` without an incumbent.
+    invest_noise_floors: "NoiseFloors | None" = None
     # Convergence contract, carried so callers (the CLI exit-code scan) can
     # report a NON-convergence — a feasible incumbent whose ``gap`` never fell
     # to ``tol`` within ``max_iters`` — as a loud warning distinct from a
@@ -1003,6 +1011,10 @@ class _BendersMaster:
         # 1-based iteration index, used to label ``project_point`` /
         # compaction diagnostics exactly as the in-module loop did.
         self._solve_count: int = 0
+        # The cut rows' power-of-two divisor (:meth:`add_cut`): one per cut, or with ``common_cut_scale`` (set by
+        # the loop for the dominance compaction) one per region, fixed by its first cut.
+        self.common_cut_scale: bool = False
+        self._cut_scale: dict[str, float] = {}
         # Save/restore state for the OPTIONAL trust-region coupling box
         # (:meth:`apply_coupling_box` / :meth:`clear_coupling_box`): the
         # coupling columns' ORIGINAL bounds captured at the most recent
@@ -1427,6 +1439,26 @@ class _BendersMaster:
 
         ``f_bar`` and ``slopes`` are keyed by MASTER f col-id.  Returns the
         appended row id.
+
+        The row is stored divided by ``s = 2^k`` (:func:`_cut_row_scale`): the
+        power of two nearest ``sqrt(hi · lo)``, ``hi`` the largest of η's
+        coefficient 1, ``|cost_r|``, ``|rhs|`` and the slopes, ``lo`` the
+        smallest of η's 1 and the slopes above a noise threshold
+        (``_CUT_SLOPE_NOISE · hi``), so the row's numbers sit symmetrically
+        around 1.  In raw objective units
+        (``scale_the_objective`` near 1) a cut can reach a right-hand side near
+        1e10, where HiGHS's absolute primal tolerance (1e-7) is below double
+        precision; the divided row is well scaled, and η's coefficient stays
+        far above the solver's small-coefficient drop (dividing by the largest
+        coefficient or the right-hand side would not).  A power of two divides
+        exactly, so the row is the same constraint; its dual (never read) is
+        ``s`` times the undivided row's.
+
+        Each cut gets its own ``s``, except under the dominance compaction
+        (``self.common_cut_scale``): polar-high's ``compact_cuts(policy=
+        "dominance")`` ranks the cuts of one η by ``lower − Σ coef·x`` over the
+        flow columns, which assumes the same η coefficient in every cut of the
+        region, so there the region's first cut fixes ``s`` for all its cuts.
         """
         eta_col = self._eta_col[region]
         col_ids: list[int] = [eta_col]
@@ -1438,8 +1470,12 @@ class _BendersMaster:
             col_ids.append(int(fcol))
             coefs.append(-float(slope))
             rhs -= slope * f_bar[fcol]
-        rhs = float(rhs)
-        return self._wp.add_cut_row(col_ids, coefs, rhs)
+        scale = self._cut_scale.get(region) if self.common_cut_scale else None
+        if scale is None:
+            scale = _cut_row_scale(coefs, cost_r, rhs)
+            if self.common_cut_scale:
+                self._cut_scale[region] = scale
+        return self._wp.add_cut_row(col_ids, [c * scale for c in coefs], float(rhs) * scale)
 
     def compact_cuts(
         self, solution, *, policy: str = "slack", trial_col_values=None
@@ -1723,6 +1759,23 @@ class _BendersMaster:
     def set_recourse_floor(self, floor: float) -> None:
         """Coordinator protocol name for :meth:`set_eta_floor`."""
         self.set_eta_floor(floor)
+
+
+#: A slope below this share of a cut's largest number does not choose the cut's scale (:func:`_cut_row_scale`): a
+#: noise-level dual would otherwise pull the scale far from the cut's real numbers.
+_CUT_SLOPE_NOISE = 1e-9
+
+
+def _cut_row_scale(coefs: list[float], cost: float, rhs: float) -> float:
+    """The power of two that divides a Benders cut row (:meth:`_BendersMaster.add_cut`): ``2^-k`` with
+    ``k = round(log2(sqrt(hi · lo)))``.  ``hi`` is the largest of η's coefficient (*coefs*[0], 1), ``|cost|``,
+    ``|rhs|`` and the slopes (*coefs*[1:]); ``lo`` the smallest of η's coefficient and the slopes of at least
+    ``_CUT_SLOPE_NOISE · hi``.  The cost and the right-hand side only raise ``hi`` (a cut without slopes is scaled
+    by its cost), and a near-zero one never pulls the scale down; nor does a noise-level slope."""
+    slopes = [abs(c) for c in coefs[1:]]
+    hi = max([abs(coefs[0]), abs(cost), abs(rhs)] + slopes)
+    lo = min([abs(coefs[0])] + [a for a in slopes if a >= _CUT_SLOPE_NOISE * hi])
+    return math.ldexp(1.0, -round(0.5 * math.log2(hi * lo)))
 
 
 def _master_autarky_cost(master: _BendersMaster) -> float:
@@ -2942,6 +2995,8 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
             compact_at,
         )
         compact_at = 0
+    # The dominance compaction compares the cuts of one η directly: they share one divisor (add_cut).
+    master.common_cut_scale = compact_at > 0 and cut_policy == "dominance"
 
     # --- Subproblem adapters.  ``solve_at`` is ``_pin_and_solve`` verbatim
     # (plan risk R13: the pin ×col_factors → solve → highs detach →
@@ -3009,12 +3064,25 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         # ``msol`` is the solution whose plan the upper bound priced: the
         # master vertex, or with in-out ON the pinned master solution
         # (``pinned_solve_at``: investments re-optimised for the pinned flows).
+        # The values handed on are snapped as any solve's (output._solution_noise): each region's with its own
+        # floors (its tolerance, user_bound_scale and column factors), the master's with the master's.
+        from flextool.engine.output._solution_noise import merge_floors, snap_frames, snapped_values
+
+        frames = master.master_invest_frames(msol)
+        master_snapped = snapped_values(msol, master._wp.problem)
+        floors = [None if master_snapped is None else master_snapped[1]]
+        if master_snapped is not None:
+            frames = snap_frames(frames, master_snapped[1], values=master_snapped[0], variables=msol._vars)
+        region_values = []
+        for i, r in enumerate(sub_results):
+            got = snapped_values(r.payload, subproblems[i])
+            region_values.append(got[0] if got is not None else np.asarray(r.payload.col_value).copy())
+            floors.append(None if got is None else got[1])
         return {
             "C": master.C_by_conn_at(msol),
-            "master_invest_frames": master.master_invest_frames(msol),
-            "region_col_values": [
-                np.asarray(r.payload.col_value).copy() for r in sub_results
-            ],
+            "master_invest_frames": frames,
+            "region_col_values": region_values,
+            "noise_floors": merge_floors(floors),
         }
 
     # --- D-c master-autarky stall reference — ONLY when master-hosted nodes
@@ -3174,6 +3242,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         invest=payload["C"],
         trade_flow=trade_flow,
         invest_solution_vars=invest_solution_vars,
+        invest_noise_floors=payload.get("noise_floors"),
         tol=tol,
         max_iters=max_iters,
     )

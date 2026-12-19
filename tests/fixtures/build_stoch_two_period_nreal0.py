@@ -77,7 +77,8 @@ def build() -> dict:
         if row[0] == "solve" and row[2] in ("invest_periods", "realized_invest_periods"):
             continue
         if row[0] == "unit" and row[1] == "base" and row[2] in (
-                "invest_method", "invest_cost", "discount_rate", "lifetime_technical", "invest_max_total"):
+                "invest_method", "invest_cost", "discount_rate", "lifetime_technical", "lifetime_method",
+                "invest_max_total"):
             continue
         if row[0] == "unit" and row[1] == "base" and row[2] == "existing":
             row = [row[0], row[1], row[2], _pack(12.0, "float"), row[4]]

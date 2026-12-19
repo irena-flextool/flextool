@@ -15,6 +15,7 @@ from flextool.export_to_tabular.export_to_excel import export_to_excel
 
 from flextool._resources import package_data_path
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 
@@ -141,7 +142,26 @@ class TestBuildSheetSpecs:
         # Database version 77 added profile_c / profile_p (profile can be a constant or a period map) and constraint_sense_p
         # (constraint.constant can be a period map). The example database carries the schema's type lists, where
         # node.penalty_up / penalty_down also take 2- and 3-dimensional maps: node_s_penalty_up / node_s_penalty_down.
-        assert 55 <= count <= 69, f"Expected 55-69 sheets, got {count}"
+        # Database version 85: the storage class adds storage_c, storage_p, storage_t, storage_s_availability,
+        # storage_node, storage_profile_c, group_storage and storage_constraint_c; node_s_availability, node_profile_c
+        # and node_constraint_c go (69 + 8 - 3 = 74).  The built-in storage's inflow and penalties take stochastic maps
+        # as the node's do: storage_s_inflow, storage_s_penalty_up and storage_s_penalty_down (77; with sheets added
+        # since then, 79).  Database version 87: commodity.price takes a stochastic-time map (float, 1d_map, 3d_map),
+        # so the commodity also gets commodity_t and commodity_s (81); constraint.fee_above / fee_below add their ladder sheets constraint_fee_above and
+        # constraint_fee_below and, as they take a time map, constraint_sense_t (84); their constants and period maps
+        # go to constraint_sense_c / constraint_sense_p.  The four flowGroup fees add their ladder sheets
+        # fg_fee_above_max_cumul, fg_fee_below_min_cumul, fg_fee_above_max_inst and fg_fee_below_min_inst and, as the
+        # instant fees take a time map, flowGroup_t (89).  The fee_above / fee_below of unit__node__profile,
+        # connection__profile and storage__profile add their ladder sheets unit_node_profile_fee_above / _below,
+        # connection_profile_fee_above / _below and storage_profile_fee_above / _below and, as they take period and
+        # time maps, unit_node_profile_p / _t, connection_profile_p / _t and storage_profile_p / _t (101).  The
+        # merged unit__inputNode / unit__outputNode get their multi-index sheet unit_node_s, as other_operational_cost
+        # takes a stochastic-time map (102).  The CO2-cap fees of group add their ladder sheets
+        # group_fee_above_co2_max_period and group_fee_above_co2_max_total; their constants and period maps go to
+        # group_c / group_p (104).  The flowGroup__storage class adds flowGroup_storage (105).  Database version 88:
+        # the map solve.fixes of the market stages adds solve_fixes (106), the reserve parameter
+        # realization_release_method the sheet reserve (107).
+        assert 55 <= count <= 107, f"Expected 55-107 sheets, got {count}"
 
     def test_specific_sheets_exist(self, sheet_specs: list[SheetSpec]) -> None:
         names = {s.sheet_name for s in sheet_specs}
@@ -222,7 +242,7 @@ class TestScalarSiblingNoPeriodicDuplication:
     ) -> None:
         """Every periodic spec flags exactly the params shared with a constant
         sibling over the same entity classes — generically, with at least one
-        real overlap present in the example DB (e.g. node.existing)."""
+        real overlap present in the example DB (e.g. storage.number_of_existing_storages)."""
         const_params: dict[frozenset, set[str]] = {}
         for s in sheet_specs:
             if s.layout == "constant":
@@ -245,11 +265,11 @@ class TestScalarSiblingNoPeriodicDuplication:
             "regression no longer covers the original bug."
         )
 
-    def test_node_existing_is_a_constant_sibling_param(
+    def test_storage_count_is_a_constant_sibling_param(
         self, sheet_specs: list[SheetSpec]
     ) -> None:
-        spec = next(s for s in sheet_specs if s.sheet_name == "node_p")
-        assert "existing" in spec.scalar_params_on_constant_sibling
+        spec = next(s for s in sheet_specs if s.sheet_name == "storage_p")
+        assert "number_of_existing_storages" in spec.scalar_params_on_constant_sibling
 
     def test_no_scalar_only_rows_for_constant_sibling_params(
         self, exported_workbook: openpyxl.Workbook, sheet_specs: list[SheetSpec]
@@ -719,17 +739,21 @@ class TestLadderRouting:
         self, exported_workbook: openpyxl.Workbook,
     ) -> None:
         """Depth-2 sheet: alternative | entity: commodity | index: tier
-        | parameter | price | quantity."""
+        | parameter | price | quantity, under a ``ladder`` row that names the parameter."""
         ws = exported_workbook["price_ladder_cumulative"]
-        assert ws.cell(row=3, column=1).value == "alternative"
-        assert ws.cell(row=3, column=2).value == "entity: commodity"
-        assert ws.cell(row=3, column=3).value == "index: tier"
-        assert ws.cell(row=3, column=4).value == "parameter"
-        assert ws.cell(row=3, column=5).value == "price"
-        assert ws.cell(row=3, column=6).value == "quantity"
+        assert ws.cell(row=4, column=1).value == "alternative"
+        assert ws.cell(row=4, column=2).value == "entity: commodity"
+        assert ws.cell(row=4, column=3).value == "index: tier"
+        assert ws.cell(row=4, column=4).value == "parameter"
+        assert ws.cell(row=4, column=5).value == "price"
+        assert ws.cell(row=4, column=6).value == "quantity"
         # Data type row sets per-facet types.
         assert ws.cell(row=2, column=5).value == "float"
         assert ws.cell(row=2, column=6).value == "float"
+        # The ladder row names the parameter of both facet columns.
+        assert ws.cell(row=3, column=4).value == "ladder"
+        assert ws.cell(row=3, column=5).value == "price_ladder_cumulative"
+        assert ws.cell(row=3, column=6).value == "price_ladder_cumulative"
 
     def test_price_ladder_annual_sheet_has_period_col(
         self, exported_workbook: openpyxl.Workbook,
@@ -737,11 +761,12 @@ class TestLadderRouting:
         """Depth-3 sheet adds an ``index: period`` column between entity
         and tier."""
         ws = exported_workbook["price_ladder_annual"]
-        assert ws.cell(row=3, column=3).value == "index: period"
-        assert ws.cell(row=3, column=4).value == "index: tier"
-        assert ws.cell(row=3, column=5).value == "parameter"
-        assert ws.cell(row=3, column=6).value == "price"
-        assert ws.cell(row=3, column=7).value == "quantity"
+        assert ws.cell(row=4, column=3).value == "index: period"
+        assert ws.cell(row=4, column=4).value == "index: tier"
+        assert ws.cell(row=4, column=5).value == "parameter"
+        assert ws.cell(row=4, column=6).value == "price"
+        assert ws.cell(row=4, column=7).value == "quantity"
+        assert ws.cell(row=3, column=6).value == "price_ladder_annual"
 
     def test_price_ladder_inf_is_string_sentinel(
         self, exported_workbook: openpyxl.Workbook,
@@ -769,7 +794,7 @@ class TestLadderRouting:
         import subprocess
         import sys
 
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         out_dir = tmp_path_factory.mktemp("ladder_rt")
         xlsx = out_dir / "rt.xlsx"
@@ -789,7 +814,7 @@ class TestLadderRouting:
 
         def _ladder_values(url: str) -> dict:
             out = {}
-            with DatabaseMapping(url) as db:
+            with open_database_mapping(url) as db:
                 for p in db.get_parameter_value_items():
                     if p["parameter_definition_name"] not in (
                         "price_ladder_annual",
@@ -884,7 +909,7 @@ class TestLadderReaderUnit:
     ) -> None:
         """Feed price/quantity records to write_sheet_data_to_db; expect
         a single ``commodity.price_ladder_cumulative`` nested Map."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -919,7 +944,7 @@ class TestLadderReaderUnit:
         write_sheet_data_to_db(
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             ladder = [
                 p for p in db.get_parameter_value_items()
                 if p["parameter_definition_name"] == "price_ladder_cumulative"
@@ -952,7 +977,7 @@ class TestRoundTripGenericRegressions:
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
         from spinedb_api import (
-            Array, DatabaseMapping, Map, from_database, to_database,
+            Array, Map, from_database, to_database,
         )
 
         out = tmp_path_factory.mktemp("generic_rt")
@@ -972,7 +997,7 @@ class TestRoundTripGenericRegressions:
                 index_name="tier",
             )
 
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="override")
             for ent in ("h2_a", "co2_a"):
                 db.add_entity(entity_class_name="commodity", entity_byname=(ent,))
@@ -1016,7 +1041,7 @@ class TestRoundTripGenericRegressions:
         write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
 
         result: dict = {}
-        with DatabaseMapping(f"sqlite:///{rt}") as db:
+        with open_database_mapping(f"sqlite:///{rt}") as db:
             for p in db.get_parameter_value_items():
                 key = (
                     p["parameter_definition_name"],
@@ -1111,7 +1136,7 @@ class TestGenericNestedMapRoundTrip:
         float leaves intact (byte-identical Spine JSON)."""
         import json
 
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.export_to_tabular.export_to_excel import export_to_excel
         from flextool.process_inputs.read_self_describing_excel import (
@@ -1125,7 +1150,7 @@ class TestGenericNestedMapRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("wind1",))
             value, type_ = to_database(self._profile_3d())
@@ -1160,7 +1185,7 @@ class TestGenericNestedMapRoundTrip:
         )
 
         def _profile(url: str):
-            with DatabaseMapping(url) as db:
+            with open_database_mapping(url) as db:
                 for p in db.get_parameter_value_items():
                     if (p["parameter_definition_name"] == "profile"
                             and p["entity_byname"] == ("wind1",)):
@@ -1191,7 +1216,7 @@ class TestGenericNestedMapRoundTrip:
         rebuilds ``Map(idx0 -> Map(idx1 -> float))`` with the correct
         per-level index names, float leaves, and authoring (insertion) order
         for the string outer axis."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -1206,7 +1231,7 @@ class TestGenericNestedMapRoundTrip:
         db_path = out / "rt.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(db_path))
         db_url = f"sqlite:///{db_path}"
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("w1",))
             db.commit_session("setup")
@@ -1234,7 +1259,7 @@ class TestGenericNestedMapRoundTrip:
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
 
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             vals = [
                 from_database(p["value"], p["type"])
                 for p in db.get_parameter_value_items()
@@ -1258,7 +1283,7 @@ class TestGenericNestedMapRoundTrip:
     ) -> None:
         """An integer-like outer axis orders 1,2,…,10 (numeric), not the
         lexical 1,10,2 a plain string sort would yield."""
-        from spinedb_api import DatabaseMapping, from_database
+        from spinedb_api import from_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             EntityClassDef,
@@ -1273,7 +1298,7 @@ class TestGenericNestedMapRoundTrip:
         db_path = out / "rt.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(db_path))
         db_url = f"sqlite:///{db_path}"
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="profile", entity_byname=("w1",))
             db.commit_session("setup")
@@ -1296,7 +1321,7 @@ class TestGenericNestedMapRoundTrip:
         write_sheet_data_to_db(
             [sheet], db_url, purge_first=False, keep_entities=True,
         )
-        with DatabaseMapping(db_url) as db:
+        with open_database_mapping(db_url) as db:
             top = next(
                 from_database(p["value"], p["type"])
                 for p in db.get_parameter_value_items()
@@ -1338,7 +1363,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             read_self_describing_excel,
@@ -1351,7 +1376,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             db.add_entity(entity_class_name="timeset", entity_byname=("rp_set",))
             value, type_ = to_database(self._weights_map())
@@ -1374,7 +1399,7 @@ class TestRepresentativePeriodWeightsRoundTrip:
         write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
 
         got = None
-        with DatabaseMapping(rt_url) as db:
+        with open_database_mapping(rt_url) as db:
             for p in db.get_parameter_value_items():
                 if p["parameter_definition_name"] == "representative_period_weights":
                     got = from_database(p["value"], p["type"])
@@ -1435,7 +1460,7 @@ class TestRepGroupFlagRoundTrip:
 
     @pytest.fixture(scope="class")
     def round_tripped(self, tmp_path_factory: pytest.TempPathFactory) -> dict:
-        from spinedb_api import DatabaseMapping, from_database, to_database
+        from spinedb_api import from_database, to_database
 
         from flextool.process_inputs.read_self_describing_excel import (
             read_self_describing_excel,
@@ -1448,7 +1473,7 @@ class TestRepGroupFlagRoundTrip:
         src = out / "src.sqlite"
         initialize_database(str(MASTER_TEMPLATE), str(src))
         src_url = f"sqlite:///{src}"
-        with DatabaseMapping(src_url) as db:
+        with open_database_mapping(src_url) as db:
             db.add_alternative(name="Base")
             # One flagged group, one explicitly-unflagged group — both the
             # "yes" and an explicit "no" override must survive.
@@ -1475,7 +1500,7 @@ class TestRepGroupFlagRoundTrip:
         write_sheet_data_to_db(sheets, rt_url, purge_first=True, keep_entities=True)
 
         got: dict = {}
-        with DatabaseMapping(rt_url) as db:
+        with open_database_mapping(rt_url) as db:
             for p in db.get_parameter_value_items():
                 if p["parameter_definition_name"] == "use_for_representative_periods":
                     got[p["entity_byname"][0]] = from_database(
@@ -1508,3 +1533,82 @@ def test_period_only_params_name_schema_definitions_with_a_map_type() -> None:
     stale = [(cls, name) for cls, names in load_settings()["period_only_params"].items() for name in names
              if (cls, name) not in maps]
     assert not stale, stale
+
+
+@pytest.fixture(scope="module")
+def market_round_trip(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict, list[str]]:
+    from spinedb_api import Array, Map, from_database, to_database
+
+    from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
+    from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
+
+    out = tmp_path_factory.mktemp("market_rt")
+    src = out / "src.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(src))
+    src_url = f"sqlite:///{src}"
+    with open_database_mapping(src_url) as db:
+        for solve in ("market", "day_ahead", "real_time"):
+            db.add_entity(entity_class_name="solve", entity_byname=(solve,))
+        db.add_entity(entity_class_name="group", entity_byname=("thermal",))
+
+        def put(name: str, par: str, value) -> None:
+            v, t = to_database(value)
+            db.add_parameter_value(entity_class_name="solve", entity_byname=(name,),
+                                   parameter_definition_name=par, alternative_name="base", value=v, type=t)
+
+        put("market", "solve_mode", "market_design")
+        put("market", "market_stages", Array(["day_ahead", "real_time"]))
+        put("day_ahead", "decision_offset", 12.0)
+        put("day_ahead", "lead_time", 12.0)
+        put("day_ahead", "fixing_duration", 24.0)
+        put("day_ahead", "fixes", Map(["online", "reserve"], ["thermal", "all"], index_name="decision_type"))
+        db.add_entity(entity_class_name="reserve", entity_byname=("primary",))
+        v, t = to_database("release")
+        db.add_parameter_value(entity_class_name="reserve", entity_byname=("primary",),
+                               parameter_definition_name="realization_release_method", alternative_name="base",
+                               value=v, type=t)
+        db.commit_session("market stages")
+
+    xlsx = out / "rt.xlsx"
+    export_to_excel(src_url, str(xlsx), include_advanced=True)
+    sheet_names = openpyxl.load_workbook(xlsx, read_only=True).sheetnames
+    rt = out / "rt.sqlite"
+    initialize_database(str(MASTER_TEMPLATE), str(rt))
+    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    write_sheet_data_to_db(sheets, f"sqlite:///{rt}", purge_first=True, keep_entities=True)
+    result: dict = {}
+    with open_database_mapping(f"sqlite:///{rt}") as db:
+        for cls in ("solve", "reserve"):
+            for p in db.get_parameter_value_items(entity_class_name=cls):
+                result[(p["entity_byname"][0], p["parameter_definition_name"])] = from_database(p["value"], p["type"])
+    return result, sheet_names
+
+
+
+class TestMarketStagesRoundTrip:
+    """The market-stage parameters (design ``specs/market_simulation/design.md`` §8) survive an Excel round trip:
+    ``market_stages`` (an array, on the ``solve`` sheet), the timing floats (on ``rolling_parameters``) and
+    ``fixes`` (a map decision type -> group name, on its own sheet ``solve_fixes``); the reserve's
+    ``realization_release_method`` (on the sheet ``reserve``)."""
+
+    def test_the_fixes_have_their_own_sheet(self, market_round_trip) -> None:
+        assert "solve_fixes" in market_round_trip[1]
+
+    def test_market_stages_survive(self, market_round_trip) -> None:
+        values = market_round_trip[0]
+        assert values[("market", "solve_mode")] == "market_design"
+        assert list(values[("market", "market_stages")].values) == ["day_ahead", "real_time"]
+
+    def test_timing_survives(self, market_round_trip) -> None:
+        values = market_round_trip[0]
+        assert (values[("day_ahead", "decision_offset")], values[("day_ahead", "lead_time")],
+                values[("day_ahead", "fixing_duration")]) == (12.0, 12.0, 24.0)
+
+    def test_fixes_survive(self, market_round_trip) -> None:
+        fixes = market_round_trip[0][("day_ahead", "fixes")]
+        assert dict(zip(fixes.indexes, fixes.values)) == {"online": "thermal", "reserve": "all"}
+        assert fixes.index_name == "decision_type"
+
+    def test_the_reserve_release_survives(self, market_round_trip) -> None:
+        assert "reserve" in market_round_trip[1]
+        assert market_round_trip[0][("primary", "realization_release_method")] == "release"

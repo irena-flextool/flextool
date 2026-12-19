@@ -48,7 +48,7 @@ def _run(tmp_path_factory, patch, json_path: Path = RP_JSON, scenario: str = "cu
 
 def _methods(method: str | dict):
     methods = method if isinstance(method, dict) else {n: method for n in LH2}
-    return [["node", n, "storage_binding_method", m] for n, m in methods.items()]
+    return [["storage", n, "storage_binding_method", m] for n, m in methods.items()]
 
 
 def _overlay(values, entities=()):
@@ -239,7 +239,7 @@ def test_stochastic_solve_with_rp_timeset_solves(tmp_path_factory):
         return L._overlay(data, name="custom", base="2_day_stochastic_dispatch", values=[
             ["timeset", "2day", "timeset_duration", L._pmap({"t0001": 24.0}, "time")],
             ["timeset", "2day", "representative_period_weights", rpw],
-            ["node", "hydro_reservoir", "storage_binding_method", "bind_forward_only_blended_weights"]])
+            ["storage", "hydro_reservoir", "storage_binding_method", "bind_forward_only_blended_weights"]])
     steps = _run(tmp_path_factory, patch, STOCH_JSON)
     fd = list(steps.values())[-1].flex_data
     rp_periods = set(_utf8(fd.rp_block_first)["d"].unique().to_list())

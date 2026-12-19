@@ -40,6 +40,7 @@ from flextool.run_warnings import CASES_ATTR as _CASES_ATTR
 from flextool.run_warnings import CODE_ATTR as _CODE_ATTR
 from flextool.run_record._owner import (
     ABANDONED_STATE,
+    RESULTS_FORMAT,
     RUN_LOG_FILE,
     RUN_STATUS_FILE,
     STATUS_SCHEMA,
@@ -136,10 +137,15 @@ def db_path_from_url(db_url: str | None) -> Path | None:
 
 
 def _versions() -> dict[str, str | None]:
+    """``versions`` of a run record: the plain FlexTool version (compared), the test-build tag (``None`` outside a
+    test build; shown with the version, :func:`writer_version_label`) and the solver stack's versions."""
     from importlib.metadata import PackageNotFoundError, version
 
-    out: dict[str, str | None] = {}
-    for key, dist in (("flextool", "flextool"), ("polar_high", "polar-high"), ("highspy", "highspy")):
+    from flextool import project_paths
+    from flextool.update_flextool.install_info import flextool_version
+
+    out: dict[str, str | None] = {"flextool": flextool_version(), "test_build": project_paths.TEST_BUILD_TAG or None}
+    for key, dist in (("polar_high", "polar-high"), ("highspy", "highspy")):
         try:
             out[key] = version(dist)
         except PackageNotFoundError:
@@ -817,8 +823,9 @@ class RunRecorder:
         self._set_outputs(parquet_state="partial", previous=None, reason=None)
 
     def outputs_written(self, by: str = "run") -> None:
-        """The parquet files of this run are complete."""
-        self._set_outputs(parquet_state="written", written_at=now_iso(), by=by, reason=None)
+        """The parquet files of this run are complete, in this FlexTool's results format."""
+        self._set_outputs(parquet_state="written", written_at=now_iso(), by=by, reason=None,
+                          results_format=RESULTS_FORMAT)
 
     @_flushing
     def outputs_skipped(self, reason: str) -> None:

@@ -65,6 +65,22 @@ def _obj_balance_slack(b: _Build) -> Expr:
             + Sum(vq_down * d.p_penalty_down * op_factor))
 
 
+def _obj_flow_fix_slack(b: _Build) -> Expr | None:
+    """Penalty on the last-resort slack of a market stage's flow fixes."""
+    if b.vq_flow_fix is None:
+        return None
+
+    # ─── OBJ. ─── flow_fix_slack ─────────────────────────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # Σ_{(p,s,k,d,t)} vq_flow_fix[p,s,k,d,t] · unitsize[p] · penalty_σ[n,d,t] · w_op[d,t]
+    #   ∀ (p,s,k,d,t) of vq_flow_fix (every fine step of a coarse process); n, σ the node the fixed arc feeds and
+    #   its side (VAR. vq_flow_fix): penalty_up of the sink (of the source for a negative 2-way fix), penalty_down
+    #   of the source of a unit with no output
+    # Prices the part of a fix the roll cannot hold at the penalty of the node it would have fed (currency/MWh): a
+    # broken fix costs what the shortfall (surplus) it leaves there would, no new parameter.
+    return Sum(b.vq_flow_fix * b.flow_fix_price * b.op_factor)
+
+
 def _obj_commodity(b: _Build) -> Expr | None:
     """Commodity purchase cost and sales revenue."""
     if not b.has_proc:
@@ -358,6 +374,25 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
         * d.p_storage_state_reference_price * ref_price_factor)
 
 
+def _obj_storage_follow_shortfall(b: _Build) -> Expr | None:
+    """Cost of ending a horizon below the upper solve's planned storage level (follow_quantity)."""
+    d = b.d
+    if b.vq_follow_quantity_short is None or b.follow_price is None:
+        return None
+
+    # ─── OBJ. ─── storage_follow_quantity_shortfall ──────────────────────────
+    # ─────────────────────────────────────────────────────────────────────────
+    # + Σ_{(n,d,t) ∈ follow_target} vq_follow_quantity_short[n,d,t] · λ[n,d,t] · w_ev[d,t]
+    #   λ = storage_nested_shortfall_penalty[n,d] where given, else ½ · penalty_up[n,d,t]
+    #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
+    # Prices each MWh a follow_quantity storage ends a horizon below the planned level (CUR/MWh).  A point event
+    # at the horizon end, weighted as the storage reference price term (no step_duration).
+    factor = d.p_timestep_weight * d.p_inflation_op / d.p_period_share
+    if d.pdt_branch_weight is not None:
+        factor = factor * d.pdt_branch_weight
+    return Sum(b.vq_follow_quantity_short * b.follow_price * factor)
+
+
 def _obj_invest_divest(b: _Build) -> Expr | None:
     """Investment and divestment costs of processes and storage nodes."""
     if not (b.has_invest_p or b.has_divest_p or b.has_invest_n or b.has_divest_n
@@ -457,9 +492,11 @@ def _obj_invest_divest(b: _Build) -> Expr | None:
     #                         − [g a replacement, m > 0]·set[g,d] + Σ_{replacements g′ ≥ g} a_b[g′]·S̄[g′,d]
     #     (reinvest_automatic: g the generation of p's existing chain in service in d, g1 the existing plant;
     #      m = yr[d] − y_on[g]; set, S̄[g′,d] and a_b as in divest_built_cost (_retire_built), a_b of one plant
-    #      built in d_on(g′); other entities: the first term, g1 the existing cohort)
+    #      built in d_on(g′); other entities: the first term, g1 the existing cohort); 0 for p with a per-period
+    #      existing (a schedule: no salvage)
     #   W(p,d) = the solve's periods d′ with yr[d] ≤ yr[d′] < EOL[p] (the window of retired[p,·]: until the
-    #     end of life of p's pre-existing capacity, the end of the horizon for reinvest_automatic)
+    #     end of life of p's pre-existing capacity, the end of the horizon for reinvest_automatic and for a
+    #     per-period existing)
     #   S_d = 1000·net_salvage_value[p,d]; D(d) = (1+social_discount_rate)^−(years from the run start to the start of d)
     #   a_x[p] = S_x·(1+r_x)^−R_x·af(r_x, R_x) (af: invest_cost_p), S_x = 1000·net_salvage_value[p,d_eol] (the
     #     last period's value after the last period start), r_x = discount_rate[p,d0], R_x = y_eol[p] − y0 (y_end[p]
@@ -565,7 +602,7 @@ def _obj_existing_salvage(b: _Build) -> None:
     #   pre_existing = p_entity_pre_existing (the existing cohort's size, lifetime-gated, MW, MWh),
     #   retired_carried = p_entity_retired_carried (its retirements realized by earlier solves of a chain)
     #   credit = ed_existing_salvage_credit[e,d] = a_x[e]·inflation_inv[d] over the periods y0 ≤ yr[d] < EOL[e] of
-    #     an entity that may retire (a_x: divest_cost_p)
+    #     an entity that may retire and has a constant existing (a_x: divest_cost_p; none for a per-period existing)
     #   bw = pd_branch_weight, factor 1 when absent
     # The salvage value of existing capacity, received at its end of life, as a level yearly income over its
     # service years from the run start, the same credit as a built plant's (net of the retirements of earlier
@@ -598,7 +635,8 @@ def _obj_existing_replacement(b: _Build) -> None:
     # Σ_{(e,d) ∈ price} (pre_existing[e,d] − retired_carried[e,d]) · a_b[g(e,d)]·inflation_inv[d] · bw[d]
     #   price = ed_existing_replacement[e,d] = a_b[g(e,d)]·inflation_inv[d], g(e,d) the replacement of e's existing
     #     capacity in service in d (a generation g ≥ 2 of the existing reinvest_automatic chain: online at the end of
-    #     life of the one before, round_end_of_life(y_on + lifetime_technical[e, d_on(g)]), until the horizon end)
+    #     life of the one before, round_end_of_life(y_on + lifetime_technical[e, d_on(g)]), until the horizon end;
+    #     a constant existing only: a per-period existing is a schedule, never replaced)
     #   a_b[g] = a_cap[g] − a_salv[g] (invest_cost_p) of one plant built in d_on(g) (on d's lineage in a stochastic
     #     fan), its salvage at its end of life; 0 without an invest_cost (and no salvage value)
     #   pre_existing, retired_carried as in existing_salvage; bw = pd_branch_weight, factor 1 when absent

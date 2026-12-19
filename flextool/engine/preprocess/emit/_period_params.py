@@ -29,11 +29,14 @@ from flextool.engine.preprocess._provider_io import (
 )
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps
 from flextool.engine.preprocess.emit._pdt_lookup import (
+    built_in_state_labels,
+    stochastic_members,
     _anchor_fan_members,
     _check_pbt_branch_coverage,
     _check_pre_reveal_reads_have_forecast,
     _check_forecast_covers_horizon,
     _check_ungrouped_reads_have_realized_branch,
+    _read_pbt,
     fold_over_tiers,
     inherit_pd_branch_periods,
     read_fan_for_d,
@@ -129,27 +132,6 @@ def _read_pairs_to_dict(path: Path, key_col: int,
     return out
 
 
-def _read_stochastic_entities(group_entity_csv: Path,
-                              group_stochastic_csv: Path,
-                              *, provider: "object | None" = None,
-                              ) -> set[str]:
-    """``stoch_entity = { e : exists g ∈ groupIncludeStochastics with (g, e) ∈ group__<entity> }``."""
-    stoch_groups = frozenset(
-        _read_singles(group_stochastic_csv, provider=provider)
-    )
-    out: set[str] = set()
-    df = provider.get(_provider_key(group_entity_csv))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 in stoch_groups and c1:
-            out.add(c1)
-    return out
-
-
 # ---------------------------------------------------------------------------
 # write_pdtNodeInflow — flextool.mod L1325 (3-branch).
 # ---------------------------------------------------------------------------
@@ -179,13 +161,17 @@ def _check_stochastic_inflow(pbt_inflow: dict[tuple[str, str, str, str], float],
     if not keyed:
         return
     anchor_members = _anchor_fan_members(solve_data_dir / "period__branch.csv", provider=provider)
+    # A built-in storage's inflow is on its internal state node: the messages name the storage (D16).
+    labels = built_in_state_labels(provider)
     _check_ungrouped_reads_have_realized_branch(keyed, 1, stoch_node, anchor_members, tb_for_d, ts_for_d,
-                                                fan_for_d=fan_for_d, kind="node")
-    _check_pbt_branch_coverage(keyed, 1, anchor_members, tb_for_d, ts_for_d, fan_for_d, kind="node")
+                                                fan_for_d=fan_for_d, kind="node", labels=labels)
+    _check_pbt_branch_coverage(keyed, 1, anchor_members, tb_for_d, ts_for_d, fan_for_d, kind="node",
+                               labels=labels)
     _check_pre_reveal_reads_have_forecast(keyed, 1, stoch_node, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
-                                          solve_data_dir, provider=provider, kind="node", steps=steps)
+                                          solve_data_dir, provider=provider, kind="node", steps=steps,
+                                          labels=labels)
     _check_forecast_covers_horizon(keyed, 1, stoch_node, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
-                                          solve_data_dir, provider=provider, kind="node")
+                                          solve_data_dir, provider=provider, kind="node", labels=labels)
 
 
 def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], float],
@@ -249,7 +235,7 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
     )
     balance_union = n_balance | n_balance_period
 
-    stoch_node = _read_stochastic_entities(
+    stoch_node = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -470,7 +456,7 @@ def derive_pdtNodeInflow_vectorized(input_dir: Path, solve_data_dir: Path,
     )
     balance_union = n_balance | n_balance_period
 
-    stoch_node = _read_stochastic_entities(
+    stoch_node = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -807,12 +793,12 @@ def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
 
     # Stochastic profile UNION: any profile referenced via a stochastic
     # process / node / process_node binding.
-    stoch_processes = _read_stochastic_entities(
+    stoch_processes = stochastic_members(
         input_dir / "group__process.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
     )
-    stoch_nodes = _read_stochastic_entities(
+    stoch_nodes = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -986,12 +972,12 @@ def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
 
     # Stochastic profile UNION: any profile referenced via a stochastic
     # process / node / process_node binding.
-    stoch_processes = _read_stochastic_entities(
+    stoch_processes = stochastic_members(
         input_dir / "group__process.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
     )
-    stoch_nodes = _read_stochastic_entities(
+    stoch_nodes = stochastic_members(
         input_dir / "group__node.csv",
         input_dir / "groupIncludeStochastics.csv",
         provider=provider,
@@ -1076,7 +1062,11 @@ def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
 
 def emit_pdtProfile(input_dir: Path, solve_data_dir: Path,
                      *, provider) -> None:
-    """Emit ``pdtProfile`` to the Provider."""
+    """Emit ``pdtProfile`` to the Provider: the seed of ``p_profile_value`` for a load without a database reader.
+
+    It has no period or period x time tier (such profiles are 0 here; a period x time map is in no input CSV).
+    With a database the profile cascade (``params._profiles.apply_profile_cascade``) gives the LP's values and
+    writes them back into this frame, so a ``--csv-dump`` shows what the LP used."""
     _emit(provider, "solve_data/pdtProfile.csv",
           derive_pdtProfile_vectorized(
               input_dir, solve_data_dir, provider=provider))
@@ -1668,11 +1658,68 @@ def emit_pdtGroup(input_dir: Path, solve_data_dir: Path,
 
 
 # ---------------------------------------------------------------------------
-# write_pdtCommodity — flextool.mod L1108 (3-branch: pt → pd → p → 0).
+# write_pdtCommodity — stochastic fold → parent-period fold → pt → pd → p → 0.
 # ---------------------------------------------------------------------------
 
 # commodityTimeParam = {price} (flextool_base.dat L134)
 _COMMODITY_TIME_PARAM: tuple[str, ...] = ("price",)
+
+
+class _CommodityFold:
+    """The stochastic-time inputs of ``pdtCommodity``, shared by :func:`derive_pdtCommodity` and
+    :func:`derive_pdtCommodity_vectorized`.
+
+    ``pbt`` (``solve_data/pbt_commodity``, keys ``(commodity, param, branch, analysis_time, time)``; commodities
+    with a price ladder are left out, their ``price`` is not used), the fold indexes of the solve, and ``stoch``: the
+    commodities read per forecast branch -- those with a node (``commodity__node``) in a group with
+    ``include_stochastics``.  Every other commodity reads the realized branch (the parent-period fold).  The input
+    checks of the other stochastic-time readers run here.
+    """
+
+    def __init__(self, input_dir: Path, solve_data_dir: Path, commodities: list[str],
+                 *, provider: "object | None") -> None:
+        read = set(commodities) - set(_read_singles(solve_data_dir / "commodity_with_ladder.csv",
+                                                    provider=provider))
+        self.pbt = {k: v for k, v in _read_pbt(solve_data_dir / "pbt_commodity.csv", provider=provider).items()
+                    if k[0] in read}
+        self.stoch: set[str] = set()
+        self.ts_for_d: dict[str, list[str]] = {}
+        self.tb_for_d: dict[str, list[str]] = {}
+        self.pe_for_d: dict[str, list[str]] = {}
+        self.fan_for_d: "dict[str, list[str]]" = {}
+        if not self.pbt:
+            return
+        stoch_nodes = stochastic_members(input_dir / "group__node.csv", input_dir / "groupIncludeStochastics.csv",
+                                         provider=provider)
+        self.stoch = {c for c, n in _read_pairs(input_dir / "commodity__node.csv", provider=provider)
+                      if n in stoch_nodes}
+        self.ts_for_d = _read_pairs_to_dict(solve_data_dir / "first_timesteps.csv", key_col=0, provider=provider)
+        self.tb_for_d = _read_pairs_to_dict(solve_data_dir / "solve_branch__time_branch.csv", key_col=0,
+                                            provider=provider)
+        self.pe_for_d = _read_pairs_to_dict(solve_data_dir / "period__branch.csv", key_col=1, provider=provider)
+        self.fan_for_d = read_fan_for_d(solve_data_dir, provider=provider)
+        anchor_members = _anchor_fan_members(solve_data_dir / "period__branch.csv", provider=provider)
+        _check_ungrouped_reads_have_realized_branch(self.pbt, 1, self.stoch, anchor_members, self.tb_for_d,
+                                                    self.ts_for_d, fan_for_d=self.fan_for_d, kind="commodity")
+        _check_pbt_branch_coverage(self.pbt, 1, anchor_members, self.tb_for_d, self.ts_for_d, self.fan_for_d,
+                                   kind="commodity")
+        _check_pre_reveal_reads_have_forecast(self.pbt, 1, self.stoch, self.tb_for_d, self.ts_for_d, self.pe_for_d,
+                                              self.fan_for_d, solve_data_dir, provider=provider, kind="commodity")
+        _check_forecast_covers_horizon(self.pbt, 1, self.stoch, self.tb_for_d, self.ts_for_d, self.pe_for_d,
+                                       self.fan_for_d, solve_data_dir, provider=provider, kind="commodity")
+
+    def get(self, c: str, param: str, d: str, t: str, tiers: "list[list[str]]") -> "float | None":
+        """The folded value of the cell (branch 1, then branch 2), or ``None``."""
+        if not self.pbt:
+            return None
+        if c in self.stoch:
+            v = fold_over_tiers(self.pbt, (c, param), [self.tb_for_d.get(d, ())], tiers, t)
+            if v is not None:
+                return v
+        pe_list = self.pe_for_d.get(d, ())
+        if pe_list:
+            return fold_over_tiers(self.pbt, (c, param), [self.tb_for_d.get(pe, ()) for pe in pe_list], tiers, t)
+        return None
 
 
 def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
@@ -1680,7 +1727,8 @@ def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
     """Materialise the ``pdtCommodity`` frame.
 
     Domain: commodity × commodityTimeParam × dt.
-    Branches: ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → 0.
+    Branches: stochastic fold (a commodity of :attr:`_CommodityFold.stoch` on a forecast branch period) →
+    parent-period fold (the realized branch) → ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → 0.
     A stochastic branch period without a ``pd_commodity`` row of its own
     uses its anchor period's.
     """
@@ -1691,6 +1739,9 @@ def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
     pd_ = _inherit_pd_2_branch_periods(pd_, dt, solve_data_dir,
                                        key_cols=["commodity", "param", "period"], provider=provider)
+    fold = _CommodityFold(input_dir, solve_data_dir, commodities, provider=provider)
+    tiers_by_d = ({d: ts_tiers(d, fold.ts_for_d, fold.fan_for_d) for d in dict.fromkeys(d for d, _t in dt)}
+                  if fold.pbt else {})
 
     c_col: list[str] = []
     p_col: list[str] = []
@@ -1700,7 +1751,9 @@ def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
     for c in commodities:
         for param in _COMMODITY_TIME_PARAM:
             for (d, t) in dt:
-                v = pt.get((c, param, t))
+                v = fold.get(c, param, d, t, tiers_by_d.get(d, []))
+                if v is None:
+                    v = pt.get((c, param, t))
                 if v is None:
                     v = pd_.get((c, param, d))
                 if v is None:
@@ -1729,8 +1782,8 @@ def derive_pdtCommodity_vectorized(input_dir: Path, solve_data_dir: Path,
     param, period, time, value`` all ``Utf8``, entity-major row order,
     ``repr(v)`` value cells.
 
-    Cascade (inline 3-branch, time-first):
-    ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → ``0.0``.
+    Cascade: the stochastic + parent-period fold (:func:`build_fold_frame` over :class:`_CommodityFold`), then
+    inline time-first ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → ``0.0``.
     """
     pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
     pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
@@ -1757,19 +1810,38 @@ def derive_pdtCommodity_vectorized(input_dir: Path, solve_data_dir: Path,
     p_df = lift_dict_to_lookup(
         p, ["commodity", "param"], "v_p")
 
+    fold = _CommodityFold(input_dir, solve_data_dir, commodities, provider=provider)
+    fold_df = build_fold_frame(
+        pbt=fold.pbt,
+        pbt_key_cols=key_cols,
+        out_key_cols=out_cols,
+        ts_for_d=fold.ts_for_d,
+        tb_for_d=fold.tb_for_d,
+        pe_for_d=fold.pe_for_d,
+        stoch_entities=fold.stoch,
+        stoch_filter_cols=["commodity"],
+        periods=[d for (d, _t) in dt],
+        fan_for_d=fold.fan_for_d,
+    )
+
     out = (
         grid
         .join(pt_df, on=["commodity", "param", "time"], how="left")
         .join(pd_df, on=["commodity", "param", "period"], how="left")
         .join(p_df, on=["commodity", "param"], how="left")
-        .with_columns(
-            coalesce_value([
-                pl.col("v_pt"),   # branch 1 (time-first)
-                pl.col("v_pd"),   # branch 2 (period)
-                pl.col("v_p"),    # branch 3
-                pl.lit(0.0),      # branch 4 (default)
-            ])
-        )
+    )
+    if fold_df is not None:
+        out = out.join(fold_df, on=out_cols, how="left")
+    else:
+        out = out.with_columns(pl.lit(None, dtype=pl.Float64).alias("v_fold"))
+    out = out.with_columns(
+        coalesce_value([
+            pl.col("v_fold"),  # stochastic + parent-period fold
+            pl.col("v_pt"),    # time-first
+            pl.col("v_pd"),    # period
+            pl.col("v_p"),     # constant
+            pl.lit(0.0),       # default
+        ])
     )
     return collect_value_frame(out, key_cols=out_cols, engine=engine)
 

@@ -15,6 +15,7 @@ Run headless:  env -u DISPLAY xvfb-run -a python -m pytest tests/gui/test_popup_
 """
 from __future__ import annotations
 
+import sys
 import tkinter as tk
 from collections.abc import Iterator
 from tkinter import ttk
@@ -202,6 +203,23 @@ def test_the_ui_settings_menu_works_from_the_keyboard(window):
     assert closes(menu)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the UI font size cascade is hidden on Windows")
+def test_the_ui_font_size_menu_offers_8_to_14_pt(window):
+    owner = _SettingsOwner(window)
+    owner.pack(fill="x")
+    take_focus(window)
+    owner._on_ui_settings_btn()
+    menu = _settings_menu(owner)
+    posted(menu)
+    cascade = next(menu.nametowidget(menu.entrycget(i, "menu")) for i in range(menu.index("end") + 1)
+                   if menu.type(i) == "cascade" and menu.entrycget(i, "label") == "UI font size")
+    labels = [cascade.entrycget(i, "label") for i in range(cascade.index("end") + 1)
+              if cascade.type(i) != "separator"]
+    assert labels == ["8 pt", "9 pt", "10 pt", "11 pt", "12 pt", "14 pt", "Custom..."]
+    xdotool(window, "key", "Escape")
+    assert closes(menu)
+
+
 # --- a quick right-click at the pointer does not run entry 0 -----------------------------------------------------
 def _quick_right_click(window: tk.Toplevel, widget: tk.Misc, menu_of, chosen: list[str]) -> None:
     """Press and release the right button at one point of *widget* (its own ``<Button-3>`` binding posts the menu
@@ -252,7 +270,7 @@ class _TreeOwner(tk.Frame):
         self._delete_ghost_results = lambda _number: chosen.append("_delete_ghost_results")
         master.update()
 
-    def _frozen_menu_source(self, _item: str) -> None:
+    def _sqlite_menu_source(self, _item: str) -> None:
         return None
 
 

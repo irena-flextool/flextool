@@ -65,6 +65,12 @@ MESSAGES: dict[str, str] = {
     # Input data
     "unknown_class": "There is no entity class {entity_class}.{similar}",
     "unknown_parameter": "The entity class {entity_class} has no parameter {parameter}.{similar}",
+    "class_not_installed": ("The entity class {entity_class} belongs to the extension {extension}, which this input "
+                            "database does not have: it has no such entities, and FlexTool runs it as if it had "
+                            "none. To add it: flextool-extensions add DATABASE {extension_name}."),
+    "parameter_not_installed": ("The parameter {parameter} of {entity_class} belongs to the extension {extension}, "
+                                "which this input database does not have: no value is set, and FlexTool runs it as "
+                                "if none were. To add it: flextool-extensions add DATABASE {extension_name}."),
     "unknown_entity": "There is no {entity_class} named {entity} in {source}.{similar}",
     "entity_not_found": "No entity named {entity} exists in {source} in any entity class.{similar}",
     "entity_dimensions": ("A {entity_class} is named by {n} names ({dimensions}); give the entity as a list of "
@@ -112,6 +118,7 @@ MESSAGES: dict[str, str] = {
                    "belong to an earlier run. Read the run log (get_run_log) and get the scenario to run successfully first."),
     "run_no_parquet": ("The latest run of {run} wrote no result files to read (its write methods: {methods}). Run "
                        "it with parquet output."),
+    "run_earlier_version": "The results of {run} cannot be read: {reason}.",
     "run_unreadable": ("The run record of {run} could not be read right now (it may be being written). Ask again in "
                        "a moment; if it stays so, read its run log (get_run_log)."),
     "run_malformed": ("The run record of {run} is damaged, so FlexTool cannot say whether its latest run succeeded. "
@@ -172,8 +179,9 @@ MESSAGES: dict[str, str] = {
                              "name a result folder of that source."),
     "explain_no_source_run": ("No result folder of scenario {scenario} is from the input source {source}. The "
                               "scenario's result folders are: {runs}."),
-    "explain_not_explained": ("{entity} is not a unit, connection or node in {source} (it is in {names}). "
-                              "explain_entity explains units, connections and nodes; get_entity shows any entity."),
+    "explain_not_explained": ("{entity} is not a unit, connection, node or storage in {source} (it is in "
+                              "{names}). explain_entity explains units, connections, nodes and storages; "
+                              "get_entity shows any entity."),
     "explain_several_classes": ("{entity} names entities of several classes ({names}) in {source}. Give "
                                 "entity_class, one of them."),
     "explain_not_in_results": ("The run {run} has no results of {entity}, and its input data cannot be read to say "
@@ -213,7 +221,8 @@ MESSAGES_QUOTED = frozenset({"error", "reason"})
 FREE_TEXT = frozenset({"problem", "start"})
 #: FlexTool's own words and numbers: cut to NAME_MAX.
 PLAIN = frozenset({"what", "span", "relation", "use", "type", "example", "n", "db", "tool", "max_parameters",
-                   "max_entities", "parameters", "entities", "usable", "consequence"})
+                   "max_entities", "parameters", "entities", "usable", "consequence", "extension",
+                   "extension_name"})
 _CLASSES = (NAMES_QUOTED, LISTS, MESSAGES_QUOTED, FREE_TEXT, PLAIN)
 
 Redact = Callable[[str], str]

@@ -60,7 +60,7 @@ def _block(found):
     return block, change, ldr.block_lines(block, change), ldr.block_prompt(block, change)
 
 
-def _by_hand(path: Path, classes=("unit", "connection", "node"), comment: str = "Updated") -> None:
+def _by_hand(path: Path, classes=("unit", "connection", "storage"), comment: str = "Updated") -> None:
     """Commit the *classes*' ``invest_method`` defaults (still on R) in a commit after the last version commit."""
     commit = add_commit(path, comment, HAND_DATE)
     for cls in classes:
@@ -78,11 +78,11 @@ def test_reliance_per_scenario_and_the_check_list(tmp_path, schema_db_url) -> No
     unit = next(s for s in found if s.kind == vs.DEFAULT and s.cls == "unit")
     assert (unit.context.relying, unit.context.relying_names) == (1, (("U5", False),))
     block, change, lines, prompt = _block(found)
-    assert sorted(s.cls for s in block) == ["connection", "node", "unit"] and change is True
+    assert sorted(s.cls for s in block) == ["connection", "storage", "unit"] and change is True
     assert lines == [
         W_A,
         "  " + SETS_A.format("connection.invest_method", "0 entities rely"),
-        "  " + SETS_A.format("node.invest_method", "0 entities rely"),
+        "  " + SETS_A.format("storage.invest_method", "0 entities rely"),
         "  " + SETS_A.format("unit.invest_method", "1 entity relies"),
         "Enter restores FlexTool's method parameter defaults. Afterwards, check these entities and give them their "
         "own value by hand where needed:",
@@ -114,7 +114,7 @@ def test_a_default_changed_by_hand_is_kept(tmp_path, schema_db_url) -> None:
     got = {(s.kind, s.cls, s.entity): (s.label, s.suggestion) for s in found}
     assert got == {("default", "unit", ""): ("changed by hand on 2026-12-01", "keep"),
                    ("default", "connection", ""): (vs.SHIPPED, "set:not_allowed"),
-                   ("default", "node", ""): (vs.SHIPPED, "set:not_allowed"),
+                   ("default", "storage", ""): (vs.SHIPPED, "set:not_allowed"),
                    ("value", "unit", "U2"): (vs.AFTER, None)}
     assert next(s for s in found if s.cls == "unit" and s.kind == vs.DEFAULT).reason == vs.HAND_REASON
 
@@ -140,7 +140,7 @@ def test_hit_at_an_older_data_version_and_no_entity_relying(tmp_path, schema_db_
     _, change, lines, prompt = _block(found)
     assert change is False
     assert lines == [W_A] + ["  " + SETS_A.format(f"{c}.invest_method", "0 entities rely")
-                             for c in ("connection", "node", "unit")] + [
+                             for c in ("connection", "storage", "unit")] + [
         "Enter restores FlexTool's method parameter defaults. This does not change results: no entity relies on the "
         "invest_method defaults that Enter changes.", KEEP_IT, EACH, AS_THEY_ARE]
     assert prompt == "  [Enter = restore; e = one by one; x = skip; q = quit] > "
@@ -148,15 +148,15 @@ def test_hit_at_an_older_data_version_and_no_entity_relying(tmp_path, schema_db_
 
 def test_part_b_only_block_offers_no_e(tmp_path, schema_db_url) -> None:
     """B2: only empty defaults (all "probably"): O1 with O2, one line each, R(i)'s first clause, no ``e``."""
-    case = make_lost_defaults(tmp_path, ["unit.conversion_method", "solve.solve_mode", "node.storage_binding_method"],
+    case = make_lost_defaults(tmp_path, ["unit.conversion_method", "solve.solve_mode", "storage.storage_binding_method"],
                               schema_db=schema_db_url)
     _, found = _analyse(case.path, tmp_path)
     _, change, lines, prompt = _block(found)
     assert change is False
     assert lines == [
         O1_O2,
-        "  node.storage_binding_method: 0 entities rely on the default (bind_forward_only)",
         "  solve.solve_mode: 0 entities rely on the default (single_solve)",
+        "  storage.storage_binding_method: 0 entities rely on the default (bind_forward_only)",
         "  unit.conversion_method: 0 entities rely on the default (constant_efficiency)",
         "Enter restores FlexTool's method parameter defaults. This does not change results: FlexTool already uses "
         "these defaults when none is set.", UNSET]
@@ -194,7 +194,7 @@ def test_block_of_kept_defaults_only(tmp_path, schema_db_url) -> None:
     _, found = _analyse(case.path, tmp_path, "s1")
     _, change, lines, prompt = _block(found)
     assert change is False
-    assert lines == [W_A] + ["  " + KEPT_A.format(f"{c}.invest_method") for c in ("connection", "node", "unit")] + [
+    assert lines == [W_A] + ["  " + KEPT_A.format(f"{c}.invest_method") for c in ("connection", "storage", "unit")] + [
         "Enter keeps the defaults changed by hand. This does not change results.", EACH, AS_THEY_ARE]
     assert prompt == "  [Enter = keep; e = one by one; x = skip; q = quit] > "
 
@@ -203,7 +203,7 @@ def test_block_of_kept_defaults_only(tmp_path, schema_db_url) -> None:
     _, change, lines, prompt = _block(found)
     assert change is False
     assert lines == [
-        O1, W_A, "  " + KEPT_A.format("connection.invest_method"), "  " + KEPT_A.format("node.invest_method"),
+        O1, W_A, "  " + KEPT_A.format("connection.invest_method"), "  " + KEPT_A.format("storage.invest_method"),
         "  unit.conversion_method: 0 entities rely on the default (constant_efficiency); no sign of the bug",
         "  " + KEPT_A.format("unit.invest_method"),
         "Enter restores FlexTool's method parameter defaults, keeps the ones changed by hand. This does not change "

@@ -68,12 +68,13 @@ PATCHED_SCENARIOS: dict[str, tuple[str | list[str], list, list]] = {
         ["unit__inputNode", ["coal_plant", "coal_market"], "other_operational_cost", 2.0],
         ["unit__outputNode", ["coal_plant", "west"], "other_operational_cost", 3.0],
     ], []),
-    # Every invest entity of the base (coal_plant, battery, battery_inverter) gets non-zero invest / retire minimum
-    # totals and a retire_max_period: the DB producers drop unauthored (zero) minimum rows and write per-period caps
-    # for authored entities only, while the emit's CSVs carry a row for every invest / divest entity.
+    # Every invest entity of the base (coal_plant, the storage battery, battery_inverter) gets non-zero invest /
+    # retire minimum totals and a retire_max_period: the DB producers drop unauthored (zero) minimum rows and write
+    # per-period caps for authored entities only, while the emit's CSVs carry a row for every invest / divest entity.
+    # The storage's limits are on the storage class since data version 85.
     "invest_retire_limits_all": ("network_coal_wind_battery_invest_cumulative", [
         *_invest_retire_limits("unit", "coal_plant"),
-        *_invest_retire_limits("node", "battery"),
+        *_invest_retire_limits("storage", "battery"),
         *_invest_retire_limits("connection", "battery_inverter"),
     ], []),
     # lp_snapshot's nonsync_internal_dc: a non-synchronous group {west, east} with flagged wind; west_east runs
@@ -86,9 +87,6 @@ PATCHED_SCENARIOS: dict[str, tuple[str | list[str], list, list]] = {
         ["unit__outputNode", ["wind_plant", "west"], "is_non_synchronous", "yes"],
         ["connection", "west_north", "is_DC", "yes"],
     ], [["group", "gwe"], ["group__node", ["gwe", "west"]], ["group__node", ["gwe", "east"]]]),
-    # coal_plant with startup_method linear_fix_in_uc: process_online_fix_in_uc = [coal_plant] (the DB overlay's
-    # only writer; no tests.json scenario has a _fix_in_uc member).
-    "coal_fix_in_uc": ("coal", [["unit", "coal_plant", "startup_method", "linear_fix_in_uc"]], []),
 }
 
 #: field -> a scenario whose last solve seeds it (``tests.json`` or :data:`PATCHED_SCENARIOS`).  Must name exactly
@@ -121,11 +119,8 @@ SCENARIO_OF_FIELD: dict[str, str] = {
     "process_sink_nonSync": "nonsync_internal",
     "process_group_inside_nonSync": "nonsync_internal",
     "process_minload": "coal_min_load",
-    # MR-b4b review: the _fix_in_uc processes of a separate_dispatch solve (1)'s units-online ties.
-    "process_online_fix_in_uc": "coal_fix_in_uc",
     # S4-5 delay tables.  water_pump_delayed: the delayed water pump.  (p_profile_value is not here: the c24
     # stage-4 follow-up restored its seed to the production loader, so the hook no longer writes it.)
-    "dtt__delay_duration": "water_pump_delayed",
     "p_process_delay_weight": "water_pump_delayed",
     "process_delayed__duration": "water_pump_delayed",
 }
@@ -442,31 +437,26 @@ def test_minload_set_when_the_run_has_online_processes(tmp_path: Path):
 
 
 _DELAY_CSVS = {
-    "dtt__delay_duration.csv": "period,time_source,time_sink,delay_duration\nd1,t1,t2,1\nd1,t2,t1,1.0\n",
     "p_process_delay_weight.csv": "process,delay_duration,value\npump,1,0.6\npump,2.0,0.4\n",
 }
 
 
 def test_delay_tables_when_a_process_is_delayed(tmp_path: Path):
-    """With a delayed process, the shift table and the weights come from the emitted CSVs with Float64 ``td`` ("1"
-    and "1.0" read the same), and ``process_delayed__duration`` is the weights' ``(p, td)`` keys; a missing CSV is
-    None (and no weights give no durations).  The ``_delay.load_data`` reads moved here in S4-5."""
+    """With a delayed process, the weights come from the emitted CSV with Float64 ``td`` ("1" and "2.0" read as
+    floats), and ``process_delayed__duration`` is the weights' ``(p, td)`` keys; a missing CSV is None (and no
+    weights give no durations).  The time shift is derived by the load (``_delay.apply_delay_shifts``)."""
     delayed = pl.DataFrame({"p": ["pump"]})
     fd = _seeds(tmp_path / "file", _DELAY_CSVS, process_delayed=delayed)
-    assert fd.dtt__delay_duration.columns == ["d", "t_source", "t_sink", "td"]
-    assert fd.dtt__delay_duration.schema["td"] == pl.Float64
-    assert sorted(fd.dtt__delay_duration.rows()) == [("d1", "t1", "t2", 1.0), ("d1", "t2", "t1", 1.0)]
     assert fd.p_process_delay_weight.dims == ("p", "td")
     assert sorted(fd.p_process_delay_weight.frame.rows()) == [("pump", 1.0, 0.6), ("pump", 2.0, 0.4)]
     assert fd.process_delayed__duration.schema["td"] == pl.Float64
     assert sorted(fd.process_delayed__duration.select("p", "td").rows()) == [("pump", 1.0), ("pump", 2.0)]
     fd = _seeds(tmp_path / "missing", {}, process_delayed=delayed)
-    assert (fd.dtt__delay_duration, fd.p_process_delay_weight, fd.process_delayed__duration) == (None, None, None)
+    assert (fd.p_process_delay_weight, fd.process_delayed__duration) == (None, None)
 
 
 @pytest.mark.parametrize("delayed", [None, pl.DataFrame(schema={"p": pl.Utf8})], ids=["none", "empty"])
 def test_delay_tables_untouched_without_delayed_processes(tmp_path: Path, delayed):
-    """No delayed process -> the hook leaves the three delay tables alone (the loader's None)."""
+    """No delayed process -> the hook leaves the two delay tables alone (the loader's None)."""
     fd = _seeds(tmp_path, _DELAY_CSVS, process_delayed=delayed)
-    assert all(getattr(fd, name) == "untouched" for name in
-               ("dtt__delay_duration", "p_process_delay_weight", "process_delayed__duration"))
+    assert all(getattr(fd, name) == "untouched" for name in ("p_process_delay_weight", "process_delayed__duration"))

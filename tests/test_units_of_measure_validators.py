@@ -10,10 +10,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, to_database
+from spinedb_api import to_database
 
 from flextool.input_derivation._validators import node_units_of_measure, validate_units_of_measure
+from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 from tests._support.coded_warnings import capture_coded
+from tests.db_utils import storage_rows
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -23,7 +26,7 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str,
     path = tmp_path / "uom.sqlite"
     shutil.copy(schema_db_url.removeprefix("sqlite:///"), path)
     url = f"sqlite:///{path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         for cls, byname in entities:
             db.add_entity(entity_class_name=cls, entity_byname=byname)
         for cls, byname, param, value in values:
@@ -37,8 +40,8 @@ def _db(tmp_path: Path, schema_db_url: str, entities: list[tuple[str, tuple[str,
 def _warnings(url: str, caplog) -> list[str]:
     """The coded warnings of ``validate_units_of_measure``: ``<code> <name>: <details>`` per case."""
     logger = logging.getLogger("test_units_of_measure_validators")
-    with capture_coded() as got, DatabaseMapping(url) as db:
-        validate_units_of_measure(db, logger)
+    with capture_coded() as got, open_database_mapping(url) as db:
+        validate_units_of_measure(StorageViewMapping(db), logger)  # the storages as the run reads them
     return [f"{call.code} {name}: {call.details.get(name, '')}" for call in got.calls for name in call.names]
 
 
@@ -58,7 +61,7 @@ def test_default_gives_no_warning(tmp_path, schema_db_url, caplog) -> None:
 
 def test_node_units_map(tmp_path, schema_db_url) -> None:
     url = _db(tmp_path, schema_db_url, NODES, WATER + [("node", ("east",), "unit_of_measure", "MWh")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert node_units_of_measure(db) == {"water": "m3", "heat": "MWh_th"}
 
 
@@ -162,12 +165,12 @@ def test_a_capital_w_in_a_name_is_not_a_rate(tmp_path, schema_db_url, caplog) ->
 def test_database_without_the_definition(tmp_path, caplog) -> None:
     """Critique S6: a database that lacks the definition (or classes) reads as all MWh, no warning, no error."""
     url = f"sqlite:///{tmp_path / 'bare.sqlite'}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         db.add_entity_class(name="node")
         db.add_entity(entity_class_name="node", name="n")
         db.commit_session("bare")
     assert _warnings(url, caplog) == []
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert node_units_of_measure(db) == {}
 
 
@@ -204,6 +207,42 @@ def test_group_capacity_limit_counts_storage_nodes_only(tmp_path, schema_db_url,
     assert not any(w.startswith("W-0107") for w in found), found
     caplog.clear()
     (tmp_path / "storage").mkdir()
-    found = _uom(tmp_path / "storage", schema_db_url, caplog, entities,
-                 WATER + limit + [("node", ("water",), "node_type", "storage")])
+    s_entities, s_values = storage_rows("water", unit_size_energy=1000.0)
+    found = _uom(tmp_path / "storage", schema_db_url, caplog,
+                 entities + [(cls, tuple(name) if isinstance(name, list) else (name,)) for cls, name in s_entities],
+                 WATER + limit + [(cls, (name,), param, value) for cls, name, param, value in s_values])
     assert len(found) == 1 and found[0].startswith("W-0107 cap: ") and "water (m3)" in found[0], found
+
+
+def _built_in(storage: str, node: str, method: str, **parameters) -> tuple[list, list]:
+    """``(entities, values)`` (the row form of :func:`_db`) of a built-in storage on *node* with *parameters*."""
+    raw = {"storage_method": method, "unit_size_energy": 10.0, "unit_size_flow": 1.0, **parameters}
+    return ([("storage", (storage,)), ("storage__node", (storage, node))],
+            [("storage", (storage,), name, value) for name, value in raw.items()])
+
+
+def test_round_trip_storage_on_a_non_mwh_node_gives_no_warning(tmp_path, schema_db_url, caplog) -> None:
+    """The internal state node of a built-in storage takes its node's unit (water, m3): its internal connection
+    joins two m3 nodes, no W-0221."""
+    entities, values = _built_in("tank", "water", "round_trip_combined_limit")
+    assert _uom(tmp_path, schema_db_url, caplog, entities, WATER + values) == []
+
+
+@pytest.mark.parametrize("method", ["round_trip_combined_limit", "discharge_only"])
+def test_group_limit_counts_a_storage_in_its_own_unit(tmp_path, schema_db_url, caplog, method) -> None:
+    """A group capacity limit over a storage in kg (on elec, MWh) and the unit pv (MWh): W-0107 names the storage
+    with its own unit (the limit counts each storage in its own unit), never its internal node."""
+    s_entities, s_values = _built_in("h2", "elec", method, unit_of_measure="kg", unit_conversion=0.0333)
+    entities = [*s_entities, ("unit", ("pv",)), ("unit__outputNode", ("pv", "elec")), ("group", ("cap",)),
+                ("group__unit", ("cap", "pv")), ("group__storage", ("cap", "h2"))]
+    found = _uom(tmp_path, schema_db_url, caplog, entities,
+                 WATER + s_values + [("group", ("cap",), "invest_max_total", 10.0)])
+    assert found == ["W-0107 cap: h2 (kg), pv (MWh)"], found
+
+
+def test_storage_unit_like_a_rate_names_the_storage(tmp_path, schema_db_url, caplog) -> None:
+    """W-0305 for a storage's unit_of_measure that names a rate: the storage is named, not its internal node."""
+    entities, values = _built_in("h2", "elec", "round_trip_combined_limit", unit_of_measure="kg/h",
+                                 unit_conversion=0.0333)
+    found = _uom(tmp_path, schema_db_url, caplog, entities, WATER + values)
+    assert found == ["W-0305 h2: unit_of_measure 'kg/h': flows would be labelled 'kg/h/h'; set 'kg'"], found

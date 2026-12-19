@@ -2,12 +2,12 @@
 
 A stochastic solve optimises over forecasts only; its operational decisions inside a fan have no realized answer of
 their own.  Realized operations come from a *realization solve*: a deterministic solve that runs right after the
-stochastic solve over the same committed window, with the investments of the stochastic solve fixed and its
-non-anticipativity-tied units online inherited.  Reserve is not inherited: the realization solve meets the reserve
-requirements with its own data.  The realization solve is either
+stochastic solve over the same committed window, with the investments of the stochastic solve fixed.  The units
+online, storage use and reserves are not inherited: the realization solve decides them with its own data (a
+commitment that holds in the realization is a market design's, ``_market_config``).  The realization solve is either
 
-* engine-spawned (``<solve>__realized_dispatch``): for ``dispatch_realization_method = separate_dispatch``, or for a
-  ``realized: yes`` designation in ``stochastic_branches`` whose fan reaches the solve's committed window; or
+* engine-spawned (``<solve>__realized_dispatch``): for a ``realized: yes`` designation in ``stochastic_branches``
+  whose fan reaches the solve's committed window; or
 * author-declared: a deterministic solve that immediately follows the stochastic solve in ``model.solves``, has the
   same solve mode and roll structure, and realizes every committed period of the fan.
 
@@ -17,6 +17,7 @@ module holds the config-time predicates that decide the registration and the per
 """
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass
 from typing import Any, Iterable, Mapping
@@ -157,6 +158,53 @@ def configured_realization_solve(solve_cfg: Any, parent: str) -> str | None:
     return follower
 
 
+_ROLL_NAME = re.compile(r"^(?P<base>.+)_roll_(?P<idx>\d+)$")
+
+
+def interleave_realization_rolls(
+    order: list[str], realization_parent: Mapping[str, str], realized_time_lists: Mapping[str, dict],
+) -> tuple[list[str], dict[str, str], dict[str, dict]]:
+    """The run order with each roll of an author-declared rolling realization solve right after the roll it
+    realizes, the per-roll realization registry and the solve window of those rolls.
+
+    A rolling realization solve has the rolls of its stochastic solve (same ``rolling_times``), and the solve tree
+    lists the two solves' rolls one after the other.  Roll k of the realization solve must run after roll k of the
+    stochastic solve and before its roll k+1: every sub-solve continues from what the sub-solves before it realized,
+    in run order (``RealizedTimeline.state_at`` / ``total``), and the stochastic rolls realize nothing of their own
+    (their realization rolls do).  Its sequential predecessor, the stochastic roll, hands it the investment chain.
+
+    ``realization_parent``: realization solve → stochastic solve (``SolveConfig.realized_dispatch_parent``).
+    Returns the new order, ``{realization roll: stochastic roll}`` and ``{realization roll: a copy of its realized
+    window}`` (it solves its jump only: without forecasts after the jump its look-ahead has no data).  A roll
+    without a roll of the same index in the other solve keeps its place (as does any but the last realization roll
+    of a stochastic roll two solves would realize: the registry gives one per solve); single solves are left as they
+    are.
+    """
+    rolls: dict[str, dict[int, str]] = {}
+    for name in order:
+        match = _ROLL_NAME.match(name)
+        if match:
+            rolls.setdefault(match.group("base"), {})[int(match.group("idx"))] = name
+    follower: dict[str, str] = {}   # stochastic roll -> the realization roll right after it (one per roll)
+    for realization, parent in realization_parent.items():
+        realization_rolls = rolls.get(realization) or {}
+        for idx, parent_roll in (rolls.get(parent) or {}).items():
+            if idx in realization_rolls:
+                follower[parent_roll] = realization_rolls[idx]
+    if not follower:
+        return list(order), {}, {}
+    parents = {roll: parent_roll for parent_roll, roll in follower.items()}
+    interleaved: list[str] = []
+    for name in order:
+        if name in parents:
+            continue
+        interleaved.append(name)
+        if name in follower:
+            interleaved.append(follower[name])
+    windows = {roll: copy.deepcopy(realized_time_lists[roll]) for roll in parents if roll in realized_time_lists}
+    return interleaved, parents, windows
+
+
 def lookahead_in_configured_realization(solve_cfg: Any, realization_solve: str, parent: str) -> str | None:
     """The warning for an author-declared *realization_solve* of the single solve *parent* that holds a period
     outside *parent*'s first to last realized period; ``None`` when it holds none (or *parent* rolls: each
@@ -233,25 +281,17 @@ def _join_value(base: pl.DataFrame, param, name: str, default: float) -> pl.Data
     return base.join(vals, on=keys, how="left").with_columns(pl.col(name).fill_null(default))
 
 
-def note_realization_inherits_nothing(d, solve: str, parent: str, parent_invests: bool) -> None:
+def note_realization_inherits_nothing(solve: str, parent: str, parent_invests: bool) -> None:
     """Note (W-0588) when the realization solve *solve* keeps nothing its stochastic solve *parent* decided.
 
-    A realization solve takes from its parent the units online of the processes whose ``startup_method`` is
-    ``linear_fix_in_uc`` or ``integer_fix_in_uc`` (``p_fix_online``) and the investments (when *parent_invests*:
-    :func:`~flextool.engine.input._solve_config.is_investment_solve` of the parent; a roll builds no investment).  The note is given when there are neither: no such process
-    has units online in the realization solve (``process_online_fix_in_uc`` ∩ its online processes, so that
-    ``reduce_unit_detail_method`` *online* counts as none) and the parent decides no investments.  Processes with
-    ``linear`` or ``integer`` are decided again with the realized data and do not prevent the note.  Nothing when a
-    ``_fix_in_uc`` process is online, even unpinned (a stochastic solve with nothing tied)."""
+    A realization solve takes from its parent only the investments (when *parent_invests*:
+    :func:`~flextool.engine.input._solve_config.is_investment_solve` of the parent; a roll builds no investment); it
+    decides the units online, the storage use and the reserves again with the realized data.  The note is given when
+    the parent decides no investments.  (A commitment that the realization keeps is a market design's: a stochastic
+    stage that fixes the units online and a realization stage.)"""
     from flextool import run_warnings
 
-    def _names(frame) -> set[str]:
-        return set() if frame is None or frame.height == 0 else set(frame["p"].cast(pl.Utf8).to_list())
-
-    if parent_invests or _rows(_frame(getattr(d, "p_fix_online", None))):
-        return
-    online = _names(getattr(d, "process_online_linear", None)) | _names(getattr(d, "process_online_integer", None))
-    if online & _names(getattr(d, "process_online_fix_in_uc", None)):
+    if parent_invests:
         return
     run_warnings.note("W-0588", solve=solve, parent=re.sub(r"_roll_\d+$", "", parent))
 
@@ -259,26 +299,20 @@ def note_realization_inherits_nothing(d, solve: str, parent: str, parent_invests
 def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> None:
     """Raise when a realization solve cannot balance a node without balance slack.
 
-    A realization solve fixes the investments of its stochastic solve (they reach it as existing capacity) and pins
-    the units online of its processes with ``startup_method`` ``linear_fix_in_uc`` or ``integer_fix_in_uc``
-    (``p_fix_online``) to values the stochastic solve chose for its forecasts; the realized data was not among them.
-    The units online of ``linear`` and ``integer`` processes are not pinned: such a process counts here with its
-    existing capacity, a valid upper bound, as does every process of a realization that pins no units online.  The
-    caller runs the check for every realization solve.  On a node with
+    A realization solve fixes the investments of its stochastic solve (they reach it as existing capacity), chosen
+    for the forecasts; the realized data was not among them.  The caller runs the check for every realization
+    solve.  On a node with
     ``penalty_method = off`` (no balance slack) the realized net load may then exceed what the supply into the node
     can deliver, and the LP is infeasible.  This check finds that case before the solve and names the node and step.
 
     Per hard-balance node and step: the realized need ``−inflow`` (MWh) is compared with an upper bound of the
     supply into the node, Σ over the arcs into the node of ``unitsize · Δt · cap · profile``, where ``cap`` is the
-    built capacity bound ``existing`` (units of unitsize) × the arc's capacity factor × availability (maxFlow) and,
-    for a pinned process, the smaller of that and the pinned online count × the sink's capacity_max_coeff
-    (maxFlow_online: a unit online has its full capacity, availability derates the built capacity), and ``profile``
-    the realized upper or fixed flow profile (1 without one).  Reserve is not pinned and its shortfall is soft, so it does not reduce the bound.
+    built capacity bound ``existing`` (units of unitsize) × the arc's capacity factor × availability (maxFlow) and
+    ``profile`` the realized upper or fixed flow profile (1 without one).  Reserve is not pinned and its shortfall is soft, so it does not reduce the bound.
     A node is not checked when the bound is not certain: it has a storage state, a block or coarse balance, a
     connection, an arc without capacity (conversion_flow_coeff = 0) or an arc without an existing-capacity value.
     """
     off = _frame(getattr(d, "nodeBalance_penalty_off", None))
-    fix_online = _frame(getattr(d, "p_fix_online", None))
     flow_to_n = _frame(getattr(d, "flow_to_n", None))
     inflow = _frame(getattr(d, "p_inflow", None))
     if off is None or flow_to_n is None or inflow is None:
@@ -306,18 +340,12 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
     cells = _join_value(cells, d.p_unitsize, "unitsize", 1.0)
     cells = _join_value(cells, getattr(d, "p_process_availability", None), "avail", 1.0)
     cells = _join_value(cells, d.p_step_duration, "dur", 1.0)
-    cells = _join_value(cells, getattr(d, "p_process_sink_max_capacity_coef", None), "k_sink", 1.0)
     cells = _join_value(cells, getattr(d, "p_arc_max_cap_coef", None), "k_arc", 1.0)
     existing = _frame(getattr(d, "p_flow_upper_existing", None))
     if existing is None:
         return
     cells = cells.join(existing.select("p", "source", "sink", "d", pl.col("value").alias("existing")),
                        on=["p", "source", "sink", "d"], how="left")
-    if fix_online is not None:
-        cells = cells.join(fix_online.select("p", "d", "t", pl.col("value").alias("online")),
-                           on=["p", "d", "t"], how="left")
-    else:
-        cells = cells.with_columns(pl.lit(None, dtype=pl.Float64).alias("online"))
     profile_value = _frame(getattr(d, "p_profile_value", None))
     profiles = [f.select("p", "source", "sink", "f") for f in (_frame(getattr(d, "process_profile_upper", None)),
                                                                _frame(getattr(d, "process_profile_fixed", None)))
@@ -332,16 +360,12 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
         cells = cells.join(prof, on=["p", "source", "sink", "d", "t"], how="left")
     else:
         cells = cells.with_columns(pl.lit(None, dtype=pl.Float64).alias("profile"))
-    unknown = cells.filter(pl.col("online").is_null() & pl.col("existing").is_null())
+    unknown = cells.filter(pl.col("existing").is_null())
     nodes_unknown = set(unknown["n"].to_list())
     cells = cells.filter(~pl.col("n").is_in(list(nodes_unknown)))
     if cells.height == 0:
         return
-    built = pl.col("existing") * pl.col("k_arc") * pl.col("avail")
-    online = pl.col("online") * pl.col("k_sink")
-    cap = (pl.when(pl.col("online").is_null()).then(built)
-           .when(pl.col("existing").is_null()).then(online)
-           .otherwise(pl.min_horizontal(online, built)))
+    cap = pl.col("existing") * pl.col("k_arc") * pl.col("avail")
     supply = (cells
               .with_columns(mwh=pl.col("unitsize") * pl.col("dur") * cap * pl.col("profile").fill_null(1.0))
               .group_by("n", "d", "t").agg(pl.col("mwh").sum().alias("supply")))
@@ -354,8 +378,8 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
     n, period, step, sup, req = short.row(0)
     raise FlexToolConfigError(
         f"Realization solve '{solve}' cannot balance node '{n}' (penalty_method = off) at period '{period}', step "
-        f"'{step}': the realized net load needs {req:.6g} MWh but the capacity and the units online fixed from the "
-        f"stochastic solve leave at most {sup:.6g} MWh of supply ({short.height} step(s) affected).  Give the node "
+        f"'{step}': the realized net load needs {req:.6g} MWh but the capacity fixed from the stochastic solve "
+        f"leaves at most {sup:.6g} MWh of supply ({short.height} step(s) affected).  Give the node "
         "balance slack (penalty_method = regular), add forecasts that cover the realized conditions, or end the "
         "committed window before the reveal.")
 

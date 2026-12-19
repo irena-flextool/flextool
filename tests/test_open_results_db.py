@@ -11,6 +11,7 @@ import sys
 import pytest
 
 from flextool.cli import cmd_open_results_db as mod
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _write_project_folder_file(tmp_path, project_dir):
@@ -171,10 +172,10 @@ def _make_output_info_db(path, scenario_to_location):
     """Build a minimal Output-info sqlite DB: a 'scenario' class with one
     'output_location' value per scenario (stored under the scenario's own
     alternative, exactly as cmd_run_flextool writes it)."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     url = "sqlite:///" + str(path)
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         import_data(
             db,
             entity_classes=[("scenario", ())],

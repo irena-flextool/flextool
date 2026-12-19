@@ -4,11 +4,11 @@ import logging
 
 import pandas as pd
 from pathlib import Path
-import matplotlib
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 import numpy as np
 
+from flextool import project_paths
 from flextool.scenario_comparison.constants import DEFAULT_SPECIAL_COLORS
 from flextool.scenario_comparison.data_models import TimeSeriesResults, DispatchMappings
 from flextool.scenario_comparison.dispatch_data import (
@@ -16,7 +16,7 @@ from flextool.scenario_comparison.dispatch_data import (
     prepare_node_dispatch_data,
 )
 from flextool.plot_outputs.format_helpers import unique_series_names
-from flextool.plot_outputs.plot_lines import draw_stacked_area
+from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
 from flextool.process_outputs._excel_writer import XLSX_TEXT_OPTIONS
 from flextool.process_outputs._sheet_names import excel_sheet_name
@@ -25,47 +25,50 @@ from flextool.safe_names import safe_file_component
 logger = logging.getLogger(__name__)
 
 
-def _auto_assign_node_colors_with_existing(
-    columns, existing: dict[str, str | None],
-) -> dict[str, str]:
-    """Auto-assign tab20 colors for columns not already in *existing*."""
-    cmap = plt.cm.tab20(np.linspace(0, 1, 20))
-    colors = dict(existing)
-    # Also include special colors as defaults
-    for col, color in DEFAULT_SPECIAL_COLORS.items():
-        if col not in colors:
-            colors[col] = color
-    color_idx = 0
-    for col in columns:
-        col_str = str(col)
-        if col_str in colors and colors[col_str] is not None:
-            continue
-        # Check base name (_in/_out suffix)
-        base = col_str
-        if col_str.endswith('_in'):
-            base = col_str[:-3]
-        elif col_str.endswith('_out'):
-            base = col_str[:-4]
-        if base in colors and colors[base] is not None:
-            colors[col_str] = colors[base]
-            continue
-        colors[col_str] = matplotlib.colors.rgb2hex(cmap[color_idx % 20])
-        color_idx += 1
-    return colors
+def _column_color(col: str, colors: dict) -> object:
+    """The color *colors* gives dispatch column *col* (directly, or through its entity's name without the flow
+    suffix, :data:`~flextool.plot_outputs.color_template.DISPATCH_FLOW_SUFFIXES`), else a special column's default
+    color, else None."""
+    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
+
+    color = colors.get(col)
+    if color is None:
+        color = colors.get(_extract_dispatch_entity_name(col))
+    if color is None:
+        color = DEFAULT_SPECIAL_COLORS.get(col)
+    return color
 
 
-def get_color_for_column(col: str, colors_dict: dict[str, str | None]) -> str:
-    """Get color for a column, handling _in/_out suffixes."""
-    # Direct lookup
-    if col in colors_dict and colors_dict[col] is not None:
-        return colors_dict[col]
-    # Try base name without _in/_out suffix
-    if col.endswith('_in') or col.endswith('_out'):
-        base_name = col[:-3] if col.endswith('_in') else col[:-4]
-        if base_name in colors_dict and colors_dict[base_name] is not None:
-            return colors_dict[base_name]
-    # Default color
-    return 'lightgray'
+def dispatch_column_colors(columns, colors: dict | None) -> list:
+    """The colors of the dispatch *columns* of one plot, each clearly different from the others.
+
+    *colors* holds the plot settings' colors (:func:`~flextool.plot_outputs.color_template.resolve_dispatch_colors_and_order`).
+    The columns of one entity share its color: the two sides of a mixed column (``_pos`` / ``_neg``) and the two
+    sides of its flow (``<unit>`` / ``<unit> consumption``, ``import`` / ``export``, ``discharge`` / ``charge``),
+    unless the entity has a ``neg_color`` for its draw side.  The special columns (``LossOfLoad``, ``Charge``,
+    …) keep their colors first; then the others, top of the stack first, keep theirs unless too close to one kept
+    already; the rest take palette colors (:func:`~flextool.plot_outputs.legend_helpers.assign_distinct_colors`).  The same columns in the
+    same order get the same colors, so a nodeGroup keeps its colors across scenarios.
+    """
+    from flextool.plot_outputs.color_template import _extract_dispatch_entity_name, dispatch_supply_column
+    from flextool.plot_outputs.legend_helpers import assign_distinct_colors
+
+    colors = colors or {}
+    keyed = []
+    for col in (str(c) for c in columns):
+        color = _column_color(col, colors)
+        if col in DEFAULT_SPECIAL_COLORS:
+            keyed.append((('special', col), color, True))
+            continue
+        name = _extract_dispatch_entity_name(col) or col
+        supply = dispatch_supply_column(col)
+        own_side = (supply is not None and col in colors
+                    and colors[col] != (colors.get(supply) or colors.get(f'{supply}_pos')
+                                        or colors.get(_extract_dispatch_entity_name(supply))))
+        keyed.append((('neg' if own_side else 'entity', name), color, False))
+    # Priority in legend order (the reverse of the stacking order): the top of the stack keeps its color first.
+    by_key = assign_distinct_colors(keyed[::-1])
+    return [by_key[key] for key, _, _ in keyed]
 
 
 def _compute_ylim(
@@ -148,6 +151,33 @@ def _set_step_ticks(ax, index: pd.Index) -> None:
             ax.set_xlabel('')
 
 
+#: The dispatch and ramp-envelope figures: a drawing area 2.8 in tall (the preferred, maximum height on screen)
+#: with 0.8 in below it for the step labels and 0.4 in above it for the title, 4 in in all.
+STEP_PLOT_HEIGHT_IN = 4.0
+STEP_PLOT_DRAWING_IN = 2.8
+STEP_PLOT_BELOW_IN = 0.8
+
+
+def step_plot_height(max_height_in: float | None) -> tuple[float, float, float]:
+    """``(figure height in inches, axes bottom, axes height)``, the last two as fractions of the figure height, of a
+    dispatch or ramp-envelope figure on a plot area *max_height_in* inches tall.
+
+    The drawing area is a maximum: it shrinks, in whole tenths of an inch and not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (shorter than that the plot area
+    scrolls); the labels and the title keep their size.  ``None`` (a file written to disk) or an area that holds
+    the whole figure: 4 in, the axes from 0.2 to 0.9 of it.
+    """
+    from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fitted_length
+
+    if max_height_in is not None:
+        fixed = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
+        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed, max_height_in)
+        if drawing is not None:
+            fig_h = drawing + fixed
+            return fig_h, STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
+    return STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+
+
 def _build_dispatch_figure(
     df_dispatch: pd.DataFrame,
     inflow_series: pd.Series | None,
@@ -157,22 +187,18 @@ def _build_dispatch_figure(
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
+    max_height_in: float | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
 
-    Returns None if there's nothing to plot.
+    Returns None if there's nothing to plot.  *max_height_in* (the plot area's height on screen) fits the drawing
+    area's height to it (:func:`step_plot_height`).
     """
     from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
 
-    if colors is None:
-        colors = {}
-
-    # Auto-assign colors for columns not already in the colors dict
-    colors = _auto_assign_node_colors_with_existing(df_dispatch.columns, colors)
-
-    # Get plot colors for columns (excluding 'Curtailed' which is plotted as line)
+    # Colors of the stacked columns ('Curtailed' is drawn as a line)
     plot_cols = [col for col in df_dispatch.columns if col != 'Curtailed']
-    plot_colors = [get_color_for_column(col, colors) for col in plot_cols]
+    plot_colors = dispatch_column_colors(plot_cols, colors)
 
     # Slice to timeline
     df_plot = df_dispatch.iloc[timeline[0]:timeline[1]]
@@ -185,9 +211,9 @@ def _build_dispatch_figure(
                 inflow_series.iloc[timeline[0]:timeline[1]].to_frame(), break_times
             ).iloc[:, 0]
 
-    # Check if there's anything to plot (area, curtailed, or demand)
-    has_area = bool(plot_cols) and not (df_plot[plot_cols].select_dtypes(include='number').abs() < 1e-6).all().all()
-    has_curtailed = 'Curtailed' in df_dispatch.columns and (df_plot['Curtailed'].abs() > 1e-6).any()
+    # Check if there's anything to plot (area, curtailed, or demand); solver noise is exactly 0 in the results
+    has_area = bool(plot_cols) and not (df_plot[plot_cols].select_dtypes(include='number').abs() == 0).all().all()
+    has_curtailed = 'Curtailed' in df_dispatch.columns and (df_plot['Curtailed'].abs() > 0).any()
     has_demand = inflow_series is not None and not inflow_series.empty
     if not has_area and not has_curtailed and not has_demand:
         return None
@@ -203,12 +229,13 @@ def _build_dispatch_figure(
 
     plot_width = 10
     fig_width = plot_width + legend_width_in + 0.3
-    fig = Figure(figsize=(fig_width, 4))
+    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
+    fig = Figure(figsize=(fig_width, fig_height))
 
     # Position axes to leave room for legend on the right
     left_margin = 0.08
     right_margin = (legend_width_in + 0.2) / fig_width
-    ax = fig.add_axes([left_margin, 0.2, 1.0 - left_margin - right_margin, 0.7])
+    ax = fig.add_axes([left_margin, axes_bottom, 1.0 - left_margin - right_margin, axes_height])
 
     # Plot area chart.  A timeline-break row (all NaN) is a gap: nothing is
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is
@@ -223,7 +250,7 @@ def _build_dispatch_figure(
     # Plot curtailed as dashed line
     if has_curtailed:
         curtailed = df_plot['Curtailed']
-        ax.plot(x_positions, curtailed.values, linestyle='--', color='red', linewidth=1, label='Curtailed')
+        plot_line(ax, x_positions, curtailed.values, linestyle='--', color='red', linewidth=1, label='Curtailed')
 
     # Plot demand line
     if has_demand:
@@ -231,7 +258,7 @@ def _build_dispatch_figure(
             inflow_plot = inflow_series
         else:
             inflow_plot = inflow_series.iloc[timeline[0]:timeline[1]]
-        ax.plot(np.arange(len(inflow_plot)), inflow_plot.values, linestyle='solid', color='black', linewidth=1.5, label='Demand')
+        plot_line(ax, np.arange(len(inflow_plot)), inflow_plot.values, linestyle='solid', color='black', linewidth=1.5, label='Demand')
 
     ax.axhline(y=0, color='black', linestyle=':', linewidth=0.5)
     _set_step_ticks(ax, df_plot.index)
@@ -488,7 +515,7 @@ def union_dispatch_metadata(
 
     for scenario in scenarios:
         meta_path = (
-            project_path / "output_parquet" / scenario / "_dispatch_metadata.json"
+            project_paths.parquet_dir(project_path) / scenario / "_dispatch_metadata.json"
         )
         if not meta_path.is_file():
             continue
@@ -675,7 +702,7 @@ def create_dispatch_plots(
     # (nodeGroup + node, base + split parts) is known.  Special tokens map to
     # ``categories.dispatch`` (== the old DEFAULT_SPECIAL_COLORS); entity /
     # composite / node-level columns map to ``entities``; anything unresolved
-    # is left to ``_auto_assign_node_colors_with_existing``'s palette below.
+    # takes a palette color in ``dispatch_column_colors`` when the plot is drawn.
     union_columns: list[str] = []
     seen_cols: set[str] = set()
     for col_list in list(ng_columns.values()) + list(node_columns.values()):
@@ -770,17 +797,12 @@ def create_dispatch_plots(
                         )
                         df_node = pd.concat([df_node, zeros], axis=1)
                     df_node = df_node[node_columns[node]]
-                # Seed with template-resolved colors (entity / special
-                # tokens), then auto-assign palette colors for the rest.
-                node_colors = _auto_assign_node_colors_with_existing(
-                    df_node.columns, colors,
-                )
                 output_path = plot_dir / safe_file_component(f"dispatch_node_{node}_{scenario}.png")
                 plot_dispatch_area(
                     df_node, inflow_node, output_path,
                     title=f"{node} - {scenario}",
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), node=node),
-                    colors=node_colors,
+                    colors=colors,
                     timeline=timeline,
                     show_plot=show_plot,
                     ylim=node_ylims.get((scenario, node)),

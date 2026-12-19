@@ -10,15 +10,15 @@ The test is allowed to fail until every orphan is tagged.
 from __future__ import annotations
 
 import pytest
-from spinedb_api import DatabaseMapping
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def test_every_parameter_has_a_group(examples_db_url: str) -> None:
-    # ``examples_db_url`` (tests/conftest.py) is a per-worker ISOLATED copy
-    # of ``templates/examples.sqlite`` — never the shared checked-in file —
+    # ``examples_db_url`` (tests/conftest.py) is a per-worker
+    # ``examples.sqlite`` built from its JSON — never the checkout's file —
     # so concurrent xdist workers cannot deadlock on a sqlite lock (see the
     # fixture docstring and CLAUDE.md invariant #3).
-    with DatabaseMapping(examples_db_url, create=False) as db:
+    with open_database_mapping(examples_db_url, create=False) as db:
         db.fetch_all()
         orphans: list[tuple[str, str]] = []
         for pdef in db.get_parameter_definition_items():

@@ -2,6 +2,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_within
 from flextool.process_outputs.calc_capacity_flows import flows_with_startup
 
 
@@ -370,7 +371,15 @@ def compute_costs(par, s, v, r) -> None:
     flow_into_node_grouped = flow_into_node.T.groupby(level=[0, 2, 3]).sum().T
     flow_outof_node_grouped = flow_outof_node.T.groupby(level=[0, 1, 3]).sum().T
 
-    net_flow = flow_outof_node_grouped.sub(flow_into_node_grouped, fill_value=0)
+    # Within the floors of its flows the net flow is 0 (_solver_noise).
+    taken_floor = flows_with_startup(r, floor=True)
+    floor_outof = taken_floor[flow_outof_cols.droplevel('commodity')]
+    floor_outof.columns = flow_outof_node.columns
+    floor_into = r.flow_floor_dt[flow_into_cols.droplevel('commodity')]
+    floor_into.columns = flow_into_node.columns
+    net_floor = (floor_outof.T.groupby(level=[0, 1, 3]).sum().T
+                 .add(floor_into.T.groupby(level=[0, 2, 3]).sum().T, fill_value=0))
+    net_flow = snap_within(flow_outof_node_grouped.sub(flow_into_node_grouped, fill_value=0), net_floor)
     # Emissions are physical MWh, so only step_duration applies here (no
     # timestep_weight).  timestep_weight is added downstream on the monetary
     # group_cost_co2_dt to match the objective's CO2-price term
@@ -395,22 +404,15 @@ def compute_costs(par, s, v, r) -> None:
     r.emissions_co2_d = r.process_emissions_co2_d.sum(axis=1)
     r.emissions_co2_dt = r.process_emissions_co2_dt.sum(axis=1)
 
-    # Group CO2
-    s.group_node_co2 = s.group_node[s.group_node.get_level_values('group').isin(s.group_co2_limit.union(s.group_co2_price))]
-    # Inner join: a process/node with no co2-priced/capped group at all (the physical-emissions-only
-    # case #_physical_co2_emission_pieces widened process_emissions_co2_dt to cover) has no group to
-    # price it against.  Index.join's default how='left' would keep it with group=NaN, and the NaN
-    # group's price reindexes to NaN too — summed into cost_process_co2_dt's groupby('process').sum()
-    # below, which treats an all-NaN group as 0 (pandas sum() skips NaN) rather than leaving the
-    # process out, emitting a spurious all-zero 'co2' cost column/row for every process without a
-    # priced group.  group_co2_dt / cost_co2_dt (grouped by 'group') are unaffected either way: a
-    # NaN group key is already dropped by groupby('group'), so it never contributed to a real group's
-    # total — only the unconditionally-physical emissions outputs above (process_emissions_co2_d etc.)
-    # cover the ungrouped case, same as before this join existed.
-    group_process_co2_columns = r.process_emissions_co2_dt.columns.join(s.group_node_co2, how='inner')
-    r.group_process_emissions_co2_dt = pd.DataFrame(index=r.process_emissions_co2_dt.index, columns=group_process_co2_columns)
-    for col in group_process_co2_columns:
-        r.group_process_emissions_co2_dt[col] = r.process_emissions_co2_dt[col[:4]]
+    # Group CO2 is reported for every group with group__node members, priced, capped or neither: the emissions of
+    # a fuel are counted at the node it leaves (process_emissions_co2_dt's 'node' level), so a group holds the
+    # emissions of the commodity nodes among its members.  Inner join: a process/node in no group is in no group's
+    # total (Index.join's default how='left' would keep it with group=NaN); the physical emissions outputs above
+    # (process_emissions_co2_d etc.) cover it.
+    group_process_co2_columns = r.process_emissions_co2_dt.columns.join(s.group_node, how='inner')
+    r.group_process_emissions_co2_dt = pd.DataFrame(
+        r.process_emissions_co2_dt[group_process_co2_columns.droplevel('group')].to_numpy(),
+        index=r.process_emissions_co2_dt.index, columns=group_process_co2_columns)
     r.group_co2_dt = r.group_process_emissions_co2_dt.T.groupby('group').sum().T
     # Reported annual group emissions (tonnes): weight each (d, t) by
     # par.timestep_weight (=1.0 with no/uniform timeset_weights →
@@ -418,6 +420,15 @@ def compute_costs(par, s, v, r) -> None:
     # group_co2_dt derives from process_emissions_co2_dt (step_duration only,
     # no timestep_weight), so this is the only weight applied.
     r.group_co2_d = annualize_dt_to_d(r.group_co2_dt, par.timestep_weight, par.complete_period_share_of_year)
+
+    # The CO2 cost is attributed over the CO2-priced or CO2-capped groups only.  A group outside that set has no
+    # price; its price would reindex to NaN, and cost_process_co2_dt's groupby('process').sum() below treats an
+    # all-NaN group as 0 (pandas sum() skips NaN) rather than leaving the process out, emitting a spurious all-zero
+    # 'co2' cost column/row for every process whose node is only in unpriced groups.
+    co2_cost_groups = s.group_co2_limit.union(s.group_co2_price)
+    group_cost_co2_columns = group_process_co2_columns[
+        group_process_co2_columns.get_level_values('group').isin(co2_cost_groups)]
+    group_co2_cost_dt = r.group_co2_dt.loc[:, r.group_co2_dt.columns.isin(co2_cost_groups)]
     # Monetary CO2 cost = emissions × price.  Emissions already carry
     # step_duration; add timestep_weight to match the objective's CO2-price
     # term (flextool.mod ~line 2312-2336 where it has
@@ -425,23 +436,23 @@ def compute_costs(par, s, v, r) -> None:
     # aggregated from the rp-weighted cost_dt directly (instead of
     # multiplying the annualized physical emissions by price, which would
     # drop the per-step rp weighting).
-    r.group_cost_co2_dt = r.group_co2_dt.mul(par.group_co2_price).mul(par.timestep_weight, axis=0)
+    r.group_cost_co2_dt = group_co2_cost_dt.mul(par.group_co2_price).mul(par.timestep_weight, axis=0)
     r.group_cost_co2_d = r.group_cost_co2_dt.groupby('period').sum()
     r.cost_co2_dt = r.group_cost_co2_dt.sum(axis=1)
     r.cost_co2_d = r.group_cost_co2_d.sum(axis=1)
 
     # --- Per-process CO2 cost (additive output layer) ---
     # group_process_emissions_co2_dt replicates per-process emissions once per
-    # priced group the process's node belongs to.  Multiply by the dt group
-    # price (column-aligned to the 'group' level) and timestep_weight, then
-    # groupby('process').sum() — this SUMS the per-group charges over every
-    # priced group the process touches, matching the LP objective and
-    # calc_costs.py:104-127.  Summing over 'process' reproduces r.cost_co2_dt.
-    _co2_cols = r.group_process_emissions_co2_dt.columns
-    _co2_price = par.group_co2_price.reindex(columns=_co2_cols.get_level_values('group'))
-    _co2_price.columns = _co2_cols
+    # group the process's node belongs to; the priced/capped groups' columns
+    # are multiplied by the dt group price (column-aligned to the 'group'
+    # level) and timestep_weight, then groupby('process').sum() — this SUMS
+    # the per-group charges over every priced group the process touches,
+    # matching the LP objective and calc_costs.py:104-127.  Summing over
+    # 'process' reproduces r.cost_co2_dt.
+    _co2_price = par.group_co2_price.reindex(columns=group_cost_co2_columns.get_level_values('group'))
+    _co2_price.columns = group_cost_co2_columns
     r.cost_process_co2_dt = (
-        r.group_process_emissions_co2_dt
+        r.group_process_emissions_co2_dt[group_cost_co2_columns]
         .mul(_co2_price)
         .mul(par.timestep_weight, axis=0)
         .T.groupby('process').sum().T
@@ -539,6 +550,11 @@ def compute_costs(par, s, v, r) -> None:
                         r.costPenalty_inertia_dt.sum(axis=1) +
                         r.costPenalty_non_synchronous_dt.sum(axis=1) +
                         r.costPenalty_reserve_upDown_dt.sum(axis=1))
+    # The last-resort slacks of the fixes of a market design's stages (out_market): only in a run that used one.
+    from flextool.process_outputs.out_market import fix_slack_cost_lines
+
+    for line in fix_slack_cost_lines(v, s.dt_realize_dispatch).values():
+        r.costPenalty_dt = r.costPenalty_dt.add(line, fill_value=0.0)
 
     r.cost_process_other_operational_cost_d = r.cost_process_other_operational_cost_dt.groupby('period').sum()
     r.cost_variable_d = r.cost_process_other_operational_cost_d.sum(axis=1)
@@ -557,6 +573,20 @@ def compute_costs(par, s, v, r) -> None:
                                 .div(par.complete_period_share_of_year, axis=0)
     r.costPenalty_d = r.costPenalty_d.add(r.costPenalty_capacity_margin_d, fill_value=0)
     r.costOper_and_penalty_d = r.costOper_d.add(r.costPenalty_d, fill_value=0)
+    # The compliance fees (out_fees): per step annualised and discounted like the operating costs, per period a
+    # year's fee discounted like operations.  Not a slack penalty, but part of the total cost.
+    from flextool.process_outputs.out_fees import fee_cost_lines
+
+    fee_dt, fee_period = fee_cost_lines(v, par, s.dt_realize_dispatch)
+    r.costFee_d = pd.Series(dtype=float)
+    for line in fee_dt.values():
+        r.costFee_d = r.costFee_d.add(line.groupby(level='period').sum()
+                                      .mul(par.inflation_factor_operations_yearly, axis=0)
+                                      .div(par.complete_period_share_of_year, axis=0).dropna(), fill_value=0)
+    for line in fee_period.values():
+        r.costFee_d = r.costFee_d.add(line.mul(par.inflation_factor_operations_yearly).dropna(), fill_value=0)
+    if len(r.costFee_d):
+        r.costOper_and_penalty_d = r.costOper_and_penalty_d.add(r.costFee_d, fill_value=0)
 
     r.costFixedPreExisting_d = r.cost_entity_fixed_pre_existing.sum(axis=1)
     r.costFixedInvested_d = r.cost_entity_fixed_invested.sum(axis=1)

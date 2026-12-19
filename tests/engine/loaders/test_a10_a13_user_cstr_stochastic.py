@@ -49,11 +49,12 @@ def _make_dirs(tmp_path: Path) -> tuple[Path, Path]:
 # ====================================================================
 
 def test_user_constraints_blank_shortcut_gates(tmp_path: Path):
-    """Covers A10-blank_when_pss_none + A10-blank_when_constraint_sense_missing
-    + A10-blank_when_constraint_sense_empty.
+    """Covers A10-blank_when_pss_none + A10-blank_when_constraint_sense_missing; and that no stored sense at all
+    is no blank shortcut.
 
-    Three blank-shortcut paths share one fixture; each must yield the
-    canonical ``[None]*12`` so no user-cstr family fires.
+    The two blank-shortcut paths yield the canonical ``[None]*12`` so no user-cstr family fires.  A constraint
+    without a stored ``sense`` takes the schema default (``equal``, applied to ``cdt_*`` by the DB projection), so a
+    header-only ``constraint__sense`` still loads the coefficients and only leaves the ``cdt_*`` seeds empty.
     """
     inp, _ = _make_dirs(tmp_path)
     dt = pl.DataFrame({"d": ["d1"], "t": ["t1"]})
@@ -70,11 +71,16 @@ def test_user_constraints_blank_shortcut_gates(tmp_path: Path):
     # Hand-calc: cs_path.exists() False -> [None]*12.
     assert out2 == [None] * 12
 
-    # (3) constraint__sense.csv present but header-only (height=0).
+    # (3) constraint__sense.csv present but header-only (no stored sense): c1's flow coefficient 2 on (p1, n_src)
+    # loads, matched on the source side of the one process arc; no cdt_* seed.
     _write(inp / "constraint__sense.csv", "constraint,sense\n")
+    _write(inp / "p_process_node_constraint_flow_coeff.csv",
+           "process,node,constraint,p_process_node_constraint_flow_coeff\np1,n_src,c1,2.0\n")
     out3 = _load_user_constraints(inp, pss=pss, dt=dt, provider=provider_from_csv_dirs(inp))
-    # Hand-calc: cs.height==0 -> [None]*12 (distinct branch from (2)).
-    assert out3 == [None] * 12
+    flow_cstr_idx, cdt = out3[0], out3[3:6]
+    assert flow_cstr_idx is not None
+    assert flow_cstr_idx.select(pl.all().cast(pl.Utf8)).rows() == [("p1", "n_src", "n_snk", "c1")]
+    assert list(cdt) == [None, None, None]
 
 
 def test_cdt_cross_with_dt_cardinality(tmp_path: Path):

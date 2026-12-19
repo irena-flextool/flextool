@@ -98,6 +98,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         storage_fix_end = None,
         storage_solve_at_model_end = True,
         storage_rp_chain_at_model_end = True,
+        rp_storage_window = None,
         storage_roll_end = None,
         storage_use_reference_value = None,
         p_storage_state_reference_value = None,
@@ -119,6 +120,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         p_rp_last_step = None,
         rp_base__rep = None,
         rp_period_previous = None,
+        rp_base_step = None,
         flow_from_nodeBalance_eff = flow_from_nb_eff,
         flow_from_nodeBalance_noEff = flow_from_nb_noEff,
         p_nested_solve_first = None,
@@ -370,6 +372,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
                              sd / "storage_rp_chain_at_model_end.csv")
         if rce.height > 0 and "value" in rce.columns:
             rp_chain_at_model_end = bool(rce["value"].cast(pl.Boolean)[0])
+    # The window of the representative-period storage bounds (hours), None for whole blocks.
+    rp_storage_window = None
+    if _provider_has(provider, K.SOLVE_DATA_RP_STORAGE_WINDOW, sd / "rp_storage_window.csv"):
+        rsw = _provider_read(provider, K.SOLVE_DATA_RP_STORAGE_WINDOW, sd / "rp_storage_window.csv")
+        if rsw.height > 0 and "value" in rsw.columns:
+            rp_storage_window = float(rsw["value"].cast(pl.Float64)[0])
 
     # The horizon-end condition of the rolling bind_within_solve nodes continued from a carried state (_run_model).
     roll_end = None
@@ -544,6 +552,10 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``rp_period_previous`` (d, d_prev): the across-solve chain of the rp periods in solve order.
     rp_period_previous = _rp_frame(_K_rp.SOLVE_DATA_RP_PERIOD_PREVIOUS, "rp_period_previous.csv",
                                    {"period": "d"}, {"prev_period": "d_prev"}, ("d", "d_prev"))
+    # ``rp_base_step`` (d, b, t_base, position): the timeline steps of each base period (labels as text: they need
+    # not be steps of the solve), read by the output that rebuilds the stored level of blended storage.
+    rp_base_step = _rp_frame(_K_rp.SOLVE_DATA_RP_BASE_STEP, "rp_base_step.csv",
+                             {"period": "d"}, {"base_start": "b", "step": "t_base"}, ("d", "b", "t_base", "position"))
 
     # ``rp_base__rep`` — Param keyed by (d, b, r) with the weight of rep block r in base period b of period d
     # (``rp_weights.csv``: period, base_start, rep_start, weight as a stringified float).
@@ -624,10 +636,10 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # Phase 4.2-0 — read the rolling end-state carrier from the canonical
     # handoff Provider key (``handoff/roll_end_state``, schema
     # ``[node, value]``).  The translator populates the key from
-    # ``SolveHandoff.roll_end_state`` at iteration start; the legacy
+    # the carried ``RealizedEnd.roll_end_state`` at iteration start; the legacy
     # ``solve_data/p_roll_continue_state`` CSV-fallback path is gone.
     #
-    # The cascade routes both keys (``solve._carry_routing``): they hold the same frame, the latest state realised
+    # The cascade fills both keys from the realized timeline (``RealizedTimeline.state_at``): they hold the same frame, the latest state realised
     # before this sub-solve at its nesting level or deeper (which gives the upward feedback of
     # specs/feature_fixes.md §1: a storage roll continues from the dispatch realised below it).  An external
     # override of either key wins (read_handoff_frame); the upward key is preferred when both are populated.
@@ -822,6 +834,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         storage_fix_end = fix_end,
         storage_solve_at_model_end = at_model_end,
         storage_rp_chain_at_model_end = rp_chain_at_model_end,
+        rp_storage_window = rp_storage_window,
         storage_roll_end = roll_end,
         storage_use_reference_value = use_reference_value,
         p_storage_state_reference_value = p_ssrv,
@@ -845,6 +858,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         p_rp_last_step = p_rp_last_step,
         rp_base__rep = rp_base__rep,
         rp_period_previous = rp_period_previous,
+        rp_base_step = rp_base_step,
         flow_from_nodeBalance_eff = flow_from_nb_eff,
         flow_from_nodeBalance_noEff = flow_from_nb_noEff,
         p_nested_solve_first = p_nested_solve_first,

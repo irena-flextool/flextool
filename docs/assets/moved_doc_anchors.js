@@ -54,7 +54,7 @@
     "reference": {
       "additional-entities-for-further-functionality": "user_constraints/",
       "behaviour-change-notices": "parameter_groups/#behaviour-change-notices",
-      "capacity-limits-for-nodes-units-and-connections": "groups/#capacity-limits-for-nodes-units-and-connections",
+      "capacity-limits-for-nodes-units-and-connections": "groups/#capacity-limits-for-storages-units-and-connections",
       "choosing-the-coefficients-typical-patterns": "units/#choosing-the-coefficients-typical-patterns",
       "co2-costs-and-limits": "groups/#co2-costs-and-limits",
       "commodities": "commodities/#commodities",
@@ -99,7 +99,7 @@
       "units": "units/#units",
       "units-constrained-by-profiles": "units/#units-constrained-by-profiles",
       "units-of-measure": "entities_and_time/#units-of-measure",
-      "using-nodes-as-storages": "nodes/#using-nodes-as-storages"
+      "using-nodes-as-storages": "storages/#storage-state-methods"
     }
   };
   var match = window.location.pathname.match(/(?:^|\/)(reference|how_to)\/(?:index\.html)?$/);

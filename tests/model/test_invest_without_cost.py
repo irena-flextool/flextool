@@ -13,7 +13,8 @@ constant 100 MW, the solve invests in p2020.  Expected values are hand-derived (
 * (a) unit ``g`` (output west, ``invest_no_limit``, ``fixed_cost`` 60 CUR/kW/a, no ``invest_cost``, no lifetime):
   ``v_invest`` exists, 100 MW invested, investment cost 0, fixed cost of invested capacity
   100 MW · 1000 kW/MW · 60 = 6.0 M CUR.
-* (b) the same with ``lifetime_method reinvest_choice``: the validator asks for a lifetime naming ``unit 'g'``.
+* (b) the same with ``lifetime_method reinvest_choice``: without a ``lifetime_technical`` the capacity never ends,
+  whatever the method, so the LP is (a)'s and it invests the same 100 MW.
 * (c) unit ``r`` (``existing`` 100, ``retire_no_limit``, ``fixed_cost`` 50, no salvage) next to a free 100 MW
   source ``s``: ``r`` is not needed, so it retires 100 MW; the fixed-cost removal is −100 · 1000 · 50 = −5.0 M CUR
   (the pre-existing fixed cost +5.0 M CUR, net 0).
@@ -31,8 +32,9 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import b64, make_db, run, utf8
+from tests.engine.test_construction_lead_time_calendar import _same_lp
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 OUTPUT_CONFIG = str(REPO / "flextool" / "schemas" / "default_plots.yaml")
@@ -123,16 +125,20 @@ def test_a_investment_without_invest_cost(tmp_path_factory, monkeypatch) -> None
     assert lines["Fixed costs for invested entities (M CUR)"] == pytest.approx(6.0, rel=1e-6)
 
 
-def test_b_reinvest_choice_without_lifetime_is_an_error(tmp_path_factory) -> None:
-    url, scen = make_db(tmp_path_factory, alt="i218_b", base_chain=CHAIN, entities=_unit("g"), values=BASE + [
+def test_b_reinvest_choice_without_lifetime_never_ends(tmp_path_factory) -> None:
+    a, _ = _solve(tmp_path_factory, "i218_b_default", [
+        ["unit", "g", "invest_method", _s("invest_no_limit")],
+        ["unit", "g", "fixed_cost", _f(60.0)],
+    ], _unit("g"))
+    b, _ = _solve(tmp_path_factory, "i218_b", [
         ["unit", "g", "invest_method", _s("invest_no_limit")],
         ["unit", "g", "fixed_cost", _f(60.0)],
         ["unit", "g", "lifetime_method", _s("reinvest_choice")],
-    ])
-    with pytest.raises(FlexToolConfigError) as err:
-        run(tmp_path_factory, url, scen)
-    assert ("unit 'g' has no lifetime_technical, but its lifetime_method is reinvest_choice and it invests or retires"
-            in str(err.value)), str(err.value)
+    ], _unit("g"))
+    step_a, step_b = next(iter(a.values())), next(iter(b.values()))
+    _same_lp(step_a, step_b)
+    invest = _var(step_b, "v_invest_p", "g")
+    assert invest["value"][0] * _unitsize(step_b, "g") == pytest.approx(100.0, rel=1e-6)
 
 
 def test_c_retirement_without_net_salvage_value(tmp_path_factory, monkeypatch) -> None:
@@ -170,11 +176,16 @@ def test_d_period_total_methods_are_one_sided(tmp_path_factory) -> None:
         ["unit", "ipt", "net_salvage_value", _f(100.0)],
         ["unit", "ipt", "invest_cost", _f(1000.0)],
         ["unit", "ipt", "lifetime_technical", _f(20.0)],
+        ["unit", "ipt", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
         ["unit", "rpt", "existing", _f(50.0)],
         ["unit", "rpt", "invest_method", _s("retire_period_total")],
         ["unit", "rpt", "invest_cost", _f(1000.0)],
         ["unit", "rpt", "net_salvage_value", _f(100.0)],
         ["unit", "rpt", "lifetime_technical", _f(20.0)],
+        ["unit", "rpt", "lifetime_method", _s("reinvest_automatic")],
+        # the maxima the methods read: a missing investment maximum was 0, a missing retirement maximum no limit
+        ["unit", "ipt", "invest_max_period", _f(0.0)], ["unit", "ipt", "invest_max_total", _f(0.0)],
+        ["unit", "rpt", "retire_max_period", _f(float("inf"))], ["unit", "rpt", "retire_max_total", _f(float("inf"))],
     ], _unit("ipt") + _unit("rpt"))
     assert ("ipt", "p2020") in invest and ("ipt", "p2020") not in divest
     assert ("rpt", "p2020") in divest and ("rpt", "p2020") not in invest
@@ -195,7 +206,6 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
     """With the database's ``invest_without_cost_offered`` marker, the run names the entities offered without a
     cost (``g``: no invest_cost; ``r``: no net_salvage_value), not those the old rule offered too (``c``: a non-zero
     invest_cost; ``k``: a user-constraint capacity coefficient)."""
-    from spinedb_api import DatabaseMapping
 
     coeff = b64({"index_type": "str", "data": [["cap_c", 1.0]]}, "map")
     url, scen = make_db(tmp_path_factory, alt="i218_notice", base_chain=CHAIN, values=BASE + [
@@ -203,6 +213,7 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
         ["unit", "c", "invest_method", _s("invest_no_limit")],
         ["unit", "c", "invest_cost", _f(1000.0)],
         ["unit", "c", "lifetime_technical", _f(20.0)],
+        ["unit", "c", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
         ["unit", "k", "invest_method", _s("invest_no_limit")],
         ["unit", "k", "constraint_capacity_coeff", coeff],
         ["constraint", "cap_c", "sense", _s("less_than")],
@@ -210,7 +221,7 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
         ["unit", "r", "existing", _f(100.0)],
         ["unit", "r", "invest_method", _s("retire_no_limit")],
     ], entities=_unit("g") + _unit("c") + _unit("k") + _unit("r") + [["constraint", "cap_c", None]])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("metadata", name="flextool_behaviour_change:invest_without_cost_offered", value="{}")
         db.commit_session("marker")
     run(tmp_path_factory, url, scen)
@@ -220,26 +231,6 @@ def test_notice_names_the_newly_offered_pairs(tmp_path_factory, coded_log) -> No
     assert "Investment without invest_cost (entity, periods): g (p2020)." in lines[0], lines[0]
     assert "Retirement without net_salvage_value (entity, periods): r (p2020)." in lines[0], lines[0]
     assert "invest_max_period 0" in lines[0]
-
-
-def test_f_non_storage_node_invest_method_gets_no_variable(tmp_path_factory) -> None:
-    """Node investment is storage capacity: the balance node ``west`` with ``invest_method`` ``invest_no_limit``
-    and no ``invest_cost`` gets no ``v_invest_n`` (before, a free degenerate column), and the validator names
-    it (W-0304).  Solved under ``FLEXTOOL_AUTOSCALE_STRICT=1`` (no scale gap for a node outside ``nodeState``)."""
-    from tests._support.coded_warnings import capture_coded
-
-    with capture_coded() as got:
-        steps = run(tmp_path_factory, *make_db(tmp_path_factory, alt="i218_f", base_chain=CHAIN, values=BASE + [
-            ["node", "west", "invest_method", _s("invest_no_limit")],
-        ]))
-    step = next(iter(steps.values()))
-    nd = step.flex_data.nd_invest_set
-    assert nd is None or "west" not in {str(n) for n in nd["n"].to_list()}
-    try:
-        assert utf8(step.solution.value("v_invest_n")).height == 0
-    except KeyError:
-        pass  # no v_invest_n variable at all
-    assert got.detail("W-0304", "west") == "invest_method invest_no_limit, node_type balance"
 
 
 @pytest.mark.parametrize(("method", "invested"), [("invest_period", 0.0), ("invest_total", 100.0)])

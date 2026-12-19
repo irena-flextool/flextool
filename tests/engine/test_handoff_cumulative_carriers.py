@@ -1,11 +1,6 @@
-"""Δ.11 — hand-checked parity for the ``cum_sim_hours`` and
-``cumulative_commodity`` SolveHandoff carriers.
-
-These two carriers were "left unfilled" in the original Δ.1 split
-(``build_handoff_from_solution`` only propagated them through the
-workdir CSV / prior-handoff path).  The Δ.11 task-spec required us
-either to find a fixture exercising them OR construct a hand-checked
-fixture and verify the extraction.
+"""Hand-checked parity for the simulated hours and the ladder purchases a solve realizes: its parts
+(``realized_increments``, quantities ``sim_hours`` and ``commodity``) of the running totals of the run's realized
+timeline, read by the next solves as ``handoff/cum_sim_hours`` and ``handoff/cumulative_commodity``.
 
 The ``work_commodity_ladder_cumulative`` fixture is the natural test:
 
@@ -14,7 +9,7 @@ The ``work_commodity_ladder_cumulative`` fixture is the natural test:
     - tier 1: 20 €/MWh capped at 1,000,000 MWh cumulative,
     - tier 2: 25 €/MWh capped at 1,000,000 MWh cumulative,
     - tier 3: 30 €/MWh, +∞ cap (absorbs overflow).
-* Single solve → no prior_handoff; the carriers are this-roll-only.
+* Single solve: the totals after it are its own parts.
 
 Hand-derivation
 ---------------
@@ -57,7 +52,8 @@ import pytest
 
 from polar_high import Problem
 from flextool.engine import build_flextool
-from flextool.engine.preprocess.flex_data import build_handoff_from_solution
+from flextool.engine.preprocess.flex_data._realized_totals import realized_increments
+from flextool.engine.solve._realized_timeline import add_totals
 from tests._support.load import clone_provider, load_scenario
 
 pytestmark = pytest.mark.solver
@@ -70,17 +66,16 @@ SCENARIO = "coal_ladder_cumulative"
 @pytest.fixture(scope="module")
 def _fixture(scenario_run):
     """Solve ``coal_ladder_cumulative`` once and return
-    ``(sol, handoff, run, data, provider)``.
+    ``(sol, increments, run, data, provider)``.
 
     The same scenario is used by ``test_flex_commodity_ladder_cumulative``
     for objective-level parity; here we focus on the carrier extraction.
 
     The production call pair: the FlexData is rebuilt with the step's
     provider (a clone, so the session-cached provider is never touched) and
-    the handoff is built from the same provider, with ``flex_data=`` (the
-    carrier extraction reads ``p_step_duration`` from the in-memory frame),
-    as the cascade passes them.  ``work_folder`` is the run's empty load
-    folder: the builder reads its inputs from the provider.
+    the realized parts are measured from the same provider and FlexData, as
+    the cascade passes them.  ``work_folder`` is the run's empty load
+    folder: the extraction reads its inputs from the provider.
     """
     run = scenario_run(SCENARIO)
     provider = clone_provider(run.last.provider)
@@ -89,18 +84,15 @@ def _fixture(scenario_run):
     build_flextool(pb, data)
     sol = pb.solve()
     assert sol.optimal, "LP must be optimal for the carrier extraction"
-    handoff = build_handoff_from_solution(
-        sol, run.load_folder, "y2020_2day_dispatch",
-        prior_handoff=run.last.prior_handoff, flex_data=data, provider=provider,
-    )
-    return sol, handoff, run, data, provider
+    increments = realized_increments(data, sol, provider=provider, work_folder=run.load_folder)
+    return sol, increments, run, data, provider
 
 
 def test_cum_sim_hours_extracted_from_workdir(_fixture):
     """``cum_sim_hours[p2020] == 48`` (Σ step_duration over realized
     timesteps)."""
-    _sol, handoff, _run, _data, _provider = _fixture
-    carrier = handoff.cum_sim_hours
+    _sol, increments, _run, _data, _provider = _fixture
+    carrier = increments["sim_hours"]
     assert carrier is not None, (
         "cum_sim_hours must be populated for a fixture with "
         "realized_dispatch + p_step_duration")
@@ -128,8 +120,8 @@ def test_cumulative_commodity_extracted_from_v_trade(_fixture):
     demand exceeds even their combined cap, so tiers 1 and 2 both
     saturate and the rest spills into the (excluded) tier 3.
     """
-    sol, handoff, _run, _data, _provider = _fixture
-    carrier = handoff.cumulative_commodity
+    sol, increments, _run, _data, _provider = _fixture
+    carrier = increments["commodity"]
     assert carrier is not None, (
         "cumulative_commodity must be populated for a fixture with "
         "v_trade + ci_ladder_cumulative")
@@ -177,30 +169,21 @@ def test_cumulative_commodity_extracted_from_v_trade(_fixture):
             f"carrier={got}, expected={exp_v}")
 
 
-def test_cumulative_carriers_propagate_with_prior_handoff(_fixture):
-    """Δ.11 — verify the chain accumulator: ``carrier_n =
-    prior_n−1 + this_roll_n``.
+def test_running_totals_add_the_solve_part_to_earlier_ones(_fixture):
+    """The running total adds the solve's part to what earlier solves realized: ``total_n = total_n−1 + part_n``.
 
-    Pass an artificial prior_handoff with non-zero
-    ``cum_sim_hours`` and ``cumulative_commodity`` carriers; the
-    extractor must add this-roll's contribution on top.
+    An earlier solve realized 100 simulated hours in p2019 and bought 12 MWh on (coal, 1, p2019); the totals after
+    this solve hold those and its own part on top.
     """
-    sol, _handoff, run, data, provider = _fixture
-    # Prior carries 100 simulated hours in p2019 and 12 mwh on (coal, 1, p2019).
-    from flextool.engine.solve._handoff import SolveHandoff
-    prior = SolveHandoff(
-        cum_sim_hours=pl.DataFrame(
-            [("p2019", 100.0)], schema=["period", "p_ladder_cum_sim_hours"], orient="row"),
-        cumulative_commodity=pl.DataFrame(
-            [("coal", 1, "p2019", 12.0)],
-            schema=["commodity", "tier", "period", "p_ladder_cum_realized_mwh"], orient="row"),
-    )
-    handoff2 = build_handoff_from_solution(
-        sol, run.load_folder, "y2020_2day_dispatch",
-        prior_handoff=prior, flex_data=data, provider=provider)
+    sol, increments, _run, _data, _provider = _fixture
+    earlier_hours = pl.DataFrame([("p2019", 100.0)], schema=["period", "p_ladder_cum_sim_hours"], orient="row")
+    earlier_mwh = pl.DataFrame([("coal", "1", "p2019", 12.0)],
+                               schema=["commodity", "tier", "period", "p_ladder_cum_realized_mwh"], orient="row")
+    sim_hours = add_totals("sim_hours", [earlier_hours, increments["sim_hours"]])
+    commodity = add_totals("commodity", [earlier_mwh, increments["commodity"]])
     # cum_sim_hours: prior p2019=100 carried; this-roll p2020=48 added.
     csh = {r["period"]: float(r["p_ladder_cum_sim_hours"])
-              for r in handoff2.cum_sim_hours.iter_rows(named=True)}
+              for r in sim_hours.iter_rows(named=True)}
     assert csh.get("p2019") == 100.0, (
         f"prior cum_sim_hours[p2019]=100 must carry forward; got {csh.get('p2019')}")
     assert abs(csh.get("p2020", 0.0) - 48.0) < 1e-9, (
@@ -211,7 +194,7 @@ def test_cumulative_carriers_propagate_with_prior_handoff(_fixture):
     # (hand-derived the same way as test_cumulative_commodity_extracted_from_v_trade)
     # rather than a hard-coded MWh literal.
     cc = {(r["commodity"], int(r["tier"]), r["period"]): float(r["p_ladder_cum_realized_mwh"])
-              for r in handoff2.cumulative_commodity.iter_rows(named=True)}
+              for r in commodity.iter_rows(named=True)}
     assert cc.get(("coal", 1, "p2019")) == 12.0, (
         f"prior commodity p2019 row must carry; got {cc.get(('coal', 1, 'p2019'))}")
     this_roll_tier1 = (

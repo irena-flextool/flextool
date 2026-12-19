@@ -5,7 +5,7 @@ defaults are ``NULL`` with the v78 step commit, as on files upgraded before 4.6.
 
 - shipped members, from ``spinedb_schema.json``: ``unit.conversion_method`` = constant_efficiency,
   ``solve.solve_mode`` = single_solve, ``node.storage_binding_method`` = bind_forward_only,
-  ``node.storage_start_end_method`` = fix_nothing; all four had a member default in the v25 template (bug-reachable);
+  ``storage.storage_start_end_method`` = fix_nothing; all four had a member default in the v25 template (bug-reachable);
   ``unit.end_of_life_method`` (example name below) is not in the v25 template;
 - storage: the v77 rule (``classify_storage_default`` docstring) with the old default fix_start writes fix_start in
   the alternative that gives a node's own start value, for a node with no stored method in some scenario, unless
@@ -14,7 +14,9 @@ defaults are ``NULL`` with the v78 step commit, as on files upgraded before 4.6.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import sqlite3
 import subprocess
@@ -30,10 +32,10 @@ from tests.update_flextool._value_list_cases import (add_commit, clear_defaults,
                                                      member_id, repair_part_b, sql)
 
 SCHEMAS = Path(__file__).resolve().parents[2] / "flextool" / "schemas"
-THREE = ["unit.conversion_method", "solve.solve_mode", "node.storage_binding_method"]
+THREE = ["unit.conversion_method", "solve.solve_mode", "storage.storage_binding_method"]
 SHIPPED = {"unit.conversion_method": "set:constant_efficiency", "solve.solve_mode": "set:single_solve",
-           "node.storage_binding_method": "set:bind_forward_only"}
-STORAGE = "node.storage_start_end_method"
+           "storage.storage_binding_method": "set:bind_forward_only"}
+STORAGE = "storage.storage_start_end_method"
 
 
 def _sha(path: Path) -> str:
@@ -105,11 +107,11 @@ def test_w0490_hit_empty_invest_defaults_are_part_b(tmp_path, schema_db_url) -> 
     ``cumulative_limits``, so part A leaves them; each is one part B suspect, "no sign of the bug" (``make_hit`` has
     no fingerprint commit); the group default (``not_active`` in its own list) is no suspect."""
     case = make_hit(tmp_path, schema_db_url)
-    clear_defaults(case.path, ["unit.invest_method", "connection.invest_method", "node.invest_method"], None)
+    clear_defaults(case.path, ["unit.invest_method", "connection.invest_method", "storage.invest_method"], None)
     _, found = _all(case.path, tmp_path)
     assert len({s.item for s in found}) == len(found) == 3
     assert sorted((s.cls, s.label, s.suggestion, s.part_b) for s in found) == [
-        (cls, ldr.NO_SIGN, "set:not_allowed", True) for cls in ("connection", "node", "unit")]
+        (cls, ldr.NO_SIGN, "set:not_allowed", True) for cls in ("connection", "storage", "unit")]
 
 
 def test_storage_suspects(tmp_path, schema_db_url) -> None:
@@ -118,12 +120,12 @@ def test_storage_suspects(tmp_path, schema_db_url) -> None:
     its start added after the upgrade.  C: stored method fix_nothing in base → no candidate.  D: start in base,
     fix_nothing in low: candidate in s1 only, but the write makes base D's method in s2 too, where it started free
     (low's fix_nothing) and would be fixed → not kept."""
-    before = [("node", "A", "storage_state_start", "base", 0.5), ("node", "C", "storage_state_start", "base", 0.5),
-              ("node", "C", "storage_start_end_method", "base", "fix_nothing"),
-              ("node", "D", "storage_state_start", "base", 0.5),
-              ("node", "D", "storage_start_end_method", "low", "fix_nothing")]
+    before = [("storage", "A", "storage_state_start", "base", 0.5), ("storage", "C", "storage_state_start", "base", 0.5),
+              ("storage", "C", "storage_start_end_method", "base", "fix_nothing"),
+              ("storage", "D", "storage_state_start", "base", 0.5),
+              ("storage", "D", "storage_start_end_method", "low", "fix_nothing")]
     case = make_lost_defaults(tmp_path, [STORAGE], schema_db=schema_db_url, before=before,
-                              after=[("node", "B", "storage_state_start", "base", 0.3)],
+                              after=[("storage", "B", "storage_state_start", "base", 0.3)],
                               scenarios={"s1": ["base"], "s2": ["low", "base"]})
     _, found = _all(case.path, tmp_path)
     storage = {s.entity: s for s in found if s.kind == ldr.STORAGE_KIND}
@@ -135,7 +137,7 @@ def test_storage_suspects(tmp_path, schema_db_url) -> None:
         assert (s.item, s.alternative, s.parameter, s.current, s.label, s.suggestion, s.reason) == (
             f"sn:{entity[name]}:{base}", "base", "storage_start_end_method", "", label, None, ldr.STORAGE_NOTE)
         assert not s.certain and s.context.scenarios == ("s1", "s2")
-    assert "keeps this node's start fixed" in storage["A"].evidence
+    assert "keeps this storage's start fixed" in storage["A"].evidence
     assert _defaults(found)[STORAGE].suggestion == "set:fix_nothing"
     # no v77 commit or no fingerprint: no storage suspects
     for kwargs in ({"v77": False}, {"fingerprint": False}):
@@ -145,6 +147,45 @@ def test_storage_suspects(tmp_path, schema_db_url) -> None:
                                    scenarios={"s1": ["base"]}, **kwargs)
         _, found = _all(other.path, folder)
         assert [s.kind for s in found] == [vs.DEFAULT]
+
+
+def test_storage_suspects_judge_a_node_start_by_when_it_was_set(tmp_path) -> None:
+    """A database that really went through the upgrades: at data version 76 storage node A has its start 0.5 in
+    base and the node ``storage_start_end_method`` default cannot be read (``NULL``, the bug), and the file has the
+    fingerprint; the upgrade to 84 runs v77 on it, then the default is emptied again (as v78 did on real files) and
+    storage node B gets a start 0.3; then the upgrade to 85 copies the starts to the storages A and B, with the
+    copy's commit.  The evidence is the node row's: A was set before v77 (an unaffected database fixes its start,
+    results change), B after it."""
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.initialize_database import initialize_database
+    from tests.update_flextool._value_list_cases import FINGERPRINT, FINGERPRINT_DATE, VERSION_PREFIX, write_items
+
+    path = tmp_path / "lineage.sqlite"
+    url = f"sqlite:///{path}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
+        migrate_database(url, up_to=76)
+    add_commit(path, FINGERPRINT, FINGERPRINT_DATE)
+    add_commit(path, VERSION_PREFIX + "22", FINGERPRINT_DATE)
+    clear_defaults(path, ["node.storage_start_end_method"], None)
+    write_items(path, [("node", "A", "node_type", "base", "storage"), ("node", "A", "storage_state_start", "base", 0.5)],
+                {"s1": ["base"]})
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url, up_to=84)
+    clear_defaults(path, ["node.storage_start_end_method"], None)
+    write_items(path, [("node", "B", "node_type", "base", "storage"), ("node", "B", "storage_state_start", "base", 0.3)])
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url)
+    v85 = sql(path, "SELECT MAX(id) FROM \"commit\" WHERE comment LIKE 'v85:%'")[0][0]
+    copied = sql(path, "SELECT DISTINCT pv.commit_id FROM parameter_value pv JOIN parameter_definition pd ON "
+                       "pd.id = pv.parameter_definition_id JOIN entity_class ec ON ec.id = pd.entity_class_id "
+                       "WHERE ec.name = 'storage' AND pd.name = 'storage_state_start'")
+    assert copied == [(v85,)]  # the storage rows are the v85 copy
+    _, found = _all(path, tmp_path)
+    storage = {s.entity: s for s in found if s.kind == ldr.STORAGE_KIND}
+    assert {name: s.label for name, s in storage.items()} == {"A": ldr.STORAGE_FIXED, "B": ldr.STORAGE_LATER}
+    assert (storage["A"].cls, storage["A"].parameter) == ("storage", "storage_start_end_method")
 
 
 def test_old_storage_default_is_the_v25_shipped_default() -> None:
@@ -174,8 +215,17 @@ def test_empty_shipped_defaults_over_the_full_table(tmp_path, schema_db_url) -> 
         return {(c, n) for c, n, d, lst, *_ in data["parameter_definitions"] if lst and d in lists.get(lst, [])}
     current = member_defaults("spinedb_schema.json")
     assert set(ldr.reference()) == current
-    assert ldr.bug_reachable() == current & member_defaults("pre_v26/flextool_template_v25.json")
-    assert len(ldr.bug_reachable()) == 21
+    v25 = member_defaults("pre_v26/flextool_template_v25.json")
+    # The storage method defaults were node definitions in the v25 template; data version 85 moved them, and data
+    # version 86 renamed storage_nested_fix_method to storage_nested_method.
+    moved = {("storage", n) for c, n in v25 if c == "node" and ("node", n) not in current}
+    if ("storage", "storage_nested_fix_method") in moved:
+        moved.add(("storage", "storage_nested_method"))
+    assert {("storage", "storage_start_end_method"), ("storage", "storage_binding_method"),
+            ("storage", "invest_method")} <= moved
+    assert ldr.bug_reachable() == current & (v25 | moved)
+    # 20 since data version 87 removed group.share_loss_of_load (member default no, in the v25 template too).
+    assert len(ldr.bug_reachable()) == 20
 
 
 def test_module_imports_only_the_standard_library() -> None:
@@ -269,9 +319,32 @@ def test_note_record_hash_covers_the_full_empty_set(tmp_path, schema_db_url) -> 
         out = repair_part_b(case.path, tmp_path / keep[0] / "out.sqlite", keep=keep)
         assert ldr.list_defaults_lost_ro(out) is None, keep
     held = make_lost_defaults(tmp_path, [STORAGE], schema_db=schema_db_url, name="held.sqlite",
-                              before=[("node", "A", "storage_state_start", "base", 0.5)], scenarios={"s1": ["base"]})
+                              before=[("storage", "A", "storage_state_start", "base", 0.5)], scenarios={"s1": ["base"]})
     out = repair_part_b(held.path, tmp_path / "held_out" / "out.sqlite", skip_storage=True)
     assert ldr.list_defaults_lost_ro(out) == ldr.LostDefaults((STORAGE,), _hash([STORAGE]))
+
+
+def test_a_repair_recorded_before_v85_still_ends_the_note(tmp_path, v84_schema_db_url) -> None:
+    """A data version 84 database with the fingerprint and the empty defaults ``node.storage_binding_method`` and
+    ``solve.solve_mode``, repaired with both kept: its part B record carries the hash of those two names.  v85
+    copies the empty node default to ``storage``, so the empty set reads ``solve.solve_mode``,
+    ``storage.storage_binding_method``; the record still covers it and the note stays off.  A record of another
+    empty set does not."""
+    from flextool.update_flextool.db_migration import migrate_database
+    from flextool.update_flextool.value_list_history import REPAIR_COMMIT
+
+    kept = ["node.storage_binding_method", "solve.solve_mode"]
+    for name, recorded, note in (("kept.sqlite", kept, False), ("other.sqlite", ["solve.solve_mode"], True)):
+        case = make_lost_defaults(tmp_path, kept, schema_db=v84_schema_db_url, name=name)
+        commit = add_commit(case.path, REPAIR_COMMIT, "2026-01-05")
+        sql(case.path, "INSERT INTO metadata (name, value, commit_id) VALUES (?, ?, ?)",
+            (ldr.PART_B_RECORD_KEY, ldr.part_b_record_value("2026-01-05", 0, 2, 0, _hash(recorded)), commit))
+        with contextlib.redirect_stdout(io.StringIO()):
+            migrate_database(f"sqlite:///{case.path}")
+        with contextlib.closing(sqlite3.connect(case.path)) as con:
+            assert ldr.empty_shipped_defaults(con) == ["solve.solve_mode", "storage.storage_binding_method"]
+        lost = ldr.list_defaults_lost_ro(case.path)
+        assert (lost is not None) is note, name
 
 
 def test_note_at_run_start(tmp_path, schema_db_url) -> None:
@@ -280,7 +353,7 @@ def test_note_at_run_start(tmp_path, schema_db_url) -> None:
     from flextool.run_warnings.registry import NOTE, WARNINGS
     from tests._support.coded_warnings import capture_coded
 
-    case = make_lost_defaults(tmp_path, TWO + [STORAGE, "node.invest_method"], schema_db=schema_db_url)
+    case = make_lost_defaults(tmp_path, TWO + [STORAGE, "storage.invest_method"], schema_db=schema_db_url)
     repaired = repair_part_b(case.path, tmp_path / "out" / "lost_repaired.sqlite")
     from flextool.cli import cmd_repair_value_list as cli
 
@@ -298,9 +371,9 @@ def test_note_at_run_start(tmp_path, schema_db_url) -> None:
     with capture_coded() as got:
         ldr.note_at_run_start(f"sqlite:///{case.path}")
     (call,) = got.calls
-    assert call.names == [STORAGE, "node.invest_method", "solve.solve_mode", "unit.conversion_method"]
-    assert got.printed == ["Note: defaults emptied by an old upgrade (4 cases, e.g. 'node.storage_start_end_method', "
-                           "'node.invest_method', 'solve.solve_mode') [W-0491]"]
+    assert call.names == [STORAGE, "solve.solve_mode", "storage.invest_method", "unit.conversion_method"]
+    assert got.printed == ["Note: defaults emptied by an old upgrade (4 cases, e.g. 'storage.storage_start_end_method', "
+                           "'solve.solve_mode', 'storage.invest_method') [W-0491]"]
 
 
 def test_a_failing_w0490_check_does_not_stop_w0491(tmp_path, monkeypatch) -> None:

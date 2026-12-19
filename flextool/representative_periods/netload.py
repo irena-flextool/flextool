@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from flextool.representative_periods._built_in_storages import node_label
 from flextool.representative_periods.netload_inputs import NetloadInputs
 
 # Series / availability whose scale is below this are treated as carrying no
@@ -125,7 +126,7 @@ def demand_match_default_caps(
             lookup = _series_lookup(ts)
             if not _covers(lookup, timestep_keys):
                 print(
-                    f"  Net-load: skipping inflow of node '{node}' "
+                    f"  Net-load: skipping inflow of {node_label(node, inputs.labels)} "
                     f"(demand-match): does not cover all used timesteps."
                 )
                 continue
@@ -310,7 +311,7 @@ def build_netload_matrix(
                 lookup = _series_lookup(ts)
                 if not _covers(lookup, used_keys):
                     print(
-                        f"  Net-load: skipping inflow of node '{node}': "
+                        f"  Net-load: skipping inflow of {node_label(node, inputs.labels)}: "
                         f"does not cover all used timesteps."
                     )
                     continue
@@ -345,7 +346,8 @@ def build_netload_matrix(
                 f"  Net-load: aggregation unit '{group}' has VRE capacity but "
                 f"no demand (time-varying or scalar) — its net load is pure "
                 f"negative VRE. Define a region-group "
-                f"(use_for_representative_periods) to co-locate demand and VRE."
+                f"(use_for_representative_periods, in the database extension "
+                f"complex_solves) to co-locate demand and VRE."
             )
 
         series = demand - vre_supply

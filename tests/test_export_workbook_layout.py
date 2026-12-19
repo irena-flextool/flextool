@@ -12,14 +12,23 @@ from pathlib import Path
 
 import openpyxl
 import pytest
+from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.utils import get_column_letter, range_boundaries
-from spinedb_api import Array, DatabaseMapping, Map, from_database, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
+from flextool.export_to_tabular.formatting import (
+    DescriptionRun,
+    description_cell_value,
+    description_runs,
+    description_unit_field,
+    plain_description,
+)
 from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.update_flextool.initialize_database import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 EXAMPLES_JSON = package_data_path("schemas/canonical_databases/templates_examples.json")
 SCHEMA_JSON = package_data_path("schemas/spinedb_schema.json")
@@ -76,10 +85,12 @@ def _cf_colours(ws, row: int, col: int) -> set[str]:
 
 
 # Header rows and key columns stay visible.  Standard sheets: rows 1..definition row and the columns left of the
-# definition column (unit_c: description, data type, default rows + definition row 4; alternative, unit -> C5).
+# definition column (unit_c: description, data type, default rows + definition row 4; alternative, unit -> C5;
+# price_ladder_annual: description, data type, ladder rows + definition row 4; alternative, commodity, period, tier
+# -> E5).
 # Transposed and stochastic sheets also keep the label column frozen (node_t: 5 header rows, A index, B labels).
 @pytest.mark.parametrize(("sheet", "freeze"), [
-    ("unit_c", "C5"), ("unit_node_c", "F5"), ("node_p", "D5"), ("price_ladder_annual", "E4"),
+    ("unit_c", "C5"), ("unit_node_c", "F5"), ("node_p", "D5"), ("price_ladder_annual", "E5"),
     ("node_t", "C6"), ("model_solve_sequence", "C5"), ("unit_s_availability", "E4"),
     ("connection_node", "A3"), ("scenario", "B3"), ("navigate", None),
 ])
@@ -143,20 +154,115 @@ def test_columns_never_narrower_than_their_names(wb: openpyxl.Workbook) -> None:
                 assert _width(ws, col) >= text_width(name) + 0.7, (sheet, name)
 
 
+def _shown(description: str) -> str:
+    """The text of *description* as the workbook shows it, worked out from the convention: the backticks and ``**``
+    left out, each ``- `` bullet line started with "• "."""
+    return "\n".join("• " + line[2:] if line.startswith("- ") else line
+                     for line in description.replace("`", "").replace("**", "").split("\n"))
+
+
 def test_description_row_and_notes(wb: openpyxl.Workbook, examples_db: Path) -> None:
-    with DatabaseMapping(f"sqlite:///{examples_db}") as db:
+    """The description row shows each description's unit bracket on one line; the full description, its lines
+    kept, the Markdown markers left out and the bullets as "• ", is in the notes on that cell and on the name."""
+    with open_database_mapping(f"sqlite:///{examples_db}") as db:
         description = db.get_parameter_definition_item(
             entity_class_name="unit", name="conversion_method")["description"]
+    assert description.startswith("[choice] ")
+    assert "\n- `constant_efficiency` (default): " in description
+    shown = _shown(description)
+    assert "\n• constant_efficiency (default): " in shown
     ws = wb["unit_c"]
     col = _column_of(ws, 4, "conversion_method")
-    assert ws.row_dimensions[1].height == 60
-    assert ws.cell(row=1, column=col).value == description
-    assert ws.cell(row=1, column=col).alignment.wrap_text
+    assert ws.cell(row=1, column=col).value == "[choice]"
+    # existing: "[MW or count] ...".
+    assert ws.cell(row=1, column=_column_of(ws, 4, "existing")).value == "[MW or count]"
+    assert ws.row_dimensions[1].height is None  # one line
+    assert not ws.cell(row=1, column=col).alignment.wrap_text
     assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
     assert ws.cell(row=1, column=3).fill.fgColor.rgb[-6:] == "FFE699"
     assert ws.cell(row=2, column=col).fill.fgColor.type == "theme"  # data type row stays grey (theme colour)
-    note = ws.cell(row=4, column=col).comment
-    assert note is not None and description in note.text
+    for row in (1, 4):
+        note = ws.cell(row=row, column=col).comment
+        assert note is not None and note.text == f"conversion_method\n\n{shown}", row
+
+
+def _blocks(value: object) -> dict[str, tuple[str | None, bool, float]]:
+    """The runs of a rich-text cell: text -> (font name, bold, size); every run names its font."""
+    assert isinstance(value, CellRichText), value
+    assert all(isinstance(b, TextBlock) for b in value), value
+    return {b.text: (b.font.rFont, bool(b.font.b), b.font.sz) for b in value}
+
+
+def test_description_markdown_is_rich_text(workbook_path: Path, examples_db: Path) -> None:
+    """A short description's Markdown in the reference section's cell: ``**bold**`` runs bold, names in backticks in
+    a monospace font one point smaller (10) than the text (Calibri 11), the markers left out, the ``- `` bullets as
+    "• "; the notes hold the same text, plain, and the description row only "[choice]"."""
+    with open_database_mapping(f"sqlite:///{examples_db}") as db:
+        description = db.get_parameter_definition_item(
+            entity_class_name="storage", name="storage_method")["description"]
+    assert "\n- `round_trip_combined_limit` (default): charge plus discharge stay **within the flow capacity**." in (
+        description)
+    shown = _shown(description)
+    book = openpyxl.load_workbook(workbook_path, rich_text=True)
+    try:
+        ws = book["storage_c"]
+        col = _column_of(ws, 4, "storage_method")
+        assert ws.cell(row=1, column=col).value == "[choice]"
+        assert ws.cell(row=1, column=col).comment.text == ws.cell(row=4, column=col).comment.text == (
+            f"storage_method\n\n{shown}")
+        # The reference section right of the data: parameter | data type | description.
+        ref = next(c for r in ws.iter_rows() for c in r if c.value == "storage_method" and c.column > col)
+        cell = ws.cell(row=ref.row, column=ref.column + 2)
+        value = cell.value
+        # Wrapped in a column 80 wide, at the top of its row.
+        assert cell.alignment.wrap_text and cell.alignment.vertical == "top"
+        assert _width(ws, ref.column + 2) == 80
+        assert str(value) == shown
+        assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in (
+            str(value))
+        blocks = _blocks(value)
+        assert blocks["round_trip_combined_limit"] == ("Consolas", False, 10)
+        assert blocks["within the flow capacity"] == ("Calibri", True, 11)
+        # The runs between them in the workbook's font (Calibri 11, as the cell's).
+        assert blocks[" (default): charge plus discharge stay "] == ("Calibri", False, 11)
+    finally:
+        book.close()
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    # No markers: the plain text, the bullets as "• ".
+    ("[MW] Capacity.\n- Constant or period.", "[MW] Capacity.\n• Constant or period."),
+    ("Plain text.\n\nA paragraph.", "Plain text.\n\nA paragraph."),
+    # A marker without its pair on its line stays as it is.
+    ("[MW] Capacity of `unit.\n- It is ** here.", "[MW] Capacity of `unit.\n• It is ** here."),
+])
+def test_a_description_without_formatting_is_plain_text(description: str, expected: str) -> None:
+    value = description_cell_value(description)
+    assert type(value) is str and value == expected
+    assert plain_description(description) == expected
+
+
+@pytest.mark.parametrize(("description", "expected"), [
+    ("[MW] Flow capacity of one unit.\n- Constant.", "[MW]"),
+    ("[choice] How the storage works.\n- `a`: this.", "[choice]"),
+    # No bracket: the first line, as plain text.
+    ("Which `unit` it is, **always**.\n- Constant.", "Which unit it is, always."),
+])
+def test_description_unit_field(description: str, expected: str) -> None:
+    assert description_unit_field(description) == expected
+
+
+def test_description_runs_split_bold_and_code() -> None:
+    runs = description_runs("[choice] How.\n- `a` (default): **only `b`**, a lone ` stays.")
+    assert runs == [
+        DescriptionRun("[choice] How.\n• ", False, False),
+        DescriptionRun("a", False, True),
+        DescriptionRun(" (default): ", False, False),
+        DescriptionRun("only ", True, False),
+        DescriptionRun("b", True, True),
+        DescriptionRun(", a lone ` stays.", False, False),
+    ]
+    assert plain_description("[choice] How.\n- `a` (default): **only `b`**.") == "[choice] How.\n• a (default): only b."
 
 
 def _plain(value: object) -> object:
@@ -169,12 +275,12 @@ def _plain(value: object) -> object:
 
 
 def _scenario_ranks(url: str) -> dict[tuple[str, str], int]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {(s["scenario_name"], s["alternative_name"]): s["rank"] for s in db.get_scenario_alternative_items()}
 
 
 def _snapshot(url: str) -> tuple[dict, set, dict]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         values = {}
         for p in db.get_parameter_value_items():
             value = _plain(from_database(p["value"], p["type"]))
@@ -244,7 +350,8 @@ def test_units_row_reads_back_the_same(examples_db: Path, workbook_path: Path, t
         for name, unit in expected.items():
             col = _column_of(ws, 4, name)
             assert ws.cell(row=1, column=col).value == unit, name
-            assert ws.cell(row=4, column=col).comment is not None  # the description is in the note
+            # The description is in the notes on the name and on the unit cell.
+            assert ws.cell(row=4, column=col).comment is not None and ws.cell(row=1, column=col).comment is not None
         col = _column_of(ws, 4, "existing")
         assert ws.cell(row=1, column=col).fill.fgColor.rgb[-6:] == "FFF2CC"
         assert not ws.cell(row=1, column=col).alignment.wrap_text
@@ -271,7 +378,7 @@ def test_empty_parameter_groups_start_collapsed(tmp_path: Path) -> None:
     initialize_database(str(RAMP_JSON), str(db))
     out = tmp_path / "ramp.xlsx"
     export_to_excel(f"sqlite:///{db}", str(out))
-    with DatabaseMapping(f"sqlite:///{db}") as mapping:
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
         group_of = {d["name"]: d["parameter_group_name"]
                     for d in mapping.get_parameter_definition_items(entity_class_name="unit")}
     book = openpyxl.load_workbook(out)
@@ -365,7 +472,7 @@ def test_floats_survive_the_workbook_exactly(tmp_path: Path) -> None:
     assert exact != 0.3 and float("%.16g" % third) != third
     db = tmp_path / "floats.sqlite"
     initialize_database(str(SCHEMA_JSON), str(db))
-    with DatabaseMapping(f"sqlite:///{db}") as mapping:
+    with open_database_mapping(f"sqlite:///{db}") as mapping:
         mapping.add_entity(entity_class_name="unit", entity_byname=("u",))
         for name, value in (("existing", exact), ("efficiency", third)):
             v, t = to_database(value)
@@ -483,7 +590,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
         ("profile", ("pr",), "profile"): ("x",),
         ("unit", ("u",), "piecewise_linear_efficiency"): ("period", "load"),
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         for cls, byname in {(c, b) for c, b, _p in values}:
             mapping.add_entity(entity_class_name=cls, entity_byname=byname)
         for (cls, byname, name), value in values.items():
@@ -497,7 +604,7 @@ def test_index_names_survive_the_workbook(tmp_path: Path) -> None:
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         parsed = {(p["entity_class_name"], tuple(p["entity_byname"]), p["parameter_definition_name"]):
                   from_database(p["value"], p["type"]) for p in mapping.get_parameter_value_items()}
     got = {k: _index_name_path(v) for k, v in parsed.items()}
@@ -533,7 +640,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
         ("constraint", ("c1",)): False,
         ("group__node", ("g", "n")): False,
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         mapping.add_alternative(name="off")
         for cls, byname in (("reserve", ("r",)), ("group", ("g",)), ("node", ("n",)), ("node", ("m",)),
                             ("constraint", ("c1",)), ("reserve__upDown__group", ("r", "up", "g")),
@@ -549,7 +656,7 @@ def test_entity_activity_of_every_class_survives_the_workbook(tmp_path: Path) ->
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         got = {(e["entity_class_name"], tuple(e["entity_byname"])): e["active"]
                for e in mapping.get_entity_alternative_items() if e["alternative_name"] == "off"}
         links = {tuple(e["entity_byname"]) for e in mapping.get_entity_items(entity_class_name="group__node")}
@@ -567,7 +674,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
         "piecewise_linear_efficiency": Map(["p2020"], [Map([0.25, 1.0], [0.3, 0.4])]),
         "availability": Map(["f1"], [Map(["t0001"], [Map(["t0001"], [0.9])])]),
     }
-    with DatabaseMapping(url) as mapping:
+    with open_database_mapping(url) as mapping:
         mapping.add_entity(entity_class_name="unit", entity_byname=("u",))
         for name, value in values.items():
             v, t = to_database(value)
@@ -587,7 +694,7 @@ def test_sheet_names_fit_excel(tmp_path: Path) -> None:
     initialize_database(str(SCHEMA_JSON), str(target))
     write_sheet_data_to_db(read_self_describing_excel(str(out)), f"sqlite:///{target}", purge_first=True,
                            keep_entities=True)
-    with DatabaseMapping(f"sqlite:///{target}") as mapping:
+    with open_database_mapping(f"sqlite:///{target}") as mapping:
         got = {p["parameter_definition_name"]: _plain(from_database(p["value"], p["type"]))
                for p in mapping.get_parameter_value_items(entity_class_name="unit")}
     assert got == {name: _plain(value) for name, value in values.items()}

@@ -41,6 +41,7 @@ except (AttributeError, ValueError, OSError):
 from flextool._safe_text import make_printable
 from flextool._mem_sampler import start_mem_sampler
 from flextool.process_outputs.write_outputs import print_solve_summary, resolve_output_settings, write_outputs
+from flextool import project_paths
 from flextool import run_record
 from flextool.cli._console import run_tool
 from flextool.cli._timing import TimingRecorder
@@ -121,7 +122,7 @@ def _start_run_record(*, args, run_options, scenario_name, output_location, outp
     """
     owner = os.environ.pop(run_record.RUN_LOG_OWNER_ENV, None)
     log_capture = "parent" if owner == "1" else "python"
-    parquet_dir = Path(output_location) / "output_parquet" / output_subdir
+    parquet_dir = project_paths.parquet_dir(output_location) / output_subdir
     try:
         rec = run_record.RunRecorder.start(
             parquet_dir=parquet_dir,
@@ -1275,21 +1276,19 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
             last_step.solve_name if last_step else None
         ) or scenario_name
         # A Benders last solve whose final solve (item 287) did not give the whole-model results (final solve
-        # off, or not accepted: W-0572 said so) carries only an invest carrier: no result tables.  With the final
-        # solve accepted (``benders_results == "full"``) the step is an ordinary monolithic one for the writers.
-        if (
-            last_step is not None
-            and getattr(last_step, "is_benders", False)
-            and getattr(last_step, "benders_results", None) != "full"
-        ):
-            from flextool import run_warnings
+        # off: W-0570, or not accepted: W-0572) wrote its investment-only results (``"invest_slice"``): the run's
+        # tables are the earlier solves' and those, without dispatch rows for its periods.  Without them
+        # (``"none"``: no incumbent, or the write failed) there is no table.  With the final solve accepted
+        # (``"full"``) the step is an ordinary monolithic one.
+        _benders_results = (getattr(last_step, "benders_results", None)
+                            if last_step is not None and getattr(last_step, "is_benders", False) else "full")
+        if _benders_results != "full":
             from flextool.engine.solve._benders_final import final_solve_on
-            if final_solve_on(run_options):
-                _reason = "the final solve of the last solve (a Benders solve) was not accepted"
-            else:
+            if not final_solve_on(run_options):
+                from flextool import run_warnings
                 run_warnings.warn("W-0570", solve=wo_solve_name)
-                _reason = "the last solve is a Benders solve whose final solve is off"
-            rec.outputs_skipped(_reason)
+        if _benders_results not in ("full", "invest_slice"):
+            rec.outputs_skipped("the last solve (a Benders solve) has no result to write")
         else:
             try:
                 # Multi-solve (rolling) note: the last step alone would
@@ -1303,6 +1302,10 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 # carries solve labels via parquet filenames + the
                 # ``output_raw/_solve_order.txt`` creation-order manifest.
                 wo_flex_data = last_step.flex_data if last_step else None
+                if _benders_results == "invest_slice":
+                    # The Benders solve has no dispatch: its data realize no dispatch step (as its slices do).
+                    from flextool.engine.output._benders_slice import without_dispatch
+                    wo_flex_data = without_dispatch(wo_flex_data)
                 wo_solution = last_step.solution if last_step else None
                 solve_summary = write_outputs(
                     scenario_name=scenario_name,
@@ -1328,6 +1331,7 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                     ),
                     results_db_url=args.results_db_url,
                     settings_warnings=False,  # shown once, after the run record started
+                    last_solve_investment_only=_benders_results == "invest_slice",
                 )
                 if 'parquet' not in write_methods:
                     rec.outputs_not_requested()
@@ -1365,9 +1369,9 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
     # write_outputs used).
     try:
         _final_csv_dir = (
-            Path(output_location) / 'output_csv' / output_subdir
+            project_paths.csv_dir(output_location) / output_subdir
             if output_subdir else
-            Path(output_location) / 'output_csv'
+            project_paths.csv_dir(output_location)
         )
         timing_recorder.finalize(_final_csv_dir)
     except Exception as _exc:

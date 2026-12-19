@@ -1,5 +1,7 @@
 import pandas as pd
 
+from flextool.process_outputs.out_storage import by_storage, processes_by_storage, to_storage_unit
+
 
 def connection(par, s, v, r, debug):
     """Connection flow for periods and time"""
@@ -63,11 +65,11 @@ def reserves(par, s, v, r, debug):
     """Process reserves for timesteps and periods"""
     results = []
 
-    # Timestep-level reserves
-    results.append((r.reserves_dt, 'process_reserve_upDown_node_dt_eppe'))
+    # Timestep-level reserves; a built-in storage's under its name (its internal connection or units summed).
+    results.append((processes_by_storage(r.reserves_dt, s), 'process_reserve_upDown_node_dt_eppe'))
 
     # Period-level reserves (average)
-    results.append((r.reserves_d, 'process_reserve_average_d_eppe'))
+    results.append((processes_by_storage(r.reserves_d, s), 'process_reserve_average_d_eppe'))
 
     # Reserve price results
     results.append((v.dual_reserve_balance, 'reserve_prices_dt_ppg'))
@@ -76,7 +78,7 @@ def reserves(par, s, v, r, debug):
 
 
 def investment_duals(par, s, v, r, debug):
-    """Additional node results: prices, state, and slacks"""
+    """The effective investment dual of each unit, connection and storage (by its state node)."""
     results = []
 
     # Synthesized effective investment dual per entity type.
@@ -87,15 +89,38 @@ def investment_duals(par, s, v, r, debug):
     if not combined.empty:
         units = [c for c in combined.columns if c in s.process_unit]
         connections = [c for c in combined.columns if c in s.process_connection]
-        nodes = [c for c in combined.columns if c in s.node]
+        # Only a storage's state node is invested in among the nodes: its value is reported under the storage.
+        nodes = [c for c in combined.columns if c in s.node_state]
         if units:
             results.append((combined[units], 'dual_invest_effective_unit_d_e'))
         if connections:
             results.append((combined[connections], 'dual_invest_effective_connection_d_e'))
         if nodes:
-            results.append((combined[nodes], 'dual_invest_effective_node_d_e'))
+            storages = _with_tied_flows(combined, nodes, par, s)
+            storages.columns = by_storage(storages.columns, s, level=storages.columns.name)
+            # Per unit of the storage's capacity (a built-in storage's state node is in its node's unit).
+            storages = to_storage_unit(storages, s, inverse=True)
+            results.append((storages, 'dual_invest_effective_storage_d_e'))
 
     return results
+
+
+def _with_tied_flows(combined: "pd.DataFrame", nodes: list, par, s) -> "pd.DataFrame":
+    """The effective dual of each state node in *nodes*, with that of the flow processes tied to it added.
+
+    A tied built-in storage (``s.storage_tie``, ``model/_storage_ties.py``) invests one unit of each tied process
+    with each unit of energy, so one more unit of the storage is one more unit of all of them: each tied process's
+    value per MW times its unit size, per unit of energy (÷ the state node's unit size), is added to the state
+    node's value per MWh."""
+    out = combined[nodes].copy()
+    tie = getattr(s, "storage_tie", None)
+    if tie is None or not len(tie):
+        return out
+    for process, node in tie:
+        if node in out.columns and process in combined.columns:
+            ratio = float(par.entity_unitsize[process]) / float(par.entity_unitsize[node])
+            out[node] = out[node] + combined[process] * ratio
+    return out
 
 
 def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
@@ -114,6 +139,10 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
       (``maxInvest_period``/``maxInvest_total``/``maxCumulative`` and the
       group ``maxInvestGroup_*`` caps).  Their raw HiGHS dual is NEGATIVE;
       negate → POSITIVE (the cap holds the entity back, so more would help).
+      The units cap ``maxInvest_units`` (``maxInvest_var_bound[_n]``: the
+      units the period and total limits leave) runs parallel to them, so a
+      binding limit's dual may sit on it instead; it is per v_invest unit,
+      so it is divided by ``entity_unitsize`` as (a) is.
     - (c) lower-floor binds — the ``>=`` row duals
       (``minInvest_period``/``minInvest_total``/``minCumulative`` and the
       group ``minInvestGroup_*`` floors).  Their raw dual is POSITIVE;
@@ -170,6 +199,7 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
             df
             for df in (
                 v.dual_maxInvest_period,
+                v.dual_maxInvest_units,
                 v.dual_minInvest_period,
                 v.dual_maxCumulative,
                 v.dual_minCumulative,
@@ -239,6 +269,10 @@ def _synthesize_invest_dual(v, par, s=None) -> "pd.DataFrame":
             if df is None:
                 continue
         entity_duals.append(df.mul(-1.0))
+    # The units cap is per v_invest unit: divide by entity_unitsize (obj/v_invest-unit → obj/MW) as in (a).
+    if not v.dual_maxInvest_units.empty:
+        units_cap = v.dual_maxInvest_units
+        entity_duals.append(units_cap.div(par.entity_unitsize[units_cap.columns]).mul(-1.0))
 
     # (c) Min-side ``>=`` duals: raw > 0 → negate → NEGATIVE.
     for df in (v.dual_minInvest_period, v.dual_minCumulative):
@@ -528,6 +562,28 @@ def slack_variables(par, s, v, r, debug):
     return results
 
 
+#: The parameters of ``group_co2_plan_dt_gp``, in column order (engine.output._co2_plan).
+CO2_PLAN_PARAMETERS = ("planned", "realised", "limit", "limit_total")
+
+
+def co2_plan(par, s, v, r, debug):
+    """The CO2 plan of an upper solve and the limits of the rolls that follow it (``co2_max_nested_method``
+    *cap_from_upper_level*, ``group_co2_plan_dt_gp``, tonnes): rows (solve, period, time), columns (group, parameter):
+    ``planned`` the upper solve's cumulative CO2 of the period at the end of each step, ``realised`` the cumulative
+    realised CO2 of the period at each realised step, ``limit`` what a roll may have emitted in the period by its
+    horizon end (at that step), ``limit_total`` the same for ``co2_max_total`` (represented tonnes).  Each solve
+    keeps its own rows.  Nothing without such a group."""
+    report = getattr(v, "co2_plan_report", None)
+    if report is None or report.height == 0:
+        return []
+    frame = report.to_pandas()
+    wide = frame.pivot_table(index=["solve", "period", "time"], columns=["group", "parameter"], values="value",
+                             aggfunc="last", sort=False)
+    order = [(g, p) for g in dict.fromkeys(frame["group"]) for p in CO2_PLAN_PARAMETERS if (g, p) in wide.columns]
+    wide = wide.reindex(columns=pd.MultiIndex.from_tuples(order, names=["group", "parameter"]))
+    return [(wide.astype(float), 'group_co2_plan_dt_gp')]
+
+
 #: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.model._group_slack.capacity_margin_report).
 CAPACITY_MARGIN_COLUMNS = (
     "margin", "peak_demand", "demand", "requirement", "firm", "vre", "storage_flow", "unit_flow",
@@ -632,8 +688,8 @@ def reserve_requirement(par, s, v, r, debug):
 
     provider = getattr(v, "reserve_group_provider", None)
     if provider is not None and provider.height > 0:
-        results.append((_reserve_wide(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], dt_index),
-                        'nodeGroup_reserve_provider_dt_eegee'))
+        wide = _reserve_wide(provider, [*_RESERVE_GROUP, "process", "node"], ["value"], dt_index)
+        results.append((processes_by_storage(wide, s), 'nodeGroup_reserve_provider_dt_eegee'))
     return results
 
 

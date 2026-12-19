@@ -60,6 +60,7 @@ nav:
     - reference/index.md
     - 'Entities and time structure': reference/entities_and_time.md
     - 'Nodes': reference/nodes.md
+    - 'Storages': reference/storages.md
     - 'Units': reference/units.md
     - 'Connections': reference/connections.md
     - 'Commodities': reference/commodities.md
@@ -85,6 +86,7 @@ nav:
     - 'Performance and solvers': how_to/performance.md
   - Concepts:
     - 'Model outputs': results.md
+    - 'Compliance fees': compliance_fees.md
     - 'Reading results': reading_results.md
     - 'Results catalogue': results_catalogue.md
     - 'Model formulation': formulation.md

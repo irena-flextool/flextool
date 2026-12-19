@@ -68,9 +68,11 @@ The items that actually ship in `.spinetoolbox/project.json` are:
   pulling a new FlexTool version.
 - **Excel input** (Data Connection) — points at a spreadsheet (`example_input.xlsx` by
   default) for the spreadsheet-fed flow.
-- **Read input spreadsheet** (Tool) — runs the `Read tabular data` specification to import
-  the contents of **Excel input** into **Input data**. See
-  [Excel interface](excel_interface.md) for the file format.
+- **Read input spreadsheet** (Tool) — runs the `Read tabular data` specification: it replaces
+  the data of **Input data** by the workbook of **Excel input** (a FlexTool workbook of any
+  version, or a FlexTool 3.x specification workbook), migrated to the current FlexTool data
+  version as the FlexTool window does. See [Excel interface](excel_interface.md) for the file
+  format.
 - **FlexTool location** (Data Connection) — small user-local text file
   (`templates/project_folder.txt`) recording the **project folder** the run
   roots its outputs at. See [Choosing the project folder](#choosing-the-project-folder)

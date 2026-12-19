@@ -64,7 +64,7 @@ def test_defaults_only_hit_gives_four_default_suspects(tmp_path, schema_db_url) 
     _, found = _suspects(case.path, tmp_path)
     assert sorted((s.kind, s.cls, s.current, s.suggestion, s.label, s.list_id) for s in found) == [
         ("default", cls, "cumulative_limits", "set:not_allowed", vs.SHIPPED, case.list_id)
-        for cls in ("connection", "group", "node", "unit")]
+        for cls in ("connection", "group", "storage", "unit")]
     assert all(s.reason == REASON and s.item.startswith("def:") and not s.certain for s in found)
 
 
@@ -77,7 +77,7 @@ def test_null_and_text_defaults(tmp_path, schema_db_url) -> None:
     from flextool.update_flextool import list_default_restore as ldr
 
     case = make_hit(tmp_path, schema_db_url)
-    for cls in ("connection", "node"):
+    for cls in ("connection", "storage"):
         sql(case.path, _DEFAULT, (None, None, cls))
     sql(case.path, _DEFAULT, (b'"cumulative_limits"', "list_value_ref", "unit"))
     a, found = _suspects(case.path, tmp_path)
@@ -85,7 +85,7 @@ def test_null_and_text_defaults(tmp_path, schema_db_url) -> None:
     assert [(s.cls, s.current, s.suggestion, s.keep_text, s.reason) for s in found] == [
         ("unit", "cumulative_limits", "set:not_allowed", "keep cumulative_limits", REASON)]
     assert sorted((s.cls, s.label, s.suggestion, s.part_b) for s in vr.all_suspects(a) if s.part_b) == [
-        ("connection", ldr.NO_SIGN, "set:not_allowed", True), ("node", ldr.NO_SIGN, "set:not_allowed", True)]
+        ("connection", ldr.NO_SIGN, "set:not_allowed", True), ("storage", ldr.NO_SIGN, "set:not_allowed", True)]
 
 
 def test_shipped_default_is_not_a_suspect_and_legacy_values_get_no_suggestion(tmp_path, schema_db_url) -> None:
@@ -96,10 +96,10 @@ def test_shipped_default_is_not_a_suspect_and_legacy_values_get_no_suggestion(tm
     case = make_hit(tmp_path, schema_db_url, legacy=True, before=[("unit", "U1", "base", LEGACY)])
     other = member_id(case.path, "invest_methods", "invest_total")
     sql(case.path, _DEFAULT, (str(other).encode(), "list_value_ref", "connection"))
-    sql(case.path, _DEFAULT, (str(case.r_id).encode(), "list_value_ref", "node"))
+    sql(case.path, _DEFAULT, (str(case.r_id).encode(), "list_value_ref", "storage"))
     _, found = _suspects(case.path, tmp_path)
     assert [(s.kind, s.cls, s.current, s.suggestion) for s in found] == [
-        ("default", "node", "cumulative_limits", "set:not_allowed"),
+        ("default", "storage", "cumulative_limits", "set:not_allowed"),
         ("value", "unit", "cumulative_limits", None)]
     assert found[1].label == vs.LEGACY
 
@@ -195,3 +195,56 @@ def test_no_suspects_without_a_hit(tmp_path, schema_db_url) -> None:
     case = make_hit(tmp_path, schema_db_url, overwrite=False, after=[("unit", "U2", "base", "cumulative_limits")])
     a, found = _suspects(case.path, tmp_path)
     assert (a.state, found) == (vr.NOT_HIT, ())
+
+
+def test_a_node_value_copied_to_its_storage_keeps_its_evidence(tmp_path, v84_schema_db_url) -> None:
+    """A hit at data version 84 whose storage node ``bat`` and unit ``u1`` have ``invest_method`` not_allowed
+    written before the session (they reference R): both certain, set:not_allowed.  The upgrade to 85 copies bat's
+    value to the storage bat with the copy's commit and a new row id; the evidence is still the node row's: certain,
+    and an archive taken before the session matches the node row by its id and commit."""
+    import contextlib
+    import io
+    import shutil
+
+    from flextool.update_flextool.db_migration import migrate_database
+    from tests.update_flextool._value_list_cases import write_items
+
+    schema = tmp_path / "v84.sqlite"
+    shutil.copy2(v84_schema_db_url.removeprefix("sqlite:///"), schema)
+    write_items(schema, [("node", "bat", "node_type", "base", "storage")])
+    archive = tmp_path / "old.sqlite"
+    case = make_hit(tmp_path, schema, archive=archive,
+                    before=[("node", "bat", "base", "not_allowed"), ("unit", "u1", "base", "not_allowed")])
+    _, found = _suspects(case.path, tmp_path / "at84")
+    certain = {(s.cls, s.entity, s.label, s.suggestion) for s in found if s.kind == vs.VALUE}
+    assert certain == {("node", "bat", vs.CERTAIN, "set:not_allowed"), ("unit", "u1", vs.CERTAIN, "set:not_allowed")}
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(f"sqlite:///{case.path}")
+    _, found = _suspects(case.path, tmp_path / "at85")
+    certain = {(s.cls, s.entity, s.label, s.suggestion) for s in found if s.kind == vs.VALUE}
+    assert certain == {("storage", "bat", vs.CERTAIN, "set:not_allowed"),
+                       ("unit", "u1", vs.CERTAIN, "set:not_allowed")}
+    from flextool.update_flextool import value_list_archive as va
+
+    folder = tmp_path / "archived"
+    folder.mkdir()
+    a = vr.analyse(vr.snapshot(case.path, folder))
+    ar = va.read_archive(archive, a)
+    matched = {(s.cls, s.entity): (s.label, s.archive_note) for s in va.apply_archive(a, vs.suspects(a), ar)
+               if s.kind == vs.VALUE}
+    assert (ar.status, ar.same_lineage) == (va.ACCEPTED, True)
+    assert matched[("storage", "bat")] == matched[("unit", "u1")] == (
+        vs.CERTAIN_ARCHIVE, "your old copy has this row with the same commit: it was not_allowed")
+
+
+def test_a_storage_investment_cost_counts_as_invest_cost(tmp_path, schema_db_url) -> None:
+    """A storage's investment cost is ``invest_cost_energy``: its value suspect has an investment cost in its
+    context, as a unit with ``invest_cost``; a storage without one has none."""
+    from tests.update_flextool._value_list_cases import write_items
+
+    case = make_hit(tmp_path, schema_db_url, before=[("storage", "bat", "base", "not_allowed"),
+                                                     ("storage", "free", "base", "not_allowed")])
+    write_items(case.path, [("storage", "bat", "invest_cost_energy", "base", 300.0)])
+    _, found = _suspects(case.path, tmp_path)
+    cost = {s.entity: s.context.invest_cost for s in found if s.kind == vs.VALUE}
+    assert cost == {"bat": True, "free": False}

@@ -53,6 +53,9 @@ class _Canvas:
     def show_message(self, msg):
         self.message = msg
 
+    def available_size_in(self):
+        return None             # not laid out: the configured sizes
+
 
 class _FakeViewer:
     """What ``_display_dispatch_iid`` / ``_display_ramp`` touch, with real Tk variables."""
@@ -88,6 +91,9 @@ class _FakeViewer:
 
     def _ramp_envelope_status(self, scenario, kind, entity):
         return ResultViewer._ramp_envelope_status(self, scenario, kind, entity)
+
+    def _fit_step_plot(self):
+        return ResultViewer._fit_step_plot(self)
 
     def _display_dispatch(self, scenario, group):
         self.dispatch_calls.append(("group", group))
@@ -133,13 +139,19 @@ def test_dispatch_view_keeps_the_dispatch(tk_root, tmp_path, kind):
 
 @pytest.mark.parametrize("kind", ["group", "node"])
 def test_ramp_envelope_view(tk_root, tmp_path, kind):
-    """The envelope over the window: the net-load line 35, gap, −50, gap; the time range is the 4 rows."""
+    """The envelope over the window, for a node as for a node group: the bands stacked, the demand ramp a solid
+    and the net-load ramp a dotted line (not stacked) — the net-load line 35, gap, −50, gap; the time range is the
+    4 rows."""
     fake = _FakeViewer(tk_root, tmp_path, "Ramp envelope")
     ResultViewer._display_dispatch_iid(fake, SCEN, IIDS[kind])
     assert fake._plot_canvas.message is None and not fake.dispatch_calls
     assert fake.time_range == 4
     ax = fake._plot_canvas.figure.axes[0]
-    net = next(ln for ln in ax.get_lines() if ln.get_label() == "Net load ramp").get_ydata()
+    lines = {ln.get_label(): ln for ln in ax.get_lines()}
+    assert lines["Demand ramp"].get_linestyle() == "-" and lines["Net load ramp"].get_linestyle() == ":"
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == [
+        "Connections", "VRE", "Storage", "Units", "Demand ramp", "Net load ramp"]
+    net = lines["Net load ramp"].get_ydata()
     assert net[0] == 35.0 and math.isnan(net[1]) and net[2] == -50.0
     assert "change toward the next step" in ax.get_ylabel()
 

@@ -390,7 +390,7 @@ def test_rename_keeps_at_most_60_characters_and_empty_means_the_number(host):
 
 def test_typing_in_a_dialog_reaches_no_main_window_shortcut(tk_root, host):
     hits: list[str] = []
-    tk_root.bind_all("<Key-e>", lambda _e: hits.append("e"))
+    tk_root.bind("<Key-e>", lambda _e: hits.append("e"))           # the main window's single keys: on its own tag
     tk_root.bind_all("<F9>", lambda _e: hits.append("F9"))
     try:
         dialog = RenameChatDialog(host, "", lambda _name: None)
@@ -402,7 +402,7 @@ def test_typing_in_a_dialog_reaches_no_main_window_shortcut(tk_root, host):
         assert dialog.var.get() == "e"
         dialog.cancel()
     finally:
-        tk_root.unbind_all("<Key-e>")
+        tk_root.unbind("<Key-e>")
         tk_root.unbind_all("<F9>")
 
 

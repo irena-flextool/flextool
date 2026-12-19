@@ -1,5 +1,6 @@
 """Shared helpers for the migration rerun tests: restamp a database, stop a migration after a commit, compare two
-databases item by item, build the v75b seed; patch a name in the migration package."""
+databases item by item, build the v75b seed and the seed data of the clean chains (``conftest.py``); patch a name in
+the migration package."""
 from __future__ import annotations
 
 import contextlib
@@ -244,3 +245,144 @@ def diff(expected: dict, actual: dict) -> list[tuple]:
             out += [(part, key, "present", "<absent>") for key in sorted(set(a) - set(b), key=repr)]
             out += [(part, key, "<absent>", "present") for key in sorted(set(b) - set(a), key=repr)]
     return out
+
+
+#: The last content a migration by FlexTool 4.6.0 or older could commit under an older stamp: data version 82
+#: (4.6.0).  From 4.6.1 each step's commit carries the previous step's stamp, so content above 82 lags its stamp by
+#: at most one step (``SELF_RERUN_STEPS``, the kill tests); content 83 or later under a stamp further behind is a
+#: state no kill can produce, and the legacy cases and the restamp grid stop at 82.
+LEGACY_LAST_CONTENT = 82
+
+
+def seed_data(path: Path, *, base: bool) -> None:
+    """A unit between two nodes, a connection, a group, a reserve, a profile and a commodity, their relations, and a
+    few values in alternative ``a1`` (``coefficient`` 0.5 in, 2.0 out); with *base*, also a ``Base`` alternative."""
+    with open_database_mapping(url_of(path)) as db:
+        db.add_alternative(name="a1")
+        if base:
+            db.add_alternative(name="Base")
+        classes = {c["name"] for c in db.get_items("entity_class")}
+
+        def entity(cls, *names):
+            if cls not in classes:
+                return
+            if len(names) == 1:
+                db.add_entity(entity_class_name=cls, name=names[0])
+            else:
+                db.add_entity(entity_class_name=cls, element_name_list=names)
+
+        for cls, name in [("unit", "u1"), ("node", "n_in"), ("node", "n_out"), ("connection", "c1"), ("group", "g1"),
+                          ("reserve", "r1"), ("profile", "p1"), ("commodity", "fuel")]:
+            entity(cls, name)
+        if "upDown" in classes and not db.get_item("entity", entity_class_name="upDown", name="up"):
+            entity("upDown", "up")
+        for cls, names in [("unit__inputNode", ("u1", "n_in")), ("unit__outputNode", ("u1", "n_out")),
+                           ("connection__node__node", ("c1", "n_in", "n_out")),
+                           ("reserve__upDown__group", ("r1", "up", "g1")), ("node__profile", ("n_in", "p1")),
+                           ("connection__profile", ("c1", "p1")), ("unit__node__profile", ("u1", "n_out", "p1")),
+                           ("group__node", ("g1", "n_in")), ("group__unit", ("g1", "u1")),
+                           ("commodity__node", ("fuel", "n_in"))]:
+            entity(cls, *names)
+        definitions = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
+        for cls, byname, name, value in [
+                ("unit__inputNode", ("u1", "n_in"), "coefficient", 0.5),
+                ("unit__outputNode", ("u1", "n_out"), "coefficient", 2.0),
+                ("unit", ("u1",), "existing", 100.0), ("connection", ("c1",), "existing", 50.0),
+                ("node", ("n_in",), "inflow", -10.0), ("unit__outputNode", ("u1", "n_out"), "ramp_speed_up", 0.5),
+                ("unit__inputNode", ("u1", "n_in"), "ramp_speed_up", 0.3), ("group", ("g1",), "has_inertia", "yes"),
+                ("connection", ("c1",), "is_DC", "yes"), ("unit", ("u1",), "efficiency", 0.4)]:
+            if (cls, name) in definitions:
+                val, typ = to_database(value)
+                db.add_parameter_value(entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                                       alternative_name="a1", value=val, type=typ)
+        db.commit_session("seed data")
+
+
+#: The online seed (plan §5): per case unit ``{unit: (values {param: {alternative: value}}, scenarios {scenario:
+#: [alternative, ...]} lowest rank first)}``.  Each unit is active only in its own alternatives (``unit`` is inactive
+#: by default), so the unit-wide defaults below reach only the unit of a scenario.  uE comes at 80 (its curve's
+#: first version).
+ONLINE_UNITS = {
+    # split times: A_S1 needs up (2), A_S2 up (the default 3) and down (3).
+    "uA": ({"startup_method": {"A_base": "linear"}, "min_uptime": {"A_up": 2.0}, "min_downtime": {"A_down": 3.0}},
+           {"A_S1": ["A_base", "A_up"], "A_S2": ["A_base", "A_down"]}),
+    # online by the binary default in B_S1 (both times); B_off's no_startup keeps it off in B_S2.
+    "uB": ({"min_downtime": {"B_base": 2.0}, "startup_method": {"B_off": "no_startup"}},
+           {"B_S1": ["B_base"], "B_S2": ["B_base", "B_off"]}),
+    # binary, both times; the method in C_scratch is in no scenario.
+    "uC": ({"startup_method": {"C_base": "binary"}, "min_downtime": {"C_base": 2.0},
+            "minimum_time_method": {"C_scratch": "min_uptime"}}, {"C_S": ["C_base"]}),
+    # D_E's method resolves in D_S1 only.
+    "uD": ({"startup_method": {"D_base": "linear"}, "min_downtime": {"D_base": 2.0},
+            "minimum_time_method": {"D_E": "min_downtime"}}, {"D_S1": ["D_base", "D_E"], "D_S2": ["D_base"]}),
+}
+#: The unit-wide defaults of the online seed: a binary startup (online) and a min up time.  Set at 11: steps 1-11
+#: import the pre-v12 templates, which give every definition its template default.
+ONLINE_DEFAULTS = {("unit", "startup_method"): "binary", ("unit", "min_uptime"): 3.0,
+                   ("connection", "startup_method"): "binary"}
+
+
+def online_unit(db, unit: str, values: dict, scenarios: dict) -> None:
+    alternatives = sorted({a for alts in scenarios.values() for a in alts} | {
+        a for by_alt in values.values() for a in by_alt})
+    for alternative in alternatives:
+        db.add_alternative(name=alternative)
+    for scenario, alts in scenarios.items():
+        db.add_scenario(name=scenario)
+        for rank, alternative in enumerate(alts, start=1):
+            db.add_scenario_alternative(scenario_name=scenario, alternative_name=alternative, rank=rank)
+    db.add_entity(entity_class_name="unit", name=unit)
+    db.add_entity(entity_class_name="unit__outputNode", element_name_list=(unit, "n_out"))
+    for alternative in alternatives:
+        db.add_entity_alternative(entity_class_name="unit", entity_byname=(unit,), alternative_name=alternative,
+                                  active=True)
+    for name, by_alt in values.items():
+        for alternative, value in by_alt.items():
+            val, typ = to_database(value)
+            db.add_parameter_value(entity_class_name="unit", entity_byname=(unit,), parameter_definition_name=name,
+                                   alternative_name=alternative, value=val, type=typ)
+
+
+def online_data(path: Path, version: int) -> None:
+    """The online seed's data that comes at *version*: at 0 the units of :data:`ONLINE_UNITS` and connection cX
+    (``binary`` in X_base); at 11 :data:`ONLINE_DEFAULTS`; at 80 uE (``no_startup``, ``piecewise_linear`` with a rising
+    curve, in E_S); at 82 solve sol_roll (branches and ``rolling_window`` in P_base, no method) and sol_sep (branches
+    and ``separate_dispatch``) in P_S."""
+    from tests.update_flextool.test_v83_dispatch_realization_method import _branches
+    from tests.update_flextool.test_v83_minimum_time_method import RISING
+
+    with open_database_mapping(url_of(path)) as db:
+        if version == 0:
+            for unit, (values, scenarios) in ONLINE_UNITS.items():
+                online_unit(db, unit, values, scenarios)
+            db.add_alternative(name="X_base")
+            db.add_entity(entity_class_name="connection", name="cX")
+            val, typ = to_database("binary")
+            db.add_parameter_value(entity_class_name="connection", entity_byname=("cX",), alternative_name="X_base",
+                                   parameter_definition_name="startup_method", value=val, type=typ)
+        elif version == 11:
+            for (cls, name), value in ONLINE_DEFAULTS.items():
+                pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
+                val, typ = to_database(value)
+                db.update_parameter_definition(id=pdef["id"], default_value=val, default_type=typ)
+        elif version == 80:
+            online_unit(db, "uE", {"startup_method": {"E_base": "no_startup"},
+                                    "conversion_method": {"E_base": "piecewise_linear"},
+                                    "piecewise_linear_efficiency": {"E_base": RISING}}, {"E_S": ["E_base"]})
+        elif version == 82:
+            db.add_alternative(name="P_base")
+            db.add_scenario(name="P_S")
+            db.add_scenario_alternative(scenario_name="P_S", alternative_name="P_base", rank=1)
+            for solve, extra in (("sol_roll", ("solve_mode", "rolling_window")),
+                                 ("sol_sep", ("dispatch_realization_method", "separate_dispatch"))):
+                db.add_entity(entity_class_name="solve", name=solve)
+                for name, value in (("stochastic_branches", _branches()), extra):
+                    val, typ = to_database(value)
+                    db.add_parameter_value(entity_class_name="solve", entity_byname=(solve,),
+                                           alternative_name="P_base", parameter_definition_name=name, value=val,
+                                           type=typ)
+        db.commit_session(f"online seed data at {version}")
+
+
+#: The versions after whose step :func:`online_data` adds its later parts.
+ONLINE_STAGES = (11, 80, 82)

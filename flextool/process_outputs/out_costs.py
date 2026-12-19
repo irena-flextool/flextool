@@ -1,6 +1,9 @@
 import pandas as pd
 
 from flextool.process_outputs.calc_costs import lines_by_entity
+from flextool.process_outputs.out_fees import fee_cost_lines
+from flextool.process_outputs.out_market import fix_slack_cost_lines
+from flextool.process_outputs.out_storage import by_storage, storage_flows
 
 
 def shown_lines(lines: pd.DataFrame) -> list[str]:
@@ -77,6 +80,15 @@ def cost_summaries(par, s, v, r, debug):
         costs_dt['downward reserve slack penalty'] = r.costPenalty_reserve_upDown_dt.xs('down', level='updown', axis=1).sum(axis=1)
     except KeyError:
         costs_dt['downward reserve slack penalty'] = 0.0
+    # The last-resort slacks of the fixes of a market design's stages (out_market): a line only in a run that used
+    # one.
+    for line, cost in fix_slack_cost_lines(v, costs_dt.index).items():
+        costs_dt[line] = cost
+    # The compliance fees (out_fees): a line only in a run with a fee, so the tables of the other runs keep their
+    # columns.  Not slack penalties: their own lines.
+    fee_dt, _fee_period = fee_cost_lines(v, par, costs_dt.index)
+    for line, cost in fee_dt.items():
+        costs_dt[line] = cost
 
     results.append((costs_dt, 'costs_dt_p'))
 
@@ -128,6 +140,10 @@ def cost_summaries(par, s, v, r, debug):
     investment_costs['fixed cost invested'] = r.costFixedInvested_d / to_millions
     investment_costs['fixed cost reduction of divestments'] = r.costFixedDivested_d / to_millions
     investment_costs['capacity margin penalty'] = r.costPenalty_capacity_margin_d / to_millions
+    _fee_dt, fee_period = fee_cost_lines(v, par, costs_dt.index, period_index=investment_index)
+    for line, cost in fee_period.items():
+        # A year's fee of the per-period rows (or of a settled limit), discounted like operations.
+        investment_costs[line] = cost.mul(discount_ops.reindex(investment_index)) / to_millions
     investment_costs = investment_costs.fillna(0.0)
 
     # Annualized: every category is the discounted cost divided by the period's discount factor (investment for the
@@ -139,7 +155,7 @@ def cost_summaries(par, s, v, r, debug):
     for line in shown:
         annual_invest_costs[line] = investment_costs[line].div(discount_inv.reindex(investment_index), axis=0)
     for column in ('fixed cost pre-existing', 'fixed cost invested', 'fixed cost reduction of divestments',
-                   'capacity margin penalty'):
+                   'capacity margin penalty', *fee_period):
         annual_invest_costs[column] = investment_costs[column].div(discount_ops.reindex(investment_index), axis=0)
     annual_invest_costs = annual_invest_costs.fillna(0.0)
 
@@ -180,17 +196,19 @@ def cost_summaries(par, s, v, r, debug):
 
 
 def cost_breakdown_by_entity(par, s, v, r, debug):
-    """Per-entity cost break-down at the PERIOD level (unit / connection / node).
+    """Per-entity cost break-down at the PERIOD level (unit / connection / node / storage).
 
     Purely additive over the existing per-entity intermediates in
     ``calc_costs.py``.  Each table mirrors ``cost_summaries`` arithmetic
     EXACTLY, only collapsed per-entity instead of system-wide, so summing a
     per-entity table over its entities reconciles against the system summary
-    (``annualized_costs_d_p`` / ``costs_discounted_d_p``).  Six tables: unit,
-    connection, node — in annualized (M CUR/a) and discounted (M CUR) flavours.
+    (``annualized_costs_d_p`` / ``costs_discounted_d_p``).  Eight tables: unit,
+    connection, node (its balance slack penalties), storage (its state node's
+    other costs, under the storage's name) — in annualized (M CUR/a) and
+    discounted (M CUR) flavours.
 
     Index = (period, entity) MultiIndex with the entity level named
-    'unit'/'connection'/'node'; columns = single level named 'category'.
+    'unit'/'connection'/'node'/'storage'; columns = single level named 'category'.
     PERIOD-LEVEL ONLY — no per-timestep tables (this deliberately avoids the
     CSV writer's positional solve-injection on dt-indexed frames).
 
@@ -207,10 +225,17 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
     # Entity sets for the three entity types.  Operational/startup/fuel/co2
     # process frames are sliced to the processes of the relevant type; the
     # invest/fixed frames (already per-entity) are sliced the same way.
+    # The node table holds the node-balance slack penalties only; the costs of a storage (its state node's
+    # investment, retirement and fixed-cost lines) are in the storage table, under the storage's name.
+    # A built-in storage's internal connection (its flow part) reports in the storage table, summed with
+    # its state node in each line.
+    storage_processes = list(storage_flows(s).get_level_values('process'))
+    internal = set(storage_processes)
     entity_specs = (
         ('unit', list(s.process_unit), 'unit'),
-        ('connection', list(s.process_connection), 'connection'),
-        ('node', list(s.node_state), 'node'),
+        ('connection', [c for c in s.process_connection if c not in internal], 'connection'),
+        ('node', [], 'node'),
+        ('storage', list(s.node_state) + storage_processes, 'storage'),
     )
 
     def _slice_cols(frame, entities):
@@ -342,6 +367,9 @@ def cost_breakdown_by_entity(par, s, v, r, debug):
             # After future_stack the entity level is the last index level;
             # name the (period, entity) levels explicitly.
             df.index = df.index.set_names(['period', level_name])
+            if kind == 'storage':
+                df.index = by_storage(df.index, s, level='storage')
+                df = df.fillna(0.0).groupby(level=['period', 'storage'], sort=False).sum()
             df = df.fillna(0.0).sort_index()
             key = f'cost_{kind}_{flavour}_d_ec'
             results.append((df, key))
@@ -399,10 +427,16 @@ def CO2(par, s, v, r, debug):
         co2_summary.columns.name = 'scope'
     results.append((co2_summary, 'CO2__'))
 
+    # Whole-model co2 emissions by period (annualized, t/a; summed over the periods with their years represented
+    # they give CO2__)
+    co2_d = r.emissions_co2_d.to_frame(name='model_wide')
+    co2_d.columns.name = 'scope'
+    results.append((co2_d, 'CO2_d'))
+
     # Process co2 emissions (annualized — plot rule 'y' weights by years_represented for horizon totals)
     process_co2 = r.process_emissions_co2_d.groupby(['period']).sum()
     results.append((process_co2, 'process_co2_d_eee'))
 
-    # Group co2 emissions (annualized)
+    # Group co2 emissions (annualized): every group with node members
     results.append((r.group_co2_d, 'CO2_d_g'))
     return results

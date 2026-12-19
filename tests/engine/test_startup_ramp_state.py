@@ -21,7 +21,8 @@ import polars as pl
 import pytest
 
 from tests.engine._lp_rows import coef, row_bounds, row_terms
-from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, make_db, no_ratio_constraint, run, utf8
+from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, b64, build, inactive, make_db, no_ratio_constraint, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -68,8 +69,7 @@ def _reserve_entities_values(r: str, ud: str, group: str, providers: list,
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, [r, ud, p, n], None])
-        vals += [[rel, [r, ud, p, n], "is_enabled", b64("yes", "str")],
-                 [rel, [r, ud, p, n], "max_share", b64(1.0, "float")],
+        vals += [[rel, [r, ud, p, n], "max_share", b64(1.0, "float")],
                  [rel, [r, ud, p, n], "reliability", b64(1.0, "float")]]
     return ents, vals
 
@@ -112,7 +112,7 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_up", b64(0.002, "float")],
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_down", b64(0.002, "float")],
                  ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
-                 ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                 inactive("constraint", "coal_chp_fix"),
                  ["node", "west", "inflow", b64(-250.0, "float")],
                  ["unit", "coal_plant", "startup_method", b64("linear", "str")],
                  ["unit", "coal_plant", "min_load", b64(0.3, "float")],
@@ -263,9 +263,9 @@ def test_single_integer_unit_has_no_start_stop_pair(tmp_path_factory) -> None:
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_up", b64(0.002, "float")],
                  ["unit__inputNode", ["e_boiler", "west"], "ramp_speed_down", b64(0.002, "float")],
                  ["unit", "e_boiler", "conversion_method", b64("constant_efficiency", "str")],
-                 ["constraint", "coal_chp_fix", "is_enabled", b64("no", "str")],
+                 inactive("constraint", "coal_chp_fix"),
                  ["node", "west", "inflow", b64(-250.0, "float")],
-                 ["unit", "e_boiler", "startup_method", b64("integer_fix_in_uc", "str")],
+                 ["unit", "e_boiler", "startup_method", b64("integer", "str")],
                  ["unit", "e_boiler", "min_load", b64(0.2, "float")],
                  ["unit", "e_boiler", "startup_cost", b64(0.0, "float")]])
     entities = _E_BOILER_ENTS + ed
@@ -366,13 +366,13 @@ def test_integer_fake_starts_buy_no_ramp_room(tmp_path_factory) -> None:
     this commit every ramp row carried a flat coefficient-1 ``v_startup`` term regardless of family."""
     url0, scen0 = make_db(tmp_path_factory, alt="c9_cost0",
                           values=_C1_VALUES + _step_demand(100.0, 400.0) + [
-                              ["unit", PLANT, "startup_method", b64("integer_fix_in_uc", "str")],
+                              ["unit", PLANT, "startup_method", b64("integer", "str")],
                               ["unit", PLANT, "startup_cost", b64(0.0, "float")]],
                           base_chain=["init", "west", "coal"])
     step0 = list(run(tmp_path_factory, url0, scen0).values())[-1]
     url1, scen1 = make_db(tmp_path_factory, alt="c9_cost1000",
                           values=_C1_VALUES + _step_demand(100.0, 400.0) + [
-                              ["unit", PLANT, "startup_method", b64("integer_fix_in_uc", "str")],
+                              ["unit", PLANT, "startup_method", b64("integer", "str")],
                               ["unit", PLANT, "startup_cost", b64(1000.0, "float")]],
                           base_chain=["init", "west", "coal"])
     step1 = list(run(tmp_path_factory, url1, scen1).values())[-1]
@@ -406,7 +406,7 @@ def test_room_on_online_capacity(tmp_path_factory) -> None:
     values = no_ratio_constraint() + [
         ["unit", PLANT, "existing", b64(2.0, "float")],
         ["unit", PLANT, "virtual_unitsize", b64(250.0, "float")],
-        ["unit", PLANT, "startup_method", b64("integer_fix_in_uc", "str")],
+        ["unit", PLANT, "startup_method", b64("integer", "str")],
         ["unit__outputNode", [PLANT, "west"], "ramp_method", b64("ramp_limit", "str")],
         ["unit__outputNode", [PLANT, "west"], "ramp_speed_up", b64(0.005, "float")],
         ["unit__outputNode", [PLANT, "west"], "ramp_speed_down", b64(0.005, "float")],
@@ -571,7 +571,6 @@ def test_reserve_only_row_on_online_capacity(tmp_path_factory) -> None:
         ["reserve__upDown__group", grp, "reserve_method", b64("timeseries_only", "str")],
         ["reserve__upDown__group", grp, "penalty_reserve", b64(5000.0, "float")],
         ["reserve__upDown__group", grp, "reservation", b64(40.0, "float")],
-        ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "is_enabled", b64("yes", "str")],
         ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "max_share", b64(1.0, "float")],
         ["reserve__upDown__unit__node", ["ru", "up", PLANT, "west"], "reliability", b64(1.0, "float")],
         ["node", "west", "inflow", b64(-200.0, "float")],
@@ -729,7 +728,6 @@ def test_branch_point_shutdown_share_counted_once(tmp_path_factory) -> None:
 def test_branch_point_shutdown_notice(tmp_path_factory, coded_log, marker) -> None:
     """The mid-horizon branch-point model above: an upgraded database (marker present) prints the behaviour notice
     naming base, the unit whose downward ramp rows meet the branch point; without the marker, nothing."""
-    from spinedb_api import DatabaseMapping
 
     rel = ["base", "elec"]
     vals = [["unit", "base", "startup_method", b64("linear", "str")], ["unit", "base", "min_load", b64(0.4, "float")],
@@ -739,7 +737,7 @@ def test_branch_point_shutdown_notice(tmp_path_factory, coded_log, marker) -> No
                         fixture_json=FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_midhorizon_nreal0.json")
     name = "flextool_behaviour_change:ramp_branch_point_shutdown_once"
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=name, value="77")
             db.commit_session("behaviour-change marker")
     coded_log()

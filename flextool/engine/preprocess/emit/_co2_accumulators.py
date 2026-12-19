@@ -1,4 +1,4 @@
-"""Per-roll CO2 rolling accumulator emission (Gap F close-out).
+"""The CO2 a solve realized: its part of the run's realized CO2 total (``solve._realized_timeline``).
 
 For each realized ``(d, t)`` (``flex_data.realized_dispatch``), per ``v_flow[p, source, sink, d, t]``
 whose ``source`` is a CO2 commodity node — add ``content * value * us * dur * rpw`` (noEff) or that ×
@@ -7,9 +7,8 @@ row whose ``sink`` is a CO2 node — subtract the same flow piece (no slope).  N
 ``co2_content`` is already CO2 tons per MWh (``docs/reference/commodities.md``), the same measure core/'s
 ``co2_max_period`` / ``co2_max_total`` / ``co2_price_eff`` rows use directly — an extra ``/1000`` here
 would silently undercount the carried realized total a thousandfold against what the LP itself counts.
-Attribute to groups via ``group_node``; combine with the prior roll's
-accumulator carried in the Provider under ``K.HANDOFF_CUMULATIVE_CO2``
-(populated by ``_provider_translators.translate_handoff_to_provider``).
+Attribute to groups via ``group_node``.  The run's realized timeline adds the solves' parts up; a later solve
+reads the total realized before it under ``K.HANDOFF_CUMULATIVE_CO2``.
 
 ``min_load_efficiency``'s section term (v_online × section × unitsize, mirroring core/'s
 ``_eff_fuel_input``) is included on the source-side branch when ``flex_data.p_section`` is available;
@@ -127,89 +126,86 @@ def _set_frame(df, *cols: str) -> pl.DataFrame:
 # ---------------------------------------------------------------------------
 
 
-_SCHEMA_OUT = {
-    "group": pl.Utf8, "period": pl.Utf8,
-    "p_co2_cum_realized_tonnes": pl.Float64,
-    "p_co2_cum_realized_represented": pl.Float64,
-}
+def co2_realized_increment(flex_data, sol, *, work_folder: Path,
+                           provider: "object | None" = None) -> "pl.DataFrame | None":
+    """The CO2 the solve realized, ``[group, period, value, represented]`` per CO2-capped group and period: its part of
+    the run's realized CO2 total (``solve._realized_timeline``, quantity ``co2``); None without a capped group or a
+    realized tonne.
 
-
-def compute_co2_rolling_accumulator(
-    flex_data,
-    sol,
-    *,
-    work_folder: Path,
-    prior_cumulative_co2: "pl.DataFrame | None" = None,
-    provider: "object | None" = None,
-    is_dispatch_sibling_parent: bool = False,
-) -> pl.DataFrame:
-    """Native compute of ``co2_cum_realized_tonnes`` for the current solve.
-
-    Returns ``[group, period, p_co2_cum_realized_tonnes, p_co2_cum_realized_represented]``.  Empty
-    frame when no CO2-cap group is active.
-
-    ``p_co2_cum_realized_tonnes`` is the physical tonnes (co2_max_period's carry, divided by the period
-    share there).  ``p_co2_cum_realized_represented`` is the same tonnes in co2_max_total's units: each
-    realized step's tonnes × ``years_represented[d] / period_share[d]`` of THIS (realizing) solve, the
-    weight co2_max_total's LHS gives the step's emissions.  It is computed here because a period finished
-    by an earlier solve of a chain need not be in a later solve's ``p_period_share``, and a chained solve
-    can dispatch a period at a different share.  A realized period that THIS solve has no
-    ``p_period_share`` row for gets a null, which co2_max_total refuses (``_co2_total_cap_with_carry``).
+    ``value`` is the physical tonnes (co2_max_period's carry, divided by the period share there).  ``represented``
+    is the same tonnes in co2_max_total's units: each realized step's tonnes × ``years_represented[d] /
+    period_share[d]`` of THIS (realizing) solve, the weight co2_max_total's LHS gives the step's emissions.  It is
+    computed here because a period finished by an earlier solve of a chain need not be in a later solve's
+    ``p_period_share``, and a chained solve can dispatch a period at a different share.  A realized period that THIS
+    solve has no ``p_period_share`` row for gets a null, which co2_max_total refuses (``_co2_total_cap_with_carry``).
     ``p_years_represented_d`` absent means 1 year per period (its loader's default).
 
-    ``realized_dispatch`` (below) holds no cell of a stochastic fan: the
-    period label (the original period name) has no dispatch and the
-    forecast branches are never realized, so a fan's tonnes come only from
-    the realization solve's own extraction (#59).  A split realization
-    roll's label dispatches its jump under its own name: those realized
-    cells are in ``realized_dispatch`` and their tonnes are carried here.
-
-    ``is_dispatch_sibling_parent`` (#59 fix 3, applied the same way as the
-    commodity-ladder carry): True when THIS solve is the parent of an
-    auto-spawned realized-dispatch sibling (OC1 separate_dispatch).  The
-    sibling re-solves the SAME realized window with its own real
-    objective right after this solve and carries ITS OWN prior roll
-    forward for ``cumulative_co2`` (``_run_model``'s ``ROLL_FORWARD_FIELDS``
-    routes it from the sibling's own previous roll, not from this
-    parent's handoff) — so this parent must add nothing of its own here,
-    or the realized tonnes of those hours would be counted twice.
+    ``realized_dispatch`` (below) holds no cell of a stochastic fan: the period label (the original period name) has
+    no dispatch and the forecast branches are never realized, so a fan's tonnes come only from the realization
+    solve's own extraction (#59).  A split realization roll's label dispatches its jump under its own name: those
+    realized cells are in ``realized_dispatch`` and their tonnes are counted here.
     """
     co2_groups = _read_co2_capped_groups(work_folder, provider=provider)
     if not co2_groups:
-        return pl.DataFrame(schema=_SCHEMA_OUT)
-
-    if is_dispatch_sibling_parent:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
-
+        return None
     cn_co2 = _read_commodity_node_co2(work_folder, provider=provider)
     if cn_co2.height == 0:
-        return pl.DataFrame(schema=_SCHEMA_OUT)
+        return None
+    realized = _set_frame(getattr(flex_data, "realized_dispatch", None), "period", "step")
+    if realized.height == 0:
+        return None
+    realized_dt = (realized
+        .select(alias_to_axis("period", "d"), alias_to_axis("step", "t"))
+        .unique())
+    contrib = _contributions(flex_data, sol, co2_groups, cn_co2, realized_dt)
+    if contrib.height == 0:
+        return None
+    attributed = (contrib.group_by(["g", "period"])
+                  .agg(pl.col("contribution").sum().alias("value"))
+                  .pipe(rename_to_axis, {"g": "group"}))
+    return _with_represented(attributed, flex_data).sort(["group", "period"])
 
+
+def _empty_contributions() -> pl.DataFrame:
+    """The empty ``[g, period, t, contribution]`` frame of :func:`co2_contributions`."""
+    return pl.DataFrame(schema={"g": schema_dtype(None, "g"), "period": schema_dtype(None, "d"),
+                                "t": schema_dtype(None, "t"), "contribution": pl.Float64})
+
+
+def co2_contributions(flex_data, sol, *, work_folder: Path, provider: "object | None" = None,
+                      dt: "pl.DataFrame | None" = None) -> pl.DataFrame:
+    """``[g, period, t, contribution]``: the CO2 tonnes (net of removal) of each solved step of the CO2-capped
+    groups, unaggregated and attributed to groups, measured as :func:`co2_realized_increment` measures the
+    realized carry (flow, section fuel, start-ups, removal; ``timestep_weight`` applied).  ``dt`` (``[d, t]``)
+    restricts the steps; None takes every step of the solve.  Empty when nothing is capped or emitted."""
+    co2_groups = _read_co2_capped_groups(work_folder, provider=provider)
+    if not co2_groups:
+        return _empty_contributions()
+    cn_co2 = _read_commodity_node_co2(work_folder, provider=provider)
+    if cn_co2.height == 0:
+        return _empty_contributions()
+    return _contributions(flex_data, sol, co2_groups, cn_co2, dt)
+
+
+def _contributions(flex_data, sol, co2_groups: set, cn_co2: pl.DataFrame,
+                   dt: "pl.DataFrame | None") -> pl.DataFrame:
+    """The body of :func:`co2_contributions` (groups and CO2 nodes read); empty frame when nothing is emitted."""
     from flextool.engine.output._coarse_flows import var_values
 
     # Every fine step, also of coarse processes (one LP column per coarse step).
     v_flow = var_values(sol, flex_data, "v_flow")
     if v_flow is None or v_flow.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
+        return _empty_contributions()
 
     p_step_duration = _param_frame(
         getattr(flex_data, "p_step_duration", None), "d", "t",
     ).select("d", "t", pl.col("value").alias("dur"))
     if p_step_duration.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
+        return _empty_contributions()
 
     p_rp_weight = _param_frame(
         getattr(flex_data, "p_timestep_weight", None), "d", "t",
     ).select("d", "t", pl.col("value").alias("rpw"))
-
-    realized = _set_frame(
-        getattr(flex_data, "realized_dispatch", None), "period", "step",
-    )
-    if realized.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
-    realized_dt = (realized
-        .select(alias_to_axis("period", "d"), alias_to_axis("step", "t"))
-        .unique())
 
     pss_eff = _set_frame(
         getattr(flex_data, "process_source_sink_eff", None),
@@ -225,7 +221,7 @@ def compute_co2_rolling_accumulator(
         getattr(flex_data, "p_co2_content", None), "c",
     ).select("c", pl.col("value").alias("content"))
     if co2_content.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
+        return _empty_contributions()
 
     us_param = (getattr(flex_data, "p_all_entity_unitsize", None)
                 or getattr(flex_data, "p_unitsize", None))
@@ -263,7 +259,7 @@ def compute_co2_rolling_accumulator(
     pmle = _set_frame(getattr(flex_data, "process_min_load_eff", None), "p")
     if pmle.height > 0 and getattr(flex_data, "p_section", None) is None:
         _logger.warning(
-            "compute_co2_rolling_accumulator: model uses min_load_efficiency "
+            "co2_realized_increment: model uses min_load_efficiency "
             "on %d process(es) but p_section is unavailable; native compute "
             "under-reports their section term (LP cap binds slightly "
             "tighter). Affected: %s",
@@ -271,17 +267,18 @@ def compute_co2_rolling_accumulator(
             sorted(pmle["p"].cast(pl.Utf8).to_list())[:10],
         )
 
-    startup = _startup_contribution(flex_data, sol, realized_dt, cn_co2, co2_content, unitsize, p_rp_weight)
+    startup = _startup_contribution(flex_data, sol, dt, cn_co2, co2_content, unitsize, p_rp_weight)
 
-    # Filter v_flow: realized timesteps × incident to a CO2 node × non-zero.
+    # Filter v_flow: the steps asked for (all without ``dt``) × incident to a CO2 node × non-zero.
     nodes_with_co2 = list(cn_co2["n"].cast(pl.Utf8).unique().to_list())
     vf = (v_flow
         .filter((pl.col("source").is_in(nodes_with_co2))
                 | (pl.col("sink").is_in(nodes_with_co2)))
-        .filter(pl.col("value").abs() > 0.0)
-        .join(realized_dt, on=["d", "t"], how="inner"))
+        .filter(pl.col("value").abs() > 0.0))
+    if dt is not None:
+        vf = vf.join(dt, on=["d", "t"], how="inner")
     if vf.height == 0 and startup.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
+        return _empty_contributions()
 
     # Annotate every row (left joins with default fills).
     def _ljoin(frame, payload, fill, **kw):
@@ -322,7 +319,7 @@ def compute_co2_rolling_accumulator(
                 * pl.col("rpw") * pl.col("slope_used")),
             attr_node=pl.col("source"),
         )
-        .select("attr_node", alias_to_axis("d", "period"), "contribution"))
+        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
 
     # Removal branch (sink ∈ CO2 nodes).
     cn_rem = cn_co2.pipe(rename_to_axis, {"n": "sink", "c": "c_rem"})
@@ -339,7 +336,7 @@ def compute_co2_rolling_accumulator(
                 * pl.col("rpw")),
             attr_node=pl.col("sink"),
         )
-        .select("attr_node", alias_to_axis("d", "period"), "contribution"))
+        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
 
     # Min-load efficiency section fuel (v_online_linear / v_online_integer × section × unitsize),
     # mirroring core/_conversion.py's _eff_fuel_input section_lin / section_int terms: the LP's CO2 cap rows
@@ -351,7 +348,7 @@ def compute_co2_rolling_accumulator(
     # attr_node is an arc endpoint (source / sink) in every producer: the entity-union axis.
     minload = pl.DataFrame(schema={
         "attr_node": schema_dtype(None, "e"), "period": schema_dtype(None, "d"),
-        "contribution": pl.Float64,
+        "t": schema_dtype(None, "t"), "contribution": pl.Float64,
     })
     if pmle.height > 0 and getattr(flex_data, "p_section", None) is not None:
         section_arcs = (pss.filter(pl.col("branch") == "eff").select("p", "source", "sink")
@@ -368,9 +365,9 @@ def compute_co2_rolling_accumulator(
                                        else pl.concat([online_long, vd.select("p", "d", "t", "value")],
                                                        how="vertical"))
             if online_long is not None and online_long.height > 0:
-                online = (online_long
-                    .join(realized_dt, on=["d", "t"], how="inner")
-                    .join(section_arcs, on="p", how="inner"))
+                if dt is not None:
+                    online_long = online_long.join(dt, on=["d", "t"], how="inner")
+                online = online_long.join(section_arcs, on="p", how="inner")
                 if online.height > 0:
                     p_section = _param_frame(flex_data.p_section, "p", "d", "t").select(
                         "p", "d", "t", pl.col("value").alias("section"))
@@ -389,7 +386,7 @@ def compute_co2_rolling_accumulator(
                                 * pl.col("value") * pl.col("section")
                                 * pl.col("us") * pl.col("dur") * pl.col("rpw")),
                             attr_node=pl.col("source"))
-                        .select("attr_node", alias_to_axis("d", "period"), "contribution"))
+                        .select("attr_node", alias_to_axis("d", "period"), "t", "contribution"))
                     if online.height > 0:
                         minload = online
 
@@ -397,49 +394,39 @@ def compute_co2_rolling_accumulator(
         startup = startup.cast({"attr_node": emis.schema["attr_node"], "period": emis.schema["period"]})
     contrib = pl.concat([emis, rem, minload, startup], how="vertical")
     if contrib.height == 0:
-        return _passthrough_prior(prior_cumulative_co2, co2_groups)
+        return _empty_contributions()
 
     # Attribute to groups.
     if gn.height > 0:
-        attributed = (join_aligned(contrib, gn, left_on="attr_node", right_on="n")
-            .group_by(["g", "period"])
-            .agg(pl.col("contribution").sum().alias("value"))
-            .pipe(rename_to_axis, {"g": "group"}))
-    else:
-        # No group_node mapping → fan out to every active group.
-        per_period = (contrib
-            .group_by("period")
-            .agg(pl.col("contribution").sum().alias("value")))
-        attributed = pl.concat(
-            [per_period.with_columns(group=lit_axis(g, "group"))
-             for g in sorted(co2_groups)],
-            how="vertical",
-        ).select("group", "period", "value")
-
-    attributed = _with_represented(attributed, flex_data)
-    return _reweigh_split_periods(_combine_with_prior(attributed, prior_cumulative_co2), flex_data)
+        return (join_aligned(contrib, gn, left_on="attr_node", right_on="n")
+                .select("g", "period", "t", "contribution"))
+    # No group_node mapping → fan out to every active group.
+    return pl.concat(
+        [contrib.with_columns(g=lit_axis(g, "g")) for g in sorted(co2_groups)],
+        how="vertical",
+    ).select("g", "period", "t", "contribution")
 
 
-def _reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
-    """*carrier* with the represented tonnes of each period that the solves of a chain split (item 1042) set to the
-    period's realized tonnes × years_represented / share* of this solve (``core._co2._co2_total_share``): one weight
-    for every hour of the period, the earlier solves' part included, as co2_max_total weighs them."""
+def reweigh_split_periods(carrier: pl.DataFrame, flex_data) -> pl.DataFrame:
+    """*carrier* (``[group, period, value, represented]``) with the represented tonnes of each period that earlier
+    solves realized and this solve only sees (item 1042) set to the period's realized tonnes × years_represented /
+    share* of this solve (``core._co2._co2_total_share``): one weight for every hour of the period, the earlier
+    solves' part included, as this solve's co2_max_total weighs them."""
     from flextool.engine.model.core._co2 import _co2_split_represented, _co2_total_share
 
     split = _co2_total_share(flex_data)
     if split is None or carrier.height == 0:
         return carrier
-    frame = carrier.select(alias_to_axis("group", "g"), alias_to_axis("period", "d"),
-                           pl.col("p_co2_cum_realized_tonnes"), pl.col("p_co2_cum_realized_represented"))
-    redone = _co2_split_represented(frame.select("g", "d", value="p_co2_cum_realized_represented"),
-                                    frame.select("g", "d", value="p_co2_cum_realized_tonnes"), split, flex_data)
-    return carrier.with_columns(p_co2_cum_realized_represented=redone["value"])
+    frame = carrier.select(alias_to_axis("group", "g"), alias_to_axis("period", "d"), "value", "represented")
+    redone = _co2_split_represented(frame.select("g", "d", value="represented"),
+                                    frame.select("g", "d", "value"), split, flex_data)
+    return carrier.with_columns(represented=redone["value"])
 
 
-def _startup_contribution(flex_data, sol, realized_dt: pl.DataFrame, cn_co2: pl.DataFrame,
+def _startup_contribution(flex_data, sol, dt: "pl.DataFrame | None", cn_co2: pl.DataFrame,
                           co2_content: pl.DataFrame, unitsize: pl.DataFrame, p_rp_weight: pl.DataFrame
                           ) -> pl.DataFrame:
-    """``[attr_node, period, contribution]``: the CO2 of the start-up input draws of the realized steps,
+    """``[attr_node, period, t, contribution]``: the CO2 of the start-up input draws of the steps ``dt`` (all without),
     ``co2_content[c] · v_startup[p,d,t] · startup_energy[p,n,d] · unitsize[p] · timestep_weight[d,t]`` at the
     start-up node n of a CO2-bearing commodity c (the core._conversion._startup_draw term of the CO2 caps: an event, no step
     duration).  A coarse process's start-up stays at the first fine step of its coarse step (``var_values``
@@ -448,7 +435,7 @@ def _startup_contribution(flex_data, sol, realized_dt: pl.DataFrame, cn_co2: pl.
     from flextool.engine.output._coarse_flows import var_values
 
     empty = pl.DataFrame(schema={"attr_node": schema_dtype(None, "e"), "period": schema_dtype(None, "d"),
-                                 "contribution": pl.Float64})
+                                 "t": schema_dtype(None, "t"), "contribution": pl.Float64})
     pn = getattr(flex_data, "process_startup_node", None)
     se = getattr(flex_data, "p_startup_energy", None)
     if pn is None or pn.height == 0 or se is None:
@@ -459,7 +446,6 @@ def _startup_contribution(flex_data, sol, realized_dt: pl.DataFrame, cn_co2: pl.
               if (vd := var_values(sol, flex_data, name)) is not None and vd.height > 0]
     if not starts:
         return empty
-    utf8_dt = realized_dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8))
     cn = cn_co2.select(pl.col("c").cast(pl.Utf8), pl.col("n").cast(pl.Utf8))
     content = co2_content.select(pl.col("c").cast(pl.Utf8), pl.col("content").cast(pl.Float64))
     rpw = p_rp_weight.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8), pl.col("rpw").cast(pl.Float64))
@@ -467,7 +453,10 @@ def _startup_contribution(flex_data, sol, realized_dt: pl.DataFrame, cn_co2: pl.
     se_f = se.frame.collect() if isinstance(se.frame, pl.LazyFrame) else se.frame
     se_f = se_f.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                        pl.col("value").cast(pl.Float64).alias("se"))
-    out = (pl.concat(starts).join(utf8_dt, on=["d", "t"], how="inner")
+    out = pl.concat(starts)
+    if dt is not None:
+        out = out.join(dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)), on=["d", "t"], how="inner")
+    out = (out
            .join(pn.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)), on="p", how="inner")
            .join(se_f, on=["p", "n", "d"], how="inner")
            .join(cn, on="n", how="inner")
@@ -481,6 +470,7 @@ def _startup_contribution(flex_data, sol, realized_dt: pl.DataFrame, cn_co2: pl.
     return out.select(
         cast_dim(pl.col("n"), None, "e").alias("attr_node"),
         pl.col("d").cast(empty.schema["period"]).alias("period"),
+        cast_dim(pl.col("t"), None, "t").alias("t"),
         (pl.col("content") * pl.col("value") * pl.col("se") * pl.col("us") * pl.col("rpw")).alias("contribution"))
 
 
@@ -503,87 +493,8 @@ def _with_represented(attributed: pl.DataFrame, flex_data) -> pl.DataFrame:
     ).select("group", "period", "value", "represented")
 
 
-def _combine_with_prior(
-    this_roll: pl.DataFrame,
-    prior_cumulative_co2: "pl.DataFrame | None",
-) -> pl.DataFrame:
-    """Outer-join this-roll + prior, sum, return ``[group, period,
-    p_co2_cum_realized_tonnes, p_co2_cum_realized_represented]`` sorted.
-
-    A null ``represented`` on either side (a period the extracting solve had no period share for, or a
-    prior carrier without the column) stays null in the sum, so co2_max_total refuses it."""
-    if prior_cumulative_co2 is None or prior_cumulative_co2.height == 0:
-        prior = pl.DataFrame(schema={
-            "group": schema_dtype(None, "group"),
-            "period": schema_dtype(None, "period"),
-            "prior": pl.Float64, "prior_rep": pl.Float64})
-    else:
-        prior = (_with_represented_column(prior_cumulative_co2)
-            .select("group", "period",
-                    prior=pl.col("value").cast(pl.Float64),
-                    prior_rep=pl.col("represented")))
-    combined = (this_roll
-        .join(prior, on=["group", "period"], how="full", coalesce=True)
-        .with_columns(
-            p_co2_cum_realized_tonnes=(
-                pl.col("value").fill_null(0.0)
-                + pl.col("prior").fill_null(0.0)),
-            # a side without rows contributes 0; a side WITH a row but no represented value stays null
-            p_co2_cum_realized_represented=(
-                pl.when(pl.col("value").is_null()).then(0.0).otherwise(pl.col("represented"))
-                + pl.when(pl.col("prior").is_null()).then(0.0).otherwise(pl.col("prior_rep"))))
-        .select("group", "period", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented")
-        .sort(["group", "period"]))
-    return combined
-
-
-def _with_represented_column(prior_cumulative_co2: pl.DataFrame) -> pl.DataFrame:
-    """The handoff carrier with a Float64 ``represented`` column (null when the carrier has none)."""
-    if "represented" in prior_cumulative_co2.columns:
-        return prior_cumulative_co2.with_columns(pl.col("represented").cast(pl.Float64, strict=False))
-    return prior_cumulative_co2.with_columns(represented=pl.lit(None, dtype=pl.Float64))
-
-
-def _passthrough_prior(prior_cumulative_co2, co2_groups) -> pl.DataFrame:
-    """Return the prior carrier (restricted to active groups) when this
-    roll contributes zero rows."""
-    if prior_cumulative_co2 is None or prior_cumulative_co2.height == 0:
-        return pl.DataFrame(schema=_SCHEMA_OUT)
-    return (_with_represented_column(prior_cumulative_co2)
-        .filter(pl.col("group").is_in(list(co2_groups)))
-        .with_columns(value=pl.col("value").cast(pl.Float64))
-        .select("group", "period",
-                pl.col("value").alias("p_co2_cum_realized_tonnes"),
-                pl.col("represented").alias("p_co2_cum_realized_represented"))
-        .sort(["group", "period"]))
-
-
-# ---------------------------------------------------------------------------
-# CSV writer (legacy-compat wrapper).
-# ---------------------------------------------------------------------------
-
-
-def _format_co2_cum_frame(frame: pl.DataFrame) -> pl.DataFrame:
-    """Apply legacy ``%.8g`` formatting + return a 3-col Utf8 frame whose
-    write_csv output matches the legacy emitter byte-for-byte.
-
-    Schema after: ``[group: Utf8, period: Utf8,
-    p_co2_cum_realized_tonnes: Utf8]``.  An empty frame still carries the
-    schema, so :func:`_write` emits the header-only CSV the legacy code
-    produced via ``write_text("group,period,p_co2_cum_realized_tonnes\\n")``.
-    """
-    if frame.height == 0:
-        return pl.DataFrame(
-            schema={"group": pl.Utf8, "period": pl.Utf8,
-                    "p_co2_cum_realized_tonnes": pl.Utf8},
-        )
-    return frame.with_columns(
-        pl.col("p_co2_cum_realized_tonnes")
-          .map_elements(lambda v: format(float(v), ".8g"),
-                        return_dtype=pl.Utf8)
-    )
-
-
 __all__ = [
-    "compute_co2_rolling_accumulator",
+    "co2_contributions",
+    "co2_realized_increment",
+    "reweigh_split_periods",
 ]

@@ -48,7 +48,6 @@ def test_line_trace_order_follows_color_map() -> None:
         layout=layout,
         shared_color_map=shared_color_map,
         period_labels=None,
-        expected_x_length=None,
     )
     ax = fig.axes[0]
     drawn = [ln.get_label() for ln in ax.get_lines()]
@@ -80,7 +79,6 @@ def test_line_trace_order_native_when_no_color_map() -> None:
         layout=layout,
         shared_color_map=None,
         period_labels=None,
-        expected_x_length=None,
     )
     ax = fig.axes[0]
     drawn = [ln.get_label() for ln in ax.get_lines()]

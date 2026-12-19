@@ -18,13 +18,16 @@ from flextool.engine.autoscale._quantity_types import (
     UNIT_OVERRIDES,
     QuantityType,
 )
+from flextool.update_flextool.extensions import resolve_description
 
 
 def _definitions() -> dict[tuple[str, str], str]:
     with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
         schema = json.load(f)
     # Keyed like PARAMETER_TYPES: (parameter, class).
-    return {(row[1], row[0]): row[4] or "" for row in schema["parameter_definitions"]}
+    # A description with extension variants: the text of a database with every extension (the variants keep its
+    # unit bracket; tests/docs/test_description_layout.py checks the layout of each).
+    return {(row[1], row[0]): resolve_description(row[4]) or "" for row in schema["parameter_definitions"]}
 
 
 DEFINITIONS = _definitions()
@@ -126,9 +129,13 @@ def test_per_kw_traps_are_the_per_kw_parameters() -> None:
 
     per_kw = {(cls, param) for (param, cls), desc in DEFINITIONS.items() if desc.startswith("[CUR/kW")}
     found = {key for key, ts in traps().items() for t in ts if "multiplies the value by 1000" in t.text}
-    # The ×1000 parameters: invest_cost, fixed_cost, net_salvage_value and life_extension_cost of units, connections
-    # and nodes, and the group penalty_capacity_margin (P0 §1, verified in the engine).
+    # The ×1000 parameters: invest_cost, fixed_cost, net_salvage_value and life_extension_cost of units and
+    # connections, invest_cost_energy, fixed_cost_energy, net_salvage_value and life_extension_cost of storages, the
+    # built-in storages' invest_cost_flow and fixed_cost_flow (the internal connection's invest_cost / fixed_cost,
+    # _storage_view.BUILT_IN_ENGINE_PARAMETERS), and the group penalty_capacity_margin (P0 §1, verified in the engine).
     assert found == per_kw == {
-        (cls, p) for cls in ("unit", "connection", "node") for p in ("invest_cost", "fixed_cost", "net_salvage_value",
-                                                                 "life_extension_cost")
-    } | {("group", "penalty_capacity_margin")}
+        (cls, p) for cls in ("unit", "connection") for p in ("invest_cost", "fixed_cost", "net_salvage_value",
+                                                           "life_extension_cost")
+    } | {("storage", p) for p in ("invest_cost_energy", "fixed_cost_energy", "net_salvage_value",
+                                  "life_extension_cost", "invest_cost_flow", "fixed_cost_flow")} \
+        | {("group", "penalty_capacity_margin")}

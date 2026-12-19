@@ -24,7 +24,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "storage_start_end_method starts free. Before, when some node had a storage_state_start, it was "
          "fixed at the start: at its own storage_state_start, or at 0 when only other nodes had one "
          "(results change)."),
-        ("Set storage_start_end_method on these nodes (fix_nothing keeps the new behaviour)."),
+        ("Set storage_start_end_method on these storages (fix_nothing keeps the new behaviour)."),
     ),
     "storage_fix_method_rewritten": (
         "W-0601", "the upgrade rewrote storage_start_end_method",
@@ -79,7 +79,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          " coarse steps; a unit with online variables decides its units online, start-ups and shut-downs "
          "once per coarse step, counts its minimum up / down time in whole coarse steps and takes its "
          "start-up / shut-down capacity reduction over the coarse step; a reserve provider holds one "
-         "reserve per coarse step, the requirement checked at every time step; an exact connection "
+         "reserve per coarse step, the requirement checked at every time step; an exclusive_mip connection "
          "chooses its direction and the nodes of a DC network whose lines are all coarse their angle once"
          " per coarse step; a capacity-margin, inertia, non-synchronous, flow-group instant-flow, "
          "user-constraint, storage-use tie or DC power-flow row whose units and connections are all "
@@ -265,7 +265,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     "nested_storage_start_borrowed": (
         "W-0622", "nested storage starts from the upper level",
         ("A storage node of a nested lower-level solve whose end an upper-level solve fixes "
-         "(storage_nested_fix_method fix_quantity, fix_usage or fix_price) and that has no state realised"
+         "(storage_nested_method fix_quantity, fix_usage or fix_price) and that has no state realised"
          " before the lower solve now starts from the level the upper solve planned for the same moment, "
          "when it chains forward (bind_forward_only, or bind_within_solve in a rolling solve under "
          "fix_quantity or fix_usage, and bind_within_period (also bind_within_timeblock) there when the "
@@ -276,7 +276,7 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
     ),
     "nested_storage_fix_cumulative": (
         "W-0623", "nested fix_usage is capped from the period start",
-        ("A lower-level solve under an upper-level storage_nested_fix_method fix_usage is now capped by "
+        ("A lower-level solve under an upper-level storage_nested_method fix_usage is now capped by "
          "the upper solve's usage from the start of the period (within the instance nested in that upper "
          "solve) to the end of its horizon, less what its earlier rolls realised, with an upper step that"
          " the span cuts counted pro rata to its hours. Before, each roll was capped by the upper usage "
@@ -422,21 +422,6 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "error naming the solve, without the forecasts with an error naming the roll and the time step."),
         _delete_marker("rolling_within_solve_one_solve"),
     ),
-    "separate_dispatch_realization_looks_ahead": (
-        "W-0636", "separate_dispatch: first solve shares less across forecasts",
-        ("In rolling and single solves with dispatch_realization_method separate_dispatch, the first solve now "
-         "shares across the forecasts only the units online of units whose startup_method ends in _fix_in_uc, the "
-         "only decisions the realization keeps, and the start level of a storage that starts free; before, it also "
-         "shared the other units online, reserves and the storage use of the stochastic nodes. In a rolling solve "
-         "the realization solve now also looks ahead after its jump with each forecast made at the end of the jump "
-         "and its probability; before, it dispatched the jump alone. The rolling solves that keep the earlier "
-         "realization (a model with delayed units, or a realization solve you "
-         "configure) still dispatch the jump alone: only their first solve changed. Results change: units online, "
-         "storage levels, prices and, with timeset weights that are not equal, the costs reported for the jump. A "
-         "rolling solve whose realization looks ahead and that has no forecasts made at the start of each roll and "
-         "at the end of each jump now stops with an error naming the roll and the time step."),
-        _delete_marker("separate_dispatch_realization_looks_ahead"),
-    ),
     "stochastic_invest_controls_rewritten": (
         "W-0637", "old stochastic settings: check invest_solve_branching_method",
         ("stochastic_invest_method, shared_invest_periods and shared_operation_periods are replaced by "
@@ -451,11 +436,54 @@ BEHAVIOUR_TEXTS: dict[str, tuple[str, str, str, str]] = {
          "change: check invest_solve_branching_method on them."),
         _delete_marker("stochastic_invest_controls_rewritten"),
     ),
+    "rp_storage_block_envelope": (
+        "W-0638", "blended storage bounded in every base period",
+        ("In a solve on representative periods, the level of a *_blended_weights storage at every step of every base "
+         "period (the base period's level plus the weighted deviation of its representative blocks) now stays "
+         "between empty and full. Before, the path inside a block was bounded by the capacity on its own, so a "
+         "block could start full while the level of the base period it stands for was low and an investment solve "
+         "used energy that was not stored. Exact where one block stands for a base period; conservative for blends "
+         "of blocks that peak at different hours (results change)."),
+        _delete_marker("rp_storage_block_envelope"),
+    ),
+    "lifetime_method_written": (
+        "W-0642", "the upgrade wrote lifetime_method",
+        ("lifetime_method now defaults to reinvest_choice (was reinvest_automatic). The database upgrade wrote "
+         "reinvest_automatic on these units, connections and storages, which have a lifetime_technical and relied on "
+         "the old default, so their results are unchanged. Where a scenario took the method from another alternative "
+         "that the written one would override, nothing was written: there the capacity now retires at the end of its "
+         "lifetime_technical (results change). Set lifetime_method on them."),
+        _delete_marker("lifetime_method_written"),
+    ),
+    "existing_schedule": (
+        "W-0644", "a per-period existing is a schedule",
+        ("A period map of existing (number_of_existing_storages for a storage) is now the existing capacity of each "
+         "period: lifetime_technical and the age no longer end it, it is not replaced and has no salvage value, and "
+         "a retirement of it counts to the end of the horizon. Before, the end of life cut the capacity to 0 "
+         "(reinvest_choice, no_reinvestment), the age also applied to capacity the map added later, and with "
+         "reinvest_automatic the capacity after the end of life was priced as a replacement (results change). A "
+         "period that the map leaves out is now an error."),
+        _delete_marker("existing_schedule"),
+    ),
+    "nested_storage_start_at_plan_start": (
+        "W-0652", "nested storage restarts from the upper plan",
+        ("A storage of a nested lower-level solve whose upper-level solve fixes it (storage_nested_method "
+         "fix_quantity, follow_quantity or fix_usage) now starts from the upper solve's planned level where that "
+         "plan restarts, "
+         "also when it carries a level realised before: at the start of a period for bind_within_period (also "
+         "bind_within_period_blended_weights and bind_within_timeblock in a rolling solve), and at the start of the "
+         "upper solve for bind_within_solve in a rolling solve. Before, it continued from the carried level, for "
+         "example the end of the previous period's dispatch under another storage solve, while the upper solve "
+         "still fixed its end: the lower solve's period was open and produced or spilled the difference "
+         "(results change)."),
+        _delete_marker("nested_storage_start_at_plan_start"),
+    ),
 }
 
 #: The changes whose upgrade keeps the results (the upgrade wrote values that keep the old behaviour); every
 #: other entry changes results.  The GUI's "database upgraded" message lists them under their own heading.
-RESULTS_UNCHANGED = frozenset({"storage_fix_method_rewritten", "minimum_time_method_written"})
+RESULTS_UNCHANGED = frozenset({"storage_fix_method_rewritten", "minimum_time_method_written",
+                               "lifetime_method_written"})
 
 BEHAVIOUR_SPECS: tuple[WarningSpec, ...] = tuple(
     WarningSpec(

@@ -1122,35 +1122,13 @@ def cdt_filter(source: "InputSource", sense: str,
 # §1.7 — Profile filter Projections
 # ---------------------------------------------------------------------------
 
-def _profile_filter(source: "InputSource",
-                     profile_class: str,
-                     dim_renames: dict[str, str],
-                     out_cols: tuple[str, ...],
-                     method: str) -> pl.DataFrame:
-    """Filter a profile-method relationship by ``method`` value.
-
-    ``dim_renames`` maps Spine column names → polar_high column names;
-    ``out_cols`` is the projection.
-    """
-    df = _try_param(source, profile_class, "profile_method")
-    if df is None:
-        empty_schema = {c: pl.Utf8 for c in out_cols}
-        return _empty(empty_schema)
-    return (df.lazy()
-              .filter(pl.col("value") == method)
-              .pipe(rename_to_axis, dim_renames)
-              .select(*out_cols)
-              .sort(*out_cols)
-              .collect())
-
-
 def process_profile_upper(source: "InputSource") -> pl.DataFrame:
     """Unit / connection profile arcs with ``profile_method=upper_limit``.
 
     Schema: ``[p, source, sink, profile]``.  Each row is keyed by
     ``(p, source, sink, profile)``.  Built as the union of the
     ``unit__node__profile`` (for unit-side arcs) and
-    ``connection__node__profile`` (for connection-side arcs)
+    ``connection__profile`` (for connection-side arcs)
     relationships filtered by method.
 
     For ``unit__node__profile`` the node is either the source (input
@@ -1170,40 +1148,59 @@ def process_profile_fixed(source: "InputSource") -> pl.DataFrame:
 
 
 def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
-    """Internal: join unit/connection profile-method rows back to
-    process_source_sink to reconstruct the (p, source, sink, f) arc
-    tuples.  Column ``f`` here is flextool's name for the profile.
+    """Internal: the ``(p, source, sink, f)`` arcs of the profile links with ``profile_method`` *method*
+    (:func:`profile_arcs`).  Column ``f`` here is flextool's name for the profile."""
+    return (profile_arcs(source, method)
+              .select("p", "source", "sink", "f")
+              .unique()
+              .sort("p", "source", "sink", "f"))
 
-    For each ``(unit, node, profile)`` row with the requested method,
-    emit two rows when the (unit, node) is a unit__inputNode (sink=unit,
-    source=node) and one row per unit__outputNode (sink=node,
-    source=unit).  Connection profile-method rows are mapped via
-    connection__node__node similarly.
+
+def profile_arcs(source: "InputSource", method: "str | None" = None) -> pl.DataFrame:
+    """The arcs of the unit and connection profile links: ``[p, source, sink, f, method, n]``, ``method`` the link's
+    ``profile_method``, ``n`` the node of a ``unit__node__profile`` link (null for a connection link); only the links
+    with *method* when given.  Joins the profile-method rows back to process_source_sink.
+
+    For each ``(unit, node, profile)`` row,
+    one row per arc of the unit (the collapsed arc table) that leaves the
+    node (a unit__inputNode: source=node) or enters it (a
+    unit__outputNode: sink=node).  A connection profile-method row maps to every arc of
+    the connection, or to its arcs into the node of its
+    ``connection__profile_sink`` row.
     """
     out_schema = {"p": pl.Utf8, "source": pl.Utf8,
-                   "sink": pl.Utf8, "f": pl.Utf8}
+                   "sink": pl.Utf8, "f": pl.Utf8, "method": pl.Utf8, "n": pl.Utf8}
+    keep = (pl.col("value") == method) if method is not None else pl.lit(True)
 
     parts: list[pl.LazyFrame] = []
 
-    # Unit profiles: unit__node__profile filtered by method, then map
+    # Unit profiles: unit__node__profile (by method), then map
     # node to the (unit, node) arc (input or output side).
     unp = _try_param(source, "unit__node__profile", "profile_method")
     if unp is not None:
         unp_lz = (unp.lazy()
-                    .filter(pl.col("value") == method)
+                    .filter(keep)
                     .select("unit", "node",
-                             alias_to_axis("profile", "f")))
-        # Input side (node=source, sink=unit).
+                             alias_to_axis("profile", "f"),
+                             pl.col("value").cast(pl.Utf8).alias("method")))
+        # Input side (source=node): the unit's arcs out of the node in the collapsed arc table — (unit, node, unit)
+        # for an indirect unit, the one direct arc (unit, node, output_node) for a direct unit, on which an input
+        # profile acts on the output flow (reference/units.md, a unit with one input and one output; the CSV emit
+        # does the same, emit._dispatchers process__source__sink__profile__profile_method_direct).  A bare
+        # (unit, node, unit) for a direct unit named a flow that does not exist: the profile row had no flow and the
+        # solve stopped.
         uin = _try_entities(source, "unit__inputNode")
+        collapsed = None
         if uin is not None:
+            collapsed = process_source_sink_collapsed(source)
+            in_pf = (unp_lz
+                     .join(uin.lazy(), on=["unit", "node"], how="inner")
+                     .select(alias_to_axis("unit", "p"),
+                             alias_to_axis("node", "source"),
+                             "f", "method", pl.col("node").cast(pl.Utf8).alias("n")))
             parts.append(
-                unp_lz.join(uin.lazy(), on=["unit", "node"], how="inner")
-                       .select(
-                           alias_to_axis("unit", "p"),
-                           alias_to_axis("node", "source"),
-                           alias_to_axis("unit", "sink"),
-                           "f",
-                       ))
+                in_pf.join(collapsed.lazy(), on=["p", "source"], how="inner")
+                     .select("p", "source", "sink", "f", "method", "n"))
         # Output side (sink=node).  The ``source`` slot is the unit's REAL
         # input-node, NOT the unit name: a DIRECT (constant_efficiency)
         # unit with an input node carries its output flow on the arc
@@ -1220,51 +1217,53 @@ def _profile_method_arc(source: "InputSource", method: str) -> pl.DataFrame:
         # name — this branch is then a byte-exact no-op for VRE units.
         uout = _try_entities(source, "unit__outputNode")
         if uout is not None:
-            collapsed = process_source_sink_collapsed(source)
+            collapsed = process_source_sink_collapsed(source) if collapsed is None else collapsed
             out_pf = (unp_lz
                       .join(uout.lazy(), on=["unit", "node"], how="inner")
                       .select(alias_to_axis("unit", "p"),
                                alias_to_axis("node", "sink"),
-                               "f"))
+                               "f", "method", pl.col("node").cast(pl.Utf8).alias("n")))
             parts.append(
                 out_pf.join(collapsed.lazy(), on=["p", "sink"], how="inner")
-                      .select("p", "source", "sink", "f"))
+                      .select("p", "source", "sink", "f", "method", "n"))
 
-    # Connection profile rows (rare in current fixtures but covered for
-    # completeness).  connection__node__profile: (connection, node, profile).
-    cnp = _try_param(source, "connection__node__profile", "profile_method")
-    if cnp is not None:
-        cnp_lz = (cnp.lazy()
-                    .filter(pl.col("value") == method)
-                    .select("connection", "node",
-                             alias_to_axis("profile", "f")))
-        cnn = _try_entities(source, "connection__node__node")
-        if cnn is not None:
-            cnn_lz = cnn.lazy()
-            parts.append(
-                cnp_lz.join(cnn_lz, left_on=["connection", "node"],
-                             right_on=["connection", "node_1"], how="inner")
-                       .select(
-                           alias_to_axis("connection", "p"),
-                           alias_to_axis("node", "source"),
-                           alias_to_axis("node_2", "sink"),
-                           "f",
-                       ))
-            parts.append(
-                cnp_lz.join(cnn_lz, left_on=["connection", "node"],
-                             right_on=["connection", "node_2"], how="inner")
-                       .select(
-                           alias_to_axis("connection", "p"),
-                           alias_to_axis("node_1", "source"),
-                           alias_to_axis("node", "sink"),
-                           "f",
-                       ))
+    # Connection profiles: connection__profile (connection, profile) on every arc of the connection, or only on the
+    # arcs into the node of its connection__profile_sink row (a built-in storage's charge or discharge profile).
+    cp = _try_param(source, "connection__profile", "profile_method")
+    if cp is not None:
+        arcs = (cp.lazy()
+                  .filter(keep)
+                  .select(alias_to_axis("connection", "p"), alias_to_axis("profile", "f"),
+                          pl.col("value").cast(pl.Utf8).alias("method"), pl.lit(None, dtype=pl.Utf8).alias("n"))
+                  .join(process_source_sink_collapsed(source).lazy(), on="p", how="inner"))
+        sinks = _try_entities(source, "connection__profile_sink")
+        if sinks is not None and sinks.height > 0:
+            sinks = sinks.lazy().select(alias_to_axis("connection", "p"), pl.col("node").cast(pl.Utf8).alias("__n"),
+                                        alias_to_axis("profile", "f"))
+            arcs = (arcs.join(sinks, on=["p", "f"], how="left")
+                        .filter(pl.col("__n").is_null() | (pl.col("__n") == pl.col("sink").cast(pl.Utf8)))
+                        .drop("__n"))
+        parts.append(arcs.select("p", "source", "sink", "f", "method", "n"))
 
     if not parts:
         return _empty(out_schema)
     return (pl.concat(parts)
               .unique()
-              .sort("p", "source", "sink", "f")
+              .sort("p", "source", "sink", "f", "method", "n", nulls_last=True)
+              .collect())
+
+
+def profile_nodes(source: "InputSource") -> pl.DataFrame:
+    """The storage state profile links (``node__profile``, the storage view's): ``[n, f, method]``, ``method`` the
+    link's ``profile_method``."""
+    df = _try_param(source, "node__profile", "profile_method")
+    if df is None:
+        return _empty({"n": pl.Utf8, "f": pl.Utf8, "method": pl.Utf8})
+    return (df.lazy()
+              .select(alias_to_axis("node", "n"), alias_to_axis("profile", "f"),
+                      pl.col("value").cast(pl.Utf8).alias("method"))
+              .unique()
+              .sort("n", "f")
               .collect())
 
 
@@ -1301,9 +1300,8 @@ def node_profile_fixed(source: "InputSource") -> pl.DataFrame:
 # §1.10 — Online / min_load Projections
 # ---------------------------------------------------------------------------
 
-def _online_by_startup(source: "InputSource", methods: tuple[str, ...], *, fix_in_uc: bool = False) -> pl.DataFrame:
-    """Modelled units and connections whose startup method is in ``methods`` (with ``fix_in_uc``: only those whose
-    ``startup_method`` is a ``_fix_in_uc`` member).  Schema: ``[p]``.
+def _online_by_startup(source: "InputSource", methods: tuple[str, ...]) -> pl.DataFrame:
+    """Modelled units and connections whose startup method is in ``methods``.  Schema: ``[p]``.
 
     The startup method is the classifier's (``_derived._process_method._classify_process_method``): the startup class of
     ``startup_method`` of units and connections, promoted to ``linear`` by a unit's ``minimum_time_method``;
@@ -1315,7 +1313,7 @@ def _online_by_startup(source: "InputSource", methods: tuple[str, ...], *, fix_i
     if classified.height == 0:
         return _empty({"p": pl.Utf8})
     return (classified.lazy()
-              .filter(pl.col("startup").is_in(list(methods)) & (pl.col("fix_in_uc") | (not fix_in_uc)))
+              .filter(pl.col("startup").is_in(list(methods)))
               .select(alias_to_axis("p", "p"))
               .unique()
               .sort("p")
@@ -1329,23 +1327,15 @@ def process_online(source: "InputSource") -> pl.DataFrame:
 
 
 def process_online_linear(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with continuous online variables: ``startup_method`` ``linear`` or
-    ``linear_fix_in_uc`` (the startup class ``linear``), incl. the ``minimum_time_method`` promotion.  Schema:
-    ``[p]``."""
+    """Units and connections with continuous online variables: ``startup_method`` ``linear`` (the startup class
+    ``linear``), incl. the ``minimum_time_method`` promotion.  Schema: ``[p]``."""
     return _online_by_startup(source, ("linear",))
 
 
 def process_online_integer(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with whole-unit online variables: ``startup_method`` ``integer`` or
-    ``integer_fix_in_uc`` (the startup class ``binary``).  Schema: ``[p]``."""
+    """Units and connections with whole-unit online variables: ``startup_method`` ``integer`` (the startup class
+    ``binary``).  Schema: ``[p]``."""
     return _online_by_startup(source, ("binary",))
-
-
-def process_online_fix_in_uc(source: "InputSource") -> pl.DataFrame:
-    """Units and connections with online variables whose ``startup_method`` is ``linear_fix_in_uc`` or
-    ``integer_fix_in_uc``: a separate realization solve keeps their units online at the stochastic solve's value.
-    Schema: ``[p]``."""
-    return _online_by_startup(source, ("linear", "binary"), fix_in_uc=True)
 
 
 def process_min_load_eff(source: "InputSource") -> pl.DataFrame:
@@ -1375,6 +1365,86 @@ def nodeState(source: "InputSource") -> pl.DataFrame:
               .pipe(rename_to_axis, {"name": "n"})
               .select("n")
               .sort("n")
+              .collect())
+
+
+def storage_state_node(source: "InputSource") -> pl.DataFrame:
+    """The node that holds each storage's state (the storage view's ``storage__state_node``), for the outputs:
+    they report the node's state, capacity and costs under the storage's name.  Schema: ``[storage, n]``."""
+    return _storage_pairs(source, "storage__state_node", "node", "n")
+
+
+def storage_unit_conversion(source: "InputSource") -> pl.DataFrame:
+    """The explicit ``unit_conversion`` of the storages (node units per storage unit), for the outputs: they report a
+    built-in storage's quantities in the unit where each is measured (D57).  Schema: ``[storage, value]``."""
+    df = _try_param(source, "storage", "unit_conversion")
+    if df is None:
+        return _empty({"storage": pl.Utf8, "value": pl.Float64})
+    return (df.lazy()
+              .select(pl.col("name").cast(pl.Utf8).alias("storage"), pl.col("value").cast(pl.Float64))
+              .sort("storage")
+              .collect())
+
+
+def storage_group_scale(source: "InputSource") -> pl.DataFrame:
+    """``[n, value]``: 1 / ``unit_conversion`` of the state node of each built-in storage with a conversion other than
+    1: the state node is in its node's unit and a group's investment, retirement and cumulative limits count the
+    storage in its own (D60; ``model/_common.group_scale``).  (A ``node_is_the_storage`` storage takes no
+    ``unit_conversion``.)"""
+    empty = _empty({"n": pl.Utf8, "value": pl.Float64})
+    conversion = storage_unit_conversion(source).filter(pl.col("value") != 1.0)
+    if conversion.height == 0:
+        return empty
+    out = (storage_state_node(source).join(conversion, on="storage", how="inner")
+           .select("n", value=1.0 / pl.col("value")).sort("n"))
+    return out if out.height > 0 else empty
+
+
+def storage_internal_entity(source: "InputSource") -> pl.DataFrame:
+    """The internal entities of the built-in storages (the storage view's ``storage__internal_entity``), which the
+    outputs hide from the node, unit and connection tables.  Schema: ``[storage, e]``."""
+    return _storage_pairs(source, "storage__internal_entity", "entity", "e")
+
+
+def storage_tie(source: "InputSource") -> pl.DataFrame:
+    """The internal connection and state node of each built-in storage whose flow and energy
+    capacities are invested and retired together (the storage view's ``storage__tie``; ``model/_storage_ties.py``).
+    Schema: ``[p, n]``."""
+    return _internal_pairs(source, "storage__tie", ("process", "p"), ("node", "n"))
+
+
+def storage_combined_limit(source: "InputSource") -> pl.DataFrame:
+    """The internal connection of each built-in storage with ``storage_method`` ``round_trip_combined_limit`` (the
+    storage view's ``storage__combined_limit``; ``model/core/_flows.py``).  Schema: ``[storage, p]``."""
+    return _internal_pairs(source, "storage__combined_limit", ("storage", "storage"), ("process", "p"))
+
+
+def connection_cost_sink(source: "InputSource") -> pl.DataFrame:
+    """``(p, n)``: the arcs of connection p into node n pay its ``other_operational_cost``; a connection without a
+    row pays it on every arc (the storage view's ``connection__cost_sink``; ``params/_direct.apply_varcost_params``).
+    Schema: ``[p, n]``."""
+    return _internal_pairs(source, "connection__cost_sink", ("connection", "p"), ("node", "n"))
+
+
+def _internal_pairs(source: "InputSource", cls: str, first: tuple[str, str], second: tuple[str, str]) -> pl.DataFrame:
+    """``[a, b]`` (text) of the two-dimensional internal class *cls*: its dimensions ``(dimension, column)``."""
+    df = _try_entities(source, cls)
+    if df is None:
+        return _empty({first[1]: pl.Utf8, second[1]: pl.Utf8})
+    return (df.lazy()
+              .select(pl.col(first[0]).cast(pl.Utf8).alias(first[1]), pl.col(second[0]).cast(pl.Utf8).alias(second[1]))
+              .sort(first[1], second[1])
+              .collect())
+
+
+def _storage_pairs(source: "InputSource", cls: str, dim: str, axis: str) -> pl.DataFrame:
+    """``[storage, <axis>]`` of the two-dimensional class *cls* (its second dimension *dim*), as text."""
+    df = _try_entities(source, cls)
+    if df is None:
+        return _empty({"storage": pl.Utf8, axis: pl.Utf8})
+    return (df.lazy()
+              .select(pl.col("storage").cast(pl.Utf8), pl.col(dim).cast(pl.Utf8).alias(axis))
+              .sort("storage", axis)
               .collect())
 
 
@@ -1424,8 +1494,8 @@ def storage_fix_end(source: "InputSource") -> pl.DataFrame:
 
 
 def n_fix_storage_quantity(source: "InputSource") -> pl.DataFrame:
-    """Nodes with ``storage_nested_fix_method='fix_quantity'``.  Schema: ``[n]``."""
-    df = _try_param(source, "node", "storage_nested_fix_method")
+    """Nodes with ``storage_nested_method='fix_quantity'``.  Schema: ``[n]``."""
+    df = _try_param(source, "node", "storage_nested_method")
     if df is None:
         return _empty({"n": pl.Utf8})
     return (df.lazy()
@@ -1506,7 +1576,17 @@ def groupStochastic(source: "InputSource") -> pl.DataFrame:
 
 def group_node(source: "InputSource") -> pl.DataFrame:
     """Membership ``group__node``.  Schema: ``[g, n]``."""
-    df = _try_entities(source, "group__node")
+    return _group_node_class(source, "group__node")
+
+
+def group_follow_node(source: "InputSource") -> pl.DataFrame:
+    """A built-in storage's state node in the groups of its node (the storage view's ``group__follow_node``), read
+    only by the structural group roles (``flex_data.structural_group_node``).  Schema: ``[g, n]``."""
+    return _group_node_class(source, "group__follow_node")
+
+
+def _group_node_class(source: "InputSource", cls: str) -> pl.DataFrame:
+    df = _try_entities(source, cls)
     if df is None:
         return _empty({"g": pl.Utf8, "n": pl.Utf8})
     return (df.lazy()
@@ -1775,13 +1855,15 @@ def e_divest_total(source: "InputSource") -> pl.DataFrame:
 
 
 def group_entity(source: "InputSource") -> pl.DataFrame:
-    """Union of ``group__node``, ``group__unit``, ``group__connection``.
+    """Union of ``group__node``, ``group__unit``, ``group__connection`` and the storage view's
+    ``group__storage_node`` (a storage's node in the investment, retirement and cumulative limits of a group).
 
     Schema: ``[g, e]``.
     """
     parts: list[pl.LazyFrame] = []
     _enums = get_global_axis_enums()
     for cls, dim in (("group__node", "node"),
+                      ("group__storage_node", "node"),
                       ("group__unit", "unit"),
                       ("group__connection", "connection")):
         df = _try_entities(source, cls)
@@ -2052,12 +2134,18 @@ def commodity__tier_cum(source: "InputSource") -> pl.DataFrame:
 SIMPLE_PROJECTIONS: dict[str, callable] = {
     "nodeBalance": nodeBalance,
     "nodeState": nodeState,
+    "storage_state_node": storage_state_node,
+    "storage_internal_entity": storage_internal_entity,
+    "storage_unit_conversion": storage_unit_conversion,
+    "storage_group_scale": storage_group_scale,
+    "storage_tie": storage_tie,
+    "storage_combined_limit": storage_combined_limit,
+    "connection_cost_sink": connection_cost_sink,
     "process_unit": process_unit,
     "process_min_load_eff": process_min_load_eff,
     "process_online": process_online,
     "process_online_linear": process_online_linear,
     "process_online_integer": process_online_integer,
-    "process_online_fix_in_uc": process_online_fix_in_uc,
     "process_delayed": process_delayed,
     # Every storage_bind_* set (plain and blended) is derived authoritatively in
     # ``flex_data._load_storage._load_storage`` from the per-solve
@@ -2078,6 +2166,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "groupNonSync": groupNonSync,
     "groupStochastic": groupStochastic,
     "group_node": group_node,
+    "group_follow_node": group_follow_node,
     "group_entity": group_entity,
     "group_process_node": group_process_node,
     "group_co2_max_period": group_co2_max_period,
@@ -2099,7 +2188,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     # land on the output-side branch (``source=unit, sink=node``) which
     # matches the ``no_source_arcs`` partition of
     # :func:`process_source_sink_canonical`.  Connection-side profiles
-    # are covered via ``connection__node__profile`` × ``connection__node__node``.
+    # are covered via ``connection__profile`` × the connection's arcs.
     # Without this wiring on the fast path the wind upper-limit cap is
     # absent → the LP satisfies demand from unconstrained wind → coal
     # flow stays at 0 → obj=0 (Δ.28's gap diagnosis).
@@ -2144,14 +2233,24 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
 
 # Set projections whose empty result means "no member" (field set to None), not "keep the seed".
 _AUTHORITATIVE_SETS: tuple[str, ...] = (
+    # Complete reads of the storage view's classes (outputs only): no row means no storage.
+    "storage_state_node", "storage_internal_entity", "storage_unit_conversion", "storage_group_scale", "storage_tie", "storage_combined_limit",
+    "connection_cost_sink", "group_follow_node",
     "groupCapacityMargin", "groupInertia", "groupNonSync",
-    "process_online", "process_online_linear", "process_online_integer", "process_online_fix_in_uc",
+    "process_online", "process_online_linear", "process_online_integer",
     "process_sink_nonSync",
     # Method-gated (invest_method), a complete read of entity__invest_method —
     # "nothing in the DB" must not fall back to a stale/wrong seed.
     "g_invest_total", "g_divest_total", "g_invest_cumulative",
     # Gated by ramp_cost > 0 (ramp_cost_arc_frame): "no priced arc" must not fall back to a seed.
     "process_source_sink_ramp_cost",
+    # Gated by ramp_method (ramp_limit / both) and ramp_speed_* > 0 (_ramp_limit_set), complete reads like the seed
+    # (emit._arc_unions._compute_ramp_family): "no limited arc" must not fall back to a seed.
+    "process_source_sink_ramp_limit_source_up", "process_source_sink_ramp_limit_source_down",
+    "process_source_sink_ramp_limit_sink_up", "process_source_sink_ramp_limit_sink_down",
+    # Complete reads of unit__node__profile / connection__profile by profile_method, on the arcs of the collapsed
+    # arc table: a seed built from another classification must not leave a profile row on an arc the model lacks.
+    "process_profile_upper", "process_profile_lower", "process_profile_fixed",
     # Method-gated (co2_method / reserve_method), complete reads: with no period cap / only no_reserve
     # groups the seed is empty too, so a stale seed must not come back.
     "group_co2_max_period", "reserve_upDown_group",

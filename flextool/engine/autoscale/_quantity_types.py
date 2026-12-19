@@ -120,6 +120,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('min_capacity_coefficient', 'unit__outputNode'): QuantityType.FRACTION,
     ('co2_content', 'commodity'): QuantityType.EMISSION_INTENSITY,
     # [CO2 ton per MWh] Constant.
+    ('co2_max_nested_method', 'group'): QuantityType.DIMENSIONLESS,
+    # [choice] How a rolling solve splits the group's CO2 limits over its rolls: evenly_over_time, cap_from_upper_level.
     ('co2_max_period', 'group'): QuantityType.EMISSION_MASS,
     # [tCO2/a] Largest annual CO2 emissions in each period. In a rolling solve, each roll may use the part of the limit its horizon reaches, minus...
     ('co2_max_total', 'group'): QuantityType.EMISSION_MASS,
@@ -128,6 +130,9 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Choice of the CO2 method: none, price, period, total, price_period, price_total, period_total, price_period_total
     ('co2_price', 'group'): QuantityType.PRICE_PER_MASS,
     # [CUR/ton] CO2 price for a group of nodes. Constant, period or time.
+    # Compliance fees of the CO2 caps [CUR/tCO2] (a ladder's tier quantities in tCO2/a or tCO2).
+    ('fee_above_co2_max_period', 'group'): QuantityType.PRICE_PER_MASS,
+    ('fee_above_co2_max_total', 'group'): QuantityType.PRICE_PER_MASS,
     ('construction_lead_time', 'connection'): QuantityType.DURATION,
     # [years] Construction lead time: capacity ordered in a period becomes available this many years later (snapped to a period boundary). Constant or period.
     ('construction_lead_time', 'node'): QuantityType.DURATION,
@@ -143,8 +148,14 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('debug', 'model'): QuantityType.DIMENSIONLESS,
     # Instruction set for performing model debugging and testing — a string toggle, no physical unit.
     ('constraint_period_method', 'constraint'): QuantityType.DIMENSIONLESS,
+    # [hours] The window of a window_total user constraint.
+    ('constraint_window', 'constraint'): QuantityType.DURATION,
     # Whether a user constraint has a row per time step or one annualised total per period — an enum string.
     ('constant', 'constraint'): QuantityType.DIMENSIONLESS,
+    # Compliance fees of a user constraint: a price per unit of the constraint's own (user-chosen) unit, so no
+    # quantity type; the row's slack columns are unscaled like the row (CstrFamily(None)).
+    ('fee_above', 'constraint'): QuantityType.DIMENSIONLESS,
+    ('fee_below', 'constraint'): QuantityType.DIMENSIONLESS,
     # Right-hand side of the user constraint. A period map gives each period its own value; it must cover every period of the solve. Constant or p...
     # User constraints aggregate LHS terms whose units depend on the user's coefficient choices; the RHS constant lives
     # in that same composite coordinate. Layer-2 does not apply a per-row factor — column scalers propagate via the LHS.
@@ -254,7 +265,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('existing', 'unit'): QuantityType.POWER,
     # [MW or count] Existing capacity or number of units. If virtual_unitsize is given, then existing is the number of units (capacity = existing ...
     ('fix_storage_periods', 'solve'): QuantityType.DIMENSIONLESS,
-    # Array of periods where the storage_values are fixed when the node has storage_include_solve_fix_method is set
+    # The name of plans_to_lower_solve_periods before data version 86.
     ('fixed_cost', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Annual fixed cost. Constant or period.
     ('fixed_cost', 'node'): QuantityType.PRICE_PER_STORAGE,
@@ -350,20 +361,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Array of periods where investments are allowed.
     ('is_DC', 'connection'): QuantityType.DIMENSIONLESS,
     # Whether the connection is DC. Its flow into a group with a non-synchronous limit counts as non-synchronous, in both directions. Default no.
-    ('is_non_synchronous', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
-    # Chooses whether the unit is synchronously connected to this node.
     ('is_non_synchronous', 'unit__outputNode'): QuantityType.DIMENSIONLESS,
     # Chooses whether the unit is synchronously connected to this node.
-    # v56 (fb444974) re-added is_enabled on these three classes; it is a
-    # yes_no gate consumed at read time (_spinedb_reader.py:205 drops
-    # is_enabled="no" entities) and never enters the LP as a coefficient,
-    # so DIMENSIONLESS per the flag convention (is_DC / is_non_synchronous).
-    ('is_enabled', 'constraint'): QuantityType.DIMENSIONLESS,
-    # Flag whether the constraint is enabled; disabled rows are dropped.
-    ('is_enabled', 'reserve__upDown__connection__node'): QuantityType.DIMENSIONLESS,
-    # Flag whether the reserve participation is enabled; disabled rows dropped.
-    ('is_enabled', 'reserve__upDown__unit__node'): QuantityType.DIMENSIONLESS,
-    # Flag whether the reserve participation is enabled; disabled rows dropped.
     ('large_failure_ratio', 'reserve__upDown__connection__node'): QuantityType.FRACTION,
     # [factor] With a large_failure method, the reserve must cover the loss of this connection's flow times this ratio. Its own reserve does not c...
     ('large_failure_ratio', 'reserve__upDown__unit__node'): QuantityType.FRACTION,
@@ -384,11 +383,21 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Choice how the investments behave after unit runs out of lifetime. Automatic reinvestment causes the model to keep the capacity until the en...
     ('lifetime_method', 'unit'): QuantityType.DIMENSIONLESS,
     # Choice how the investments behave after unit runs out of lifetime. Automatic reinvestment causes the model to keep the capacity until the en...
+    # Compliance fees of the flow-group limits [CUR/MWh] (a ladder's tier quantities in MW).
+    ('fee_above_max_cumulative_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_above_max_instant_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_below_min_cumulative_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
+    ('fee_below_min_instant_flow', 'flowGroup'): QuantityType.PRICE_PER_ENERGY,
     ('max_cumulative_flow', 'flowGroup'): QuantityType.POWER,
     # [MW] Largest allowed average flow into the group. A constant gives one limit per solve; a period map gives one limit per period. Average flo...
     ('max_flow_for_unconstrained_variables', 'model'): QuantityType.POWER,
     # [MW] Upper bound assigned to LP variables that have no other cap (invest_no_limit / invest_retire_no_limit capacity; flows through edges who...
     ('max_instant_flow', 'flowGroup'): QuantityType.POWER,
+    # [MW] Average net flow into the group over each window of flow_window hours, at most / at least.
+    ('max_window_flow', 'flowGroup'): QuantityType.POWER,
+    ('min_window_flow', 'flowGroup'): QuantityType.POWER,
+    # [hours] The window length of max_window_flow / min_window_flow.
+    ('flow_window', 'flowGroup'): QuantityType.DURATION,
     # [MW] Maximum instantenous flow for the aggregated flow of all group members. Constant or period.
     ('max_share', 'reserve__upDown__connection__node'): QuantityType.FRACTION,
     # [factor] Largest share of the connection's built capacity that can be held as this reserve at this node. Constant.
@@ -467,7 +476,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('piecewise_linear_efficiency', 'unit'): QuantityType.FRACTION,
     # [-] Part-load efficiency curve of a piecewise_linear unit: a map from load share to the efficiency at that load (output / input). Load...
     ('price', 'commodity'): QuantityType.PRICE_PER_ENERGY,
-    # [CUR/MWh or other unit] Price of the commodity. Constant, period or time.
+    # [CUR/MWh or other unit] Price of the commodity. Constant, period, time or stochastic time. A stochastic-time pr...
     ('price_ladder_annual', 'commodity'): QuantityType.DIMENSIONLESS,
     # Stepped supply curve for price_method price_ladder_annual. Map of tier → price and quantity (optionally per period). Quantity is per year; a...
     ('price_ladder_cumulative', 'commodity'): QuantityType.DIMENSIONLESS,
@@ -481,6 +490,11 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('profile_method', 'node__profile'): QuantityType.DIMENSIONLESS,
     # Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.
     ('profile_method', 'unit__node__profile'): QuantityType.DIMENSIONLESS,
+    # Compliance fees of the profile links (priced limits): CUR per MWh of flow deviation (per MWh of storage-level
+    # deviation held an hour on a state profile, node__profile / storage__profile).
+    **{(f"fee_{side}", cls): QuantityType.PRICE_PER_ENERGY
+       for cls in ("unit__node__profile", "connection__profile", "node__profile", "storage__profile")
+       for side in ("above", "below")},
     # Choice of profile method (upper_limit, lower_limit, fixed). Negative values also possible.
     ('ramp_cost', 'unit__inputNode'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/MW] Cost per MW of change in the step-average flow, up or down, between a time step and the step before it. Charged per change...
@@ -541,11 +555,20 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('retire_min_total', 'unit'): QuantityType.POWER,
     # [MW] Smallest required total retirement over all solves. Investments and existing capacity do not change it. Constant.
     ('rolling_duration', 'solve'): QuantityType.DURATION,
+    ('representative_period_storage_window', 'solve'): QuantityType.DURATION,
     # Hours (Optional). Duration of rolling, if not stated, assumed to be the whole timeline of the solve
     ('rolling_solve_horizon', 'solve'): QuantityType.DURATION,
     # Hours (Required if rolling_window solve). How long into the future the roll sees
     ('rolling_solve_jump', 'solve'): QuantityType.DURATION,
     # Hours, (Required if rolling_window solve). Interval between the start points of the rolls. Should be smaller than the horizon
+    # The market stages (data version 88): the stages of a market design, a stage's timing and its fixes.
+    ('market_stages', 'solve'): QuantityType.DIMENSIONLESS,
+    ('decision_offset', 'solve'): QuantityType.DURATION,
+    ('lead_time', 'solve'): QuantityType.DURATION,
+    ('fixing_duration', 'solve'): QuantityType.DURATION,
+    ('fixes', 'solve'): QuantityType.DIMENSIONLESS,
+    # Whether the realization of a market design releases the reserve (data version 88, keep / release).
+    ('realization_release_method', 'reserve'): QuantityType.DIMENSIONLESS,
     ('net_salvage_value', 'connection'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Net salvage value: scrap value minus decommissioning cost, received once when capacity is retired.
     ('net_salvage_value', 'node'): QuantityType.PRICE_PER_STORAGE,
@@ -564,6 +587,8 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [years] How long storage capacity can be kept in service beyond the end of its lifetime_technical.
     ('life_extension_years', 'unit'): QuantityType.DURATION,
     # [years] How long capacity can be kept in service beyond the end of its lifetime_technical.
+    ('plans_to_lower_solve_periods', 'solve'): QuantityType.DIMENSIONLESS,
+    # [name] Periods for which this solve hands its plans to the solves it contains.
     ('payback_time', 'connection'): QuantityType.DURATION,
     # [years] Years over which invest_cost is annualized with discount_rate. No value: lifetime_technical.
     ('payback_time', 'node'): QuantityType.DURATION,
@@ -580,7 +605,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [e.g. 0.01 means 1% per hour] Share of the stored energy lost each hour. Constant, period, time or period+time.
     ('sense', 'constraint'): QuantityType.DIMENSIONLESS,
     # The sense of the constraint ('greater_than', 'less_than' or 'equal').
-    ('share_loss_of_load', 'group'): QuantityType.DIMENSIONLESS,
     # Force the upward slack of the nodes in this group to be equal or inflow (demand) weighted
     ('solve_mode', 'solve'): QuantityType.DIMENSIONLESS,
     # A single_solve or rolling_window for a set of rolling optimisation windows solved in a sequence.
@@ -627,7 +651,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('startup_input_method', 'unit__inputNode'): QuantityType.DIMENSIONLESS,
     # [choice] just_input / startup_and_input / startup_only: the arc also, or only, supplies the start-up energy.
     ('startup_method', 'connection'): QuantityType.DIMENSIONLESS,
-    # Gives the connection online capacity in both directions (linear: any share; integer: whole units, a MIP; linear_fix_in_uc and integer_fix_in...
+    # Gives the connection online capacity in both directions (linear: any share; integer: whole units, a MIP). Flows and reserves...
     ('startup_method', 'unit'): QuantityType.DIMENSIONLESS,
     # Whether the unit has online variables. linear: any share of the capacity can be online. integer: whole units only (a MIP, slower to solve); ...
     ('stochastic_branches', 'solve'): QuantityType.DIMENSIONLESS,
@@ -643,6 +667,20 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('storage_binding_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how the storage state will be maintained over discontinuous timelines. Seven cycle-scope methods (the state-continuity family): 'bind...
     ('storage_nested_fix_method', 'node'): QuantityType.DIMENSIONLESS,
+    # The name of storage_nested_method before data version 86.
+    ('storage_nested_method', 'node'): QuantityType.DIMENSIONLESS,
+    ('storage_balance_window', 'group'): QuantityType.DURATION,
+    # [hours] The summed state of the group's storages returns to its value at the start of each window of this length.
+    ('storage_balance_window', 'node'): QuantityType.DURATION,
+    # [hours] The storage state returns to its value at the start of each window of this length. Constant or period.
+    ('storage_max_advance_time', 'group'): QuantityType.DURATION,
+    ('storage_max_advance_time', 'node'): QuantityType.DURATION,
+    # [hours] Max holding time of load moved earlier (state above the baseline). Constant or period.
+    ('storage_max_delay_time', 'group'): QuantityType.DURATION,
+    ('storage_max_delay_time', 'node'): QuantityType.DURATION,
+    # [hours] Max holding time of load moved later (state below the baseline). Constant or period.
+    ('storage_nested_shortfall_penalty', 'node'): QuantityType.PRICE_PER_ENERGY,
+    # [CUR/MWh] Penalty per MWh below the planned level at a horizon end of a lower solve (follow_quantity).
     # Used in nested solve sequences. Set this storage as a long term storage, which end state is passed to the lower level solves as a target. *F...
     ('storage_solve_horizon_method', 'node'): QuantityType.DIMENSIONLESS,
     # Choice how to treat storage state at the end of time horizon of each solve. 'free' lets the model choose the end state. 'use_reference_value...
@@ -658,8 +696,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [0-1] Storage state at the start of the first solve, as a share of the storage capacity. Needed by fix_start and fix_start_end. Constant.
     ('timeline', 'timeset'): QuantityType.DIMENSIONLESS,
     # The name of the timeline that the timeset uses. (String)
-    ('timeline_hole_multiplier', 'solve'): QuantityType.DIMENSIONLESS,
-    # [unitless] Multiplier applied to the inverse-step-duration term in nodeBalance_eq and storage-binding constraints across timeline gaps (hole...
     ('timeset_duration', 'timeset'): QuantityType.DURATION,
     # Index: name of the the timestep that starts the timeset, value: duration of the block in timesteps
     ('timeset_weights', 'timeset'): QuantityType.FRACTION,
@@ -669,7 +705,7 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('timestep_duration', 'timeline'): QuantityType.DURATION,
     # Map of time steps in the timeline. Index: time step name, value: time step duration in hours.
     ('transfer_method', 'connection'): QuantityType.DIMENSIONLESS,
-    # Choice of transfer method. Options: regular (default), no_losses_no_variable_cost, variable_cost_only, exact, unidirectional. 'unidirectiona...
+    # Choice of transfer method. Options: regular (default), no_losses_no_variable_cost, variable_cost_only, exclusive_mip, unidirectional. 'unidirectiona...
     ('transfer_method', 'group'): QuantityType.DIMENSIONLESS,
     # Override transfer_method for all connections within this nodeGroup. Options: use_connection_transfer_methods (default, no override), no_loss...
     ('unitsize', 'commodity'): QuantityType.DIMENSIONLESS,
@@ -682,14 +718,44 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     ('version', 'model'): QuantityType.DIMENSIONLESS,
     # Contains database version information.
     ('virtual_unitsize', 'connection'): QuantityType.POWER,
-    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer or integer_fix_in_uc) commit whole...
+    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer) commit whole units...
     ('virtual_unitsize', 'node'): QuantityType.ENERGY,
     # [MWh] Size of one unit. With it, existing is the number of units. Investments and retirements are continuous; their limits are in MWh. No va...
     ('virtual_unitsize', 'unit'): QuantityType.POWER,
-    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer or integer_fix_in_uc) commit whole...
+    # [MW] Size of one unit. With it, existing is the number of units. Integer startups (startup_method integer) commit whole units...
     ('years_represented', 'solve'): QuantityType.DURATION,
     # Map to indicate how many years the period represents before the next period in the solve. Used for discounting. Can be below one (multiple p...
 }
+
+
+def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
+    """The ``storage`` and ``storage__profile`` parameters (data version 85): each has the quantity of the node
+    parameter the storage view turns it into (``engine/input/_storage_view.NODE_PARAMETERS``), except the count
+    ``number_of_existing_storages`` (the node's ``existing`` is a capacity there) and the choice ``storage_method``;
+    a built-in storage's own parameter has the quantity of the connection or node parameter it becomes."""
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
+
+    out = {(s_name, "storage"): PARAMETER_TYPES[(n_name, "node")] for s_name, n_name in NODE_PARAMETERS.items()}
+    out[("number_of_existing_storages", "storage")] = QuantityType.DIMENSIONLESS
+    out[("storage_method", "storage")] = QuantityType.DIMENSIONLESS
+    out[("profile_method", "storage__profile")] = PARAMETER_TYPES[("profile_method", "node__profile")]
+    # The built-in storages' own parameters: the quantity of the connection or node parameter they become.
+    out.update({(name, "storage"): PARAMETER_TYPES[(par, cls)]
+                for name, (cls, par) in BUILT_IN_ENGINE_PARAMETERS.items()})
+    out[("other_operational_cost_method", "storage")] = QuantityType.DIMENSIONLESS
+    out[("tie_energy_power_ratio_method", "storage")] = QuantityType.DIMENSIONLESS
+    # A label, and a ratio of two units of measure (the view converts the storage's values with it).
+    out[("unit_of_measure", "storage")] = QuantityType.DIMENSIONLESS
+    out[("unit_conversion", "storage")] = QuantityType.DIMENSIONLESS
+    out[("profile_target", "storage__profile")] = QuantityType.DIMENSIONLESS
+    # A built-in storage's reserves: the parameters of the unit version (the view copies them to its units or
+    # connection).
+    out.update({(name, "reserve__upDown__storage"): PARAMETER_TYPES[(name, cls)]
+                for (name, cls) in list(PARAMETER_TYPES) if cls == "reserve__upDown__unit__node"})
+    return out
+
+
+PARAMETER_TYPES.update(_storage_parameter_types())
 
 
 def lookup(parameter_name: str, entity_class: str) -> QuantityType:
@@ -742,10 +808,15 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     ("price_ladder_annual", "commodity"): "[CUR/MWh; MWh/a]",
     ("price_ladder_cumulative", "commodity"): "[CUR/MWh; MWh]",
     ("price", "commodity"): "[CUR/MWh or other unit]",
+    # A compliance fee per unit of the user constraint's own unit.
+    ("fee_above", "constraint"): "[CUR per unit of the constraint]",
+    ("fee_below", "constraint"): "[CUR per unit of the constraint]",
+    # A storage profile fee: per MWh of level deviation held an hour on the state, per MWh on a charge or discharge.
+    **{(f"fee_{side}", "storage__profile"): "[CUR/MWh per hour (state) or CUR/MWh (charge, discharge)]"
+       for side in ("above", "below")},
     # A capacity, or a number of units with virtual_unitsize.
     ("existing", "unit"): "[MW or count]",
     ("existing", "connection"): "[MW or count]",
-    ("existing", "node"): "[MWh or count]",
     ("annual_flow", "node"): "[MWh/a]",
     # A reserve shortfall is paid per MW and hour.
     ("penalty_reserve", "reserve__upDown__group"): "[CUR/MW per hour]",
@@ -755,11 +826,12 @@ UNIT_OVERRIDES: dict[tuple[str, str], str] = {
     ("benders_in_out_weight", "solve"): "[-]",
     ("benders_tolerance", "solve"): "[-]",
     ("stochastic_branches", "solve"): "[-]",
-    ("timeline_hole_multiplier", "solve"): "[-]",
     # Compared with every LP coefficient and right-hand side in its own unit.
     ("small_number_threshold", "model"): "[unit of each LP coefficient]",
     # An energy per capacity started (MWh/MW = h, typed DURATION): the unit says what it is per.
     ("startup_energy", "unit__inputNode"): "[MWh per MW started]",
+    # The ratio of a storage's unit of measure to its node's (e.g. MWh/kg).
+    ("unit_conversion", "storage"): "[node unit per storage unit]",
 }
 
 

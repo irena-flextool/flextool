@@ -245,6 +245,8 @@ _NODEGROUP_TYPE_TO_ENTITY_CLASS: dict[str, str] = {
     "to_unit": "unit",
     "from_connection": "connection",
     "to_connection": "connection",
+    "from_storage": "storage",
+    "to_storage": "storage",
 }
 
 # Stacking band order for ``nodegroup_flows`` types (supply types first,
@@ -259,14 +261,99 @@ _NODEGROUP_TYPE_ORDER: tuple[str, ...] = (
     "from_unit",
     "from_connectionGroup",
     "from_connection",
+    "from_storage",
     "inflow",
     "slack",
     "internal_losses",
+    "to_storage",
     "to_connection",
     "to_connectionGroup",
     "to_unit",
     "to_unitGroup",
 )
+
+# Legend text of an entity-routed ``nodegroup_flows`` type; ``{item}`` is the
+# entity name.  The group-property types (inflow / internal_losses / slack)
+# are worded in :func:`composite_display_label`.
+_NODEGROUP_TYPE_TEXT: dict[str, str] = {
+    "from_unitGroup": "{item}",
+    "from_unit": "{item}",
+    "to_unitGroup": "{item} consumption",
+    "to_unit": "{item} consumption",
+    "from_connectionGroup": "{item} import",
+    "from_connection": "{item} import",
+    "to_connectionGroup": "{item} export",
+    "to_connection": "{item} export",
+    "from_storage": "{item} discharge",
+    "to_storage": "{item} charge",
+}
+_NODEGROUP_SLACK_TEXT: dict[str, str] = {"upward": "Loss of load", "downward": "Excess load"}
+
+
+def is_composite_category(category: str | None) -> bool:
+    """Whether the legend labels of *category* are composite ``(type, item)`` labels (``nodegroup_flows``)."""
+    return bool(category) and category in _COMPOSITE_CATEGORIES
+
+
+def composite_display_label(label: str, negative: bool = False) -> str:
+    """The legend text of a ``nodegroup_flows`` label (``"('from_storage', 'b1')"`` or ``"from_storage | b1"``).
+
+    Flows of an entity read as the entity's name with the direction where it is not supply: ``b1 discharge`` /
+    ``b1 charge`` (a storage), ``c1 import`` / ``c1 export`` (a connection), ``PV`` / ``desalination
+    consumption`` (a unit or a unit flow group).  The group's own terms: its inflow reads ``Demand`` on the
+    *negative* side and ``Inflow`` otherwise, the slacks ``Loss of load`` / ``Excess load`` and the losses
+    ``Internal losses, <connections|units|storages>``.  A label of another shape is returned as is.
+    """
+    parts = _split_composite_label(label)
+    if parts is None:
+        return label
+    type_key, item = parts
+    text = _NODEGROUP_TYPE_TEXT.get(type_key)
+    if text is not None:
+        return text.format(item=item)
+    if type_key == "inflow":
+        return "Demand" if negative else "Inflow"
+    if type_key == "internal_losses":
+        return f"Internal losses, {item}"
+    if type_key == "slack" and item in _NODEGROUP_SLACK_TEXT:
+        return _NODEGROUP_SLACK_TEXT[item]
+    return label
+
+
+def composite_color_keys(labels: list[str], template: dict, category: str) -> list[tuple[object, object, bool]]:
+    """``(key, preferred color, fixed)`` of each composite label of *category*, for a distinct-color assignment.
+
+    Labels with one *key* share one color: the flows of one entity (``from_storage`` and ``to_storage`` of a
+    storage — opposite sides of zero) and the inflows of all groups (one per panel).  The *preferred* color is the
+    plot settings' color (:func:`resolve_label_color`; an entity's ``neg_color`` gives its draw side a key of its
+    own) or ``None``.  *fixed* marks a group-property color (``categories.<category>``: inflow, losses, slacks),
+    which keeps its color before any entity color does.
+    """
+    cat_map = category_section(template, category)
+    out: list[tuple[object, object, bool]] = []
+    for label in labels:
+        preferred = resolve_label_color(label, template, category=category)
+        parts = _split_composite_label(label)
+        if parts is None:
+            out.append((("label", label), preferred, False))
+            continue
+        type_key, item = parts
+        entity_cls = _NODEGROUP_TYPE_TO_ENTITY_CLASS.get(type_key)
+        if entity_cls is not None:
+            key: tuple = ("entity", entity_cls, item.lower())
+            if type_key.startswith("to_") and preferred is not None:
+                positive = _lookup_entity_color_in_class(template, entity_cls, item, negative=False)
+                if _parse_color_value(positive) != preferred:
+                    key = ("entity_neg", entity_cls, item.lower())
+            out.append((key, preferred, False))
+            continue
+        for cat_key in (f"{type_key}_{item}", type_key):
+            if cat_key in cat_map:
+                out.append((("category", cat_key), preferred, preferred is not None))
+                break
+        else:
+            out.append((("category", type_key if type_key == "inflow" else f"{type_key}_{item}"), preferred, False))
+    return out
 
 
 def _lookup_entity_color_in_class(
@@ -364,12 +451,7 @@ def resolve_label_color(
         # by their ``item`` via the ``entities`` section — which works even
         # when ``categories.<category>`` is absent — while group-property
         # types (inflow / internal_losses / slack) stay category-keyed.
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        cat_map = section.get(category) if isinstance(section, dict) else None
-        if not isinstance(cat_map, dict):
-            cat_map = {}
+        cat_map = category_section(template, category)
         entity_routed = False
         parts = _split_composite_label(label)
         if parts is not None:
@@ -396,13 +478,7 @@ def resolve_label_color(
         if raw is None and not entity_routed:
             raw = cat_map.get(label)
     elif category:
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        if isinstance(section, dict):
-            cat_map = section.get(category)
-            if isinstance(cat_map, dict):
-                raw = cat_map.get(label)
+        raw = category_section(template, category).get(label)
 
     if raw is None:
         return None
@@ -460,13 +536,7 @@ def template_label_order(
         return []
 
     if category:
-        section = template.get("categories")
-        if not isinstance(section, dict):
-            section = template.get("category")
-        if isinstance(section, dict):
-            cat_map = section.get(category)
-            if isinstance(cat_map, dict):
-                return [str(k) for k in cat_map.keys()]
+        return [str(k) for k in category_section(template, category).keys()]
     return []
 
 
@@ -634,6 +704,32 @@ _DISPATCH_ENTITY_CLASSES: tuple[str, ...] = (
     "nodeGroup",
     "group",
 )
+# A built-in storage's columns (``<storage> discharge`` / ``<storage> charge``) look their storage up in
+# ``entities.storage`` first (a storage may share its name with its node); the other columns (and the bare entity
+# names of ``template_entity_names``) look there last.
+_DISPATCH_STORAGE_CLASSES: tuple[str, ...] = ("storage", *_DISPATCH_ENTITY_CLASSES)
+_DISPATCH_COLUMN_CLASSES: tuple[str, ...] = (*_DISPATCH_ENTITY_CLASSES, "storage")
+
+
+def category_section(template: dict, category: str) -> dict:
+    """The ``categories.<category>`` mapping of *template* (legacy ``category``), or {}.
+
+    A project's plot settings file that has no section for *category* (it was written before the section was
+    added, e.g. ``storage_flows``) takes the section of the bundled starting point
+    (``schemas/default_plot_settings.yaml``); a section the file has, even an empty one, is its own.  An empty
+    *template* (no plot settings at all) has no sections.
+    """
+    if not isinstance(template, dict) or not template:
+        return {}
+    section = template.get("categories")
+    if not isinstance(section, dict):
+        section = template.get("category")
+    if isinstance(section, dict) and category in section:
+        cat_map = section.get(category)
+        return cat_map if isinstance(cat_map, dict) else {}
+    default = load_color_template().get("categories")
+    cat_map = default.get(category) if isinstance(default, dict) else None
+    return cat_map if isinstance(cat_map, dict) else {}
 
 
 def _entities_section(template: dict) -> dict:
@@ -659,17 +755,53 @@ def _dispatch_special_section(template: dict) -> dict:
     return block if isinstance(block, dict) else {}
 
 
+#: The suffixes of the Result viewer's dispatch columns that name one side of an entity's flow
+#: (``scenario_comparison/dispatch_data.py``): the entity is the name before the suffix.
+DISPATCH_FLOW_SUFFIXES: tuple[str, ...] = (" consumption", " import", " export", " discharge", " charge")
+#: The draw side of each flow (below zero) and its supply side: ``<unit> consumption`` / ``<unit>``,
+#: ``<connection> export`` / ``import``, ``<storage> charge`` / ``discharge``.  The draw side takes the entity's
+#: ``neg_color`` when it has one, else the same color as the supply side.
+_DISPATCH_DRAW_TO_SUPPLY: tuple[tuple[str, str], ...] = (
+    (" consumption", ""), (" export", " import"), (" charge", " discharge"),
+)
+_DISPATCH_STORAGE_SUFFIXES: tuple[str, ...] = (" discharge", " charge")
+
+
+def _without_split_suffix(column: str) -> str:
+    """*column* without the ``_pos`` / ``_neg`` of the mixed-sign split."""
+    return column[:-4] if column.endswith(("_pos", "_neg")) else column
+
+
+def _dispatch_column_classes(column: str) -> tuple[str, ...]:
+    """The ``entities`` classes that dispatch *column* looks its entity up in, in precedence order."""
+    if _without_split_suffix(column).endswith(_DISPATCH_STORAGE_SUFFIXES):
+        return _DISPATCH_STORAGE_CLASSES
+    return _DISPATCH_COLUMN_CLASSES
+
+
+def dispatch_supply_column(column: str) -> str | None:
+    """The supply side of draw-side dispatch *column* (``b1 charge`` → ``b1 discharge``, ``c1 export`` → ``c1
+    import``, ``pv consumption`` → ``pv``, ``<col>_neg`` → ``<col>``), or None for a supply-side column."""
+    if column.endswith("_neg"):
+        return column[:-4]
+    for draw, supply in _DISPATCH_DRAW_TO_SUPPLY:
+        if column.endswith(draw) and len(column) > len(draw):
+            return column[: -len(draw)] + supply
+    return None
+
+
 def _extract_dispatch_entity_name(column: str) -> str | None:
     """Extract the entity name from a dispatch column name.
 
     Dispatch column names come in several shapes (see
     ``scenario_comparison/dispatch_data.py``):
 
-    * bare entity name — a processGroup aggregate, e.g. ``"coal"`` ;
-    * ``"(process, node)"`` or ``"(connection)"`` repr composites for
-      not-in-aggregate flows — the *process*/*connection* is the entity ;
-    * node-level columns ``"<unit>_out"`` / ``"<unit>_in"`` /
-      ``"<conn>_left"`` / ``"<conn>_right"`` from the single-node path ;
+    * bare entity name — a processGroup aggregate (e.g. ``"coal"``) or a
+      unit's output ;
+    * ``"<unit> consumption"``, ``"<connection> import"`` / ``"<connection> export"``
+      and ``"<storage> discharge"`` / ``"<storage> charge"`` (:data:`DISPATCH_FLOW_SUFFIXES`) ;
+    * ``"(process, node)"`` or ``"(connection)"`` repr composites (plot
+      settings of earlier versions) — the *process*/*connection* is the entity ;
     * any of the above with a trailing ``_pos`` / ``_neg`` added by the
       mixed-sign split in ``_order_dispatch_columns``.
 
@@ -694,8 +826,7 @@ def _extract_dispatch_entity_name(column: str) -> str | None:
         first = inner.split(",", 1)[0].strip().strip("'\"")
         return first or None
 
-    # Node-level flow suffixes from the single-node dispatch path.
-    for suffix in ("_left_right", "_left", "_right", "_out", "_in"):
+    for suffix in DISPATCH_FLOW_SUFFIXES:
         if name.endswith(suffix):
             base = name[: -len(suffix)]
             if base:
@@ -704,8 +835,9 @@ def _extract_dispatch_entity_name(column: str) -> str | None:
     return name or None
 
 
-def _lookup_entity_color(entities: dict, name: str, negative: bool):
-    """Look up *name* across the dispatch entity classes (case-insensitive).
+def _lookup_entity_color(entities: dict, name: str, negative: bool,
+                         classes: tuple[str, ...] = _DISPATCH_ENTITY_CLASSES):
+    """Look up *name* across the dispatch entity *classes* (case-insensitive).
 
     Returns the raw color value (positive side, or ``neg_color`` when
     *negative* and present) or ``None`` if no class lists *name*.
@@ -720,7 +852,7 @@ def _lookup_entity_color(entities: dict, name: str, negative: bool):
     # This mirrors the exact-then-lower order index in
     # ``resolve_dispatch_colors_and_order`` so colour and order agree.
     for exact in (True, False):
-        for cls in _DISPATCH_ENTITY_CLASSES:
+        for cls in classes:
             class_map = entities.get(cls)
             if not isinstance(class_map, dict):
                 continue
@@ -740,14 +872,14 @@ def template_entity_names(template: dict) -> list[str]:
     """Return all entity names listed in the template, in file order.
 
     Concatenates the keys of every dispatch entity class
-    (``group`` / ``unit`` / ``connection`` / ``node``) in file order.  This
+    (``flowGroup`` / ``unit`` / ``connection`` / ``node`` / …, then ``storage``) in file order.  This
     is the data-independent stacking order seed for the dispatch resolver:
     bare-entity dispatch columns match these names, so passing them to
     :func:`resolve_dispatch_colors_and_order` yields a stable
     ``config_order`` without first enumerating the data columns.
     """
     names: list[str] = []
-    for cls in _DISPATCH_ENTITY_CLASSES:
+    for cls in _DISPATCH_COLUMN_CLASSES:
         names.extend(template_label_order(template, entity_class=cls))
     return names
 
@@ -788,11 +920,14 @@ def resolve_dispatch_colors_and_order(
        node-level, see :func:`_extract_dispatch_entity_name`) and look it
        up case-insensitively across ``entities`` ``nodeGroup`` /
        ``flowGroup`` / ``unit`` / ``connection`` / ``node`` (and legacy
-       ``group``).  Contributes both a color and a ``config_order`` position.
+       ``group``), then ``storage`` (a storage's ``discharge`` / ``charge``
+       columns look in ``storage`` first).  The draw side of a flow (``charge``,
+       ``export``, ``consumption``, ``_neg``) takes the entity's ``neg_color``
+       when it has one.  Contributes both a color and a ``config_order`` position.
     3. **Fallback** — left out of ``colors`` and ``config_order`` so the
-       downstream ``_auto_assign_node_colors_with_existing`` palette (seeded
-       from the historical ``DEFAULT_SPECIAL_COLORS``) assigns it and
-       std-dev ordering places it, exactly as before.
+       palette of ``dispatch_plots.dispatch_column_colors`` colors it (a
+       color clearly different from the plot's other columns) and std-dev
+       ordering places it.
 
     For a project whose template has no dispatch entities (the common
     case — the bundled default ships ``entities`` empty), only the special
@@ -810,10 +945,16 @@ def resolve_dispatch_colors_and_order(
     # Entity columns in template file order, then the unlisted tail.  We
     # reuse the case-insensitive ordering machinery so file order is the
     # single source of truth.  Build the union of entity-class file orders
-    # (group, unit, connection, node) as the order key.
+    # (flowGroup, unit, connection, node, …) as the order key.
     entity_file_order: list[str] = []
     for cls in _DISPATCH_ENTITY_CLASSES:
         entity_file_order.extend(template_label_order(template, entity_class=cls))
+    # The storages after them, with an index of their own for the storage columns (a storage may share its name
+    # with its node).
+    storage_order_index_lc: dict[str, int] = {}
+    for k in template_label_order(template, entity_class="storage"):
+        storage_order_index_lc.setdefault(str(k).lower(), len(entity_file_order))
+        entity_file_order.append(k)
     # Order index, first-occurrence-wins (``setdefault``) so it agrees with
     # ``_lookup_entity_color``'s first-match-wins class precedence
     # (``_DISPATCH_ENTITY_CLASSES`` has flowGroup first).  Keep BOTH an
@@ -830,7 +971,10 @@ def resolve_dispatch_colors_and_order(
         entity_order_index.setdefault(str(k), i)
         entity_order_index_lc.setdefault(str(k).lower(), i)
 
-    def _entity_order_pos(name: str) -> int:
+    def _entity_order_pos(col: str) -> int:
+        name = str(_extract_dispatch_entity_name(col))
+        if _dispatch_column_classes(col) is _DISPATCH_STORAGE_CLASSES and name.lower() in storage_order_index_lc:
+            return storage_order_index_lc[name.lower()]
         if name in entity_order_index:
             return entity_order_index[name]
         return entity_order_index_lc.get(
@@ -847,16 +991,18 @@ def resolve_dispatch_colors_and_order(
         name = _extract_dispatch_entity_name(col)
         if name is None:
             continue
-        pos_color = _lookup_entity_color(entities, name, negative=False)
+        classes = _dispatch_column_classes(col)
+        pos_color = _lookup_entity_color(entities, name, negative=False, classes=classes)
         if pos_color is None:
             continue
-        neg_color = _lookup_entity_color(entities, name, negative=True)
+        neg_color = _lookup_entity_color(entities, name, negative=True, classes=classes)
         is_neg_part = isinstance(col, str) and col.endswith("_neg")
-        # The column may itself already be the negative-side split part
-        # (``<col>_neg``) — color it with ``neg_color``; otherwise it is the
+        # The column may itself be a draw side — the negative-side split part
+        # (``<col>_neg``) or the draw side of a flow (``<storage> charge``, ``<connection> export``, ``<unit>
+        # consumption``) — color it with ``neg_color``; otherwise it is the
         # positive / whole column → ``color``.  ``get_color_for_column`` does
         # an exact-key lookup, so we register the precise rendered name.
-        if is_neg_part and neg_color is not None and neg_color != pos_color:
+        if dispatch_supply_column(col) is not None and neg_color is not None and neg_color != pos_color:
             colors[col] = neg_color
         else:
             colors[col] = pos_color
@@ -876,10 +1022,7 @@ def resolve_dispatch_colors_and_order(
     # Only entity columns drive config_order, in template file order.
     # Special tokens are left out so their fixed pos/neg placement (and the
     # historical std-dev ordering of unlisted columns) is preserved.
-    ordered_entities = sorted(
-        entity_cols,
-        key=lambda c: _entity_order_pos(str(_extract_dispatch_entity_name(c))),
-    )
+    ordered_entities = sorted(entity_cols, key=_entity_order_pos)
 
     config_order = list(ordered_entities)
     config_order.reverse()
@@ -900,5 +1043,8 @@ __all__ = [
     "order_labels_by_template",
     "resolve_dispatch_colors_and_order",
     "template_entity_names",
+    "composite_display_label",
+    "composite_color_keys",
+    "is_composite_category",
     "_clear_cache",
 ]

@@ -340,7 +340,7 @@ def p_roll_continue_state_from_handoff(
     Phase 4.2-1b — the legacy ``solve_data/p_roll_continue_state``
     CSV read path is gone; the typed handoff translator pipeline
     (extended in Phase 4.2-0) populates the handoff key from
-    :pyattr:`SolveHandoff.roll_end_state` at iteration start.
+    the carried ``RealizedEnd.roll_end_state`` at iteration start.
     """
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame

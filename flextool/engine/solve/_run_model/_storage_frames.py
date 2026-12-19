@@ -69,13 +69,17 @@ class _RollingStorage:
         # scope_from_start[solve]: (scope key, node) of the nested first rolls whose scope starts from fix_start: the
         # start level is read from the handoff's cycle_start_state.
         self.scope_from_start: dict = {}
-        # usage_start[(instance, period)]: where the period starts in the instance (the first sub-solve holding it);
-        # usage_realised[(instance, period, node)]: the fix_usage energy the instance's sub-solves realised in it.
+        # usage_start[(instance, period)]: where the period starts in the instance (the first sub-solve holding it).
         self.usage_start: dict = {}
-        self.usage_realised: dict = {}
         # model_start[(nesting level, node)]: the level (MWh) the node started the model from at that nesting level
         # (the first sub-solve of the level at the model start, :func:`_record_model_start`).
         self.model_start: dict = {}
+        # plan_points[node]: (the level plan, its known levels by period rank) (:func:`_nested_storage._plan_points`).
+        self.plan_points: dict = {}
+        # restarted[solve]: the nodes a sub-solve starts from where its upper solve's plan restarts, also over a
+        # carried level (:func:`_nested_storage._borrow_upper_start`); a roll that begins a period continues it from
+        # there (:func:`_rolling_storage._scope_rows`).
+        self.restarted: dict = {}
 
     def model_start_of(self, level: int, node: str) -> "float | None":
         """The level (MWh) ``node`` started the model from at nesting ``level``; a level that did not start it

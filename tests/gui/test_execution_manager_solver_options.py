@@ -20,12 +20,12 @@ from flextool.cli.cmd_run_flextool import build_parser
 from flextool.gui.data_models import SOLVER_SETTINGS_REVISION, ProjectSettings
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager
 from flextool.gui.settings_io import (
-    SETTINGS_FILENAME,
     load_project_settings,
     save_project_settings,
     solver_defaults_message,
     solver_defaults_notice,
 )
+from flextool.project_paths import SETTINGS
 from flextool.run_options import OPTIONS, RunOptions
 
 _REGISTRY_FLAGS = {spec.flag for spec in OPTIONS.values() if spec.flag}
@@ -192,11 +192,11 @@ def test_the_gui_never_sends_a_mip_gap(tmp_path: Path):
 
 def _write_settings(project: Path, data: dict) -> None:
     project.mkdir(parents=True, exist_ok=True)
-    (project / SETTINGS_FILENAME).write_text(yaml.safe_dump(data), encoding="utf-8")
+    (project / SETTINGS).write_text(yaml.safe_dump(data), encoding="utf-8")
 
 
 def _read_settings(project: Path) -> dict:
-    return yaml.safe_load((project / SETTINGS_FILENAME).read_text(encoding="utf-8"))
+    return yaml.safe_load((project / SETTINGS).read_text(encoding="utf-8"))
 
 
 def _load_counting(project: Path) -> tuple[ProjectSettings, int]:
@@ -296,8 +296,8 @@ def test_a_stored_matrix_file_format_is_ignored(tmp_path: Path):
 def test_the_scaling_guard_setting_round_trips_and_a_bad_value_is_the_default(tmp_path: Path):
     save_project_settings(tmp_path, ProjectSettings(scaling_guard="warn"))
     assert load_project_settings(tmp_path).scaling_guard == "warn"
-    data = yaml.safe_load((tmp_path / SETTINGS_FILENAME).read_text())
+    data = yaml.safe_load((tmp_path / SETTINGS).read_text())
     data["scaling_guard"] = "loud"
-    (tmp_path / SETTINGS_FILENAME).write_text(yaml.safe_dump(data))
+    (tmp_path / SETTINGS).write_text(yaml.safe_dump(data))
     assert load_project_settings(tmp_path).scaling_guard is None
     assert ProjectSettings().scaling_guard is None  # the default sends nothing

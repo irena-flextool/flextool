@@ -106,26 +106,10 @@ def test_roll_branch_rows_are_the_authored_rows_at_the_jump_end():
     assert cfg.stochastic_branches[S] == ROWS  # never changed
 
 
-def test_separate_dispatch_rolling_plans_the_realization_rolls():
-    # The windows are those of the stochastic rolls, named by the realization solve's rolls; the same tails as
-    # test_within_solve_rolling.
-    sib = f"{S}__realized_dispatch"
-    cfg = _cfg(ROWS, method="separate_dispatch")
-    plan = rt.roll_tail_plan(cfg, _rolls(_p1(6), 2, 4, name=sib + "_roll_{k}"), _p1(6))
-    assert [(n, t.cohort, t.shape, t.tail_start) for n, t in plan.items()] == [
-        (sib + "_roll_0", ("A", "B"), "split", ("p1", "t3")),
-        (sib + "_roll_1", ("A", "B"), "split", ("p1", "t5")),
-        (sib + "_roll_2", (), "deterministic", None),
-    ]
-
-
-def test_separate_dispatch_needs_forecasts_at_the_roll_start():
-    # Forecasts made at t3 and t5 only: solve (1) of roll 0 branches at its first step t1, where none is made.
+def test_within_solve_needs_no_forecast_at_the_roll_start():
+    # Forecasts made at t3 and t5 only: a within_solve roll realizes its jump and reads only the forecasts made at
+    # the end of its jump.
     rows = [r for r in ROWS if r[2] != "t1"]
-    with pytest.raises(FlexToolConfigError, match=r"Solve 's', roll 0 \(time steps t1 to t2\): no forecast .* "
-                                                  r"made at t1, the start of the roll.*period 'p1'"):
-        rt.roll_tail_plan(_cfg(rows, method="separate_dispatch"), _rolls(_p1(6), 2, 4), _p1(6))
-    # within_solve reads no forecast at the roll start: the same rows plan.
     assert rt.roll_tail_plan(_cfg(rows), _rolls(_p1(6), 2, 4), _p1(6))["s_roll_0"].cohort == ("A", "B")
 
 
@@ -181,14 +165,13 @@ def test_zero_weight_and_realized_rows_are_no_forecast():
         rt.roll_tail_plan(_cfg(rows), _rolls(_p1(4), 2, 4), _p1(4))
 
 
-@pytest.mark.parametrize("method", ["within_solve", "separate_dispatch"])
-def test_rolling_solve_needs_a_realized_branch(method):
-    # W3, both methods: forecasts only (made at every roll start, so separate_dispatch's roll-start check would pass).
+def test_rolling_solve_needs_a_realized_branch():
+    # W3: forecasts only (made at every roll start).
     rows = [r for r in ROWS if r[3] != "yes"]
-    with pytest.raises(FlexToolConfigError, match=f"Solve 's' is a rolling stochastic solve with "
-                                                  f"dispatch_realization_method {method}, but its stochastic_branches "
+    with pytest.raises(FlexToolConfigError, match="Solve 's' is a rolling stochastic solve with "
+                                                  "dispatch_realization_method within_solve, but its stochastic_branches "
                                                   "have no branch with realized: yes"):
-        rt.roll_tail_plan(_cfg(rows, method=method), _rolls(_p1(6), 2, 4), _p1(6))
+        rt.roll_tail_plan(_cfg(rows), _rolls(_p1(6), 2, 4), _p1(6))
 
 
 def test_realized_series_authored_once():
@@ -240,7 +223,7 @@ def test_jump_not_at_the_start_of_the_horizon_is_an_internal_error():
 
 
 @pytest.mark.parametrize("case", [
-    "deterministic_absent", "deterministic_explicit", "single_within_solve", "single_separate_dispatch",
+    "deterministic_absent", "deterministic_explicit", "single_within_solve",
     "author_declared", "nested", "contains", "no_branches",
 ])
 def test_gate_rows_get_no_plan(case):
@@ -254,8 +237,6 @@ def test_gate_rows_get_no_plan(case):
         kw["method"] = "deterministic"
     elif case == "single_within_solve":
         kw["mode"] = "single_solve"
-    elif case == "single_separate_dispatch":
-        kw.update(mode="single_solve", method="separate_dispatch")
     elif case == "nested":
         kw.update(model_solve={"flextool": ["outer"]}, contains_solves={"outer": [S]})
     elif case == "contains":
@@ -275,22 +256,21 @@ def test_gate_rows_get_no_plan(case):
 
 
 def test_gate_engine_realization_solve():
-    # The engine-added realization solve (a derived solve) is no author-declared realization: s keeps its answer,
-    # and the realization solve takes it, for separate_dispatch only.
+    # The engine-added realization solve (a derived solve) is no author-declared realization: s keeps its answer, and
+    # the realization solve has no realization rolls of its own.
     sib = f"{S}__realized_dispatch"
-    for method, sibling_answer in (("separate_dispatch", "separate_dispatch"), ("within_solve", None)):
-        cfg = _cfg(ROWS, method=method, model_solve={"flextool": [S, sib]})
-        cfg.solve_modes[sib] = "rolling_window"
-        cfg.rolling_times[sib] = [2, 4, -1]
-        cfg.realized_periods[sib] = [(sib, "p1")]
-        cfg.realized_dispatch_parent = {sib: S}
-        cfg.derived_solves = {sib: (S, frozenset())}
-        assert rt.realization_roll_method(cfg, S) == method
-        assert rt.realization_roll_method(cfg, sib) == sibling_answer
-        # Not derived: an author-declared realization solve; then neither has realization rolls.
-        cfg.derived_solves = {}
-        assert rt.realization_roll_method(cfg, S) is None
-        assert rt.realization_roll_method(cfg, sib) is None
+    cfg = _cfg(ROWS, model_solve={"flextool": [S, sib]})
+    cfg.solve_modes[sib] = "rolling_window"
+    cfg.rolling_times[sib] = [2, 4, -1]
+    cfg.realized_dispatch_parent = {sib: S}
+    cfg.realized_periods[sib] = [(sib, "p1")]
+    cfg.derived_solves = {sib: (S, frozenset())}
+    assert rt.realization_roll_method(cfg, S) == "within_solve"
+    assert rt.realization_roll_method(cfg, sib) is None
+    # Not derived: an author-declared realization solve; then neither has realization rolls.
+    cfg.derived_solves = {}
+    assert rt.realization_roll_method(cfg, S) is None
+    assert rt.realization_roll_method(cfg, sib) is None
 
 
 def _weights(periods):
@@ -378,18 +358,20 @@ def _hours(start, end):
     return tuple(("period1", f"t{i:04d}") for i in range(start, end + 1))
 
 
-def test_seam_windows_rolling_separate_dispatch(tmp_path, monkeypatch):
-    # 72 h, jump 24, horizon 48: rolls start at t0001, t0025, t0049; the realization solve's roll k gets the window
-    # of stochastic roll k (its own is cut to the jump).  Forecasts upper / lower / mid (DB order) at each roll
-    # start: rolls 0-1 look ahead from t0025 / t0049, roll 2 (t0049-t0072) has no tail.  "realized" is made at
-    # t0001 / t0025 / t0049; by distance from the UC rolls' starts t0001 / t0025 / t0049 (24 h apart, the earlier
-    # one on a tie): (t0001, t0025, t0049), (t0025, t0001, t0049), (t0049, t0025, t0001).
+def test_seam_windows_two_stage_market_design(tmp_path, monkeypatch):
+    # The market design of rolling_separate_dispatch (data version 88): its realization stage 1week_rolling_dispatch
+    # has the realization rolls.  72 h, jump 24, horizon 48: rolls start at t0001, t0025, t0049.  Forecasts upper /
+    # lower / mid (DB order) at each roll start: rolls 0-1 look ahead from t0025 / t0049, roll 2 (t0049-t0072) has
+    # no tail.  "realized" is made at t0001 / t0025 / t0049; by distance from the rolls' starts t0001 / t0025 /
+    # t0049 (24 h apart, the earlier one on a tie): (t0001, t0025, t0049), (t0025, t0001, t0049),
+    # (t0049, t0025, t0001).
     cfg, rolls, timelines = _seam_input(tmp_path, monkeypatch, "rolling_separate_dispatch.json",
                                         "rolling_separate_dispatch")
-    assert list(rolls) == list(timelines) == ["1week_rolling"]
-    sib = "1week_rolling__realized_dispatch_roll_{}"
-    assert [w.name for w in rolls["1week_rolling"]] == [sib.format(k) for k in range(3)]
-    plan = rt.roll_tail_plan(cfg, rolls["1week_rolling"], timelines["1week_rolling"])
+    stage = "1week_rolling_dispatch"
+    assert list(rolls) == list(timelines) == [stage]
+    sib = stage + "_roll_{}"
+    assert [w.name for w in rolls[stage]] == [sib.format(k) for k in range(3)]
+    plan = rt.roll_tail_plan(cfg, rolls[stage], timelines[stage])
     assert plan == {
         sib.format(0): RollTail(("upper", "lower", "mid"), "split", False, _hours(1, 24), ("period1", "t0025"),
                                 "realized", ("t0001", "t0025", "t0049")),

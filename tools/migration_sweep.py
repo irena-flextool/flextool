@@ -5,8 +5,8 @@ For each release tag of the local clone (``v3.0.0`` .. the newest) the schema so
 builder of ``tests/update_flextool/_raw_seed.py`` (entities and values dropped), a template JSON through
 ``initialize_database``, a canonical examples JSON cut to its definitions first.  Each one is migrated as it is and
 with data: a shipped ``.sqlite`` with its own example data kept (nothing opens it before the migration, as for a
-user's file), a JSON source with the synthetic seed data of ``test_rerun_convergence._seed_data`` (and ``Base``
-where it has none).  Sources that are the same git
+user's file), a JSON source with the synthetic seed data of ``seed_data`` in ``tests/update_flextool/_rerun.py``
+(and ``Base`` where it has none).  Sources that are the same git
 blob in several tags are run once.
 
 Reported per source: an error; *drift*, the differences between the one-shot migration and the step-by-step one;
@@ -135,10 +135,11 @@ def _description_diffs(path: Path) -> dict[tuple[str, str], str]:
     schema's (definitions the schema lacks are left out)."""
     from flextool._resources import package_data_path
 
+    from flextool.update_flextool.extensions import resolve_description
     from tests.update_flextool._rerun import snapshot
 
-    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:
-        shipped = {(row[0], row[1]): row[4] for row in json.load(f)["parameter_definitions"]}
+    with open(package_data_path("schemas/spinedb_schema.json"), encoding="utf-8") as f:  # every extension: old DBs
+        shipped = {(row[0], row[1]): resolve_description(row[4]) for row in json.load(f)["parameter_definitions"]}
     return {key: fields[3] for key, fields in snapshot(path)["definitions"].items()
             if key in shipped and fields[3] != shipped[key]}
 
@@ -175,9 +176,8 @@ def run_source(job: tuple) -> dict:
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.frozen import read_db_version_ro
 
-    from tests.update_flextool._rerun import (already_applied_records, copy_db, diff, migrate, snapshot, url_of,
-                                              version_of)
-    from tests.update_flextool.test_rerun_convergence import _seed_data
+    from tests.update_flextool._rerun import (already_applied_records, copy_db, diff, migrate, seed_data, snapshot,
+                                              url_of, version_of)
 
     result = {"tag": tag, "tags": list(tags), "kind": source.kind, "path": source.path, "with_data": with_data}
     with tempfile.TemporaryDirectory() as work:
@@ -188,7 +188,7 @@ def run_source(job: tuple) -> dict:
             if with_data and source.kind != "sqlite":
                 with open_database_mapping(url_of(seed)) as db:
                     has_base = bool(db.get_item("alternative", name="Base"))
-                _seed_data(seed, base=not has_base)
+                seed_data(seed, base=not has_base)
             one_shot = copy_db(seed, folder / "one_shot.sqlite")
             started = time.perf_counter()
             with already_applied_records() as records:

@@ -1,9 +1,10 @@
 """The v56 backfills of a database without a ``Base`` alternative (item 292).
 
 v56 writes ``profile_method`` / ``ramp_method`` = ``none`` on the entities without a value and ``is_enabled = no`` on
-the reserve provisions that were inactive by default into ``Base``.  A database without ``Base`` (every one made from
-the pre-v26 templates: the v25 template has only a lower-case ``base``) gets a ``Base`` at the lowest rank of every
-scenario, so that the values keep the older behaviour in every scenario and any value of another alternative wins.
+the reserve provisions that were inactive by default into ``Base`` (v87 makes those inactive Base entity
+alternatives).  A database without ``Base`` (every one made from the pre-v26 templates: the v25 template has only a
+lower-case ``base``) gets a ``Base`` at the lowest rank of every scenario, so that the values keep the older
+behaviour in every scenario and any value of another alternative wins.
 
 The seed: the v25 template, alternative ``a1``, profiles on a node, a connection and a unit flow, two reserve
 provisions (one active in ``a1`` by an entity_alternative row, one without a row: inactive before v56), a node
@@ -97,15 +98,18 @@ def test_base_holds_the_v56_values(chain) -> None:
     with open_database_mapping(url_of(chain["end"])) as db:
         in_base = {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"]):
                    v["parsed_value"] for v in db.get_items("parameter_value") if v["alternative_name"] == "Base"}
+        inactive_in_base = {(ea["entity_class_name"], tuple(ea["entity_byname"])) for ea in
+                            db.get_items("entity_alternative") if ea["alternative_name"] == "Base" and not ea["active"]}
+    # v85 drops the state profile of n_in (no storage node) with the class node__profile.
     assert in_base == {
-        ("node__profile", ("n_in", "p1"), "profile_method"): "none",
         ("connection__profile", ("c1", "p1"), "profile_method"): "none",
         ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none",
         ("unit__inputNode", ("u1", "n_in"), "ramp_method"): "none",
         ("unit__outputNode", ("u1", "n_out"), "ramp_method"): "none",
-        ("reserve__upDown__unit__node", PROVISION_ACTIVE, "is_enabled"): "no",
-        ("reserve__upDown__unit__node", PROVISION_INACTIVE, "is_enabled"): "no",
     }
+    # v87 turns v56's Base ``is_enabled = no`` into inactive Base entity alternatives.
+    assert inactive_in_base == {("reserve__upDown__unit__node", PROVISION_ACTIVE),
+                                ("reserve__upDown__unit__node", PROVISION_INACTIVE)}
 
 
 def _resolved(path: Path, scenario: str) -> tuple[set, dict]:
@@ -116,7 +120,7 @@ def _resolved(path: Path, scenario: str) -> tuple[set, dict]:
         enabled = {tuple(e["entity_byname"]) for e in backend.find_entities(
             entity_class_name="reserve__upDown__unit__node")}
         methods = {(cls, tuple(v["entity_byname"])): v["parsed_value"]
-                   for cls in ("node__profile", "unit__node__profile")
+                   for cls in ("unit__node__profile",)
                    for v in backend.find_parameter_values(entity_class_name=cls,
                                                           parameter_definition_name="profile_method")}
     finally:
@@ -131,7 +135,7 @@ def test_each_scenario_keeps_the_older_behaviour_and_another_alternative_wins(ch
     path = copy_db(chain["end"], tmp_path / "db.sqlite")
     with open_database_mapping(url_of(path)) as db:
         val, typ = to_database("upper_limit")
-        db.add_parameter_value(entity_class_name="node__profile", entity_byname=("n_in", "p1"),
+        db.add_parameter_value(entity_class_name="unit__node__profile", entity_byname=("u1", "n_out", "p1"),
                                parameter_definition_name="profile_method", alternative_name="a1", value=val, type=typ)
         db.commit_session("a user value")
     expected = {
@@ -139,10 +143,9 @@ def test_each_scenario_keeps_the_older_behaviour_and_another_alternative_wins(ch
         "s2": ({PROVISION_ACTIVE}, "upper_limit"),
         "s_base": (set(), "none"),
     }
-    for scenario, (provisions, node_profile_method) in expected.items():
+    for scenario, (provisions, profile_method) in expected.items():
         assert _resolved(path, scenario) == (provisions, {
-            ("node__profile", ("n_in", "p1")): node_profile_method,
-            ("unit__node__profile", ("u1", "n_out", "p1")): "none"}), scenario
+            ("unit__node__profile", ("u1", "n_out", "p1")): profile_method}), scenario
     assert _resolved(path, "s_empty") == (set(), {})
 
 
@@ -221,7 +224,7 @@ def test_a_kill_after_a_base_write_converges(chain, tmp_path) -> None:
         j: [] for j in (d1 - 1, d1, d2, f)}
 
 
-@pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
+@pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_every_kill_inside_step_56_converges(chain, tmp_path) -> None:
     clean = {55: chain[55], 56: chain[56]}
     commits = len(commit_messages(chain[55], 56))

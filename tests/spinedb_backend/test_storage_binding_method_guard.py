@@ -18,10 +18,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, import_data
+from spinedb_api import Array, import_data
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.spinedb_backend import SpineDBBackend
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 def _create_minimal_db_with_array_value(db_path: Path) -> str:
@@ -33,7 +34,7 @@ def _create_minimal_db_with_array_value(db_path: Path) -> str:
     H2_trade.sqlite fixture from audit §9.
     """
     url = f"sqlite:///{db_path}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[
@@ -51,7 +52,7 @@ def _create_minimal_db_with_array_value(db_path: Path) -> str:
         value_type=str,
         index_name="i",
     )
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             entities=[

@@ -62,6 +62,7 @@ import logging
 from collections import namedtuple
 from typing import TYPE_CHECKING
 
+from flextool.engine.input._market_config import MARKET_DESIGN
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     SolveResult,
@@ -115,8 +116,6 @@ class RecursiveSolveBuilder:
         # Keyed by base solve name so the warning fires once per PARENT rolling
         # solve, never once per roll.
         self._rolling_invest_warned: set[str] = set()
-        # Rolling solves already warned about leaving the period_total user constraints out.
-        self._period_total_warned: set[str] = set()
         # A contained single solve that keeps its name (it shares more than one period with its containing solve):
         # ``{name: (containing solve, the periods that solve stands for, the scope the run got)}`` of its first
         # run, so a second run of the same name under a different scope stops the run (both would write one name).
@@ -249,67 +248,7 @@ class RecursiveSolveBuilder:
             )
             active_time_lists[solve_name] = active
             realized_time_lists[solve_name] = realized
-        self._check_period_total_rolls(solve, full_active_time_list, realized_time_lists, jump)
         return solves, active_time_lists, realized_time_lists
-
-    def _check_period_total_rolls(self, solve: str, full_active_time_list: dict, realized_time_lists: dict,
-                                  jump: float) -> None:
-        """Leave the ``constraint_period_method`` ``period_total`` rows out of the rolls of *solve* when some period
-        the rolls realize is not realized whole by one roll, and warn once per solve.
-
-        A period_total row sums the whole period; a roll that realizes only part of it would constrain the part
-        with the whole period's limit, and the next roll could not see what was already used.  The rolls are
-        recorded in ``state.solve.period_total_off_solves`` (read by ``_run_model`` into
-        ``solve_data/user_constraint_period_total_off``); a rolling solve whose rolls each realize whole periods
-        enforces the constraints and joins ``period_total_enforcing_solves``.  :meth:`check_period_total_enforced`
-        raises after the tree walk when no solve of the run enforces them.
-        """
-        names = getattr(self.state.solve, "period_total_constraints", None)
-        if not names:
-            return
-        touched = [p for p in full_active_time_list
-                   if any(realized.get(p) for realized in realized_time_lists.values())]
-        split = []
-        for period in touched:
-            full = [step.timestep for step in full_active_time_list[period]]
-            if not any([step.timestep for step in realized.get(period, [])] == full
-                       for realized in realized_time_lists.values()):
-                split.append(period)
-        if not split:
-            self.state.solve.period_total_enforcing_solves.add(solve)
-            return
-        self.state.solve.period_total_off_solves.update(realized_time_lists)
-        if solve in self._period_total_warned:
-            return
-        self._period_total_warned.add(solve)
-        first = split[0]
-        hours = sum(float(step.duration) for step in full_active_time_list[first])
-        more = f" (and {len(split) - 1} more)" if len(split) > 1 else ""
-        # Module logger: state.logger is silenced to ERROR during the cascade (see _warn_if_rolling_carries_invest).
-        _MODULE_LOGGER.warning(
-            "User constraints %s have constraint_period_method period_total, but rolling solve '%s' does not "
-            "realize period '%s'%s (%g h) within one roll (rolling_solve_jump %g h). The rolls of this solve leave "
-            "these constraints out; they hold only in the solves that solve whole periods. To enforce them here, "
-            "use constraint_period_method per_timestep, or a rolling_solve_jump that is a multiple of the period "
-            "length and starts at a period start.",
-            ", ".join(f"'{n}'" for n in names), solve, first, more, hours, float(jump))
-
-    def check_period_total_enforced(self) -> None:
-        """Raise when the run has ``period_total`` user constraints and no solve of it writes their rows: every
-        solve is a rolling solve whose rolls do not realize whole periods (:meth:`_check_period_total_rolls`)."""
-        names = getattr(self.state.solve, "period_total_constraints", None)
-        if not names or self.state.solve.period_total_enforcing_solves:
-            return
-        if not self.state.solve.period_total_off_solves:
-            return
-        solves = sorted(self._period_total_warned)
-        message = (
-            f"User constraints {', '.join(repr(n) for n in names)} have constraint_period_method period_total, "
-            f"but no solve of the run enforces them: the rolls of {', '.join(repr(s) for s in solves)} do not "
-            "realize whole periods, and there is no other solve. Use constraint_period_method per_timestep, or a "
-            "rolling_solve_jump that is a multiple of the period length and starts at a period start.")
-        self.logger.error(message)
-        raise FlexToolConfigError(message)
 
     @staticmethod
     def _extract_time_range(
@@ -488,7 +427,7 @@ class RecursiveSolveBuilder:
         solves: list[str] = []
         complete_solves: dict = dict()
         active_time_lists: dict = dict()
-        fix_storage_time_lists: dict = dict()
+        plan_time_lists: dict = dict()
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
 
@@ -525,7 +464,7 @@ class RecursiveSolveBuilder:
 
         # For rolling solves, fix_storage and realized are the same
         # (the "jump" portion).
-        fix_storage_time_lists.update(roll_realized_time_lists)
+        plan_time_lists.update(roll_realized_time_lists)
         realized_time_lists.update(roll_realized_time_lists)
 
         # Mark first solve of this complete solve (for state start
@@ -583,7 +522,7 @@ class RecursiveSolveBuilder:
                 complete_solves.update(child.complete_solves)
                 parent_roll_lists.update(child.parent_roll_lists)
                 active_time_lists.update(child.active_time_lists)
-                fix_storage_time_lists.update(child.fix_storage_time_lists)
+                plan_time_lists.update(child.plan_time_lists)
                 realized_time_lists.update(child.realized_time_lists)
         else:
             solves += roll_solves
@@ -592,7 +531,7 @@ class RecursiveSolveBuilder:
             solves=solves,
             complete_solves=complete_solves,
             active_time_lists=active_time_lists,
-            fix_storage_time_lists=fix_storage_time_lists,
+            plan_time_lists=plan_time_lists,
             realized_time_lists=realized_time_lists,
             parent_roll_lists=parent_roll_lists,
         )
@@ -633,23 +572,20 @@ class RecursiveSolveBuilder:
         complete_solves: dict = dict()
         active_time_lists: dict = dict()
         invest_time_lists: dict = dict()
-        fix_storage_time_lists: dict = dict()
+        plan_time_lists: dict = dict()
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
 
         complete_solves[solve] = complete_solve_name
         parent_roll_lists[solve] = parent_info.roll
         active_time_lists[solve] = full_active_time_list
-        # A single solve writes the period_total rows of the periods it holds whole.
-        if getattr(self.state.solve, "period_total_constraints", None):
-            self.state.solve.period_total_enforcing_solves.add(solve)
 
         # Period-shaped subsets of the full active time list.
         invest_time_lists[solve] = self._filter_time_list_by_periods(
             full_active_time_list, self.state.solve.invest_periods, solve
         )
-        fix_storage_time_lists[solve] = self._filter_time_list_by_periods(
-            full_active_time_list, self.state.solve.fix_storage_periods, solve
+        plan_time_lists[solve] = self._filter_time_list_by_periods(
+            full_active_time_list, self.state.solve.plans_to_lower_solve_periods, solve
         )
         realized_time_lists[solve] = self._filter_time_list_by_periods(
             full_active_time_list, self.state.solve.realized_periods, solve
@@ -671,7 +607,7 @@ class RecursiveSolveBuilder:
                 full_active_time_list, self.state.solve.realized_invest_periods, solve
             )
             parent_scope_periods = (
-                set(fix_storage_time_lists[solve].keys())
+                set(plan_time_lists[solve].keys())
                 | set(realized_time_lists[solve].keys())
                 | set(realized_invest_time_list.keys())
             )
@@ -692,14 +628,14 @@ class RecursiveSolveBuilder:
                 complete_solves.update(child.complete_solves)
                 parent_roll_lists.update(child.parent_roll_lists)
                 active_time_lists.update(child.active_time_lists)
-                fix_storage_time_lists.update(child.fix_storage_time_lists)
+                plan_time_lists.update(child.plan_time_lists)
                 realized_time_lists.update(child.realized_time_lists)
 
         return SolveResult(
             solves=solves,
             complete_solves=complete_solves,
             active_time_lists=active_time_lists,
-            fix_storage_time_lists=fix_storage_time_lists,
+            plan_time_lists=plan_time_lists,
             realized_time_lists=realized_time_lists,
             parent_roll_lists=parent_roll_lists,
         )
@@ -709,19 +645,19 @@ class RecursiveSolveBuilder:
 
         The period lists hold ``(key, period)`` tuples: ``(period, period)`` for a 1-D list, ``(row, period)`` for
         a solve split by a 2-D period map (``row`` = the map's first column, any name).  A solve's periods are the
-        periods of its ``invest_periods``, ``fix_storage_periods`` and ``realized_periods``.  A containing solve
+        periods of its ``invest_periods``, ``plans_to_lower_solve_periods`` and ``realized_periods``.  A containing solve
         (*as_parent*) stands for the periods it realizes (``realized_periods``, ``realized_invest_periods``,
-        ``fix_storage_periods``), not for its look-ahead ``invest_periods``; with none of them, all of its
+        ``plans_to_lower_solve_periods``), not for its look-ahead ``invest_periods``; with none of them, all of its
         periods.  A hand-written solve and a split copy are matched alike, so a solve contained in either runs as
         ``<solve>_<period>`` when they realize one period.  A contained solve is matched by all of its periods
         (it can run any of them).
         """
         sc = self.state.solve
         # Indexed (not ``.get``) as before: the period dicts are defaultdicts, and later steps see the entries.
-        all_periods = {str(t[1]) for f in ("invest_periods", "fix_storage_periods", "realized_periods")
+        all_periods = {str(t[1]) for f in ("invest_periods", "plans_to_lower_solve_periods", "realized_periods")
                        for t in getattr(sc, f)[solve]}
         if as_parent:
-            realized = {str(t[1]) for f in ("realized_periods", "realized_invest_periods", "fix_storage_periods")
+            realized = {str(t[1]) for f in ("realized_periods", "realized_invest_periods", "plans_to_lower_solve_periods")
                         for t in getattr(sc, f).get(solve, [])}
             if realized:
                 return realized
@@ -809,6 +745,9 @@ class RecursiveSolveBuilder:
         5. Dispatch to :meth:`_process_rolling_solve` or
            :meth:`_process_single_solve`.
 
+        A market design (``solve_mode`` ``market_design``) is expanded by its stage clock instead
+        (``_run_model._market_clock.expand_market_design``).
+
         Args:
             solve: Solve name to process.
             parent_info: ParentSolveInfo (top-level call uses
@@ -820,6 +759,11 @@ class RecursiveSolveBuilder:
             duration: Hours of duration to cover (rolling-window child
                 only).
         """
+        if self.state.solve.solve_modes.get(solve) == MARKET_DESIGN:
+            # Lazy import: the stage clock lives in the _run_model package, which imports this module.
+            from flextool.engine.solve._run_model._market_clock import expand_market_design
+
+            return expand_market_design(self, solve, parent_info)
         new_name = solve
         if new_name not in self.state.solve.real_solves:
             self.state.solve.real_solves.append(new_name)

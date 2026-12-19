@@ -6,7 +6,9 @@ from typing import Callable
 
 import yaml
 
+from flextool import project_paths
 from flextool.gui.data_models import (
+    DEFAULT_FONT_SIZE_PT,
     SOLVER_SETTINGS_REVISION,
     ExecutionLimits,
     GlobalSettings,
@@ -17,7 +19,6 @@ from flextool.gui.data_models import (
     ViewerSettings,
 )
 
-SETTINGS_FILENAME = "settings.yaml"
 GLOBAL_SETTINGS_FILENAME = "projects.yaml"
 
 # Values the Solver options dialog can store; ``None`` (not in the tuples) is the dialog's "Default" entry.
@@ -94,7 +95,7 @@ def load_project_settings(
     of an earlier GUI and the update changes how its runs solve, *on_solver_defaults_reset* is called (the
     caller prints :func:`solver_defaults_notice`, lists the message and saves, which records the update).
     """
-    settings_file = project_path / SETTINGS_FILENAME
+    settings_file = project_paths.settings_file(project_path)
     if not settings_file.exists():
         return ProjectSettings()
 
@@ -179,7 +180,7 @@ def load_project_settings(
     if isinstance(_c_peak, bool):
         settings.calib_rp_force_peak = _c_peak
     _c_win = data.get("calib_rp_force_window", settings.calib_rp_force_window)
-    if isinstance(_c_win, int) and not isinstance(_c_win, bool):
+    if _c_win is None or (isinstance(_c_win, int) and not isinstance(_c_win, bool)):
         settings.calib_rp_force_window = _c_win
     _c_mode = data.get("calib_rp_scenario_mode")
     if isinstance(_c_mode, str) and _c_mode in ("detached", "add", "new_scenario"):
@@ -346,7 +347,7 @@ def load_project_settings(
 
 def save_project_settings(project_path: Path, settings: ProjectSettings) -> None:
     """Save project settings to settings.yaml in the project directory."""
-    settings_file = project_path / SETTINGS_FILENAME
+    settings_file = project_paths.settings_file(project_path)
     project_path.mkdir(parents=True, exist_ok=True)
 
     data = asdict(settings)
@@ -394,15 +395,13 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         exec_jobs_layout_cw=data.get("exec_jobs_layout_cw", 0),
         exec_jobs_geometry=_as_geometry_map(data.get("exec_jobs_geometry")),
         main_window_geometry=_as_geometry_map(data.get("main_window_geometry")),
-        main_window_layout_cw=data.get("main_window_layout_cw", 0),
         max_workers=data.get("max_workers", 0),
         execution_limits=execution_limits,
-        font_size_pt=data.get("font_size_pt", 10),
+        font_size_pt=data.get("font_size_pt", DEFAULT_FONT_SIZE_PT),
         code_font_size_pt=data.get("code_font_size_pt", 0),
         check_updates_on_startup=data.get("check_updates_on_startup", True),
         polars_check_fingerprint=data.get("polars_check_fingerprint", ""),
         assistant_window_geometry=_as_geometry_map(data.get("assistant_window_geometry")),
-        assistant_window_layout_cw=data.get("assistant_window_layout_cw", 0),
     )
 
 

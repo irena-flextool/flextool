@@ -122,16 +122,28 @@ def test_the_session_check_sees_added_changed_and_removed_files(tmp_path: Path):
 
 
 def test_a_running_windows_runtime_file_is_left_out_and_a_finished_ones_is_not(tmp_path: Path):
+    """A runtime file is left out while the process that wrote it runs: the process with the file's id and the start
+    time the file records.  A finished process's file is reported, also when the system has given its id to a new
+    process by then (the second finished file: the id of a running process, another start time)."""
+    import json
+
+    import psutil
+
     runtime = tmp_path / "assistant" / "runtime"
     runtime.mkdir(parents=True)
-    ended = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True,
-                           check=True, timeout=60)
+    ended = subprocess.run([sys.executable, "-c", "import os, psutil; print(os.getpid(), psutil.Process().create_time())"],
+                           capture_output=True, text=True, check=True, timeout=60, encoding="utf-8")
+    ended_pid, ended_start = ended.stdout.split()
+    parent_start = psutil.Process(os.getppid()).create_time()
     before = user_dirs_guard.snapshot((tmp_path,))
     running = runtime / f"ef8cf030dfe1ad1e.{os.getppid()}.json"       # the parent of this process still runs
-    finished = runtime / f"ef8cf030dfe1ad1e.{int(ended.stdout)}.json"
-    running.write_text("{}", encoding="utf-8")
-    finished.write_text("{}", encoding="utf-8")
-    assert user_dirs_guard.changes(before, user_dirs_guard.snapshot((tmp_path,))) == [f"added   {finished}"]
+    finished = runtime / f"ef8cf030dfe1ad1e.{ended_pid}.json"
+    reused = runtime / f"0123456789abcdef.{os.getppid()}.json"
+    running.write_text(json.dumps({"started": parent_start}), encoding="utf-8")
+    finished.write_text(json.dumps({"started": float(ended_start)}), encoding="utf-8")
+    reused.write_text(json.dumps({"started": parent_start - 3600.0}), encoding="utf-8")
+    assert sorted(user_dirs_guard.changes(before, user_dirs_guard.snapshot((tmp_path,)))) == sorted(
+        [f"added   {finished}", f"added   {reused}"])
 
 
 def test_the_windows_folders_name_flextool_once(monkeypatch):

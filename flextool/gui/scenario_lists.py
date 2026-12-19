@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
 
+from flextool import project_paths
 from flextool import run_record
 from flextool.gui.data_models import TIMESTAMP_FORMAT, ExecutedScenarioInfo, ProjectSettings, ScenarioInfo
 from flextool.safe_names import require_strictly_inside, result_workbook_name
@@ -36,6 +37,25 @@ def folder_results_usable(folder: Path) -> bool:
     return run_record.results_usable(run_record.read_status_file(folder, strict=True))
 
 
+#: The result folders whose later-FlexTool warning was shown in this session (:func:`later_results_warnings`).
+_later_results_warned: set[Path] = set()
+
+
+def later_results_warnings(folders: list[Path]) -> list[str]:
+    """``"<folder name>: <warning>"`` (``run_record.later_version_warning``) of each folder in *folders* whose
+    results a later FlexTool wrote and whose warning this session has not shown yet; each is shown once."""
+    found: list[str] = []
+    for folder in folders:
+        key = folder.resolve()
+        if key in _later_results_warned:
+            continue
+        warning = run_record.later_version_warning(run_record.read_status_file(folder))
+        if warning is not None:
+            _later_results_warned.add(key)
+            found.append(f"{folder.name}: {warning}")
+    return found
+
+
 def scenario_workbooks(
     project_path: Path, subdir: str, scenario_name: str, bare_owners: dict[str, int],
 ) -> list[Path]:
@@ -47,14 +67,14 @@ def scenario_workbooks(
     *subdir*'s only while no other result folder of the scenario is in ``output_parquet/``: otherwise it may hold
     another folder's results, and is left alone.
     """
-    excel_dir = project_path / "output_excel"
+    excel_dir = project_paths.excel_dir(project_path)
     found = [p for p in (excel_dir / result_workbook_name(subdir),) if p.is_file()]
     if subdir == scenario_name:
         return found
     old = excel_dir / result_workbook_name(scenario_name)
     if not old.is_file():
         return found
-    parquet_root = project_path / "output_parquet"
+    parquet_root = project_paths.parquet_dir(project_path)
     if (parquet_root / scenario_name).is_dir():
         return found  # the folder that the old name now names exactly
     if parquet_root.is_dir():
@@ -242,7 +262,7 @@ class ExecutedScenarioManager:
         the run's finish (else start) time, else that of the newest result
         file.
         """
-        parquet_dir = self.project_path / "output_parquet"
+        parquet_dir = project_paths.parquet_dir(self.project_path)
         if not parquet_dir.is_dir():
             return []
 
@@ -293,12 +313,12 @@ class ExecutedScenarioManager:
         for source_number, name in scenario_ids:
             subdir = resolve_subdir_for_read(self._bare_owners, source_number, name)
 
-            plots_dir = self.project_path / "output_plots" / subdir
+            plots_dir = project_paths.plots_dir(self.project_path) / subdir
             has_plots = plots_dir.is_dir() and any(plots_dir.iterdir())
 
             has_excel = bool(scenario_workbooks(self.project_path, subdir, name, self._bare_owners))
 
-            csv_dir = self.project_path / "output_csv" / subdir
+            csv_dir = project_paths.csv_dir(self.project_path) / subdir
             has_csvs = csv_dir.is_dir() and any(csv_dir.iterdir())
 
             result[format_key(source_number, name)] = {
@@ -316,7 +336,7 @@ class ExecutedScenarioManager:
         Returns: {has_comp_plots: bool, has_comp_excel: bool,
                   has_comp_spinedb: bool}
         """
-        comp_dir = self.project_path / "output_plot_comparisons"
+        comp_dir = project_paths.plot_comparisons_dir(self.project_path)
 
         has_comp_plots = False
         has_comp_excel = False
@@ -342,7 +362,7 @@ class ExecutedScenarioManager:
         # Single project-wide SpineDB results database written during the
         # solve (see write_spinedb). Existence-only check — it accumulates
         # all executed scenarios as separate alternatives.
-        has_comp_spinedb = (self.project_path / "results.sqlite").is_file()
+        has_comp_spinedb = (project_paths.results_db(self.project_path)).is_file()
 
         return {
             "has_comp_plots": has_comp_plots,
@@ -372,7 +392,7 @@ class ExecutedScenarioManager:
         # Forward-scan output_parquet/ once to map (src#, name) -> subdir
         # AND collect a name-keyed fallback (for cases where the ownership
         # record disagrees with the caller-supplied source_number).
-        parquet_root = self.project_path / "output_parquet"
+        parquet_root = project_paths.parquet_dir(self.project_path)
         on_disk: dict[tuple[int, str], str] = {}
         on_disk_by_name: dict[str, list[str]] = {}
         if parquet_root.is_dir():
@@ -417,15 +437,15 @@ class ExecutedScenarioManager:
             was_bare_owner = subdir == name
 
             # Each folder removed is a scenario's own folder under its output folder (flextool.safe_names).
-            parquet_dir = self.project_path / "output_parquet" / subdir
+            parquet_dir = project_paths.parquet_dir(self.project_path) / subdir
             if parquet_dir.is_dir():
-                require_strictly_inside(parquet_dir, self.project_path / "output_parquet")
+                require_strictly_inside(parquet_dir, project_paths.parquet_dir(self.project_path))
                 shutil.rmtree(parquet_dir, ignore_errors=True)
                 logger.info("Deleted %s", parquet_dir)
 
-            plots_dir = self.project_path / "output_plots" / subdir
+            plots_dir = project_paths.plots_dir(self.project_path) / subdir
             if plots_dir.is_dir():
-                require_strictly_inside(plots_dir, self.project_path / "output_plots")
+                require_strictly_inside(plots_dir, project_paths.plots_dir(self.project_path))
                 shutil.rmtree(plots_dir, ignore_errors=True)
                 logger.info("Deleted %s", plots_dir)
 
@@ -438,9 +458,9 @@ class ExecutedScenarioManager:
                 except OSError as exc:
                     logger.warning("Could not delete %s: %s", f, exc)
 
-            csv_dir = self.project_path / "output_csv" / subdir
+            csv_dir = project_paths.csv_dir(self.project_path) / subdir
             if csv_dir.is_dir():
-                require_strictly_inside(csv_dir, self.project_path / "output_csv")
+                require_strictly_inside(csv_dir, project_paths.csv_dir(self.project_path))
                 shutil.rmtree(csv_dir, ignore_errors=True)
                 logger.info("Deleted %s", csv_dir)
 

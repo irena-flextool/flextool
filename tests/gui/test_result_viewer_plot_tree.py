@@ -1,4 +1,5 @@
-"""The plot tree of the Result viewer: groups 8 (unit / connection details) and 9 (extras) start collapsed.
+"""The plot tree of the Result viewer: groups 8 (unit / connection details) and 9 (extras) start collapsed; the
+tree shows the group and plot names without their numbers (the numbers stay the items' keys).
 
 Drives the real ``ResultViewer._populate_plot_tree`` / ``_restore_or_select_first_entry`` against a real
 ``ttk.Treeview`` with a lightweight stand-in for the rest of the viewer.  Must run under ``xvfb-run -a``.
@@ -81,3 +82,33 @@ def test_a_remembered_entry_in_group_8_reopens_it(tk_root, ten_groups):
     assert tree.selection() == ("entry_8.1",)
     assert tree.item("group_8", "open")
     assert not tree.item("group_9", "open")
+
+
+def test_the_tree_shows_names_without_numbers(tk_root, ten_groups):
+    viewer = _FakeViewer(tk_root, last_entry="3.1")
+    rv.ResultViewer._populate_plot_tree(viewer)
+    tree = viewer._plot_tree
+    assert tree.item("group_3", "text") == "group 3"
+    assert tree.item("entry_3.1", "text") == "entry 3.1"
+    assert tree.selection() == ("entry_3.1",)
+
+
+@pytest.mark.parametrize("body_pt", [8, 9, 12, 14])
+def test_plot_list_rows_are_four_fifths_of_the_standard_rows(sv_ttk_root, body_pt):
+    """The Plots [P] list (its own style, in single and comparison modes) packs its rows to 0.8 x the standard tree
+    row height, at every font size and after a font-size change; the other trees keep the standard height; the rows
+    still hold a line of the tree font."""
+    import tkinter.font as tkfont
+
+    from flextool.gui.ui_metrics import PLOT_TREE_STYLE, apply_tree_row_heights, get_metrics, setup_fonts
+
+    style = ttk.Style(sv_ttk_root)
+    for pt in (10, body_pt):  # the second pass is the live font-size change
+        setup_fonts(sv_ttk_root, body_pt=pt, code_pt=pt)
+        apply_tree_row_heights(get_metrics(sv_ttk_root))
+        standard = int(style.lookup("Treeview", "rowheight"))
+        linespace = tkfont.nametofont(str(style.lookup("Treeview", "font"))).metrics("linespace")
+        assert standard == max(18, round(1.3 * linespace))
+        plot_rows = int(style.lookup(PLOT_TREE_STYLE, "rowheight"))
+        assert plot_rows == round(0.8 * standard)
+        assert plot_rows >= linespace

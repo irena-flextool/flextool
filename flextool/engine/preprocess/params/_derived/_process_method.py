@@ -121,8 +121,8 @@ _METHODS_MAPPING: dict[tuple[str, str, str], str] = {
     ("variable_cost_only", "no_startup", "fork_yes"): "method_2way_nvar_off",
     ("regular", "no_startup", "fork_no"): "method_2way_2var_exclude",
     ("regular", "no_startup", "fork_yes"): "not_applicable",
-    ("exact", "no_startup", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "no_startup", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "no_startup", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "no_startup", "fork_yes"): "not_applicable",
     # Two-way connections with a startup method: the flow shape of the no-startup entry (the online
     # variables come from the startup method, not from the internal method).
     ("no_losses_no_variable_cost", "linear", "fork_no"): "method_2way_1var_off",
@@ -137,10 +137,10 @@ _METHODS_MAPPING: dict[tuple[str, str, str], str] = {
     ("regular", "linear", "fork_yes"): "not_applicable",
     ("regular", "binary", "fork_no"): "method_2way_2var_exclude",
     ("regular", "binary", "fork_yes"): "not_applicable",
-    ("exact", "linear", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "linear", "fork_yes"): "not_applicable",
-    ("exact", "binary", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "binary", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "linear", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "linear", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "binary", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "binary", "fork_yes"): "not_applicable",
     ("min_load_efficiency", "no_startup", "fork_no"): "not_applicable",
     ("min_load_efficiency", "no_startup", "fork_yes"): "not_applicable",
     ("min_load_efficiency", "linear", "fork_no"): "method_1way_1var_LP",
@@ -273,7 +273,7 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
     """Build the per-process internal-method classification.
 
     Returns a DataFrame with schema ``[p, ct, startup, fork, method,
-    klass, fix_in_uc]``:
+    klass]``:
 
       * ``ct`` — user-facing ``conversion_method`` / ``transfer_method``.
       * ``startup`` — the startup class (``no_startup`` / ``linear`` /
@@ -281,8 +281,6 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
         of ``startup_method`` (default ``no_startup``, promoted to
         ``linear`` when ``minimum_time_method ∈ {min_uptime,
         min_downtime, both}``; mirrors input_writer.py:1294-1304).
-      * ``fix_in_uc`` — the ``startup_method`` is a ``_fix_in_uc`` member
-        (``False`` for the promotions and the default).
       * ``fork`` — ``fork_yes`` when |sources|>1 OR |sinks|>1 OR delayed,
         else ``fork_no`` (input_writer.py:1350-1354).
       * ``method`` — internal method per :data:`_METHODS_MAPPING`; rows
@@ -339,7 +337,7 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
         return pl.DataFrame(schema={
             "p": schema_dtype(_enums, "p"),
             "ct": pl.Utf8, "startup": pl.Utf8,
-            "fork": pl.Utf8, "method": pl.Utf8, "klass": pl.Utf8, "fix_in_uc": pl.Boolean,
+            "fork": pl.Utf8, "method": pl.Utf8, "klass": pl.Utf8,
         })
     base = pl.concat(parts).unique()
 
@@ -436,9 +434,7 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
         lf = lf.with_columns(startup_raw=pl.lit(None).cast(pl.Utf8))
     raw = pl.col("startup_raw").cast(pl.Utf8)
     lf = lf.with_columns(
-        startup=raw.replace({k: cls for k, (cls, _fix) in STARTUP_CLASSES.items()}).fill_null("no_startup"),
-        fix_in_uc=raw.replace_strict({k: fix for k, (_cls, fix) in STARTUP_CLASSES.items()}, default=False,
-                                     return_dtype=pl.Boolean).fill_null(False),
+        startup=raw.replace(STARTUP_CLASSES).fill_null("no_startup"),
     ).drop("startup_raw")
     # Step 5 — minimum_time_method overrides startup → linear when active.
     if enabling:
@@ -503,7 +499,7 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
 
     # Step 8 — drop not_applicable; project final columns.
     out = (lf.filter(pl.col("method") != "not_applicable")
-              .select("p", "ct", "startup", "fork", "method", "klass", "fix_in_uc")
+              .select("p", "ct", "startup", "fork", "method", "klass")
               .sort("p")
               .collect())
     return out

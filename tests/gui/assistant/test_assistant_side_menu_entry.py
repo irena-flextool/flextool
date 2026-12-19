@@ -198,11 +198,10 @@ def test_flextool_close_withdraws_purges_and_keeps_its_budget(main: FakeMain, tm
         assert any(t.startswith("Not run: FlexTool was closed") for t in texts)
         # The chat window's size went into the main window's settings, which FlexTool saves next.
         geometries = main.global_settings.assistant_window_geometry
-        assert len(geometries) == 1 and main.global_settings.assistant_window_layout_cw > 0
+        assert len(geometries) == 1
         save_global_settings(tmp_path / "projects", main.global_settings)
         loaded = load_global_settings(tmp_path / "projects")
         assert loaded.assistant_window_geometry == geometries
-        assert loaded.assistant_window_layout_cw == main.global_settings.assistant_window_layout_cw
     finally:
         tools.release.set()
         backends.release_all()

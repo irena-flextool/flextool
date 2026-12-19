@@ -29,6 +29,13 @@
       true
     ],
     [
+      "storage",
+      [],
+      null,
+      281007824631263,
+      true
+    ],
+    [
       "reserve",
       [],
       null,
@@ -88,6 +95,17 @@
         "reserve",
         "upDown",
         "node"
+      ],
+      null,
+      null,
+      true
+    ],
+    [
+      "storage__reserve__upDown",
+      [
+        "storage",
+        "reserve",
+        "upDown"
       ],
       null,
       null,
@@ -368,7 +386,7 @@
       "sum_flow_t",
       null,
       null,
-      "Sum of flows in the group (members from group__connection__node and group__unit__node).",
+      "Sum of flows in the group (members from group__connection__node and group__unit__node); a built-in storage's flows are from_storage / to_storage under its name.",
       null
     ],
     [
@@ -393,6 +411,22 @@
       null,
       null,
       "[MW] The reserve requirement of the group in each period, keyed by quantity: 'requirement_avg', 'provided_avg', 'counted_avg', 'shortfall_avg' - the time-step-weighted averages over the period's realized steps where the reserve was modelled (compare requirement_avg with counted_avg: with an n-1 requirement the failing process's own reserve is in provided, not in counted); 'requirement_max', 'shortfall_max' - the largest step values.",
+      null
+    ],
+    [
+      "group__reserve__upDown",
+      "price_t",
+      null,
+      null,
+      "[CUR/MWh] The reserve price of the group in each timestep: the cost of one more MW of every requirement of the group held for one hour (the sum of the duals of its requirement constraints), in the same price base as the node price_t. Equals penalty_reserve when the requirement is not met.",
+      null
+    ],
+    [
+      "model",
+      "CO2_annualized",
+      null,
+      null,
+      "[t/a] CO2 emissions of the whole model in each period, scaled to one year: what the units and connections have generated (by using commodities with CO2 content) or removed.",
       null
     ],
     [
@@ -464,7 +498,7 @@
       "balance",
       null,
       null,
-      "cumulative inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase).",
+      "cumulative inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, from_storages / to_storages of a built-in storage, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase).",
       null
     ],
     [
@@ -472,11 +506,11 @@
       "balance_t",
       null,
       null,
-      "timestep inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase)",
+      "timestep inputs (positive) and outputs (negative) to the node from all the possible sources (from_units, from_connection, to_units, to_connections, from_storages / to_storages of a built-in storage, state change over the period, self discharge during the period, upward slack for involuntary demand reduction and downward slack for involuntary demand increase)",
       null
     ],
     [
-      "node",
+      "storage",
       "retirement",
       null,
       null,
@@ -484,11 +518,11 @@
       null
     ],
     [
-      "node",
+      "storage",
       "capacity",
       null,
       null,
-      "'existing' - capacity that was assumed to exist in the beginning of the solve. 'invested' - Capacity that comes online in the period. 'in_construction' - Capacity decided but not yet operating in the period. 'retired' - capacity the model decided to retire in the beginning of the given period. 'total' - sum of existing, invested and retired capacities.",
+      "'existing' - energy capacity that was assumed to exist in the beginning of the solve. 'invested' - Capacity that comes online in the period. 'in_construction' - Capacity decided but not yet operating in the period. 'retired' - capacity the model decided to retire in the beginning of the given period. 'total' - sum of existing, invested and retired capacities.",
       null
     ],
     [
@@ -496,7 +530,15 @@
       "cost_annualized",
       null,
       null,
-      "per-entity annualized cost broken down by category (commodity cost, commodity sales, co2, other operational, starts, ramps, investment / retirement, investment pre-existing (the replacement of existing capacity at its end of life, where there is one), fixed cost pre-existing / invested / reduction of divestments and, for nodes, upward / downward slack penalty). Fuel / commodity cost is attributed to the consuming process and CO2 cost is summed over every priced group the process touches. Summing a category over all entities reproduces the system-wide cost_annualized.",
+      "per-node annualized cost: the upward / downward slack penalty of its balance.",
+      null
+    ],
+    [
+      "storage",
+      "cost_annualized",
+      null,
+      null,
+      "per-storage annualized cost broken down by category (investment / retirement, investment pre-existing, fixed cost pre-existing / invested / reduction of divestments). Summing a category over all units, connections, nodes and storages reproduces the system-wide cost_annualized.",
       null
     ],
     [
@@ -504,11 +546,19 @@
       "cost_discounted",
       null,
       null,
-      "per-entity net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all entities reproduces the system-wide cost_discounted_total.",
+      "per-node net present (discounted) cost over the horizon: the upward / downward slack penalty of its balance.",
       null
     ],
     [
-      "node",
+      "storage",
+      "cost_discounted",
+      null,
+      null,
+      "per-storage net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes and storages reproduces the system-wide cost_discounted_total.",
+      null
+    ],
+    [
+      "storage",
       "invest_marginal",
       null,
       null,
@@ -520,7 +570,15 @@
       "price_t",
       null,
       null,
-      "each node that maintains an energy balance provides a price time series based on the marginal value of the balance constraint.",
+      "each node that maintains an energy balance in each time step provides a price time series based on the marginal value of the balance constraint.",
+      null
+    ],
+    [
+      "node",
+      "price_period",
+      null,
+      null,
+      "each balance_within_period node provides a price per solve and period: the marginal value of its period balance constraint (the cost of one more unit of demand in the period).",
       null
     ],
     [
@@ -532,11 +590,43 @@
       null
     ],
     [
-      "node",
+      "storage",
       "state_t",
       null,
       null,
-      "storage state of the node in each timestep.",
+      "storage state (stored energy) in each timestep.",
+      null
+    ],
+    [
+      "storage",
+      "flow_t",
+      null,
+      null,
+      "flows of a built-in storage in each timestep: 'charge' - into the storage, 'discharge' - into its node, 'charge_loss' / 'discharge_loss' - what the losses take on each way (the draw less the flow), 'self_discharge'.",
+      null
+    ],
+    [
+      "storage",
+      "flow_capacity",
+      null,
+      null,
+      "flow capacity of a built-in storage (charge into the storage, discharge into its node): 'existing', 'invested', 'in_construction', 'divested' and 'total', as in capacity.",
+      null
+    ],
+    [
+      "storage",
+      "slack_up_t",
+      null,
+      null,
+      "[MW] negative inflow of a built-in storage left unserved in each timestep.",
+      null
+    ],
+    [
+      "storage",
+      "slack_down_t",
+      null,
+      null,
+      "[MW] positive inflow of a built-in storage spilled in each timestep.",
       null
     ],
     [
@@ -673,6 +763,22 @@
       null,
       null,
       "energy that the start-ups of the unit take from the node (startup_input_method) in each time step.",
+      null
+    ],
+    [
+      "storage__reserve__upDown",
+      "reservation_average",
+      null,
+      null,
+      "how much upward or downward reserve a built-in storage was providing at its node in average during the period (a separate storage's charging and discharging machines together).",
+      null
+    ],
+    [
+      "storage__reserve__upDown",
+      "reservation_t",
+      null,
+      null,
+      "how much upward or downward reserve a built-in storage was providing at its node in given timestep (a separate storage's charging and discharging machines together).",
       null
     ],
     [

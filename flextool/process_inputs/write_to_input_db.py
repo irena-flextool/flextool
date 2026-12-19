@@ -4,11 +4,7 @@ import os
 from spinedb_api import from_database, to_database, SpineDBAPIError, Asterisk
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.sqlite_url import sqlite_url_string
-
-flextool_db_version = FLEXTOOL_DB_VERSION
-
 
 def _import_legacy_timeset_timeline(db, input_path: str) -> None:
     """Set the ``timeset.timeline`` parameter from a legacy Excel sheet.
@@ -223,8 +219,7 @@ def _add_periods_available(db, tabular_reader) -> None:
           f"({'/'.join(model)}, alternative '{alternative}'): {', '.join(map(str, added))}")
 
 
-def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_type='excel',
-                               migration_follows: bool = False):
+def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_type='excel'):
     """Write tabular data to FlexTool input database, reading one sheet/file at a time.
 
     Args:
@@ -232,10 +227,10 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
         tabular_reader: TabularReader instance with loaded specification
         target_db_url: URL to target SQLite database
         input_type: Either 'excel' or 'csv' to determine reading method
-        migration_follows: If True, accept a version mismatch because
-            the caller will migrate the database after import
 
-    This function reads sheets/files one at a time to minimize memory usage.
+    The database is one the caller prepared from the v25 template (FlexTool 3.x workbooks target it) and migrates
+    after the import (:mod:`flextool.process_inputs.workbook_import`).  This function reads sheets/files one at a
+    time to minimize memory usage.
     """
     # Refuse specification-format Excels whose template layout predates the
     # importer.  Deferred import avoids a circular dependency with the package.
@@ -266,18 +261,12 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
         version_parameter = db.query(sq).filter(sq.c.object_class_name == "model").filter(sq.c.parameter_name == "version").one_or_none()
         if version_parameter is None:
             #if no version assume version 0
-            print(f"No FlexTool database version found. Needs to be proper FlexTool database at version: {flextool_db_version}")
+            print("No FlexTool database version found: the target must be a FlexTool database (the v25 template).")
             exit(-1)
         else:
             version = from_database(version_parameter.default_value, version_parameter.default_type)
-            if version == flextool_db_version:
-                print(f"Valid FlexTool input database with correct version: {flextool_db_version}")
-            elif migration_follows:
-                print(f"Importing into a fresh FlexTool schema-v{int(version)} database "
-                      "(a migration to the current version follows this import).")
-            else:
-                print(f"Wrong FlexTool input database version: {version}. Should be: {flextool_db_version}")
-                exit(-1)
+            print(f"Importing into a fresh FlexTool schema-v{int(version)} database "
+                  "(a migration to the current version follows this import).")
 
         # Get list of tables to process
         selected_tables = tabular_reader.get_selected_table_names()

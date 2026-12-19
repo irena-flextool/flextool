@@ -21,12 +21,13 @@ Modules (this package re-exports the public names; private helpers are imported 
 * ``_load_topology``, ``_load_co2``, ``_load_features``, ``_load_ramp_online``, ``_load_storage`` — the per-feature
   loaders; ``_coarse`` — the coarse-step frames and the coarse-row rule.
 * ``_load`` — :func:`load_flextool` and its post-load steps; ``_db_overrides`` — the DB-direct construction passes.
-* ``_handoff`` — :func:`build_handoff_from_solution`, with ``_handoff_inputs``, ``_handoff_commodity`` and
-  ``_handoff_storage``.
+* ``_handoff`` — :func:`build_handoff_from_solution`, with ``_handoff_inputs`` and ``_handoff_storage``;
+  ``_realized_totals`` — the running totals a solved sub-solve writes into the run's realized timeline (with
+  ``_handoff_commodity``).
 """
 
 from flextool.engine.preprocess.flex_data._readers import ROLL_END_TIED_KINDS
-from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
 from flextool.engine.preprocess.flex_data._coarse import (
     coarse_process_exclusions,
     coarse_process_reasons,
@@ -46,6 +47,7 @@ from flextool.engine.preprocess.flex_data._load import load_flextool, reference_
 __all__ = [
     "ROLL_END_TIED_KINDS",
     "FlexData",
+    "structural_group_node",
     "coarse_process_exclusions",
     "coarse_process_reasons",
     "coarse_tie_straddles",

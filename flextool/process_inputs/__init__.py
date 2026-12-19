@@ -42,6 +42,38 @@ class ExcelFormatInfo:
     """Result of :func:`detect_excel_format`."""
     format: ExcelFormat
     version: int | None = None  # DB schema version found in the file (None = unknown)
+    #: The database extensions of a self-describing workbook of data version 88 or later (its
+    #: ``flextool_extension:<name>`` rows; none: core only); ``None``: the workbook predates the list (every extension).
+    extensions: frozenset[str] | None = None
+
+
+#: Where an exported workbook keeps the database's metadata rows (the behaviour-change markers and the installed
+#: extensions): ``(sheet, name column, first row)``, the value in the next column.
+_METADATA_CELLS = (("navigate", 6, 16), ("version", 1, 2))
+
+
+def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
+    """The metadata rows ``(name, value)`` whose name starts with *prefix* that an exported workbook (an open
+    ``openpyxl`` workbook) carries: on the navigate sheet below the version (columns F/G) or on the version sheet below
+    row 1 (columns A/B); sorted, without duplicates."""
+    rows: set[tuple[str, str]] = set()
+    sheets = {name.lower(): name for name in wb.sheetnames}
+    for sheet, column, first in _METADATA_CELLS:
+        if sheet not in sheets:
+            continue
+        for name, value in wb[sheets[sheet]].iter_rows(min_row=first, max_row=200, min_col=column,
+                                                        max_col=column + 1, values_only=True):
+            if isinstance(name, str) and name.startswith(prefix) and value is not None:
+                rows.add((name, str(value)))
+    return sorted(rows)
+
+
+def _workbook_extensions(wb, version: int | None) -> frozenset[str] | None:
+    from flextool.update_flextool.extensions import FIRST_VERSION, METADATA_PREFIX
+
+    if version is None or version < FIRST_VERSION:
+        return None
+    return frozenset(name[len(METADATA_PREFIX):] for name, _value in workbook_metadata_rows(wb, METADATA_PREFIX))
 
 
 def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
@@ -92,7 +124,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
                         "Detected SELF_DESCRIBING format (version %s): %s",
                         version, file_path.name,
                     )
-                    return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version)
+                    return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version))
 
             # Old 3.x: row 2 (0-indexed) has "Version number", "Date", …
             if len(rows) >= 3 and rows[2]:
@@ -122,7 +154,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
                     "Detected SELF_DESCRIBING v2 format (version %s): %s",
                     version, file_path.name,
                 )
-                return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version)
+                return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version))
 
         # --- Check for old 2.x .xlsm (has 'master' sheet) ---
         if "master" in sheet_names_lower:

@@ -5,6 +5,8 @@ tests need no git history).  Other files of a tag (here ``README.md``, a how-to 
 """
 from __future__ import annotations
 
+import ast
+import importlib
 import importlib.util
 import sys
 from pathlib import Path
@@ -54,3 +56,21 @@ def test_a_tag_without_a_schema_has_no_source() -> None:
                                                ("archive/master-v3", False), ("parked/x", False), ("v4", False)])
 def test_release_tags(tag: str, release: bool) -> None:
     assert bool(sweep.RELEASE_TAG.match(tag)) == release
+
+
+def _function_imports() -> list[tuple[str, str]]:
+    """``(module, name)`` of every ``from flextool... / tests... import name`` in the tool: they sit inside its
+    functions (the worker processes import them), so importing the tool resolves none of them."""
+    tree = ast.parse(_SCRIPT.read_text(encoding="utf-8"))
+    return [(node.module, alias.name) for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)
+            and node.module and node.module.split(".")[0] in ("flextool", "tests") for alias in node.names]
+
+
+def test_the_imports_inside_the_functions_resolve() -> None:
+    """A helper the tool takes from the tests (the seed data, the migration chain helpers, the large v69 builder)
+    that is renamed or moved fails here, not only in a sweep run by hand (which needs the git tags CI lacks)."""
+    imports = _function_imports()
+    assert ("tests.update_flextool._rerun", "seed_data") in imports
+    missing = [f"{module}.{name}" for module, name in imports
+               if not hasattr(importlib.import_module(module), name)]
+    assert missing == []

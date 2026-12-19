@@ -35,7 +35,7 @@ from flextool.engine.preprocess.params._derived._time import _read_period_branch
 #
 #   * §3.17 commodity ladder (`p_f_d_k`, `p_ladder_cum_realized_mwh`)
 #   * §3.13 reserves remainder (`prundt`)
-#   * §3.15 delay (`dtt__delay_duration`, `p_process_delay_weight`)
+#   * §3.15 delay (`p_process_delay_weight`, `process_delayed__duration`)
 #   * §3.18 multi-branch normalisation (full cascade for both
 #     ``pdt_branch_weight`` and ``pd_branch_weight``)
 #   * §3.6.1 stochastic 3d_map profile cascade (branch-keyed alternative
@@ -83,7 +83,7 @@ def p_f_d_k_from_source(
     new period's own local progress each time the chain advances (#143).  Inputs:
 
     * ``solve_data/steps_in_use.csv`` — per-(d, t) step duration sum.
-    * ``solve_data/ladder_cum_sim_hours.csv`` — handoff carrier; default
+    * ``handoff/cum_sim_hours`` — the realized hours total of the run's realized timeline; default
       0.0 when row absent.
     * ``solve_data/complete_period_share_of_year_calc.csv`` — per-period
       hour share of the year (already-computed §3.1.4 frame).
@@ -295,7 +295,6 @@ G_PUBLIC_FIELDS: tuple[str, ...] = (
     "p_f_d_k",
     "p_ladder_cum_realized_mwh",
     "prundt",
-    "dtt__delay_duration",
     "p_process_delay_weight",
     "process_delayed__duration",
     "pd_branch_weight",
@@ -318,7 +317,7 @@ def apply_derived_g(
       * §3.17 commodity ladder — ``p_f_d_k``,
         ``p_ladder_cum_realized_mwh``.
       * §3.13 reserves — ``prundt``.
-      * §3.15 delay — ``dtt__delay_duration``, ``p_process_delay_weight``,
+      * §3.15 delay — ``p_process_delay_weight``,
         ``process_delayed__duration``.
       * §3.18 multi-branch normalisation — full cascade for
         ``pd_branch_weight`` and ``pdt_branch_weight``.
@@ -345,8 +344,8 @@ def apply_derived_g(
     # ─── §3.13.1 prundt ────────────────────────────────────────────
     flex_data.prundt = prundt_from_source(source, active_solve, dt)
 
-    # ─── §3.15 dtt__delay_duration, p_process_delay_weight and
-    #     process_delayed__duration (one source read, same td labels) ──
+    # ─── §3.15 p_process_delay_weight and process_delayed__duration (one source read, same td labels; the time
+    #     shift dtt__delay_duration comes at the end of the load, _delay.apply_delay_shifts) ──
     apply_delay_params(flex_data, source)
 
     # ─── §3.18 cluster D — multi-branch normalisation + non-anticipativity ──

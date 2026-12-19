@@ -15,6 +15,9 @@ Hand values per scenario (each test docstring repeats its own):
     dr_window          dr_reduce available Friday 08-18 only: 80 at 17-18, nothing at 19-20 (130 MW unserved)
     dr_shift           town_shift (500 MWh) and shift_link (150 MW, 60 CUR/MWh each way): 420 MWh delivered at
                        Friday 17-20 and taken back only in hours at price 40 (round trip 120 > 150 - 40)
+    dr_shift_holding   dr_shift + baseline 250 MWh, storage_max_advance_time = storage_max_delay_time = 4, shift_link
+                       exclusive_mip: the same 420 MWh cut, 130 MWh made up at Saturday 00 (price 40), 290 MWh within
+                       4 h of the cut at price 150 (Friday 13-16 before, 21-23 after): 31 900 more than dr_shift
     ev_smart_charging  ev_charger (60 MW, efficiency 0.9) only while plugged in (00-06, 18-23); 4 x 40 MWh of
                        driving a day, 320 / 0.9 = 355.56 MWh from town, all of it at price 40
 """
@@ -159,6 +162,31 @@ def test_load_shift_moves_the_evening_peak_to_cheap_hours(tmp_path_factory, db_u
         assert -1e-6 <= back[i] <= room.get(i, 0.0) + 1e-6, (T[i], back[i])
     assert sum(back) == pytest.approx(420.0, abs=1e-6)
     assert sum(out) - sum(back) == pytest.approx(0.0, abs=1e-6)
+
+
+def test_holding_time_brings_the_shift_back_within_four_hours(tmp_path_factory, db_url) -> None:
+    """town_shift holds no consumption longer than 4 h around its baseline of 250 MWh.  The cut at Friday 17-20 (80 /
+    80 / 130 / 130 MW) stays; the 130 MWh cut at 20-21 is made up at Saturday 00-01 (the end of hour 23 still sees
+    the 20-21 cut in its 4 h, the end of Saturday 00 no cut), where the base plant has room at 40.  The other 290 MWh
+    lie within 4 h of the cut, where every hour costs 150: moved earlier to Friday 13-16 (50 MW of room each) or made
+    up at 21-23.  Energy cost 290 · 150 + 130 · 40 = 48 700 against 420 · 40 = 16 800 in dr_shift (the link's 120 per
+    MWh moved is the same): the objectives differ by k · 31 900, k from no_dr vs dr_price (in no_dr 420 MWh go unserved
+    at 3000, in dr_price dr_reduce cuts them at 200: k · 420 · 2800)."""
+    step = _step(tmp_path_factory, db_url, "dr_shift_holding")
+    out = _mw(step, "shift_link", "town_shift", "town")
+    back = _mw(step, "shift_link", "town", "town_shift")
+    _expect(out, {**dict.fromkeys(EVENING_17_18, 80.0), **dict.fromkeys(EVENING_19_20, 130.0)}, "cut")
+    _expect(_unserved(step), {}, "unserved")
+    early = hours(0, 13, 16)
+    late = hours(0, 21, 23)
+    assert back[24] == pytest.approx(130.0, abs=1e-6)                      # Saturday 00-01
+    assert sum(back[i] for i in early + late) == pytest.approx(290.0, abs=1e-6)
+    assert all(back[i] <= 50.0 + 1e-6 for i in early)
+    assert sum(back) == pytest.approx(420.0, abs=1e-6)
+    k = (_step(tmp_path_factory, db_url, "no_dr").solution.objective_in_user_units
+         - _step(tmp_path_factory, db_url, "dr_price").solution.objective_in_user_units) / (420.0 * 2800.0)
+    shift = _step(tmp_path_factory, db_url, "dr_shift").solution.objective_in_user_units
+    assert step.solution.objective_in_user_units - shift == pytest.approx(k * 31900.0, rel=1e-9)
 
 
 def test_ev_charges_only_while_plugged_in_and_at_the_cheap_hours(tmp_path_factory, db_url) -> None:

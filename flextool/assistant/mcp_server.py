@@ -33,15 +33,6 @@ PROTOCOL_ERROR_MAX = 2_000
 logger = logging.getLogger("flextool.assistant.mcp_server")
 
 
-def _version() -> str:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return ""
-
-
 def _docs_uri(doc: str) -> str:
     return f"{DOCS_SCHEME}:///{quote(doc, safe='/')}"
 
@@ -51,11 +42,12 @@ def _doc_from_uri(uri: str) -> str | None:
     return unquote(uri[len(prefix):]) if uri.startswith(prefix) else None
 
 
-def _new_server(instructions: str, **handlers: Any):
-    """A low-level server with no telemetry middleware (no exporter is installed; nothing leaves the machine)."""
+def _new_server(instructions: str, version: str, **handlers: Any):
+    """A low-level server with no telemetry middleware (no exporter is installed; nothing leaves the machine);
+    *version* is its ``serverInfo.version``."""
     from mcp.server.lowlevel import Server
 
-    server = Server(SERVER_NAME, version=_version(), instructions=instructions, **handlers)
+    server = Server(SERVER_NAME, version=version, instructions=instructions, **handlers)
     server.middleware = []
     return server
 
@@ -153,8 +145,11 @@ def build_server(ctx, *, tier: str | None = None):
             types.PromptMessage(role="user", content=types.TextContent(type="text", text=text))
         ])
 
+    from flextool.update_flextool.install_info import flextool_version
+
     return _new_server(
         prompt.instructions(ctx.project_name, ctx.redact, tier=tier if tier is not None else prompt.NO_LEVEL),
+        flextool_version() or "",
         on_list_tools=_list_tools, on_call_tool=_call_tool,
         on_list_resources=_list_resources, on_read_resource=_read_resource,
         on_list_prompts=_list_prompts, on_get_prompt=_get_prompt,
@@ -232,6 +227,7 @@ def run_degraded(problem: str, proto_in: int, proto_out: int) -> None:
                 type="text", text=f"FlexTool could not start, so only {SETUP_TOOL} is available.")], is_error=True)
         return types.CallToolResult(content=[types.TextContent(type="text", text=problem)], is_error=False)
 
-    server = _new_server(DEGRADED_INSTRUCTIONS.format(problem=problem), on_list_tools=_list_tools,
+    # FlexTool could not be imported, so its version cannot be read: the server names none.
+    server = _new_server(DEGRADED_INSTRUCTIONS.format(problem=problem), "", on_list_tools=_list_tools,
                          on_call_tool=_call_tool)
     _serve(server, proto_in, proto_out)

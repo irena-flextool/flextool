@@ -14,7 +14,11 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.input._axis_enums import alias_to_axis, schema_dtype
-from flextool.engine.input._lifetime_roles import LIFETIME_TECHNICAL
+from flextool.engine.input._lifetime_roles import (
+    LIFETIME_METHOD_DEFAULT,
+    LIFETIME_TECHNICAL,
+    resolve_lifetime_method,
+)
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.params._period_values import ed_values_online
 
@@ -24,11 +28,6 @@ _enums: "dict | None" = None
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-
-
-# Default lifetime_method when an entity has no explicit row
-# (preprocessing/method_with_fallback_sets.py::_LIFETIME_METHOD_DEFAULT).
-_LIFETIME_METHOD_DEFAULT = "reinvest_automatic"
 
 
 # ---------------------------------------------------------------------------
@@ -198,8 +197,8 @@ def _entity_method_lf(source: "InputSource",
     ``parameter_name`` is one of ``invest_method`` or ``lifetime_method``.
     Each entity may carry multiple method rows (Spine schema allows multi-
     valued methods); we preserve all rows.  The ``invest_method`` default
-    is ``not_allowed``; the ``lifetime_method`` default is
-    ``reinvest_automatic`` — the latter is applied at the consumer site
+    is ``not_allowed``; the ``lifetime_method`` default and the rule for an
+    entity without a lifetime are applied at the consumer site
     (:func:`_lifetime_method_with_default_lf`).
     """
     parts: list[pl.LazyFrame] = []
@@ -224,19 +223,30 @@ def _lifetime_method_with_default_lf(
         source: "InputSource",
         all_entities_lf: pl.LazyFrame,
         ) -> pl.LazyFrame:
-    """Lazy ``(e, method)`` frame for ``lifetime_method`` with default fill.
+    """Lazy ``(e, method)`` frame of the ``lifetime_method`` each entity's capacity follows
+    (:func:`._lifetime_roles.resolve_lifetime_method`)::
 
-    Entities without an explicit ``lifetime_method`` row get
-    ``reinvest_automatic`` (mirrors
-    ``preprocessing/method_with_fallback_sets.py::_LIFETIME_METHOD_DEFAULT``).
-    ``all_entities_lf`` carries ``[e]``.
+        method[e] = reinvest_automatic          e has no lifetime_technical value (its capacity never ends)
+                    lifetime_method[e]          its rows (explicit, or the schema default the source broadcasts)
+                    LIFETIME_METHOD_DEFAULT     e ∈ all_entities_lf without a row
+
+    The rows of every entity with a ``lifetime_method`` row, in their order, then a row for each entity of
+    ``all_entities_lf`` (``[e]``) without one.
     """
     explicit = _entity_method_lf(source, "lifetime_method")
+    with_life = (_per_entity_param_lf(source, LIFETIME_TECHNICAL)
+                   .filter(pl.col("value").is_not_null())
+                   .select("e").unique()
+                   .with_columns(_life=pl.lit(True)))
     explicit_entities = explicit.select("e").unique()
     default_e = (all_entities_lf
                    .join(explicit_entities, on="e", how="anti")
-                   .with_columns(method=pl.lit(_LIFETIME_METHOD_DEFAULT)))
-    return pl.concat([explicit, default_e], how="vertical")
+                   .with_columns(method=pl.lit(LIFETIME_METHOD_DEFAULT)))
+    rows = pl.concat([explicit, default_e], how="vertical")
+    return (rows.join(with_life, on="e", how="left", maintain_order="left")
+                .with_columns(method=pl.struct("method", "_life").map_elements(
+                    lambda r: resolve_lifetime_method(r["method"], bool(r["_life"])), return_dtype=pl.Utf8))
+                .drop("_life"))
 
 
 # ---------------------------------------------------------------------------

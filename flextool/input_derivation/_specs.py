@@ -39,6 +39,16 @@ _ENTITY_SPECS: list[EntitySpec] = [
     EntitySpec(["node", "unit", "connection"], "entity", "input/entity.csv"),
     EntitySpec(["group"], "group", "input/group.csv"),
     EntitySpec(["group__node"], "group,node", "input/group__node.csv"),
+    # The storages' memberships in investment, retirement and cumulative limits (the storage view's
+    # ``group__storage`` on the storage's node).
+    EntitySpec(["group__storage_node"], "group,node", "input/group__storage_node.csv"),
+    # A built-in storage's state node in the groups of its node, read only by the structural group roles
+    # (stochastic branches, the coarse step, the decomposition region; the storage view's ``group__follow_node``).
+    EntitySpec(["group__follow_node"], "group,node", "input/group__follow_node.csv"),
+    # The node that holds each storage's state (messages name a built-in storage's internal node by its storage).
+    EntitySpec(["storage__state_node"], "storage,node", "input/storage__state_node.csv"),
+    # A built-in storage's charge or discharge profile: its connection profile acts on the arcs into that node only.
+    EntitySpec(["connection__profile_sink"], "process,node,profile", "input/connection__profile_sink.csv"),
     EntitySpec(["group__unit", "group__connection"], "group,process", "input/group__process.csv"),
     EntitySpec(["flowGroup__unit__node", "flowGroup__connection__node"], "flowGroup,process,node",
                "input/flowGroup__process__node.csv"),
@@ -89,6 +99,13 @@ _PARAMETER_SPECS: list[dict] = [
         "param_print": True,
     },
     {
+        "cl_pars": [("commodity", "price")],
+        "header": "commodity,commodityParam,branch,time_start,time,pbt_commodity",
+        "filename": "input/pbt_commodity.csv",
+        "filter_in_type": ["3d_map"],
+        "param_print": True,
+    },
+    {
         "cl_pars": [("commodity", "price"), ("commodity", "co2_content")],
         "header": "commodity,commodityParam,p_commodity",
         "filename": "input/p_commodity.csv",
@@ -122,12 +139,6 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "entity,invest_method",
         "filename": "input/entity__invest_method.csv",
     },
-    {
-        "cl_pars": [("node", "lifetime_method"), ("unit", "lifetime_method"),
-                    ("connection", "lifetime_method")],
-        "header": "entity,lifetime_method",
-        "filename": "input/entity__lifetime_method.csv",
-    },
     # --- group parameters ---
     {
         "cl_pars": [("group", "co2_method")],
@@ -135,14 +146,14 @@ _PARAMETER_SPECS: list[dict] = [
         "filename": "input/group__co2_method.csv",
     },
     {
+        "cl_pars": [("group", "co2_max_nested_method")],
+        "header": "group,co2_max_nested_method",
+        "filename": "input/group__co2_max_nested_method.csv",
+    },
+    {
         "cl_pars": [("group", "invest_method")],
         "header": "group,invest_method",
         "filename": "input/group__invest_method.csv",
-    },
-    {
-        "cl_pars": [("group", "loss_share_type")],
-        "header": "group,loss_share_type",
-        "filename": "input/group__loss_share_type.csv",
     },
     {
         "cl_pars": [("group", "capacity_margin_method")],
@@ -293,9 +304,9 @@ _PARAMETER_SPECS: list[dict] = [
         "filename": "input/node__storage_binding_method.csv",
     },
     {
-        "cl_pars": [("node", "storage_nested_fix_method")],
-        "header": "node,storage_nested_fix_method",
-        "filename": "input/node__storage_nested_fix_method.csv",
+        "cl_pars": [("node", "storage_nested_method")],
+        "header": "node,storage_nested_method",
+        "filename": "input/node__storage_nested_method.csv",
     },
     {
         "cl_pars": [("node", "storage_solve_horizon_method")],
@@ -319,6 +330,14 @@ _PARAMETER_SPECS: list[dict] = [
         "cl_pars": [("node", "unit_of_measure")],
         "header": "node,unit_of_measure",
         "filename": "input/node__unit_of_measure.csv",
+        "filter_in_type": ["str"],
+    },
+    {
+        # A built-in storage's own unit (a label; its results are in it where measured at the storage): read by
+        # process_outputs (flextool.units_of_measure.read_storage_units), never by the engine.
+        "cl_pars": [("storage", "unit_of_measure")],
+        "header": "storage,unit_of_measure",
+        "filename": "input/storage__unit_of_measure.csv",
         "filter_in_type": ["str"],
     },
     {
@@ -383,6 +402,7 @@ _PARAMETER_SPECS: list[dict] = [
                     ("node", "life_extension_years"),
                     ("node", "fixed_cost"),
                     ("node", "storage_state_reference_price"),
+                    ("node", "storage_nested_shortfall_penalty"),
                     ("node", "availability"),
                     ("node", "penalty_up"),
                     ("node", "penalty_down"),
@@ -564,16 +584,17 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "reserve,upDown,group,method",
         "filename": "input/reserve__upDown__group__method.csv",
     },
+    # Whether the realization of a market design releases the reserve (keep / release; model._reserve_market).
+    {
+        "cl_pars": [("reserve", "realization_release_method")],
+        "header": "reserve,method",
+        "filename": "input/reserve__release_method.csv",
+    },
     # --- solve ---
     {
         "cl_pars": [("solve", "solver")],
         "header": "solve,solver",
         "filename": "input/solver.csv",
-    },
-    {
-        "cl_pars": [("solve", "timeline_hole_multiplier")],
-        "header": "solve,p_hole_multiplier",
-        "filename": "input/solve_hole_multiplier.csv",
     },
     {
         "cl_pars": [("solve", "solver_precommand")],
@@ -605,9 +626,9 @@ _PARAMETER_SPECS: list[dict] = [
         "no_value": True,
     },
     {
-        "cl_pars": [("solve", "fix_storage_periods")],
+        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
         "header": "solve,roll,period",
-        "filename": "input/solve__fix_storage_period_2d_map.csv",
+        "filename": "input/solve__plans_to_lower_solve_period_2d_map.csv",
         "filter_in_type": ["2d_map"],
         "no_value": True,
     },
@@ -638,9 +659,9 @@ _PARAMETER_SPECS: list[dict] = [
         "no_value": True,
     },
     {
-        "cl_pars": [("solve", "fix_storage_periods")],
+        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
         "header": "solve,period",
-        "filename": "input/solve__fix_storage_period.csv",
+        "filename": "input/solve__plans_to_lower_solve_period.csv",
         "filter_in_type": ["array", "1d_map"],
     },
     {
@@ -887,6 +908,7 @@ _PARAMETER_SPECS: list[dict] = [
                     ("node", "retire_min_period"),
                     ("node", "net_salvage_value"),
                     ("node", "self_discharge_loss"),
+                    ("node", "storage_nested_shortfall_penalty"),
                     ("node", "storage_state_end"),
                     ("node", "storage_state_reference_price"),
                     ("node", "storage_state_reference_value"),
@@ -1154,8 +1176,8 @@ METHODS_MAPPING: dict[tuple[str, str, str], str] = {
     ("variable_cost_only", "no_startup", "fork_yes"): "method_2way_nvar_off",
     ("regular", "no_startup", "fork_no"): "method_2way_2var_exclude",
     ("regular", "no_startup", "fork_yes"): "not_applicable",
-    ("exact", "no_startup", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "no_startup", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "no_startup", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "no_startup", "fork_yes"): "not_applicable",
     # Two-way connections with a startup method: the flow shape of the no-startup entry (the online
     # variables come from the startup method, not from the internal method).
     ("no_losses_no_variable_cost", "linear", "fork_no"): "method_2way_1var_off",
@@ -1170,10 +1192,10 @@ METHODS_MAPPING: dict[tuple[str, str, str], str] = {
     ("regular", "linear", "fork_yes"): "not_applicable",
     ("regular", "binary", "fork_no"): "method_2way_2var_exclude",
     ("regular", "binary", "fork_yes"): "not_applicable",
-    ("exact", "linear", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "linear", "fork_yes"): "not_applicable",
-    ("exact", "binary", "fork_no"): "method_2way_2var_MIP_exclude",
-    ("exact", "binary", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "linear", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "linear", "fork_yes"): "not_applicable",
+    ("exclusive_mip", "binary", "fork_no"): "method_2way_2var_MIP_exclude",
+    ("exclusive_mip", "binary", "fork_yes"): "not_applicable",
     ("min_load_efficiency", "no_startup", "fork_no"): "not_applicable",
     ("min_load_efficiency", "no_startup", "fork_yes"): "not_applicable",
     ("min_load_efficiency", "linear", "fork_no"): "method_1way_1var_LP",

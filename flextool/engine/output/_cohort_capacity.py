@@ -25,6 +25,7 @@ from flextool.engine.preprocess.params._cohorts import (
     within_life,
 )
 from flextool.engine.preprocess.params._run_calendar import YEAR_TOL
+from flextool.process_outputs._solver_noise import snap_within_expr
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -56,6 +57,7 @@ def cohort_capacity(cohort: pl.DataFrame,
                     retired: pl.DataFrame,
                     years: Mapping[str, float],
                     periods: Iterable[str],
+                    floor: pl.DataFrame | None = None,
                     ) -> pl.DataFrame:
     """The capacity of every cohort in service in the solve's ``periods`` (MW, MWh for storage;
     :data:`COHORT_CAPACITY_SCHEMA`, labels Utf8)::
@@ -74,6 +76,8 @@ def cohort_capacity(cohort: pl.DataFrame,
     cohort, mw]`` the MW of the solve's investments and life extensions, ``retired`` ``[e, cohort, d_divest, d, mw]``
     the solve's retirements and the periods each counts in (``retire_active`` / ``cdd_divest_built``), ``years`` the
     run years (:func:`._cohorts.cohort_years`).  ``retired_in_period[c,d]`` is the part retired at the start of ``d``.
+    ``floor`` ``[e, floor]``: the noise floor of an entity's decisions (:func:`_decision_floor`); ``capacity`` is 0
+    within it (``process_outputs._solver_noise``; 0 for an entity without a row).
 
     A ``reinvest_automatic`` root holds its capacity through its plants (its ``generation`` rows): each period's
     capacity is reported under the plant in service then (``y_on[g] ≤ y[d] < y_eol[g]``), the first plant with the
@@ -130,9 +134,14 @@ def cohort_capacity(cohort: pl.DataFrame,
                              now=pl.when(pl.col("d") == pl.col("d_r")).then(pl.col("mw")).otherwise(0.0)))
     gone = (pl.concat(parts, how="vertical_relaxed")
               .group_by("e", "cohort", "d").agg(pl.col("mw").sum().alias("retired"), pl.col("now").sum()))
+    floors = (as_names(floor.select("e", "floor"), ("e",)) if floor is not None
+              else pl.DataFrame(schema={"e": pl.Utf8, "floor": pl.Float64}))
     held = (sized.join(gone, on=["e", "cohort", "d"], how="left")
+                 .join(floors, on="e", how="left")
                  .with_columns(retired=pl.col("retired").fill_null(0.0), now=pl.col("now").fill_null(0.0))
-                 .with_columns(capacity=pl.col("size") - pl.col("retired") + 0.0, retired=pl.col("retired") + 0.0,
+                 # In service: the size less what retired, 0 within the decisions' floor (process_outputs._solver_noise).
+                 .with_columns(capacity=snap_within_expr(pl.col("size") - pl.col("retired"), pl.col("floor")),
+                               retired=pl.col("retired") + 0.0,
                                now=pl.col("now") + 0.0)
                  .join(roots.select("e", "cohort", "kind", "d_on", "d_eol"), on=["e", "cohort"], how="inner"))
 
@@ -178,6 +187,28 @@ def _decision_mw(sol: "Solution", flex_data, name: str, keys: tuple[str, ...]) -
         frames.append(values.join(us, on="e", how="inner").select("e", *keys, mw=pl.col("value") * pl.col("us")))
     if not frames:
         return pl.DataFrame(schema={"e": pl.Utf8, **{k: pl.Utf8 for k in keys}, "mw": pl.Float64})
+    return pl.concat(frames, how="vertical_relaxed")
+
+
+#: The decision variables (``_p`` / ``_n``) that build a cohort's capacity.
+DECISIONS = ("v_invest", "v_extend", "v_divest", "v_divest_built")
+
+
+def _decision_floor(sol: "Solution", flex_data) -> pl.DataFrame:
+    """``[e, floor]`` (labels Utf8): the noise floor of an entity's capacity decisions, |unit size| × the sum of the
+    thresholds of :data:`DECISIONS` of its axis (``output._solution_noise``), for every entity with a unit size."""
+    from flextool.engine.output._solution_noise import family_threshold
+
+    frames = []
+    for axis, size in (("p", "p_unitsize"), ("n", "p_state_unitsize")):
+        param = getattr(flex_data, size, None)
+        if param is None:
+            continue
+        threshold = sum(family_threshold(sol, f"{name}_{axis}") for name in DECISIONS)
+        frames.append(as_names(param.frame.select(axis, "value"), (axis,))
+                      .select(e=pl.col(axis), floor=pl.col("value").abs() * threshold))
+    if not frames:
+        return pl.DataFrame(schema={"e": pl.Utf8, "floor": pl.Float64})
     return pl.concat(frames, how="vertical_relaxed")
 
 
@@ -231,7 +262,7 @@ def solve_cohort_capacity(sol: "Solution", flex_data, provider) -> "pl.DataFrame
     pre = as_names(pre_param.frame.select("e", "d", "value"), ("e", "d")).rename({"value": "mw"})
     out = cohort_capacity(cohort, alive, read_handoff_frame(provider, K.HANDOFF_REALIZED_COHORT),
                           read_handoff_frame(provider, K.HANDOFF_REALIZED_RETIRE), pre, sizes, retired, years,
-                          periods)
+                          periods, floor=_decision_floor(sol, flex_data))
     labels = fan_branch_labels(flex_data)
     weights = getattr(flex_data, "pd_branch_weight", None)
     out = out.with_columns(label=pl.col("d").replace(labels) if labels else pl.col("d"))

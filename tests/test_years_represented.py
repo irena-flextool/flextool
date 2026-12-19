@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pandas as pd
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).parent
 REPO_ROOT = TEST_DIR.parent
@@ -106,14 +107,14 @@ def _add_half_year_scenario(db_url: str) -> None:
     - A new alternative 'half_year' that uses this solve
     - A new scenario 'coal_half_year' = init + west + coal + half_year
     """
-    from spinedb_api import Array, DatabaseMapping, Map, import_data
+    from spinedb_api import Array, Map, import_data
 
     solves_value = Array(["y2020_half_year"], value_type=str, index_name="sequence_index")
     period_timeset = Map(["p2020"], ["2day"], index_name="period")
     realized_periods = Array(["p2020"], value_type=str, index_name="period")
     years_represented = Map(["p2020"], [0.5], index_name="period")
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         count, errors = import_data(
             db_map,
             alternatives=[("half_year", "")],
@@ -150,14 +151,14 @@ def _add_2_5_year_scenario(db_url: str) -> None:
     the fix (``int(max(1.0, R))``), only 2 rows of width 1 were emitted
     and the trailing 0.5 year was silently dropped.
     """
-    from spinedb_api import Array, DatabaseMapping, Map, import_data
+    from spinedb_api import Array, Map, import_data
 
     solves_value = Array(["y2020_2_5_year"], value_type=str, index_name="sequence_index")
     period_timeset = Map(["p2020"], ["2day"], index_name="period")
     realized_periods = Array(["p2020"], value_type=str, index_name="period")
     years_represented = Map(["p2020"], [2.5], index_name="period")
 
-    with DatabaseMapping(db_url) as db_map:
+    with open_database_mapping(db_url) as db_map:
         count, errors = import_data(
             db_map,
             alternatives=[("two_and_half_year", "")],

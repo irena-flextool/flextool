@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_within
 
 _logger = logging.getLogger(__name__)
 
@@ -18,7 +19,7 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
     carry).  A step with neither stays NaN."""
     current_idx = s.dtt.droplevel('t_previous')
     # bind_within_period: the previous step in the same period, the first step wrapping to the period's own
-    # last step (the model's lag; dtttdt's t_previous of a period's first step may point into another period).
+    # last step (the model's lag, dtt_within_period; it also continues a split realization roll's seam).
     # Built only when a node uses the method; later sub-solves win on a shared step, as in drop_levels.
     prev_period_idx = current_idx
     methods = s.node__storage_binding_method
@@ -81,10 +82,10 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
         # shape as ``mask`` — otherwise pandas raises
         # "Array conditional must be same shape as self" on rolling /
         # nested-multi-invest scenarios.
-        v_current = pd.Series(v.state[n].squeeze().reindex(current_idx).values, index=current_idx)
-        v_prev_period = pd.Series(v.state[n].squeeze().reindex(prev_period_idx).values, index=current_idx)
-        v_prev_timeblock = pd.Series(v.state[n].squeeze().reindex(prev_timeset_idx).values, index=current_idx)
-        v_forward = pd.Series(v.state[n].squeeze().reindex(prev_forward_only_idx).values, index=current_idx)
+        v_current = pd.Series(v.state[n].reindex(current_idx).values, index=current_idx)
+        v_prev_period = pd.Series(v.state[n].reindex(prev_period_idx).values, index=current_idx)
+        v_prev_timeblock = pd.Series(v.state[n].reindex(prev_timeset_idx).values, index=current_idx)
+        v_forward = pd.Series(v.state[n].reindex(prev_forward_only_idx).values, index=current_idx)
         v_start = None
         if start is not None and n in start.columns:
             v_start = pd.Series(start[n].reindex(current_idx).to_numpy(dtype=float) / unitsize[n], index=current_idx)
@@ -106,7 +107,7 @@ def node_state_change_dt(s, v, unitsize, start=None) -> pd.DataFrame:
             v_within_solve = v_forward
             if ws_prev_idx is not None:
                 v_within_solve = v_forward.copy()
-                v_within_solve[ws_relinked] = v.state[n].squeeze().reindex(ws_prev_idx).to_numpy()
+                v_within_solve[ws_relinked] = v.state[n].reindex(ws_prev_idx).to_numpy()
             if v_start is not None:
                 v_within_solve = v_within_solve.fillna(v_start)
             state_change += (v_current - v_within_solve) * unitsize[n]
@@ -197,9 +198,19 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     # cap; collapsing to the min also keeps curtailment = potential − actual
     # ≥ 0.  Only rewrite when duplicates exist so single-profile models stay
     # byte-identical (min-collapse preserves first-seen column order).
+    # The floor of the potential (_solver_noise): profile × availability × the floor of the capacity.
+    r.potentialVREgen_floor_dt = (
+        vre_processes_in_use.abs()
+        .mul(availability_dt.abs(), level='process')
+        .mul(r.capacity_floor_d, axis=1, level=0)
+        .droplevel(axis=1, level=['profile', 'profile_method'])
+    )
     if r.potentialVREgen_dt.columns.duplicated().any():
         r.potentialVREgen_dt = (
             r.potentialVREgen_dt.T.groupby(level=['process', 'node'], sort=False).min().T
+        )
+        r.potentialVREgen_floor_dt = (
+            r.potentialVREgen_floor_dt.T.groupby(level=['process', 'node'], sort=False).max().T
         )
     # potentialVREgen_dt is MW (profile × availability × capacity); multiply
     # by step_duration to get MWh per step before summing to MWh per period.
@@ -207,12 +218,12 @@ def compute_storage_and_vre(par, s, v, r) -> None:
         r.potentialVREgen_dt.mul(step_duration, axis=0).groupby('period').sum()
     )
 
-    # storage_usage_dt: the net use of each fix_usage storage node (storage_nested_fix_method) in each realised step,
+    # storage_usage_dt: the net use of each fix_usage storage node (storage_nested_method) in each realised step,
     # MWh = (flows out of the node − flows into it) × step_duration, the quantity an upper-level fix_usage caps.
-    # Over the realised dispatch steps: the steps of an upper solve's own fix_storage_periods
-    # (s.dt_fix_storage_timesteps) are reported by the lower solves that realise the same steps (the later solve
+    # Over the realised dispatch steps: the steps of an upper solve's own plans_to_lower_solve_periods
+    # (s.dt_plan_timesteps) are reported by the lower solves that realise the same steps (the later solve
     # wins), so the upper solve's planned usage does not reach the outputs; the lower solves' realised usage does.
-    usage_nodes = [n for n in s.node if (n, 'fix_usage') in s.node__storage_nested_fix_method]
+    usage_nodes = [n for n in s.node if (n, 'fix_usage') in s.node__storage_nested_method]
     flow_cols = r.flow_dt.columns
     sources = flow_cols.get_level_values('source')
     sinks = flow_cols.get_level_values('sink')
@@ -221,6 +232,7 @@ def compute_storage_and_vre(par, s, v, r) -> None:
     for n in usage_nodes:
         out = r.flow_dt.loc[:, sources == n].fillna(0.0).sum(axis=1)
         into = r.flow_dt.loc[:, sinks == n].fillna(0.0).sum(axis=1)
-        r_storage_usage[n] = (out - into) * duration
+        floor = r.flow_floor_dt.loc[:, (sources == n) | (sinks == n)].fillna(0.0).sum(axis=1)
+        r_storage_usage[n] = snap_within(out - into, floor) * duration   # 0 within the flows' floors (_solver_noise)
     r.storage_usage_dt = pd.DataFrame(r_storage_usage, index=r.flow_dt.index, columns=usage_nodes, dtype=float)
     r.storage_usage_dt.columns.name = 'node'

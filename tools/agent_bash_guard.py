@@ -2,9 +2,11 @@
 
 Refused (exit 2, the reason goes back to the agent):
 
-* pytest with no test path (with or without ``-k``; ``-m smoke``, the one-minute gate, is fine), or on ``tests`` / ``tests/engine`` as a whole (the full
+* pytest with no test path (with or without ``-k``; ``-m smoke``, the one-minute gate, and ``-m release_only``, the
+  minor-release group, are fine), or on ``tests`` / ``tests/engine`` as a whole (the full
   suite is about 5 h of worker time);
-* the whole ``tests/test_scenarios.py`` (name the scenarios: ``tests/test_scenarios.py::test_x`` or ``-k``);
+* a whole ``tests/test_scenarios_<group>.py`` module or the ``tests/test_scenarios_*.py`` glob (name the scenarios:
+  ``tests/test_scenarios_basic.py::test_x`` or ``-k``);
 * ``-n`` above 8.
 
 Pick the modules with ``python tools/related_tests.py``.  When the full suite is really wanted (a milestone gate the
@@ -42,14 +44,14 @@ def problems(command: str) -> list[str]:
             continue
         args = words[i + 1:]
         paths = [a for a in args if not a.startswith("-") and ("tests" in a or a.endswith(".py") or a == ".")]
-        smoke = any(args[k:k + 2] == ["-m", "smoke"] for k in range(len(args)))
+        smoke = any(args[k] == "-m" and args[k + 1] in {"smoke", "release_only"} for k in range(len(args) - 1))
         if not paths and not smoke and "--pyargs" not in args:
             found.append("pytest without a test path runs the whole suite (a -k keyword sweep too)")
         broad = [p for p in paths if p.rstrip("/") in {b.rstrip("/") for b in BROAD_PATHS}]
         if broad:
             found.append(f"pytest on {broad[0]!r} is a directory sweep")
-        if any(p.rstrip("/").endswith("tests/test_scenarios.py") for p in paths) and "-k" not in args:
-            found.append("the whole tests/test_scenarios.py: name the scenarios (::test_x or -k)")
+        if any(re.search(r"tests/test_scenarios_[^/:]*\.py$", p) for p in paths) and "-k" not in args:
+            found.append("a whole tests/test_scenarios_*.py module: name the scenarios (::test_x or -k)")
         for k, a in enumerate(args):
             n = a[2:] if a.startswith("-n") and a != "-n" else (args[k + 1] if a == "-n" and k + 1 < len(args) else "")
             if n.isdigit() and int(n) > MAX_WORKERS:

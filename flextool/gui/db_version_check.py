@@ -20,7 +20,7 @@ from flextool.update_flextool.migration_backup import (
     kept_copy_error,
     make_backup,
     recovery_text,
-    remove_backup,
+    keep_or_remove_backup,
     restore_from_backup,
 )
 
@@ -211,6 +211,8 @@ def _upgrade_locked(
     backup: Path | None = None
     backup_error = ""
     completed = False
+    version_before: int | None = None
+    version_after: int | None = None
 
     def _ensure_backup() -> bool:
         """Take the pre-migration backup once; return ``True`` if available."""
@@ -312,11 +314,14 @@ def _upgrade_locked(
         logger.warning("FlexTool migration failed for %s: %s", db_path, exc, exc_info=True)
 
     finally:
-        # After an upgrade the copy goes; after a restore it is gone already (moved back).  Otherwise (the restore
-        # failed, or an interruption) it is kept: it is the original.
+        # After an upgrade the copy goes, or is kept when the upgrade crossed the version that keeps it; after a
+        # restore it is gone already (moved back).  Otherwise (the restore failed, or an interruption) it is kept: it
+        # is the original.
         if backup is not None:
             if completed:
-                remove_backup(backup)
+                kept = keep_or_remove_backup(db_path, backup, version_before, version_after)
+                if kept is not None:
+                    messages.append(f"{db_path.name}: the database before the migration is kept as {kept.name}.")
             elif backup.exists():
                 print(recovery_text(db_path, backup), flush=True)
 

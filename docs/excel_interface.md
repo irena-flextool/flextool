@@ -89,7 +89,7 @@ Useful flags:
 | `--include-advanced` | Include advanced sheets (solve sequences, periods available, stochastic data) even when empty. |
 | `--old-format` | Emit the legacy v1 layout instead of v2 self-describing — only needed for tooling pinned to the older format. |
 | `--omit-empty-columns` | Leave out the parameter columns that have no value on their sheet, for a narrower workbook of an existing model. The reference list to the right of each sheet still names every parameter: to add one, insert a column before the blank column and type its name in the parameter row and its data type in the data type row. A sheet with no values at all keeps its columns. Not with `--old-format`. |
-| `--units-row` | Show only each parameter's unit (MW, CUR/MWh, `-` for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled `unit`, instead of its description. The full description stays in the note on the parameter name. Not with `--old-format`. |
+| `--units-row` | Show only each parameter's unit (MW, CUR/MWh, `-` for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled `unit`, instead of the description bracket (`[MW]`, `[choice]`). The full description is in the notes as without it. Not with `--old-format`. |
 
 A realistic minimal-template export:
 
@@ -123,8 +123,29 @@ A few practical notes:
 - The `index:` column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an `index name` row under the data types gives each
   column's own.
-- The description row shows the first four lines of each parameter's description. The full text is in the note
-  (comment) on the parameter name: hover over the name to read it.
+- A parameter that takes a ladder of tiers, each with a `price` and a `quantity` (the commodity price ladders, the
+  compliance fees `fee_above` / `fee_below` of a user constraint and of a profile, the four compliance fees of a
+  flow group and the two of a CO2 cap), has a ladder sheet of its own: an `index: tier`
+  column (with an `index: period` column before it when the ladder changes by period), the columns `price` and
+  `quantity`, and a `ladder` row above the column names that names the parameter. The sheet is named
+  `<class>_<parameter>` (`constraint_fee_above`, `unit_node_profile_fee_below`, `group_fee_above_co2_max_period`,
+  `group_fee_above_co2_max_total`), the commodity ladders after their parameter
+  (`price_ladder_annual`) and the flow-group fees, whose `<class>_<parameter>` is longer than Excel's 31
+  characters, `fg_fee_above_max_cumul`, `fg_fee_below_min_cumul`, `fg_fee_above_max_inst` and
+  `fg_fee_below_min_inst`. The import reads the parameter from the `ladder` row, so the sheet name may change. A fee
+  given as a number, a period map or a time series is on the class's own sheets (`constraint_sense_c`, `_p`, `_t`;
+  `group_c` / `group_p` for the CO2 fees),
+  a fee over period and time on a multi-index sheet (`constraint_sense_s_fee_above`), which an export makes when the
+  database holds such a fee.
+- A map of several index levels is on a multi-index sheet with one `index:` column per level, `<class>_s` (with
+  `_<parameter>` added when the class has several such parameters, or for some parameters always, such as
+  `node_s_inflow`). One sheet holds maps of one number of levels: the
+  period + time maps of a parameter that also takes stochastic maps (branch, analysis time, time) are on
+  `<class>_pt` (`_pt_<parameter>`). For a class with several dimensions (such as `reserve__upDown__group`), the
+  entity takes one header row per dimension.
+- The description row shows the unit of each parameter, the bracket its description starts with (`[MW]`,
+  `[choice]`). The full description is in the note (comment) on that cell and on the parameter name: hover over
+  either to read it. The parameter reference right of the data shows each description in full, formatted.
 
 - Sheets whose parameter group was not selected at export time are simply
   absent. Re-export later if you decide to start editing them.
@@ -132,6 +153,10 @@ A few practical notes:
   **default-value row** is rendered above the data. `Map`- and `Array`-
   typed defaults are stringified for display; you should not normally need
   to edit this row.
+- The `alternative` sheet lists every alternative of the database with its description, also one that holds no
+  data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
+  that the data or the `scenario` sheet names is added also when it is not listed there. A workbook of an
+  earlier FlexTool has no such sheet and still imports.
 - A `navigate` sheet acts as an index/table of contents and the schema
   version is recorded there as well. The importer skips `navigate` and
   `version` on read.
@@ -181,7 +206,10 @@ This import first deletes the data of the target database (entities, alternative
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
 
-For v1 specification-driven workbooks — kept for backwards compatibility:
+For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
+`cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,
+migrates it to the current version and replaces the target database's data with it (Spine Toolbox's **Read input
+spreadsheet** step runs this):
 
 ```bash
 python -m flextool.cli.cmd_read_tabular_input \
@@ -203,6 +231,14 @@ modelling-content level: only the edits you actually make should show up
 as a meaningful diff. That makes Excel a reasonable medium for PR-based
 review of model data — reviewers can open the workbook, flip through the
 sheets, and compare two checked-in versions side by side.
+
+The workbook keeps the database's extensions (see
+[Database extensions](terminal_workflow.md#database-extensions)): the export writes only the sheets of the
+parameters the database has, and lists its extensions on the navigate sheet below the version
+(`flextool_extension:<name>` rows). The import gives the new database exactly those extensions. A workbook that
+holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
+import log says so: `Installed the extension User constraints (user_constraints): the workbook has data of ...`.
+Workbooks from before FlexTool 4.8.0 import with every extension.
 
 ## Limitations
 

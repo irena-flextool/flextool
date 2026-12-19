@@ -91,6 +91,18 @@ def clamp_sash(
     return max(min_px, min(saved_px, upper))
 
 
+#: The share of the result viewer's width the Scenarios / Plots column gets by default; the plots get the rest.
+VIEWER_LEFT_SHARE = 0.25
+
+
+def default_left_pane_px(pane_total: int, char_width: int) -> int:
+    """Default width of the result viewer's left column: :data:`VIEWER_LEFT_SHARE` of *pane_total*, but at least
+    32 characters (plot names stay readable on a small screen) and at most half of it."""
+    if pane_total <= 0:
+        return 0
+    return min(max(round(pane_total * VIEWER_LEFT_SHARE), char_width * 32), pane_total // 2)
+
+
 def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     """Rescale a pixel value saved under one font metric to the current one.
 
@@ -98,8 +110,10 @@ def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     the ratio is within 10%, or when either cw is non-positive. Otherwise
     returns ``round(saved_px * current_cw / saved_cw)``.
 
-    Used to make saved sash positions and (optionally) window dimensions
-    survive a DPI change between sessions.
+    Used to make saved sash positions survive a DPI change between
+    sessions.  Window sizes are not rescaled: a saved size is a share of the
+    monitor (often its full height), and ``resolve_saved_geometry`` already
+    keys it by the monitor configuration.
     """
     if saved_px <= 0 or saved_cw <= 0 or current_cw <= 0:
         return saved_px
@@ -107,22 +121,6 @@ def rescale_pixels(saved_px: int, saved_cw: int, current_cw: int) -> int:
     if 0.90 <= ratio <= 1.10:
         return saved_px
     return round(saved_px * ratio)
-
-
-def rescale_geometry(saved: str, saved_cw: int, current_cw: int) -> str:
-    """Apply rescale_pixels to W and H in a Tk geometry string."""
-    if not saved or saved_cw <= 0 or current_cw <= 0 or saved_cw == current_cw:
-        return saved
-    m = _GEOMETRY_RE.match(saved.strip())
-    if not m:
-        return saved
-    new_w = rescale_pixels(int(m["w"]), saved_cw, current_cw)
-    new_h = rescale_pixels(int(m["h"]), saved_cw, current_cw)
-    if m["x"] is None:
-        return f"{new_w}x{new_h}"
-    xs = m["xs"]
-    ys = m["ys"]
-    return f"{new_w}x{new_h}{xs}{m['x']}{ys}{m['y']}"
 
 
 def monitor_signature(window: tk.Misc | None = None) -> str:
@@ -419,7 +417,7 @@ def _work_area_x11(
     return _intersect(area, monitor)  # type: ignore[arg-type]
 
 
-def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
+def monitor_work_area(window: tk.Misc, *, probe: bool = True) -> tuple[int, int, int, int] | None:
     """The work area ``(x, y, w, h)`` of the monitor showing *window*: the
     rectangle a window's *frame* may cover, taskbars, panels and docks
     excluded.
@@ -430,7 +428,9 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
     the maximise probe gives it, converted from the client to the frame
     rectangle; the last resort is the ``screeninfo`` monitor with the
     taskbar margin the Execution window uses (four lines) taken off the
-    bottom. ``None`` when nothing is known.
+    bottom. ``None`` when nothing is known.  *probe* False skips the
+    maximise probe (it moves *window*), for callers that run while the
+    user works in the window, such as a dropdown opening.
     """
     monitor = _monitor_bounds_screeninfo(window)
     if sys.platform.startswith("win"):
@@ -446,7 +446,7 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
             area = _work_area_x11(monitor)
             if area is not None:
                 return area
-        elif system == "aqua":
+        elif system == "aqua" and probe:
             area = _maximise_probe(window, frame=True)
             if area is not None:
                 return area
@@ -460,11 +460,59 @@ def monitor_work_area(window: tk.Misc) -> tuple[int, int, int, int] | None:
     return None
 
 
+COMBOBOX_MIN_ROWS = 10
+"""The fewest rows a fitted combobox dropdown asks for: Tk's default ``-height``, kept when the monitor is short."""
+
+
+def dropdown_rows(n_values: int, room_px: int, row_px: int, minimum: int = COMBOBOX_MIN_ROWS) -> int:
+    """The rows of a dropdown list of *n_values* items: as many as fit in *room_px* at *row_px* a row, never fewer
+    than *minimum* and never more than *n_values* (at least one)."""
+    fit = room_px // row_px if row_px > 0 else 0
+    return max(1, min(n_values, max(minimum, fit)))
+
+
+def fit_combobox_height(combo: tk.Misc, minimum: int = COMBOBOX_MIN_ROWS) -> int:
+    """Set the dropdown height (``-height``) of the ttk combobox *combo* to as many rows of its values as fit on
+    its monitor, and return it.
+
+    The room is the larger of the space from the combobox's bottom to the work area's bottom and from the work
+    area's top to the combobox's top: Tk posts the list upward when it does not fit below.  The row height and
+    the list's frame are measured on the combobox's own popdown listbox, so the font, DPI and theme in use count.
+    Meant as the combobox's ``postcommand``, which Tk runs before it sizes the list, so the height follows
+    window moves, monitor changes, the number of values and the font size.  Without a known work area the
+    height is *minimum*.
+    """
+    n_values = len(combo.tk.splitlist(combo.cget("values")))
+    area = monitor_work_area(combo.winfo_toplevel(), probe=False)
+    room = row = 0
+    if area is not None:
+        _ax, ay, _aw, ah = area
+        top = combo.winfo_rooty()
+        bottom = top + combo.winfo_height()
+        popdown = str(combo.tk.call("ttk::combobox::PopdownWindow", combo))
+        listbox = popdown + ".f.l"
+        saved = combo.tk.call(listbox, "cget", "-height")
+        try:
+            # Ten rows: a shorter list would leave the popdown as tall as its scrollbar's minimum.
+            combo.tk.call(listbox, "configure", "-height", 1)
+            one = int(combo.tk.call("winfo", "reqheight", listbox))
+            combo.tk.call(listbox, "configure", "-height", 10)
+            ten = int(combo.tk.call("winfo", "reqheight", listbox))
+            combo.tk.call("update", "idletasks")
+            chrome = int(combo.tk.call("winfo", "reqheight", popdown)) - ten
+        finally:
+            combo.tk.call(listbox, "configure", "-height", saved)
+        row = (ten - one) // 9
+        frame = one - row + max(0, chrome)
+        room = max(ay + ah - bottom, top - ay) - frame
+    rows = dropdown_rows(n_values, room, row, minimum)
+    combo.configure(height=rows)
+    return rows
+
+
 def resolve_saved_geometry(
     geom_map: dict[str, str],
     signature: str,
-    saved_cw: int,
-    current_cw: int,
     screen_w: int,
     screen_h: int,
     *,
@@ -474,18 +522,19 @@ def resolve_saved_geometry(
     """Pick the geometry saved for *signature* and make it safe to apply.
 
     Looks up *geom_map* by the current monitor *signature*, falling back to
-    a ``"legacy"`` entry migrated from the old single-string format. The
-    result is rescaled for any font/DPI change (``rescale_geometry``) and
-    clamped to the current screen (``clamp_geometry``). Returns ``None``
-    when nothing usable is saved, so callers keep the default placement.
+    a ``"legacy"`` entry migrated from the old single-string format, and
+    clamps it to the current screen and the window's minimum size
+    (``clamp_geometry``).  The size is not rescaled for a font/DPI change:
+    the user chose it against this monitor layout (a full-height window
+    stays full height).  Returns ``None`` when nothing usable is saved, so
+    callers keep the default placement.
     """
     if not geom_map:
         return None
     saved = geom_map.get(signature) or geom_map.get("legacy", "")
     if not saved:
         return None
-    geom = rescale_geometry(saved, saved_cw, current_cw)
-    return clamp_geometry(geom, screen_w, screen_h, min_w=min_w, min_h=min_h)
+    return clamp_geometry(saved, screen_w, screen_h, min_w=min_w, min_h=min_h)
 
 
 def blend_rgb(base16: tuple[int, int, int], target_hex: str, frac: float) -> str:
@@ -518,55 +567,112 @@ class FontMetrics:
     cw: int            # char width — TkDefaultFont.measure("0")
     lh: int            # line height — TkDefaultFont.metrics("linespace")
     em: int            # alias for cw, exposed for readability in spacing code
-    row_height: int    # treeview row height (max(24, int(lh * 1.25)))
+    row_height: int    # treeview row height (1.3 x the tree font's linespace, at least 18 px)
+    plot_tree_row_height: int  # row height of the Result viewer's plot list (PLOT_TREE_ROW_FACTOR x row_height)
     bold_font: tkfont.Font  # body font with weight=bold
 
 
-def setup_fonts(root: tk.Misc, *, body_pt: int = 10, code_pt: int = 10) -> None:
+def is_x11(widget: tk.Misc) -> bool:
+    """Whether Tk draws on X11 (Linux and the BSDs), where it renders fonts with Xft."""
+    try:
+        return str(widget.tk.call("tk", "windowingsystem")) == "x11"
+    except tk.TclError:
+        return False
+
+
+def font_size(widget: tk.Misc, pt: float) -> int:
+    """The Tk font size for *pt* points.
+
+    Usually the points themselves: Tk turns them into pixels with ``tk scaling``.  But Tk's Xft (X11) draws a
+    size in points at the desktop's ``Xft.dpi``; when that is not FlexTool's DPI (``apply_dpi_scaling`` capped it
+    to fit the screen, or ``FLEXTOOL_DPI`` is set) the size is given in pixels at ``tk scaling`` (negative), so
+    the text follows the rest of the GUI.
+    """
+    if not is_x11(widget):
+        return round(pt)
+    from flextool.gui.platform_utils import xft_point_dpi
+
+    scaling = float(widget.tk.call("tk", "scaling"))
+    point_dpi = xft_point_dpi()
+    if point_dpi is None or abs(point_dpi - 72.0 * scaling) < 0.5:
+        return round(pt)
+    return -max(1, round(pt * scaling))
+
+
+def derived_font(widget: tk.Misc | None, base: str, **changes: object) -> tkfont.Font:
+    """A new font like the named font *base* with *changes* (``weight="bold"``, ``size=...``).
+
+    Built from *base*'s configured options, not from ``Font.copy()`` / ``actual()``: those report a size in pixels
+    as points, which Xft then draws at ``Xft.dpi``.  The caller keeps the returned object: a Font collected by
+    the garbage collector deletes its font under the widgets that use it.
+    """
+    options = tkfont.nametofont(base, root=widget).configure()
+    options.update(changes)
+    return tkfont.Font(root=widget, **options)
+
+
+#: Tk's standard named fonts that :func:`setup_fonts` does not size by role; on X11 they go through
+#: :func:`font_size` as well.
+_OTHER_TK_FONTS = ("TkCaptionFont", "TkSmallCaptionFont", "TkIconFont")
+
+#: The body font size, in points, at which the theme's SunValley* fonts keep their sv_ttk size (x the DPI
+#: factor); a body size of 9 pt draws them at 90 %.
+THEME_FONT_BODY_PT = 10.0
+
+
+def setup_fonts(root: tk.Misc, *, body_pt: int, code_pt: int) -> None:
     """Configure the six standard Tk named fonts with role-aware sizes.
 
     Sets:
       TkDefaultFont / TkTextFont / TkMenuFont = body_pt
-      TkHeadingFont                          = body_pt + 2, bold
+      TkHeadingFont                          = body_pt + 1, bold
       TkTooltipFont                          = body_pt - 1
       TkFixedFont                            = code_pt
 
-    All sizes are POINTS (positive numbers), so tk scaling DPI-scales them.
+    Sizes are points, given to Tk through :func:`font_size` (points, or on
+    X11 the pixels at ``tk scaling`` when Xft would draw points at another
+    DPI), so they follow FlexTool's DPI.  On X11 the
+    theme's SunValley* fonts also follow *body_pt* (scaled by body_pt /
+    :data:`THEME_FONT_BODY_PT`,
+    :func:`~flextool.gui.platform_utils.set_theme_text_scale`), so the font
+    size setting changes all text; elsewhere they keep their DPI-scaled size.
 
     Idempotent: safe to call again to restyle the whole UI at runtime.
     """
-    # body / text / menu — same size, regular weight
-    for name in ("TkDefaultFont", "TkTextFont", "TkMenuFont"):
+    roles = {
+        "TkDefaultFont": (body_pt, "normal"),
+        "TkTextFont": (body_pt, "normal"),
+        "TkMenuFont": (body_pt, "normal"),
+        # heading — one point larger, bold. Bold weight already reads as a
+        # heading next to the regular body; +2 looked oversized on Windows
+        # (esp. the "Input sources" / "File outputs" section labels), so +1 is
+        # enough lift without dominating the surrounding sv_ttk widgets.
+        "TkHeadingFont": (body_pt + 1, "bold"),
+        "TkTooltipFont": (max(body_pt - 1, 6), "normal"),
+        # monospace / code: keep the platform-default family; only the size
+        "TkFixedFont": (code_pt, None),
+    }
+    for name, (pt, weight) in roles.items():
         try:
-            font = tkfont.nametofont(name)
-            font.configure(size=body_pt, weight="normal")
+            font = tkfont.nametofont(name, root=root)
+            options: dict[str, object] = {"size": font_size(root, pt)}
+            if weight is not None:
+                options["weight"] = weight
+            font.configure(**options)
         except tk.TclError:
             pass
-
-    # heading — one point larger, bold. Bold weight already reads as a
-    # heading next to the regular body; +2 looked oversized on Windows
-    # (esp. the "Input sources" / "File outputs" section labels), so +1 is
-    # enough lift without dominating the surrounding sv_ttk widgets.
-    try:
-        heading = tkfont.nametofont("TkHeadingFont")
-        heading.configure(size=body_pt + 1, weight="bold")
-    except tk.TclError:
-        pass
-
-    # tooltip — one point smaller, regular
-    try:
-        tip = tkfont.nametofont("TkTooltipFont")
-        tip.configure(size=max(body_pt - 1, 6), weight="normal")
-    except tk.TclError:
-        pass
-
-    # monospace / code
-    try:
-        fixed = tkfont.nametofont("TkFixedFont")
-        # keep the platform-default family; only override size
-        fixed.configure(size=code_pt)
-    except tk.TclError:
-        pass
+    if not is_x11(root):
+        return
+    for name in _OTHER_TK_FONTS:
+        try:
+            font = tkfont.nametofont(name, root=root)
+            size = int(font.cget("size"))
+            if size > 0:
+                font.configure(size=font_size(root, size))
+        except tk.TclError:
+            pass
+    from flextool.gui.platform_utils import set_theme_text_scale
+    set_theme_text_scale(root, body_pt / THEME_FONT_BODY_PT)
 
 
 def monitor_dpi(widget: tk.Misc) -> float:
@@ -596,13 +702,20 @@ def scaled_px(widget: tk.Misc, px: int) -> int:
     return max(px, round(px * monitor_dpi(widget) / 96.0))
 
 
+PLOT_TREE_STYLE = "PlotTree.Treeview"
+"""The ttk style of the Result viewer's Plots [P] list (single and comparison modes)."""
+
+PLOT_TREE_ROW_FACTOR = 0.8
+"""The plot list's rows are this fraction of the standard tree row height: the list is long, so it packs its rows
+tighter than the other trees (still at least the tree font's linespace at 8-14 pt, so text is not clipped)."""
+
+
 def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
     """Compute current font metrics from TkDefaultFont. Safe to call any time."""
     default = tkfont.nametofont("TkDefaultFont")
     cw = default.measure("0")
     lh = default.metrics("linespace")
-    bold = default.copy()
-    bold.configure(weight="bold")
+    bold = derived_font(None, "TkDefaultFont", weight="bold")    # *root* may be any object (callers pass self)
     # Treeview row height must track the font the tree ACTUALLY renders cell
     # text with — under sv_ttk that's SunValleyBodyFont, whose linespace runs
     # ~20% tighter than TkDefaultFont's at the same visual size. Deriving the
@@ -622,10 +735,21 @@ def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
             tree_lh = tkfont.nametofont(tree_font_name).metrics("linespace")
     except (tk.TclError, RuntimeError):
         pass
+    row_height = max(18, round(tree_lh * 1.3))
     return FontMetrics(
         cw=cw,
         lh=lh,
         em=cw,
-        row_height=max(18, round(tree_lh * 1.3)),
+        row_height=row_height,
+        plot_tree_row_height=round(row_height * PLOT_TREE_ROW_FACTOR),
         bold_font=bold,
     )
+
+
+def apply_tree_row_heights(metrics: FontMetrics) -> None:
+    """Set the Treeview row heights from *metrics*: the standard height on every tree, the plot list's tighter one
+    on :data:`PLOT_TREE_STYLE`.  Called at startup and whenever the font size or DPI changes."""
+    import tkinter.ttk as ttk
+    style = ttk.Style()
+    style.configure("Treeview", rowheight=metrics.row_height)
+    style.configure(PLOT_TREE_STYLE, rowheight=metrics.plot_tree_row_height)

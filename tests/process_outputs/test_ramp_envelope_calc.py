@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from flextool.process_outputs.calc_capacity_flows import STEP_FAMILIES
 from flextool.process_outputs.calc_ramp_envelope import BANDS, _Next, compute_ramp_envelope
 
 UP = ("units_up", "storage_up", "vre_up", "connections_up")
@@ -229,6 +230,11 @@ class Frames:
             connection_to_left_node__dt=fin,
             connection_to_right_node__dt=fin.iloc[:, :0],
         )
+        # Hand values carry no solver noise: every floor is 0 (process_outputs._solver_noise).
+        r.flow_floor_dt = r.flow_dt * 0.0
+        r.potentialVREgen_floor_dt = r.potentialVREgen_dt * 0.0
+        r.capacity_floor_d = capacity * 0.0
+        r.step_thresholds_dt = pd.DataFrame(0.0, index=r.flow_dt.index, columns=list(STEP_FAMILIES))
         return par, s, v, r
 
 

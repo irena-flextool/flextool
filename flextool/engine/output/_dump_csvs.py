@@ -155,7 +155,41 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "group_co2_max_total":  ("solve_data", "group_co2_max_total.csv",
                               {"g": "group"}),
     # ─── User-defined flow constraints ───────────────────────────────
+    "p_constraint_fee_above": ("solve_data", "p_constraint_fee_above.csv",
+                               {"cn": "constraint", "d": "period", "t": "time", "tier": "tier"}),
+    "p_constraint_fee_above_quantity": ("solve_data", "p_constraint_fee_above_quantity.csv",
+                                        {"cn": "constraint", "d": "period", "tier": "tier"}),
+    "p_constraint_fee_below": ("solve_data", "p_constraint_fee_below.csv",
+                               {"cn": "constraint", "d": "period", "t": "time", "tier": "tier"}),
+    "p_constraint_fee_below_quantity": ("solve_data", "p_constraint_fee_below_quantity.csv",
+                                        {"cn": "constraint", "d": "period", "tier": "tier"}),
+    # ─── Flow-group compliance fees ──────────────────────────────────
+    "flowgroup_cumulative_fee_groups": ("solve_data", "flowgroup_cumulative_fee_groups.csv",
+                                        {"g": "group", "side": "side"}),
+    **{f"p_flowgroup_{name}{part}": ("solve_data", f"p_flowgroup_{name}{part}.csv",
+                                     {"g": "group", "d": "period", **({"t": "time"} if not part else {}),
+                                      "tier": "tier"})
+       for name in ("fee_above_max_cumulative_flow", "fee_below_min_cumulative_flow",
+                    "fee_above_max_instant_flow", "fee_below_min_instant_flow")
+       for part in ("", "_quantity")},
+    # ─── CO2-cap compliance fees ─────────────────────────────────────
+    **{f"p_co2_fee_above_max_{cap}{part}": ("solve_data", f"p_co2_fee_above_max_{cap}{part}.csv",
+                                            {"g": "group", **({"d": "period"} if cap == "period" else {}),
+                                             "tier": "tier"})
+       for cap in ("period", "total") for part in ("", "_quantity")},
     # ─── Profiles ────────────────────────────────────────────────────
+    # Compliance fees of the profiles (params/_profile_fees).
+    "process_profile_priced": ("solve_data", "process_profile_priced.csv",
+                               {"p": "process", "f": "profile", "method": "profile_method"}),
+    "node_profile_priced": ("solve_data", "node_profile_priced.csv",
+                            {"n": "node", "f": "profile", "method": "profile_method"}),
+    **{f"p_process_profile_fee_{side}{q}": ("solve_data", f"p_process_profile_fee_{side}{q}.csv",
+                                            {"p": "process", "f": "profile", "d": "period", "t": "time",
+                                             "tier": "tier"})
+       for side in ("above", "below") for q in ("", "_quantity")},
+    **{f"p_node_profile_fee_{side}{q}": ("solve_data", f"p_node_profile_fee_{side}{q}.csv",
+                                         {"n": "node", "f": "profile", "d": "period", "t": "time", "tier": "tier"})
+       for side in ("above", "below") for q in ("", "_quantity")},
     # ─── Invest / divest sets ────────────────────────────────────────
     "ed_invest_set": ("solve_data", "ed_invest.csv",
                        {"e": "entity", "d": "period"}),
@@ -179,18 +213,29 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                                {"p": "process"}),
     "process_online_integer": ("solve_data", "process_online_integer.csv",
                                 {"p": "process"}),
-    # The _fix_in_uc processes: set by the DB overlay only, so a reader-less reload seeds it from this file
-    # (_csv_reload._field_seeds) for the units-online ties of a separate_dispatch solve (1).
-    "process_online_fix_in_uc": ("solve_data", "process_online_fix_in_uc.csv",
-                                  {"p": "process"}),
     "process_minload": ("solve_data", "process_minload.csv", {"p": "process"}),
     "process_exact": ("solve_data", "process_exact.csv", {"p": "process"}),
     # Start-up input draws (startup_input_method): reloaded by flex_data._load_co2._load_startup_inputs.
+    # ─── Delayed units: the time shift and the inflow realized before the solve (_derived._delay) ─────────
+    "dtt__delay_duration": ("solve_data", "dtt__delay_duration.csv",
+                            {"d_source": "period_source", "t_source": "time_source", "d": "period",
+                             "t_sink": "time_sink", "td": "delay_duration", "share": "share"}),
+    "p_delay_history_input": ("solve_data", "delay_history_input.csv",
+                              {"p": "process", "d": "period", "t": "time", "value": "value"}),
     "p_startup_energy": ("solve_data", "process_node_startup_energy.csv",
                          {"p": "process", "n": "node", "d": "period", "value": "value"}),
     # ─── Storage ──────────────────────────────────────────────────────
     "nodeState": ("solve_data", "nodeState.csv", {"n": "node"}),
     "nodeStateBlock": ("solve_data", "nodeStateBlock.csv", {"n": "node"}),
+    # The storage view's classes (outputs only).
+    "storage_state_node": ("input", "storage__state_node.csv", {"storage": "storage", "n": "node"}),
+    "storage_internal_entity": ("input", "storage__internal_entity.csv", {"storage": "storage", "e": "entity"}),
+    "storage_unit_conversion": ("input", "storage__unit_conversion.csv", {"storage": "storage", "value": "value"}),
+    "storage_group_scale": ("input", "storage__group_scale.csv", {"n": "node", "value": "value"}),
+    "storage_tie": ("input", "storage__tie.csv", {"p": "process", "n": "node"}),
+    "group_follow_node": ("input", "group__follow_node.csv", {"g": "group", "n": "node"}),
+    "storage_combined_limit": ("input", "storage__combined_limit.csv", {"storage": "storage", "p": "process"}),
+    "connection_cost_sink": ("input", "connection__cost_sink.csv", {"p": "connection", "n": "node"}),
     # ─── Variable cost ────────────────────────────────────────────────
     "p_pssdt_varCost": ("solve_data", "pdtProcess__source__sink__dt_varCost.csv",
                          {"p": "process", "d": "period", "t": "time",
@@ -214,6 +259,31 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
                           {"d": "period", "value": "value"}),
     "period_in_use_set": ("solve_data", "period_in_use_set.csv",
                            {"d": "period"}),
+    # The storage_balance_window lengths [h] (params/_windows.py) and the storages of the windowed groups.
+    "p_storage_balance_window": ("solve_data", "storage_balance_window.csv",
+                                 {"n": "node", "d": "period", "value": "value"}),
+    "pg_storage_balance_window": ("solve_data", "group_storage_balance_window.csv",
+                                  {"g": "group", "d": "period", "value": "value"}),
+    # The max holding times [h] (params/_windows.py).
+    "p_storage_max_advance_time": ("solve_data", "storage_max_advance_time.csv",
+                                   {"n": "node", "d": "period", "value": "value"}),
+    "p_storage_max_delay_time": ("solve_data", "storage_max_delay_time.csv",
+                                 {"n": "node", "d": "period", "value": "value"}),
+    "pg_storage_max_advance_time": ("solve_data", "group_storage_max_advance_time.csv",
+                                    {"g": "group", "d": "period", "value": "value"}),
+    "pg_storage_max_delay_time": ("solve_data", "group_storage_max_delay_time.csv",
+                                  {"g": "group", "d": "period", "value": "value"}),
+    "group_storage_member": ("solve_data", "group_storage_member.csv", {"g": "group", "n": "node"}),
+    # The window limits (params/_window_limits.py): flow_window [h], max/min_window_flow [MW] in their authored dims,
+    # the window_total constraints, their constraint_window [h] and constant.
+    "pg_flow_window": ("solve_data", "flow_window.csv", {"g": "group", "d": "period", "value": "value"}),
+    **{f"pdt_{name}": ("solve_data", f"{name}.csv", {"g": "group", "d": "period", "t": "time", "value": "value"})
+       for name in ("max_window_flow", "min_window_flow")},
+    "constraint_window_total": ("solve_data", "constraint_window_total.csv", {"cn": "constraint"}),
+    "pc_constraint_window": ("solve_data", "constraint_window.csv",
+                             {"cn": "constraint", "d": "period", "value": "value"}),
+    "pdt_constraint_window_constant": ("solve_data", "constraint_window_constant.csv",
+                                       {"cn": "constraint", "d": "period", "t": "time", "value": "value"}),
     # Written even when empty (header only): empty = the solve has no investment periods, absent = not loaded.
     "period_invest": ("solve_data", "invest_periods_of_current_solve.csv",
                       {"d": "period"}),

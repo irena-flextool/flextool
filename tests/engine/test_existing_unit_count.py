@@ -164,14 +164,15 @@ def test_unit_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
 
 
 @pytest.mark.solver
-def test_storage_capacity_is_count_times_virtual_unitsize(tmp_path_factory):
-    """battery existing 3, virtual_unitsize 100: 300 MWh in 100 MWh units, so maxState caps v_state at 3.
+def test_storage_capacity_is_count_times_unit_size_energy(tmp_path_factory):
+    """battery number_of_existing_storages 3, unit_size_energy 100: 300 MWh in 100 MWh units, so maxState caps
+    v_state at 3.
     fix_start 0.5 with the fixture's bind_within_timeblock pins the wrap target, the last step of the timeblock:
     v_state(t0048) = 0.5 × 300 / 100 = 1.5 units = 150 MWh."""
     step = solve(tmp_path_factory, alt="count_battery", base_chain=_BASE + ["battery"], values=_pinned_values(
-        ["node", "battery", "existing", b64(3.0, "float")],
-        ["node", "battery", "virtual_unitsize", b64(100.0, "float")],
-        ["node", "battery", "storage_state_start", b64(0.5, "float")]))
+        ["storage", "battery", "number_of_existing_storages", b64(3.0, "float")],
+        ["storage", "battery", "unit_size_energy", b64(100.0, "float")],
+        ["storage", "battery", "storage_state_start", b64(0.5, "float")]))
     fd = step.flex_data
     assert _value(fd.p_state_existing_capacity, n="battery", d="p2020") == pytest.approx(300.0)
     su = _value(fd.p_state_unitsize, n="battery")
@@ -221,7 +222,7 @@ def test_binary_online_commits_whole_units_of_virtual_unitsize(tmp_path_factory,
         demand("west", west_mw), ["node", "west", "penalty_up", b64(10000.0, "float")],
         ["unit", PLANT, "existing", b64(3.0, "float")],
         ["unit", PLANT, "virtual_unitsize", b64(200.0, "float")],
-        ["unit", PLANT, "startup_method", b64("integer_fix_in_uc", "str")],
+        ["unit", PLANT, "startup_method", b64("integer", "str")],
         ["unit", PLANT, "min_load", b64(0.4, "float")]])
     fd = step.flex_data
     pb = build(fd)
@@ -255,6 +256,7 @@ def test_investment_limit_is_mw_and_units_are_continuous(tmp_path_factory, inves
         ["unit", PLANT, "invest_max_total", b64(invest_max_mw, "float")],
         ["unit", PLANT, "invest_cost", b64(1.0, "float")],
         ["unit", PLANT, "lifetime_technical", b64(30.0, "float")],
+        ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
         ["unit", PLANT, "discount_rate", b64(0.05, "float")],
         ["solve", "y2020_2day_dispatch", "invest_periods",
          b64({"type": "array", "value_type": "str", "data": ["p2020"]}, "array")],

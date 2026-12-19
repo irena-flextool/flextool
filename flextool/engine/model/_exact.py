@@ -1,7 +1,8 @@
-"""The ``exact`` transfer method: a connection flows in one direction per time step.
+"""The ``exclusive_mip`` transfer method: a connection flows in one direction per time step (a built-in storage with
+``storage_method`` ``round_trip_exclusive_mip`` is such a connection: it never charges and discharges in one step).
 
-Owns the variable v_exact_forward (one binary per exact connection and step: the connection is set to its forward
-direction) and the rows maxFlow_exact_forward / maxFlow_exact_reverse.  The flows' capacity rows (maxFlow,
+Owns the variable v_exact_forward (one binary per exact connection and step: set to the forward direction) and the
+rows maxFlow_exact_forward / maxFlow_exact_reverse.  The flows' capacity rows (maxFlow,
 maxFlow_online) stay in model/core/ and model/_online.py; the connection reserve rows read :func:`exact_arcs` and
 :func:`exact_bound` for their direction-switch rows (model/_reserve.py).  A coarse exact connection
 (``processCoarse``) has one direction per coarse step (an aliased level, like its flows) and its direction rows are
@@ -25,7 +26,7 @@ EXACT: tuple[str, ...] = ("process_exact", "process_source_canonical", "p_flow_u
 
 
 def has_feature(d) -> bool:
-    """True when some connection uses the ``exact`` transfer method."""
+    """True when some connection uses the ``exclusive_mip`` transfer method."""
     return _has_rows(getattr(d, "process_exact", None))
 
 
@@ -100,7 +101,7 @@ def add_variables(b: "_Build") -> None:
         return
     for f in EXACT:
         if getattr(d, f, None) is None:
-            raise ValueError(f"_exact: the exact transfer method is used but {f} is not populated (None).")
+            raise ValueError(f"_exact: the exclusive_mip transfer method is used but {f} is not populated (None).")
     arcs = exact_arcs(d)
     if arcs is None:
         return

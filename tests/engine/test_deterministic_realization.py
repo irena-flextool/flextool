@@ -254,8 +254,7 @@ def test_forecasts_only_fan_under_deterministic_is_an_error(tmp_path_factory) ->
 
 
 def test_within_solve_gives_the_same_lp_without_branches(tmp_path_factory) -> None:
-    """Without ``stochastic_branches`` an explicit ``within_solve`` builds the LP of the default.  (``separate_dispatch``
-    needs a ``realized: yes`` branch: the run stops, ``test_w4a_dispatch_realization_guard``.)"""
+    """Without ``stochastic_branches`` an explicit ``within_solve`` builds the LP of the default."""
     explicit, _ = scm.run_spec(_spec(stochastic=False, method="within_solve"), tmp_path_factory.mktemp("within"))
     default, _ = scm.run_spec(_spec(stochastic=False), tmp_path_factory.mktemp("default"))
     _assert_same_lp(explicit, default)
@@ -270,14 +269,15 @@ def test_resolver_and_guard() -> None:
     cfg = SimpleNamespace(dispatch_realization_method={"a": "Deterministic", "b": " within_solve ", "c": "",
                                                        "d": "separate_dispatch"})
     resolve = SolveConfig.dispatch_realization_method_for
+    # "d": the former separate_dispatch (a market design since data version 88) is no method.
     assert [resolve(cfg, s) for s in "abcde"] == [
-        "deterministic", "within_solve", "deterministic", "separate_dispatch", "deterministic"]
+        "deterministic", "within_solve", "deterministic", "deterministic", "deterministic"]
     for s in "abc":
         _dispatch_realization_raw_guard(cfg, s)
-    cfg.dispatch_realization_method["x"] = "determinstic"
-    with pytest.raises(FlexToolConfigError, match="Supported: 'deterministic' \\(default\\), 'within_solve' and "
-                                                  "'separate_dispatch'"):
-        _dispatch_realization_raw_guard(cfg, "x")
+    for bad in ("d", "x"):
+        cfg.dispatch_realization_method["x"] = "determinstic"
+        with pytest.raises(FlexToolConfigError, match="Supported: 'deterministic' \\(default\\) and 'within_solve'"):
+            _dispatch_realization_raw_guard(cfg, bad)
 
 
 def _has_forecast_columns(mps) -> bool:

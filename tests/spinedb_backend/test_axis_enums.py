@@ -41,6 +41,7 @@ from flextool.spinedb_backend._axis_enums import (
     cast_against_contract,
     load_axis_contract,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 # ---------------------------------------------------------------------------
@@ -240,9 +241,8 @@ def base_scenario_enums(test_db_url: str) -> dict[str, pl.Enum]:
 
 def test_group_axis_covers_flowgroup(test_db_url: str, base_scenario_enums: dict[str, pl.Enum]) -> None:
     """``g`` keys the flow-group families too, so it holds the flowGroup class names (v58 carve-out)."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(test_db_url) as db:
+    with open_database_mapping(test_db_url) as db:
         flow_groups = {e["name"] for e in db.find_entities(entity_class_name="flowGroup")}
         groups = {e["name"] for e in db.find_entities(entity_class_name="group")}
     assert flow_groups

@@ -426,14 +426,13 @@ def _compute_p_entity_capacity_max_chain(
             else:
                 v = all_existing.get((e, d), 0.0)
                 in_period = (e, d) in invest_period
-                imp = invest_max_period.get((e, d), 0.0)
-                eim = e_invest_max_total.get(e, 0.0)
+                # The maxima a period / total method reads are given (input_derivation._validators._missing_maxima).
                 if in_period and not in_total:
-                    v += imp
+                    v += invest_max_period[(e, d)]
                 if in_total and not in_period:
-                    v += eim
+                    v += e_invest_max_total[e]
                 if in_period and in_total:
-                    v += max(imp, eim)
+                    v += max(invest_max_period[(e, d)], e_invest_max_total[e])
                 if has_no_limit:
                     v += p_unc
             max_capacity[(e, d)] = v
@@ -479,23 +478,23 @@ def _compute_p_entity_capacity_max_chain(
                 in_period = (e, d) in invest_period
                 if in_period and not in_total:
                     per_period_sum = sum(
-                        invest_max_period.get((e, d_inv), 0.0)
+                        invest_max_period[(e, d_inv)]
                         for d_inv in edd_invest_by_ed.get((e, d), ())
                         if (e, d_inv) in invest_period
                         and (e, d_inv) not in invest_forbidden
                     )
                     v += per_period_sum
                 if in_total and not in_period:
-                    v += e_invest_max_total.get(e, 0.0)
+                    v += e_invest_max_total[e]
                 if in_period and in_total:
                     per_period_sum = sum(
-                        invest_max_period.get((e, d_inv), 0.0)
+                        invest_max_period[(e, d_inv)]
                         for d_inv in edd_invest_by_ed.get((e, d), ())
                         if (e, d_inv) in invest_period
                         and (e, d_inv) not in invest_forbidden
                     )
                     v += max(
-                        per_period_sum, e_invest_max_total.get(e, 0.0),
+                        per_period_sum, e_invest_max_total[e],
                     )
             invest_cum_max[(e, d)] = v
             icm_rows.append((e, d, v))

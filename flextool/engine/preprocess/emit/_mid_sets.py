@@ -155,12 +155,15 @@ def _ordered_union_pairs(
 def derive_group_entity(input_dir: Path,
                          *, provider: "object | None" = None,
                          ) -> pl.DataFrame:
-    """flextool.mod:287 — ``group_process ∪ group_node``."""
+    """flextool.mod:287 — ``group_process ∪ group_node``, with the storages' nodes of ``group__storage`` (the
+    storage view's ``group__storage_node``; a node in both counts once)."""
     gp = _read_csv(input_dir / "group__process.csv", ["group", "entity"],
                    provider=provider)
     gn = _read_csv(input_dir / "group__node.csv",    ["group", "entity"],
                    provider=provider)
-    return _ordered_union_pairs([gp, gn], ["group", "entity"])
+    gs = _read_csv(input_dir / "group__storage_node.csv", ["group", "entity"],
+                   provider=provider)
+    return _ordered_union_pairs([gp, gn, gs], ["group", "entity"])
 
 
 def derive_process_delayed__duration(input_dir: Path,
@@ -376,7 +379,6 @@ def emit_process_group_inside_group_nonsync(
 # ===========================================================================
 
 # Single-element defaults from flextool/flextool_base.dat — mirror exactly.
-_LIFETIME_METHOD_DEFAULT = "reinvest_automatic"
 _CT_METHOD_REGULAR = "regular"
 _CT_METHOD_CONSTANT = "constant_efficiency"
 _STARTUP_METHOD_NO = "no_startup"
@@ -422,24 +424,6 @@ def _per_entity_fallback(
     return pl.DataFrame(
         {entity_col: [r[0] for r in rows], method_col: [r[1] for r in rows]},
         schema={entity_col: pl.Utf8, method_col: pl.Utf8},
-    )
-
-
-def derive_entity_lifetime_method(input_dir: Path,
-                                    *, provider: "object | None" = None,
-                                    ) -> pl.DataFrame:
-    explicit = _read_csv(
-        input_dir / "entity__lifetime_method.csv",
-        ["entity", "lifetime_method"], provider=provider,
-    )
-    explicit = _drop_blank_rows(explicit, ["entity", "lifetime_method"])
-    entities = _read_csv(input_dir / "entity.csv", ["entity"],
-                          provider=provider)
-    entities = _drop_blank_rows(entities, ["entity"])
-    defaults = {e: _LIFETIME_METHOD_DEFAULT
-                for e in entities.get_column("entity").to_list()}
-    return _per_entity_fallback(
-        explicit, entities, defaults, ("entity", "lifetime_method"),
     )
 
 
@@ -572,14 +556,6 @@ def derive_process_startup_method(input_dir: Path,
     )
 
 
-def emit_entity_lifetime_method(input_dir: Path, solve_data_dir: Path,
-                                 *, provider) -> None:
-    """Emit ``entity_lifetime_method`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/entity__lifetime_method.csv",
-          derive_entity_lifetime_method(input_dir, provider=provider))
-
-
 def emit_process_ct_method(input_dir: Path, solve_data_dir: Path,
                             *, provider) -> None:
     """Emit ``process_ct_method`` to the Provider."""
@@ -620,13 +596,13 @@ def emit_node_storage_binding_method(input_dir: Path, solve_data_dir: Path,
           derive_node_storage_binding_method(input_dir, provider=provider))
 
 
-def derive_node_storage_nested_fix_method(
+def derive_node_storage_nested_method(
     input_dir: Path, *, provider: "object | None" = None,
 ) -> pl.DataFrame:
     """Explicit node→method rows for the nested-solve storage handoff.
 
-    Reads ``input/node__storage_nested_fix_method.csv`` (cols
-    ``node, storage_nested_fix_method`` from the generic
+    Reads ``input/node__storage_nested_method.csv`` (cols
+    ``node, storage_nested_method`` from the generic
     ``_PARAMETER_SPECS`` emit) and renames the value column to the
     ``method`` contract every solve-time consumer expects
     (``_load_handoff_aux_pair`` in ``flex_data/_handoff_inputs.py`` and the
@@ -644,19 +620,19 @@ def derive_node_storage_nested_fix_method(
     ``height == 0 -> None`` short-circuit keeps such models unchanged.
     """
     explicit = _read_csv(
-        input_dir / "node__storage_nested_fix_method.csv",
-        ["node", "storage_nested_fix_method"], provider=provider,
+        input_dir / "node__storage_nested_method.csv",
+        ["node", "storage_nested_method"], provider=provider,
     )
-    explicit = _drop_blank_rows(explicit, ["node", "storage_nested_fix_method"])
-    return explicit.rename({"storage_nested_fix_method": "method"})
+    explicit = _drop_blank_rows(explicit, ["node", "storage_nested_method"])
+    return explicit.rename({"storage_nested_method": "method"})
 
 
-def emit_node_storage_nested_fix_method(input_dir: Path, solve_data_dir: Path,
+def emit_node_storage_nested_method(input_dir: Path, solve_data_dir: Path,
                                         *, provider) -> None:
-    """Emit ``node_storage_nested_fix_method`` to the Provider."""
+    """Emit ``node_storage_nested_method`` to the Provider."""
     del solve_data_dir
-    _emit(provider, "solve_data/node__storage_nested_fix_method.csv",
-          derive_node_storage_nested_fix_method(input_dir, provider=provider))
+    _emit(provider, "solve_data/node__storage_nested_method.csv",
+          derive_node_storage_nested_method(input_dir, provider=provider))
 
 
 # ===========================================================================

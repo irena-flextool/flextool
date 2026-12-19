@@ -17,7 +17,7 @@ cross-cutting invariants are in [architecture.md](architecture.md).
 | Add an optional model feature | [Where to start when…](#where-to-start-when), [Feature flags](#feature-flags-and-required-fields) |
 | Change a preprocess emit / derive | [Emitters](#emitters), [Vectorized per-roll emit](#vectorized-per-roll-emit), [FlexDataProvider](#flexdataprovider-and-override-translator) |
 | Change solve orchestration, warm start, Benders | [Per-solve pipeline](#per-solve-pipeline), [Solve modes](#solve-modes) |
-| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
+| Change rolling / nested / stochastic handoff | [Solve-to-solve handoff](#solve-to-solve-handoff), [Realized timeline](#realized-timeline-running-totals-end-states), [Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts), [Stochastic branches](#stochastic-branches) |
 | Storage behaviour | [Worked example: storage](#worked-example-storage), [Where the storage chain ends](#where-the-storage-chain-ends), [RP coupling](#rp-blended-weights-inter-period-coupling) |
 | `reduce_*_detail_method` | [Solve-level detail reduction](#solve-level-detail-reduction) |
 | Axis dtypes and joins | [Enum-dtype axis convention](#enum-dtype-axis-convention), [Entity-union axis](#entity-union-axis) |
@@ -122,7 +122,7 @@ Which `has_*` flags each level turns off is listed under [Feature flags](#featur
     zeros (the same convention as whole features). The static online sets of the outputs keep every process that
     some solve so far kept (`output_static_view(…, online_gone_everywhere)`, `online_gone`).
 
-- **Carry across levels.** The handoff records its producer's unit level (`SolveHandoff.unit_detail`) and the processes the producer left without online variables (`SolveHandoff.online_left_out`: all online processes under `online*`, those without a use under `integers*`).
+- **Carry across levels.** The realized end records its producer's unit level (`RealizedEnd.unit_detail`) and the processes the producer left without online variables (`RealizedEnd.online_left_out`: all online processes under `online*`, those without a use under `integers*`).
 
     A solve that keeps online variables and continues the ramp flow of such a producer drops that flow for those
     processes only and starts their ramp and commitment cold (`cold_start_online_flow_carry`). Any other online
@@ -172,6 +172,73 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | `CsvSource` | `_input_source.py` | Path wrapper for a sub-solve's work folder (`input/` + `solve_data/`). `load_flextool(path_or_csv_source, provider=..., db_reader=...)` forms the provider keys from its directories and reads the provider, never the files. |
 | `SpineDbReader` | `_spinedb_reader.py` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
+
+**Database extensions.**  `SpineDbReader` adds the entity classes and parameter definitions of the shipped
+schema that the database lacks (an extension it does not have installed, `update_flextool/extensions.py`): a class
+without entities and a definition with its shipped default and no values, under negative ids.  A database without
+an extension therefore reads as a full one in which that extension's parameters are unset (the same LP,
+`tests/engine/test_extension_lp_identity.py`); `_db_reader.parameter_definition_default` falls back the same way.
+
+**The storage view** (`input/_storage_view.py`, data version 85).  The `storage` class is not read below this
+point: both input routes project it into the node vocabulary the engine has always used, at load time.  A
+`node_is_the_storage` storage S on node X gives X `node_type` storage and S's parameters under their node names
+(`unit_size_energy` → `virtual_unitsize`, `number_of_existing_storages` → `existing`, `invest_cost_energy` →
+`invest_cost`, …), `storage__profile(S, p)` becomes `node__profile(X, p)` and `group__storage(g, S)` becomes
+`group__storage_node(g, X)`, which only `group_entity` (investment, retirement and cumulative limits) reads.
+`SpineDbReader` applies it to its caches (`_apply_storage_view`); `input_derivation.run` wraps its scenario-filtered
+mapping in `spinedb_backend/_storage_view_mapping.StorageViewMapping`, so the backend and the validators see the
+same.  `InMemoryReader` is below the view.  The input errors of storages (several nodes, a node that is not a
+`balance` node, two storages on a node, no `unit_size_energy`) are raised there; W-0313 names a storage without
+an active node.
+The view also projects two internal classes that only the outputs read: `storage__state_node(S, n)` (the node that
+holds S's state; for `node_is_the_storage`, its own node) and `storage__internal_entity(S, e)` (the internal
+entities of a built-in storage; none for `node_is_the_storage`).  The projections fill the FlexData fields
+`storage_state_node` and `storage_internal_entity` (both in the CSV dump), and `read_sets` turns them into
+`s.storage_state_node` and `s.storage_internal`: the `storage_*` writers re-key their node-keyed calculations to the
+storage through the first (`out_storage.by_storage`), and `out_storage.hide_internal_entities` drops the second
+from every other result table.  The LP reads neither.
+A built-in storage S on node X (`storage_method` `round_trip_combined_limit`, `round_trip_simultaneous_allowed`,
+`round_trip_exclusive_mip`, `charge_only` or `discharge_only`; `_built_in` in the view; `input/_storage_projection.py`
+writes it into the reader, `StorageViewMapping` into the input derivation) becomes an internal node `S|state`
+(node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
+`regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
+`discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,
+`virtual_unitsize` `unit_size_flow` (measured at the output of each arc, D46), the storage's `availability` (the
+same share as the state node's), `transfer_method` from the method (`_storage_view.TRANSFER_METHOD`;
+`no_losses_no_variable_cost`, one signed flow, for a `round_trip_simultaneous_allowed` storage with `efficiency` 1
+and no variable cost: `_signed_flow`), the `*_flow` costs, the lifecycle and an `invest_method` without limits.  The
+outputs report the connection under S (`s.storage_flow`: `storage_flow_*`, `storage_flow_capacity_ed_p`, the flow
+part of `cost_storage_*`, *From / To storages* in `node_dt_ep`, `from_storage` / `to_storage` in
+`nodeGroup_flows_*`) and the state node's slack as `storage_slack_*`.
+`BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
+input routes write every method the same way.  Three more internal classes reach the model through
+FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
+and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
+`combinedFlowLimit` in `core/_flows.py`, over the connection's two arcs) and
+`connection__cost_sink` (`connection_cost_sink`: the arcs `apply_varcost_params` keeps for
+`other_operational_cost_method`).  A `round_trip_exclusive_mip` storage's connection has `transfer_method`
+`exclusive_mip` (one `v_exact_forward` binary per step, `model/_exact.py`).  The one-sided slack reaches
+`_declare_variables` as `nodeBalance_penalty_up_off` / `_down_off`.  `group__follow_node` (`group_follow_node`)
+puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
+`flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:
+`_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
+in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
+directory region filter).  Every other role reads `group_node` and sees only the storage's node.
+A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
+(`to_state_unit`, `ROUND_TRIP_CONVERTED`), and its state node takes
+the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a built-in storage's state node)
+scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
+divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
+A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
+parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
+to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
+the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
+`p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
+`flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
+connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
+`flowGroup__connection__node` there (the connection-member code then counts it; the results name it by its storage,
+`out_storage.STORAGE_NAMED_SETS`).  The model adds `profile_flow_{upper,lower}_limit_reserve` (`core/_profiles.py`: a built-in storage's net
+reserve within its charge or discharge profile; its profile rows carry no reserve).
 
 `FlexInputSource` (work-folder shaped) and `InputSource` (per-parameter
 frame) are deliberately two protocols: the first names the sub-solve's
@@ -235,7 +302,7 @@ lives in its own module, exposing the parts of the interface it needs —
 reserve headroom), `_reserve`, `_group_slack` (capacity margin, inertia,
 non-synchronous share), `_cumulative_invest` (investment floors and
 group / cumulative / flow-group limits), `_commodity_ladder`,
-`_dc_power_flow`, `_exact` (direction switch of `exact` connections),
+`_dc_power_flow`, `_exact` (direction switch of `exclusive_mip` connections),
 `_delay` (delayed inputs, used by `conversion_indirect`) and
 `_non_anticipativity` (stochastic ties).
 Small helpers shared by these live in `_common`. `_capacity` builds the
@@ -358,7 +425,7 @@ grammar; `tests/docs/test_header_grammar.py` checks it):
   callers do (`ROW_HELPERS` in the test: `_coarse_flows.add_cstr` /
   `add_twin` / `add_row_rule_cstr`, `_lead_time.period_limit`,
   `core._ramp._ramp_family`, `_cumulative_invest._group_period_limit_online`,
-  `_online._add_max_input_flow_online`).
+  `_online._add_max_input_flow_online`, `_storage_ties._tie`).
 - **Ratchets** (`tests/docs/test_header_grammar.py`): every `add_cstr` /
   `add_var` in `engine/model/` has a header earlier in its function or sits
   in a row helper whose callers have one; every autoscale
@@ -397,7 +464,18 @@ For a unit, connection or storage node `e` in period `d`:
     (`_run_calendar.round_end_of_life`: the nearer period start for
     `closest_seam`, the default, a tie to the later one; the one at or after
     it for `next_seam`, at or before it for `previous_seam`; within
-    `YEAR_TOL`; `+inf` for `reinvest_automatic`);
+    `YEAR_TOL`; `+inf` for `reinvest_automatic`).  The existing cohort of an
+    entity whose `existing` is a period map (`_cohorts.scheduled_existing`;
+    a storage's `number_of_existing_storages` map reaches its node or parts
+    through the storage view) is the schedule: `age = 0`, `y_on = y[d0]`,
+    `y_eol = +inf`, no replacement chain, no salvage
+    (`_existing_salvage`); its age is ignored (W-0596) and every period of a
+    solve must be in the map (`_existing.check_existing_period_coverage`).
+    The `lifetime_method` of an entity is its own, else `reinvest_choice`
+    (`_lifetime_roles.LIFETIME_METHOD_DEFAULT`); without a
+    `lifetime_technical` it is `reinvest_automatic`, the capacity never ends
+    (`_lifetime_roles.resolve_lifetime_method`, applied per entity by
+    `_lifetime_inputs._lifetime_method_with_default_lf` and the validators);
   - `prebuilt[e,d]`: the same over the cohorts in service from the start of
     `d` (`y[d] > y_on`), not starting to operate in `d`;
   - `retired[e,d] = Σ_{d′ : (e,d′,d) ∈ retired} v_divest[e,d′] + v_divested_built[e,d]`: a retirement
@@ -560,8 +638,11 @@ adds:
 | `rp_inter_period_balance` | `model._eq_rp_storage_chain` | Inter-period balance over `(n, d, b, d′, b′)`: the within-period edges `(d, b, b′) ∈ rp_base_chain` (`d′ = d`) for every `nodeState_rp` node, and for the within-solve / forward-only variants the period-to-period edges `(d, d′) ∈ rp_period_previous` from the last base period of `d′` to the first of `d` (solve order, the predecessor the `bind_within_solve` state lag uses). The drift sums the per-RP-block state change weighted by `rp_base__rep[d, b, r]`. |
 | `rp_inter_period_cyclic` | `model._eq_rp_storage_chain` | End-to-start closure: within-period — every rp period's first base period ← its own last; within-solve — every rp period without a predecessor ← every rp period that is no period's predecessor (`d_first × d_last`: deterministic one pair; a stochastic fan after the trunk period one pair per branch path; a fan in the first period N × N, the path loops plus equal chain starts). The forward-only variant skips this constraint. |
 | `rp_inter_period_fan_start` | `model._eq_rp_storage_chain` | Forward-only blended nodes in a fan that opens in the solve's first period: the chain start `v_state_inter − drift` of the first base period is equal in every root (`period_first_of_solve`), fix_start nodes included (fix_start pins the first block, not the chain start). |
-| `rp_inter_period_max_state` | `model._eq_rp_storage_chain` | Capacity bound on `v_state_inter[n, d, b]` over `(n, d, b) ∈ nodeState_rp × rp_base_period`, `d ∈ period_in_use` (a base period of `d` by `d`'s capacity), tightened by cumulative invest/divest exactly as the ordinary `maxState`. |
-| `maxState_rp_start` | `model._eq_rp_storage_chain` | Sibling capacity bound on `v_state_rp_start[n, d, t]` over `rp_block_first`. Both bounds depend on invest/divest, so they are rows rather than variable bounds. |
+| `v_state_rp_max` / `v_state_rp_min[n, d, t, k]` | `model._declare_variables` | The envelope of each block (t = its first step): its highest and lowest state in window k. Windows (`_rp_storage.rp_block_steps`, `rp_block_windows`) cut the block into consecutive pieces of the solve's window duration from its start, aligned by position across blocks; without a window the whole block is window 1. |
+| `rp_block_state_max` / `_min` | `model._eq_rp_envelope` | Every block state (the state at the end of each step) lies within its window's envelope. The block's start is the end of the base period before and is bounded there (`rp_inter_period_max_state` of the predecessor, `rp_inter_period_start_max_state` / `_min_state` at a forward chain's start). |
+| `rp_block_max_state` | `model._eq_rp_envelope` | Capacity bound on `v_state_rp_max` with the invest/divest terms of `maxState`; replaces `maxState` on the steps of representative blocks of `nodeState_rp` nodes. |
+| `maxState_rp_start` | `model._eq_rp_envelope` | Capacity bound on `v_state_rp_start[n, d, t]` over `rp_block_first` (the block's own path is physical). |
+| `rp_inter_period_max_state` / `rp_inter_period_min_state` | `model._eq_rp_envelope` | The stored level at a step of base period `b`, `v_state_inter[b] + Σ_r w·(v_state[r,t] − v_state[r,last])` (deviation from the block end, so it is the chain level at the end of `b` and the chain start at its start, with or without a predecessor), bounded with the envelopes per window: `v_state_inter + Σ_r w·(v_state_rp_max − v_state[last]) ≤ upper` (invest/divest terms) and `v_state_inter − Σ_r w·(v_state[last] − v_state_rp_min) ≥ 0`, over `(n, d, b, k)`, `d ∈` the periods of `dt`. Exact for a base period one block stands for (weight 1), conservative for blends whose blocks peak at different times within a window (Kotzur et al. 2018; Tulipa `inter_and_intra_rep_period`). A base period without blocks keeps the plain bound of `v_state_inter`. |
 | `non_anticipativity_rp_block_start` | `model._non_anticipativity.add_dispatch_constraints` | `v_state_rp_start` equal across the forecast star at the block starts inside the tie window, for `include_stochastics` nodes in `nodeState_rp`; a block already tied by a `non_anticipativity_storage_state_first` row is left out. |
 
 In a stochastic solve every forecast branch period is an rp period with the timeset of the period it branches from (`_solve_writers._with_branch_period_timesets`); `rp_period_previous` is then a tree (a branch's first period ← the trunk period, later periods ← the same branch). A rolling_window solve on representative periods is a configuration error (`_run_model._rp_methods._reject_rolling_rp`), and so is a plain bind_forward_only node in a solve on representative periods (`_run_model._rp_methods._reject_plain_forward_in_rp_solve`). A plain bind_within_solve / bind_within_period / bind_intraperiod_blocks node there is a warning (`_run_model._rp_methods._warn_plain_cyclic_in_rp_solve`: the plain cycle moves the level between the representative periods unweighted while their flows are weighted, which is reasonable with equal weights or storage whose inflow timing does not matter; the weights are the user's to use).
@@ -796,10 +877,9 @@ LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`), attached at
 the `SpineDBBackend` and `SpineDbReader` emit boundaries, inherited by
 every sub-solve provider, and propagated through the cascade by
 `_axis_enums.cast_flexdata_axes` / `cast_value_axes`. The guard is the
-LP parity of the two modes: `tests/engine/test_axis_enum_lp_parity_sites.py`
-(normal suite, one fixture per site family), the opt-in
-`pytest -m axis_enums tests/engine/axis_enums -n 8` (nightly, non-gating
-CI job `enum-mode`), and by hand `tools/lp_snapshot.py snapshot A`,
+LP parity of the two modes: the opt-in
+`pytest -m axis_enums tests/engine/axis_enums -n 8` (every fixed site
+family among its fixtures; nightly, non-gating CI job `enum-mode`), and by hand `tools/lp_snapshot.py snapshot A`,
 `snapshot B --axis-enums`, `compare A B`.
 
 Known gaps (not exercised, or not Enum, in this mode):
@@ -1032,8 +1112,11 @@ filter (architecture.md [decomposition](architecture.md#flextooldecomposition-be
 When a solve is part of a cascade (rolling-window, nested, or stochastic
 sub-solves), each completed solve produces a `SolveHandoff`
 (`solve/_handoff.py`) that seeds the next solve's preprocessing. Its
-carriers (`SolveHandoff._FIELDS`) are all `pl.DataFrame | None`; the
-columns are those of the module docstring:
+carriers (`SolveHandoff._FIELDS`: the investment chain and the nested storage plans) are all
+`pl.DataFrame | None`; the columns are those of the module docstring.  A sub-solve takes one handoff whole
+(`native_run_model`, `translate_handoff_to_provider`): a nested sub-solve its nesting parent's (the investments the
+parent realized, its storage plan), any other sub-solve its sequential predecessor's (`last_captured_solve`; a
+realization solve: the solve it realizes, which runs right before it).
 
 | Field | Columns | Meaning |
 |---|---|---|
@@ -1041,26 +1124,110 @@ columns are those of the module docstring:
 | `realized_retire` | `[entity, cohort, period, value]` | Retired capacity per cohort and realised decision period, chain-cumulative; counts while the cohort is in service. |
 | `realized_commission` | `[entity, period, commission_period, value]` | Realised investments with a construction lead time (coming online / in construction in a later solve). |
 | `divest_cumulative` | `[entity, value]` | Cumulative divest per entity. |
-| `roll_end_state` | `[node, value]` | `v_state` × unitsize at the last realised step; the start of the sub-solves that continue from it ([Storage carry routing](#storage-carry-routing-where-a-sub-solves-storage-starts)). |
-| `upward_roll_end_state` | `[node, value]` | The same end state, copied by the producer: dispatch→storage upward feedback in nested cascades; a carrier and an override key. |
-| `roll_end_online` | `[process, value]` | Committed jump-end `v_online` (unit count) per online process; the next roll's `online_change` first step (`dt_online_carry`) sees the prior commitment instead of a free start, so a unit that stays committed pays no start-up across the boundary and one that was offline does. |
-| `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
-| `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` once routed) | The last realized step, the one the next solve's first step continues from; the routing adds its position on the base timeline. |
-| `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
-| `fix_online` | `[process, period, step, value]` | A `separate_dispatch` parent's committed `v_online` over the jump (from a forecast branch, unit count), pinned into the realization solve (`p_fix_online`, `online_fix_eq_*`); only `process_online_fix_in_uc` processes. |
 | `fix_storage_quantity` | `[node, period, step, p_fix_storage_quantity]` | Parent-imposed storage quota (hard equality). |
 | `fix_storage_price` | `[node, period, step, p_fix_storage_price]` | Parent's storage dual fed into `p_storage_state_reference_price`. |
 | `fix_storage_usage` | `[node, period, step, p_fix_storage_usage]` | Parent's realized-usage allowance bound on the child via `node_storage_usage_fix_le`. |
-| `cumulative_co2` | `[group, period, value, represented]` | Running CO2 totals across rolls (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `cumulative_commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | Per-tier commodity consumption (ladder pricing). |
-| `cum_sim_hours` | `[period, p_ladder_cum_sim_hours]` | Running simulated-hour total per period (ladder and CO2 cap). |
-| `cumulative_flowgroup` | `[group, period, flow, hours, weight]` | Running realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit (`_flowgroup_accumulators`); `weight` the years represented / period share of the latest solve that realized steps of the period (one weight per period, for the solve row).  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 
-The other attributes are not carriers: `unit_detail` / `online_left_out`
-([Solve-level detail reduction](#solve-level-detail-reduction)), and
-`cycle_start_state`, `storage_level`, `scope_start_state`,
-`realised_storage_usage`, which the cascade (the `solve/_run_model/` package) reads
-for cyclic scopes, nested starts and the per-roll usage cap.
+**A period split across the solves of a chain** (each solve's `period_timeset` holds a part of it) has one length:
+the hours the run realizes of it (`_realized_overlap.split_period_hours`, after the last-wins overlap resolution;
+`solve_data/split_period_hours`).  In every sub-solve whose complete solve realizes a part of such a period,
+`complete_period_share_of_year` and `p_period_share` are those hours / 8760 and `p_window_fraction` the sub-solve's
+own part of them, so the objective, the carries above (`f_d_k`, the `represented` and `weight` columns) and the
+outputs weigh every hour of the period alike, as the rolls of one rolling solve do.  A period realized by one
+complete solve keeps the solve's own share; `complete_hours_in_period` stays the solve's own hours (the inflow
+scaling sums its own complete steps).  A period that earlier solves realized and a later solve only sees (a
+`co2_max_total` solve sees every period) is not split: that solve's co2_max_total row knows it as the realized hours
+plus its own (`hours_realized_by_earlier_solves`, `_co2_carry.split_share`).  A solve that holds only a part of a
+split period writes its `period_total` user-constraint rows for the part reached, less what was realized (the
+`user_constraint` total below), as a roll does.
+
+The other attributes are not carriers: `cycle_start_state`, `storage_level`, `scope_start_state`, which the cascade
+(the `solve/_run_model/` package) reads for cyclic scopes and nested starts.  The end states a later sub-solve
+continues from (storage level, units online, ramp flows, the online history), the window and holding series and the
+running totals are not in the handoff: the run's realized timeline holds them (below).
+
+### Realized timeline (running totals, end states)
+
+The run's realized history lives in one run-scoped store, `solve/_realized_timeline.RealizedTimeline`
+(`state.realized_timeline`, built by `native_run_model`), keyed by clock time on the base timeline: a step is a
+`Cell` (base period, the period's rank in the run order, start and duration in the step clock's hours,
+`_run_model/_step_clock.py`).  `resample` is the run's one resolution mapper (a power maps to the duration-weighted
+mean — a cell wholly inside a step by its duration, a wholly covered step divided by its own, a step one cell covers
+alone that cell's value, `whole` none for a step not wholly covered —, an energy pro rata — a cell wholly inside a step
+whole —, events to the sum of the starts inside a step, a level to the value at the step's end); series (`write_series` / `history`) are read through it, a later write replacing
+the hours it covers of earlier ones (`cells`; `latest` for a value of a key rather than of hours; `seqs` restricts a
+read to given writes, e.g. the ends a sub-solve continues from).  The fixes of the market designs live there too
+(`FIXES`, `write_fixes` / `fixes` / `lower` / `release` / `expire`, on the cells of each design's steps; see
+[Market stages](#market-stages-the-stage-clock)).
+
+The running totals are held there (`TOTALS`):
+
+| Total | Columns | Read as | Meaning |
+|---|---|---|---|
+| `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
+| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier. |
+| `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
+| `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
+| `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |
+| `user_constraint` | `[constraint, period, value, hours]` | `handoff/cumulative_user_constraint` | Realized flow and online terms (Σ step_duration · timestep_weight · terms) and hours of each `period_total` user constraint (`emit/_user_constraint_accumulators`).  Read as `user_constraint_realized` into the carry of the `process_constraint_*_period_total` rows of a solve that holds a period in part: constant × f_d_k − R / period_share, the capacity terms × (H + Hr / period_share), a fee's deviation × f_d_k. |
+
+After each sub-solve the cascade writes its realized part (`flex_data/_realized_totals.write_realized_totals`: one
+increment per total, the sum per key and period over `flex_data.realized_dispatch`;
+the parent of a realization sibling writes nothing, its sibling realizes the same window; nor does a roll of a
+market design's planning stage, which realizes nothing).  At the start of a
+sub-solve `native_run_model` puts the totals into the `handoff/*` keys (`translate_totals_to_provider`): the
+increments written by the sub-solves that started before it, folded in write order (sums add, a null stays null,
+`weight` takes the latest write).  A realization sibling reads what its parent could: every realization roll,
+also the first, counts what earlier solves realized.  Run order, not the sub-solve's first step, bounds a total: a
+solve may hold periods that earlier solves realized (a `co2_max_total` solve sees every period), and the realized
+cells of a run are disjoint (`_realized_overlap`, last wins).  The outputs' "realized so far" (the CO2 fee
+settlement, the flow-group fee report) add the solve's own part to what it read with the same fold (`add_totals`).
+
+**End states** (`RealizedEnd`): after each sub-solve the cascade builds its realized end
+(`flex_data/_realized_end.realized_end`, `_cascade._write_realized_end`; also after a Benders investment solve, which
+a final solve of the same sub-solve replaces) with the producer's `unit_detail` / `online_left_out`
+([Solve-level detail reduction](#solve-level-detail-reduction)) and writes it (`write_end`), placed at the start of
+its last realized step (not a roll of a market design's planning stage).  At the start of a sub-solve `native_run_model` reads `state_at(solve, first step)` once
+([Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts)) and puts it into the `handoff/*` keys
+(`translate_end_to_provider`; the storage level into both `handoff/roll_end_state` and
+`handoff/upward_roll_end_state`); after the solve its own end goes to `produced_handoff/*`.  The step
+(`OrchestrationStep.realized_end`) exposes it to tests.
+
+| Field | Columns | Meaning |
+|---|---|---|
+| `roll_end_state` | `[node, value]` | `v_state` × unitsize at the last realised step; the start of the sub-solves that continue from it ([Where a sub-solve's storage starts](#where-a-sub-solves-storage-starts)). |
+| `roll_end_online` | `[process, value]` | Committed jump-end `v_online` (unit count) per online process; the next roll's `online_change` first step (`dt_online_carry`) sees the prior commitment instead of a free start, so a unit that stays committed pays no start-up across the boundary and one that was offline does. |
+| `roll_end_flow` | `[process, source, sink, period, step, duration, value]` | `v_flow` of every ramp-limited arc at the last realized step: the ramp carry-in (`p_roll_continue_flow`, `dt_ramp_carry`). Keyed on `roll_end_step`: an override without it is ignored, one with another step raises. |
+| `roll_end_step` | `[period, step, duration]` (+ `end_rank, end_root, end_index, end_branch` when read) | The last realized step, the one the next solve's first step continues from; `_carry_routing.with_end_position` adds its position on the base timeline when it is read. |
+| `online_history` | `[process, period, step, startup, shutdown, duration, hours_to_end]` | The realized `v_startup` / `v_shutdown` that a minimum up / down time still covers after the solve: the last realized step and its predecessors along `dt_ramp_link`, each with `hours_to_end` (hours from its start to the end of the last realized step); inside a forecasts-only fan under the tied forecast's steps. Rebuilt into `uptime_carry` / `downtime_carry` at the next solve's steps that follow its `dt_ramp_carry` and injected on the `minimum_uptime` RHS / `minimum_downtime` LHS. |
+| `holding_end` | `[node, period, from_hour, baseline, continues, first_hour]` | Per storage node a max holding time acts on (its own `storage_max_advance_time` / `storage_max_delay_time` or a group's): where its longest holding window back from the end of the last realized step starts (hours on the base period's clock) and its baseline energy (MWh) in that period, which a solve that starts in another period moves its carried state from (the seam, `seam_terms`); `continues` / `first_hour`: whether its holding history goes on in the end it read, before the solve's first hour. |
+
+**Window and holding series** (`solve/_realized_windows.py`; `RealizedEnd.series`, placed on the clock by
+`write_end` under the end's write, so a sub-solve reads them through the same ends as its end state:
+`RealizedTimeline.ends_read`).  The producers write only what the solve itself realized; the parts earlier solves
+realized are their own series:
+
+| Series | Keys | Written | Read as |
+|---|---|---|---|
+| `window_start` | `(kind, entity, period, w_key)` | The state (MWh) at the start of a storage balance window open at the end (`kind` node / group: the summed state), a point at the window's first step in that solve, by the solve that resolved it (it holds the window's start, or no earlier start was visible to it; `model/core/_storage_windows_handoff.py`). | `handoff/window_start_state` `[kind, entity, period, start, value]`: per (kind, entity, period) the latest window, its latest point.  A solve that starts inside the window ends it at this state (`model/core/_storage_windows.py`). |
+| `window_flow`, `window_hours`, `window_limit` | `(kind, entity, period, w_key)` | Per realized step of a window limit's window open at the end (flow groups with `max_window_flow` / `min_window_flow`: the net flow, MWh; window_total user constraints: their flow and online terms) Δ·X and Δ; the limit at the window's first step by the solve that had none handed over (`model/_window_rows_handoff.py`). | `handoff/window_realized` `[kind, entity, period, start, value, hours, limit]`: `history(window_flow / window_hours, …, [(w_key, end − w_key)], "energy")` over the visible writes since the one that resolved the latest limit (a window started anew, W-0663, does not continue the part before it; a later write replaces the hours it covers: a nested dispatch replaces its upper solve's plan), that limit.  The solve that ends the window counts it (`model/_window_rows.py`). |
+| `holding_in`, `holding_out`, `holding_lnk` | `(node, period)` | Per step on a holding-time storage's state chain back from the last realized step that ends inside its longest holding time: what entered / left the state, as in the state at the end of the step (× μ; NaN where no flow term reaches the node), and the step's log decay; a storage continued without history (W-0668) its carried deviation from the baseline as a step of no duration at the solve's first hour (`model/core/_storage_holding_handoff.py`). | `handoff/holding_history` `[node, period, start, duration, q_in, q_out, baseline]`: per node from the latest visible end holding its level (none when that end has no `holding_end` row for it), that end's steps after its `from_hour` and, where that end continued the history it read (`holding_end.continues`: its walk reached its first step, which continues a carried state), the steps before its `first_hour` of the end it read, and so on back; each × e^{Σ lnk of the later steps}.  A later solve adds the share of each row inside a step's window to its holding rows (H_in / H_out, `model/core/_storage_holding.py`). |
+
+`native_run_model` puts the three frames into the `handoff/*` keys after `state_at`
+(`translate_windows_to_provider`); `produced_handoff/*` holds what a solve continuing the sub-solve's own end would
+read.
+
+**Delay series** (`solve/_realized_delay.py`, R5).  With its end, a sub-solve writes `delay_flow` `(process, source)`:
+the realized input flow (MW, `v_flow · unitsize`) of each delayed unit's input arc per realized cell (not the parent
+of a realization sibling).  At the start of a sub-solve `translate_delay_history_to_provider` reads, through the ends
+it continues from, the cells of each base period before its first step there, laid back to back so the last one ends
+at that step (the delay's clock counts the modelled steps, not gaps between time blocks), the last max-delay hours:
+`handoff/delay_history` `[process, source, period, lag, duration, value]`.  The load turns it into
+`p_delay_history_input` `(p, d, t)` and the time shift `dtt__delay_duration` `(d_source, t_source, d, t_sink, td,
+share)` (`preprocess/params/_derived/_delay.apply_delay_shifts`, after the window fractions): a source step delivers
+over its own length `td` hours later, each sink step taking `overlap / duration` of it; a period held and realized
+whole (or held whole only as look-ahead) wraps, a period held or realized in part does not (past its end dropped, its start from the history); a split realization roll's branch
+period continues the label's jump (`d_source` = the label).
 
 **Producer and transport.** `build_handoff_from_solution` (`flex_data/_handoff.py`)
 populates one `SolveHandoff` from the just-completed solve's `polar_high`
@@ -1078,13 +1245,14 @@ and the corresponding `n_*` / `ndt_*` / `p_*` sets
 for inspection; nothing reads them.
 
 After a solve the `handoff/*` keys keep what that solve **consumed** (the
-translated and routed carriers), so `load_flextool(work_folder,
+translated carriers and the carried end states and totals), so `load_flextool(work_folder,
 provider=<post-solve provider>, db_reader=<the run's reader>)`
 (`tests._support.load.load_scenario`), or the unsupported reload of the
 provider's csv dump (`_csv_reload.load_from_dump`), rebuilds the LP that
 was solved.  The solve's own (**produced**)
-`SolveHandoff` is written beside them under `produced_handoff/*`
-(`translate_produced_handoff_to_provider`; e.g. the final
+`SolveHandoff` and realized end are written beside them under `produced_handoff/*`
+(`translate_produced_handoff_to_provider`, `translate_end_to_provider(produced=True)`), with the running totals after the solve
+(`translate_totals_to_provider(produced=True)`; e.g. the final
 `produced_handoff/cumulative_commodity.csv` of a rolling ladder); nothing
 in the cascade reads those keys.
 
@@ -1118,35 +1286,39 @@ model correctly refusing an un-absorbable commitment, resolved by allowing
 slack.
 
 **Realization-solve carriers.** A realization solve (the deterministic
-solve after a stochastic one) takes the `PIN_FIELDS` carriers of its
-parent: the investments and `fix_online` (the NA-tied units online of the
-processes in `process_online_fix_in_uc`, `startup_method`
-*linear_fix_in_uc* / *integer_fix_in_uc*: `online_fix_eq_linear` /
-`online_fix_eq_integer`; the units online of *linear* and *integer*
-processes are re-decided). It does not take reserve: it meets the reserve
-requirements with its own data. A per-unit reserve pin was tried and
-removed; a later reserve-market stage that realizes reserve separately
-must handle why it failed: reserve provision has no cost, so the
-stochastic solve's per-unit allocation is degenerate (solver noise); an
-`==` pin is infeasible against the profile, storage-reserve and ramp rows
-when the realized data is lower; a requirement that varies with the data
-(stochastic `reservation`, dynamic, n-1) is set day-ahead in a real
-market, so the stage has to choose between the procured and the
-recomputed amount; and the per-unit day-ahead tie
-(`non_anticipativity_reserve`, kept) assumes non-transferable awards. Such
-a carrier (`fix_online` is the pattern) needs:
+solve after a stochastic one) takes the handoff of its parent, which runs
+right before it: the investments. The rolls of an author-declared rolling
+realization solve run each right after the roll it realizes, with that
+roll's realized window as their solve window
+(`_realization.interleave_realization_rolls`, `native_run_model` step 1b):
+stochastic roll k+1 continues from what realization roll k realized, as
+the realized timeline answers in run order. The engine adds a realization
+solve only to a single solve (a rolling `within_solve` solve is solved as
+[realization rolls](#realization-rolls)). It decides the
+units online and the reserve again with its own data. A commitment that a
+later solve keeps is a market design's (`solve/_fix_ledger.py`: the fixes
+of a planning stage, held in the later stages as `p_fix_online`,
+`p_fix_flow`, `p_fix_reserve`), not a handoff carrier: the realized
+timeline keeps the fixes over their validity window, which outlives the
+next sub-solve. A
+per-unit reserve pin as a handoff carrier was tried and removed (reserve
+provision has no cost, so the stochastic solve's per-unit allocation is
+degenerate; an `==` pin is infeasible against the profile, storage-reserve
+and ramp rows when the realized data is lower); market stages fix reserve
+awards with their lowering rules and slack instead (`m3/spec.md`). A new
+pin carrier needs:
 
-- one row in `SolveHandoff._FIELDS`, `PIN_FIELDS`, `_FIELD_TO_KEY` and
+- one row in `SolveHandoff._FIELDS`, `_FIELD_TO_KEY` and
   `_HANDOFF_EMPTY_SCHEMAS`, and a `handoff/...` key constant in
-  `preprocess/_provider_keys.py` (`HANDOFF_FIX_ONLINE`);
-- a producer: `online_tie_cells` / `reference_forecasts` are the pattern;
-- a FlexData field (`p_fix_online`) and its loader from the handoff key;
-- one entry in `flex_data.coarse_pin_varies`;
+  `preprocess/_provider_keys.py`;
+- a producer in `flex_data._handoff.build_handoff_from_solution`;
+- a FlexData field and its loader from the handoff key;
+- one entry in `flex_data.coarse_pin_varies` when it pins a variable of a
+  coarse process;
 - its constraint, with an `EQ.` header and a `CONSTRAINT_FAMILIES` entry in
   `autoscale/_layer2_types.py`;
 - the field in the `_reduce_detail` field list of the detail level that
-  leaves its variable out (`p_fix_online` sits with the online fields; a
-  reserve carrier goes in `RESERVE_FIELDS`).
+  leaves its variable out (a reserve carrier goes in `RESERVE_FIELDS`).
 
 ### How the fix_storage carriers enter the child solve
 
@@ -1188,6 +1360,43 @@ on the child solve:
   parent's allowance, indexed over the n_fix_storage_usage subset of
   nodes.
 
+A parent on representative periods hands none of these from its block
+states (relative to each block): `build_handoff_from_solution` leaves
+`fix_storage_quantity` and `storage_level` None and builds
+`SolveHandoff.storage_level_plan` (`[node, period, step, start, value]`,
+`_handoff_storage._storage_level_plan`, from `model._rp_level`) for the
+blended-weight nodes with a plan method.  The cascade reads it by
+position on the base timeline (`_nested_storage._plan_points` /
+`_plan_level`, `_carry_routing._TimeIndex.timeline_position`): each
+horizon end gets a `storage_roll_end` row `plan_fix_quantity`, which
+`_storage_links._plan_target` turns into a
+`node_balance_fix_quantity_eq_lower` target clipped to
+`p_state_upper · p_state_unitsize`; the start a lower level borrows, and
+the start of every roll that begins a `bind_within_period` period, come
+from the plan too.  The same restart holds below any upper solve
+(`_nested_storage._upper_restart_level`): a node the upper fixes by
+quantity or usage starts, also over a carried level, where the upper's
+plan restarts — the first step of a period for `bind_within_period`
+(the upper's `scope_start_state`), the upper's first step for
+`bind_within_solve` in a rolling solve (`cycle_start_state`); the nodes go
+to `_RollingStorage.restarted`, so `_rolling_storage._scope_rows` gives
+the roll `scope_carry`, and a step in the level is noted (W-0651).
+`SolveConfig.hands_plans(upper, period, lower)` says
+whether a solve hands its plans for a period to a solve it contains.
+`_run_model._rp_methods._check_nested_storage_plan` checks a solve that
+hands plans before it is solved: from representative periods, the storages
+the plan cannot carry (`_rp_hand_off_problems`: fix_usage / fix_price, a
+plan method without `*_blended_weights`) and a contained solve on another
+base timeline; from any solve, a follow_quantity node without an upward
+balance slack (D17).
+A `follow_quantity` node (plan or `storage_level`) gets `follow_quantity`
+(the horizon-end target), `follow_floor` (with its period: the model end,
+and each period end of a storage bound over periods) and `follow_price`
+rows (`_nested_storage._follow_rows`); the model writes
+`storage_follow_quantity_ge` with `vq_follow_quantity_short`, priced by
+`_obj_storage_follow_shortfall`, and `storage_follow_quantity_floor`
+(`_storage_links._follow_target` / `_follow_floor` / `_follow_price`).
+
 On the producer side `build_handoff_from_solution` sources each metric
 independently — quantity from `v_state` at fix-storage timesteps, price
 from the `fix_storage_*` row duals, usage from the realised flow integrals
@@ -1196,30 +1405,34 @@ populated. The `OVERRIDE_*` siblings of `HANDOFF_FIX_STORAGE_QUANTITY` /
 `_PRICE` / `_USAGE` let the orchestrator inject parent-imposed values
 without re-solving the parent.
 
-### Storage carry routing (where a sub-solve's storage starts)
+### Where a sub-solve's storage starts
 
 `roll_end_state` is the state (MWh) at the last *realised* step of a
-sub-solve.  Which sub-solve's end state a later sub-solve continues
-from is decided in one place, `solve/_carry_routing.py`
-(`CarryRouter`, run-scoped, created in `_run_model.native_run_model`):
+sub-solve.  Which sub-solve's end a later sub-solve continues from is
+decided in one place, `RealizedTimeline.state_at`
+(`solve/_realized_timeline.py`, run-scoped, created in
+`_run_model.native_run_model`):
 
-- every realised end is appended to a registry with the sub-solve's
-  nesting level (0 at the top, +1 per `contains_solve`; an auto-spawned
-  realised-dispatch sibling takes its parent's level) and the position
-  of its realised end step in time;
-- a sub-solve continues, per node, from the latest entry recorded
-  before it started at its own level or deeper whose end lies before
-  its first step.  That gives the next roll, the next solve of a
-  sequence, the upward feedback (a storage roll continues from the
-  dispatch below it), and the first dispatch roll under a later
-  storage roll.  A sibling's cut-off is its parent's start, so it never
-  takes its parent's end-of-window state;
-- a level's first appearance has no entry: the node is "first" and
-  starts from `fix_start` (or free).
+- every realised end (`write_end`) is kept with the sub-solve's
+  nesting level (`nesting_level`: 0 at the top, +1 per `contains_solve`;
+  an auto-spawned realised-dispatch sibling takes its parent's level) and
+  the clock point where its last realised step starts;
+- a sub-solve continues, per node, from the latest end written before
+  it started at its own level or deeper that lies before its first
+  step (W-0502 names an end that does not).  That gives the next roll,
+  the next solve of a sequence, the upward feedback (a storage roll
+  continues from the dispatch below it), and the first dispatch roll
+  under a later storage roll.  A sibling's cut-off is its parent's
+  start, so it never takes its parent's end-of-window state, unless that
+  end lies before the sibling's first step (the realization of an
+  investment solve that starts at the reveal);
+- a level's first appearance has no end: the node is "first" and
+  starts from `fix_start` (or free); W-0503 names it when a shallower
+  level realised a state before it.
 
-At iteration start `_run_model` writes the routed frame into both
+At iteration start `_run_model` writes the carried frame into both
 `HANDOFF_ROLL_END_STATE` and `HANDOFF_UPWARD_ROLL_END_STATE` (after
-the sequential and parent translates, before the external override
+the handoff translate, before the external override
 translate, so an override still wins).  In the model
 (`model/_self_discharge.py`) the carried nodes are the nodes of
 `p_roll_continue_state`: they get the carry terms (except cyclic and
@@ -1227,21 +1440,45 @@ representative-period nodes) and no `fix_start` pin; the others get
 `fix_start` (or the open first step).  `p_nested_solve_first` is not
 read by storage (it gates the divest history).
 
-The carriers tied to the realised end step (`STEP_FIELDS`:
-`roll_end_online`, `roll_end_flow`, `roll_end_step`, `online_history`)
-are routed by the same rule, taken whole from the latest entry with a
-realised step: the next dispatch roll continues the commitment, the
-ramp and the min up / down history from the dispatch realised last,
-also across a storage or investment solve in between.  The producer
-extends the min up / down history it was handed (the routed
-`handoff/online_history` its LP read) when its realized chain reaches
-the step that continued from it (its `dt_ramp_carry`), adding that
-step's `hours_to_end`.  A nested parent's handoff is
-translated only for `PIN_FIELDS` (realised investment / existing /
-divest, fixed online, the nested storage fix).  The running totals
-(`cumulative_co2`, `cumulative_commodity`, `cum_sim_hours`) are not
-routed: every sub-solve passes them on with its own realised part added,
-so the sequential predecessor holds the total at any level.
+`window_start_state` / `window_realized` are read through the same ends (the window and holding series of the
+realized timeline, `solve/_realized_windows.py`): the window a sub-solve continues began in a solve whose state it
+may continue; `holding_history` per node, from the end its level comes from and back through the ends before it.
+
+**Time windows** (`model/_windows.py`): `solve/_run_model/_step_clock.py` writes the step clock of every sub-solve
+(`solve_data/step_clock`: each step's start and length in hours from the first step of its base timeline, on a
+date-time timeline the step's date-time minus that hour, and the gap-free piece of the complete solve that holds it).
+The window API places windows of W hours on it (`step_windows`; a day / week aligned W needs one calendar phase per
+period).  Each window has a key, `w_key`: its start before the cut by a piece, the same in every solve and roll that
+holds part of it; the carries (`window_start_state`, `window_realized`) match on (entity, period, `w_key`) through
+`with_carry`.  Within a solve a window is its (period, `w_start`): pieces of one W window cut by a gap share the key.
+A roll of a rolling solve that realises a part of a window whose end it does not see stops the run
+(`unseen_windows`, `check_rolls_see_windows`; the rolls that hold the end of their solve instance,
+`FlexData.roll_closes_solve`, are exempt).  The API walks back along each step's path in time (`time_path`: the
+`dtttdt` predecessor where it is adjacent in time, so a window follows a forecast across a realization roll's seam
+and never wraps) and returns the members of each window that closes in the solve (`fixed_windows`) or holds a given
+step (`window_through`).  `model/_window_rows.py` maps a term of each step onto its window's last step
+(`on_window_rows`: weights = step durations) for the window flow limits and the window_total user constraints.
+The max holding time (`model/core/_storage_holding.py`) walks back from every step of a storage along its own state
+chain (`walk_back` with a path per storage: the state links of its binding method that are also adjacent in time),
+so a wrap, a gap or a period start ends its windows; the storage is at its baseline there (`storage_holding_baseline`)
+and starts at it (it joins `storage_fix_start` with its `storage_state_reference_value`, `flex_data._load`).  The
+flow terms are `_balance_terms.balance_flow_terms(step_as=("d_back", "t_back"))`: the node balance's own terms
+indexed by the window member's step and weighted per (anchor, member) by the share and the self-discharge decay.
+
+The step group of an end (`STEP_GROUP`: `roll_end_online`,
+`roll_end_flow`, `roll_end_step`, `online_history`, with `unit_detail` /
+`online_left_out`) is carried by the same rule, taken whole from the
+latest end with a realised step: the next dispatch roll continues the
+commitment, the ramp and the min up / down history from the dispatch
+realised last, also across a storage or investment solve in between.
+The producer extends the min up / down history the sub-solve read from
+the store (`RealizedTimeline.read`) when its realized chain reaches the
+step that continued from it (its `dt_ramp_carry`), adding that step's
+`hours_to_end`.  The handoff (investment chain, storage plans) is
+another matter: a nested sub-solve takes its parent's whole
+([Solve-to-solve handoff](#solve-to-solve-handoff)).  The running totals come from the same store
+([Realized timeline](#realized-timeline-running-totals-end-states)), at
+any level.
 
 ### Where the storage chain ends
 
@@ -1373,10 +1610,13 @@ the source DB and decorates each affected period with branch-suffixed
 clones (`y2025` becomes `y2025`, `y2025_low`, `y2025_high`, …).
 Branches enter the active-time lists and get LP variables; only the
 realized branch contributes to `realized_time_lists`,
-`fix_storage_time_lists` and the handoff carriers.
+`plan_time_lists` and the handoff carriers.
 
 Behaviours to know:
 
+- **Stochastic nodes** are the nodes of the `include_stochastics` groups plus the built-in storages' state nodes
+  that follow their node there (`group_follow_node`, read through `flex_data.structural_group_node`; see the
+  storage view above): their storage use, first state and fan start are tied across forecasts.
 - **Zero-weight branches**: excluded from `new_active_time_list` but
   still appear in `solve_branch__time_branch_lists` under certain
   three-way conditions on `branch != period` and the realized flag.
@@ -1402,17 +1642,19 @@ Behaviours to know:
 
 The non-anticipativity constraints (`add_dispatch_constraints`
 in `_non_anticipativity.py`) close the LP back together at the anchor period across
-sibling branches — there are four families covering `v_state`,
-`v_online`, `v_reserve`, and `v_flow`. The implementation pins the
+sibling branches — the storage use (`v_flow` into a stochastic node), the first state and block
+starts (`v_state`), `v_online` and `v_reserve`; which of them a solve has is its role (`na_role`: `full`, or
+`market` for a roll of a stochastic planning stage, which ties only what its stage fixes and adds
+`non_anticipativity_flow`). The implementation pins the
 sibling-branch variables via Var renaming (`d → b`) so the engine's
 join routes the same Var through two key columns at once.
 
 ### Realization rolls
 
-A top-level rolling solve with `stochastic_branches` and an explicit
-`dispatch_realization_method` `within_solve` or `separate_dispatch`
+A top-level rolling solve (or the realization stage of a market design) with `stochastic_branches` and an explicit
+`dispatch_realization_method` `within_solve`
 (`_realization_tail.realization_roll_method`; not with an
-author-declared realization solve, nested solves or delayed units) is
+author-declared realization solve or nested solves) is
 solved as realization rolls R_k (`roll_tail_plan` → `RollTail`, keyed on the
 sub-solve). R_k dispatches its jump once with the `realized: yes` branch's
 data, read as one timeline (`realized_analysis_times`), under the period's
@@ -1420,12 +1662,18 @@ own name (the label), and after the jump looks ahead with every forecast
 made at the end of the jump (`roll_branch_rows`): each forecast copy `p_f`
 holds the steps after the jump, so the path of forecast f is the jump plus
 `p_f` (the trunk). A roll whose horizon ends with its jump is
-`deterministic` (realized data only). `within_solve`: R_k is the only solve
-of the roll. `separate_dispatch`: solve (1) is the stochastic solve over the
-forecasts made at the roll start and ties only the units online of
-`process_online_fix_in_uc` (`solve_data/na_online_fix_in_uc`, na role
-`uc_only`); its realization solve is R_k with the pins over the jump. Single
-solves keep the realization solve over their realized periods.
+`deterministic` (realized data only). R_k is the only solve of the roll. A
+commitment against the forecasts that a separate realization keeps is a
+market design (a stochastic planning stage fixing `online` of a group, and
+a `within_solve` realization stage whose rolls are R_k on the stage clock;
+the data version 88 upgrade writes it for `separate_dispatch`, and for a
+`within_solve` solve whose added realization solve kept the units online of
+`_fix_in_uc` units: a single solve with a `realized: yes` branch, a rolling
+one in a model with delayed units). Single solves keep the realization solve
+over their realized periods.  A market design runs from `model.solves`
+(`check_market_designs`: one inside an investment solve is an input error
+naming both; any other nesting is refused too — the stage clock and the
+fixes are the realized timeline's of a top-level design).
 
 A split roll (a jump that ends inside a period) gives the base period both
 the jump steps and forecast copies after them, so per-period rows and
@@ -1438,6 +1686,124 @@ tail links to the jump end; both over `STEP_RELATIONS` in
 with steps. A new period-level constraint family and a new FlexData frame
 that links two steps must be registered there; the coverage tests refuse
 an unregistered one.
+
+### Market stages: the stage clock
+
+A `market_design` solve (design: `specs/market_simulation/design.md`) is expanded by
+`solve/_run_model/_market_clock.py` instead of `_process_rolling_solve`: the steps of the design solve's own
+`period_timeset` are the clock (`DesignClock`: hours from its first step, gaps not counted — the hours of the stage
+parameters, mapped onto the run's step clock in that one class); each stage (`market_stages`, a
+`rolling_window` solve) rolls at `decision_offset + k · jump` with the window a rolling roll has
+(`create_rolling_solves`: the steps that start in [T, T + horizon)); the rolls of all stages are merged by (decision
+time, rank).  Roll names are `<stage>_roll_<k>` and each stage is a complete solve (its own `new_stepduration`,
+solver, scaling).  Each roll's `StageRoll` (decision time, delivery window from `lead_time` and `fixing_duration`) is
+in `SolveConfig.market_rolls`.
+
+The last stage is the realization: it realizes its jumps.  A **planning stage** (any other,
+`_market_config.is_planning_stage`) realizes nothing, writes no outputs (`_cascade` skips
+`write_outputs_for_solve`) and is never a predecessor: `native_run_model` does not make it `last_captured_solve` and
+does not record the model-start storage level from it, and `_cascade` writes neither its end state nor its running
+totals to the realized timeline, so every roll starts from what the realization rolls realized.  Its rolling-storage
+instance bookkeeping (`_RollingStorage`, keyed by its own (stage, parent)) is kept.  A planning roll that no realization roll could use (delivery from the clock end, or
+after the last realization roll) is not made, so a design run ends with a realization roll.  The interleave of an
+author-declared rolling realization solve with its stochastic solve's rolls
+(`_realization.interleave_realization_rolls`) is independent of the stage clock: a stage has no realization solve, so
+a market design never reaches it; the stage clock interleaves the stochastic and the realizing rolls at their own
+cadences instead.  A stage with `solve_mode` `single_solve` decides once (jump = horizon
+= `_market_config.ONCE`, infinity, set by `resolve_stage_modes`): one roll from the first start of its steps at or
+after its `decision_offset` to the clock end; its decision interval (`StageRoll.jump_end`) ends with its last
+`realized_periods` (the clock end without them), and so its fixes without `fixing_duration` and its tie: the periods
+after it are its look-ahead.  It is left out of the nesting check.  The design solve's `rolling_duration` ends the
+clock (`plan_stage_rolls(duration=)`, the steps that start before it, as `create_rolling_solves`).
+
+**Stochastic stages** (`m4/spec.md`).  A stage with `stochastic_branches` reads them by its
+`dispatch_realization_method` (deterministic: its realized branch).  A planning stage with `within_solve` fans out at
+each decision time (the plain rolling fan); `native_run_model` 3.1 puts its tie cells — the fan labels' steps from the
+decision to `_market_clock.tie_end` (the later of `StageRoll.jump_end` and the delivery end) — in
+`solve_data/market_tie_cells` (they join `dt_non_anticipativity`, `_per_solve`; not `committed_in_fan`, which feeds the
+committed-window check and the online carry of a predecessor) and the stage's `fixes` in `solve_data/market_ties`
+(`emit_market_ties`; FlexData `na_market_ties` (kind, p), p null for `all`).  Its role is `market`
+(`_non_anticipativity.na_role`): only the fixed decisions of the fixed processes are tied (online, reserve, and the new
+`non_anticipativity_flow` over `fixed_arcs`), never a cell an earlier fix already holds (`_without_fixed`: a fix
+lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
+(`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
+a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
+with the step (the fan's period and each forecast copy); a planning roll writes its reference forecast
+(`_fix_ledger.reference_schedule`), which the store places on the fan's period; lowerings and releases at a
+forecast copy's step are not written back (`RealizedTimeline.lower` / `release` skip a row whose period is not its
+cell's base).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
+with the forecasts made at their decision times).
+
+**The fixes** (the fix ledger: `RealizedTimeline` *Fixes*, `write_fixes` / `fixes` / `lower` / `release` /
+`expire`; the market side in `solve/_fix_ledger.py`) carry what the planning stages fix.  They are not a handoff
+carrier: fixes outlive many rolls of faster stages, and planning rolls stay out of `last_captured_solve` and the
+realized end states and totals.  The stage parameters keep their own hours (`_market_clock.DesignClock`: hours over the
+design solve's steps, a gap not counted — `StageRoll`, the tie window); `DesignClock` is the one adapter to the step
+clock: `native_run_model` places the design's steps on it (`state.market_clocks`), `window` gives the design steps of
+a delivery window, `point` an hour as a `TimePoint`.  The store keeps per (design, decision type, key, cell of a design
+step) the fix (`value`, lowered; None once released), the value as written (`decided`) and the writer's window end
+(`until`).  At the start of a market roll `native_run_model` expires the fixes of the cells that end by its decision
+(`expire`, next to `state_at` / `total`) and reads its steps (`fixes`: each step every cell inside which holds a fix,
+the `resample` `power` mean with `whole`; kept as what the roll read, `fixes_read`, with its steps).  The market keys
+are put on the provider of every sub-solve of a run with a design (`put_market_fixes`: `solve_data/market_fix_online`,
+`solve_data/market_fix_flow`, `solve_data/market_fix_reserve`; empty for a sub-solve that holds none, since the level
+provider is reused).  After the roll solves, `_cascade` calls `_fix_ledger.close_market_roll`: `lower` / `release` the
+roll's `current_fix_lowered`, then `stage_schedule(sol, data, fixes)` — the units online (snapped as the realization
+pins) and the flows in MW (`(v_flow − v_flow_back) · unitsize`) of the processes the stage's `fixes` select
+(`input/group__process`; `fixed_arcs`: the arcs into a node, or a unit's arcs from a node when it has none) — goes to
+the market report and, of a planning roll, to `write_fixes` over the cells of its delivery window (`resample` `power`:
+a step's value on each cell inside it; a later write replaces the same key and cell).  The market report
+(`output/_market_report.MarketReport`, `state.market_report`) writes the schedule (what the roll wrote), the prices and
+the imbalance against the fixes as decided (`fixes(decided=True)`): one ledger for the run and the report.  The loaders add the online
+fixes to `p_fix_online` (`online_fix_eq_*`, which rounds to the nearest whole unit unless integers are relaxed) and read `p_fix_flow`
+(`flow_fix_eq`; a coarse process whose fix varies within a coarse step keeps the solve's step,
+`coarse_pin_varies`).
+
+**Lowering** (`preprocess/flex_data/_fix_caps.py`, design §4 rules 1–2).  The cascade, on a market roll
+(`SolveState.current_market_roll`, set by `native_run_model`), after `apply_reduce_detail` and the coarse frames:
+`market_fixes_yield_to_stage_data` lowers `p_fix_flow` / `p_fix_online` in place to the roll's own data in one pass
+(flow: |F| ≤ the `maxFlow` RHS × unitsize, ≤ an upper / fixed profile (a fee side counts as a limit), an indirect unit's fixed output sum
+≤ `maxOutputSum`, released below a lower / fixed profile; online: ≤ the units built and `online_limit_cells`, whole
+units unless relaxed; min load: n′ = min(n, Σ_{A_p} F / (min_load · unitsize)), then the fixed flows ≤ what n′
+units hold; a coarse process on its coarse-step means), notes W-0599 and leaves the lowered cells in
+`SolveState.current_fix_lowered`; `carried_obligations_yield_to_outages` follows (it cuts the carried up-time only; a
+market fix is capped already); then
+`market_min_time_rows_between_fixes` trims the min up / down look-backs whose start-ups or shut-downs follow from
+fixed values only.  `core._ramp._without_rows_between_fixes` drops the ramp link rows with a `p_fix_flow` cell at both
+steps.  After the roll solves `close_market_roll` calls `RealizedTimeline.lower` (each cell inside a lowered step ×
+after / before), so later rolls read the lowered value (one-way).  The min-load coupling also holds the per-output floor of a
+multi-output unit (`capacity_min_coeff`).
+
+**Storages and the last resort** (design §4 rules 3–4).  After the min-load coupling
+`flex_data._fix_storage.storage_forward_check` follows each forward-chained storage state node from its carried
+(`roll_continue_state`) or `fix_start` level with the recursion of `nodeBalance_eq`
+(`S_t = (S⁻·(1 − β) + inflow + Σ c·x·Δt) / (1 + α)`, free arcs as ranges, bounds from `maxState` and the hard state
+profiles; the input of a one-input indirect unit derived from its fixed outputs): one fixed discharge (charge) and
+nothing free → lowered to keep the level in bounds; otherwise the flow and online fixes of every process with an arc at
+the node are released from that step (in the roll to its horizon end) and `RealizedTimeline.release` drops them up to
+the end of their window (each fix keeps `until`, the writer's delivery end; the `decided` value stays for the report); nodes are followed again until a pass changes
+nothing; the min-load coupling then runs again.  The cascade's
+`current_fix_lowered` is `{"lowered": …, "released": …}`.  `flow_fix_eq` carries `vq_flow_fix` ∈ [0, |F| / unitsize]
+(sign of F), priced in `_obj_flow_fix_slack` at the penalty of the node the arc feeds (`penalty_up` of the sink, of
+the source for a negative 2-way fix; `penalty_down` of the source of a unit with no output; none where that side is
+off); after the roll solves `report_fix_slack` notes each use (W-0700).  Coarse nodes, blocks, representative and
+cyclic storages and the storage end rows are left to the slack.
+
+**Reserves** (design §4 "Reserve", `m3/spec.md`).  The fixes' third decision type `reserve` keys
+(process, reserve, upDown, node) in MW (`stage_schedule`: `v_reserve · unitsize`); it reaches a roll as
+`solve_data/market_fix_reserve` → `p_fix_reserve` (`model/_reserve_market.load_fix`, from `_reserve.load_data`).  A
+roll whose own data demand no reserve of (r, ud) has no `v_reserve` columns for it (`demanded_reserves` prunes
+`prundt`): `_reserve_market.keep_fixed_providers` (end of the load) adds the fixed relationships × dt back.  The
+lowering caps an award to `max_share · c · existing_count · availability · unitsize` (`_fix_caps._reserve_caps`;
+`lowered["reserve"]`); `reserve_fix_eq` holds `v_reserve + vq_reserve_fix = R / unitsize`, the slack priced at the
+largest `penalty_reserve` of the reserve's groups at the node (`report_fix_slack` → W-0701).  The requirement rows are
+the roll's own.  A realization roll gets its realized steps in `solve_data/market_reserve_release`
+(`put_market_fixes`); with `input/reserve__release_method` (`reserve.realization_release_method`) the loader makes
+`reserve_released_dt` (r, d, t): `_reserve_market.requirement_over` drops those cells from the requirement rows (and
+the requirement report), and `reserve_fix_eq` holds every award there at 0.  `_ramp._without_rows_between_fixes`
+keeps a dropped link row of a fine arc that holds reserve in the row's direction as a reserve-only row (`__kind`
+`reserve`, the link's ρ̄; the fixed flow change left out).  The storage forward check is unchanged: a free flow is
+already a range up to its full capacity, and an award's storage energy is left to the slack.
 
 ## Public API
 
@@ -1473,7 +1839,7 @@ API of the other packages is in architecture.md
 | Trace a numerical issue | `solve_data/autoscale_<solve>.yaml` | The Layer 1 ranges + Layer 2/3 plans show which families are wide and which scalers fired. [scaling.md](scaling.md), architecture.md [Numerical scaling](architecture.md#numerical-scaling). |
 | Trace a feasibility issue | `vq_*` outputs in `output_parquet/` | Slack activity localises the infeasibility to a row family. [slack_convention.md](slack_convention.md). |
 | Add a new decomposition mode | `_benders.py` (+ `_region_filter/`) for spatial, `_warm.py` + `_orchestration/_cascade.py` `_drive_cascade` for temporal | Each carries the FlexTool-side glue around a `polar_high` driver. Read [decomposition.md](decomposition.md) first. |
-| Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution` and the routing in `solve/_carry_routing.py`. |
+| Trace a wrong-period bug in rolling horizon | `_apply_db_overrides` in `flex_data/_db_overrides.py` | The handoff translation site. Cross-check against the `SolveHandoff` fields populated by `build_handoff_from_solution`, the end states of `flex_data/_realized_end.realized_end` and what `RealizedTimeline.state_at` (`solve/_realized_timeline.py`) carries. |
 | Trace a warm-LP divergence | `_warm._reuse_blocker`, `_orchestration/_cascade.py` `solver_key` | A reuse requires every `FlexData` field and the solver configuration to be identical; the INFO line "warm reuse fell back to COLD REBUILD" names the blocker. A warm/cold divergence on a reused sub-solve means something that shapes the LP lives outside `FlexData` and the solver key: add it to the comparison. |
 | Add a new variable / dual to the parquet output | `flextool/process_outputs/read_highs_solution.VARIABLE_SPECS` | Append one `VariableSpec` (architecture.md [Solution extraction](architecture.md#solution-extraction)). |
 

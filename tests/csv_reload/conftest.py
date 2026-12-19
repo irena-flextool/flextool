@@ -12,8 +12,8 @@ seeds of the loader) and are kept apart from the production-path suite
 
 Every test collected under this folder gets the ``csv_reload`` marker.
 The default ``addopts`` (``-m "not csv_reload and ..."``) deselects them.  A
-command-line ``-m`` replaces the addopts one (CI's ``-m smoke`` /
-``-m slow``), so they are also skipped unless the ``-m`` expression names
+command-line ``-m`` replaces the addopts one (CI's ``-m smoke`` and the
+shards' ``-m``), so they are also skipped unless the ``-m`` expression names
 ``csv_reload``.
 
 Reload-only fixtures of the loader tests (moved from

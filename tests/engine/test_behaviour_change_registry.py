@@ -14,7 +14,7 @@ from pathlib import Path
 
 from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES, MARKER_PREFIX, BehaviourChange
 from flextool.update_flextool import db_migration
-from flextool.update_flextool.db_migration import v77, v83
+from flextool.update_flextool.db_migration import v77, v83, v86
 
 CHANGELOG = Path(__file__).resolve().parents[2] / "CHANGELOG.md"
 RELEASE = re.compile(r"^## Release (\S+) \((\d{1,2}\.\d{1,2}\.\d{4})\)")
@@ -28,7 +28,7 @@ def registry_problems(changelog_text: str, changes) -> list[str]:
     """What stops a release: unfilled entries under a released CHANGELOG, filled ones without their heading."""
     headings = _headings(changelog_text)
     problems = []
-    if headings and headings[0].startswith("## Release"):
+    if headings and headings[0].startswith("## Release") and "(unreleased)" not in headings[0]:
         problems += [f"{c.id}: since / published not filled (newest heading {headings[0]!r})"
                      for c in changes if c.since is None or c.published is None]
     releases = {m.groups() for m in (RELEASE.match(h) for h in headings) if m}
@@ -48,6 +48,9 @@ def test_guard_catches_a_release_without_filled_entries() -> None:
     unreleased = "## Unreleased\n\n## Release 4.1.1 (21.10.2026) - t\n"
     released = "## Release 4.2.0 (1.12.2026) - t\n\n## Release 4.1.1 (21.10.2026) - t\n"
     assert registry_problems(unreleased, [change]) == []
+    # The release being built is headed "## Release <version> (unreleased)" until the release fills its date.
+    building = "## Release 4.2.0 (unreleased) - t\n\n## Release 4.1.1 (21.10.2026) - t\n"
+    assert registry_problems(building, [change]) == []
     assert registry_problems(released, [change])
     assert registry_problems(released, [filled]) == []
     wrong_date = BehaviourChange(id="x", summary="s", silence="q", since="4.2.0", published="2.12.2026")
@@ -55,7 +58,9 @@ def test_guard_catches_a_release_without_filled_entries() -> None:
 
 
 def test_migration_markers_are_registered() -> None:
-    """Every marker the database upgrade writes has a registry entry (else its notice could never print)."""
+    """Every marker a database upgraded to the current version can carry has a registry entry (else its notice
+    could never print).  v83's ``separate_dispatch_realization_looks_ahead`` is not one: step 88 turns its solves into
+    market designs and removes the marker with its retired notice (``test_rerun_convergence`` checks it is gone)."""
     assert db_migration.BEHAVIOUR_CHANGE_MARKER_PREFIX == MARKER_PREFIX
     written = set(v77._V77_UNCONDITIONAL_MARKERS) | {"storage_default_fix_nothing",
                                                               "storage_fix_method_rewritten",
@@ -81,9 +86,13 @@ def test_migration_markers_are_registered() -> None:
                                                               "storage_end_matches_start",
                                                               "storage_reference_start",
                                                               "minimum_time_method_written",
-                                                              v83.V83_WITHIN_SOLVE_MARKER,
-                                                              v83.V83_SEPARATE_DISPATCH_MARKER}
+                                                              "rp_storage_block_envelope",
+                                                              v86.V86_LIFETIME_MARKER,
+                                                              v86.V86_SCHEDULE_MARKER,
+                                                              v86.V86_PLAN_START_MARKER,
+                                                              v83.V83_WITHIN_SOLVE_MARKER}
     assert written <= set(BEHAVIOUR_CHANGES)
+    assert v83.V83_SEPARATE_DISPATCH_MARKER not in BEHAVIOUR_CHANGES
 
 
 def test_gui_upgrade_message_classification() -> None:
@@ -92,6 +101,7 @@ def test_gui_upgrade_message_classification() -> None:
     from flextool.run_warnings._behaviour_specs import BEHAVIOUR_TEXTS, RESULTS_UNCHANGED
 
     assert RESULTS_UNCHANGED <= set(BEHAVIOUR_TEXTS)
-    assert RESULTS_UNCHANGED == {"storage_fix_method_rewritten", "minimum_time_method_written"}
+    assert RESULTS_UNCHANGED == {"storage_fix_method_rewritten", "minimum_time_method_written",
+                                 "lifetime_method_written"}
     sentence_end = re.compile(r"[.!?](\s|$)")
     assert [t[1] for t in BEHAVIOUR_TEXTS.values() if sentence_end.search(t[1])] == []

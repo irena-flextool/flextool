@@ -24,6 +24,7 @@ import pandas as pd
 import pytest
 
 from tests.engine import _tiny_model_db as T
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -109,14 +110,14 @@ def test_the_investment_cost_is_counted_once(chain) -> None:
 
 def _unit_capacity(db_url: str) -> dict:
     """The ``capacity`` value of unit ``gen`` in the results database as ``{column: {solve: {period: MW}}}``."""
-    from spinedb_api import DatabaseMapping, from_database
+    from spinedb_api import from_database
 
     def render(value):
         if getattr(value, "indexes", None) is None:
             return value
         return {str(i): render(value.get_value(i)) for i in value.indexes}
 
-    with DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         (pv,) = db.get_parameter_value_items(entity_class_name="unit", entity_byname=("gen",),
                                              parameter_definition_name="capacity")
         return render(from_database(pv["value"], pv["type"]))

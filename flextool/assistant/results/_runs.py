@@ -25,14 +25,13 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from flextool import project_paths
 from flextool import run_record
 from flextool.assistant import project
 from flextool.assistant.context import NO_RECORD_STATE, AssistantContext
 from flextool.assistant.caps import Rendered
 from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted
 
-RESULTS_DIR = "output_parquet"
-COMPARISON_DIR = "output_parquet_comparison"
 COMPARISON_METADATA = "_metadata.json"
 #: The ``format`` of ``_metadata.json`` whose members can be fresh (``db_reader.COMPARISON_METADATA_FORMAT``).
 COMPARISON_FORMAT = 2
@@ -88,15 +87,6 @@ def clear_cache() -> None:
 
 def _iso(stamp: float) -> str:
     return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
-
-
-def _flextool_version() -> str | None:
-    from importlib.metadata import PackageNotFoundError, version
-
-    try:
-        return version("flextool")
-    except PackageNotFoundError:
-        return None
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -208,7 +198,7 @@ def _ranked_alternatives(ctx: AssistantContext, source: project.Source, scenario
 
 
 def results_dir(ctx: AssistantContext) -> Path:
-    return ctx.project_path / RESULTS_DIR
+    return project_paths.parquet_dir(ctx.project_path)
 
 
 def run_folders(ctx: AssistantContext) -> list[Path]:
@@ -359,6 +349,7 @@ def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.So
         "stale_vs_input": _input_changed(ctx, status, source) if status else None,
         "results_usable": usable,
         "unusable_code": code,
+        "results_warning": run_record.later_version_warning(status),
         "error": None,
     }
     if entry["flextool_version"] and installed:
@@ -376,7 +367,9 @@ def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.So
 def runs(ctx: AssistantContext) -> list[Run]:
     settings = project.settings(ctx)
     sources = project.sources(ctx)
-    installed = _flextool_version()
+    from flextool.update_flextool.install_info import flextool_version
+
+    installed = flextool_version()
     return [_run(ctx, folder, settings, sources, installed) for folder in run_folders(ctx)]
 
 
@@ -471,6 +464,8 @@ def resolve_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = No
             raise ToolError("run_unreadable", run=run)
         if code == "malformed":
             raise ToolError("run_malformed", run=run)
+        if code == "earlier_version":
+            raise ToolError("run_earlier_version", run=run, reason=run_record.unusable_reason(status))
         if code == "no_parquet":
             methods = ((status or {}).get("output") or {}).get("write_methods") or []
             raise ToolError("run_no_parquet", run=run, methods=list(methods) or ["none"])
@@ -481,15 +476,20 @@ def resolve_run(ctx: AssistantContext, run: str, all_runs: list[Run] | None = No
 
 def run_notes(found: Run) -> list[str]:
     """The notes a result read from *found* carries: no run record (:data:`NO_RECORD_NOTE`, always first), an
-    input changed after the run, another FlexTool version."""
+    input changed after the run, results of a later FlexTool (``run_record.later_version_warning``), else another
+    FlexTool version."""
     notes: list[str] = []
     if found.entry.get("note"):
         notes.append(found.entry["note"])
     if found.entry["stale_vs_input"]:
         notes.append("The input data changed after this run; the results are from the earlier data.")
-    if found.entry["other_flextool_version"]:
-        notes.append(f"This run was made with FlexTool {found.entry['flextool_version']}; this is FlexTool "
-                     f"{_flextool_version()}.")
+    if found.entry.get("results_warning"):
+        notes.append(found.entry["results_warning"])
+    elif found.entry["other_flextool_version"]:
+        from flextool.update_flextool.install_info import flextool_version_label
+
+        notes.append(f"This run was made with FlexTool {run_record.writer_version_label(found.status)}; this is FlexTool "
+                     f"{flextool_version_label()}.")
     return notes
 
 
@@ -541,7 +541,7 @@ def comparison_state(ctx: AssistantContext) -> dict | None:
     metadata-only update, released FlexTool) or of an older format is never usable: the tools then read each
     scenario's own folder.
     """
-    path = ctx.project_path / COMPARISON_DIR / COMPARISON_METADATA
+    path = project_paths.parquet_comparison_dir(ctx.project_path) / COMPARISON_METADATA
     try:
         meta = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

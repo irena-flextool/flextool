@@ -260,8 +260,9 @@ def test_an_auth_error_offers_the_settings_and_shortcuts_stay_out(windows, backe
     opened = []
     window = windows.open(open_settings=lambda parent: opened.append(parent))
     hits: list[str] = []
-    for sequence in ("<Key-e>", "<F9>", "<Alt-Key-c>"):
+    for sequence in ("<F9>", "<Alt-Key-c>"):
         tk_root.bind_all(sequence, lambda _e, s=sequence: hits.append(s))
+    tk_root.bind("<Key-e>", lambda _e: hits.append("<Key-e>"))      # the main window's single keys: on its own tag
     try:
         tab = ask(window, "question")
         wait_idle(window, tab)
@@ -278,8 +279,9 @@ def test_an_auth_error_offers_the_settings_and_shortcuts_stay_out(windows, backe
         assert opened == [window]
         assert tab.tab_text().startswith("! ")
     finally:
-        for sequence in ("<Key-e>", "<F9>", "<Alt-Key-c>"):
+        for sequence in ("<F9>", "<Alt-Key-c>"):
             tk_root.unbind_all(sequence)
+        tk_root.unbind("<Key-e>")
 
 
 def test_stop_writes_stopped_at_once_and_keeps_the_partial_answer(windows, backends):

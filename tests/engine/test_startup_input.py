@@ -36,9 +36,13 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_terms
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, build, make_db, time_map, utf8
+from tests.engine._unit_db import (
+    FLEXTOOL_ROOT, RunCache, b64, b64_auto, build, make_db, time_map, utf8, write_run_outputs,
+)
+from flextool.update_flextool.db_handle import open_database_mapping
 
 pytestmark = pytest.mark.solver
 
@@ -137,26 +141,11 @@ _TABLES: dict[str, Path] = {}
 def _table(tmp_path_factory, alt: str, values: list, entities: list, name: str):
     """The output table ``name`` (pandas, the scenario column level dropped) of the run: written once per run with
     the default output settings into a folder of its own (the cached work folder is only read)."""
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.lean_parquet import read_lean_parquet
-    from flextool.process_outputs.write_outputs import write_outputs
 
     steps, wf, scen = _steps(tmp_path_factory, alt, values, entities)
     if alt not in _TABLES:
-        out = tmp_path_factory.mktemp(f"{alt}_out")
-        last = list(steps.values())[-1]
-        cwd = os.getcwd()
-        try:
-            os.chdir(out)
-            write_outputs(scenario_name=scen, output_location=str(out), subdir=scen,
-                          output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
-                          write_methods=["parquet"], fallback_output_location=str(out),
-                          raw_output_dir=str(wf / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-                          flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-                          solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
-        finally:
-            os.chdir(cwd)
-        _TABLES[alt] = next(out.rglob("output_parquet")) / scen
+        _TABLES[alt] = write_run_outputs(steps, wf, scen, tmp_path_factory.mktemp(f"{alt}_out"))
     df = read_lean_parquet(_TABLES[alt] / f"{name}.parquet")
     return df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df
 
@@ -232,7 +221,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
                       results_db_url=db_url)
     finally:
         os.chdir(cwd)
-    with api.DatabaseMapping(db_url) as db:
+    with open_database_mapping(db_url) as db:
         found = {pv["parameter_definition_name"]: api.from_database(pv["value"], pv["type"])
                  for pv in db.get_parameter_value_items(entity_class_name="unit__node")
                  if tuple(pv["entity_byname"]) == ("cp", "oil_n")}
@@ -250,7 +239,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
 
 def test_binary_start_up_takes_whole_units(tmp_path_factory) -> None:
     """With binary start-up one whole unit starts: 200 MWh of oil at t0002 (unit_startup_energy_dt_ee)."""
-    values = _values(startup="integer_fix_in_uc")
+    values = _values(startup="integer")
     step = _step(tmp_path_factory, "su_oil_bin", values, _entities())
     assert float(step.obj) == pytest.approx((3000.0 + 10000.0) * ANNUAL, rel=1e-9)
     energy = _table(tmp_path_factory, "su_oil_bin", values, _entities(), "unit_startup_energy_dt_ee")
@@ -287,8 +276,13 @@ def test_co2_cap_binds_on_the_start_up_input_alone(tmp_path_factory) -> None:
 # CSP turbine started on tank heat (startup_and_input)
 
 
+# The heat tank: 1000 MWh (one storage of that size), fix_start 0.4.
+_TANK = storage_rows("tank", unit_size_energy=1000.0, number_of_existing_storages=1.0,
+                     storage_start_end_method="fix_start", storage_state_start=0.4, pack=b64_auto, described=True)
+
+
 def _csp_entities() -> list:
-    return [["node", "elec", None], ["node", "tank", None], ["unit", "turb", None],
+    return [["node", "elec", None], ["node", "tank", None], *_TANK[0], ["unit", "turb", None],
             ["unit__inputNode", ["turb", "tank"], None], ["unit__outputNode", ["turb", "elec"], None]]
 
 
@@ -296,9 +290,7 @@ def _csp_values() -> list:
     return [["timeset", "2day", "timeset_duration", b64({"index_type": "str", "data": [["t0001", 4.0]]}, "map")],
             ["node", "elec", "node_type", _s("balance")],
             ["node", "elec", "inflow", time_map({"t0002": -20.0, "t0003": -20.0}, 0.0)],
-            ["node", "tank", "node_type", _s("storage")], ["node", "tank", "existing", _f(1000.0)],
-            ["node", "tank", "storage_start_end_method", _s("fix_start")],
-            ["node", "tank", "storage_state_start", _f(0.4)],
+            *_TANK[1],
             ["unit", "turb", "existing", _f(50.0)], ["unit", "turb", "efficiency", _f(0.4)],
             ["unit", "turb", "startup_method", _s("linear")], ["unit", "turb", "startup_cost", _f(1.0)],
             ["unit", "turb", "min_load", _f(0.4)],
@@ -307,12 +299,12 @@ def _csp_values() -> list:
 
 
 def test_csp_turbine_starts_on_tank_heat(tmp_path_factory) -> None:
-    """The start-up of 20 MW takes 10 MWh of heat at t0002 (unit_startup_energy_dt_ee): node_state_dt_e (MWh)
+    """The start-up of 20 MW takes 10 MWh of heat at t0002 (unit_startup_energy_dt_ee): storage_state_dt_e (MWh)
     400, 340, 290, 290; the tank's input reported in unit_inputNode_dt_ee (negated, MW = MWh in 1 h) is the flow
     plus the draw, 60 MWh at t0002 and 50 at t0003."""
     step = _step(tmp_path_factory, "su_csp", _csp_values(), _csp_entities())
     assert _var(step, "v_startup_linear", "turb") == pytest.approx([0.0, 0.4, 0.0, 0.0], abs=1e-9)
-    state = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "node_state_dt_e")
+    state = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "storage_state_dt_e")
     assert _per_step(state, "tank") == pytest.approx([400.0, 340.0, 290.0, 290.0], abs=1e-6)
     energy = _table(tmp_path_factory, "su_csp", _csp_values(), _csp_entities(), "unit_startup_energy_dt_ee")
     assert _per_step(energy, ("turb", "tank")) == pytest.approx([0.0, 10.0, 0.0, 0.0], abs=1e-9)
@@ -484,7 +476,7 @@ def test_integers_keeps_the_online_variables_of_a_draw(tmp_path_factory) -> None
     (relaxed) instead of leaving them out as unused."""
     from flextool.engine.preprocess._reduce_detail import apply_reduce_detail, online_uses
 
-    fd = _step(tmp_path_factory, "su_oil_bin_free", _values(startup="integer_fix_in_uc", min_load=None), _entities()).flex_data
+    fd = _step(tmp_path_factory, "su_oil_bin_free", _values(startup="integer", min_load=None), _entities()).flex_data
     assert online_uses(fd) == {"startup_energy": {"cp"}}
     reduced, report = apply_reduce_detail(fd, "integers")
     assert "online_unused" not in report.removed
@@ -563,7 +555,6 @@ def _check(tmp_path_factory, alt: str, values: list, entities: list, methods: di
     """``check(db, provider)`` on the scenario-filtered database of the model."""
     import spinedb_api as api
 
-    from flextool.update_flextool.db_handle import open_database_mapping
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=["init"], entities=entities)
     with open_database_mapping(url) as db:
@@ -886,11 +877,11 @@ def test_co2_cap_partition_counts_the_start_up_draws() -> None:
                            "g": [g for _, g in draws]}, schema={"p": pl.Utf8, "n": pl.Utf8, "c": pl.Utf8, "g": pl.Utf8})
         return SimpleNamespace(flow_from_co2_capped=flows, startup_from_co2_capped=su if draws else None)
 
-    assert _co2_master_partition(data(("liq", "cap")), ml, set(), {"liq"}) == {"cap"}
-    assert _co2_master_partition(data(("liq", "drawonly")), ml, set(), {"liq"}) == {"cap", "drawonly"}
-    assert _co2_master_partition(data(("u_A", "regiong")), ml, set(), {"liq"}) == {"cap"}
+    assert _co2_master_partition(data(("liq", "cap")), ml, {"liq"}) == {"cap"}
+    assert _co2_master_partition(data(("liq", "drawonly")), ml, {"liq"}) == {"cap", "drawonly"}
+    assert _co2_master_partition(data(("u_A", "regiong")), ml, {"liq"}) == {"cap"}
     with pytest.raises(RuntimeError, match=r"CO2-capped group 'cap' straddles.*start-up draw"):
-        _co2_master_partition(data(("u_A", "cap")), ml, set(), {"liq"})
+        _co2_master_partition(data(("u_A", "cap")), ml, {"liq"})
 
 
 def test_co2_cap_loaders_keep_a_start_up_only_emitter_without_arcs() -> None:

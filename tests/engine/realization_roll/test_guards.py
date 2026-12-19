@@ -167,13 +167,15 @@ def test_g3_self_wrapping_tail_lag():
 
 
 def test_g3_delay_and_block_successors():
-    # A 1-step delay from the label's last jump step t2 wraps to t1 (same name, before t2); a 0-step delay is the
-    # own step, a sink in p1_A is no same-name link.
-    delay = _frame(("d", "t_source", "t_sink", "td"), [("p1", "t2", "t1", "1")])
+    # A delay from the label's last jump step t2 that wraps to t1 (same period, before t2) is refused; the share of
+    # a delay shorter than a step lands in the own step, and a sink in p1_A (the tail) is no same-period link.
+    cols = ("d_source", "t_source", "d", "t_sink", "td", "share")
+    delay = _frame(cols, [("p1", "t2", "p1", "t1", "1", "1")])
     with pytest.raises(RuntimeError, match="dtt__delay_duration on period 'p1'"):
         sr.check_step_relations(_data(dtt__delay_duration=delay), "s_roll_0")
-    sr.check_step_relations(_data(dtt__delay_duration=_frame(("d", "t_source", "t_sink", "td"),
-                                                            [("p1", "t2", "t2", "0"), ("p1", "t1", "t2", "1")])),
+    sr.check_step_relations(_data(dtt__delay_duration=_frame(cols, [("p1", "t2", "p1", "t2", "0.5", "0.5"),
+                                                                    ("p1", "t1", "p1", "t2", "1", "1"),
+                                                                    ("p1", "t2", "p1_A", "t3", "1", "1")])),
                             "s_roll_0")
     succ = _frame(("d", "b_first", "b_next"), [("p1_A", "t4", "t3")])   # the last block loops to the first
     with pytest.raises(RuntimeError, match="period_block_succ on period 'p1_A'"):
@@ -241,7 +243,7 @@ FRAME_COLUMNS = {
     "dt_ramp_carry": ("d", "t", "d_previous", "t_previous", "duration_previous"),
     "uptime_lookback": ("p", "d", "t", "d_back", "t_back"),
     "downtime_lookback": ("p", "d", "t", "d_back", "t_back"),
-    "dtt__delay_duration": ("d", "t_source", "t_sink", "td"),
+    "dtt__delay_duration": ("d_source", "t_source", "d", "t_sink", "td", "share"),
     "dtt_timeline_matching": ("d", "t", "t_upper"),
     "node_coarse_interior": ("n", "d", "t", "t_previous"),
     "node_coarse_step": ("n", "d", "b_first", "t"),

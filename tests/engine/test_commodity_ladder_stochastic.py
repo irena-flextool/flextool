@@ -9,7 +9,7 @@ ladder row can be authored for them.  They use the annual ladder of their anchor
 quantity together); before the fix purchases in the branches had no price and no tier limit.
 
 #59: a rolling chain's carried realized MWh per tier (``p_ladder_cum_realized_mwh``, populated from the
-solve handoff by ``_extract_cumulative_commodity``) is only ever keyed under the REAL period name — the
+realized timeline by ``commodity_realized_increment``) is only ever keyed under the REAL period name — the
 realized branch keeps the real name, so ``v_trade`` there already is its purchase, but a forecast branch
 period of the SAME year has no row of its own there either.  ``_eq_tier_cap_annual`` must give it the
 anchor's carried value, the same way it already does for ``p_period_share`` / ``p_f_d_k`` (#89); a
@@ -194,6 +194,20 @@ def test_cumulative_ladder_at_flat_price_equals_flat_price_cost(tmp_path_factory
     assert _obj(steps) == pytest.approx(_obj(flat["skewed"]), rel=1e-9)
 
 
+@pytest.mark.parametrize("gas_unitsize", [1.0, 1000.0])
+def test_ladder_commodity_without_unitsize_counts_as_one_when_another_has_one(
+        tmp_path_factory, flat, gas_unitsize) -> None:
+    """coal (ladder, no ``unitsize``) next to gas (flat price, ``unitsize`` set): coal's missing unitsize is 1
+    ("no value means 1"), so the unlimited flat-price ladder still costs exactly the flat price, and each
+    period's Σ_i v_trade equals the coal MWh bought — gas's own unitsize has no bearing on coal."""
+    steps = _steps(tmp_path_factory, f"c5_flat_ladder_gas_us_{int(gas_unitsize)}",
+                   _annual("2d", _tiers(FLAT_PRICE, math.inf))
+                   + [["commodity", "gas", "unitsize", b64(gas_unitsize, "float")]])
+    assert _obj(steps) == pytest.approx(_obj(flat["uniform"]), rel=1e-9)
+    trade = _v_trade(_last(steps)).filter(pl.col("c") == "coal")
+    assert trade.height > 0 and float(trade["value"].sum()) > 0.0
+
+
 def test_ladder_objective_coefficient_carries_branch_weight(tmp_path_factory) -> None:
     """The objective coefficient of v_trade[c,n,d,i] is cu · price_i · inflation_op / period_share · bw[d]."""
     prices = {"1": 10.0, "2": 30.0}
@@ -276,13 +290,13 @@ def test_branch_periods_inherit_realized_mwh_carry(tmp_path_factory, binding_q, 
     (the running cross-roll "already bought" total), the same way it already gives it the anchor's
     ``p_period_share`` / ``p_f_d_k`` (#89) -- #59.
 
-    The carrier is a solve-handoff carrier, not a DB-authored one, so a "next roll" is simulated by
+    The carried total comes from the run, not from the database, so a "next roll" is simulated by
     authoring it directly on an already-solved single solve's FlexData: ``build()`` builds the LP
     straight from the FlexData it is given, with no re-derivation (the same technique
     ``test_ladder_objective_coefficient_carries_branch_weight`` uses to inspect objective coefficients).
 
     TEST authors the carry at the anchor (``period1``) only -- the shape
-    ``_extract_cumulative_commodity`` actually produces, since the realized branch keeps the real
+    ``commodity_realized_increment`` actually produces, since the realized branch keeps the real
     period name (#59).  REF authors the SAME carry directly at every period, branches included -- the
     shape a branch would need to see its remaining budget reduced the same way the anchor's is.  Before
     the fix, a branch's carry falls through to 0 (full, un-reduced cap) in TEST while REF's branch has
@@ -323,21 +337,18 @@ def test_branch_periods_inherit_realized_mwh_carry(tmp_path_factory, binding_q, 
 
 
 def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
-    """``_extract_cumulative_commodity`` / ``_extract_cum_sim_hours`` must contribute nothing of their
-    own when THIS solve is the parent of an auto-spawned realized-dispatch sibling (#59 fix 3): the
-    sibling re-solves the same realized hours for real right after it and carries that forward instead
-    (``_run_model``'s ``ROLL_FORWARD_FIELDS`` routes the sibling's prior from its own previous sibling
-    roll, never from this parent) -- adding this parent's own (degenerate, weight-0) contribution on top
-    would count those hours twice.
+    """The ladder purchases and simulated hours a solve realizes go to the run's realized timeline, except when the
+    solve is the parent of an auto-spawned realization sibling (#59 fix 3): the sibling solves the same realized
+    hours for real right after it and writes them; adding the parent's own (degenerate, weight-0) part on top would
+    count those hours twice.
 
     Hand-computed oracle (not copied from the function under test): with step_duration 10h at each of
     two steps and only the first realized, ``this_roll = v * unitsize * (realized_hours / horizon_hours)
-    = 5.0 * 1.0 * (10 / 20) = 2.5``; combined with a prior carry of 7.0 that is ``7.0 + 2.5 = 9.5``.
+    = 5.0 * 1.0 * (10 / 20) = 2.5``; on top of 7.0 MWh realized earlier that is ``7.0 + 2.5 = 9.5``, and
+    the hours ``3 + 10 = 13``.
     """
-    from flextool.engine.preprocess.flex_data._handoff_commodity import (
-        _extract_cum_sim_hours,
-        _extract_cumulative_commodity,
-    )
+    from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
+    from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
 
     class _NoProvider:
         def has(self, name: str) -> bool:
@@ -366,33 +377,27 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
             {"d": ["period1", "period1"], "t": ["t1", "t2"], "value": [10.0, 10.0]})),
         realized_dispatch=pl.DataFrame({"period": ["period1"], "step": ["t1"]}),
     )
-    prior_handoff = SimpleNamespace(
-        cumulative_commodity=pl.DataFrame(
-            {"commodity": ["coal"], "tier": [1], "period": ["period1"], "p_ladder_cum_realized_mwh": [7.0]}),
-        cum_sim_hours=pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
-    )
-    sol = _FakeSol(v_trade)
-    sd = Path("/nonexistent")
+    earlier = {
+        "commodity": pl.DataFrame({"commodity": ["coal"], "tier": ["1"], "period": ["period1"],
+                                   "p_ladder_cum_realized_mwh": [7.0]}),
+        "sim_hours": pl.DataFrame({"period": ["period1"], "p_ladder_cum_sim_hours": [3.0]}),
+    }
 
-    def _carried_mwh(is_dispatch_sibling_parent: bool) -> float:
-        df = _extract_cumulative_commodity(
-            sol, sd, prior_handoff=prior_handoff, flex_data=flex_data, provider=_NoProvider(),
-            is_dispatch_sibling_parent=is_dispatch_sibling_parent)
-        row = df.filter((pl.col("commodity") == "coal") & (pl.col("period") == "period1"))
-        return float(row["p_ladder_cum_realized_mwh"][0])
+    def _totals(sibling_parent: bool) -> tuple[float, float]:
+        timeline = RealizedTimeline(lambda d, t, dur: Cell(d, 0, 10.0 * (int(t[1:]) - 1), dur))
+        timeline.start("earlier")
+        for quantity, frame in earlier.items():
+            timeline.write_total(quantity, frame)
+        timeline.start("roll")
+        write_realized_totals(timeline, sol=_FakeSol(v_trade), flex_data=flex_data, provider=_NoProvider(),
+                              work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)
+        mwh = timeline.total("commodity").filter(pl.col("period") == "period1")["p_ladder_cum_realized_mwh"][0]
+        hours = timeline.total("sim_hours").filter(pl.col("period") == "period1")["p_ladder_cum_sim_hours"][0]
+        return float(mwh), float(hours)
 
-    def _carried_hrs(is_dispatch_sibling_parent: bool) -> float:
-        df = _extract_cum_sim_hours(
-            sd, prior_handoff=prior_handoff, flex_data=flex_data, provider=_NoProvider(),
-            is_dispatch_sibling_parent=is_dispatch_sibling_parent)
-        row = df.filter(pl.col("period") == "period1")
-        return float(row["p_ladder_cum_sim_hours"][0])
-
-    assert _carried_mwh(False) == pytest.approx(9.5, abs=0.0)
-    assert _carried_hrs(False) == pytest.approx(13.0, abs=0.0)
-    # The dispatch-sibling parent adds nothing of its own: the carry stays exactly the prior's.
-    assert _carried_mwh(True) == pytest.approx(7.0, abs=0.0)
-    assert _carried_hrs(True) == pytest.approx(3.0, abs=0.0)
+    assert _totals(False) == (pytest.approx(9.5, abs=0.0), pytest.approx(13.0, abs=0.0))
+    # The realization sibling's parent adds nothing of its own: the totals stay exactly the earlier ones.
+    assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(3.0, abs=0.0))
 
 
 # ---------------------------------------------------------------------------
@@ -593,13 +598,25 @@ FUEL_ENTITIES = [["commodity", "fuel", None], ["node", "fuel_node", None],
                  ["commodity__node", ["fuel", "fuel_node"], None], ["unit__inputNode", ["thermal", "fuel_node"], None]]
 
 
+def _on_stages(rows: list, solve: str) -> list:
+    """The ``solve`` rows of *solve* in *rows* given to both stages of the market design that data version 88 makes of
+    a ``separate_dispatch`` solve (``tests.engine._unit_db.as_market_design``), the other rows as they are."""
+    out = []
+    for r in rows:
+        if r[:2] == ["solve", solve]:
+            out += [["solve", f"{solve}{suffix}", *r[2:]] for suffix in ("_uc", "_dispatch")]
+        else:
+            out.append(r)
+    return out
+
+
 def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> dict:
-    """``stoch_two_period.json`` as a rolling ``separate_dispatch`` solve (horizon = jump = 3 h, one roll per period)
+    """``stoch_two_period.json`` as the market design of a rolling ``separate_dispatch`` solve (data version 88: the
+    stages ``stoch_2p_uc`` and ``stoch_2p_dispatch``, horizon = jump = 3 h, one roll per period)
     with a forecast fan revealed at the start of each period (realized designation + forecasts high/low), and the
     thermal unit burning ``fuel`` bought on a cumulative ladder (tier 1 at 5 up to ``quantity``, tier 2 at 7
-    unlimited).  Since 4.7.0 the first solve of each roll of a rolling ``separate_dispatch`` solve fans out at the
-    roll's start (a rolling ``within_solve`` roll whose horizon is its jump has no forecasts); its realization roll
-    reads the ``realized`` wind series, made at t0001 with the ``high`` values (0.6 in p2035, 0.5 in p2040).  Every
+    unlimited).  Each roll of the stochastic stage fans out at the roll's start (a rolling ``within_solve`` roll whose
+    horizon is its jump has no forecasts); the realization stage's roll reads the ``realized`` wind series, made at t0001 with the ``high`` values (0.6 in p2035, 0.5 in p2040).  Every
     series is also made at t0004 over p2040 with the same values, so the fan of the p2040 roll reads a forecast made
     at its own start for its whole horizon (item 307)."""
     def at(step: str, realized: str, weight: float) -> dict:
@@ -620,8 +637,9 @@ def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> d
 
     wind = {"index_type": "str", "data": [["high", series(0.6, 0.5)], ["low", series(0.2, 0.1)],
                                           ["realized", series(0.6, 0.5)]]}
+    from tests.engine._unit_db import as_market_design
+
     values = [["solve", "stoch_2p", "solve_mode", b64("rolling_window", "str")],
-              ["solve", "stoch_2p", "dispatch_realization_method", b64("separate_dispatch", "str")],
               ["profile", "wprof", "profile", b64(wind, "map")],
               ["solve", "stoch_2p", "rolling_solve_horizon", b64(3.0, "float")],
               ["solve", "stoch_2p", "rolling_solve_jump", b64(3.0, "float")],
@@ -629,8 +647,9 @@ def _two_period_rolling_ladder(tmp_path_factory, alt: str, quantity: float) -> d
               ["node", "fuel_node", "node_type", b64("commodity", "str")],
               ["commodity", "fuel", "price_method", b64("price_ladder_cumulative", "str")],
               ["commodity", "fuel", "price_ladder_cumulative", b64(tiers, "map")]]
-    url, scen = make_db(tmp_path_factory, alt=alt, values=values, entities=FUEL_ENTITIES,
-                        base_chain=TWO_PERIOD_CHAIN, fixture_json=TWO_PERIOD_JSON)
+    url, scen = make_db(tmp_path_factory, alt=alt, values=_on_stages(values, "stoch_2p"), entities=FUEL_ENTITIES,
+                        base_chain=TWO_PERIOD_CHAIN, fixture_json=TWO_PERIOD_JSON,
+                        mutate=lambda d: as_market_design(d, "stoch_2p"))
     return run(tmp_path_factory, url, scen)
 
 
@@ -661,13 +680,13 @@ def test_rolling_path_tier_cap_counts_finished_periods(tmp_path_factory) -> None
 
     quantity = 1.0e5
     steps = _two_period_rolling_ladder(tmp_path_factory, "ladder_two_period_roll", quantity)
-    bought0 = _v_trade(steps["stoch_2p__realized_dispatch_roll_0"]).filter(
+    bought0 = _v_trade(steps["stoch_2p_dispatch_roll_0"]).filter(
         (pl.col("c") == "fuel") & (pl.col("i") == "1"))
     assert set(bought0["d"]) == {"p2035"}
     r0 = float(bought0["value"].sum())
     assert r0 == pytest.approx(quantity * 3 / 8760, rel=1e-9)
 
-    fd = steps["stoch_2p_roll_1"].flex_data
+    fd = steps["stoch_2p_uc_roll_1"].flex_data
     assert "p2035" not in set(utf8(fd.period_in_use_set)["d"])
     assert set(utf8(fd.d_leaf).iter_rows()) == set(utf8(_hand_d_leaf(fd, "p2040")).iter_rows())
 
@@ -756,17 +775,16 @@ def _weekly_wind() -> list:
 
 
 def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
-    """A rolling ``separate_dispatch`` solve of one roll (horizon = jump = 168 h): its first solve is that of the
-    single ``separate_dispatch`` solve of the same week: the same scenario paths, and the same per-path cumulative
-    tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
+    """The market design of a rolling ``separate_dispatch`` solve (data version 88) with stages of one roll (horizon =
+    jump = 168 h): its stochastic stage's roll is that of the design with single-solve stages over the same week: the
+    same scenario paths, and the same per-path cumulative tier cap and CO2 total cap rows.  (Since 4.7.0 a rolling ``within_solve`` roll whose horizon is its jump has no
     forecasts.)  The wind of every branch is given as one series made at t0001 over the whole week (the fixture's
     series, joined), the only analysis time of the fan, which the realization rolls read too."""
     from tests.engine._lp_rows import row_bounds
-    from tests.engine._unit_db import last_stochastic, without_realization
+    from tests.engine._unit_db import as_market_design
 
     entities = [["group", "co2_limit", None], ["group__node", ["co2_limit", "gas_market"], None]]
     values = (_gas_ladder("price_ladder_cumulative", 1.0e6) + [_single_reveal_branches(), _weekly_wind()]
-              + [["solve", ROLL_SOLVE, "dispatch_realization_method", b64("separate_dispatch", "str")]]
               + [["commodity", "gas", "co2_content", b64(0.2, "float")],
                  ["group", "co2_limit", "co2_method", b64("total", "str")],
                  ["group", "co2_limit", "co2_max_total", b64(1.0e7, "float")]])
@@ -775,12 +793,13 @@ def test_one_roll_fan_equals_single_solve_fan(tmp_path_factory) -> None:
     single = [["solve", ROLL_SOLVE, "solve_mode", b64("single_solve", "str")]]
     fds, names = {}, {}
     for alt, extra in (("fan_one_roll", one_roll), ("fan_single", single)):
-        url, scen = make_db(tmp_path_factory, alt=alt, values=values + extra, entities=entities,
-                            base_chain=CHAIN_ROLL, fixture_json=STOCHASTICS_JSON)
+        url, scen = make_db(tmp_path_factory, alt=alt, values=_on_stages(values + extra, ROLL_SOLVE),
+                            entities=entities, base_chain=CHAIN_ROLL, fixture_json=STOCHASTICS_JSON,
+                            mutate=lambda d: as_market_design(d, ROLL_SOLVE))
         steps = run(tmp_path_factory, url, scen)
-        names[alt] = list(without_realization(steps))
-        fds[alt] = last_stochastic(steps).flex_data
-    assert names == {"fan_one_roll": [f"{ROLL_SOLVE}_roll_0"], "fan_single": [ROLL_SOLVE]}
+        names[alt] = list(steps)
+        fds[alt] = steps[f"{ROLL_SOLVE}_uc_roll_0"].flex_data
+    assert names == {alt: [f"{ROLL_SOLVE}_uc_roll_0", f"{ROLL_SOLVE}_dispatch_roll_0"] for alt in names}
 
     def leaves(fd) -> set:
         return set(utf8(fd.d_leaf).iter_rows())

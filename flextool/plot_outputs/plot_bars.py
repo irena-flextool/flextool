@@ -9,7 +9,9 @@ from flextool.plot_outputs.legend_helpers import (
     _format_legend_labels, _should_show_legend,
     build_shared_color_map,
 )
-from flextool.plot_outputs.color_template import order_labels_by_template
+from flextool.plot_outputs.color_template import (
+    composite_display_label, is_composite_category, order_labels_by_template,
+)
 from flextool.plot_outputs.axis_helpers import (
     _subplot_axis_bounds, _apply_subplot_label, _estimate_value_nbins,
     _ylabel_axes_x,
@@ -19,6 +21,7 @@ from flextool.plot_outputs.subplot_helpers import (
     _sort_subs,
 )
 from flextool.plot_outputs.plot_bars_detail import (
+    BAR_GAP, BAR_HEIGHT, GROUP_GAP, REFERENCE_BAR_THICKNESS, SOLO_BAR_THICKNESS,
     _plot_grouped_bars, _plot_stacked_bars, _plot_simple_bars,
 )
 
@@ -26,17 +29,7 @@ from flextool.plot_outputs.plot_bars_detail import (
 CHAR_WIDTH = 0.081          # Approximate width per character at font-size 9
 LEFT_PAD = 0.25             # Left edge padding
 RIGHT_PAD = 0.35            # Right margin for value-axis tick labels
-BAR_HEIGHT = 0.24           # Minimum row slot height (font-driven baseline)
-# Bar thickness is fixed per row regardless of how many bars share the row.
-# REFERENCE_BARS_PER_ROW + (n-1) gaps fit exactly into BAR_HEIGHT, so a row
-# of REFERENCE_BARS_PER_ROW bars uses the baseline slot. Fewer bars leave
-# whitespace; more bars grow the slot.
-REFERENCE_BARS_PER_ROW = 4
-BAR_GAP_FRACTION = 0.10            # gap between adjacent bars = 10% of bar thickness
-SOLO_BAR_THICKNESS_MULT = 2.0      # one-bar-per-row case (no grouping → no legend needed for groups)
-_REF_DENOM = REFERENCE_BARS_PER_ROW + (REFERENCE_BARS_PER_ROW - 1) * BAR_GAP_FRACTION
-REFERENCE_BAR_THICKNESS = BAR_HEIGHT / _REF_DENOM   # ≈ 0.0558 in
-SOLO_BAR_THICKNESS = REFERENCE_BAR_THICKNESS * SOLO_BAR_THICKNESS_MULT  # ≈ 0.1116 in
+# The bar geometry (BAR_HEIGHT, the bar thickness and the gaps) is defined in plot_bars_detail.
 # When value labels are drawn on GROUPED bars (several bars — and several
 # labels — share one slot), the thin reference bar thickness leaves the
 # numeric labels too close together (center-to-center pitch ~0.44x the label
@@ -109,6 +102,17 @@ def _reattach_constant_levels(df_sub, sub, sub_names: list[str], all_consumed: b
             {val: df_sub}, axis=1, names=[name] + list(df_sub.columns.names),
         )
     return df_sub
+
+
+def _negative_only_labels(df_sub: pd.DataFrame, stack_level_names: list) -> set[str]:
+    """The stack legend labels (``' | '``-joined, as the bar legend writes them) of *df_sub* whose values are all
+    zero or below."""
+    if not isinstance(df_sub.columns, pd.MultiIndex) or not stack_level_names:
+        return set()
+    stack = df_sub.columns.to_frame(index=False)[list(stack_level_names)]
+    labels = _format_legend_labels([tuple(row) if len(row) > 1 else row[0] for row in stack.itertuples(index=False)])
+    positive = {lbl for lbl, col in zip(labels, df_sub.columns) if (df_sub[col] > 0).any()}
+    return set(labels) - positive
 
 
 def _truncate_middle(text: str, cap: int = BAR_LABEL_MAX_CHARS) -> str:
@@ -315,13 +319,13 @@ def _compute_bar_layout(
                                     vals = df_sub.xs(s, level=stack_level_names[0], axis=1)
                                 except (KeyError, TypeError):
                                     continue
-                                if (vals.abs() > 1e-6).any().any():
+                                if (vals.abs() > 0).any().any():
                                     items.append(str(s))
                             if not items:
                                 items = [str(s) for s in all_stacks]
                         else:
                             # Single-level columns after subplot extraction
-                            items = [str(c) for c in df_sub.columns if (df_sub[c].abs() > 1e-6).any()]
+                            items = [str(c) for c in df_sub.columns if (df_sub[c].abs() > 0).any()]
                             if not items:
                                 items = [str(c) for c in df_sub.columns]
                     else:
@@ -363,6 +367,41 @@ def _compute_bar_layout(
     )
 
 
+def _horizontal_bar_cell_width(layout: BarLayoutParams, n_cols: int, legend_position) -> float:
+    """Width in inches of one subplot cell of a horizontal-bar figure: category labels and bars, plus the legend
+    when every subplot has one."""
+    cell_width = layout.base_bar_length + layout.total_label_width
+    if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
+        cell_width += layout.legend_width + LEGEND_GAP
+    return cell_width
+
+
+def _horizontal_bar_figure_width(
+    layout: BarLayoutParams, n_cols: int, legend_position, has_ylabel: bool,
+) -> float:
+    """Width in inches of a horizontal-bar figure with *n_cols* subplot columns (one column: a single subplot)."""
+    left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if has_ylabel else 0)
+    total_width = (_horizontal_bar_cell_width(layout, n_cols, legend_position) * n_cols
+                   + INTER_COL_GAP * max(0, n_cols - 1) + left_edge_pad + RIGHT_PAD)
+    # For 'right' legend (or single column), add legend space once
+    if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
+        total_width += layout.legend_width + LEGEND_GAP
+    return total_width
+
+
+def _vertical_bar_figure_height(layout: BarLayoutParams, n_rows: int, has_xlabel: bool) -> float:
+    """Height in inches of a vertical-bar figure with *n_rows* subplot rows: per row the subplot title, the value
+    axis (``base_bar_length``) and the rotated category labels, the gaps between rows, the figure title, the bottom
+    pad (and x-label), and the part of the legend that is taller than a value axis."""
+    cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
+    content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
+    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    total_height = content_height + TITLE_PAD + bottom_pad
+    if layout.legend_height > 0:
+        total_height += max(0, layout.legend_height - layout.base_bar_length)
+    return total_height
+
+
 def _build_bar_figure(
     effective_plots, df, key_name, plot_dir,
     stack_levels, stack_level_names,
@@ -377,8 +416,14 @@ def _build_bar_figure(
     shared_color_map: dict[str, tuple] | None = None,
     skip_data_with_only_zeroes: bool = False,
     color_bar_level: str | None = None,
+    category: str | None = None,
 ) -> plt.Figure | None:
-    """Build a bar-chart Figure and return it (without saving or closing)."""
+    """Build a bar-chart Figure and return it (without saving or closing).
+
+    The legend of a composite color *category* (``nodegroup_flows``) shows readable names without a title
+    (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    """
+    composite = is_composite_category(category)
     # Calculate subplot grid
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
@@ -419,10 +464,11 @@ def _build_bar_figure(
         if n == 1:
             # One bar per label: keep the bar thin even when value labels are
             # on. Their room comes from the (value-label-aware) slot_floor, not
-            # from fattening the bar.
-            return max(slot_floor, SOLO_BAR_THICKNESS)
+            # from fattening the bar.  At least the gap between groups to its neighbours.
+            return max(slot_floor, SOLO_BAR_THICKNESS + GROUP_GAP)
+        # The group's bars with their gaps, and the (larger) gap between groups.
         bar_t = REFERENCE_BAR_THICKNESS * thickness_mult
-        needed = n * bar_t + (n - 1) * BAR_GAP_FRACTION * bar_t
+        needed = n * bar_t + (n - 1) * BAR_GAP + GROUP_GAP
         return max(slot_floor, needed)
 
     def _count_grouped(df_check: pd.DataFrame) -> int:
@@ -451,8 +497,8 @@ def _build_bar_figure(
         """Return bars_only_h for one subplot, applying pruning."""
         df_s = df_sub_raw
         if skip_data_with_only_zeroes:
-            df_s = df_s.loc[:, (df_s.abs() > 1e-6).any(axis=0)]
-            df_s = df_s.loc[(df_s.abs() > 1e-6).any(axis=1)]
+            df_s = df_s.loc[:, (df_s.abs() > 0).any(axis=0)]
+            df_s = df_s.loc[(df_s.abs() > 0).any(axis=1)]
         if df_s.empty:
             return BAR_HEIGHT  # minimum
 
@@ -472,8 +518,8 @@ def _build_bar_figure(
             if df_data.empty:
                 return 0.0
 
-            # Boolean mask: True where |v| > 1e-6 (row has any non-zero).
-            row_has_data = (df_data.abs() > 1e-6).any(axis=1)
+            # Boolean mask: True where |v| > 0 (row has any non-zero; noise is exactly 0 in the results).
+            row_has_data = (df_data.abs() > 0).any(axis=1)
 
             # --- Case A: simple bars ---------------------------------------
             if not grouped_bar_levels:
@@ -540,17 +586,12 @@ def _build_bar_figure(
         fig = None
         axes = [None]
         # Precompute consistent width for single-subplot figures
-        _single_width = layout.base_bar_length + layout.total_label_width + left_edge_pad + RIGHT_PAD
-        if layout.legend_width > 0:
-            _single_width += layout.legend_width + LEGEND_GAP
+        _single_width = _horizontal_bar_figure_width(layout, 1, legend_position, bool(ylabel))
     else:
         if bar_orientation == 'horizontal':
             # --- Horizontal bars: height varies per subplot, width uniform ---
             # Cell width excludes RIGHT_PAD; it is added once at the figure edge
-            cell_width = layout.base_bar_length + layout.total_label_width
-            # Per-cell legend space only for 'all' with multiple columns
-            if layout.legend_width > 0 and legend_position == 'all' and n_cols > 1:
-                cell_width += layout.legend_width + LEGEND_GAP
+            cell_width = _horizontal_bar_cell_width(layout, n_cols, legend_position)
 
             # Organize subplots into rows for top-alignment
             row_data: list[list[tuple[int, float]]] = [[] for _ in range(n_rows)]
@@ -570,10 +611,7 @@ def _build_bar_figure(
                 min_axes_h = min(subplot_sizes)  # smallest subplot
                 legend_excess = max(0, layout.legend_height - min_axes_h + SUBPLOT_VPAD)
                 total_height += legend_excess
-            total_width = cell_width * n_cols + INTER_COL_GAP * max(0, n_cols - 1) + left_edge_pad + RIGHT_PAD
-            # For 'right' legend (or single column), add legend space once
-            if layout.legend_width > 0 and not (legend_position == 'all' and n_cols > 1):
-                total_width += layout.legend_width + LEGEND_GAP
+            total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
 
             fig = Figure(figsize=(total_width, total_height))
 
@@ -622,13 +660,7 @@ def _build_bar_figure(
 
             total_width = max(row_total_widths) if row_total_widths else 1.0
             total_width += left_edge_pad
-            content_height = cell_height * n_rows + INTER_ROW_GAP * max(0, n_rows - 1)
-            total_height = content_height + TITLE_PAD + bottom_pad
-            # Add legend height excess
-            if layout and layout.legend_height > 0:
-                axes_h = layout.base_bar_length
-                legend_excess = max(0, layout.legend_height - axes_h)
-                total_height += legend_excess
+            total_height = _vertical_bar_figure_height(layout, n_rows, bool(xlabel))
 
             fig = Figure(figsize=(total_width, total_height))
 
@@ -654,9 +686,9 @@ def _build_bar_figure(
         if skip_data_with_only_zeroes:
             df_sub = df_sub.copy()
             # Drop all-zero columns (removes empty grouped bars)
-            df_sub = df_sub.loc[:, (df_sub.abs() > 1e-6).any(axis=0)]
+            df_sub = df_sub.loc[:, (df_sub.abs() > 0).any(axis=0)]
             # Drop all-zero rows (removes empty bar positions)
-            df_sub = df_sub.loc[(df_sub.abs() > 1e-6).any(axis=1)]
+            df_sub = df_sub.loc[(df_sub.abs() > 0).any(axis=1)]
 
         # Get unique group combinations from df_sub
         if not expand_axis_levels:
@@ -719,7 +751,7 @@ def _build_bar_figure(
                     df_group = df_group.to_frame()
                 # Per-group row filtering
                 if skip_data_with_only_zeroes:
-                    has_data = (df_group.abs() > 1e-6).any(axis=1)
+                    has_data = (df_group.abs() > 0).any(axis=1)
                     row_items = [v for v in index_order
                                  if v in has_data.index and has_data.loc[v]]
                 else:
@@ -756,7 +788,7 @@ def _build_bar_figure(
                 # the non-empty slot uses the GLOBAL group count to match
                 # what _plot_grouped_bars draws.
                 if skip_data_with_only_zeroes:
-                    pruned = row_data.loc[:, (row_data.abs() > 1e-6).any(axis=0)]
+                    pruned = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
                     if pruned.empty:
                         return BAR_HEIGHT
                 elif row_data.empty:
@@ -764,7 +796,7 @@ def _build_bar_figure(
                 return _slot_height_for_n_grouped(global_n_grouped)
             # Simple bars (no grouping) — unchanged.
             if skip_data_with_only_zeroes:
-                row_data = row_data.loc[:, (row_data.abs() > 1e-6).any(axis=0)]
+                row_data = row_data.loc[:, (row_data.abs() > 0).any(axis=0)]
             if row_data.empty:
                 return BAR_HEIGHT
             return _slot_height_for_n_grouped(1)
@@ -819,11 +851,8 @@ def _build_bar_figure(
                 fig_w = layout.value_axis_width + bars_only_h + RIGHT_PAD
                 if layout.legend_width > 0:
                     fig_w += layout.legend_width + LEGEND_GAP
-                fig_h = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD + TITLE_PAD + bottom_pad
-                legend_excess = 0.0
-                if layout and layout.legend_height > 0:
-                    legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
-                    fig_h += legend_excess
+                fig_h = _vertical_bar_figure_height(layout, 1, bool(xlabel))
+                legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
                 fig = Figure(figsize=(fig_w, fig_h))
                 ax = fig.add_axes([
                     layout.value_axis_width / fig_w,
@@ -982,6 +1011,10 @@ def _build_bar_figure(
                 legend_x = 1 + LEGEND_GAP / axes_width
                 # _plot_stacked_bars and _plot_grouped_bars build legend entries
                 # in the correct visual order — no reversal needed here.
+                if composite:
+                    negative = _negative_only_labels(df_sub, stack_level_names)
+                    labels_leg = [composite_display_label(lbl, negative=lbl in negative) for lbl in labels_leg]
+                    legend_title = None
                 ax.legend(handles, labels_leg, title=legend_title,
                         bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
 
@@ -1135,6 +1168,9 @@ def _build_bar_figure(
         else:
             axes_width = bars_only_h if bars_only_h > 0 else 1.0
         legend_x = 1 + LEGEND_GAP / axes_width
+        if composite:
+            labels_all = [composite_display_label(lbl) for lbl in labels_all]
+            legend_title = None
         ax_legend.legend(handles, labels_all, title=legend_title,
                          bbox_to_anchor=(legend_x, 1), loc='upper left', borderaxespad=0)
 
@@ -1533,6 +1569,7 @@ def build_bar_figures(
             always_include_zero_in_axis,
             layout, shared_color_map, skip_data_with_only_zeroes,
             color_bar_level=color_bar_level,
+            category=category,
         )
         if fig is not None:
             if keep_plot_data:

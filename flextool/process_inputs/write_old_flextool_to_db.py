@@ -790,8 +790,8 @@ def _time_in_years_item(data: OldFlexToolData) -> UnmappedItem | None:
         "the investment and fixed costs, and it will choose other "
         "investments. FlexTool 4 has no input that changes this. To get "
         "FlexTool 2's balance, multiply the investment and fixed costs "
-        "(invest_cost and fixed_cost of the units, connections and storage "
-        f"nodes) by {factor:.4g}; the reported investment and fixed costs are "
+        "(invest_cost and fixed_cost of the units and connections, "
+        f"invest_cost_energy and fixed_cost_energy of the storages) by {factor:.4g}; the reported investment and fixed costs are "
         f"then {factor:.4g} times FlexTool 2's.",
     )
 
@@ -1376,12 +1376,9 @@ def _write_storage_units(
                            (charger_name, storage_node),
                            "ramp_speed_down", ramp_down, alt_name, counters)
 
-        # Charger non-synchronous / inertia on inputNode (the grid side)
+        # Charger inertia on inputNode (the grid side); an input always counts as demand in the non-synchronous
+        # limit, so only the discharger gets is_non_synchronous.
         non_sync = _get_unit_type_param(data, unit, "non synchronous")
-        if non_sync is not None and non_sync == 1:
-            _add_param(db, "unit__inputNode",
-                       (charger_name, output_node),
-                       "is_non_synchronous", "yes", alt_name, counters)
         inertia_const = _get_unit_type_param(data, unit, "inertia constant (mws/mw)")
         _add_param_if_set(db, "unit__inputNode",
                           (charger_name, output_node),
@@ -4126,7 +4123,7 @@ def import_old_flextool_xlsm(
 
         if migrate:
             logger.info("Migrating %s to the current schema version", target_db_url)
-            migrate_database(target_db_url)
+            migrate_database(target_db_url, keep_copy=not initialised_here)
             if initialised_here or purge:
                 with open_database_mapping(target_db_url) as db:
                     report.markers_removed = sorted(

@@ -7,7 +7,7 @@ Hand-built model (on ``tests/fixtures/tests.json``, alternative ``init`` only: o
 cut to two 1-h steps; never a checked-in ``.sqlite``): node ``elec`` with a demand of 100 MW, commodity node
 ``fuel`` at 20 CUR/MWh, unit ``g1`` fuel -> elec (existing 100 MW, ``min_load_efficiency`` with efficiency 0.5,
 efficiency_at_min_load 0.4, min_load 0.5, binary startup, min_uptime 2 h, ramp_method both with ramp_speed 0.005 per minute and
-ramp_cost 1 on its output), an ``exact`` connection ``c1`` elec -> elec2 (100 MW) with a 10 MW demand at ``elec2``,
+ramp_cost 1 on its output), an ``exclusive_mip`` connection ``c1`` elec -> elec2 (100 MW) with a 10 MW demand at ``elec2``,
 and the user constraint ``c_online`` (units online of g1 ≥ 0.5).
 
 Hand values (design solve_relaxation_design.md, implementation brief WP1 test 3, independent of the code): with
@@ -75,7 +75,7 @@ def _base_values(demand: float = 100.0) -> list:
             ["node", "fuel", "node_type", _s("commodity")], ["commodity", "fuelc", "price", _f(20.0)],
             ["unit", "g1", "conversion_method", _s("min_load_efficiency")], ["unit", "g1", "efficiency", _f(0.5)],
             ["unit", "g1", "efficiency_at_min_load", _f(0.4)], ["unit", "g1", "min_load", _f(0.5)],
-            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer_fix_in_uc")]]
+            ["unit", "g1", "existing", _f(100.0)], ["unit", "g1", "startup_method", _s("integer")]]
 
 
 def _full_entities() -> list:
@@ -92,7 +92,7 @@ def _full_values(unit_level: str | None = None) -> list:
         [out, ["g1", "elec"], "ramp_method", _s("both")], [out, ["g1", "elec"], "ramp_speed_up", _f(0.005)],
         [out, ["g1", "elec"], "ramp_speed_down", _f(0.005)], [out, ["g1", "elec"], "ramp_cost", _f(1.0)],
         ["node", "elec2", "node_type", _s("balance")], ["node", "elec2", "inflow", _f(-10.0)],
-        ["connection", "c1", "existing", _f(100.0)], ["connection", "c1", "transfer_method", _s("exact")],
+        ["connection", "c1", "existing", _f(100.0)], ["connection", "c1", "transfer_method", _s("exclusive_mip")],
         ["unit", "g1", "constraint_online_coeff",
          b64({"index_type": "str", "index_name": "constraint", "data": [["c_online", 1.0]]}, "map")],
         ["constraint", "c_online", "sense", _s("greater_than")], ["constraint", "c_online", "constant", _f(0.5)]]
@@ -260,8 +260,6 @@ def test_field_lists_cover_the_unit_fields(tmp_path_factory) -> None:
         "p_process_sink_max_capacity_coef",  # a capacity cap, not a min limit
         "ed_cumulative_min_capacity", "pd_group_cumulative_min_capacity",  # investment limits
         "process_piecewise_needs_online",  # a property of the curve (the efficiency rises from its first point)
-        "process_online_fix_in_uc",  # a property of startup_method; its readers intersect it with the online sets
-        "na_online_fix_in_uc",  # a solve-level flag (the non-anticipativity role), not a unit field
     }
     cleared = set(RAMP_FIELDS + MIN_LOAD_FIELDS + MIN_TIME_FIELDS + ONLINE_FIELDS)
     pattern = re.compile(r"online|uptime|downtime|ramp|minload|min_load|exact|startup|min_capacity|mintime|integer")

@@ -8,8 +8,10 @@ end of life, never extended).  Warning: both given on an entity without ``lifeti
 reaches an end of life).  Both given with a lifetime: silent.
 
 Database: ``tests/fixtures/tests.json`` + one override alternative on ``init, west, coal`` (coal_plant: existing
-500 MW, no lifetime_technical, no lifetime_method: the default reinvest_automatic); the cases set lifetime_method
-reinvest_choice unless they check the reinvest_automatic error.  Messages are the expected text, written by hand.
+500 MW, no lifetime_technical, no lifetime_method: the default reinvest_choice); the cases set lifetime_method
+reinvest_choice unless they check the reinvest_automatic error, whose default case sets the definition default of
+unit.lifetime_method to reinvest_automatic (a database whose default the user changed).  Messages are the
+expected text, written by hand.
 """
 from __future__ import annotations
 
@@ -101,7 +103,19 @@ def test_extension_of_reinvest_automatic_capacity_is_an_error(tmp_path_factory, 
               ["unit", "coal_plant", "lifetime_technical", _f(10.0)]]
     if method is not None:
         values.append(["unit", "coal_plant", "lifetime_method", b64(method, "str")])
-    msg = _error(tmp_path_factory, alt, values)
+    url, scenario = make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN)
+    if method is None:
+        from spinedb_api import to_database
+
+        from flextool.update_flextool.db_handle import open_database_mapping
+        with open_database_mapping(url) as db:
+            pdef = db.get_item("parameter_definition", entity_class_name="unit", name="lifetime_method")
+            raw, typ = to_database("reinvest_automatic")
+            db.update_parameter_definition(id=pdef["id"], default_value=raw, default_type=typ)
+            db.commit_session("unit.lifetime_method defaults to reinvest_automatic")
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(url, scenario)
+    msg = str(err.value)
     default = "" if method is not None else " (the default)"
     assert msg == PREFIX + (
         "unit 'coal_plant' has life_extension_cost and life_extension_years but lifetime_method reinvest_automatic"

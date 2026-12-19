@@ -9,7 +9,7 @@ a time-varying ``random_seed`` lets HiGHS pick different code paths between
 runs.  For LPs with multiple optimal vertices that flips which optimum is
 returned, which in turn flips golden-file comparisons (e.g. the
 ``coal_wind_ev`` / ``network_coal_wind_reserve_co2_capacity_margin``
-scenarios in ``test_scenarios.py``).
+scenarios in ``tests/test_scenarios_*.py``).
 
 Pinned:
 
@@ -50,7 +50,7 @@ These propagate through the orchestrator's HiGHS-options builders to the
 :mod:`flextool.engine.solve._orchestration` (both the warm path and the
 cold path).  This is the actual control point — ``tests/highs.opt`` is
 copied into the bin-dir fixture for CLI-style runs but is NOT read by
-``polar_high.Problem`` (which is what ``test_scenarios.py`` drives via
+``polar_high.Problem`` (which is what ``tests/_scenario_cases.py`` drives via
 ``run_chain_from_db``).
 """
 from __future__ import annotations

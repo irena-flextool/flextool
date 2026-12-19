@@ -40,15 +40,18 @@ from tkinter import ttk
 import numpy as np
 import yaml
 
+from flextool import project_paths
+from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.scenario_comparison.plot_settings_seed import dump_plot_settings
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
 
 # Entity classes, in the order they should appear as tabs.
-_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node")
+_ENTITY_CLASSES = ("nodeGroup", "flowGroup", "unit", "connection", "node", "storage")
 # Category subsections, in tab order.
-_CATEGORY_SECTIONS = ("costs", "capacity", "node_flows", "nodegroup_flows", "dispatch", "ramp_envelope")
+_CATEGORY_SECTIONS = ("costs", "capacity", "node_flows", "storage_flows", "nodegroup_flows", "dispatch",
+                      "ramp_envelope_bands")
 
 # The ``("categories", "dispatch")`` category is ENGINE-FIXED order (see the
 # module docstring for the stack): its special columns are pinned by the
@@ -526,28 +529,9 @@ class ColorPickerDialog(tk.Toplevel):
         self.bind("<Return>", lambda _e: self._on_ok())
         self.bind("<Escape>", lambda _e: self._on_cancel())
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
-        self._grab_when_viewable()
-
-    def _grab_when_viewable(self) -> None:
-        """Acquire the modal grab as soon as the window is mapped.
-
-        ``grab_set`` on a not-yet-mapped Toplevel raises ``"grab failed:
-        window not viewable"`` under some window managers (the Toplevel is
-        created but the WM hasn't mapped it yet).  Retry on the Tk event
-        loop until it maps, then take keyboard focus on OK (the Enter
-        target).  Guarded against a window destroyed before it ever mapped.
-        """
-        if not self.winfo_exists():
-            return
-        try:
-            self.grab_set()
-        except tk.TclError:
-            self.after(20, self._grab_when_viewable)
-            return
-        try:
-            self._ok_button.focus_set()
-        except tk.TclError:
-            pass
+        # The modal grab once the window is mapped, then the keyboard focus on OK (the Enter target).
+        self._grab = ModalGrab(self, focus=lambda: self._ok_button)
+        self._grab.start()
 
     # ── Link logic ────────────────────────────────────────────────
     def _on_pos_change(self, hex_str: str) -> None:
@@ -683,7 +667,7 @@ class PlotSettingsPicker(tk.Toplevel):
         # Add-only; Cancel still restores the on-disk text untouched.
         self._merge_scenarios_from_folders()
         # Fill the category sections the project file lacks (a file seeded
-        # before e.g. ``ramp_envelope`` existed) from the bundled default, so
+        # before e.g. ``ramp_envelope_bands`` existed) from the bundled default, so
         # their colors are editable.  Add-only; Cancel restores the file.
         self._merge_categories_from_default()
         # Populate the entity sections from the input DB(s) ∪ the dispatch
@@ -1016,7 +1000,7 @@ class PlotSettingsPicker(tk.Toplevel):
         """Populate the left category selector and the right entity trees.
 
         Entity-class categories (nodeGroup / flowGroup / unit / connection /
-        node) are ALWAYS shown — even when empty — so it is visible that a
+        node / storage) are ALWAYS shown — even when empty — so it is visible that a
         class has no entities (the on-open discovery seeds any it can).  The
         scenarios category is ALWAYS shown too, and last.  Category
         subsections appear only when present.  The first category (nodeGroup)
@@ -1232,11 +1216,9 @@ class PlotSettingsPicker(tk.Toplevel):
         """
         if self._divider_font is None:
             try:
-                import tkinter.font as tkfont
+                from flextool.gui.ui_metrics import derived_font
 
-                base = tkfont.nametofont("TkDefaultFont")
-                self._divider_font = tkfont.Font(**base.actual())
-                self._divider_font.configure(slant="italic")
+                self._divider_font = derived_font(tree, "TkDefaultFont", slant="italic")
             except tk.TclError:
                 self._divider_font = ""  # sentinel: font unavailable
         opts = {"background": "#c8d4e0", "foreground": "#1a1a1a"}
@@ -1761,7 +1743,7 @@ class PlotSettingsPicker(tk.Toplevel):
             if not db_dir.is_dir():
                 continue
             for path in sorted(db_dir.glob("*.sqlite")):
-                if path.is_file():
+                if path.is_file() and project_paths.is_used(path):
                     urls.append(sqlite_url_string(path))
         return urls
 
@@ -1773,7 +1755,7 @@ class PlotSettingsPicker(tk.Toplevel):
         them verbatim makes picker-set colors line up with the plot labels.
         ``_``-prefixed manifest dirs are skipped; order is stable (sorted).
         """
-        parquet_dir = self._settings_path.parent / "output_parquet"
+        parquet_dir = project_paths.parquet_dir(self._settings_path.parent)
         if not parquet_dir.is_dir():
             return []
         return [
@@ -1810,7 +1792,7 @@ class PlotSettingsPicker(tk.Toplevel):
         ``schemas/default_plot_settings.yaml`` (add-only — a section the file
         has, even an empty one, and its colors are never touched).  Called on
         open, like :meth:`_merge_scenarios_from_folders`, so a project whose
-        file predates a section (e.g. ``ramp_envelope``) can edit its colors.
+        file predates a section (e.g. ``ramp_envelope_bands``) can edit its colors.
         """
         from flextool.plot_outputs.color_template import load_color_template
 
@@ -1845,6 +1827,8 @@ class PlotSettingsPicker(tk.Toplevel):
           classifies the discovered names into ``nodeGroup`` / ``flowGroup`` /
           ``unit`` / ``connection`` (processGroup ``group_aggregate`` names —
           e.g. ``Fossil`` — land in ``flowGroup``), unioned across folders;
+          the built-in storages the dispatch draws (``storage_node_flow_dt_ee``)
+          land in ``storage``;
         * :meth:`_accumulate_dispatch_std` runs
           :func:`~flextool.scenario_comparison.dispatch_data.prepare_dispatch_data`
           per dispatch node_group and records a per-entity std dev (max across
@@ -1858,14 +1842,26 @@ class PlotSettingsPicker(tk.Toplevel):
         scenario folders, unreadable parquet, a scenario with no dispatch
         groups, and per-node_group prepare failures are all skipped — never
         raising.  Returns ``({class -> names}, {entity -> std})`` with empty
-        sets/map when nothing is discoverable.
+        sets/map when nothing is discoverable.  The result is computed once per
+        window (the on-open merge and the flowGroup display filter both read it).
         """
-        parquet_dir = self._settings_path.parent / "output_parquet"
+        cached = getattr(self, "_dispatch_sources", None)
+        if cached is not None:
+            return cached
+        self._dispatch_sources = self._read_dispatch_sources()
+        return self._dispatch_sources
+
+    def _read_dispatch_sources(
+        self,
+    ) -> tuple[dict[str, set[str]], dict[str, float]]:
+        """The discovery of :meth:`_discover_dispatch_sources`, from the output parquet."""
+        parquet_dir = project_paths.parquet_dir(self._settings_path.parent)
         per_class: dict[str, set[str]] = {
             "nodeGroup": set(),
             "flowGroup": set(),
             "unit": set(),
             "connection": set(),
+            "storage": set(),
         }
         std_by_entity: dict[str, float] = {}
         if not parquet_dir.is_dir():
@@ -1902,6 +1898,11 @@ class PlotSettingsPicker(tk.Toplevel):
                 discovered = {}
             for cls in per_class:
                 per_class[cls].update(discovered.get(cls, []))
+            storage_flow = getattr(results, "storage_node_flow_dt_ee", None)
+            if storage_flow is not None and "storage" in storage_flow.columns.names:
+                per_class["storage"].update(
+                    str(name) for name in storage_flow.columns.unique(level="storage")
+                )
             self._accumulate_dispatch_std(
                 mappings, results, scenario, std_by_entity,
             )
@@ -1930,6 +1931,7 @@ class PlotSettingsPicker(tk.Toplevel):
         ):
             return
 
+        from flextool.plot_outputs.color_template import _extract_dispatch_entity_name
         from flextool.scenario_comparison.dispatch_data import (
             prepare_dispatch_data,
         )
@@ -1949,11 +1951,8 @@ class PlotSettingsPicker(tk.Toplevel):
             if df_dispatch is None or df_dispatch.empty:
                 continue
             for col in df_dispatch.columns:
-                base = str(col)
-                for suffix in ("_pos", "_neg"):
-                    if base.endswith(suffix):
-                        base = base[: -len(suffix)]
-                        break
+                # The entity of the column (without its _pos / _neg split and its flow suffix, e.g. "line import").
+                base = _extract_dispatch_entity_name(str(col)) or str(col)
                 try:
                     std = float(df_dispatch[col].std())
                 except (TypeError, ValueError):
@@ -2062,7 +2061,7 @@ class PlotSettingsPicker(tk.Toplevel):
             )
             if not new_names:
                 continue
-            for name, color in assign_palette_colors(new_names).items():
+            for name, color in assign_palette_colors(new_names, entity_class=cls).items():
                 section[name] = color
             entities[cls] = section
             changed = True

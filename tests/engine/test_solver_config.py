@@ -33,10 +33,11 @@ import sys
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, import_data
+from spinedb_api import Map, import_data
 from spinedb_api.filters.scenario_filter import (
     apply_scenario_filter_to_subqueries,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(TESTS_DIR) not in sys.path:
@@ -93,7 +94,7 @@ def _inject_param_values(
         (ec, en, pn, py_val, INJECT_ALTERNATIVE)
         for ec, en, pn, py_val in values
     ]
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         count, errors = import_data(
             db,
             parameter_values=rows,
@@ -104,7 +105,7 @@ def _inject_param_values(
 
 
 def _load_solve_config(url: str) -> SolveConfig:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, SCENARIO)
         return SolveConfig.load_from_db(
             db, logging.getLogger("test.solver_config")

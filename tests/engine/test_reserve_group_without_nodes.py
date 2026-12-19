@@ -53,8 +53,7 @@ def _model(*, spin: bool, main: bool) -> tuple[list, list]:
         rel = ["primary", "up", "g1", "elec"]
         entities += [["group", "main", None], ["group__node", ["main", "elec"], None],
                      ["reserve__upDown__group", MAIN, None], ["reserve__upDown__unit__node", rel, None]]
-        values += _reserve(MAIN) + [["reserve__upDown__unit__node", rel, "is_enabled", _s("yes")],
-                                    ["reserve__upDown__unit__node", rel, "max_share", _f(1.0)],
+        values += _reserve(MAIN) + [["reserve__upDown__unit__node", rel, "max_share", _f(1.0)],
                                     ["reserve__upDown__unit__node", rel, "reliability", _f(1.0)]]
     return entities, values
 

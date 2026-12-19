@@ -15,7 +15,8 @@ gets the null backend through the environment, also when the test built that env
 
 The user folders (:func:`redirect`, :func:`forbid_real_user_dirs`): besides ``FLEXTOOL_USER_HOME``, the process
 that runs the session points ``HOME`` (``USERPROFILE`` on Windows), ``XDG_CONFIG_HOME``, ``XDG_CACHE_HOME``,
-``XDG_DATA_HOME``, ``XDG_STATE_HOME``, ``APPDATA`` and ``LOCALAPPDATA`` into one temp folder of the session, which the
+``XDG_DATA_HOME``, ``XDG_STATE_HOME``, ``APPDATA``, ``LOCALAPPDATA`` and ``FLEXTOOL_SOLVER_CONFIG_DIR`` (an
+empty solver option folder) into one temp folder of the session, which the
 xdist workers and every process a test starts inherit: a fallback to the platform's folder (platformdirs,
 ``Path.home()``) lands there too.  The real home and the real FlexTool folders are kept in
 :data:`REAL_HOME_ENV` / :data:`REAL_DIRS_ENV` for the workers.  Windows platformdirs asks the shell for the
@@ -66,7 +67,11 @@ SANDBOX_ENV = "FLEXTOOL_TEST_SANDBOX"
 _SANDBOX_VARIABLES = (("HOME", "home"), ("XDG_CONFIG_HOME", "home/.config"), ("XDG_CACHE_HOME", "home/.cache"),
                       ("XDG_DATA_HOME", "home/.local/share"), ("XDG_STATE_HOME", "home/.local/state"),
                       ("APPDATA", "home/AppData/Roaming"), ("LOCALAPPDATA", "home/AppData/Local"),
-                      *((("USERPROFILE", "home"),) if sys.platform == "win32" else ()))
+                      *((("USERPROFILE", "home"),) if sys.platform == "win32" else ()),
+                      # An empty solver option folder named for every run: the runs of a test take FlexTool's
+                      # packaged option files, as on CI, never the ``solver_config/`` of the folder pytest runs in
+                      # (a developer's checkout may hold one, e.g. with a looser mip_rel_gap).
+                      ("FLEXTOOL_SOLVER_CONFIG_DIR", "solver_config"))
 #: The folders of the real home that no FlexTool user folder of a test may lie under.
 _REAL_HOME_CONFIG_DIRS = (".config", ".cache", ".local", "Library", "AppData")
 
@@ -335,24 +340,17 @@ def snapshot(dirs: tuple[Path, ...]) -> Snapshot:
     return found
 
 
-def _alive(pid: int) -> bool:
-    if pid == os.getpid():
-        return False
-    try:
-        import psutil
-
-        return psutil.pid_exists(pid)
-    except ImportError:
-        return False
-
-
 def _of_a_running_window(path: str) -> bool:
     """*path* is the runtime context file of a FlexTool process that still runs, or the runtime folder."""
     parent, name = os.path.split(path)
     if name == "runtime":
         return True
     found = _RUNTIME_FILE.match(name)
-    return os.path.basename(parent) == "runtime" and found is not None and _alive(int(found.group(1)))
+    if os.path.basename(parent) != "runtime" or found is None or int(found.group(1)) == os.getpid():
+        return False        # a runtime file of this process: a test left it there
+    from flextool.assistant.runtime_context import writer_running
+
+    return writer_running(Path(path))
 
 
 def changes(before: Snapshot, after: Snapshot) -> list[str]:

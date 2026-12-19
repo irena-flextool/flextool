@@ -16,12 +16,14 @@ import json
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, from_database
+from spinedb_api import from_database
 
+from tests.db_utils import as_node_storage_data
 from tests.engine._unit_db import FLEXTOOL_ROOT, PLANT, RunCache, b64, build
 from tests.engine.test_constraint_constant_period_map import ROLL_LONG_JUMP
 from tests.engine.test_lifetime_shapes import ROLL_CHAIN, STOCH_CHAIN, STOCH_JSON, _lp
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, SINGLE
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TESTS_JSON = FLEXTOOL_ROOT / "tests" / "fixtures" / "tests.json"
 NEW_TO_OLD = {"lifetime_technical": "lifetime", "net_salvage_value": "salvage_value"}
@@ -43,8 +45,9 @@ def _as_version_80(data: dict) -> dict:
     """``data`` (a fixture JSON at version 81) written with the version-80 names: ``lifetime_technical`` is
     ``lifetime`` and ``net_salvage_value`` is ``salvage_value`` (definitions, types and values), ``payback_time`` is
     dropped (definition and types: the migration has to make it; ``data`` has no ``payback_time`` value), the
-    ``lifetime_methods`` member and the values ``no_reinvestment`` are ``no_investment``, and the version is 80."""
-    old = json.loads(json.dumps(data))
+    ``lifetime_methods`` member and the values ``no_reinvestment`` are ``no_investment``, the storages are storage
+    nodes again (the vocabulary before version 85, ``db_utils.as_node_storage_data``), and the version is 80."""
+    old = as_node_storage_data(data)
     new_member, old_member = _packed("no_reinvestment"), _packed("no_investment")
     old["parameter_definitions"] = [[r[0], NEW_TO_OLD.get(r[1], r[1]), *r[2:]] for r in old["parameter_definitions"]
                                     if r[1] != "payback_time"]
@@ -67,7 +70,7 @@ def _as_version_80(data: dict) -> dict:
 
 
 def _schema_and_values(url: str) -> dict:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         return {
             "defs": {(d["entity_class_name"], d["name"]): (d["description"], tuple(d["parameter_type_list"] or ()),
                                                            d["parameter_group_name"], d["parameter_value_list_name"],
@@ -87,17 +90,19 @@ def _schema_and_values(url: str) -> dict:
 def test_v80_database_builds_the_same_lp_after_migration(tmp_path_factory, scenario) -> None:
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_migration import migrate_database
-    from tests.db_utils import json_to_db
+    from tests.db_utils import json_to_db, without_built_in_storages
 
     work = tmp_path_factory.mktemp(f"v81_e2e_{scenario}")
     data = json.loads(TESTS_JSON.read_text(encoding="utf-8"))
     (work / "old.json").write_text(json.dumps(_as_version_80(data)), encoding="utf-8")
     old_url = json_to_db(work / "old.json", work / "old.sqlite")
-    with DatabaseMapping(old_url) as db:
+    with open_database_mapping(old_url) as db:
         assert db.get_items("parameter_definition", entity_class_name="unit", name="lifetime")
         assert not db.get_items("parameter_definition", entity_class_name="unit", name="payback_time")
     migrate_database(old_url)
-    new_url = json_to_db(TESTS_JSON, work / "new.sqlite")
+    # The built-in storages cannot be in a version 80 database (the helper leaves them out): compare without them.
+    (work / "new.json").write_text(json.dumps(without_built_in_storages(data)), encoding="utf-8")
+    new_url = json_to_db(work / "new.json", work / "new.sqlite")
     migrated, direct = _schema_and_values(old_url), _schema_and_values(new_url)
     assert migrated["defs"] == direct["defs"]
     assert migrated["lists"] == direct["lists"]
@@ -143,7 +148,9 @@ def _invest_objective(tmp_path_factory, chain: list[str], payback: float) -> dic
     """``{solve: {v_invest column of coal_plant: objective coefficient}}`` (unscaled build)."""
     values = [["unit", PLANT, name, b64(v, "float")] for name, v in (
         ("invest_cost", 1000.0), ("discount_rate", 0.05), ("fixed_cost", 0.0), ("lifetime_technical", 20.0),
-        ("payback_time", payback))] + [["unit", PLANT, "invest_method", b64("invest_no_limit", "str")]]
+        ("payback_time", payback))] + [["unit", PLANT, "invest_method", b64("invest_no_limit", "str")],
+                                       # the lifetime_method default before data version 86
+                                       ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]]
     steps, _, _ = _RUNS.get(tmp_path_factory, alt=f"payback_{len(chain)}_{int(payback)}", values=values,
                             base_chain=chain)
     out = {}

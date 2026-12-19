@@ -28,7 +28,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 import spinedb_api as api
-from spinedb_api import DatabaseMapping, Map, import_data
+from spinedb_api import Map, import_data
 
 from flextool._resources import package_data_path
 from flextool.representative_periods import force_include
@@ -39,6 +39,7 @@ from flextool.representative_periods.preprocess import (
 )
 from flextool.representative_periods.weights import compute_weight_matrix
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIOD_LENGTH = 24
 N_PERIODS = 6
@@ -96,7 +97,7 @@ def _build_controlled_db(db_path: str) -> str:
     wind_map = Map(keys, wind)
     period_timeset_map = Map(["y2050"], ["placeholder_ts"])
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         count, errors = import_data(
             db,
             alternatives=[(ALT, "controlled wiring fixture")],
@@ -125,7 +126,7 @@ def _read_timeset_map(
     url: str, timeset_name: str, param: str
 ) -> tuple[Map, tuple]:
     """Return (Map object, (raw_value_bytes, raw_type)) for a timeset param."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.fetch_all("parameter_value")
         matches = [
             pv

@@ -8,9 +8,12 @@ from flextool.engine.model import _self_discharge
 from flextool.engine.preprocess._step_relations import labels_with_steps, scope_end_pairs
 from flextool.engine.model._common import _availability_factor, _has_rows, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
+from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build, _LOG
 from flextool.engine.model.core._storage_links import (
     _fix_quantity_target,
+    _follow_floor,
+    _follow_target,
     _invest_at_start_nodes,
     _nested_fixed_end,
     _nested_nodes,
@@ -31,16 +34,21 @@ def _eq_max_state(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] + retired[n,d]
     #   − invested[n,d]  ≤  state_upper[n,d]
-    #   ∀ (n,d,t) ∈ nodeState_dt
+    #   ∀ (n,d,t) ∈ nodeState_dt, not a step of a representative block of n ∈ nodeState_rp (rp_block_steps)
     # Caps the storage state by the built storage capacity.  state_upper = capacity / state_unitsize, so
-    # every term is in state units.
+    # every term is in state units.  A representative block of a blended-weights node is capped through its
+    # envelope instead (rp_block_state_max ≤ v_state_rp_max, rp_block_max_state; _rp_storage).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     lhs: dict = {"state": b.v_state}
     lhs.update(_capacity.node_capacity_change_terms(b, d.nodeState, ""))
+    over = b.nodeState_dt
+    if _has_rows(b.rp_block_steps) and _has_rows(d.nodeState_rp):
+        blocks = d.nodeState_rp.join(b.rp_block_steps.select("d", "t"), how="cross")
+        over = over.join(blocks, on=["n", "d", "t"], how="anti")
     m.add_cstr(
         "maxState",
-        over      = b.nodeState_dt,
+        over      = over,
         sense     = "<=",
         lhs_terms = lhs,
         rhs_terms = {"upper": d.p_state_upper},
@@ -70,31 +78,14 @@ def _eq_state_profiles(b: _Build) -> None:
     # restricted to the (n,f) pairs of the method's set.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
-    state_unitsize = d.p_state_unitsize.frame.rename({"value": "us"})
-    existing_count = Param(("n", "d"), b.cap.existing_state_n.frame.rename({"value": "cap"})
-                           .join(state_unitsize, on="n", how="inner")
-                           .with_columns(value=pl.col("cap") / pl.col("us"))
-                           .select("n", "d", "value"))
+    # A compliance fee on a hard side (fee_above of an upper_limit or fixed row, fee_below of a lower_limit or fixed
+    # row) adds − Σ_tier vq_profile_state_above / + Σ_tier vq_profile_state_below to the row (_profile_fees, its EQ
+    # header); without a fee the rows are as above.
+    relax = _profile_fees.state_plan(b).relax_terms
     for idx, name, sense in profiles:
         over = idx.join(d.dt, how="cross")
-        rhs = d.p_profile_value * existing_count
-        avail = (_availability_factor(d, idx, axis="n", avail=d.p_node_availability)
-                 if d.p_node_availability is not None else None)
-        if avail is not None:
-            rhs = rhs * avail
-        lhs: dict = {"state": b.v_state}
-        node_profile_pairs = idx.select("n", "f").unique()
-        invested, divested = _capacity.node_in_service(b, d.nodeState, "_node_profile")
-        if invested is not None:
-            term = invested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["invest_neg"] = -Where(term, node_profile_pairs)
-        if divested is not None:
-            term = divested * d.p_profile_value
-            if avail is not None:
-                term = term * avail
-            lhs["divest"] = Where(term, node_profile_pairs)
+        cap_lhs, rhs = state_limit_terms(b, idx)
+        lhs: dict = {"state": b.v_state, **cap_lhs, **relax(name)}
         m.add_cstr(
             name,
             over      = over,
@@ -102,6 +93,37 @@ def _eq_state_profiles(b: _Build) -> None:
             lhs_terms = lhs,
             rhs_terms = {"limit": rhs},
         )
+
+
+def state_limit_terms(b: _Build, idx: pl.DataFrame) -> tuple[dict, object]:
+    """``(lhs, rhs)`` of the state profile rows over ``idx`` (``(n, f)``) × dt, without the state term: ``lhs``
+    −profile·av·invested (``invest_neg``) and profile·av·retired (``divest``), ``rhs`` profile·av·capacity /
+    state_unitsize (``profile_state_*`` EQ header; av only with availability data)."""
+    d = b.d
+    state_unitsize = d.p_state_unitsize.frame.rename({"value": "us"})
+    existing_count = Param(("n", "d"), b.cap.existing_state_n.frame.rename({"value": "cap"})
+                           .join(state_unitsize, on="n", how="inner")
+                           .with_columns(value=pl.col("cap") / pl.col("us"))
+                           .select("n", "d", "value"))
+    rhs = d.p_profile_value * existing_count
+    avail = (_availability_factor(d, idx, axis="n", avail=d.p_node_availability)
+             if d.p_node_availability is not None else None)
+    if avail is not None:
+        rhs = rhs * avail
+    lhs: dict = {}
+    node_profile_pairs = idx.select("n", "f").unique()
+    invested, divested = _capacity.node_in_service(b, d.nodeState, "_node_profile")
+    if invested is not None:
+        term = invested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["invest_neg"] = -Where(term, node_profile_pairs)
+    if divested is not None:
+        term = divested * d.p_profile_value
+        if avail is not None:
+            term = term * avail
+        lhs["divest"] = Where(term, node_profile_pairs)
+    return lhs, rhs
 
 
 def _cyclic_pin_coefficient(b: _Build) -> "Param | None":
@@ -143,6 +165,13 @@ def _cyclic_start_pin_steps(b: _Build) -> "pl.DataFrame | None":
         return None
     nodes = cyclic.join(coef.frame.select(pl.col("n").cast(cyclic.schema["n"], strict=False)), on="n", how="inner")
     nodes = _self_discharge.without_nodes(nodes, _self_discharge.carried_nodes(d))
+    # A storage with a max holding time is at its baseline where its cycle wraps (storage_holding_baseline) and its
+    # first step starts from the baseline of its own period (_storage_holding.seam_terms): no start pin.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    held = holding_nodes(d)
+    if nodes is not None and held:
+        nodes = nodes.filter(~pl.col("n").cast(pl.Utf8).is_in(sorted(held)))
+        nodes = nodes if nodes.height > 0 else None
     if nodes is None:
         return None
     # The step each node's first step starts from: its wrap under the node's own lag (the lags of the state
@@ -152,10 +181,12 @@ def _cyclic_start_pin_steps(b: _Build) -> "pl.DataFrame | None":
     links = _self_discharge.previous_steps(_self_discharge.state_links(d, has_rp=b.has_rp, has_nsb=b.has_nsb))
     wrap = (first.join(links, on=["n", "d", "t"], how="inner")
             .select("n", pl.col("d_prev").alias("d"), pl.col("t_prev").alias("t")).unique())
-    fixed = _fix_quantity_target(b)
+    parts = [f for f in (_fix_quantity_target(b), _follow_target(b), _follow_floor(b)) if f is not None]
+    fixed = pl.concat([f.select("n", "d", "t") for f in parts], how="vertical") if parts else None
     if fixed is not None:
-        # The wrap target is the step an upper-level solve fixes (a nested roll whose horizon is one timeblock, or
-        # the solve for bind_within_solve): the two equalities would sit on one variable, and the upper value wins.
+        # The wrap target is the step an upper-level solve fixes or follows (a nested roll whose horizon is one
+        # timeblock, or the solve for bind_within_solve): the two rows would sit on one variable, and the upper
+        # value wins.
         fixed = fixed.select(pl.col("n").cast(pl.Utf8).alias("_n"), pl.col("d").cast(pl.Utf8).alias("_d"),
                              pl.col("t").cast(pl.Utf8).alias("_t"))
         clash = wrap.rename({"n": "_n", "d": "_d", "t": "_t"}).join(fixed, on=["_n", "_d", "_t"], how="semi")
@@ -184,9 +215,10 @@ def _eq_storage_start_binding_cyclic(b: _Build) -> None:
     #   + state_start[n]·retired[n,d′]
     #   = state_start[n] · capacity[n,d′] / state_unitsize[n]
     #   ∀ n ∈ (storage_fix_start ∪ storage_roll_end(wrap_end)) ∩ (bind_within_timeblock ∪ bind_within_solve
-    #     ∪ bind_within_period ∪ looping nodeStateBlock), n ∉ carried, (n,d,t) ∈ nodeState_first_dt,
+    #     ∪ bind_within_period ∪ looping nodeStateBlock), n ∉ carried, n ∉ max holding time storages (their wrap
+    #     target is at their baseline: storage_holding_baseline), (n,d,t) ∈ nodeState_first_dt,
     #     (d′,t′) = the step (d,t) starts from (the node's wrap), (n,d′,t′) ∉ the steps
-    #     node_balance_fix_quantity_eq_lower fixes
+    #     node_balance_fix_quantity_eq_lower fixes or storage_follow_quantity_ge / _floor bound
     # The first step of a cyclic node starts from its wrap target, so the start state is pinned there, to the
     # share state_start of the built storage capacity (state units): the last step of the first timeblock
     # (bind_within_timeblock), of the solve (bind_within_solve) or of the first period (bind_within_period, also
@@ -394,16 +426,17 @@ def _eq_storage_state_fan_start(b: _Build) -> None:
     #   ∀ n ∈ bind_forward_only, (n,d,t_first(d)) and (n,d″,t_first(d″)) ∈ nodeState_first_dt with no start term
     #     (n ∉ storage_fix_start ∪ carried), d = the first root (sorted), d″ ∈ the other roots, one row
     #     per group of roots that non_anticipativity_storage_state_first does not already tie to d's group
-    #     (role uc_only: that row is absent, one row per other root)
+    #     (role market: that row is absent, one row per other root)
     #   roots = the periods of nodeState_first_dt (built from period_first_of_solve): the forecast branch periods
     #     of a fan in the solve's first period; one root without a fan: no rows
     # The first step of a bind_forward_only node has no state change (dtttdt_forward_only): without fix_start or a
     # carried state it is free, so each forecast of a fan in the first period could pick its own start level from
     # what it later sees.  The fan has only forecasts (no realized member), so this row is what makes their start
     # the same.  A fix_start or carried node starts every root from the same value already (_fix_start_terms,
-    # the roll carry).  For a node of an include_stochastics group, non_anticipativity_storage_state_first may tie
+    # the roll carry).  For a node of an include_stochastics group (or a built-in storage's state node whose node is
+    # in one: structural_group_node), non_anticipativity_storage_state_first may tie
     # the first step of a root to its reference forecast already (a tie window shorter than the root period):
-    # those pairs are left out, read from that row's domain.  Solve (1) of separate_dispatch (the uc_only role,
+    # those pairs are left out, read from that row's domain.  A roll of a stochastic planning stage (the market role,
     # _non_anticipativity.na_role) has no such rows: every root pair of a free start is tied here.
     first = (_utf8_cells(d.nodeState_first_dt)
              .join(_utf8_cells(d.storage_bind_forward_only, ("n",)), on="n", how="semi"))
@@ -549,6 +582,9 @@ def _end_match_nodes(b: _Build) -> "tuple[pl.DataFrame | None, pl.DataFrame | No
         forward = forward.join(nested, on="n", how="anti")
     if _has_rows(d.nodeState_rp):
         forward = forward.join(d.nodeState_rp.select(pl.col("n").cast(pl.Utf8)), on="n", how="anti")
+    # A storage with a max holding time ends at its baseline (storage_holding_baseline), not at a match of its start.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    forward = forward.filter(~pl.col("n").is_in(sorted(holding_nodes(d))))
     if forward.height == 0:
         return none
 
@@ -596,7 +632,8 @@ def _eq_storage_end_match(b: _Build) -> None:
     # ─── EQ. ─── storage_state_end_match ─────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d_end,t_end] − v_state[n,d,t]  ≥  0
-    #   ∀ n ∈ bind_forward_only, (n,d,t) ∈ nodeState_first_dt with a free start (no fix_start, n ∉ carried),
+    #   ∀ n ∈ bind_forward_only \ max holding time storages, (n,d,t) ∈ nodeState_first_dt with a free start (no
+    #     fix_start, n ∉ carried),
     #     (n,d_end,t_end) ∈ nodeState_last_dt, d_end ∈ period_last, storage_solve_at_model_end
     #     (or n ∈ storage_roll_end(match_first): the first roll of a rolling solve), no upper-level fix on n
     # The matching end: a forward chain that starts free (the solve chooses the level of the first step, which has
@@ -623,7 +660,8 @@ def _eq_storage_end_match(b: _Build) -> None:
     # ─── EQ. ─── storage_state_end_match_share ───────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d_end,t_end] − state_start[n]·invested[n,d] + state_start[n]·retired[n,d]  ≥  0
-    #   ∀ n ∈ bind_forward_only ∩ storage_fix_start, n ∉ carried, (n,d,t) ∈ nodeState_first_dt, the solve can
+    #   ∀ n ∈ bind_forward_only ∩ storage_fix_start \ max holding time storages, n ∉ carried, (n,d,t) ∈
+    #     nodeState_first_dt, the solve can
     #     invest in n in d (nd_invest_set), not fix_start_end with state_end ≥ state_start; (n,d_end,t_end) as above
     # The matching end of a fix_start start on capacity the solve can invest in: the start on the capacity the solve
     # adds in the first period (state units) comes back by the end of the model, so storage is not built as a fuel

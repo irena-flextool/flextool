@@ -148,6 +148,7 @@ def test_constant_next_to_map_in_one_class(tmp_path_factory):
     """A constant on one unit and a period map on another unit of the same class."""
     wind = [method("wind", "invest_period"), ["unit", "wind", "invest_cost", S(1.0)],
             ["unit", "wind", "lifetime_technical", S(1.0)],
+            ["unit", "wind", "lifetime_method", b64("reinvest_automatic", "str")],  # the default before data version 86
             ["unit", "wind", "discount_rate", S(0.05)],
             ["unit", "wind", "invest_max_period", M(5)]]
     common = [method("peaker", "invest_period")] + wind
@@ -194,7 +195,9 @@ FAMILY = [
     ("group_invest_max_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)]],
      ("group", "ginv", "invest_max_period", 20), "p_group_invest_max_period", "g", "ginv", GROUP_ENTS,
      "invest_period"),
-    ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)]],
+    # the group's maximum its method reads: inf, no limit (what a missing one gave)
+    ("group_invest_min_period", "invest_period", [["unit", "peaker", "invest_max_period", M(100)],
+                                                  ["group", "ginv", "invest_max_period", S(float("inf"))]],
      ("group", "ginv", "invest_min_period", 30), "p_group_invest_min_period", "g", "ginv", GROUP_ENTS,
      "invest_period"),
 ]

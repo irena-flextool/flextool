@@ -1768,3 +1768,41 @@ invested (p2020 2935.03 → 2491.35 MW, `test_a_lot_but_not_multi_year` 3292.18 
 discounted cost falls.
 
 **Decision** (agent, pending owner review): accept; the old values were the behaviour the change replaces.
+
+## 2026-11-30 — storage result tables (ST-2a, D4): 14 `node_state__dt.csv`, 3 `node_capacity__d.csv`, 12 `cost_node_*__d.csv`
+
+**Mechanism.** Storage results move from node-keyed tables to `storage_*` tables keyed by the storage name. The LP
+and every number are unchanged; only the table a number is in changes.
+
+**Files.**
+- `node_state__dt.csv` → `storage_state__dt.csv` (14 scenarios) and `node_capacity__d.csv` →
+  `storage_capacity__d.csv` (3 csp scenarios): renamed with `git mv`. In every scenario the storage sits on a node of the
+  same name (the v85 migration names it so), so the state file is byte-identical; the capacity file's first header
+  cell `node` becomes `storage`.
+- `cost_node_{annualized,discounted}__d.csv`: 13 scenarios have them; in 6 (the five battery ones and
+  `test_a_lot`, 12 files) they held storage cost lines and were split by hand from the old file, not re-run. The
+  storage set of each scenario was read from the input fixture (`tests.json`, the storage view of the scenario). The
+  node file keeps `solve, period, node` and the two slack-penalty columns of every row. A new
+  `cost_storage_*__d.csv` (12 files) takes the storage rows' other columns, with the first header cell `storage`. A
+  non-storage row's other columns were all 0 (checked by the split). The other 7 scenarios' files (`multi_year`,
+  `y2020_2029_*`, `years_represented_*`, `multi_year_one_solve[_co2_limit]`) already held only the slack columns
+  and are unchanged.
+- `tests/scenarios.yaml` names the new files.
+
+Check: the 46 `test_scenario` cases of the affected scenarios pass.
+
+**Decision** (lead, D38): accept.
+
+## 2026-12-15 — group CO2 for every group with node members: `group_CO2__d.csv` of `co2_without_measures`, `co2_existing_measures`, `co2_additional_measures`
+
+**Context.** `CO2_d_g` (`group_CO2__d.csv`) had only the groups with a CO2 price or cap. It now has every group
+with `group__node` members (outputs only; the LP and the CO2 costs are unchanged).
+
+**Files.** The three scenarios have the cap group `co2_limit`; the fixture (`tests.json`) also gives the groups
+`co2_price` and `fuel` a `group__node` with `coal_market`, without a CO2 method in these scenarios. All three groups
+have the one node `coal_market`, so the two new columns `co2_price` and `fuel` equal `co2_limit` in every period; the
+`co2_limit` column is unchanged (written without the trailing `.0`).
+
+Check: the `test_scenario` cases of the three scenarios pass.
+
+**Decision**: new columns only, accepted with the change.

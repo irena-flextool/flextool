@@ -13,11 +13,10 @@ and are parsed with ``spinedb_api.from_database`` when a tool needs them, so not
 
 **One unfiltered load per file** (P0-D10).  :class:`InputDB` holds every alternative's values; the scenario view
 (:class:`ScenarioView`) is computed here and kept in a small LRU per database (:data:`VIEW_LRU_SIZE` scenarios;
-a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in rank order, the active
-entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's
-``active_by_default``; a multi-dimensional entity also needs every element active; FlexTool's ``is_enabled = no``
-drops an entity of the classes it gates) and the winning value of each (class, entity, parameter): the value of
-the highest-ranked alternative of the scenario.  spinedb-api's scenario filter is the oracle of these rules
+a view costs about 40 bytes per stored value, and is rebuilt in well under a second per million): the alternatives in
+rank order, the active entities (the highest-ranked ``entity_alternative`` of the scenario decides, else the class's
+``active_by_default``; a multi-dimensional entity also needs every element active) and the winning value of each
+(class, entity, parameter): the value of the highest-ranked alternative of the scenario.  spinedb-api's scenario filter is the oracle of these rules
 (``tests/assistant/test_input_scenario_view_matches_filter.py``).
 
 Loaded databases are cached by ``(path, mtime_ns, size)``: a database replaced or saved is loaded again.  At most
@@ -44,6 +43,12 @@ SQLITE_TIMEOUT_S = 5
 #: The metadata name prefix of a behaviour-change marker: ``flextool.engine._behaviour_changes.MARKER_PREFIX``
 #: (pinned equal in ``tests/assistant/test_model_facts.py``), here so that a load does not import the engine.
 MARKER_PREFIX = "flextool_behaviour_change:"
+#: The metadata name prefix of an installed extension: ``flextool.update_flextool.extensions.METADATA_PREFIX``
+#: (pinned equal in ``tests/assistant/test_extension_tools.py``).
+EXTENSION_PREFIX = "flextool_extension:"
+#: The data version that introduced the installed list (``extensions.FIRST_VERSION``): a database below it has
+#: every extension.
+EXTENSIONS_FROM_VERSION = 88
 LRU_SIZE = 2
 #: Scenario views kept per database: two is the most one tool uses at once (compare_inputs); a running call
 #: holds its views by reference, so an eviction never affects it.
@@ -131,6 +136,7 @@ class InputDB:
     key: SourceKey
     version: int | float | str | None
     markers: dict[str, str]                                 # behaviour-change id -> marker value
+    extensions: frozenset[str] | None                       # installed extensions; None: every one (below 88)
     alternatives: list[str]
     scenarios: dict[str, list[str]]                         # scenario -> alternatives, lowest rank first
     classes: dict[str, ClassItem]
@@ -222,8 +228,6 @@ class ScenarioView:
     """The input data as one scenario sees it."""
 
     def __init__(self, db: InputDB, scenario: str) -> None:
-        from flextool.spinedb_backend._backend import _IS_ENABLED_CLASSES
-
         self.db = db
         self.scenario = scenario
         self.ranked: list[str] = list(db.scenarios[scenario])           # lowest rank first; the last wins
@@ -240,7 +244,6 @@ class ScenarioView:
                 self._winners[key] = best
         self._own: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
         self._active: dict[tuple[str, Byname], tuple[bool, str | None]] = {}
-        self._gated = frozenset(_IS_ENABLED_CLASSES)
 
     # -- values --------------------------------------------------------------------------------------------
 
@@ -283,36 +286,27 @@ class ScenarioView:
         self._own[key] = out
         return out
 
-    def spine_active(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        """Activity by the Spine rules only: the entity's own ``entity_alternative`` / class default, and every
-        element of a multi-dimensional entity active by the same rule."""
-        byname = tuple(byname)
-        active, reason = self._own_activity(entity_class, byname)
-        if not active:
-            return active, reason
-        entity = self.db.entity(entity_class, byname)
-        cls = self.db.classes.get(entity_class)
-        if entity is not None and cls is not None and len(cls.dimensions) > 1:
-            for dim_class, element in zip(cls.dimensions, entity.elements):
-                el = self.db.entity_by_name(dim_class, element)
-                if el is None:
-                    continue
-                el_active, _ = self._own_activity(dim_class, el.byname)
-                if not el_active:
-                    return False, f"its {dim_class} '{element}' is not active in the scenario"
-        return True, None
-
     def active(self, entity_class: str, byname: Byname) -> tuple[bool, str | None]:
-        """``(active, reason when not)`` of an entity in this scenario, FlexTool's ``is_enabled`` included."""
-        key = (entity_class, tuple(byname))
+        """``(active, reason when not)`` of an entity in this scenario by the Spine rules: the entity's own
+        ``entity_alternative`` / class default, and every element of a multi-dimensional entity active by the same
+        rule."""
+        byname = tuple(byname)
+        key = (entity_class, byname)
         hit = self._active.get(key)
         if hit is not None:
             return hit
-        out = self.spine_active(*key)
-        if out[0] and entity_class in self._gated:
-            item = self.value(entity_class, key[1], "is_enabled")
-            if item is not None and item.parsed() == "no":
-                out = (False, f"is_enabled is 'no' (from alternative '{item.alternative}')")
+        out = self._own_activity(entity_class, byname)
+        if out[0]:
+            entity = self.db.entity(entity_class, byname)
+            cls = self.db.classes.get(entity_class)
+            if entity is not None and cls is not None and len(cls.dimensions) > 1:
+                for dim_class, element in zip(cls.dimensions, entity.elements):
+                    el = self.db.entity_by_name(dim_class, element)
+                    if el is None:
+                        continue
+                    if not self._own_activity(dim_class, el.byname)[0]:
+                        out = (False, f"its {dim_class} '{element}' is not active in the scenario")
+                        break
         self._active[key] = out
         return out
 
@@ -402,9 +396,10 @@ def _release_abandoned_connections() -> None:
         gc.collect()
 
 
-def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str]]:
-    """Open *path* read-only, read ``model.version`` and the behaviour-change markers, fetch :data:`FETCHED` and
-    close the mapping.  Returns ``(closed mapping, raw version, markers)``; raises :class:`ToolError`."""
+def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str], frozenset[str]]:
+    """Open *path* read-only, read ``model.version``, the behaviour-change markers and the installed extensions, fetch
+    :data:`FETCHED` and close the mapping.  Returns ``(closed mapping, raw version, markers, extensions)``; raises
+    :class:`ToolError`."""
     from spinedb_api import from_database
     from spinedb_api.exception import SpineDBAPIError, SpineDBVersionError
 
@@ -443,6 +438,8 @@ def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str]]:
             raw_version = (from_database(version_item["default_value"], version_item["default_type"])
                            if version_item else None)
             markers = _read_markers(db)
+            extensions = frozenset(str(md["name"])[len(EXTENSION_PREFIX):] for md in db.get_items("metadata")
+                                   if str(md["name"]).startswith(EXTENSION_PREFIX))
             db.fetch_all(*FETCHED)
         finally:
             db.__exit__(None, None, None)
@@ -455,7 +452,7 @@ def closed_mapping(path: Path) -> tuple[Any, Any, dict[str, str]]:
         raise ToolError("unreadable", name=name, reason=_first_line(exc)) from None
     if not version_item:
         raise ToolError("not_flextool", name=name)
-    return db, raw_version, markers
+    return db, raw_version, markers, extensions
 
 
 def _tables(db: Any) -> dict[str, Any]:
@@ -506,11 +503,13 @@ def _tables(db: Any) -> dict[str, Any]:
 def load_uncached(path: Path) -> InputDB:
     """Read *path* into an :class:`InputDB` (no cache)."""
     key = source_key(path)
-    db, raw_version, markers = closed_mapping(path)
+    db, raw_version, markers, extensions = closed_mapping(path)
     tables = _tables(db)
     del db
-    return InputDB(path=Path(path), key=key, version=_int_version(raw_version),
-                   markers=dict(markers), **tables)
+    version = _int_version(raw_version)
+    below_list = not isinstance(version, (int, float)) or version < EXTENSIONS_FROM_VERSION
+    return InputDB(path=Path(path), key=key, version=version, markers=dict(markers),
+                   extensions=None if below_list else extensions, **tables)
 
 
 _cache: "OrderedDict[SourceKey, InputDB]" = OrderedDict()

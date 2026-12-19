@@ -9,7 +9,7 @@ checked-in ``.sqlite``).
 from __future__ import annotations
 
 import pytest
-from spinedb_api import DatabaseMapping, import_data
+from spinedb_api import import_data
 
 from flextool._resources import package_data_path
 from flextool.representative_periods.scenario_stack import (
@@ -19,6 +19,7 @@ from flextool.representative_periods.scenario_stack import (
     existing_alternative_names,
 )
 from flextool.update_flextool import initialize_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 SCENARIO = "stack_scen"
 BASE_ALT = "base_alt"
@@ -33,7 +34,7 @@ def _build_db(db_path: str) -> str:
         str(package_data_path("schemas/spinedb_schema.json")), db_path
     )
     url = f"sqlite:///{db_path}"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(
             db,
             alternatives=[
@@ -56,13 +57,13 @@ def _build_db(db_path: str) -> str:
 
 def _stack(url: str, scenario: str) -> list[str]:
     """Return the scenario's alternative names ordered by rank (ascending)."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = db.get_scenario_alternative_items(scenario_name=scenario)
         return [sa["alternative_name"] for sa in sorted(items, key=lambda x: x["rank"])]
 
 
 def _ranks(url: str, scenario: str) -> list[int]:
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = db.get_scenario_alternative_items(scenario_name=scenario)
         return sorted(sa["rank"] for sa in items)
 

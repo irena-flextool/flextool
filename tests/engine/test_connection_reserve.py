@@ -36,7 +36,7 @@ def _reserve(r: str, ud: str, group: str, providers: list, *, method: str = "tim
     for conn, node in providers:
         rel = [r, ud, conn, node]
         ents.append([REL, rel, None])
-        vals += [[REL, rel, "is_enabled", b64("yes", "str")], [REL, rel, "max_share", b64(1.0, "float")],
+        vals += [[REL, rel, "max_share", b64(1.0, "float")],
                  [REL, rel, "reliability", b64(1.0, "float")]]
         for k, v in (extra or {}).items():
             vals.append([REL, rel, k, b64(v, "float")])
@@ -278,7 +278,7 @@ def test_exact_connection_reserve(tmp_path_factory) -> None:
     le → lw: ``… + Ū·y ≤ Ū``; the down row's channel is the forward arc lw → le: ``… − Ū·y ≤ 0``."""
     eu, vu = _reserve("ru", "up", "gw", [("ll", "lw")], reservation=50.0)
     ed, vd = _reserve("rd", "down", "gw", [("ll", "lw")], reservation=50.0)
-    vals = vu + vd + [["connection", "ll", "transfer_method", b64("exact", "str")]]
+    vals = vu + vd + [["connection", "ll", "transfer_method", b64("exclusive_mip", "str")]]
     step = _steps(tmp_path_factory, "cr_d5", _group("gw", "lw") + eu + ed, vals)[-1]
     pb = build(step.flex_data)
     from tests.engine._lp_rows import row_bounds

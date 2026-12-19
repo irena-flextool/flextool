@@ -51,6 +51,7 @@ from spinedb_api.parameter_value import Map
 from flextool import units_of_measure as uom
 from flextool.process_outputs._output_meta import FACTOR, result_key_summary
 from flextool.process_outputs.solve_order import period_solve_labels
+from flextool.process_outputs.out_storage import storage_flows
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -94,18 +95,29 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                       has_time=False, category="header"),
     "node_ramp_envelope_dt_ep": dict(ec="node", param="ramp_envelope_t", entity_dims=1,
                                      has_time=True, category="header"),
-    "node_state_dt_e": dict(ec="node", param="state_t", entity_dims=1,
-                            has_time=True, category=None),
     "node_prices_dt_e": dict(ec="node", param="price_t", entity_dims=1,
                              has_time=True, category=None),
-    "node_retirement_ed_p": dict(ec="node", param="retirement", entity_dims=1, has_time=False,
-                                  category="header", entity_index="node"),
-    "node_capacity_ed_p": dict(ec="node", param="capacity", entity_dims=1,
-                               has_time=False, category="header",
-                               entity_index="node"),
-    "dual_invest_effective_node_d_e": dict(ec="node", param="invest_marginal",
-                                           entity_dims=1, has_time=False,
-                                           category=None),
+    "node_prices_d_e": dict(ec="node", param="price_period", entity_dims=1,
+                            has_time=False, category=None),
+    # --- storage ----------------------------------------------------------
+    "storage_state_dt_e": dict(ec="storage", param="state_t", entity_dims=1,
+                               has_time=True, category=None),
+    "storage_retirement_ed_p": dict(ec="storage", param="retirement", entity_dims=1, has_time=False,
+                                    category="header", entity_index="storage"),
+    "storage_capacity_ed_p": dict(ec="storage", param="capacity", entity_dims=1,
+                                  has_time=False, category="header",
+                                  entity_index="storage"),
+    "storage_flow_dt_ep": dict(ec="storage", param="flow_t", entity_dims=1,
+                               has_time=True, category="header"),
+    "storage_flow_capacity_ed_p": dict(ec="storage", param="flow_capacity", entity_dims=1,
+                                       has_time=False, category="header", entity_index="storage"),
+    "storage_slack_up_dt_e": dict(ec="storage", param="slack_up_t", entity_dims=1,
+                                  has_time=True, category=None),
+    "storage_slack_down_dt_e": dict(ec="storage", param="slack_down_t", entity_dims=1,
+                                    has_time=True, category=None),
+    "dual_invest_effective_storage_d_e": dict(ec="storage", param="invest_marginal",
+                                              entity_dims=1, has_time=False,
+                                              category=None),
     # --- unit -------------------------------------------------------------
     "unit_online_dt_e": dict(ec="unit", param="online_t", entity_dims=1,
                              has_time=True, category=None, entity_filter="unit"),
@@ -232,6 +244,12 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
     "cost_node_discounted_d_ec": dict(ec="node", param="cost_discounted",
                                       entity_dims=1, has_time=False,
                                       category="header", entity_index="node"),
+    "cost_storage_annualized_d_ec": dict(ec="storage", param="cost_annualized",
+                                         entity_dims=1, has_time=False,
+                                         category="header", entity_index="storage"),
+    "cost_storage_discounted_d_ec": dict(ec="storage", param="cost_discounted",
+                                         entity_dims=1, has_time=False,
+                                         category="header", entity_index="storage"),
     # --- model (cost) -----------------------------------------------------
     # The hours a year each realized step stands for (the ramp histogram weight); one value column.
     "timestep_hours_dt": dict(ec="model", param="timestep_hours_t", entity_dims=0,
@@ -249,6 +267,8 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                  entity_dims=0, fixed_entity=("model",),
                                  has_time=False, category="header",
                                  collapse_solve=True),
+    "CO2_d": dict(ec="model", param="CO2_annualized", entity_dims=0, fixed_entity=("model",),
+                  has_time=False, category=None),
     "costs_discounted_p_": dict(ec="model", param="cost_discounted_total",
                                 entity_dims=0, fixed_entity=("model",),
                                 has_time=False, category="header",
@@ -317,7 +337,11 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
                                       entity_dims=3, has_time=True, category="header"),
     "nodeGroup_reserve_d_eegp": dict(ec="group__reserve__upDown", param="requirement",
                                      entity_dims=3, has_time=False, category="header"),
-    # --- unit/connection__reserve__upDown__node --------------------------
+    # The reserve price (#28); columns (reserve, updown, node_group) are already in the class's dimension order.
+    "reserve_prices_dt_ppg": dict(ec="group__reserve__upDown", param="price_t",
+                                  entity_dims=3, has_time=True, category=None),
+    # --- unit/connection__reserve__upDown__node, storage__reserve__upDown (the class from the process;
+    # reserve_split) ---
     "process_reserve_upDown_node_dt_eppe": dict(
         ec="unit__reserve__upDown__node", param="reservation_t",
         entity_dims=4, has_time=True, category=None, reserve_split=True),
@@ -665,6 +689,12 @@ NODE_UNIT_DESCRIPTION = (
     "descriptions are those of an MWh node.")
 
 
+STORAGE_UNIT_DESCRIPTION = (
+    "[text] The storage's own unit_of_measure from the input data (default: its node's). Its state, capacity, "
+    "slacks, charge, charging capacity, self discharge and discharge loss are in this unit; its discharge, "
+    "discharging capacity and charge loss in its node's.")
+
+
 def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tuple]]:
     """``(parameter_definitions, parameter_values)`` of the ``node.unit_of_measure`` values of a run whose
     :class:`~flextool.process_outputs._output_meta.UnitContext` has nodes that are not MWh (both empty
@@ -676,6 +706,11 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
     definitions = [("node", NODE_UNIT_PARAMETER, uom.DEFAULT_A, None, NODE_UNIT_DESCRIPTION)]
     values = [("node", (node,), NODE_UNIT_PARAMETER, unit, alternative_name)
               for node, unit in sorted(unit_ctx.node_units.items())]
+    if unit_ctx.storage_units:
+        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage (D57).
+        definitions.append(("storage", NODE_UNIT_PARAMETER, None, None, STORAGE_UNIT_DESCRIPTION))
+        values += [("storage", (storage,), NODE_UNIT_PARAMETER, unit, alternative_name)
+                   for storage, unit in sorted(unit_ctx.storage_units.items())]
     return definitions, values
 
 
@@ -832,6 +867,7 @@ def _member_class_map(s):
         "unit__reserve__upDown__node": ("unit", "reserve", "upDown", "node"),
         "connection__reserve__upDown__node":
             ("connection", "reserve", "upDown", "node"),
+        "storage__reserve__upDown": ("storage", "reserve", "upDown"),
     }
 
 
@@ -961,6 +997,7 @@ def _iter_columns(df, spec, s):
 
     units = set(getattr(s, "process_unit", []))
     connections = set(getattr(s, "process_connection", []))
+    storages = set(storage_flows(s).get_level_values("storage")) if reserve_split else set()
 
     # Fixed-entity (cost) frames: every column is a category.
     if entity_dims == 0:
@@ -1004,8 +1041,12 @@ def _iter_columns(df, spec, s):
             if process in connections:
                 yield byname, None, df[col], "connection__reserve__upDown__node"
                 continue
-            logger.debug("spinedb: reserve process '%s' neither unit nor "
-                         "connection — skipped", process)
+            if process in storages:  # a built-in storage, its parts summed under its name (out_storage); its
+                # node is its storage__node node, so the class names none
+                yield byname[:3], None, df[col], "storage__reserve__upDown"
+                continue
+            logger.debug("spinedb: reserve process '%s' neither unit, "
+                         "connection nor storage — skipped", process)
             continue
 
         if entity_filter == "unit" and col_t[0] not in units:

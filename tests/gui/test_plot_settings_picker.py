@@ -100,8 +100,8 @@ def _opened(data: dict) -> dict:
 _SAMPLE_OPENED = _opened(_SAMPLE)
 #: The category tabs of _SAMPLE after opening, in display order.
 _SAMPLE_CATEGORY_TABS = [
-    "costs", "capacity", "node_flows", "nodegroup_flows", "dispatch",
-    "ramp_envelope",
+    "costs", "capacity", "node_flows", "storage_flows", "nodegroup_flows", "dispatch",
+    "ramp_envelope_bands",
 ]
 
 
@@ -140,10 +140,10 @@ class TestPickerBuild:
     ):
         picker, _ = _make_picker(tk_root, tmp_path)
         # All entity-class tabs always appear (even empty nodeGroup/flowGroup/
-        # connection), then the categories (costs, dispatch from the file,
+        # connection/storage), then the categories (costs, dispatch from the file,
         # the rest filled from the bundled default), then scenarios.
         assert _tab_titles(picker) == [
-            "nodeGroup", "flowGroup", "unit", "connection", "node",
+            "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
             *_SAMPLE_CATEGORY_TABS, "scenarios",
         ]
 
@@ -161,7 +161,7 @@ class TestPickerBuild:
         # default; its explicitly empty costs section is kept (and skipped).
         assert picker._data["categories"]["costs"] == {}
         assert _tab_titles(picker) == [
-            "nodeGroup", "flowGroup", "unit", "connection", "node",
+            "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
             *[t for t in _SAMPLE_CATEGORY_TABS if t != "costs"], "scenarios",
         ]
 
@@ -192,35 +192,35 @@ class TestPickerBuild:
         self, tk_root, tmp_path,
     ):
         """A file seeded before a category section existed (here
-        ``ramp_envelope``) gets it from the bundled default on open, so its
+        ``ramp_envelope_bands``) gets it from the bundled default on open, so its
         colors are editable; add-only — a section the file has keeps its
         colors and keys, and Cancel restores the file untouched."""
         from flextool.gui.dialogs.plot_settings_picker import _CATEGORY_SECTIONS
 
         bundled = _bundled_categories()
         old = {name: dict(bundled[name]) for name in _CATEGORY_SECTIONS
-               if name != "ramp_envelope"}
+               if name != "ramp_envelope_bands"}
         old["costs"] = {"co2": "#010203"}  # an edited, partial section
         picker, f = _make_picker(tk_root, tmp_path, data={"categories": old})
         original = f.read_text(encoding="utf-8")
-        assert "ramp_envelope" in _tab_titles(picker)
-        assert picker._data["categories"]["ramp_envelope"] == bundled["ramp_envelope"]
-        tree = picker._category_trees["ramp_envelope"]
-        assert _row_names(tree) == ["units", "storage", "vre", "connections"]
+        assert "ramp_envelope_bands" in _tab_titles(picker)
+        assert picker._data["categories"]["ramp_envelope_bands"] == bundled["ramp_envelope_bands"]
+        tree = picker._category_trees["ramp_envelope_bands"]
+        assert _row_names(tree) == ["connections", "vre", "storage", "units", "ramp_demand", "ramp_net_load"]
         # The file's sections are untouched (no keys added to the partial one).
         assert picker._data["categories"]["costs"] == {"co2": "#010203"}
         # A copy, not the cached bundled dict: an edit cannot leak into it.
-        picker._data["categories"]["ramp_envelope"]["vre"] = "#000000"
-        assert _bundled_categories()["ramp_envelope"]["vre"] != "#000000"
+        picker._data["categories"]["ramp_envelope_bands"]["vre"] = "#000000"
+        assert _bundled_categories()["ramp_envelope_bands"]["vre"] != "#000000"
         from flextool.plot_outputs.color_template import load_color_template
-        assert load_color_template()["categories"]["ramp_envelope"]["vre"] != "#000000"
+        assert load_color_template()["categories"]["ramp_envelope_bands"]["vre"] != "#000000"
         picker._on_cancel()
         assert f.read_text(encoding="utf-8") == original
 
     def test_present_ramp_section_is_not_overwritten(self, tk_root, tmp_path):
-        data = {"categories": {"ramp_envelope": {"units": "#111111"}}}
+        data = {"categories": {"ramp_envelope_bands": {"units": "#111111"}}}
         picker, _ = _make_picker(tk_root, tmp_path, data=data)
-        assert picker._data["categories"]["ramp_envelope"] == {"units": "#111111"}
+        assert picker._data["categories"]["ramp_envelope_bands"] == {"units": "#111111"}
 
     def test_rows_populated_with_names(self, tk_root, tmp_path):
         picker, _ = _make_picker(tk_root, tmp_path)
@@ -312,7 +312,7 @@ class TestPickerTwoPaneLayout:
             left_titles
             == picker._category_order
             == [
-                "nodeGroup", "flowGroup", "unit", "connection", "node",
+                "nodeGroup", "flowGroup", "unit", "connection", "node", "storage",
                 *_SAMPLE_CATEGORY_TABS, "scenarios",
             ]
         )
@@ -2301,8 +2301,10 @@ class TestColorPickerDialogKeys:
         """A ``grab_set`` that fails because the window is not yet viewable
         must NOT propagate out of ``__init__`` — otherwise the whole color
         edit aborts and nothing is saved (the real-WM crash).  The grab is
-        retried on the event loop instead."""
+        taken once the window is viewable and retried on the event loop when
+        it fails there."""
         from flextool.gui.dialogs.plot_settings_picker import ColorPickerDialog
+        from tests.gui.assistant.tk_helpers import pump
 
         calls = {"n": 0}
         orig = tk.Toplevel.grab_set
@@ -2315,10 +2317,16 @@ class TestColorPickerDialogKeys:
 
         monkeypatch.setattr(tk.Toplevel, "grab_set", flaky)
         # Must construct cleanly despite the first grab_set raising.
-        dlg = ColorPickerDialog(tk_root, "coal", "#212121", "#212121", True)
-        assert dlg.winfo_exists()
-        assert calls["n"] >= 1
-        dlg._on_cancel()
+        host = tk.Toplevel(tk_root)     # a shown parent (a dialog over the withdrawn root is never mapped)
+        try:
+            pump(host, lambda: bool(host.winfo_viewable()), timeout=5)
+            dlg = ColorPickerDialog(host, "coal", "#212121", "#212121", True)
+            assert dlg.winfo_exists()
+            pump(dlg, lambda: dlg.grab_current() is dlg, timeout=5)
+            assert calls["n"] >= 2      # the first try raised, a later one took the grab
+            dlg._on_cancel()
+        finally:
+            host.destroy()
 
 
 class TestPickerKeyboardEdit:
@@ -2417,3 +2425,86 @@ class TestPickerFocusAndHint:
         # The hint mentions live updates, not a Ctrl+Enter Apply.
         assert "apply live" in str(labels[-1].cget("text"))
         assert "Ctrl+Enter" not in str(labels[-1].cget("text"))
+
+
+# ---------------------------------------------------------------------------
+#  Storage colours: listed from the dispatch output, set in the picker, drawn
+# ---------------------------------------------------------------------------
+
+
+def _write_storage_connection_bundle(pdir, scenario):
+    """A dispatch output bundle of nodeGroup ``elec`` (node ``n1``) with flow group ``PV`` (unit ``u_pv``), the
+    connection ``c1`` drawn on its own and the built-in storage ``b1`` at ``n1`` (``storage_node_flow_dt_ee``)."""
+    import pandas as pd
+
+    _write_dispatch_flowgroup_bundle(pdir, scenario, [("PV", "u_pv", [1.0, 2.0, 1.0, 2.0])])
+    pd.DataFrame({"group": ["elec"], "connection": ["c1"]}).to_parquet(
+        pdir / "nodeGroupDispatch__connection_Not_in_aggregate.parquet",
+    )
+    flow = pd.DataFrame({0: [2.0, -1.0, 1.0, -2.0]}, index=pd.Index(range(4), name="time"))
+    flow.columns = pd.MultiIndex.from_tuples([(scenario, "b1", "n1")], names=["scenario", "storage", "node"])
+    flow.to_parquet(pdir / "storage_node_flow_dt_ee.parquet")
+
+
+class TestStorageColours:
+    """A project with a built-in storage, a connection and NodeGroup dispatch output: the picker lists the storage
+    with a default color of its own (tab20b, never a connection's tab20), and the color the user sets for it colors
+    the storage's charge and discharge in the Result viewer's dispatch view and in the NodeGroup dispatch plot."""
+
+    VIEW_COLUMNS = ["c1 import", "c1 export", "b1 discharge", "b1 charge"]
+    PLOT_LABELS = ["('from_connection', 'c1')", "('from_storage', 'b1')", "('to_storage', 'b1')",
+                   "('to_connection', 'c1')"]
+
+    def _open(self, tk_root, tmp_path):
+        data = yaml.safe_load(_bundled_default().read_text(encoding="utf-8"))
+        _write_storage_connection_bundle(tmp_path / "output_parquet" / "base_1", "base_1")
+        return _make_picker(tk_root, tmp_path, data=data)
+
+    def _drawn(self, settings_file):
+        """(viewer dispatch colors by column, NodeGroup dispatch plot colors by label), as hex."""
+        from matplotlib.colors import to_hex
+
+        from flextool.plot_outputs.color_template import (
+            _clear_cache, load_color_template, resolve_dispatch_colors_and_order,
+        )
+        from flextool.plot_outputs.legend_helpers import build_shared_color_map
+        from flextool.scenario_comparison.dispatch_plots import dispatch_column_colors
+
+        _clear_cache()
+        template = load_color_template(settings_file)
+        colors, _ = resolve_dispatch_colors_and_order(template, self.VIEW_COLUMNS)
+        view = dict(zip(self.VIEW_COLUMNS, (to_hex(c) for c in dispatch_column_colors(self.VIEW_COLUMNS, colors))))
+        plot = build_shared_color_map(self.PLOT_LABELS, color_template=template, category="nodegroup_flows")
+        return view, {label: to_hex(c) for label, c in plot.items()}
+
+    def test_storage_listed_with_its_own_default_color(self, tk_root, tmp_path):
+        picker, _ = self._open(tk_root, tmp_path)
+        # By hand: the first name of each class takes the first color of the class's palette.
+        assert _section(picker._data, ("entities", "connection")) == {"c1": "#1f77b4"}  # tab20[0]
+        assert _section(picker._data, ("entities", "storage")) == {"b1": "#393b79"}  # tab20b[0]
+        assert _row_names(picker._category_trees["storage"]) == ["b1"]
+
+    def test_storage_color_set_in_picker_is_drawn(self, tk_root, tmp_path, monkeypatch):
+        picker, f = self._open(tk_root, tmp_path)
+        tree = picker._category_trees["storage"]
+        _patch_dialog(monkeypatch, ("#8b0000", None))
+        picker._edit_row_color(tree, tree.get_children("")[0])
+        picker._flush_live_update()
+
+        view, plot = self._drawn(f)
+        # One color on both sides of zero: the storage's charge and discharge, the connection's import and export.
+        assert view == {"c1 import": "#1f77b4", "c1 export": "#1f77b4",
+                        "b1 discharge": "#8b0000", "b1 charge": "#8b0000"}
+        assert plot == {"('from_connection', 'c1')": "#1f77b4", "('to_connection', 'c1')": "#1f77b4",
+                        "('from_storage', 'b1')": "#8b0000", "('to_storage', 'b1')": "#8b0000"}
+
+    def test_storage_negative_side_color_colors_its_charge(self, tk_root, tmp_path, monkeypatch):
+        picker, f = self._open(tk_root, tmp_path)
+        tree = picker._category_trees["storage"]
+        _patch_dialog(monkeypatch, ("#8b0000", "#2ca02c"))  # unlinked: charge has a color of its own
+        picker._edit_row_color(tree, tree.get_children("")[0])
+        picker._flush_live_update()
+
+        view, plot = self._drawn(f)
+        assert view["b1 discharge"] == "#8b0000" and view["b1 charge"] == "#2ca02c"
+        assert plot["('from_storage', 'b1')"] == "#8b0000" and plot["('to_storage', 'b1')"] == "#2ca02c"

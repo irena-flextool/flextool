@@ -16,7 +16,7 @@ import pytest
 from flextool.assistant import docs_store
 from flextool.docs_build import render_pages, scope
 from flextool.docs_build.__main__ import main as docs_build_main
-from flextool.docs_build.parameters import STOCHASTIC_TIME_WORDS, escape_cell, parameter_record
+from flextool.docs_build.parameters import STOCHASTIC_TIME_WORDS, description_cell, escape_cell, parameter_record
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 
 REPO = Path(__file__).resolve().parents[2]
@@ -40,13 +40,25 @@ def test_the_page_has_every_parameter_once_and_is_web_only() -> None:
             seen.append((section, line.split("`")[1]))
     assert sorted(seen) == sorted(_schema_parameters())
     assert len(seen) == len(set(seen))
-    # The Markdown cell of solve.benders_tolerance: its description holds "|best_UB|".
-    assert r"/\|best_UB\| for convergence" in page
+    # The Markdown cell of solve.benders_tolerance holds its description (a "|" in a cell: test_cells_are_escaped).
+    assert "Relative optimality gap at which the Benders iterations stop, e.g. 0.001." in page
     assert scope.PARAMETER_CATALOGUE_PAGE not in scope.GENERATED_PAGES     # not in the assistant's index
 
 
 def test_cells_are_escaped() -> None:
     assert escape_cell("a | b\nc\r\n d") == r"a \| b c d"
+
+
+def test_a_laid_out_description_keeps_its_lines_in_its_cell() -> None:
+    """A table cell holds no Markdown list: the lines are joined by <br>, a bullet is a • item, the blank lines
+    between blocks go."""
+    assert description_cell("What it is.\n\n- a: x | y.\n- b:  z.\n\nNote.") == r"What it is.<br>• a: x \| y.<br>• b: z.<br>Note."
+    page = render_pages(DOCS)[scope.PARAMETER_CATALOGUE_PAGE]
+    row = next(line for line in page.splitlines() if line.startswith("| `storage_method` |"))
+    # The Markdown subset of a short description (names in backticks, bold) renders in the cell.
+    assert ("from its node.<br>• `round_trip_combined_limit` (default): charge plus discharge stay **within the flow "
+            "capacity**.<br>• `round_trip_simultaneous_allowed`") in row
+    assert "\n" not in row and "<br><br>" not in row
 
 
 @pytest.mark.parametrize(("entity_class", "parameter"), [
@@ -143,6 +155,16 @@ def test_xlsx_catalogue_with_input_db(examples_db_url, examples_db_path, tmp_pat
     assert readme["Web version"].endswith("/parameter_catalogue/")
     classes = {r[0]: r[1] for r in book["classes"].iter_rows(min_row=2, values_only=True)}
     assert set(classes) >= {k[0] for k in rows} and classes["unit"]
+    # A definition's Markdown is rich text: names in a monospace font, key words bold, the bullets as "• ".
+    from openpyxl.cell.rich_text import CellRichText, TextBlock
+
+    rich = load_workbook(out, rich_text=True)["parameters"]
+    definition = next(r[2] for r in rich.iter_rows(min_row=2, values_only=True) if r[:2] == ("storage", "storage_method"))
+    assert isinstance(definition, CellRichText)
+    assert "\n• round_trip_combined_limit (default): charge plus discharge stay within the flow capacity." in str(definition)
+    blocks = {b.text: (b.font.rFont, bool(b.font.b)) for b in definition if isinstance(b, TextBlock)}
+    assert blocks["round_trip_combined_limit"] == ("Consolas", False)
+    assert blocks["within the flow capacity"] == ("Calibri", True)
 
     scenario_out = tmp_path / "coal.xlsx"
     assert docs_build_main(["--xlsx", str(scenario_out), "--input-db", examples_db_url, "--scenario", "coal"]) == 0

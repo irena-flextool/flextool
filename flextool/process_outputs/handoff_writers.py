@@ -166,10 +166,10 @@ def _resolve_storage_fix_methods(
     target_method: str, flex_data: "FlexData | None" = None,
 ) -> set[str]:
     """``{node, ...}`` whose nested fix method == *target_method*, from
-    ``flex_data.node__storage_nested_fix_method``."""
+    ``flex_data.node__storage_nested_method``."""
     if flex_data is None:
         return set()
-    f = getattr(flex_data, "node__storage_nested_fix_method", None)
+    f = getattr(flex_data, "node__storage_nested_method", None)
     if f is None:
         return set()
     try:
@@ -328,7 +328,7 @@ def write_fix_storage_quantity(
     item 163: only under ``csv_dump=True``).
 
     ``v_state[n, d, t].val * p_entity_unitsize[n]`` for every ``(n, d, t)`` with ``n in
-    fix_quantity_nodes``.  Item 163 drops the ``dt_fix_storage_timesteps`` filter: the production
+    fix_quantity_nodes``.  Item 163 drops the ``dt_plan_timesteps`` filter: the production
     caller never threaded a provider through it (F5 in design_163.md), so it was already a no-op on
     every fresh run — removing it changes no production output.
     """
@@ -453,7 +453,7 @@ def write_fix_storage_usage(
     node are NOT reproduced byte-for-byte here — the slope/section
     corrections in the full formula (lines 5389–5429) are skipped.
 
-    Item 163 drops the ``dt_fix_storage_timesteps`` filter for the same reason
+    Item 163 drops the ``dt_plan_timesteps`` filter for the same reason
     :func:`write_fix_storage_quantity` does — the production caller never
     threaded a provider through it, so it was already a no-op.
     """

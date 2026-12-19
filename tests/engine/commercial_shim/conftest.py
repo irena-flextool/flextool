@@ -7,7 +7,7 @@ need ``gurobipy`` / ``cplex`` / ``xpress`` / ``coptpy`` with a working (size-lim
 solver whose package or licence is missing is skipped.
 
 Every test collected under this folder gets the ``commercial_shim`` marker.  The default ``addopts``
-deselects it; a command-line ``-m`` replaces the addopts one (CI's ``-m smoke`` / ``-m slow``), so the tests
+deselects it; a command-line ``-m`` replaces the addopts one (CI's ``-m smoke`` and the shards' ``-m``), so the tests
 are also skipped unless the ``-m`` expression names ``commercial_shim``.
 """
 from __future__ import annotations

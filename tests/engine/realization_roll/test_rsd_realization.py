@@ -1,12 +1,14 @@
-"""The ``separate_dispatch`` realization rolls of ``rolling_separate_dispatch.json`` (design rev 7.1 §8.3 T-b1, T-b3,
-T-b4; rev 4 §7 / rev 2 §5 for the hand values).
+"""The realization rolls of ``rolling_separate_dispatch.json`` (design rev 7.1 §8.3 T-b1, T-b3, T-b4; rev 4 §7 / rev
+2 §5 for the hand values): since data version 88 the rolls of the realization stage ``1week_rolling_dispatch`` of the
+market design ``1week_rolling``, after the rolls of its stochastic stage ``1week_rolling_uc`` (solve (1) of
+``separate_dispatch``), which fixes the units online of the group ``fix_in_uc``.
 
-Fixture: one period ``period1`` of 72 one-hour steps, a rolling ``separate_dispatch`` solve ``1week_rolling`` with jump
-24 and horizon 48 (3 rolls; roll 2 holds t0049-72 only: horizon = jump), forecasts ``upper`` / ``mid`` / ``lower``
+Fixture: one period ``period1`` of 72 one-hour steps, the stages with jump 24 and horizon 48 (3 rolls each; roll 2
+holds t0049-72 only: horizon = jump), forecasts ``upper`` / ``mid`` / ``lower``
 (weight 1 each, so 1/3) and ``realized`` made at t0001, t0025, t0049.  Demand 3000 MW (overlay: 4470), ``wind_plant``
 4000 MW on the upper-limit profile ``wind``, hydro 1000 MW to the demand (a commodity reservoir), ``gas_plant`` 2 x 250
 MW (fuel 6 / 0.9) and ``coal_plant`` 3 x 600 MW (fuel 16 / 0.4 = 40 EUR/MWh, min load 0.4, startup_cost 100 EUR/MW), both
-``integer_fix_in_uc``.  Every DB is built from the JSON in tmp_path.
+``integer`` and in ``fix_in_uc``.  Every DB is built from the JSON in tmp_path.
 """
 from __future__ import annotations
 
@@ -63,10 +65,10 @@ def test_realization_roll_reads_the_forecasts_made_at_its_jump_end(base):
     with the forecasts made at t0025 (at t0025: lower 0.200301152, mid 0.444466533, upper 0.904231580), weights
     1/3 each; ``period1`` cells weigh 1.  Its cells: 24 jump steps + 3 x 24 tail steps."""
     built, steps = base
-    real = [(s, p) for s, p, _ in built if "__realized_dispatch" in s]
+    real = [(s, p) for s, p, _ in built if s.startswith("1week_rolling_dispatch")]
     names = list(steps)
     r0 = steps[names[1]]
-    assert "__realized_dispatch" in names[1]
+    assert names[1].startswith("1week_rolling_dispatch")
     caps = _cf_caps(real[0][1])
     assert len(caps) == 24 + 3 * 24
     assert {d for d, _ in caps} == {"period1", *(f"period1_{f}" for f in FORECASTS)}
@@ -86,7 +88,7 @@ def test_last_realization_roll_is_its_jump_only(base):
     at t0049): only ``period1`` cells, no forecast period, no non-anticipativity row, the coal and gas pins of solve
     (1) over the 24 steps (2 units x 24 = 48 ``online_fix_eq_integer`` rows)."""
     built, _steps = base
-    last = [p for s, p, _ in built if "__realized_dispatch" in s][-1]
+    last = [p for s, p, _ in built if s.startswith("1week_rolling_dispatch")][-1]
     lp = scm.lp_snapshot().parse_mps(last)
     caps = _cf_caps(last)
     assert sorted(caps) == [("period1", f"t{i:04d}") for i in range(49, 73)]
@@ -99,9 +101,12 @@ def test_last_realization_roll_is_its_jump_only(base):
 
 def _myopia(startup: str) -> dict:
     """T-b1's overlay: demand 4470 MW; ``coal_plant`` re-decided by the realization (*startup* ``linear`` or ``integer``,
-    not ``_fix_in_uc``), ``min_uptime`` 8 h, availability 0 at t0025-30 (a plain series: every branch); the realized
+    out of ``fix_in_uc``), ``min_uptime`` 8 h, availability 0 at t0025-30 (a plain series: every branch); the realized
     wind made at t0001 is 0.9 at t0001-17 and 0.3 at t0018-24."""
     data = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    coal_member = ["fix_in_uc", "coal_plant"]
+    data["entities"] = [e for e in data["entities"] if e[:2] != ["group__unit", coal_member]]
+    data["entity_alternatives"] = [e for e in data["entity_alternatives"] if e[:2] != ["group__unit", coal_member]]
     rows = []
     for r in data["parameter_values"]:
         if r[:2] == ["node", "demand_node"] and r[2] == "inflow":
@@ -128,17 +133,18 @@ def _myopia(startup: str) -> dict:
 @pytest.mark.parametrize(("startup", "online"), [("linear", 2.95), ("integer", 3.0)])
 def test_realization_sees_the_outage_after_its_jump(tmp_path, startup, online):
     """T-b1 (the myopia, rev 2 §5), hand: at t0018-24 the realized demand needs 4470 - 4000 x 0.3 - 1000 (hydro) - 500
-    (gas, both units pinned online by solve (1): its lower forecast is short in every jump hour) = 1770 MW of coal =
+    (gas, both units fixed online by the stochastic stage: its lower forecast is short in every jump hour) = 1770 MW of coal =
     2.95 units at full output (linear; integer: 3).  Coal is unavailable at t0025-30 and must stay online 8 h after a
     start, so the realization roll, which looks ahead into the outage, cannot start it after t0017; an earlier start
     only adds hours at min load (2.95 x 240 MW x 40 EUR/MWh per hour > nothing: at t0001-16 wind 3600 + hydro + gas
     cover the demand), and roll 0 starts free (no carried history), so coal is offline at t0001-16 and starts 2.95
     (3) units at t0017.  Before 4.7.0 the jump-only realization started coal at t0018 and solve (1) of roll 1
     inherited an up-time running into the outage (infeasible).  Every solve is optimal."""
+    assert any(e[:2] == ["group__unit", ["fix_in_uc", "gas_plant"]] for e in _myopia(startup)["entities"])
     built, steps = _run(_myopia(startup), tmp_path)
     assert all(s.solution.optimal for s in steps.values())
     names = list(steps)
-    assert len(names) == 6 and "__realized_dispatch" in names[1]
+    assert len(names) == 6 and names[1].startswith("1week_rolling_dispatch")
     r0 = steps[names[1]]
     var = "v_online_linear" if startup == "linear" else "v_online_integer"
     frame = r0.solution.value(var).with_columns(pl.col(c).cast(pl.Utf8) for c in ("p", "d", "t"))

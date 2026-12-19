@@ -108,6 +108,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_state_up": VarFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_variables.py _declare_variables
     "vq_state_down": VarFamily(QuantityType.ENERGY),
+    # The shortfall below the upper solve's planned level (follow_quantity), MWh.
+    # flextool/engine/model/core/_node_balance.py _eq_storage_follow_quantity
+    "vq_follow_quantity_short": VarFamily(QuantityType.ENERGY),
 
     # ── Storage state (per-step, per-block).  ENERGY column.
     # flextool/engine/model/core/_variables.py _declare_variables
@@ -116,6 +119,9 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "v_state_inter": VarFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_state_rp_start": VarFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_variables.py _declare_variables (the envelope of each window of a block)
+    "v_state_rp_max": VarFamily(QuantityType.ENERGY),
+    "v_state_rp_min": VarFamily(QuantityType.ENERGY),
 
     # ── Unit-commitment families.  Column counts a number of units
     # online / starting / shutting; DIMENSIONLESS.  The matrix coef
@@ -192,6 +198,23 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     "vq_inertia": VarFamily(QuantityType.INERTIA),
     # flextool/engine/model/_group_slack.py add_variables
     "vq_non_synchronous": VarFamily(QuantityType.POWER),
+    # The deviation of a user constraint's row with a compliance fee, in the constraint's own unit (its rows are
+    # CstrFamily(None)): flextool/engine/model/core/_user_constraints.py _declare_fee_slacks
+    **{f"vq_constraint_{side}{level}": VarFamily(QuantityType.DIMENSIONLESS)
+       for side in ("above", "below") for level in ("", "_period", "_period_total")},
+    # The deviation of a flow-group limit row with a compliance fee, MW (average flow over a cumulative row's hours):
+    # flextool/engine/model/_cumulative_invest.py _fee_deviation
+    **{f"vq_{kind}_flow_{side}": VarFamily(QuantityType.POWER)
+       for kind in ("cumulative", "instant") for side in ("above", "below")},
+    # The excess of a CO2 cap with a compliance fee, tCO2/a (period) or tCO2 (total):
+    # flextool/engine/model/core/_co2.py _co2_fee_term
+    **{f"vq_{family}": VarFamily(QuantityType.EMISSION_MASS)
+       for family in ("co2_max_period", "co2_max_total", "co2_max_total_path")},
+    # The deviation of a flow (state) from its profile with a compliance fee, in the row's units: unitsize like
+    # v_flow, state units like v_state (flextool/engine/model/core/_profile_fees.py _declare)
+    **{f"vq_profile_flow_{side}": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize")
+       for side in ("above", "below")},
+    **{f"vq_profile_state_{side}": VarFamily(QuantityType.ENERGY) for side in ("above", "below")},
 
     # ── DC power flow.
     # ``v_angle`` (radians).  Dimensionless in our taxonomy.
@@ -200,6 +223,12 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # ``v_flow_back`` mirrors v_flow on the reverse direction.
     # flextool/engine/model/core/_variables.py _declare_variables
     "v_flow_back": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # The last-resort slack of a market stage's flow fix (flextool/engine/model/core/_flows.py _flow_fix_slack), in
+    # units of unitsize as v_flow.
+    "vq_flow_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
+    # The last-resort slack of a market stage's reserve award (flextool/engine/model/_reserve_market.py), in units of
+    # unitsize as v_reserve.
+    "vq_reserve_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
 
     # ── Benders (Option C) hand-built master families.  The hand master
     # (``master="hand"``) is built AUTOSCALE-OFF, so Layer 2 never scales
@@ -251,7 +280,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # ── Storage state max / state ladder.  ENERGY.
     # flextool/engine/model/core/_storage_state.py _eq_max_state
     "maxState": CstrFamily(QuantityType.ENERGY),
-    # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain
+    # flextool/engine/model/core/_rp_storage.py _eq_rp_envelope (block envelopes and their capacity bound)
+    "rp_block_state_max": CstrFamily(QuantityType.ENERGY),
+    "rp_block_state_min": CstrFamily(QuantityType.ENERGY),
+    "rp_block_max_state": CstrFamily(QuantityType.ENERGY),
     "maxState_rp_start": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_node_balance.py _eq_block_coupling
     "stateConstantWithinBlock_eq": CstrFamily(QuantityType.ENERGY),
@@ -263,8 +295,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "rp_inter_period_cyclic": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain (first-period fan of forward-only blended nodes)
     "rp_inter_period_fan_start": CstrFamily(QuantityType.ENERGY),
-    # flextool/engine/model/core/_rp_storage.py _eq_rp_storage_chain
+    # flextool/engine/model/core/_rp_storage.py _eq_rp_envelope
     "rp_inter_period_max_state": CstrFamily(QuantityType.ENERGY),
+    "rp_inter_period_min_state": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_rp_storage.py _eq_rp_chain_ends (the absolute level at the ends of the base-period chain)
     "rp_inter_period_start_fix": CstrFamily(QuantityType.ENERGY),
     "rp_inter_period_end_fix": CstrFamily(QuantityType.ENERGY),
@@ -293,6 +326,16 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/core/_storage_state.py _eq_storage_end_match (forward chains whose start the solve decides)
     "storage_state_end_match": CstrFamily(QuantityType.ENERGY),
     "storage_state_end_match_share": CstrFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_storage_windows.py _eq_storage_balance_window (storage_balance_window)
+    "storage_balance_window": CstrFamily(QuantityType.ENERGY),
+    "storage_balance_window_group": CstrFamily(QuantityType.ENERGY),
+    # flextool/engine/model/core/_storage_holding.py _eq_storage_holding (storage_max_advance_time / _delay_time)
+    "storage_holding_advance": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_advance_group": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_delay": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_delay_group": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_baseline": CstrFamily(QuantityType.ENERGY),
+    "storage_holding_baseline_group": CstrFamily(QuantityType.ENERGY),
     # flextool/engine/model/core/_storage_state.py _eq_storage_reference_value
     "storage_state_solve_horizon_reference_value": CstrFamily(QuantityType.ENERGY),
 
@@ -306,12 +349,22 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # Reverse-flow capacity cap on v_flow_back for method_2way_1var_off
     # arcs (DC + non-DC).  flextool/engine/model/core/ (maxFlow_back).
     "maxFlow_back": CstrFamily(QuantityType.DIMENSIONLESS),
+    # A market stage's flow fix (flextool/engine/model/core/_flows.py _eq_flow_fix): v_flow (− v_flow_back) =
+    # the fixed MW / unitsize, unit-count space like maxFlow.
+    "flow_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
+    # A market stage's reserve award (flextool/engine/model/_reserve_market.py): v_reserve = the fixed MW / unitsize,
+    # unit-count space like reserve_process_*.
+    "reserve_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # Coarse processes: the arc-local rows averaged over each coarse step (Σ_t w·row_t, Σ_t w = 1) keep their
     # fine family's type.  flextool/engine/model/_coarse_flows.py add_cstr (f"{name}_coarse").  Explicit: the
     # fine-family prefixes would otherwise resolve them silently.
     "maxFlow_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxFlow_negCap_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxFlow_back_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
+    # Charge + discharge of a built-in storage with combined_limit share its flow capacity (fine and coarse rows).
+    # flextool/engine/model/core/_flows.py _eq_max_flow
+    "combinedFlowLimit": CstrFamily(QuantityType.DIMENSIONLESS),
+    "combinedFlowLimit_coarse": CstrFamily(QuantityType.DIMENSIONLESS),
     # Direction switch of exact connections, flextool/engine/model/_exact.py.  Explicit: the "maxFlow" prefix
     # would otherwise resolve them silently.
     "maxFlow_exact_forward": CstrFamily(QuantityType.DIMENSIONLESS),
@@ -372,6 +425,12 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # flextool/engine/model/_retire_built.py add_constraints: the units retired so far, a count (RHS 0)
     "divestedBuilt_p": CstrFamily(QuantityType.DIMENSIONLESS),
     "divestedBuilt_n": CstrFamily(QuantityType.DIMENSIONLESS),
+    # Energy and flow of a built-in storage invested / retired / extended together: equal counts.
+    # flextool/engine/model/_storage_ties.py
+    "storageInvestTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageDivestTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageDivestBuiltTie": CstrFamily(QuantityType.DIMENSIONLESS),
+    "storageExtendTie": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_extend.py add_constraints: a cohort extends at most what it has in service at its end
     # of life (MW / MWh); the extended units in service, a count (RHS 0)
     "maxExtend_cohort_p": CstrFamily(QuantityType.POWER),
@@ -494,6 +553,9 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # resolve them silently.
     "maxInstant_flow_coarse": CstrFamily(QuantityType.POWER),
     "minInstant_flow_coarse": CstrFamily(QuantityType.POWER),
+    # model/_window_rows.py add_window_flow ({max,min}Window_flow): the net flow over a window, MWh.
+    "maxWindow_flow": CstrFamily(QuantityType.ENERGY),
+    "minWindow_flow": CstrFamily(QuantityType.ENERGY),
 
     # ── User-defined constraints: composite LHS, RHS in caller's
     # coordinates.  Layer 2 skips per-row scaling.
@@ -509,16 +571,28 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "process_constraint_equal_period_total": CstrFamily(None),
     "process_constraint_less_than_period_total": CstrFamily(None),
     "process_constraint_greater_than_period_total": CstrFamily(None),
+    # constraint_period_method window_total: one row per window (model/_window_rows.py add_window_total).
+    "process_constraint_equal_window_total": CstrFamily(None),
+    "process_constraint_less_than_window_total": CstrFamily(None),
+    "process_constraint_greater_than_window_total": CstrFamily(None),
     # The row rule on coarse steps — _coarse_flows.add_row_rule_cstr (f"{name}_coarse").
     "process_constraint_equal_coarse": CstrFamily(None),
     "process_constraint_less_than_coarse": CstrFamily(None),
     "process_constraint_greater_than_coarse": CstrFamily(None),
+    # The rows whose free side carries a compliance fee become equalities in their own family
+    # (_user_constraints._fee_row_split, model/_priced_limits.family_with_fee).
+    **{f"process_constraint_{sense}{level}_with_fee_{side}{coarse}": CstrFamily(None)
+       for sense, side in (("less_than", "below"), ("greater_than", "above"))
+       for level, coarse in (("", ""), ("", "_coarse"), ("_period", ""), ("_period_total", ""))},
 
     # ── Node-balance fix (used by manual demand patching).  Zero RHS
     # in the most common case; treat as DIMENSIONLESS so the row
     # coefficient is the rescaled quantity.
     # flextool/engine/model/core/_node_balance.py _eq_node_balance_fix_quantity
     "node_balance_fix_quantity_eq_lower": CstrFamily(None),
+    # flextool/engine/model/core/_node_balance.py _eq_storage_follow_quantity
+    "storage_follow_quantity_ge": CstrFamily(None),
+    "storage_follow_quantity_floor": CstrFamily(None),
     # flextool/engine/model/core/_node_balance.py _eq_storage_usage_fix
     "node_storage_usage_fix_le": CstrFamily(None),
 
@@ -552,10 +626,10 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # c14c part B — flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
     # online__startup_<sfx> / online__shutdown_<sfx> (two >= rows).
     "online_change": CstrFamily(QuantityType.DIMENSIONLESS),
-    # OC1 #1 sub-slice (b) — separate_dispatch sibling v_online PIN
-    # (_online.py online_fix_eq_<linear|integer>; the resolver strips the UC
-    # suffix to this base).  Pins the dimensionless unit-count v_online to
-    # the parent's committed schedule.
+    # The units online a roll of a market stage holds (_online.py
+    # online_fix_eq_<linear|integer>; the resolver strips the UC suffix to
+    # this base).  Pins the dimensionless unit-count v_online to the fixed
+    # schedule.
     "online_fix_eq": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py (maxFlow_online_<sfx>)
     "maxFlow_online": CstrFamily(QuantityType.DIMENSIONLESS),
@@ -693,6 +767,8 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "non_anticipativity_online_integer": CstrFamily(None),
     "non_anticipativity_online_linear": CstrFamily(None),
     "non_anticipativity_reserve": CstrFamily(None),
+    # The flows a roll of a stochastic planning stage of a market design fixes (role market).
+    "non_anticipativity_flow": CstrFamily(None),
 
     # ── Investment non-anticipativity (cross-branch invest/divest
     # equality). RHS = 0; skip per-row.
@@ -727,6 +803,16 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "profile_flow_upper_limit_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_lower_limit_coarse": CstrFamily(QuantityType.POWER),
     "profile_flow_fixed_coarse": CstrFamily(QuantityType.POWER),
+    # A built-in storage's net reserve within its charge or discharge profile — core/_profiles.py.
+    "profile_flow_upper_limit_reserve": CstrFamily(QuantityType.POWER),
+    "profile_flow_lower_limit_reserve": CstrFamily(QuantityType.POWER),
+    "profile_flow_upper_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    "profile_flow_lower_limit_reserve_coarse": CstrFamily(QuantityType.POWER),
+    # The deviation rows of the profile compliance fees — core/_profile_fees.py add_constraints.
+    **{f"profile_flow_fee_{side}{soft}{coarse}": CstrFamily(QuantityType.POWER)
+       for side in ("above", "below") for soft in ("", "_soft") for coarse in ("", "_coarse")},
+    **{f"profile_state_fee_{side}{soft}": CstrFamily(QuantityType.ENERGY)
+       for side in ("above", "below") for soft in ("", "_soft")},
 
     # ── Benders (Option C) hand-built master constraints.  The hand master
     # is built AUTOSCALE-OFF, so Layer 2 never scales these rows; registering

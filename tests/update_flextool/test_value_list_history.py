@@ -85,7 +85,7 @@ def test_an_unreadable_file_gives_no_finding(tmp_path: Path) -> None:
 def _step_blocks() -> dict[int, str]:
     """``{N: source of step N}``, the helper functions it calls included (four levels deep: step 82 reaches
     the member appends through ``_v81_refresh`` → ``_v81_value_lists`` → ``_append_list_members``)."""
-    parts = re.split(r"elif next_version == (\d+):", inspect.getsource(runner._migrate_open))
+    parts = re.split(r"elif next_version == (\d+):", inspect.getsource(runner._apply_step))
 
     package = db_migration.__name__
 
@@ -97,7 +97,7 @@ def _step_blocks() -> dict[int, str]:
                 seen.add(name)
                 out += expand(inspect.getsource(func), func.__globals__, depth - 1, seen)
         return out
-    scope = runner._migrate_open.__globals__
+    scope = runner._apply_step.__globals__
     return {int(parts[i]): expand(parts[i + 1], scope, 4, set()) for i in range(1, len(parts), 2)}
 
 

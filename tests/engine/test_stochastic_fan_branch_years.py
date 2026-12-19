@@ -29,6 +29,7 @@ import polars as pl
 import pytest
 
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, make_db, run, without_realization
+from flextool.update_flextool.db_handle import open_database_mapping
 
 FAN = FLEXTOOL_ROOT / "tests" / "fixtures" / "stoch_two_period_invest.json"
 SOLVE = "stoch_2p_inv"
@@ -114,14 +115,13 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 
 
 def _notice_lines(tmp_path_factory, log, alt: str, chain: list[str], marker: bool) -> list[str]:
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=[], base_chain=chain, fixture_json=FAN)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=NOTICE_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     log()

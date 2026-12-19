@@ -74,6 +74,7 @@ from polar_high import Param
 from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
+    stochastic_members,
     _anchor_fan_members,
     _check_pbt_branch_coverage,
     _check_pre_reveal_reads_have_forecast,
@@ -791,16 +792,8 @@ def _read_stoch_profiles(inp: Path,
                     stoch_processes.add(row[df.columns[1]])
         except Exception:
             pass
-    stoch_nodes: set[str] = set()
-    p = inp / "group__node.csv"
-    if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
-                    stoch_nodes.add(row[df.columns[1]])
-        except Exception:
-            pass
+    # A built-in storage's state node is stochastic with its node (stochastic_members).
+    stoch_nodes = stochastic_members(inp / "group__node.csv", inp / "groupIncludeStochastics.csv", provider=provider)
 
     stoch_profile: set[str] = set()
     p = inp / "process__profile__profile_method.csv"
@@ -1019,6 +1012,35 @@ def apply_profile_cascade(flex_data: object,
         return
     flex_data.p_profile_value = p_profile_value_from_source_v2(
         source, dt, workdir=workdir, provider=provider)
+    _record_lp_values(provider, flex_data.p_profile_value)
+
+
+_PDT_PROFILE_KEY = "solve_data/pdtProfile"
+
+
+def _record_lp_values(provider: "object | None", values: "Param | None") -> None:
+    """Put the cascade's values ``values`` (f, d, t) into the Provider's emitted ``solve_data/pdtProfile`` frame
+    (profile, period, time, value; Utf8), so the frame — what ``--csv-dump`` writes — shows the values the LP uses.
+
+    The emitted frame (``emit._period_params.derive_pdtProfile_vectorized``) folds only the stochastic, time and
+    scalar tiers: a period map, a map without an index name keyed by periods and a period x time map are 0 there.
+    Its rows (every profile × the solve's steps) and order are kept; a row the cascade does not resolve keeps its
+    value (the zero tier)."""
+    if (provider is None or values is None or not hasattr(provider, "put")
+            or getattr(provider, "is_evicted", lambda _k: False)(_PDT_PROFILE_KEY)
+            or not provider.has(_PDT_PROFILE_KEY)):
+        return
+    emitted = provider.get(_PDT_PROFILE_KEY)
+    keys = ["profile", "period", "time"]
+    if emitted.height == 0 or not set(keys + ["value"]) <= set(emitted.columns):
+        return
+    lp = values.frame.select(pl.col("f").cast(pl.Utf8).alias("profile"), pl.col("d").cast(pl.Utf8).alias("period"),
+                             pl.col("t").cast(pl.Utf8).alias("time"),
+                             pl.col("value").cast(pl.Float64).cast(pl.Utf8).alias("__lp"))
+    provider.put(_PDT_PROFILE_KEY,
+                 emitted.join(lp, on=keys, how="left", maintain_order="left")
+                 .with_columns(pl.coalesce("__lp", pl.col("value").cast(pl.Utf8)).alias("value"))
+                 .select(emitted.columns))
 
 
 __all__ = [

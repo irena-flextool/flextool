@@ -345,11 +345,13 @@ def warn(code: str, name: Any = None, *, solve: str | None = None, details: str 
 
 
 def note(code: str, names: Iterable[Any] | None = None, *, solve: str | None = None,
-         details: str | Mapping[Any, Any] | None = None, per_run: bool = False, **fmt: Any) -> bool:
+         details: str | Mapping[Any, Any] | None = None, per_run: bool = False, run_log: bool = False,
+         **fmt: Any) -> bool:
     """:func:`warn_grouped` for a code registered as a note (a ``Note:`` line at INFO level)."""
     if _spec(code).severity != NOTE:
         raise ValueError(f"{code} is a warning, not a note: use warn_grouped")
-    return warn_grouped(code, names, solve=solve, details=details, per_run=per_run, _stacklevel=3, **fmt)
+    return warn_grouped(code, names, solve=solve, details=details, per_run=per_run, run_log=run_log, _stacklevel=3,
+                        **fmt)
 
 
 def flush() -> None:

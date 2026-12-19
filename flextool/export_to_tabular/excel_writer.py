@@ -20,6 +20,12 @@ from spinedb_api import Map, Array
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.formatting import (
+    ALIGN_REFERENCE,
+    ALIGN_REFERENCE_DESCRIPTION,
+    REFERENCE_DESCRIPTION_WIDTH,
+    description_cell_value,
+    description_unit_field,
+    plain_description,
     add_navigate_link,
     auto_column_width,
     format_constant_sheet,
@@ -53,7 +59,8 @@ from flextool.export_to_tabular.index_names import (
     shape_level_names,
     sheet_index_names,
 )
-from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth, numeric_type_list
+from flextool.process_inputs.read_self_describing_excel import LADDER_ROW
 from flextool.units_of_measure import parameter_unit_text
 
 # Index-cell marker written for a zero-length Array/Map parameter value so
@@ -65,9 +72,13 @@ EMPTY_COLLECTION_SENTINEL = "(empty)"
 
 
 def _to_native(value: Any) -> Any:
-    """Convert numpy scalar types to native Python types for openpyxl."""
-    if isinstance(value, np.floating):
-        return float(value)
+    """Convert numpy scalar types to native Python types for openpyxl, and a non-finite float to the text ``inf`` /
+    ``-inf`` / ``nan``: openpyxl writes it as an empty cell, which would drop the value (an ``inf`` in a time series
+    leaves a limit out in that step, the last tier of a ladder has quantity ``inf``).  The reader converts the text
+    back in a float column (:func:`read_self_describing_excel._convert_value`)."""
+    if isinstance(value, (float, np.floating)):
+        value = float(value)
+        return value if math.isfinite(value) else ("nan" if math.isnan(value) else ("inf" if value > 0 else "-inf"))
     if isinstance(value, np.integer):
         return int(value)
     if isinstance(value, (np.str_, np.bytes_)):
@@ -281,7 +292,7 @@ def write_constant_sheet(
         if hdr == "Entity Alternative":
             ws.cell(row=1, column=col_idx, value="Whether the entity is active in this alternative.")
         elif hdr in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[hdr])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[hdr]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -527,7 +538,7 @@ def write_periodic_sheet(
     for i, pname in enumerate(spec.parameter_names):
         col_idx = n_fixed + 1 + i
         if pname in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[pname])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[pname]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -719,7 +730,7 @@ def write_nested_periodic_sheet(
     for i, pname in enumerate(nested_params):
         col_idx = n_fixed + 1 + i
         if pname in spec.descriptions:
-            ws.cell(row=1, column=col_idx, value=spec.descriptions[pname])
+            ws.cell(row=1, column=col_idx, value=description_cell_value(spec.descriptions[pname]))
 
     # --- Row 2: headers ---
     for col_idx, hdr in enumerate(all_headers, start=1):
@@ -1178,6 +1189,37 @@ def write_scenario_sheet(
 
 
 # ---------------------------------------------------------------------------
+# Alternative sheet
+# ---------------------------------------------------------------------------
+
+def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> None:
+    """Write every alternative of the database, in its order, with its description, so that an alternative with
+    no data and in no scenario survives the workbook too.
+
+    Layout:
+        Row 1: navigate    | Alternative names
+        Row 2: alternative | description
+        Row 3+: name       | description
+    """
+    from flextool.process_inputs.alternative_sheet import ALTERNATIVE_SHEET_MARKER
+
+    font_dark = Font(color=Color(theme=1, tint=0.0))
+    ws.cell(row=1, column=2, value=ALTERNATIVE_SHEET_MARKER).font = font_dark
+    for col, label in ((1, "alternative"), (2, "description")):
+        cell = ws.cell(row=2, column=col, value=label)
+        cell.fill = FILL_PARAM_HEADER
+        cell.font = font_dark
+    for row, name in enumerate(db_contents.alternatives, start=3):
+        ws.cell(row=row, column=1, value=name)
+        description = db_contents.alternative_descriptions.get(name)
+        if description:
+            ws.cell(row=row, column=2, value=description)
+    add_navigate_link(ws)
+    fit_column_widths(ws, {1: ("key", 1), 2: ("key", 1)})
+    freeze_panes_at(ws, 3, 1)
+
+
+# ---------------------------------------------------------------------------
 # Version sheet
 # ---------------------------------------------------------------------------
 
@@ -1185,16 +1227,17 @@ def write_scenario_sheet(
 def write_version_sheet(
     ws: Worksheet,
     version: float | None,
-    behaviour_markers: list[tuple[str, str]] | None = None,
+    metadata_rows: list[tuple[str, str]] | None = None,
 ) -> None:
     """Write the version sheet: the version in A1, then one row per
-    behaviour-change marker (name in column A, value in column B)."""
+    behaviour-change marker and installed extension (name in column A, value
+    in column B)."""
     if version is not None:
         version_int = int(version) if version == int(version) else version
         ws.cell(row=1, column=1, value=f"Generated from FlexTool sqlite version: {version_int}")
     else:
         ws.cell(row=1, column=1, value="Generated from FlexTool sqlite")
-    for i, (name, value) in enumerate(behaviour_markers or ()):
+    for i, (name, value) in enumerate(metadata_rows or ()):
         ws.cell(row=2 + i, column=1, value=name)
         ws.cell(row=2 + i, column=2, value=value)
 
@@ -1272,7 +1315,7 @@ def write_array_transposed_sheet_v2(
     # Triplet row (parameter info)
     triplet = f"parameter: {pname} | data type: {dtype}"
     if desc:
-        triplet += f" | description: {desc}"
+        triplet += f" | description: {plain_description(desc)}"
     default_str = _get_param_default_string(pname, spec.entity_classes, db_contents)
     if default_str is not None:
         triplet += f" | default: {default_str}"
@@ -1419,7 +1462,6 @@ def write_stochastic_sheet_v2(
         return
 
     pname = spec.parameter_names[0]
-    entity_label = _build_entity_def_label(spec)
     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout="timeseries")
     desc = _get_param_description(pname, spec.entity_classes, db_contents)
 
@@ -1435,16 +1477,11 @@ def write_stochastic_sheet_v2(
             for alt in db_contents.alternatives:
                 key = (entity_class, entity_byname, pname, alt)
                 value = db_contents.parameter_values.get(key)
-                if value is None or not _is_map(value):
-                    continue
-                # Determine nesting depth
-                depth = 1
-                current = value
-                while _is_map(current) and current.values and _is_map(current.values[0]):
-                    depth += 1
-                    current = current.values[0]
-                if depth < 2:
-                    continue  # not stochastic (< 3d)
+                if value is None or not _is_map(value) or is_ladder_value(entity_class, pname, value):
+                    continue  # a tier ladder of a fee: on its ladder sheet
+                depth = map_depth(value)
+                if depth < 2 or (spec.period_time is not None and (depth == 2) != spec.period_time):
+                    continue  # one sheet holds the maps of one depth: period + time (_pt) or stochastic (_s)
 
                 if not index_names:
                     index_names = _get_nested_index_names(
@@ -1457,6 +1494,8 @@ def write_stochastic_sheet_v2(
     columns.sort(key=lambda c: (c[0], c[1]))
 
     # Determine expected depth from parameter type_list even if no data
+    if not max_depth and spec.period_time:
+        max_depth = 2
     if not max_depth:
         for entity_class in spec.entity_classes:
             for pdef in db_contents.parameter_definitions.get(entity_class, []):
@@ -1502,7 +1541,7 @@ def write_stochastic_sheet_v2(
     # Row 1: navigate + triplet in def_col
     triplet = f"parameter: {pname} | data type: {dtype}"
     if desc:
-        triplet += f" | description: {desc}"
+        triplet += f" | description: {plain_description(desc)}"
     default_str = _get_param_default_string(pname, spec.entity_classes, db_contents)
     if default_str is not None:
         triplet += f" | default: {default_str}"
@@ -1510,13 +1549,9 @@ def write_stochastic_sheet_v2(
     row_types: dict[int, str] = {cur_row: "param_info"}
     cur_row += 1
 
-    # Row 2: entity
-    ws.cell(row=cur_row, column=def_col, value=entity_label)
-    for col_idx, (alt, byname, ec, _flat) in enumerate(columns, start=def_col + 1):
-        if byname:
-            ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[0])))
-    row_types[cur_row] = "entity"
-    cur_row += 1
+    # Rows 2..: entity (one row per dimension) and the filter row of merged classes
+    cur_row, _filter_row = _write_transposed_entity_rows(
+        ws, spec, def_col, [(ec, byname) for _alt, byname, ec, _flat in columns], cur_row, row_types)
 
     # Row 3: index labels + alternative
     for i in range(n_index_cols):
@@ -1585,32 +1620,6 @@ def write_stochastic_sheet_v2(
 # ---------------------------------------------------------------------------
 
 
-def _xlsx_safe_float(value: Any) -> Any:
-    """Convert ``±inf`` / ``nan`` to string sentinels for openpyxl.
-
-    openpyxl silently writes a blank cell for IEEE non-finite floats, which
-    breaks round-trip for ``price_ladder_*`` whose top-tier ``quantity``
-    is canonically ``inf``.  The reader recognises the string sentinels
-    and converts them back to ``float`` via :func:`_convert_value`.
-    """
-    if isinstance(value, float):
-        if value != value:  # NaN
-            return "nan"
-        if value == float("inf"):
-            return "inf"
-        if value == float("-inf"):
-            return "-inf"
-        return value
-    if isinstance(value, (int, str)):
-        return value
-    nat = _to_native(value)
-    if isinstance(nat, float):
-        return _xlsx_safe_float(nat)
-    return nat
-
-
-
-
 def _walk_ladder_map(
     value: Any,
     depth: int,
@@ -1660,20 +1669,23 @@ def write_ladder_sheet_v2(
 ) -> None:
     """Write a ladder-layout sheet for facet-leaf params.
 
-    Layout (e.g. ``price_ladder_cumulative``, depth-2):
-        Row 1: navigate |   |   |   |   | description       | description
-        Row 2:                          | data type: float  | data type: float
-        Row 3: alternative | entity: commodity | index: tier | parameter: price | parameter: quantity
-        Row 4+: base | coal | 1 | 20.0 | 1.0
+    Layout (e.g. ``commodity_price_ladder_cumulative``, depth-2):
+        Row 1: navigate |   |   | description | (description)     | (description)
+        Row 2:                  | data type   | float             | float
+        Row 3:                  | ladder      | price_ladder_cumulative | price_ladder_cumulative
+        Row 4: alternative | entity: commodity | index: tier | parameter | price | quantity
+        Row 5+: base | coal | 1 |  | 20.0 | 1.0
 
-    For ``price_ladder_annual`` with mixed depth-2/depth-3 data, the
-    period column is added when ANY value has the depth-3 shape; depth-2
-    rows simply leave the period cell empty.
+    The ``ladder`` row names the parameter (the importer reads it from there, not from the sheet name).  For
+    ``price_ladder_annual`` with mixed depth-2/depth-3 data, the period column is added when ANY value has the
+    depth-3 shape; depth-2 rows simply leave the period cell empty.  Of a parameter that takes a number or a
+    ladder (the compliance fees) only the ladder values are written here (:func:`is_ladder_value`).
     """
     # Lazy registry import — kept off the hot path.
     from flextool.engine.input._param_shapes import (
-        LeafKind,
+        LADDER_PARAMS,
         PARAM_ALLOWED_SHAPES,
+        LeafKind,
         facet_keys,
         shape_to_axes,
     )
@@ -1725,6 +1737,8 @@ def write_ladder_sheet_v2(
                 val = db_contents.parameter_values.get(key)
                 if val is None or not _is_map(val):
                     continue
+                if (ent_cls, pname) in LADDER_PARAMS and not is_ladder_value(ent_cls, pname, val):
+                    continue  # a number shape of a fee: on the class's own sheets
                 # Detect depth by inspecting nesting.  Outer Map levels
                 # exclude the final facet level: depth 1 == tier only,
                 # depth 2 == period + tier.
@@ -1791,6 +1805,10 @@ def write_ladder_sheet_v2(
     desc = _get_param_description(pname, spec.entity_classes, db_contents)
     ws.cell(row=1, column=1, value="navigate")
     def_row = _write_metadata_rows(ws, def_col, [(desc, "float", None) for _facet in facet_columns])
+    ws.cell(row=def_row, column=def_col, value=LADDER_ROW)
+    for i in range(len(facet_columns)):
+        ws.cell(row=def_row, column=def_col + 1 + i, value=pname)
+    def_row += 1
     data_start_row = def_row + 1
 
     # ── Definition row ─────────────────────────────────────────────
@@ -1828,7 +1846,7 @@ def write_ladder_sheet_v2(
             col = facet_col_map.get(facet)
             if col is None:
                 continue
-            ws.cell(row=r, column=col, value=_xlsx_safe_float(fval))
+            ws.cell(row=r, column=col, value=_to_native(fval))
 
     # ── Reference section + formatting ─────────────────────────────
     last_data_col = def_col + len(facet_columns)
@@ -1860,7 +1878,7 @@ def write_navigate_sheet(
     all_specs: list[SheetSpec],
     navigate_groups: list[dict[str, Any]] | None = None,
     version: float | None = None,
-    behaviour_markers: list[tuple[str, str]] | None = None,
+    metadata_rows: list[tuple[str, str]] | None = None,
 ) -> None:
     """Write the navigate sheet with grouped, colour-coded hyperlinks.
 
@@ -1869,8 +1887,9 @@ def write_navigate_sheet(
         all_specs: All sheet specifications (used for fallback if no groups).
         navigate_groups: Navigate group configuration from export_settings.yaml.
         version: FlexTool DB version to display.
-        behaviour_markers: Behaviour-change markers of the database, written
-            below the version (name in column F, value in column G).
+        metadata_rows: Behaviour-change markers and installed extensions of the
+            database, written below the version (name in column F, value in
+            column G).
     """
     # Build set of sheet names that actually exist in the workbook specs
     existing_sheets: set[str] = {spec.sheet_name for spec in all_specs if spec.layout != "navigate"}
@@ -1893,6 +1912,7 @@ def write_navigate_sheet(
         "- period series (sheets ends with '_p') - These parameters have a period index (e.g. year).",
         "- time series (sheets ends with '_t') - These parameters can have values for each timestep.",
         "- stochastic (sheets ends with '_s') - These parameters have forecast branches with time series.",
+        "  Period + time maps of such a parameter are on its '_pt' sheet.",
         "",
         "Some sheets establish only relationships between entities without additional parameters.",
         "",
@@ -1907,7 +1927,7 @@ def write_navigate_sheet(
         version_int = int(version) if version == int(version) else version
         ws.cell(row=15, column=6, value="FlexTool DB version:")
         ws.cell(row=15, column=7, value=version_int)
-    for i, (name, value) in enumerate(behaviour_markers or ()):
+    for i, (name, value) in enumerate(metadata_rows or ()):
         ws.cell(row=16 + i, column=6, value=name)
         ws.cell(row=16 + i, column=7, value=value)
 
@@ -2045,14 +2065,16 @@ def _write_metadata_rows(
     """Write the metadata rows of a standard v2 sheet and return the definition row.
 
     *columns* holds (description, data type, default) of each column right of the definition column.  The rows
-    are ``description`` (or, with ``--units-row``, ``unit``: the unit from each description's bracket, see
-    :func:`flextool.units_of_measure.parameter_unit_text`), ``data type``, ``index name`` when *index_names* is
-    given, and, when any column has a default, ``default``; the definition column labels them.
+    are ``description`` (each description's unit field, :func:`description_unit_field`; the full description is
+    in the cell's note, :func:`finish_standard_sheet`) or, with ``--units-row``, ``unit`` (the unit from each
+    description's bracket, see :func:`flextool.units_of_measure.parameter_unit_text`), ``data type``, ``index
+    name`` when *index_names* is given, and, when any column has a default, ``default``; the definition column
+    labels them.
     """
     row = 1
     ws.cell(row=row, column=def_col, value="unit" if _units_row else "description")
     for i, (desc, _dtype, _default) in enumerate(columns):
-        text = parameter_unit_text(desc) if _units_row else desc
+        text = parameter_unit_text(desc) if _units_row else description_unit_field(desc or "")
         if text:
             ws.cell(row=row, column=def_col + 1 + i, value=text)
     row += 1
@@ -2155,6 +2177,7 @@ def _get_param_data_type(
     overrides = _data_type_overrides.get(layout, {})
     if param_name in overrides:
         return overrides[param_name]
+    from flextool.engine.input._param_shapes import LADDER_PARAMS
 
     for entity_class in entity_classes:
         for pdef in db_contents.parameter_definitions.get(entity_class, []):
@@ -2162,7 +2185,9 @@ def _get_param_data_type(
                 type_list = pdef.get("parameter_type_list")
                 if not type_list:
                     return "float"
-                types = set(type_list)
+                # A number-or-ladder parameter: its ladders are on the ladder sheet, the others hold numbers
+                types = set(numeric_type_list(entity_class, param_name)
+                            if (entity_class, param_name) in LADDER_PARAMS else type_list)
 
                 # Pure array parameters hold names (solves, periods): one name per cell.  Workbooks from
                 # FlexTool 4.7.0 and earlier say "boolean (array)"; the reader takes both.
@@ -2306,6 +2331,32 @@ def _build_entity_def_label(spec: SheetSpec) -> str:
             parts.append(f"{cls_name}: ({dims})")
         return f"entity: ({', '.join(parts)})"
     return f"entity: {dims}"
+
+
+def _write_transposed_entity_rows(
+    ws: Worksheet, spec: SheetSpec, label_col: int, entities: list[tuple[str, tuple]], row: int,
+    row_types: dict[int, str],
+) -> tuple[int, int | None]:
+    """Write the entity header rows of a transposed (_t / _s) sheet from *row* on: the entity definition and the
+    first element of each data column's entity, then one row per further dimension (labelled with its name), then,
+    for merged classes, the filter row (the class's direction).  *entities* holds each data column's (class,
+    byname), the columns starting right of *label_col*.  Returns the next free row and the filter row (or None)."""
+    for dim_idx, dim_name in enumerate(spec.entity_columns):
+        ws.cell(row=row, column=label_col, value=_build_entity_def_label(spec) if dim_idx == 0 else dim_name)
+        for col_idx, (_ec, byname) in enumerate(entities, start=label_col + 1):
+            if dim_idx < len(byname):
+                ws.cell(row=row, column=col_idx, value=str(_to_native(byname[dim_idx])))
+        row_types[row] = "entity"
+        row += 1
+    filter_label = _build_filter_label(spec)
+    if not filter_label:
+        return row, None
+    ws.cell(row=row, column=label_col, value=filter_label)
+    for col_idx, (ec, _byname) in enumerate(entities, start=label_col + 1):
+        if direction := _get_direction(ec, spec):
+            ws.cell(row=row, column=col_idx, value=direction)
+    row_types[row] = "entity"
+    return row + 1, row
 
 
 def _build_filter_label(spec: SheetSpec) -> str | None:
@@ -2517,7 +2568,7 @@ def _write_param_reference(
                 if rtype == "description":
                     desc = pdef.get("description", "")
                     if desc:
-                        ws.cell(row=row_num, column=col, value=desc)
+                        ws.cell(row=row_num, column=col, value=description_cell_value(desc))
                 elif rtype == "data_type":
                     dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout=layout)
                     ws.cell(row=row_num, column=col, value=dtype)
@@ -2545,20 +2596,22 @@ def _write_param_reference(
     for i, pdef in enumerate(pdefs):
         row = conv_row + 1 + i
         name = pdef["name"]
-        ws.cell(row=row, column=ref_col, value=name)
+        ws.cell(row=row, column=ref_col, value=name).alignment = ALIGN_REFERENCE
         max_name_len = max(max_name_len, text_width(name))
         dtype = _get_param_data_type(name, spec.entity_classes, db_contents, layout=layout)
-        ws.cell(row=row, column=ref_col + 1, value=dtype)
+        ws.cell(row=row, column=ref_col + 1, value=dtype).alignment = ALIGN_REFERENCE
         max_dtype_len = max(max_dtype_len, text_width(dtype))
         desc = pdef.get("description")
         if desc:
-            ws.cell(row=row, column=ref_col + 2, value=desc)
+            ws.cell(row=row, column=ref_col + 2, value=description_cell_value(desc)).alignment = (
+                ALIGN_REFERENCE_DESCRIPTION)
 
     # Size the parameter name column and data type column
     from openpyxl.utils import get_column_letter
     col_letter = get_column_letter(ref_col)
     ws.column_dimensions[col_letter].width = math.ceil(max_name_len + WIDTH_PADDING)
     ws.column_dimensions[get_column_letter(ref_col + 1)].width = math.ceil(max_dtype_len + WIDTH_PADDING)
+    ws.column_dimensions[get_column_letter(ref_col + 2)].width = REFERENCE_DESCRIPTION_WIDTH
 
 
 def _lock_metadata_cells(
@@ -3333,7 +3386,7 @@ def write_timeseries_sheet_v2(
                     key = (entity_class, entity_byname, pname, alt)
                     value = db_contents.parameter_values.get(key)
                     if value is not None and _is_map(value):
-                        if not _is_time_indexed_map(value):
+                        if not _is_time_indexed_map(value) or is_ladder_value(entity_class, pname, value):
                             continue
                         columns.append(
                             (entity_class, entity_byname, pname, alt, value)
@@ -3345,9 +3398,7 @@ def write_timeseries_sheet_v2(
     sorted_times = sorted(all_time_indexes)
 
     single_param = len(spec.parameter_names) == 1
-    n_entity_dims = len(spec.entity_columns)
     has_direction = spec.direction_column is not None
-    _build_entity_def_label(spec)
 
     # ── Build header rows following canonical order ───────────────
     row_types: dict[int, str] = {}
@@ -3367,7 +3418,7 @@ def write_timeseries_sheet_v2(
         desc = _get_param_description(default_param, spec.entity_classes, db_contents) or ""
         triplet = f"parameter: {default_param} | data type: {dtype}"
         if desc:
-            triplet += f" | description: {desc}"
+            triplet += f" | description: {plain_description(desc)}"
         default_str = _get_param_default_string(default_param, spec.entity_classes, db_contents)
         if default_str is not None:
             triplet += f" | default: {default_str}"
@@ -3399,40 +3450,9 @@ def write_timeseries_sheet_v2(
         row_types[cur_row] = "index name"
         cur_row += 1
 
-    # entity row — simplified label (just dimension names, not full mapping)
-    if n_entity_dims <= 1:
-        simple_label = f"entity: {spec.entity_columns[0]}"
-        ws.cell(row=cur_row, column=2, value=simple_label)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            if byname:
-                ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[0])))
-        row_types[cur_row] = "entity"
-        cur_row += 1
-    else:
-        # Multi-dim: one row per dimension
-        for dim_idx in range(n_entity_dims):
-            if dim_idx == 0:
-                ws.cell(row=cur_row, column=2, value=f"entity: {', '.join(spec.entity_columns)}")
-            else:
-                ws.cell(row=cur_row, column=2, value=spec.entity_columns[dim_idx])
-            for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-                if dim_idx < len(byname):
-                    ws.cell(row=cur_row, column=col_idx, value=str(_to_native(byname[dim_idx])))
-            row_types[cur_row] = "entity"
-            cur_row += 1
-
-    # filter row (for merged classes with direction) — simple label + dropdown
-    filter_row_num = None
-    if has_direction:
-        filter_row_num = cur_row
-        ws.cell(row=cur_row, column=2, value=spec.direction_column)
-        filter_values = sorted(set(spec.direction_map.values()))
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            direction = _get_direction(ec, spec)
-            if direction:
-                ws.cell(row=cur_row, column=col_idx, value=direction)
-        row_types[cur_row] = "entity"
-        cur_row += 1
+    # entity rows (one per dimension) and the filter row of merged classes
+    cur_row, filter_row_num = _write_transposed_entity_rows(
+        ws, spec, 2, [(ec, byname) for ec, byname, _p, _a, _m in columns], cur_row, row_types)
 
     # alternative row
     ws.cell(row=cur_row, column=2, value="alternative")

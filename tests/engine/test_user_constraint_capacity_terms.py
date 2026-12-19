@@ -20,6 +20,7 @@ import pytest
 
 from tests.engine._lp_rows import expand_divested_built, row_bounds, row_terms
 from tests.engine._unit_db import FLEXTOOL_ROOT, b64, build, make_db, run, utf8
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PLANT = "coal_plant"
 SINGLE = ["init", "west", "wind", "coal", "coal_invest", "battery", "battery_invest", "5weeks",
@@ -43,18 +44,20 @@ def _constraint(name: str, sense: str = "greater_than", constant: float | None =
 
 
 def _twin_values(cls: str, entity: str) -> list:
-    """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1."""
-    return [[cls, entity, "constraint_capacity_coeff", _map({"c_cap": 1.0})],
-            [cls, entity, "constraint_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0})],
-            [cls, entity, "constraint_retired_capacity_coeff", _map({"c_twin": -1.0})]]
+    """``c_cap``: capacity coefficient 1; ``c_twin``: pre-built 1, invested 1, retired −1.  A storage's terms are
+    on its energy capacity (``constraint_energy_*``)."""
+    c = "constraint_energy" if cls == "storage" else "constraint"
+    return [[cls, entity, f"{c}_capacity_coeff", _map({"c_cap": 1.0})],
+            [cls, entity, f"{c}_cumulative_pre_built_capacity_coeff", _map({"c_twin": 1.0})],
+            [cls, entity, f"{c}_invested_capacity_coeff", _map({"c_twin": 1.0})],
+            [cls, entity, f"{c}_retired_capacity_coeff", _map({"c_twin": -1.0})]]
 
 
 TWIN_ENTITIES = [["constraint", "c_cap", None], ["constraint", "c_twin", None]]
 RETIRABLE = [["unit", PLANT, "invest_method", b64("invest_retire_no_limit", "str")],
-             ["node", "battery", "invest_method", b64("invest_retire_no_limit", "str")]]
+             ["storage", "battery", "invest_method", b64("invest_retire_no_limit", "str")]]
 TWIN_VALUES = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin")
-               + _twin_values("unit", PLANT) + _twin_values("node", "battery"))
+               + _twin_values("unit", PLANT) + _twin_values("storage", "battery"))
 
 
 def _period_rows(pb, family: str, cn: str) -> dict[str, tuple[dict[str, float], tuple[float, float]]]:
@@ -91,11 +94,11 @@ def test_capacity_equals_prebuilt_plus_invested_minus_retired(tmp_path_factory, 
 def _add_values(url: str, alt: str, values: list) -> None:
     """Add parameter values in ``alt`` to the migrated database at ``url`` (for parameters newer than the
     fixture's database version)."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
 
     from tests.db_utils import _unpack_value
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _, errors = import_data(db, unparse_value=_unpack_value,
                                 parameter_values=[[c, e, p, v, alt] for c, e, p, v in values])
         assert not errors, errors
@@ -247,7 +250,11 @@ def test_coefficient_gives_zero_cost_entity_its_variables(tmp_path_factory, kind
                  ["unit", "wind_plant", "invest_cost", b64(0.0, "float")],
                  ["unit", "wind_plant", "fixed_cost", b64(0.0, "float")],
                  ["constraint", "c_link", "constant", b64(-1.0e9, "float")],
-                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})]])
+                 ["unit", "wind_plant", kind, _map({"c_link": 1.0})],
+                 # without coal_invest, coal_plant's invest_period_total (from the invest_* alternatives) has no
+                 # maxima of its own: 0, what the missing ones gave
+                 ["unit", "coal_plant", "invest_max_period", b64(0.0, "float")],
+                 ["unit", "coal_plant", "invest_max_total", b64(0.0, "float")]])
     single_wind = ["wind_invest" if a == "coal_invest" else a for a in SINGLE]
     url, scen = make_db(tmp_path_factory, alt=f"uc_link_{kind[11:20]}", values=values, base_chain=single_wind,
                         entities=[["constraint", "c_link", None]])
@@ -270,7 +277,7 @@ def test_constant_kept_beside_capacity_terms_of_other_constraints(tmp_path_facto
     unit_twin = [v for v in _twin_values("unit", PLANT) if v[2] != "constraint_invested_capacity_coeff"]
     values = (RETIRABLE + _constraint("c_cap") + _constraint("c_twin") + unit_twin
               + [["unit", PLANT, "constraint_invested_capacity_coeff", _map({"c_twin": 1.0, "c_inv": 1.0})]]
-              + _twin_values("node", "battery")
+              + _twin_values("storage", "battery")
               + _constraint("c_flow_cap", "less_than", 7.0) + _constraint("c_inv", "less_than", 5.0)
               + [["unit__outputNode", [PLANT, "west"], "constraint_flow_coeff", _map({"c_flow_cap": 1.0})]])
     url, scen = make_db(tmp_path_factory, alt="uc_flow_cap", values=values, base_chain=chain,

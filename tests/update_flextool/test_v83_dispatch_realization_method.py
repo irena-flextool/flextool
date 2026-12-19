@@ -21,12 +21,13 @@ import sqlite3
 from pathlib import Path
 
 import pytest
-from spinedb_api import DatabaseMapping, Map, to_database
+from spinedb_api import Map, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.update_flextool import db_migration as m
 from flextool.update_flextool.db_migration import v77, v83
 from tests.update_flextool._rerun import patch_migration
+from flextool.update_flextool.db_handle import open_database_mapping
 
 LIST = "dispatch_realization_methods"
 MEMBERS = ["within_solve", "separate_dispatch", "deterministic"]
@@ -162,7 +163,7 @@ def _add(db, solve: str, name: str, alternative: str, value) -> None:
 
 def _seed(url: str, scenarios: dict[str, list[str]], branches=(), methods=()) -> None:
     """Alternatives and scenarios (lowest rank first), solves with their values."""
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alternatives = {a for alts in scenarios.values() for a in alts} | {a for _s, a in branches} | {
             a for _s, a, _m in methods}
         for alternative in sorted(alternatives - {"base"}):
@@ -205,13 +206,13 @@ def test_no_scenario_writes_into_the_branches_alternative(v82_schema_db_url: str
     det has none → nothing; sd has separate_dispatch → kept."""
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url, {}, branches=[("st", "base"), ("sd", "base")], methods=[("sd", "base", "separate_dispatch")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         db.add_item("entity", entity_class_name="solve", name="det")
         assert (_members(db), _pdef(db)["parsed_value"]) == (["within_solve", "separate_dispatch"], "within_solve")
         assert _pdef(db)["description"] == OLD_TEXT
         v83._v83_dispatch_realization_method(db)
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == MEMBERS
         assert _methods(db) == {("st", "base"): "within_solve", ("sd", "base"): "separate_dispatch"}
         assert _pdef(db)["parsed_value"] == "deterministic"
@@ -227,10 +228,10 @@ def test_scenarios(v82_schema_db_url: str, tmp_path: Path) -> None:
     _seed(url, {"S1": ["base", "E", "a1"], "S2": ["base", "a2"]},
           branches=[("a", "base"), ("b", "a1"), ("b", "a2"), ("c", "a1"), ("d", "base")],
           methods=[("a", "E", "separate_dispatch"), ("d", "U", "separate_dispatch")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_dispatch_realization_method(db)
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _methods(db) == {("a", "E"): "separate_dispatch", ("a", "base"): "within_solve",
                                 ("b", "a1"): "within_solve", ("b", "a2"): "within_solve",
                                 ("c", "a1"): "within_solve",
@@ -243,7 +244,7 @@ def test_undecided_writes_nothing_and_prints(v82_schema_db_url: str, tmp_path: P
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url, {"S1": ["E", "base"], "S2": ["base"]}, branches=[("v", "base")],
           methods=[("v", "E", "separate_dispatch")])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_dispatch_realization_method(db)
         assert _methods(db) == {("v", "E"): "separate_dispatch"}
         assert _members(db) == MEMBERS
@@ -260,14 +261,14 @@ def test_null_and_user_default_are_kept(v82_schema_db_url: str, tmp_path: Path, 
         _raw(url, "UPDATE parameter_definition SET default_value = NULL, default_type = NULL WHERE name = "
                   "'dispatch_realization_method'")
     else:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             _set_default(db, default)
             db.commit_session("user default")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _pdef(db)["parsed_value"] == default
         v83._v83_dispatch_realization_method(db)
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _pdef(db)["parsed_value"] == default
         assert _methods(db) == {("v", "base"): "within_solve"}
         assert _pdef(db)["description"] == NEW_TEXT
@@ -279,11 +280,11 @@ def test_a_null_row_in_the_target_is_overwritten(v82_schema_db_url: str, tmp_pat
     today) → candidate, and the row itself gets within_solve (no second row in base)."""
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url, {"S1": ["base"]}, branches=[("v", "base")], methods=[("v", "base", None)])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _methods(db) == {("v", "base"): None}
         v83._v83_dispatch_realization_method(db)
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _methods(db) == {("v", "base"): "within_solve"}
 
 
@@ -293,15 +294,15 @@ def test_a_null_row_above_a_method_is_overwritten(v82_schema_db_url: str, tmp_pa
     url = _copy(v82_schema_db_url, tmp_path)
     _seed(url, {"S1": ["base", "L", "H"]}, branches=[("v", "base")],
           methods=[("v", "L", "separate_dispatch"), ("v", "H", None)])
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_dispatch_realization_method(db)
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _methods(db) == {("v", "L"): "separate_dispatch", ("v", "H"): "within_solve"}
 
 
 def test_edited_description_is_kept(v82_schema_db_url: str, tmp_path: Path) -> None:
-    with DatabaseMapping(_copy(v82_schema_db_url, tmp_path)) as db:
+    with open_database_mapping(_copy(v82_schema_db_url, tmp_path)) as db:
         db.update_item("parameter_definition", id=_pdef(db)["id"], description=OLD_TEXT + " My note.")
         v83._v83_dispatch_realization_method(db)
         assert _pdef(db)["description"] == OLD_TEXT + " My note."
@@ -319,14 +320,14 @@ def test_rerun_writes_nothing(v82_schema_db_url: str, tmp_path: Path, caplog: py
     def logged() -> int:
         return sum("dispatch_realization_method: already written" in r.getMessage() for r in caplog.records)
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_dispatch_realization_method(db)
         assert logged() == 0
         v83._v83_dispatch_realization_method(db)
         assert logged() == 1
         assert (_members(db), _methods(db), _pdef(db)["parsed_value"]) == (MEMBERS, after, "deterministic")
         db.commit_session("v83 part 5")
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         v83._v83_dispatch_realization_method(db)
         assert logged() == 2
         assert (_members(db), _methods(db), _pdef(db)["parsed_value"]) == (MEMBERS, after, "deterministic")
@@ -345,12 +346,12 @@ def test_guard_stops_on_a_changed_member(v82_schema_db_url: str, tmp_path: Path,
         db.update_item("list_value", id=first["id"], value=raw, type=typ)
 
     patch_migration(monkeypatch, "_append_list_members", overwrite_first)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         with pytest.raises(m.FlexToolMigrationError,
                            match=r"A version 83 upgrade step changed an existing member of the value list "
                                  r"dispatch_realization_methods \('within_solve'\); "
                                  r"the upgrade stops"):
             v83._v83_dispatch_realization_method(db)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _members(db) == ["within_solve", "separate_dispatch"]
         assert _methods(db) == {}

@@ -26,7 +26,7 @@ from flextool.process_outputs.read_highs_solution import empty_variable_frame
 from flextool.process_outputs.solve_order import load_solve_order
 
 
-def read_variables(output_dir, *, group_entity_invest: pd.DataFrame):
+def read_variables(output_dir, *, group_entity_invest: pd.DataFrame, dispatch_required: bool = True):
     """Read all variable outputs into a :class:`SimpleNamespace`.
 
     ``output_dir`` is the ``output_raw/`` path.  Raises ``FileNotFoundError``
@@ -41,7 +41,7 @@ def read_variables(output_dir, *, group_entity_invest: pd.DataFrame):
     """
     output_path = Path(output_dir)
 
-    if not any(output_path.glob("v_flow__*.parquet")):
+    if dispatch_required and not any(output_path.glob("v_flow__*.parquet")):
         raise FileNotFoundError(
             f"no per-solve parquet outputs in {output_path}; the cascade "
             f"writes output_raw/<var>__<solve>.parquet"
@@ -384,6 +384,12 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     # Self-discharge per step (MWh) as the balance rows used it (engine writer write_v_self_discharge); empty
     # frame without the parquet.
     v.self_discharge = _read("v_self_discharge", ("node",))
+    # The stored level of the blended-weight storage nodes rebuilt on the timeline steps of their base periods
+    # (state units; engine writer write_v_state_rp_level); empty frame without representative periods.
+    v.state_rp_level = _read("v_state_rp_level", ("node",))
+    # What an upper solve's plan set for the storages at the horizon ends and period ends of each sub-solve, and
+    # how it was met (MWh; engine writer write_v_storage_plan); empty frame without a plan.
+    v.storage_plan = _read("v_storage_plan", ("node", "parameter"), zero_fill=False)
     v.online_linear = _read("v_online_linear", ("process",))
     v.startup_linear = _read("v_startup_linear", ("process",))
     v.shutdown_linear = _read("v_shutdown_linear", ("process",))
@@ -395,7 +401,6 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     v.q_reserve = _read("vq_reserve", ("reserve", "updown", "node_group"))
     v.q_inertia = _read("vq_inertia", ("group",))
     v.q_non_synchronous = _read("vq_non_synchronous", ("group",))
-    v.q_state_up_group = _read("vq_state_up_group", ("group",))
     v.q_capacity_margin = _read("vq_capacity_margin", ("group",), has_time=False)
     v.invest = _read("v_invest", ("entity",), has_time=False)
     v.divest = _read("v_divest", ("entity",), has_time=False)
@@ -419,17 +424,26 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
     # VariableSpec's ``col_names + trailing_col_names`` (commodity, node, tier).
     v.trade = _read("v_trade", ("commodity", "node", "tier"), has_time=False)
     v.dual_node_balance = _read("v_dual_node_balance", ("node",), zero_fill=False)
+    # The period price of the balance_within_period nodes, (solve, period) × node (engine writer
+    # write_v_dual_node_balance_period); an empty frame without such nodes.
+    v.dual_node_balance_period = _read("v_dual_node_balance_period", ("node",), has_time=False, zero_fill=False)
     v.dual_reserve_balance = _read(
         "v_dual_reserve__upDown__group__period__t",
         ("reserve", "updown", "node_group"),
         zero_fill=False,
     )
     v.angle = _read("v_angle", ("node",))
+    # The noise threshold of each variable family on each realized step / investment period (engine writer
+    # write_v_noise_floor): what the derived results build their floors from (_solver_noise); empty frames
+    # without the parquets.
+    v.noise_floor = _read("v_noise_floor", ("variable",))
+    v.noise_floor_d = _read("v_noise_floor_d", ("variable",), has_time=False)
     v.dual_invest_unit = _read("v_dual_invest_unit", ("unit",), has_time=False)
     v.dual_invest_connection = _read("v_dual_invest_connection", ("connection",), has_time=False)
     v.dual_invest_node = _read("v_dual_invest_node", ("node",), has_time=False)
     v.dual_maxInvest_period = _read("v_dual_maxInvest_period", ("entity",), has_time=False)
     v.dual_maxInvest_total = _read("v_dual_maxInvest_total", ("entity",), has_time=False)
+    v.dual_maxInvest_units = _read("v_dual_maxInvest_units", ("entity",), has_time=False)
     v.dual_maxCumulative = _read("v_dual_maxCumulative", ("entity",), has_time=False)
     v.dual_maxInvestGroup_period = _read("v_dual_maxInvestGroup_period", ("group",), has_time=False)
     v.dual_maxInvestGroup_total = _read("v_dual_maxInvestGroup_total", ("group",), has_time=False)
@@ -455,6 +469,11 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
 
     v.capacity_margin_report = read_capacity_margin_parts(parquet_dir, REPORT_PREFIX, solve_order)
     v.capacity_margin_entity = read_capacity_margin_parts(parquet_dir, ENTITY_PREFIX, solve_order)
+    # The CO2 plan of an upper solve and the limits of the rolls that follow it (engine.output._co2_plan): a long
+    # polars frame, one solve after the other; None without co2_max_nested_method cap_from_upper_level.
+    from flextool.engine.output._co2_plan import REPORT_PREFIX as CO2_PLAN_PREFIX
+
+    v.co2_plan_report = read_capacity_margin_parts(parquet_dir, CO2_PLAN_PREFIX, solve_order)
     # The capacity of each cohort per period (engine.output._cohort_capacity): a long polars frame, each period
     # from the last solve that holds it; None without a cohort table.
     from flextool.engine.output._cohort_capacity import read_cohort_capacity
@@ -467,6 +486,17 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
 
     v.reserve_group = read_reserve_report_parts(parquet_dir, RESERVE_PREFIX, solve_order)
     v.reserve_group_provider = read_reserve_report_parts(parquet_dir, PROVIDER_PREFIX, solve_order)
+    # The compliance fees of the priced limits (engine.output._priced_limits_report): a long polars frame over the
+    # realized rows, a row from the last solve that has it; None without a fee.
+    from flextool.engine.output._priced_limits_report import read_priced_limits_parts
+
+    v.priced_limits = read_priced_limits_parts(parquet_dir, solve_order)
+    # The stages of a market design (engine.output._market_report): schedules, stage prices and imbalance (each None
+    # without a market design) and the cost of the fixes' last-resort slacks (None without a slack used).
+    from flextool.engine.output._market_report import read_fix_slack_parts, read_market_parts
+
+    v.market = read_market_parts(parquet_dir)
+    v.market_fix_slack = read_fix_slack_parts(parquet_dir, solve_order)
 
     # ``group_entity_invest`` is set by the caller (``read_variables``) from the
     # sub-solve's FlexDataProvider — item 163 addendum; no polars producer

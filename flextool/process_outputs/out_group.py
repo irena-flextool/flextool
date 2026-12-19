@@ -2,6 +2,8 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d, realized_timestep_weight
+from flextool.process_outputs._solver_noise import snap_within
+from flextool.process_outputs.out_storage import storage_group_flows
 
 
 def _get_group_nodes_with_inflow(s, g: str) -> list[str]:
@@ -153,7 +155,11 @@ def nodeGroup_indicators(par, s, v, r, debug):
             [flow_cols.get_level_values('process'), flow_cols.get_level_values('sink')]
         ).isin(potential_cols) & flow_cols.isin(s.process_source_sink_alwaysProcess)
         profiled_flow_sum = r.flow_dt[flow_cols[profiled_arc]].mul(step_dur, axis=0).sum(axis=1)
-        curtailed_vre = (potential_sum - profiled_flow_sum).clip(lower=0)
+        # Within the floors of the flows and the potentials it is 0 (_solver_noise).
+        curtail_floor = (r.potentialVREgen_floor_dt.reindex(columns=potential_cols).fillna(0.0).sum(axis=1)
+                         .add(r.flow_floor_dt[flow_cols[profiled_arc]].fillna(0.0).sum(axis=1), fill_value=0.0)
+                         .mul(step_dur))
+        curtailed_vre = snap_within(potential_sum - profiled_flow_sum, curtail_floor).clip(lower=0)
 
         # Filter balance nodes directly from the sets
         balance_set = set(s.node_balance) | set(s.node_balance_period)
@@ -164,14 +170,17 @@ def nodeGroup_indicators(par, s, v, r, debug):
             # node_capacity_for_scaling is complete over nodeBalance ∪
             # nodeBalancePeriod (⊇ q_state nodes), so direct column indexing
             # is safe.
-            upward_slack = v.q_state_up.mul(par.node_capacity_for_scaling[v.q_state_up.columns]).sum(axis=1).clip(lower=0)
+            up_nodes = v.q_state_up.columns.intersection(balance_nodes)
+            upward_slack = v.q_state_up[up_nodes].mul(par.node_capacity_for_scaling[up_nodes]).sum(axis=1).clip(lower=0)
             upward_slack = upward_slack.mul(step_dur)
         else:
             upward_slack = pd.Series(0, index=dt_index)
 
         # 6. Downward slack (MWh/step)
         if balance_nodes and not v.q_state_down.empty:
-            downward_slack = v.q_state_down.mul(par.node_capacity_for_scaling[v.q_state_down.columns]).sum(axis=1).clip(lower=0)
+            down_nodes = v.q_state_down.columns.intersection(balance_nodes)
+            downward_slack = (v.q_state_down[down_nodes].mul(par.node_capacity_for_scaling[down_nodes]).sum(axis=1)
+                              .clip(lower=0))
             downward_slack = downward_slack.mul(step_dur)
         else:
             downward_slack = pd.Series(0, index=dt_index)
@@ -546,6 +555,7 @@ def nodeGroup_flows(par, s, v, r, debug):
     # derived from ``result_multi_dt`` below, so both stay consistent.
     if result_multi_dt.shape[1] > 0:
         result_multi_dt = result_multi_dt.loc[:, (result_multi_dt != 0).any(axis=0)]
+    result_multi_dt = storage_group_flows(result_multi_dt, s, r, step_dur)
 
     result_multi_dt.columns.names = ['group', 'type', 'item']
     result_multi_dt = result_multi_dt.sort_index(axis=1, level='group', sort_remaining=False)

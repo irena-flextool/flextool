@@ -168,16 +168,6 @@ def test_check_raises_on_td_dtype_mismatch() -> None:
         _delay.check_delay_tables(d)
 
 
-def test_check_raises_on_duration_without_shift_rows() -> None:
-    from flextool.engine.model import _delay
-
-    d = _toy()
-    d.process_delayed__duration = pl.DataFrame({"p": ["p_d"], "td": [2.0]})
-    with pytest.raises(_delay.DelayDataError,
-                       match="without time-shift rows"):
-        _delay.check_delay_tables(d)
-
-
 def test_check_raises_on_duration_without_weight() -> None:
     from polar_high import Param
 

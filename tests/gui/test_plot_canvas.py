@@ -171,7 +171,7 @@ class TestWheelRouting:
 
 
 class TestFigureDpiFollowsTreeFont:
-    """The figure DPI sizes the plot text to ~1.1 x the plot tree's font em, whatever DPI the X server reports.
+    """The figure DPI sizes the plot text to the plot tree's font em, whatever DPI the X server reports.
 
     ``tk scaling`` stands in for the screen DPI (Tk derives ``winfo_fpixels('1i')`` from it), so one display
     covers 96, 144 and 208 DPI.  sv_ttk's fonts are given in pixels (-14), so their em does not follow the DPI.
@@ -188,7 +188,7 @@ class TestFigureDpiFollowsTreeFont:
 
     @pytest.mark.parametrize("screen_dpi", [96, 144, 208])
     @pytest.mark.parametrize("font_size", [-14, 10])
-    def test_plot_text_is_one_size_bigger_than_the_tree(self, tk_root, tmp_path, screen_dpi, font_size):
+    def test_plot_text_is_the_size_of_the_tree_text(self, tk_root, tmp_path, screen_dpi, font_size):
         from flextool.gui.plot_canvas import PlotCanvas
 
         tk_root.tk.call("tk", "scaling", screen_dpi / 72.0)
@@ -207,12 +207,12 @@ class TestFigureDpiFollowsTreeFont:
         pc.display_figure(fig)
 
         dpi = fig.get_dpi()
-        # The plot text's em on the canvas is 1.1 x the tree font's em ...
-        assert matplotlib.rcParams["font.size"] * dpi / 72.0 == pytest.approx(1.1 * em_px, rel=1e-9)
+        # The plot text's em on the canvas is the tree font's em ...
+        assert matplotlib.rcParams["font.size"] * dpi / 72.0 == pytest.approx(em_px, rel=1e-9)
         # ... and its drawn height (the "Hg" ink box, ~0.94 em in whole pixels) matches that, not the
         # ~2x of the X server DPI (29 px at 208 DPI against a 14 px tree font before the fix).
         drawn = text.get_window_extent(pc._canvas.get_renderer()).height
-        assert abs(drawn - 1.1 * em_px) <= max(1.0, 0.1 * em_px)
+        assert abs(drawn - em_px) <= max(1.0, 0.1 * em_px)
         # The figure keeps its inches; its pixel size scales with the DPI.
         assert tuple(fig.get_size_inches()) == pytest.approx((4.0, 3.0))
         assert int(pc._canvas_widget.cget("width")) == int(4.0 * dpi)
@@ -238,11 +238,11 @@ class TestFigureDpiFollowsTreeFont:
         tk_root.update()
         fig = Figure(figsize=(4.0, 3.0))
         pc.display_figure(fig)
-        assert fig.get_dpi() == pytest.approx(72.0 * 14 * 1.1 / matplotlib.rcParams["font.size"])
+        assert fig.get_dpi() == pytest.approx(72.0 * 14 / matplotlib.rcParams["font.size"])
 
         font.configure(size=-20)
         pc._do_resize()
-        assert fig.get_dpi() == pytest.approx(72.0 * 20 * 1.1 / matplotlib.rcParams["font.size"])
+        assert fig.get_dpi() == pytest.approx(72.0 * 20 / matplotlib.rcParams["font.size"])
 
     def test_png_is_shown_one_to_one_after_a_dpi_change(self, tk_root, tmp_path):
         from flextool.gui.plot_canvas import PlotCanvas

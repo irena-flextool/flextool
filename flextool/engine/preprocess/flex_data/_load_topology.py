@@ -141,6 +141,7 @@ def _load_node(sd: Path, dt: pl.DataFrame,
     # variables -> hard node balance.  Absent CSV / no 'off' rows -> None
     # (byte-identical legacy behaviour: every node keeps its slack).
     penalty_off = None
+    sides: dict[str, pl.DataFrame | None] = {"up_off": None, "down_off": None}
     if _provider_has(provider, "solve_data/node__penalty_method",
                      sd / "node__penalty_method.csv"):
         pm = _provider_read(provider, "solve_data/node__penalty_method",
@@ -151,12 +152,19 @@ def _load_node(sd: Path, dt: pl.DataFrame,
             pm = pm.pipe(rename_to_axis, {"node": "n", "penalty_method": "method"})
         elif "method" in pm.columns:
             pm = pm.pipe(rename_to_axis, {"node": "n"})
-        off = pm.filter(pl.col("method") == "off").select("n").unique()
-        if off.height > 0:
+        def _nodes(method: str) -> pl.DataFrame | None:
+            rows = pm.filter(pl.col("method") == method).select("n").unique()
+            if rows.height == 0:
+                return None
             # Align n dtype to nb's axis so the model-side anti-join matches.
-            if off.schema["n"] != nb.schema["n"]:
-                off = off.with_columns(pl.col("n").cast(nb.schema["n"], strict=False))
-            penalty_off = off
+            if rows.schema["n"] != nb.schema["n"]:
+                rows = rows.with_columns(pl.col("n").cast(nb.schema["n"], strict=False))
+            return rows
+
+        penalty_off = _nodes("off")
+        # The internal state node of a built-in storage has a slack only on the side its inflow needs (the storage
+        # view writes these two values; users' value list has regular and off only).
+        sides["up_off"], sides["down_off"] = _nodes("down_only"), _nodes("up_only")
 
     # Phase E.3: ``nodeBalance_dt`` no longer materialised; consumers
     # call ``_pdt_join.compute_nodeBalance_dt`` on demand.
@@ -164,7 +172,7 @@ def _load_node(sd: Path, dt: pl.DataFrame,
             Param(("n","d","t"), inflow_long.select("n","d","t","value")),
             Param(("n","d","t"), pen_up_df),
             Param(("n","d","t"), pen_dn_df),
-            penalty_off)
+            penalty_off, sides["up_off"], sides["down_off"])
 
 
 def _load_inflow_unmargined(sd: Path, *, provider=None) -> "Param | None":

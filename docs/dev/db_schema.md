@@ -29,6 +29,38 @@ this file. The GUI's parameter-group picker (see
 [`excel_interface.md`](../excel_interface.md) for the same groupings
 used in the Excel layer) reads its categorisation from here.
 
+Its `extensions` section tags each class, definition, value-list entry and parameter group that belongs to a
+database extension (one extension per item; untagged items are core) and lists each extension's dependencies.  It
+is generated from the rules in `flextool/update_flextool/extensions.py` (`EXTENSIONS`: classes, definition name
+patterns, single `(class, name)` definitions, whole value lists and single entries) and never imported into a
+database (`extensions.import_sections`).  The extensions: `user_constraints`, `reserves`, `transfer_physics`, `complex_investments`, `stochastics`, `complex_solves`.
+
+A database records its extensions as `flextool_extension:<name>` metadata (value: the data version they were
+written at).  `initialize_database(schema, db, extensions=None)` writes core and the chosen extensions (`None`:
+every one, `()`: core only) with that list; `extensions.add_extensions` (`flextool-extensions add`) adds the missing
+items of an extension from this file to a database at the current version.  Data version 88 marks every extension
+installed in every upgraded database.  From 88 on the list decides: a step part of an extension runs only under
+`common.extension_installed(db, name, requires=...)` (which stops the migration when an installed extension lacks a
+required definition), the shared adders of `common.py` skip the items of extensions the database lacks, and
+`head.schema_differs_ro` compares a database with core plus its installed extensions.
+`tests/update_flextool/test_extension_install.py` runs every step after 88 and a migration on a
+core-only database and checks that its schema does not grow.
+
+A description that names an item of an extension has variants: in this file the description is
+`{"base": text, "variants": {"<ext>+<ext>": text}}` (keys sorted, joined by `+`; the base is the text for none of
+the extensions it names).  The rule is `extensions.DESCRIPTION_VARIANTS` (the texts of every combination but the full
+one, which is the text the migration writes and the sync takes from the migrated template).  Every reader of the
+description column resolves it (`extensions.resolve_description`; `import_sections(template, installed)` for a
+whole template); `install_into` rewrites a present description that still has the variant of the old list.
+`tests/update_flextool/test_extension_descriptions.py` checks, for every combination of the extensions, that no
+description a database gets names (in backticks) an item that database lacks.
+
+A self-describing workbook of data version 88 or later keeps its extensions on import whatever the import path:
+the import plan tells the importer its target is new (`--new-target`), and
+`write_self_describing_to_db.settle_workbook_extensions` installs what the workbook lists or holds data of into a
+target at the current version, and leaves the rest out of a target the v25 template and the pre-migration through 88
+gave every extension (`extensions.remove_from_new`, which refuses an extension whose items hold data).
+
 The current target version is the integer constant `FLEXTOOL_DB_VERSION`
 in [`flextool/update_flextool/__init__.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/__init__.py).
 The same constant is read at write time by
@@ -89,7 +121,7 @@ one clean run gives (reruns compare equal in
     was already applied by an earlier partial run is treated as a
     no-op rather than a fatal abort, so later steps run normally.
 
-Skim `_migrate_open` in `db_migration/runner.py` to see the full chain;
+Skim `_apply_step` in `db_migration/runner.py` to see the full chain;
 each step is in its version's module.
 
 ### Recent schema versions
@@ -108,8 +140,8 @@ is the authoritative inventory):
   array-valued parameter is collapsed to a single scalar via a
   priority-based reduction. Array values were previously summed
   silently in `nodeBalance_eq`; the v54 step rejects that pattern at
-  ingestion and the single scalar enforces the one-method-per-node
-  invariant.
+  ingestion and the single scalar enforces the one-method-per-storage
+  invariant (per node before v85).
 - **v55 — `storage_binding_method` rename + value_list extension.**
   Renames the three legacy members (`bind_within_timeset` →
   `bind_within_timeblock`, `bind_using_blended_weights` →
@@ -134,11 +166,28 @@ is the authoritative inventory):
   `solver_arguments`, `solver_mip_gap`, and `solver_precommand` (not used: never run, kept only so that
   older databases still read; item 236). See
   [Solver selection](../solvers/index.md).
+- **v85 — the storage class.** Adds the `storage` class with `storage__node`,
+  `storage__profile`, `group__storage`, `reserve__upDown__storage` and `flowGroup__storage`; moves the
+  storage parameters from `node` / `node__profile` to it (`existing` → `number_of_existing_storages`,
+  `virtual_unitsize` → `unit_size_energy`, `invest_cost` / `fixed_cost` → `_energy`), removes
+  `storage` from `node_type` and renames the connection `transfer_method` *exact* to
+  *exclusive_mip*. Each storage node becomes a *node_is_the_storage* storage of the same name
+  (per scenario where sizes differ); the migrated database is kept as `<name>.v84.bak`.
+  See [Storages](../reference/storages.md).
+- **v86 — lifetime_method default, nested plans.** `lifetime_method` (unit, connection, storage)
+  defaults to *reinvest_choice*; the step writes *reinvest_automatic* in each alternative that holds a
+  `lifetime_technical` without a method, unless a scenario ranks a method of the entity below that
+  alternative (printed and left undecided; notice W-0642), and marks databases with a period map of
+  `existing` plus a lifetime, age or salvage (notice W-0644). `storage_nested_fix_method` (and its value
+  list) is `storage_nested_method`, with the member *follow_quantity* and
+  `storage_nested_shortfall_penalty`; `fix_storage_periods` is `plans_to_lower_solve_periods`; new
+  group parameter `co2_max_nested_method`.
 
 A separate hand-coded step (independent of the numbered chain)
 migrates legacy databases that carried `has_storage = yes` without
 `has_balance = yes`, retagging the node as `node_type = storage` so
-the v4 single-`node_type` convention takes hold.
+the v4 single-`node_type` convention takes hold; v85 then turns such a node into a
+*node_is_the_storage* storage (`storage` is no longer a `node_type` value).
 
 ## CLI: `flextool-migrate-database`
 
@@ -187,13 +236,20 @@ A typical workflow when introducing a new parameter or entity class:
    steps in `db_migration/` (e.g. `v83.py`) are good templates; put the
    step in a new module `db_migration/v<N>.py`.
 3. Append the new step to the `while next_version <= new_version:`
-   chain in `db_migration/runner.py` (`_migrate_open`).
+   chain in `db_migration/runner.py` (`_apply_step`).
 4. Bump `FLEXTOOL_DB_VERSION` in
    `flextool/update_flextool/__init__.py`.
 5. Mirror the change into `schemas/spinedb_schema.json` so freshly
    initialised DBs land at the new schema directly. The
    `sync_master_json_template.py` helper (CI runs it with `--verify`)
    checks that master is consistent with the migration chain.
+   An item that belongs to an extension needs a rule in `EXTENSIONS`
+   (`flextool/update_flextool/extensions.py`) before you regenerate; a
+   new definition on an extension's class is tagged by the class rule.
+   A step part that adds or changes an extension's items runs under
+   `if extension_installed(db, "<name>", requires=[...]):` (`common.py`).
+   A core description that names an extension's item gets a rule in
+   `DESCRIPTION_VARIANTS` (the guard test names the ones that need it).
 6. Add a test if the migration is non-trivial — see
    [`testing.md`](testing.md) for where to put it.
 

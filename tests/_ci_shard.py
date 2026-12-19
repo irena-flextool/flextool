@@ -29,9 +29,9 @@ from pathlib import Path
 import pytest
 
 DURATIONS_FILE = Path(__file__).parent / "ci_durations.json"
-# Mean worker seconds per test over the recorded Linux CI runs (~368 worker-min
-# over ~6400 tests); the weight of one test of a module not in the file.
-DEFAULT_SECONDS_PER_TEST = 3.5
+# Mean worker seconds per test over the recorded Linux CI runs (~789 worker-min
+# over ~14 600 tests); the weight of one test of a module not in the file.
+DEFAULT_SECONDS_PER_TEST = 3.25
 
 
 def parse_shard(value: str) -> tuple[int, int]:

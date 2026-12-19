@@ -34,7 +34,8 @@ from flextool.update_flextool.db_migration.v70_v76 import (
 )
 from flextool.update_flextool.db_migration.v78 import _v78_new_description
 
-from tests.db_utils import json_to_db
+from tests.db_utils import as_written_now, json_to_db
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -51,7 +52,7 @@ def _build_v69_db(url: str) -> None:
     default is pinned to 69 so ``migrate_database`` runs from the v70
     step.
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[
@@ -147,19 +148,20 @@ def test_input_values_move_to_input_share(tmp_path: Path, capsys) -> None:
             entity_class_name="unit__inputNode", name="input_share_min")
         assert from_database(share_min["default_value"],
                              share_min["default_type"]) == 0.0
-        # The v70 texts, with the unit bracket of database version 78.
-        assert share_min["description"] == _v78_new_description(
-            "unit__inputNode", "input_share_min", _V70_INPUT_SHARE_MIN_DESCRIPTION)
+        # The v70 texts, with the unit bracket of database version 78, as the
+        # steps from 85 on write them (the layout of database version 87).
+        assert share_min["description"] == as_written_now(("unit__inputNode", "input_share_min"), _v78_new_description(
+            "unit__inputNode", "input_share_min", _V70_INPUT_SHARE_MIN_DESCRIPTION))
         for d in (share_max, share_min):
             assert "fuel" not in d["description"].lower()
         out_max = db.get_parameter_definition_item(
             entity_class_name="unit__outputNode", name="capacity_max_coeff")
-        assert out_max["description"] == _v78_new_description(
-            "unit__outputNode", "capacity_max_coeff", _V70_CAPACITY_MAX_COEFF_DESCRIPTION)
+        assert out_max["description"] == as_written_now(("unit__outputNode", "capacity_max_coeff"), _v78_new_description(
+            "unit__outputNode", "capacity_max_coeff", _V70_CAPACITY_MAX_COEFF_DESCRIPTION))
         out_min = db.get_parameter_definition_item(
             entity_class_name="unit__outputNode", name="capacity_min_coeff")
-        assert out_min["description"] == _v78_new_description(
-            "unit__outputNode", "capacity_min_coeff", _V70_CAPACITY_MIN_COEFF_DESCRIPTION)
+        assert out_min["description"] == as_written_now(("unit__outputNode", "capacity_min_coeff"), _v78_new_description(
+            "unit__outputNode", "capacity_min_coeff", _V70_CAPACITY_MIN_COEFF_DESCRIPTION))
         assert from_database(out_min["default_value"],
                              out_min["default_type"]) == 0.0
     finally:
@@ -170,7 +172,7 @@ def _build_v69_output_db(url: str) -> None:
     """v69 DB with output ``capacity_min_coeff`` values of every kind."""
     bad_map = Map(["t1", "t2"], [0.5, 1.5], index_name="time")
     bad_map_val, bad_map_type = to_database(bad_map)
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[
@@ -286,7 +288,7 @@ def test_existing_input_share_min_keeps_values(tmp_path: Path) -> None:
     """A DB that already has ``input_share_min`` (created from a current
     template) keeps its values: only the default / description change."""
     url = f"sqlite:///{(tmp_path / 'cur.sqlite').resolve()}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[["node", ()], ["unit", ()],
@@ -343,7 +345,7 @@ def test_penalty_reserve_default_restored(tmp_path: Path) -> None:
     """The v56-cleared ``penalty_reserve`` default comes back as 5000 with
     the new description; an authored value stays; re-running keeps it."""
     url = f"sqlite:///{(tmp_path / 'pen.sqlite').resolve()}"
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _, errors = import_data(
             db,
             entity_classes=[["reserve", ()], ["upDown", ()], ["group", ()],
@@ -389,7 +391,8 @@ def test_current_fixture_connection_delay_description(tmp_path: Path) -> None:
         db.fetch_all()
         conn = db.get_parameter_definition_item(
             entity_class_name="connection", name="delay")
-        assert conn["description"] == _V70_CONNECTION_DELAY_DESCRIPTION
+        # The v70 text as the steps from 85 on write it (the layout of database version 87).
+        assert conn["description"] == as_written_now(("connection", "delay"), _V70_CONNECTION_DELAY_DESCRIPTION)
         unit = db.get_parameter_definition_item(
             entity_class_name="unit", name="delay")
         assert "Not yet applied" not in unit["description"]

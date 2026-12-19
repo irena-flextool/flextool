@@ -60,7 +60,6 @@ def _case(method: str, provider_params: dict, *, weights: bool = False, extra_va
             ["unit", PLANT, "existing", b64(100.0, "float")],
             ["reserve__upDown__group", RUG, "reserve_method", b64(method, "str")],
             ["reserve__upDown__group", RUG, "penalty_reserve", b64(500.0, "float")],
-            [REL, ["rsv", "up", PLANT, "west"], "is_enabled", b64("yes", "str")],
             [REL, ["rsv", "up", PLANT, "west"], "max_share", b64(1.0, "float")],
             [REL, ["rsv", "up", PLANT, "west"], "reliability", b64(1.0, "float")],
             *([[REL, ["rsv", "up", PLANT, "west"], k, b64(v, "float")] for k, v in provider_params.items()]),
@@ -191,7 +190,6 @@ def test_b_n_1_requirement_counts_the_others_reserve(tmp_path_factory) -> None:
                                        ["unit__outputNode", [U2, "west"], None], [REL, ["rsv", "up", U2, "west"], None]],
                        extra_values=[["unit", U2, "existing", b64(30.0, "float")],
                                      ["unit", U2, "efficiency", b64(0.3, "float")],
-                                     [REL, ["rsv", "up", U2, "west"], "is_enabled", b64("yes", "str")],
                                      [REL, ["rsv", "up", U2, "west"], "max_share", b64(1.0, "float")],
                                      [REL, ["rsv", "up", U2, "west"], "reliability", b64(1.0, "float")]])
     run = _run(tmp_path_factory, "r234b", ents, vals)
@@ -466,7 +464,7 @@ def test_stochastic_fan_solves_report_no_forecast_steps(tmp_path_factory) -> Non
     for unit in ("coal_plant", "gas_plant"):
         key = ["rsv", "up", unit, "demand_node"]
         ents.append([rel, key, None])
-        vals += [[rel, key, "is_enabled", b64("yes", "str")], [rel, key, "max_share", b64(1.0, "float")],
+        vals += [[rel, key, "max_share", b64(1.0, "float")],
                  [rel, key, "reliability", b64(1.0, "float")]]
     url, scen = make_db(tmp_path_factory, alt="r234_stoch", values=vals, entities=ents,
                         base_chain=["init", "base", "system", "1week_rolling"],

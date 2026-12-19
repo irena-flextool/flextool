@@ -39,10 +39,10 @@ Editing an input source jumps out to the Spine database editor or a spreadsheet 
 Each project lives in `projects/<name>/` and owns its own input sources, execution history, and `settings.yaml`. The **Project** drop-down switches between projects; **Project menu** opens a popup with:
 
 - **Manage projects…** — create / rename / delete projects, and **Export…** / **Import…** a project package (see [Sharing a project](#sharing-a-project)).
-- **UI font size** — radio choices (9, 10, 11, 12, 14 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
+- **UI font size** — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
 - **Reset window layout** — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.
 
-F2 or double-click on the drop-down renames the current project. The most recently used project is reopened on the next launch.
+The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. The most recently used project is reopened on the next launch.
 
 ## Messages
 
@@ -59,9 +59,9 @@ A message that only reports something opens the list by itself at the first two 
 The list can show:
 
 - **Please check this database**: the database may have been changed by a library bug when it was upgraded ([W-0490](reference/warnings.md#w-0490)). It also appears, with a general text, for a database whose upgrade history FlexTool cannot read (it reads it again at each refresh). It has no **Dismiss message**: it ends only when a repaired copy is in the database's place. **Copy repair command** copies the command that repairs this database; paste it into a terminal (PowerShell on Windows) and follow [Repairing a value list (W-0490)](terminal_workflow.md#repairing-a-value-list-w-0490). The repair tool writes a repaired copy and never changes the database itself. On Linux, paste the command before you close FlexTool: the copied text is lost when FlexTool exits.
-- **Method parameter defaults lost in an old upgrade**: an upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty ([W-0491](reference/warnings.md#w-0491)). Results can differ only in how storage nodes start and end (`storage_start_end_method`); the text says whether that applies. It has no **Dismiss message** and opens the list by itself at the first two project opens; it ends only when the database holds the repair tool's record, so use the copy the tool writes in place of the database. **Copy repair command** works as above.
+- **Method parameter defaults lost in an old upgrade**: an upgrade of this database before FlexTool 4.6.3 left some method parameter defaults empty ([W-0491](reference/warnings.md#w-0491)). Results can differ only in how storages start and end (`storage_start_end_method`); the text says whether that applies. It has no **Dismiss message** and opens the list by itself at the first two project opens; it ends only when the database holds the repair tool's record, so use the copy the tool writes in place of the database. **Copy repair command** works as above.
 - **FlexTool cannot read this database file**: the data version or the frozen marker of a database could not be read. It goes away once FlexTool can read the file.
-- **This database was upgraded** (one per database): FlexTool upgraded it to the current data version (see [Migration and frozen databases](#migration-and-frozen-databases)). It also lists the behaviour notes the upgrade added to the database, in two groups: the changes that affect the results of this model, and the other notes. The other notes are [W-0601](reference/warnings.md#w-0601) and [W-0634](reference/warnings.md#w-0634): where the upgrade wrote a `storage_start_end_method` or a `minimum_time_method`, results stay the same; such a note is listed also when the upgrade wrote nothing and only left some entities undecided. The first group names the entities left undecided (the first ten of each kind). When the upgrade could not decide the minimum up/down time method of some units, they run without those limits until you choose a `minimum_time_method` (the run's [W-0231](reference/warnings.md#w-0231) names all of them). When it could not decide the `storage_start_end_method` of some storage nodes, a run that uses them stops with an error naming them until you set `storage_state_start` / `storage_state_end` or choose another method. Each run names the affected entities in its Notes; delete a note's marker in the database's **Metadata** tab once checked. When a database is upgraded again before you dismiss the message, the new message keeps the earlier notes and names; it does not check whether a unit or node named earlier has been decided since.
+- **This database was upgraded**: FlexTool upgraded it to the current data version (see [Migration and frozen databases](#migration-and-frozen-databases)). When several databases of the project were upgraded, one message, **N databases were upgraded**, lists them all, one line each with its data versions before and after (or the frozen database an upgraded copy was made of), followed by the notes of each database under headings that name it; **Dismiss message** dismisses it for all of them, and a database upgraded later joins the message and shows it again. The message also lists the behaviour notes the upgrade added to the database, in two groups: the changes that affect the results of this model, and the other notes. The other notes are [W-0601](reference/warnings.md#w-0601), [W-0634](reference/warnings.md#w-0634) and [W-0642](reference/warnings.md#w-0642): where the upgrade wrote a `storage_start_end_method`, a `minimum_time_method` or a `lifetime_method`, results stay the same; such a note is listed also when the upgrade wrote nothing and only left some entities undecided. The first group names the entities left undecided (the first ten of each kind). When the upgrade could not decide the minimum up/down time method of some units, they run without those limits until you choose a `minimum_time_method` (the run's [W-0231](reference/warnings.md#w-0231) names all of them). When it could not decide the `storage_start_end_method` of some storage nodes, a run that uses them stops with an error naming them until you set `storage_state_start` / `storage_state_end` or choose another method. When it did not write the `lifetime_method` of some units, connections or storages (a scenario takes their method from an alternative that the written value would override), their capacity retires at the end of its `lifetime_technical` until you set a `lifetime_method` (the run's [W-0642](reference/warnings.md#w-0642) names them). Each run names the affected entities in its Notes; delete a note's marker in the database's **Metadata** tab once checked. When a database is upgraded again before you dismiss the message, the new message keeps the earlier notes and names; it does not check whether a unit or node named earlier has been decided since.
 - **This project's solver settings were updated**: see [Solver options → On this computer](#solver-options-on-this-computer).
 - **A newer FlexTool is available**: see [Update notifications](install_gui.md#update-notifications).
 
@@ -87,11 +87,11 @@ Right-click a row for the same actions as the buttons. Column headers sort the l
 
 ### Migration and frozen databases
 
-When the list is refreshed, a `.sqlite` source older than this FlexTool (or at the current version but with an older SpineDB schema, e.g. after a `spinedb_api` update) is migrated to the current version: a source in `input_sources/` without asking (a safety copy, `<source>.premigration.bak`, is kept until the migration has finished and put back if it fails, so the source is either migrated or as it was; see [Migrate database schema](terminal_workflow.md#migrate-database-schema)), an external reference after asking whether to upgrade it in place or copy it into the project first (**Upgrade in place**, **Copy into project and upgrade**, the default, or **Cancel**). Checking the version reads the file read-only, so nothing in the file changes before you agree. Adding scenarios to the execution list, or opening **Calibrate investments**, checks their sources again and migrates any that changed since the last refresh; FlexTool does not run a database that is not at the current version. After an upgrade, the [message list](#messages) has a "This database was upgraded" message for each upgraded database, with its data versions before and after; an upgrade that failed gets a box at once. The message also lists the behaviour notes the upgrade added; an `.xlsx` source migrated when it is imported or converted gets the notes too, but no message: they appear in the run's Notes only.
+When the list is refreshed, a `.sqlite` source older than this FlexTool (or at the current version but with an older SpineDB schema, e.g. after a `spinedb_api` update) is migrated to the current version: a source in `input_sources/` without asking (a safety copy, `<source>.premigration.bak`, is kept until the migration has finished and put back if it fails, so the source is either migrated or as it was; see [Migrate database schema](terminal_workflow.md#migrate-database-schema)), an external reference after asking whether to upgrade it in place or copy it into the project first (**Upgrade in place**, **Copy into project and upgrade**, the default, or **Cancel**). Checking the version reads the file read-only, so nothing in the file changes before you agree. Adding scenarios to the execution list, or opening **Calibrate investments**, checks their sources again and migrates any that changed since the last refresh; FlexTool does not run a database that is not at the current version. After an upgrade, the [message list](#messages) has one message that lists every upgraded database with its data versions before and after ("This database was upgraded" for one, "N databases were upgraded" for several); an upgrade that failed gets a box at once. The message also lists the behaviour notes the upgrade added; an `.xlsx` source migrated when it is imported or converted gets the notes too, but no message: they appear in the run's Notes only.
 
 A released model can be **frozen** so that it is never migrated in place without asking: right-click a `.sqlite` source → **Freeze database…** and give a label, e.g. `Reference case 1.0` (at most 170 characters). Only a database at the current version can be frozen. A frozen source shows ❄ in the status column; the tooltip shows the label, the version and the date it was frozen. **Unfreeze database** removes the marker. The same can be done in a terminal with `flextool-freeze` (see [Freeze a released database](terminal_workflow.md#freeze-a-released-database)).
 
-When a frozen source is older than this FlexTool (or has an older SpineDB schema), the refresh asks what to do with it. A frozen source newer than this FlexTool is left as it is; running it asks you to update FlexTool.
+When a frozen source is older than this FlexTool (or has an older SpineDB schema), the refresh asks what to do with it. A source (frozen or not) newer than this FlexTool is left as it is: when the project opens or the sources are refreshed, a warning names its data version and this FlexTool's (once per database in a session), and running it asks you to update FlexTool.
 
 - **Upgrade a copy** (default): the copy, `input_sources/<name>_v<version>.sqlite`, is migrated and added as a new input source. It has its own source number, so its results go to new result folders. The copy is not frozen; it records the label, the old version and the SHA-256 of the frozen file it was made from. The frozen file stays unchanged and is not asked about again while the copy is there.
 - **Upgrade in place**: after a second confirm, the frozen file itself is migrated. Its frozen marker is kept with the new version.
@@ -99,11 +99,43 @@ When a frozen source is older than this FlexTool (or has an older SpineDB schema
 
 Editing a frozen database in the database editor is not prevented; a frozen database is protected from migration only.
 
+### Database extensions
+
+Some parts of the data structure are extensions — user constraints, reserves, transfer physics (DC power flow), complex investments and retirements, stochastics and complex solves (Benders, representative periods and the detail reduction of a solve) —
+that a database has only when it uses them; the table in [Database extensions](terminal_workflow.md#database-extensions)
+lists what each holds. A database without an extension runs as one with it in which none of its parameters has a
+value. Upgraded databases, the example databases and the tutorial seed have every extension.
+
+Right-click a `.sqlite` source → **Database extensions…** lists FlexTool's extensions with their titles and what each
+needs: the ones the database has are ticked and greyed. Tick the ones to add and press **Add**: FlexTool writes their
+classes, parameters and value-list entries into the database (as `flextool-extensions add` does) and the log says
+what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. **Add** is disabled,
+with the reason below the list, when the database has every extension, is frozen, or is not at this FlexTool's data
+version (refresh the input sources to upgrade it first); a database with uncommitted changes in the database editor
+asks you to commit or discard them first.
+
 Excel input is described in [Excel interface](excel_interface.md); the Spine database editor is described in [Spine database](spine_database.md).
 
-### Add empty FlexTool input Excel
+### Copy an input file into the project
 
-When you choose **Add → empty Excel**, the **parameter-group picker** dialog opens. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently `timeline`, `model`, `solve_basics`, `basics`) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.
+**Add → Copy from FlexTool template** opens the file chooser in FlexTool's `templates` folder (in the
+folder FlexTool was started from: `time_settings_only.sqlite`, the seed of the [tutorial](tutorial.md), and
+`examples.sqlite`). **Add → Copy existing FlexTool input file to the project** opens it in the folder
+FlexTool was started from. Both copy the files you choose into the project's `input_sources/` folder. To give the
+copy another name, type it in the section's **New name** field before you click its button and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
+`tutorial.sqlite`). With the field empty, every chosen file keeps its own name. A file already in the input sources
+with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
+update it as Excel; an older `.sqlite` is migrated when the list is refreshed (above).
+
+### Add an empty FlexTool input database or Excel
+
+**Add → empty database** and **Add → empty Excel** first ask which [extensions](#database-extensions) the new file
+gets: every extension is ticked (as for `flextool-extensions new`); **Core only** unticks them all, and ticking an
+extension ticks the ones it needs. **Cancel** creates nothing. An Excel file made this way lists its extensions and
+has only their sheets; importing it gives the database the same extensions. Add more later with **Database
+extensions…**.
+
+After the extensions, **Add → empty Excel** opens the **parameter-group picker** dialog. Every parameter group from the FlexTool template is listed as a checkbox row. Required groups (currently `timeline`, `model`, `solve_basics`, `basics`) are highlighted at the top of the list with a yellow tint and a hover tooltip explaining that they are required for a functioning model, but can still be unchecked when assembling a model from several input sources. Bulk-action buttons select all, select required only, or clear all. The highlight colour adapts to the active dark / light theme.
 
 See [Excel interface](excel_interface.md) for the resulting file structure.
 
@@ -115,13 +147,15 @@ See [Excel interface](excel_interface.md) for the resulting file structure.
 
 Lists every scenario found in the **checked** input sources. The header text `[V]` is the keyboard shortcut: press **V** to focus the list.
 
+The keys below work wherever the focus is in the main window, except while you type in a text field (which gets the key); a focused button, check box or radio button keeps Space to press itself, and in the Input sources and Executed scenarios lists Space checks / unchecks their own selected rows.
+
 | Key | Action |
 | --- | --- |
 | V | Focus the Available scenarios list |
-| A | Select all rows |
+| A | Select all rows (and focus the list) |
 | Space | Check / uncheck the selected rows |
-| Alt-A | Add checked scenarios to the execution queue |
-| F9 | Same as Alt-A |
+| Alt-C | Same as Space |
+| F9 | Add checked scenarios to the execution list |
 | Click column header | Sort by that column |
 | Right-click | Check selected / Add selected to execution jobs |
 
@@ -134,8 +168,8 @@ A row appears here as soon as a scenario produces a parquet result tree under `o
 | Key | Action |
 | --- | --- |
 | X | Focus the Executed scenarios list |
-| E | Check / uncheck all rows |
-| Space | Check / uncheck the selected rows |
+| E | Check / uncheck all rows (from anywhere in the main window, as above) |
+| Space | Check / uncheck the selected rows (when this list has the focus) |
 | Right-click | Check selected / View results / Delete irrevocably |
 | Click the **View** column | Open the scenario's plot directory |
 
@@ -194,7 +228,7 @@ The **Execution jobs** window is a separate `Toplevel` dedicated to queue manage
 
 ### Resource controls
 
-The top row of the window holds five spinboxes; each is a per-project setting persisted to `settings.yaml`. Their defaults are deliberately conservative — one job at a time, one thread per run, auto-budget — so the GUI never starves the host machine by default:
+The top of the window holds five spinboxes and the Memory guard switch, their names on one row and the controls under them; each spinbox is a per-project setting persisted to `settings.yaml`. Their defaults are deliberately conservative — one job at a time, one thread per run, auto-budget — so the GUI never starves the host machine by default:
 
 | Control | Default | Meaning |
 | --- | --- | --- |
@@ -234,16 +268,18 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 | --- | --- |
 | S | Focus the Scenarios list |
 | P | Focus the Plots list |
-| V | Switch to single-scenario view |
-| X | Switch to comparison view |
 | ↑ / ↓ | Navigate scenarios / plots |
 | ← / → | Previous / next variant in the current plot |
-| PgUp / PgDn | Previous / next variant (alias) |
+| PgUp / PgDn | Previous / next file of the plot ("File n/m") |
 | Ctrl-A | Select all comparison rows |
 | Alt-↑ / Alt-↓ | Reorder comparison rows |
 | Tab | Cycle focus between the three panes |
 
-In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the net-load and demand ramps as lines) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
+The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view.
+
+The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen.
+
+In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the demand ramp as a solid yellow line and the net-load ramp as a dotted black one) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
 
 Click the **Results viewer** button in the side menu, or **View results** in the right-click menu of an executed scenario, to open it. Closing the main window also closes the viewer.
 
@@ -254,9 +290,13 @@ Two behaviour notes worth knowing:
 
 ## Display and fonts
 
-All text-rendering widgets share six named Tk fonts that are configured at startup from `GlobalSettings.font_size_pt` (body / menu / text — default 10 pt) and `GlobalSettings.code_font_size_pt` (`TkFixedFont` used by logs; 0 = auto = body + 2). Headings are body + 2 pt bold; tooltips are body − 1. Sizes are POINTS, so Tk's scaling factor DPI-scales them automatically.
+All text-rendering widgets share six named Tk fonts that are configured at startup from `GlobalSettings.font_size_pt` (body / menu / text — default 9 pt) and `GlobalSettings.code_font_size_pt` (`TkFixedFont` used by logs; 0 = auto = the body size). Headings are body + 1 pt bold; tooltips are body − 1. Sizes are points, so Tk's scaling factor DPI-scales them (on Linux they are given to Tk in pixels when the DPI is capped, see below).
 
-Changing the size via **Project menu → UI font size** calls `setup_fonts` and recomputes the Treeview row height live — every widget that uses the named fonts updates without restart. The new size is persisted to `projects/projects.yaml`.
+**Display scaling.** At startup FlexTool finds the display DPI and sets Tk's scaling to DPI / 72 pixels per point; the theme's own fonts, which are given in pixels for 96 DPI, are multiplied by DPI / 96, so both kinds of text grow together. The DPI is `FLEXTOOL_DPI` when set; on Windows the system DPI (the display scale); on Linux the desktop's `Xft.dpi` (which GNOME, KDE and Xfce set from their text scaling: 120 at 125 %), else `GDK_SCALE` × 96, else the DPI of the monitor from `xrandr`, else the X server's DPI — these last three never below 96. On Linux the DPI the X server reports is not used while `Xft.dpi` is set: it comes from the screen's physical size (208 on a 4K laptop panel, say) and is not the desktop's scale. Without `FLEXTOOL_DPI`, on Linux the DPI is also capped so that FlexTool's 100 % layout (about 1280 × 800 pixels with the desktop's panel and the title bar) still fits the primary monitor: at most 96 DPI on 1366 × 768, 130 on 1920 × 1080, 173 on 2560 × 1440 (the desktop's text scaling applies to every monitor, so a 200 % setting meant for a 4K panel would otherwise not fit a 1080p one). The Tk fonts are then given in pixels, because Tk draws a font size in points at `Xft.dpi`, and on Linux the font size setting (UI settings → UI font size) scales the theme's fonts too, so it changes all text. On macOS Tk scales by itself.
+
+**Result viewer layout.** Without a saved position the Scenarios / Plots column takes a quarter of the viewer's width (at least 32 characters, at most half); a divider dragged off that default is saved when the viewer closes, and **Reset window layout** forgets it. A plot's `subplots_per_row` and its drawing width are maximums on screen: a line or area plot uses fewer columns when they would not fit the plot area without a horizontal scroll bar, then (at one column) narrows its drawing area, to at least 3 inches; below that the plot area scrolls. Labels and legends keep their size. It goes back to more columns and the full width when the viewer is made wider. Horizontal bar plots narrow their bars the same way but keep their columns (their files are split for the configured columns). Heights are maximums too: the subplot height of a line or area plot (`base_length`), the value axis of a vertical bar plot (`base_length`) and the drawing area of a dispatch or ramp envelope plot shrink until the plot fits the plot area without a vertical scroll bar, to at least 2 inches; titles, labels, legends and the bars' thickness keep their size. When the subplot rows do not fit even at 2 inches, the file is shown as pages of fewer rows (the File buttons step through them), and a single row taller than the plot area scrolls. A plot with `fixed_layout: true` in its plot settings (the *NodeGroup indicators*) keeps its columns and all its rows on one page: it narrows and shrinks to 3 and 2 inches, then scrolls. A plot split into files (`f` in `map_dimensions_for_plots`, e.g. one file per node group) shows each file as its own pages, titled with its member. The plot text is drawn at the size of the GUI text of the plot list. A plot never grows beyond its configured size. Horizontal bar plots keep their height (it comes from the number of bars, whose labels set the bar spacing): a tall one scrolls. The plot is redrawn when a resize changes what fits. The PNG files keep the configured sizes.
+
+Changing the size via **UI settings → UI font size** calls `setup_fonts` and recomputes the Treeview row heights (and the Plots list's tighter one) live — every widget that uses the named fonts updates without restart. The new size is persisted to `projects/projects.yaml`.
 
 **Per-monitor DPI.** When the main window is moved between monitors with different scaling factors, the `<Configure>` handler reads `winfo fpixels 1i` and, if the effective DPI has changed by more than 10 %, re-applies the configured font sizes so points render at the new DPI. Already-placed widgets keep their pixel positions until the user resizes or re-opens the window; this is intentionally a partial fix — it beats leaving text frozen-tiny or frozen-huge until restart. If auto-detection picks the wrong monitor, setting `FLEXTOOL_DPI` at startup forces a value.
 
@@ -288,7 +328,8 @@ The shipped solver options are unpacked to `solver_config/` in the project, wher
 - `output_plots/<scenario>_<src#>/` — PNGs from scenario plots.
 - `output_excel/output_<scenario>_<src#>.xlsx` — Excel export of one scenario, named after its result folder (before FlexTool 4.4, `output_<scenario>.xlsx`, shared by all sources of the scenario).
 - `output_csv/<scenario>_<src#>/` — CSV export of one scenario.
-- `output_plot_comparisons/` — comparison plots and Excel workbook.
+- `output_plot_comparisons/` — comparison plots.
+- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook.
 - `output_parquet_comparison/` — parquet feeding the comparison plots and viewer.
 
 ## See also

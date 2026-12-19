@@ -18,7 +18,8 @@ import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from tests._support.coded_warnings import capture_coded
-from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
+from tests.db_utils import storage_rows
+from tests.engine._unit_db import PLANT_CHAIN, b64, b64_auto, make_db, run
 
 NETWORK_CHAIN = ["init", "west", "coal", "wind", "network"]
 PREFIX = "Input values out of range:\n  "
@@ -41,7 +42,10 @@ def _validate(url: str, scenario: str) -> None:
     from flextool.input_derivation._validators import validate_basic_sanity
     from flextool.spinedb_backend import SpineDBBackend
 
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
+
     with SpineDBBackend(url, scenario) as backend:
+        backend._db = StorageViewMapping(backend._db)  # the storages as the run reads them (input_derivation)
         validate_basic_sanity(backend)
 
 
@@ -98,6 +102,8 @@ def test_invest_min_period_above_a_constant_max_is_an_error_per_period(tmp_path_
         ["unit", "coal_plant", "invest_method", b64("invest_period", "str")],
         ["unit", "coal_plant", "invest_cost", _f(400.0)],
         ["unit", "coal_plant", "lifetime_technical", _f(30.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
         ["unit", "coal_plant", "invest_min_period", _map([["p2020", 200.0]])],
         ["unit", "coal_plant", "invest_max_period", _f(100.0)]])
     with pytest.raises(FlexToolConfigError) as err:
@@ -109,6 +115,7 @@ def test_invest_min_period_above_a_constant_max_is_an_error_per_period(tmp_path_
 def test_min_above_max_is_silent_when_the_method_does_not_use_the_pair(tmp_path_factory) -> None:
     _validate(*make_db(tmp_path_factory, alt="b170_unused", base_chain=PLANT_CHAIN, values=[
         ["unit", "coal_plant", "invest_method", b64("invest_total", "str")],
+        ["unit", "coal_plant", "invest_max_total", _f(1000.0)],
         ["unit", "coal_plant", "invest_min_period", _f(200.0)],
         ["unit", "coal_plant", "invest_max_period", _f(100.0)]]))
 
@@ -135,7 +142,10 @@ def test_cumulative_min_above_max_in_a_shared_period_is_an_error(tmp_path_factor
 def test_zero_lifetime_of_an_investing_unit_is_an_error(tmp_path_factory, name) -> None:
     msg = _error(tmp_path_factory, f"b170_life_{name}", [
         ["unit", "coal_plant", "invest_method", b64("invest_no_limit", "str")],
-        ["unit", "coal_plant", name, _f(0.0)]])
+        ["unit", "coal_plant", name, _f(0.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
+    ])
     assert (f"unit 'coal_plant' {name} = 0 (alternative 'b170_life_{name}'): {name} must be above 0 when the unit "
             f"can invest or retire; with 0 the investment is charged for no years. Give the {name} in years.") in msg
 
@@ -143,7 +153,9 @@ def test_zero_lifetime_of_an_investing_unit_is_an_error(tmp_path_factory, name) 
 @pytest.mark.parametrize("name", ["lifetime_technical", "payback_time"])
 def test_zero_lifetime_without_investment_is_silent(tmp_path_factory, name) -> None:
     _validate(*make_db(tmp_path_factory, alt=f"b170_life_off_{name}", base_chain=PLANT_CHAIN,
-                       values=[["unit", "coal_plant", name, _f(0.0)]]))
+                       values=[["unit", "coal_plant", name, _f(0.0)],
+                               # the lifetime_method default before data version 86
+                               ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")]]))
 
 
 def test_negative_discount_rate_is_an_error(tmp_path_factory) -> None:
@@ -158,6 +170,8 @@ def test_zero_discount_rate_is_silent(tmp_path_factory) -> None:
         ["unit", "coal_plant", "invest_method", b64("invest_no_limit", "str")],
         ["unit", "coal_plant", "invest_cost", _f(400.0)],
         ["unit", "coal_plant", "lifetime_technical", _f(30.0)],
+        # the lifetime_method default before data version 86
+        ["unit", "coal_plant", "lifetime_method", b64("reinvest_automatic", "str")],
         ["unit", "coal_plant", "discount_rate", _f(0.0)]]))
 
 
@@ -169,28 +183,21 @@ def test_investing_unit_with_a_cost_needs_a_lifetime(tmp_path_factory) -> None:
             "an invest_cost. Give the lifetime_technical in years.") in msg, msg
 
 
-def test_bounded_lifetime_method_with_existing_needs_a_lifetime(tmp_path_factory) -> None:
-    """No investment, but reinvest_choice ends the existing 500 MW after start + lifetime: without a lifetime
-    the capacity would be gone in every period."""
-    msg = _error(tmp_path_factory, "le_life_bounded", [
-        ["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]])
-    assert ("unit 'coal_plant' has no lifetime_technical, but its lifetime_method is reinvest_choice and it has "
-            "existing capacity, so its capacity ends after the lifetime. Give the lifetime_technical in "
-            "years.") in msg, msg
-
-
 @pytest.mark.parametrize("alt, values", [
     ("le_life_default", []),
+    ("le_life_bounded", [["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]]),
     ("le_life_retire_stray_cost", [["unit", "coal_plant", "invest_method", b64("retire_no_limit", "str")],
                                    ["unit", "coal_plant", "invest_cost", _f(400.0)]]),
     ("le_life_invest_period_total_salvage", [
         ["unit", "coal_plant", "invest_method", b64("invest_period_total", "str")],
+        ["unit", "coal_plant", "invest_max_period", _f(100.0)], ["unit", "coal_plant", "invest_max_total", _f(100.0)],
         ["unit", "coal_plant", "net_salvage_value", _f(100.0)]]),
 ])
 def test_lifetime_not_needed_is_silent(tmp_path_factory, alt, values) -> None:
-    """The default reinvest_automatic without investment, a retiring unit with a stray invest_cost (its
-    annuity uses net_salvage_value), and an invest_period_total unit with existing capacity and a stray
-    net_salvage_value (it cannot retire) need no lifetime."""
+    """No lifetime_method without investment, reinvest_choice on existing capacity (without a lifetime_technical
+    the capacity never ends, whatever the method), a retiring unit with a stray invest_cost (its annuity uses
+    net_salvage_value), and an invest_period_total unit with existing capacity and a stray net_salvage_value (it
+    cannot retire) need no lifetime."""
     _validate(*make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN,
                        values=values or [["unit", "coal_plant", "efficiency", _f(0.4)]]))
 
@@ -226,10 +233,18 @@ def test_negative_existing_in_a_period_map_names_the_period(tmp_path_factory) ->
     assert got.detail("W-0223", "coal_plant") == "existing = -50 (alternative 'b170_anti_map', at p2020)"
 
 
+#: A storage on ``west`` (the node's storage existing is the storage's count, read through the storage view).
+_WEST_STORAGE = storage_rows("west", unit_size_energy=1.0, pack=b64_auto)
+
+
+def _west_storage(count: float) -> list:
+    return [*_WEST_STORAGE[1], ["storage", "west", "number_of_existing_storages", _f(count)]]
+
+
 def test_negative_existing_of_a_node_warns(tmp_path_factory) -> None:
     with capture_coded() as got:
-        _validate(*make_db(tmp_path_factory, alt="b170_node_neg", base_chain=PLANT_CHAIN,
-                           values=[["node", "west", "existing", _f(-10.0)]]))
+        _validate(*make_db(tmp_path_factory, alt="b170_node_neg", base_chain=PLANT_CHAIN, entities=_WEST_STORAGE[0],
+                           values=_west_storage(-10.0)))
     assert got.names("W-0223", cls="node") == ["west"]
     assert got.detail("W-0223", "west") == "existing = -10 (alternative 'b170_node_neg')"
 
@@ -245,7 +260,7 @@ def test_negative_existing_of_a_connection_warns(tmp_path_factory) -> None:
 def test_zero_existing_is_silent(tmp_path_factory) -> None:
     with capture_coded() as got:
         _validate(*make_db(tmp_path_factory, alt="b170_ex0", base_chain=PLANT_CHAIN, values=[
-            ["unit", "coal_plant", "existing", _f(0.0)], ["node", "west", "existing", _f(0.0)]]))
+            ["unit", "coal_plant", "existing", _f(0.0)], *_west_storage(0.0)], entities=_WEST_STORAGE[0]))
     assert "W-0223" not in got.codes()
 
 
@@ -346,3 +361,143 @@ def test_age_and_build_year_with_a_start_year_are_silent(tmp_path_factory) -> No
     _validate(*make_db(tmp_path_factory, alt="age_ok", base_chain=PLANT_CHAIN, values=[
         ["unit", "coal_plant", "build_year", _f(2017.0)], ["unit", "coal_chp", "age_at_model_start", _f(0.0)],
         ["model", "flexTool", "start_year", _f(2020.0)]]))
+
+
+# ── a maximum the invest_method reads must be given ─────────────────────────────────────────────────────────────
+#
+# Before the check a missing invest_max_period / invest_max_total read as 0 (no investment, silently; with a minimum
+# the problem was infeasible), a missing retire maximum as no limit.  Now it is an input error: 0 forbids, inf sets
+# no limit.  Every method that reads a maximum, without it: one error per missing maximum, in the method's order.
+# The unit mx_unit has no values of its own (coal_plant has explicit zero maxima in the base fixture).
+
+_MX = [["unit", "mx_unit", None]]
+
+_READS = {
+    "invest_period": ("invest_max_period",),
+    "invest_total": ("invest_max_total",),
+    "invest_period_total": ("invest_max_period", "invest_max_total"),
+    "retire_period": ("retire_max_period",),
+    "retire_total": ("retire_max_total",),
+    "retire_period_total": ("retire_max_period", "retire_max_total"),
+    "invest_retire_period": ("invest_max_period", "retire_max_period"),
+    "invest_retire_total": ("invest_max_total", "retire_max_total"),
+    "invest_retire_period_total": ("invest_max_period", "invest_max_total", "retire_max_period", "retire_max_total"),
+}
+
+
+def _mx_error(tmp_path_factory, alt: str, values: list) -> str:
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN, entities=_MX))
+    return str(err.value)
+
+
+def _missing_message(cls: str, name: str, method: str, limit: str) -> str:
+    what = "investment" if limit.startswith("invest") else "retirement"
+    return (f"{cls} '{name}' has invest_method {method}, which reads {limit}, but the scenario gives no {limit}. "
+            f"Give it a value: 0 forbids the {what}, inf sets no limit.")
+
+
+@pytest.mark.parametrize("method", list(_READS))
+def test_a_missing_maximum_the_method_reads_is_an_error(tmp_path_factory, method) -> None:
+    msg = _mx_error(tmp_path_factory, f"mx_{method}", [["unit", "mx_unit", "invest_method", b64(method, "str")]])
+    expected = [_missing_message("unit", "mx_unit", method, limit) for limit in _READS[method]]
+    assert msg == PREFIX + "\n  ".join(expected), msg
+
+
+@pytest.mark.parametrize("method", ["not_allowed", "invest_no_limit", "retire_no_limit", "invest_retire_no_limit"])
+def test_a_method_without_limits_needs_no_maximum(tmp_path_factory, method) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mx_free_{method}", base_chain=PLANT_CHAIN, entities=_MX,
+                       values=[["unit", "mx_unit", "invest_method", b64(method, "str")]]))
+
+
+@pytest.mark.parametrize("value", [0.0, float("inf")], ids=["zero", "inf"])
+def test_zero_and_inf_are_values_of_a_maximum(tmp_path_factory, value) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mx_given_{value}", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("invest_retire_period_total", "str")],
+        *(["unit", "mx_unit", limit, _f(value)] for limit in _READS["invest_retire_period_total"])]))
+
+
+def test_cumulative_limits_needs_one_of_its_limits(tmp_path_factory) -> None:
+    """``cumulative_limits`` reads cumulative_max_capacity and / or cumulative_min_capacity: one is enough (the other
+    side then has no limit, as documented), none is an error."""
+    msg = _mx_error(tmp_path_factory, "mx_cum", [["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")]])
+    assert msg == PREFIX + (
+        "unit 'mx_unit' has invest_method cumulative_limits, which needs cumulative_max_capacity and / or "
+        "cumulative_min_capacity, but the scenario gives neither. Give the limit (inf: no limit)."), msg
+    _validate(*make_db(tmp_path_factory, alt="mx_cum_min", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("cumulative_limits", "str")],
+        ["unit", "mx_unit", "cumulative_min_capacity", _f(100.0)]]))
+
+
+def test_a_storage_and_a_connection_without_their_maximum(tmp_path_factory) -> None:
+    """The storage west (read as its node) and the connection west_east, invest_period without invest_max_period."""
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt="mx_storage", base_chain=NETWORK_CHAIN, entities=_WEST_STORAGE[0],
+                           values=[*_west_storage(1.0),
+                                   ["storage", "west", "invest_method", b64("invest_period", "str")],
+                                   ["connection", "west_east", "invest_method", b64("invest_period", "str")]]))
+    msg = str(err.value)
+    assert _missing_message("connection", "west_east", "invest_period", "invest_max_period") in msg, msg
+    assert _missing_message("node", "west", "invest_period", "invest_max_period") in msg, msg
+
+
+def test_a_missing_maximum_stops_the_run_before_the_solve(tmp_path_factory) -> None:
+    """The run (not only the check) stops in the input checks, before the solve: before, invest_period with
+    invest_min_period 100 and no invest_max_period was infeasible (the missing maximum bounded the investment to 0)."""
+    url, scen = make_db(tmp_path_factory, alt="mx_run", base_chain=PLANT_CHAIN, entities=_MX, values=[
+        ["unit", "mx_unit", "invest_method", b64("invest_period", "str")],
+        ["unit", "mx_unit", "invest_cost", _f(400.0)],
+        ["unit", "mx_unit", "lifetime_technical", _f(30.0)],
+        ["unit", "mx_unit", "invest_min_period", _f(100.0)]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert _missing_message("unit", "mx_unit", "invest_period", "invest_max_period") in str(err.value)
+
+
+# ── a group's maximum likewise ───────────────────────────────────────────────────────────────────────────────────
+#
+# A group's invest_method (value list group_invest_methods, the same limit methods with not_active for "no limits")
+# reads the same maxima.  Before, a missing one was no limit (no row), unless another group set the parameter (then
+# an error in the model build).  Now it is an input error as for an entity.  The group mx_group has no members: the
+# check needs none.
+
+_MX_GROUP = [["group", "mx_group", None]]
+
+
+def _mx_group_error(tmp_path_factory, alt: str, values: list) -> str:
+    with pytest.raises(FlexToolConfigError) as err:
+        _validate(*make_db(tmp_path_factory, alt=alt, values=values, base_chain=PLANT_CHAIN, entities=_MX_GROUP))
+    return str(err.value)
+
+
+@pytest.mark.parametrize("method", list(_READS))
+def test_a_missing_group_maximum_the_method_reads_is_an_error(tmp_path_factory, method) -> None:
+    msg = _mx_group_error(tmp_path_factory, f"mxg_{method}",
+                          [["group", "mx_group", "invest_method", b64(method, "str")]])
+    expected = [_missing_message("group", "mx_group", method, limit) for limit in _READS[method]]
+    assert msg == PREFIX + "\n  ".join(expected), msg
+
+
+@pytest.mark.parametrize("method", ["not_active", "invest_no_limit", "retire_no_limit", "invest_retire_no_limit"])
+def test_a_group_method_without_limits_needs_no_maximum(tmp_path_factory, method) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mxg_free_{method}", base_chain=PLANT_CHAIN, entities=_MX_GROUP,
+                       values=[["group", "mx_group", "invest_method", b64(method, "str")]]))
+
+
+@pytest.mark.parametrize("value", [0.0, float("inf")], ids=["zero", "inf"])
+def test_zero_and_inf_are_values_of_a_group_maximum(tmp_path_factory, value) -> None:
+    _validate(*make_db(tmp_path_factory, alt=f"mxg_given_{value}", base_chain=PLANT_CHAIN, entities=_MX_GROUP,
+                       values=[["group", "mx_group", "invest_method", b64("invest_retire_period_total", "str")],
+                               *(["group", "mx_group", limit, _f(value)]
+                                 for limit in _READS["invest_retire_period_total"])]))
+
+
+def test_a_cumulative_limits_group_needs_one_of_its_limits(tmp_path_factory) -> None:
+    msg = _mx_group_error(tmp_path_factory, "mxg_cum",
+                          [["group", "mx_group", "invest_method", b64("cumulative_limits", "str")]])
+    assert msg == PREFIX + (
+        "group 'mx_group' has invest_method cumulative_limits, which needs cumulative_max_capacity and / or "
+        "cumulative_min_capacity, but the scenario gives neither. Give the limit (inf: no limit)."), msg
+    _validate(*make_db(tmp_path_factory, alt="mxg_cum_max", base_chain=PLANT_CHAIN, entities=_MX_GROUP, values=[
+        ["group", "mx_group", "invest_method", b64("cumulative_limits", "str")],
+        ["group", "mx_group", "cumulative_max_capacity", _f(100.0)]]))

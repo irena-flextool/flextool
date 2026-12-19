@@ -21,6 +21,9 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 ## Rules for every change
 - No shortcuts.  Nothing deferred to TODOs or later phases; a real blocker is reported, not worked around.
 - Grep for an existing helper before writing one; never duplicate a helper across modules.
+- Module size (ratchet in `tests/test_invariant_guards.py`): put code where it belongs by topic; when that module
+  is over its limit, raise its `LARGE_MODULES` entry and say why in the commit.  Never split code out just to get
+  under the limit; an oversized module is refactored as a planned task.
 - Delete what a change makes obsolete — the old code path, its helpers, tests and docs — in the same change.  Keep
   an old name only where users' databases still carry it (the migration window).
 - No new dependencies: polars / numpy only, also for packages that arrive transitively (scipy via spinedb-api).

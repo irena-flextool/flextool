@@ -115,8 +115,12 @@ def test_a_group_invest_minimum_straddling_regions_is_refused(tmp_path_factory) 
     subproblems (each would have to build the whole minimum from its own members): split refuses it."""
     values = [["group", "wind_AB", "invest_method", b64("invest_period", "str")],
               ["group", "wind_AB", "invest_min_period", _period_map({"y2030": 100.0})],
+              ["group", "wind_AB", "invest_max_period", b64(float("inf"), "float")],  # no limit
               ["unit", "wind_B", "invest_method", b64("invest_period", "str")],
-              ["unit", WIND, "invest_method", b64("invest_period", "str")]]
+              ["unit", WIND, "invest_method", b64("invest_period", "str")],
+              # the units' own maxima: 0, as a missing one was
+              ["unit", "wind_B", "invest_max_period", b64(0.0, "float")],
+              ["unit", WIND, "invest_max_period", b64(0.0, "float")]]
     entities = [["group", "wind_AB", None], ["group__unit", ["wind_AB", WIND], None],
                 ["group__unit", ["wind_AB", "wind_B"], None]]
     url, scen = make_db(tmp_path_factory, alt="r286_group", values=values, base_chain=BASE_CHAIN,
@@ -141,12 +145,17 @@ _WIND_AB = [["group", "wind_AB", None], ["group__unit", ["wind_AB", WIND], None]
 
 
 @pytest.mark.solver
-def test_a_straddling_group_with_only_a_method_is_not_refused(tmp_path_factory) -> None:
-    """Review m1: a group over wind_A (region_A) and wind_B (region_B) with ``invest_method`` and no limit value
-    makes no limit row, so split does not refuse it: the Benders solve runs."""
+def test_a_straddling_group_without_a_binding_limit_is_not_refused(tmp_path_factory) -> None:
+    """Review m1: a group over wind_A (region_A) and wind_B (region_B) with ``invest_method`` and no binding limit
+    (``invest_max_total`` inf, the value its method needs) makes no limit row, so split does not refuse it: the
+    Benders solve runs."""
     values = [["group", "wind_AB", "invest_method", b64("invest_total", "str")],
+              ["group", "wind_AB", "invest_max_total", b64(float("inf"), "float")],
               ["unit", "wind_B", "invest_method", b64("invest_total", "str")],
-              ["unit", WIND, "invest_method", b64("invest_total", "str")]]
+              ["unit", WIND, "invest_method", b64("invest_total", "str")],
+              # the units' own maxima: 0, as a missing one was
+              ["unit", "wind_B", "invest_max_total", b64(0.0, "float")],
+              ["unit", WIND, "invest_max_total", b64(0.0, "float")]]
     steps = _run_with(tmp_path_factory, "m1_method_only", values, _WIND_AB)
     assert any(s.is_benders for s in steps.values())
 
@@ -157,7 +166,10 @@ def test_a_group_invest_maximum_straddling_regions_is_refused_as_a_maximum(tmp_p
     with a message that names it a maximum; a maximum of 0 splits exactly and is not refused."""
     values = [["group", "wind_AB", "invest_method", b64("invest_total", "str")],
               ["unit", "wind_B", "invest_method", b64("invest_total", "str")],
-              ["unit", WIND, "invest_method", b64("invest_total", "str")]]
+              ["unit", WIND, "invest_method", b64("invest_total", "str")],
+              # the units' own maxima: 0, as a missing one was
+              ["unit", "wind_B", "invest_max_total", b64(0.0, "float")],
+              ["unit", WIND, "invest_max_total", b64(0.0, "float")]]
     with pytest.raises(RuntimeError, match=r"investment maximum group 'wind_AB' has entities in regions region_A, "
                                            r"region_B.*each region could use all of a group's maximum"):
         _run_with(tmp_path_factory, "m2_max", values + [["group", "wind_AB", "invest_max_total",

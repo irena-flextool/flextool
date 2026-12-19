@@ -149,7 +149,7 @@ DIRECT_CATEGORIES = [
     "downward slack penalty",
 ]
 
-KINDS = ("unit", "connection", "node")
+KINDS = ("unit", "connection", "node", "storage")
 
 ATOL = 1e-6
 RTOL = 1e-9

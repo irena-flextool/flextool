@@ -61,7 +61,7 @@ if str(_TEST_DIR) not in sys.path:
     sys.path.insert(0, str(_TEST_DIR))
 
 # Re-export the canonical objective parser so tests share one source of truth.
-from test_scenarios import (  # noqa: E402
+from _scenario_cases import (  # noqa: E402
     OUTPUT_CONFIG,
 )
 

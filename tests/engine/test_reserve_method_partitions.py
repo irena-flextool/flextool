@@ -51,11 +51,9 @@ def _db_values() -> tuple[list, list]:
         vals += [["reserve__upDown__group", grp, "reserve_method", b64(method, "str")],
                  ["reserve__upDown__group", grp, "reservation", b64(reservation, "float")],
                  ["reserve__upDown__group", grp, "penalty_reserve", b64(1000.0, "float")],
-                 [REL, [r, "up", PLANT, "west"], "is_enabled", b64("yes", "str")],
                  [REL, [r, "up", PLANT, "west"], "max_share", b64(1.0, "float")],
                  [REL, [r, "up", PLANT, "west"], "reliability", b64(1.0, "float")],
                  [REL, [r, "up", PLANT, "west"], "large_failure_ratio", b64(0.1, "float")],
-                 [REL, [r, "up", WIND, "west"], "is_enabled", b64("yes", "str")],
                  [REL, [r, "up", WIND, "west"], "max_share", b64(0.0, "float")],
                  [REL, [r, "up", WIND, "west"], "increase_reserve_ratio", b64(0.1, "float")]]
     return ents, vals

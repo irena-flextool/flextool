@@ -14,11 +14,11 @@ module finds them, with ``sqlite3`` only (read-only), in a snapshot at the curre
   or text the item-279 pre-pass left), and a short hash of them.  The repair record and the run note W-0491 use
   both;
 - :func:`part_b_suspects`: a default suspect for each empty method parameter default bound to its shipped list,
-  and a storage suspect for each node the version 77 upgrade would have given ``fix_start`` had the default been
-  readable (:func:`storage_suspects`).  A storage suspect has no pre-selected answer of its own; the block's Enter
-  keeps the start free and lists the node to check;
+  and a storage suspect for each storage the version 77 upgrade would have given ``fix_start`` had the default
+  been readable (:func:`storage_suspects`).  A storage suspect has no pre-selected answer of its own; the block's
+  Enter keeps the start free and lists the storage to check;
 - :func:`block_lines` / :func:`block_prompt`: the text of the tool's one question for all method parameter
-  defaults and storage nodes (part A ``invest_method`` defaults too), :func:`check_lines` the entities to check;
+  defaults and storages (part A ``invest_method`` defaults too), :func:`check_lines` the entities to check;
 - :func:`list_defaults_lost_ro` / :func:`note_at_run_start`: the run and GUI note W-0491, until the tool's part B
   record carries the hash of the current empty set.
 
@@ -42,12 +42,21 @@ FINGERPRINT = "Added cumulative investments and parameter value types"  # FlexTo
 FINGERPRINT_SINCE = "2024-08-28"
 VERSION_PREFIX = "Updated Flextool data structure to version "
 V77_PREFIX = "v77:"
-STORAGE = ("node", "storage_start_end_method")
-#: The shipped ``node.storage_start_end_method`` default before version 77 (the v77 rule's old default).
+#: The storage method definition (on ``storage`` since data version 85; the tool runs at the current version).
+STORAGE = ("storage", "storage_start_end_method")
+#: The shipped ``storage_start_end_method`` default before version 77 (the v77 rule's old default).
 OLD_STORAGE_DEFAULT = "fix_start"
 STORAGE_KIND = "storage"
 #: Part B's repair record (metadata key), separate from the W-0490 record.
 PART_B_RECORD_KEY = "flextool_list_default_repair"
+#: The metadata key where data version 85 records, for the node values it copied to ``storage``, the id and the
+#: commit of the node row (:func:`moved_value_origins`): the repair tool judges a value by when the user set it, not
+#: by the date of the copy.  Only the parameters the tool reads (:data:`V85_ORIGIN_PARAMETERS`).
+V85_ORIGINS_KEY = "flextool_v85_value_origins"
+V85_ORIGIN_PARAMETERS = ("storage_state_start", "invest_method")
+#: ``{class.parameter: its name before data version 86}`` of the list-valued definitions v86 renamed
+#: (``db_migration.v86.V86_RENAMES``; this module imports no FlexTool module).
+V86_RENAMED = {"storage.storage_nested_method": "storage.storage_nested_fix_method"}
 
 PROBABLY = "probably emptied by a Spine library bug (spinedb_api 0.31.0–0.32.2, databases upgraded 2024–2026)"
 NO_SIGN = "empty; no sign of the bug"
@@ -89,8 +98,14 @@ def reference() -> dict[tuple[str, str], tuple[str, str]]:
 
 @functools.cache
 def bug_reachable() -> frozenset[tuple[str, str]]:
-    """The reference definitions that had a member default in the v25 template."""
-    return frozenset(reference().keys() & _definitions(_SCHEMAS / "pre_v26" / "flextool_template_v25.json").keys())
+    """The reference definitions that had a member default in the v25 template.  A node definition that data
+    version 85 moved to ``storage`` (same name, gone from ``node``, as ``storage_start_end_method``) is reached as
+    the storage's, and under its v86 name where data version 86 renamed it (:data:`V86_RENAMED`)."""
+    ref = reference()
+    v25 = set(_definitions(_SCHEMAS / "pre_v26" / "flextool_template_v25.json"))
+    moved = {("storage", name) for cls, name in v25 if cls == "node" and ("node", name) not in ref}
+    moved |= {tuple(new.split(".", 1)) for new, old in V86_RENAMED.items() if tuple(old.split(".", 1)) in moved}
+    return frozenset(ref.keys() & (v25 | moved))
 
 
 def _decode(payload):
@@ -136,6 +151,28 @@ def empty_shipped_defaults(conn: sqlite3.Connection) -> list[str]:
 def empty_hash(names) -> str:
     """The first 12 hex of sha1 over the newline-joined *names*."""
     return hashlib.sha1("\n".join(names).encode("utf-8")).hexdigest()[:12]
+
+
+def _before_v85(name: str) -> str:
+    """A ``class.parameter`` name as a database before data version 85 called it: v85 moved the node storage
+    definitions, with their (empty) defaults, to ``storage`` under the same names (``storage_method`` is new)."""
+    cls, _, parameter = name.partition(".")
+    return f"node.{parameter}" if cls == "storage" and parameter != "storage_method" else name
+
+
+def _before_v86(name: str) -> str:
+    """A ``class.parameter`` name as a database before data version 86 called it (:data:`V86_RENAMED`)."""
+    return V86_RENAMED.get(name, name)
+
+
+def record_covers(record: "PartBRecord | None", empty) -> bool:
+    """Whether the part B *record* carries the hash of the empty set *empty* (sorted ``class.parameter`` names),
+    also when the repair ran before data version 86 (the names before its renames) or before 85 (the storage
+    defaults under their node names)."""
+    if record is None:
+        return False
+    at_85 = sorted(_before_v86(n) for n in empty)
+    return record.empty in (empty_hash(empty), empty_hash(at_85), empty_hash(sorted(_before_v85(n) for n in at_85)))
 
 
 class PartBRecord(NamedTuple):
@@ -214,9 +251,7 @@ def list_defaults_lost_ro(path: str | Path, *, strict: bool = False) -> LostDefa
             names = tuple(n for n in empty if tuple(n.split(".", 1)) in bug_reachable())
             if not names:
                 return None
-            digest = empty_hash(empty)
-            record = parse_part_b_record(con)
-            return None if record is not None and record.empty == digest else LostDefaults(names, digest)
+            return None if record_covers(parse_part_b_record(con), empty) else LostDefaults(names, empty_hash(empty))
     except (sqlite3.Error, OSError) as exc:
         logger.debug("list defaults of %s not checked: %s", path, exc)
         if strict:
@@ -225,7 +260,7 @@ def list_defaults_lost_ro(path: str | Path, *, strict: bool = False) -> LostDefa
 
 
 def note_order(names) -> list[str]:
-    """*names* as the note shows them: ``node.storage_start_end_method`` first (the one that can change results),
+    """*names* as the note shows them: ``storage.storage_start_end_method`` first (the one that can change results),
     the rest sorted."""
     return sorted(names, key=lambda n: (n != _STORAGE_NAME, n))
 
@@ -246,6 +281,20 @@ def note_at_run_start(db_url: str) -> None:
 
 def _commits(con: sqlite3.Connection) -> dict[int, tuple[str, str]]:
     return {i: (str(d or "")[:10], c or "") for i, d, c in con.execute('SELECT id, date, comment FROM "commit"')}
+
+
+def moved_value_origins(con: sqlite3.Connection) -> dict[tuple[str, str, str], tuple[int, int | None]]:
+    """``{(storage, parameter, alternative): (node row id, node row commit)}`` of the values data version 85 copied
+    from a node to its storage (:data:`V85_ORIGINS_KEY`); empty for a database without the record."""
+    row = con.execute("SELECT value FROM metadata WHERE name = ?", (V85_ORIGINS_KEY,)).fetchone()
+    if row is None:
+        return {}
+    try:
+        rows = json.loads(row[0])
+    except (TypeError, ValueError):
+        return {}
+    return {(entity, parameter, alternative): (old_id, commit) for entity, parameter, alternative, old_id, commit
+            in rows}
 
 
 def has_fingerprint(commits: dict[int, tuple[str, str]]) -> bool:
@@ -313,7 +362,7 @@ def _default_suspect(con, gap, commits):
 
 
 def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | None = None) -> list:
-    """One suspect ``sn:<entity id>:<alternative id>`` per ``(node, alternative)`` where the version 77 upgrade
+    """One suspect ``sn:<entity id>:<alternative id>`` per ``(storage, alternative)`` where the version 77 upgrade
     writes the old default ``fix_start`` (``db_migration.v77.classify_storage_default``, the exact v77 rule, on the
     snapshot opened read-only).  None when the snapshot has no v77 commit.  Raises
     :class:`~value_list_repair.RepairError` for an older SpineDB schema revision, before any spinedb_api open."""
@@ -333,7 +382,7 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
 
             raise RepairError(schema_outdated_message())
         with open_database_mapping(f"sqlite:///{path.resolve().as_posix()}", upgrade=False) as db:
-            methods, starts, ends, scenario_alts, inactive = dbm._v77_storage_inputs(db)
+            methods, starts, ends, scenario_alts, inactive = dbm._v77_storage_inputs(db, STORAGE[0])
         writes = dbm.classify_storage_default(methods, starts, ends, scenario_alts, OLD_STORAGE_DEFAULT, inactive)
         list_id = con.execute(
             "SELECT pd.parameter_value_list_id FROM parameter_definition pd JOIN entity_class ec ON ec.id = "
@@ -342,22 +391,25 @@ def storage_suspects(path: str | Path, commits: dict[int, tuple[str, str]] | Non
         for alt, name in con.execute("SELECT sa.alternative_id, s.name FROM scenario_alternative sa JOIN scenario s "
                                      "ON s.id = sa.scenario_id ORDER BY s.name"):
             scenarios.setdefault(alt, []).append(name)
+        origins = moved_value_origins(con)
         out = []
-        for node, alternative in writes:
+        for storage, alternative in writes:
             entity_id, alt_id, commit = con.execute(
                 "SELECT e.id, a.id, pv.commit_id FROM entity e JOIN entity_class ec ON ec.id = e.class_id "
                 "JOIN alternative a ON a.name = ? LEFT JOIN parameter_value pv ON pv.entity_id = e.id AND "
                 "pv.alternative_id = a.id AND pv.parameter_definition_id = (SELECT pd.id FROM parameter_definition "
                 "pd WHERE pd.entity_class_id = ec.id AND pd.name = 'storage_state_start') "
-                "WHERE ec.name = 'node' AND e.name = ?", (alternative, node)).fetchone()
+                "WHERE ec.name = ? AND e.name = ?", (alternative, STORAGE[0], storage)).fetchone()
+            # A value v85 copied from the node: judged by the node row's commit.
+            commit = origins.get((storage, "storage_state_start", alternative), (None, commit))[1]
             date, comment = _when(commits, commit)
             if commit is None or commit < min(v77):
-                label, evidence = STORAGE_FIXED, ("an unaffected database keeps this node's start fixed (fix_start); "
-                                                  "this one leaves it free (results change)")
+                label, evidence = STORAGE_FIXED, ("an unaffected database keeps this storage's start fixed "
+                                                  "(fix_start); this one leaves it free (results change)")
             else:
                 label, evidence = STORAGE_LATER, "start value added after the upgrade; the upgrade never saw it"
             ctx = vs.Context(scenarios=tuple(scenarios.get(alt_id, ())), date=date, comment=comment, invest=False)
-            out.append(vs.Suspect(f"sn:{entity_id}:{alt_id}", STORAGE_KIND, *STORAGE, node, alternative, list_id, "",
+            out.append(vs.Suspect(f"sn:{entity_id}:{alt_id}", STORAGE_KIND, *STORAGE, storage, alternative, list_id, "",
                                   label, evidence, None, ctx, commit, reason=STORAGE_NOTE,
                                   keep_text="keep (the start stays free)", part_b=True))
     return out
@@ -428,7 +480,7 @@ def check_lines(defaults, storage, limit: int | None = CHECK_NAMES) -> list[str]
     for s in storage:
         why = ("an unaffected database fixes its start (fix_start); here it stays free" if s.label == STORAGE_FIXED
                else "start added after the upgrade; it stays free")
-        out.append(f"  node {s.entity} [{s.alternative}] (scenarios: {', '.join(s.context.scenarios) or 'none'}): "
+        out.append(f"  storage {s.entity} [{s.alternative}] (scenarios: {', '.join(s.context.scenarios) or 'none'}): "
                    f"{why}")
     return out
 

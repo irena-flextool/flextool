@@ -351,6 +351,36 @@ def _node_types(flex_data: "FlexData") -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _storage_sets(flex_data: "FlexData", node_state: pd.Index,
+                  processes: pd.Index) -> tuple[pd.MultiIndex, pd.Index, pd.MultiIndex]:
+    """``(storage, node)`` of the node that holds each storage's state, cut to the state nodes of the solve, the
+    internal entities of the built-in storages and ``(storage, process)`` of their internal connections (among
+    *processes*) (``FlexData.storage_state_node`` / ``storage_internal_entity``, the storage view's
+    classes).
+
+    A state node that no storage claims reports under its own name: only a source below the storage view (the
+    in-memory test reader, which writes the node vocabulary) has such nodes."""
+    pairs: list[tuple[str, str]] = []
+    frame = getattr(flex_data, "storage_state_node", None)
+    if frame is not None and frame.height > 0:
+        pairs = [(str(st), str(n)) for st, n in frame.select("storage", "n").iter_rows()]
+    in_solve = {str(n) for n in node_state}
+    pairs = [(st, n) for st, n in pairs if n in in_solve]
+    claimed = {n for _, n in pairs}
+    pairs += [(str(n), str(n)) for n in node_state if str(n) not in claimed]
+    state_node = pd.MultiIndex.from_tuples(sorted(pairs), names=["storage", "node"]) if pairs else (
+        pd.MultiIndex.from_arrays([[], []], names=["storage", "node"]))
+    internal = getattr(flex_data, "storage_internal_entity", None)
+    rows = ([(str(st), str(e)) for st, e in internal.select("storage", "e").iter_rows()]
+            if internal is not None and internal.height else [])
+    names = sorted({e for _, e in rows})
+    in_processes = {str(p) for p in processes}
+    flows = sorted((st, e) for st, e in rows if e in in_processes)
+    flow_index = (pd.MultiIndex.from_tuples(flows, names=["storage", "process"]) if flows
+                  else pd.MultiIndex.from_arrays([[], []], names=["storage", "process"]))
+    return state_node, pd.Index(names, name="entity", dtype="object"), flow_index
+
+
 def read_sets(
     flex_data: "FlexData",
     solution: "Solution",
@@ -653,17 +683,17 @@ def read_sets(
         s.dt_realize_dispatch = empty_multi_index(
             ["solve", "period", "time"],
         )
-    # The steps at which this solve hands the nested storage fix down (its own fix_storage_periods); empty for a
+    # The steps at which this solve hands the nested storage fix down (its own plans_to_lower_solve_periods); empty for a
     # solve without them.
-    fst = getattr(flex_data, "fix_storage_timesteps", None)
+    fst = getattr(flex_data, "plan_timesteps", None)
     if fst is not None and fst.height > 0 and {"period", "step"}.issubset(fst.columns):
-        s.dt_fix_storage_timesteps = pd.MultiIndex.from_frame(
+        s.dt_plan_timesteps = pd.MultiIndex.from_frame(
             fst.select(pl.lit(solve_name).alias("solve"), pl.col("period").cast(pl.Utf8),
                        pl.col("step").cast(pl.Utf8)).unique(maintain_order=True).to_pandas(),
             names=["solve", "period", "time"],
         )
     else:
-        s.dt_fix_storage_timesteps = empty_multi_index(
+        s.dt_plan_timesteps = empty_multi_index(
             ["solve", "period", "time"],
         )
 
@@ -989,6 +1019,17 @@ def read_sets(
     s.node_state = pd.Index(
         [n for n, t in node_types.items() if t == "storage"], name="node",
     )
+    s.storage_state_node, s.storage_internal, s.storage_flow = _storage_sets(
+        flex_data, s.node_state, s.process_connection)
+    tie = getattr(flex_data, "storage_tie", None)
+    # (process, node) of the flow processes invested together with a built-in storage's state node.
+    s.storage_tie = (pd.MultiIndex.from_tuples(sorted((str(p), str(n)) for p, n in tie.select("p", "n").iter_rows()),
+                                               names=["process", "node"])
+                     if tie is not None and tie.height else pd.MultiIndex.from_arrays([[], []], names=["process", "node"]))
+    conversion = getattr(flex_data, "storage_unit_conversion", None)
+    # {storage: unit_conversion} of the storages that give one (node units per storage unit).
+    s.storage_conversion = ({str(st): float(c) for st, c in conversion.select("storage", "value").iter_rows()}
+                            if conversion is not None and conversion.height else {})
     s.node_balance = pd.Index(
         [n for n, t in node_types.items() if t in ("balance", "storage")],
         name="node",
@@ -1062,16 +1103,16 @@ def read_sets(
 
     s.node__storage_start_end_method = empty_multi_index(["node", "method"])
     s.node__inflow_method = empty_multi_index(["node", "method"])
-    # The node parameter storage_nested_fix_method (the same in every solve; the storage usage output).
-    nsfm = getattr(flex_data, "node__storage_nested_fix_method", None)
-    if nsfm is not None and nsfm.height > 0 and {"node", "method"}.issubset(nsfm.columns):
-        s.node__storage_nested_fix_method = pd.MultiIndex.from_frame(
-            nsfm.select(pl.col("node").cast(pl.Utf8), pl.col("method").cast(pl.Utf8))
+    # The node parameter storage_nested_method (the same in every solve; the storage usage output).
+    nsm = getattr(flex_data, "node__storage_nested_method", None)
+    if nsm is not None and nsm.height > 0 and {"node", "method"}.issubset(nsm.columns):
+        s.node__storage_nested_method = pd.MultiIndex.from_frame(
+            nsm.select(pl.col("node").cast(pl.Utf8), pl.col("method").cast(pl.Utf8))
             .unique(maintain_order=True).to_pandas(),
             names=["node", "method"],
         )
     else:
-        s.node__storage_nested_fix_method = empty_multi_index(["node", "method"])
+        s.node__storage_nested_method = empty_multi_index(["node", "method"])
 
     # process_source / process_sink — (process, source) / (process, sink).
     #

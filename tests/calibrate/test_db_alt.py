@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -23,6 +24,8 @@ from db_utils import json_to_db  # noqa: E402
 
 from flextool.calibrate._db_alt import (  # noqa: E402
     calib_alt_name,
+    calib_alt_node_values,
+    restore_calib_alt,
     write_calib_alt,
 )
 
@@ -47,12 +50,12 @@ def _materialized(url: str, scenario: str, node: str, param: str):
     so this is exactly the value the engine's scenario read would see —
     i.e. it reflects alternative ranking (the winner of the stack).
     """
-    from spinedb_api import DatabaseMapping, export_data
+    from spinedb_api import export_data
     from spinedb_api.filters.scenario_filter import (
         apply_scenario_filter_to_subqueries,
     )
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, scenario)
         data = export_data(db)
         for cls, ent, p, *_rest in data.get("parameter_values", []):
@@ -64,9 +67,8 @@ def _materialized(url: str, scenario: str, node: str, param: str):
 
 def _ranked_alts(url: str, scenario: str) -> list[tuple[str, int]]:
     """The scenario's ``(alt_name, rank)`` links, ascending by rank."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         scen_id = next(
             s.id for s in db.query(db.scenario_sq).all() if s.name == scenario
         )
@@ -81,9 +83,8 @@ def _ranked_alts(url: str, scenario: str) -> list[tuple[str, int]]:
 
 def _row_count(url: str, alt: str, node: str, param: str) -> int:
     """Number of stored parameter_value rows for (alt, node, param)."""
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         alt_id = next(
             a.id for a in db.query(db.alternative_sq).all() if a.name == alt
         )
@@ -168,9 +169,8 @@ def _shift_stack_zero_based(url: str, scenario: str) -> None:
     commits as one batch, so the transient ``(scenario, rank)`` states collide
     on the unique key regardless of update order.)
     """
-    from spinedb_api import DatabaseMapping
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         items = db.get_scenario_alternative_items(scenario_name=scenario)
         ordered = [it["alternative_name"] for it in sorted(items, key=lambda x: x["rank"])]
         for it in list(items):
@@ -233,13 +233,13 @@ def _materialized_map(url: str, scenario: str, node: str):
     ``period → time → float`` Map, flattens it to a per-cell dict so the test
     can assert the authored values round-tripped.
     """
-    from spinedb_api import DatabaseMapping, export_data
+    from spinedb_api import export_data
     from spinedb_api.filters.scenario_filter import (
         apply_scenario_filter_to_subqueries,
     )
     from spinedb_api.parameter_value import Map
 
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, scenario)
         data = export_data(db)
         for cls, ent, p, value, *_rest in data.get("parameter_values", []):
@@ -281,3 +281,69 @@ def test_timed_map_adder_idempotent_overwrite(db_url: str):
     got = _materialized_map(db_url, SCENARIO, NODE)
     assert got == pytest.approx({("y2020", "t0001"): 9.0, ("y2020", "t0002"): 4.0})
     assert _row_count(db_url, alt, NODE, "energy_margin_adder") == 1
+
+
+# --- a new calibration replaces an earlier one --------------------------------
+
+
+def _alt_values(url: str, alt: str) -> dict[tuple[str, str, str], object]:
+    """``{(class, entity, parameter): value}`` stored in alternative *alt*."""
+    from spinedb_api import from_database
+
+    with open_database_mapping(url) as db:
+        return {
+            (v["entity_class_name"], v["entity_byname"][0], v["parameter_definition_name"]):
+                from_database(v["value"], v["type"])
+            for v in db.get_parameter_value_items(alternative_name=alt)
+        }
+
+
+def test_clear_removes_an_earlier_calibrations_node_values(db_url: str):
+    """The first write of a calibration (``clear=True``) removes the node values an earlier calibration left in
+    the alternative: a node the new calibration does not bump has no adder and no method left."""
+    alt = calib_alt_name(SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {NODE: 1234.0, "east": 99.0})
+    links_before = _ranked_alts(db_url, SCENARIO)
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    assert _alt_values(db_url, alt) == {}
+
+    write_calib_alt(db_url, SCENARIO, {NODE: 5.0})
+    assert _alt_values(db_url, alt) == {
+        ("node", NODE, "energy_margin_method"): "inflow_adder",
+        ("node", NODE, "energy_margin_adder"): 5.0,
+    }
+    assert _ranked_alts(db_url, SCENARIO) == links_before
+    assert _materialized(db_url, SCENARIO, "east", "energy_margin_adder") is None
+
+
+def test_clear_keeps_values_of_other_classes(db_url: str):
+    """``clear`` removes the alternative's node values only."""
+    from spinedb_api import import_data
+
+    alt = calib_alt_name(SCENARIO)
+    write_calib_alt(db_url, SCENARIO, {NODE: 1234.0})
+    with open_database_mapping(db_url) as db:
+        _count, errors = import_data(db, parameter_values=[("unit", "coal_plant", "fixed_cost", 7.0, alt)])
+        assert not errors, errors
+        db.commit_session("a hand-added unit value")
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    assert _alt_values(db_url, alt) == {("unit", "coal_plant", "fixed_cost"): 7.0}
+
+
+def test_restore_puts_back_the_earlier_calibration(db_url: str):
+    """A failed re-calibration: the earlier calibration's node values (a scalar adder and a timed map) are read
+    before the clear and come back in one commit, the failed run's values go."""
+    alt = calib_alt_name(SCENARIO)
+    cells = {("y2020", "t0001"): 3.0, ("y2020", "t0002"): 4.0}
+    write_calib_alt(db_url, SCENARIO, {NODE: cells, "east": 1234.0})
+    earlier = calib_alt_node_values(db_url, SCENARIO)
+    before = _alt_values(db_url, alt)
+
+    write_calib_alt(db_url, SCENARIO, {}, clear=True)
+    write_calib_alt(db_url, SCENARIO, {"north": 5.0})
+    restore_calib_alt(db_url, SCENARIO, earlier)
+    assert _alt_values(db_url, alt) == before
+    assert _materialized_map(db_url, SCENARIO, NODE) == pytest.approx(cells)
+    assert _materialized(db_url, SCENARIO, "north", "energy_margin_adder") is None

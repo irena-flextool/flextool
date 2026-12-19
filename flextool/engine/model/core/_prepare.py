@@ -54,7 +54,8 @@ from flextool.engine.model.core._context import (
     _check_covers_dt,
     _check_covers_dt_steps,
 )
-from flextool.engine.model.core._storage_links import _nested_fixed_end, _start_decision_periods
+from flextool.engine.model.core._storage_links import _nested_nodes, _start_decision_periods
+from flextool.engine.model.core._rp_storage import rp_block_steps
 from flextool.engine.model.core._flows import _max_flow_rhs
 from flextool.engine.model.core._conversion import _validate_startup_inputs
 from flextool.engine.model.core._user_constraints import _collected
@@ -225,6 +226,7 @@ def _prepare(b: _Build) -> None:
         _warn_storage_slack_bypass(b)
     if b.has_rp:
         b.rp_start_idx = compute_nodeState_rp_block_first_dt(d)
+        b.rp_block_steps, b.rp_block_windows = rp_block_steps(d, d.rp_storage_window, b.solve_name)
     if b.has_online_lin:
         b.p_olin_idx = d.p_online_dt.join(d.process_online_linear, on="p",
                                           how="inner")
@@ -304,7 +306,7 @@ def _validate_online_constraint_coeff(d) -> None:
     Dropping the term instead could tighten the row (``flow − 100·online ≤ 0`` would become ``flow ≤ 0``), so
     it is a configuration error.  The online set holds the ``minimum_time_method`` promotion (units only).
     Coefficients on processes not in the solve, or pointing to constraints the solve does not write (for
-    example ``is_enabled`` no), are ignored, as for the other coefficients.
+    example one inactive in the scenario), are ignored, as for the other coefficients.
     """
     coef = d.p_process_constraint_online_coeff
     if coef is None or not _has_rows(d.process_source_sink):
@@ -419,12 +421,15 @@ def _check_storage_accounting(b: _Build) -> None:
         if _has_rows(frame):
             forward |= set(str(n) for n in frame["n"].to_list())
     forward -= carried
+    # A storage with a max holding time ends its chain at its baseline (storage_holding_baseline): not open.
+    from flextool.engine.model.core._storage_holding import holding_nodes
+    forward -= holding_nodes(d)
     if not forward:
         return
     nested = set()
-    steps = _nested_fixed_end(b, with_price=True)
-    if steps is not None:
-        nested = set(steps["n"].to_list())
+    fixed = _nested_nodes(b, with_price=True)
+    if fixed is not None:
+        nested = set(fixed["n"].to_list())
     reference = (set(str(n) for n in d.storage_use_reference_value["n"].to_list())
                  if _has_rows(d.storage_use_reference_value) else set())
     open_end = forward - nested - reference - fix_end

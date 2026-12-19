@@ -39,8 +39,7 @@ def _up_reserve(providers: list, *, reservation: float, penalty: float) -> tuple
     for cls, p, n in providers:
         rel = f"reserve__upDown__{cls}__node"
         ents.append([rel, ["ru", "up", p, n], None])
-        vals += [[rel, ["ru", "up", p, n], "is_enabled", b64("yes", "str")],
-                 [rel, ["ru", "up", p, n], "max_share", b64(1.0, "float")],
+        vals += [[rel, ["ru", "up", p, n], "max_share", b64(1.0, "float")],
                  [rel, ["ru", "up", p, n], "reliability", b64(1.0, "float")]]
     return ents, vals
 
@@ -79,7 +78,7 @@ def _offline_case(tpf, alt: str, method: str):
                      demand("west", 20.0)])
 
 
-@pytest.mark.parametrize("method,kind", [("linear", "linear"), ("integer_fix_in_uc", "integer")])
+@pytest.mark.parametrize("method,kind", [("linear", "linear"), ("integer", "integer")])
 def test_offline_unit_holds_no_up_reserve(tmp_path_factory, method, kind) -> None:
     """An offline unit offers no upward reserve; the reserve requirement drives commitment.
 

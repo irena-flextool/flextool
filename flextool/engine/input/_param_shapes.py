@@ -261,7 +261,7 @@ class ParamAxes:
 # meaning: 1d_map(period) or scalar, no time variant.  Used for
 # parameters in ``X_PERIOD_PARAM`` but NOT ``X_TIME_PARAM``.
 #
-# `write_pdtCommodity` cascade is pt → pd → p → 0 (no pbt).
+# `write_pdtCommodity` cascade is pbt fold → pt → pd → p → 0 (the pbt fold: STOCHASTIC_TIME_PARAMS).
 PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # ─── group: (period, time) Params ────────────────────────────────────
     # GROUP_TIME_PARAM = {co2_price, max_instant_flow, min_instant_flow}.
@@ -284,10 +284,23 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("flowGroup", "min_instant_flow"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
+    # Compliance fees of the flow-group limits (priced limits, as ``constraint.fee_above``): a number or a fee ladder;
+    # time shapes only on the per-step instant-flow rows (a cumulative row is one per period).
+    **{("flowGroup", f"fee_{side}_instant_flow"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for side in ("above_max", "below_min")},
+    **{("flowGroup", f"fee_{side}_cumulative_flow"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for side in ("above_max", "below_min")},
     # ─── group: period-only Params (no time variant) ─────────────────────
     # GROUP_PERIOD_PARAM \ GROUP_TIME_PARAM ⊇ {co2_max_period}.
     # Cascade: pd → p (entity_period_calc_params:write_pdGroup).
     ("group", "co2_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Compliance fees of the CO2 caps (priced limits): a number or a fee ladder, no time shape (rows per period / one).
+    ("group", "fee_above_co2_max_period"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET},
+    ("group", "fee_above_co2_max_total"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
     # Tier-1 silent-default migration (pdGroup_* / p_group_* 1d_map[period]).
     # Each parameter was previously routed through
     # ``_entity_period_scalar`` and so cross-joined silent-default Maps
@@ -307,18 +320,47 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("group", "invest_min_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "retire_max_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "retire_min_period"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "storage_balance_window"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("node", "storage_balance_window"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "storage_max_advance_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("group", "storage_max_delay_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("node", "storage_max_advance_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    ("node", "storage_max_delay_time"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # group.cumulative_{max,min}_capacity — schema "Constant or period", same shapes as
     # the entity-level cumulative_max_capacity / cumulative_min_capacity.
     ("group", "cumulative_max_capacity"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("group", "cumulative_min_capacity"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("flowGroup", "max_cumulative_flow"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # Window limits (params/_window_limits.py): window lengths constant or period; limits any of the four shapes.
+    **{key: {Shape.SCALAR, Shape.MAP_PERIOD} for key in (("flowGroup", "flow_window"), ("constraint", "constraint_window"))},
+    **{("flowGroup", f"{side}_window_flow"): {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME}
+       for side in ("max", "min")},
     ("flowGroup", "min_cumulative_flow"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # ─── unit: period-only Params (no time variant) ──────────────────────
     # UC startup cost — Spine schema declares ``unit.startup_cost`` as
     # scalar OR 1d_map(period).  Cascade: pd → p (write_pUnit / startup
     # cost wiring in ``_load_online``).
-    # User-constraint right-hand side: constant, or a period map that covers every period of the solve.
-    ("constraint", "constant"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # User-constraint right-hand side: constant or a period map covering the solve; time shapes only on window_total.
+    ("constraint", "constant"): {Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME},
+    # Compliance fees of a user constraint (priced limits): constant, period, time, period + time, or a fee ladder
+    # (tier -> {price, quantity}, optionally under a period).  Both numeric and ladder shapes: a value is a ladder when
+    # its tier level is named ``tier`` (:func:`ladder_entities`); read by ``params/_fees.fee_from_source``.
+    ("constraint", "fee_above"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    },
+    ("constraint", "fee_below"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    },
+    # Compliance fees of the profile links (priced limits), the same shapes; read by params/_profile_fees.
+    # node__profile is the storage view's (a storage__profile with profile_target state); storage__profile itself is
+    # listed for the input checks.
+    **{(cls, f"fee_{side}"): {
+        Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
+        Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
+    } for cls in ("unit__node__profile", "connection__profile", "node__profile", "storage__profile")
+      for side in ("above", "below")},
     ("unit", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # Connection startup cost (connections with a startup_method): same shapes as the unit's.
     ("connection", "startup_cost"): {Shape.SCALAR, Shape.MAP_PERIOD},
@@ -380,6 +422,8 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("unit",       "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("node",       "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
     ("connection", "discount_rate"): {Shape.SCALAR, Shape.MAP_PERIOD},
+    # The shortfall penalty of follow_quantity (read by the cascade: _run_model._nested_storage).
+    ("node",       "storage_nested_shortfall_penalty"): {Shape.SCALAR, Shape.MAP_PERIOD},
     # ─── node: (period, time) Params ─────────────────────────────────────
     # NODE_TIME_PARAM ⊇ {availability, storage_state_reference_value, self_discharge_loss}.
     # Cascade: pbt → pt → pd → p (write_pdtNode, time_first_priority=True).
@@ -447,7 +491,8 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     },
     # ─── commodity: time Params ──────────────────────────────────────────
     # commodityTimeParam = {price}.
-    # Cascade: pt → pd → p → 0 (write_pdtCommodity, no pbt).
+    # Cascade: pt → pd → p → 0 (write_pdtCommodity); a stochastic-time map is read from the emit fold
+    # (STOCHASTIC_TIME_PARAMS).
     ("commodity", "price"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME,
     },
@@ -561,6 +606,31 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
 }
 
 
+def _storage_shapes() -> "dict[tuple[str, str], set[Shape]]":
+    """The ``storage`` parameters (data version 85): each takes the shapes of the node parameter the storage view
+    turns it into (``_storage_view.NODE_PARAMETERS``); the unit size is a constant and the existing count a
+    constant or a period map (the node's ``existing`` and ``virtual_unitsize`` have no entry: they are read
+    without the registry); a built-in storage's own parameter takes the shapes of the connection or node parameter
+    it becomes (``_storage_view.BUILT_IN_ENGINE_PARAMETERS``).  Checked by the storage view (``build_storage_view``)
+    on the storage's values."""
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS
+
+    out = {("storage", s_name): set(PARAM_ALLOWED_SHAPES[("node", n_name)])
+           for s_name, n_name in NODE_PARAMETERS.items() if ("node", n_name) in PARAM_ALLOWED_SHAPES}
+    out[("storage", "unit_size_energy")] = {Shape.SCALAR}
+    out[("storage", "number_of_existing_storages")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    # The built-in storages' own parameters: the shapes of the connection or node parameter they become.
+    out.update({("storage", name): set(PARAM_ALLOWED_SHAPES[engine])
+                for name, engine in BUILT_IN_ENGINE_PARAMETERS.items() if engine in PARAM_ALLOWED_SHAPES})
+    out[("storage", "unit_size_flow")] = {Shape.SCALAR}
+    out[("storage", "fixed_cost_flow")] = {Shape.SCALAR, Shape.MAP_PERIOD}
+    out[("storage", "unit_conversion")] = {Shape.SCALAR}
+    return out
+
+
+PARAM_ALLOWED_SHAPES.update(_storage_shapes())
+
+
 # ---------------------------------------------------------------------------
 # PERIOD_TIME_PARAMS — keys that admit a period/time Map shape
 # ---------------------------------------------------------------------------
@@ -614,6 +684,9 @@ PERIOD_TIME_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
 #   reserve__upDown__group.reservation
 #                                pdtReserve_upDown_group: every reserve__upDown__group row; consumer:
 #                                the same rows                                                covered
+#   commodity.price              pdtCommodity: every commodity (per forecast branch when a node of the
+#                                commodity is in an include_stochastics group, else the realized branch);
+#                                consumer: the commodity cost terms                           covered
 # Connection parameters have no rank 3 in the schema and stay out (a labelled rank-3 connection value keeps
 # the classifier's "not a valid axis" error).
 STOCHASTIC_TIME_PARAMS: "dict[tuple[str, str], tuple[str, tuple[str, ...]]]" = {
@@ -627,6 +700,7 @@ STOCHASTIC_TIME_PARAMS: "dict[tuple[str, str], tuple[str, tuple[str, ...]]]" = {
     ("unit__outputNode", "other_operational_cost"): ("solve_data/pdtProcess_sink", ("process", "sink")),
     ("reserve__upDown__group", "reservation"): ("solve_data/pdtReserve_upDown_group",
                                                 ("reserve", "upDown", "group")),
+    ("commodity", "price"): ("solve_data/pdtCommodity", ("commodity",)),
 }
 
 # Accepted index_name per level of a stochastic-time map (a silent ``x`` / empty label is accepted at any
@@ -977,6 +1051,28 @@ _FACET_SHAPES: "frozenset[Shape]" = frozenset((Shape.MAP_TIER_FACET, Shape.MAP_P
 _CURVE_SHAPES: "frozenset[Shape]" = frozenset((Shape.MAP_LOAD, Shape.MAP_PERIOD_LOAD))
 
 
+# ---------------------------------------------------------------------------
+# LADDER_PARAMS — parameters that take a number / period / time value or a tier ladder
+# ---------------------------------------------------------------------------
+#
+# The compliance fees of the priced limits take both: a constant, period or time value, or a ladder
+# ``tier -> {price, quantity}`` (optionally under a period).  The facet recogniser is label-agnostic only where the
+# depth is unambiguous; here a depth-2 value can be a period + time map or a ladder, so a value is a ladder when its
+# tier level (the level above the price / quantity level) is named ``tier`` (:func:`is_ladder_path`).  Each kind is
+# read on its own view (:func:`resolve_ladder_param`).
+LADDER_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
+    key
+    for key, shapes in PARAM_ALLOWED_SHAPES.items()
+    if _FACET_SHAPES & set(shapes) and set(shapes) - _FACET_SHAPES
+)
+
+
+def is_ladder_path(path: "tuple[str | None, ...]") -> bool:
+    """Whether a value with the raw per-level labels *path* is a tier ladder of a :data:`LADDER_PARAMS` parameter:
+    two or three levels, the one above the last (the price / quantity level) named ``tier``."""
+    return len(path) in (2, 3) and _normalise_label(path[-2]) == "tier"
+
+
 def _levels(n: int) -> str:
     return f"{n} level" if n == 1 else f"{n} levels"
 
@@ -1012,8 +1108,14 @@ def _label_path_problem(path: "tuple[str | None, ...]", allowed: "set[Shape]",
     the value's keys later.  Price-ladder levels: level 1 of a 3-level ladder is the period (named ``period``
     or unnamed); the tier and price / quantity levels may have any name except ``period`` / ``time``.  Part-load
     curve levels: level 1 of a 2-level curve is the period (named ``period`` or unnamed); the load level may have
-    any name except ``period`` / ``time``.
+    any name except ``period`` / ``time``.  A parameter that takes both numbers and ladders (:data:`LADDER_PARAMS`):
+    a value whose tier level is named ``tier`` (:func:`is_ladder_path`) is checked as a ladder, any other as a
+    constant or a period / time map.
     """
+    if allowed & _FACET_SHAPES and allowed - _FACET_SHAPES:
+        if is_ladder_path(tuple(path)):
+            return _label_path_problem(path, allowed & _FACET_SHAPES, False)
+        allowed = allowed - _FACET_SHAPES
     norm = ["time" if n == "t" else n for n in (_normalise_label(lbl) for lbl in path)]
     depth = len(norm)
     candidates = [s for s in allowed if shape_rank(s) == depth]
@@ -1100,6 +1202,9 @@ def entity_label_path_error(entity_class: str, parameter_name: str,
     more = f" (and {len(problems) - 5} more)" if len(problems) > 5 else ""
     if allowed <= _CURVE_SHAPES:
         hint = "Name level 1 of a curve per period 'period' or leave it unnamed."
+    elif allowed & _FACET_SHAPES and allowed - _FACET_SHAPES:
+        hint = ("Name the map's index levels 'period' / 'time' as the parameter expects, or leave them unnamed; name "
+                "the tier level of a ladder 'tier'.")
     else:
         hint = "Name the map's index levels 'period' / 'time' as the parameter expects, or leave them unnamed."
     return (f"{'; '.join(problems[:5])}{more}. This parameter takes {allowed_shapes_in_words(allowed)}. "
@@ -1435,8 +1540,8 @@ class _StochasticTimeSource:
         """Whether ``solve_data/solve_branch__time_branch`` carries any row for the active solve.
 
         A realized (or forecast) branch assignment can exist even when this solve has no
-        branch-anchor pairs of its own: an auto-spawned realized-dispatch sibling
-        (``dispatch_realization_method=separate_dispatch``) leaves its own ``period__branch``
+        branch-anchor pairs of its own: an engine-added realization solve
+        (``<solve>__realized_dispatch``) leaves its own ``period__branch``
         empty unless it is a realization roll with a tail (``_realization_tail``), and
         ``_run_model.project_realized_branch_time_branch_rows`` projects its parent's
         already-realized ``solve_branch__time_branch`` rows onto it (a realization roll: its
@@ -2136,6 +2241,8 @@ def resolve_param_shape(
     entity_class: str,
     parameter_name: str,
     period_filter: "pl.DataFrame | None" = None,
+    *,
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "ResolvedShape | None":
     """DB-driven shape detection + per-parameter allow-list validation.
 
@@ -2198,7 +2305,7 @@ def resolve_param_shape(
     level is unnamed, each depth is read on its own (:func:`_resolve_by_depth`).  When a shape was read from
     an unnamed map's depth or keys, a one-line note says so (once per parameter and run).
     """
-    resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter)
+    resolved = _resolve_param_shape(source, entity_class, parameter_name, period_filter, shapes)
     if resolved is not None:
         _shape_read_notice(source, entity_class, parameter_name, resolved)
         if resolved.key != (entity_class, parameter_name):
@@ -2211,8 +2318,11 @@ def _resolve_param_shape(
     entity_class: str,
     parameter_name: str,
     period_filter: "pl.DataFrame | None",
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "ResolvedShape | None":
-    """:func:`resolve_param_shape` without the note."""
+    """:func:`resolve_param_shape` without the note.  *shapes* narrows the allow-list (a subset of it); a
+    :data:`LADDER_PARAMS` parameter without it is read as a number / period / time value (its ladders are read by
+    :func:`resolve_ladder_param`)."""
     key = (entity_class, parameter_name)
     allowed = PARAM_ALLOWED_SHAPES.get(key)
     if allowed is None:
@@ -2220,6 +2330,13 @@ def _resolve_param_shape(
             f"resolve_param_shape: parameter {key!r} is not in "
             f"PARAM_ALLOWED_SHAPES.  Add an explicit allow-list entry "
             f"to flextool/engine/input/_param_shapes.py.")
+    if shapes is not None:
+        if not set(shapes) <= allowed:
+            raise FlexToolConfigError(f"resolve_param_shape: shapes {sorted(s.value for s in shapes)} of {key!r} "
+                                      "are not all in its PARAM_ALLOWED_SHAPES entry.")
+        allowed = set(shapes)
+    elif key in LADDER_PARAMS:
+        allowed = allowed - _FACET_SHAPES
 
     stochastic = stochastic_time_entities(source, entity_class, parameter_name)
     if stochastic:
@@ -2234,7 +2351,8 @@ def _resolve_param_shape(
                 frame=pl.DataFrame(schema={**{c: pl.Utf8 for c in ent_cols}, "value": pl.Float64}),
                 entity_dim_columns=tuple(ent_cols), period_index_column=None, time_index_column=None)
         else:
-            resolved = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter)
+            resolved = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter,
+                                           shapes=shapes)
             if resolved is None:
                 return None
         return dataclasses.replace(resolved, stochastic_entities=stochastic, stochastic_key=key)
@@ -2336,7 +2454,7 @@ def _resolve_param_shape(
                         source, entity_class, parameter_name, drop, "no_key_in_solve",
                     )
                     return resolve_param_shape(
-                        view, entity_class, parameter_name, period_filter=period_filter,
+                        view, entity_class, parameter_name, period_filter=period_filter, shapes=shapes,
                     )
                 if axis_of:
                     return _per_entity_resolved(
@@ -2454,6 +2572,8 @@ def resolve_facet_groups(
     source: "InputSource",
     entity_class: str,
     parameter_name: str,
+    *,
+    shapes: "frozenset[Shape] | None" = None,
 ) -> "list[ResolvedShape]":
     """Resolve a facet-leaf parameter (the commodity price ladders) whose entities may author it at more
     than one depth: ``commodity.price_ladder_annual`` admits both the depth-2 form (``tier -> {price,
@@ -2478,7 +2598,7 @@ def resolve_facet_groups(
     level raises ``FlexToolConfigError`` naming the entity.  Different depths are fine (split here).  A source without
     ``parameter_entity_label_paths`` (or that raises ``KeyError`` for this key) falls back to a single
     whole-frame :func:`resolve_param_shape` call -- the pre-existing behaviour for every reader that
-    cannot report per-entity depths.
+    cannot report per-entity depths.  *shapes* narrows the allow-list (:func:`resolve_param_shape`).
     """
     fn = getattr(source, "parameter_entity_label_paths", None)
     if fn is not None:
@@ -2489,24 +2609,25 @@ def resolve_facet_groups(
     else:
         paths = None
     if paths is None:
-        resolved = resolve_param_shape(source, entity_class, parameter_name)
+        resolved = resolve_param_shape(source, entity_class, parameter_name, shapes=shapes)
         return [resolved] if resolved is not None else []
     allowed = PARAM_ALLOWED_SHAPES.get((entity_class, parameter_name))
     if allowed is not None:
-        _check_entity_label_paths(source, entity_class, parameter_name, allowed)
+        _check_entity_label_paths(source, entity_class, parameter_name,
+                                  set(shapes) if shapes is not None else allowed)
 
     by_depth: "dict[int, list[tuple[str, ...]]]" = {}
     for ent, path in paths.items():
         by_depth.setdefault(len(path), []).append(ent)
     if len(by_depth) <= 1:
-        resolved = resolve_param_shape(source, entity_class, parameter_name)
+        resolved = resolve_param_shape(source, entity_class, parameter_name, shapes=shapes)
         return [resolved] if resolved is not None else []
 
     out: "list[ResolvedShape]" = []
     for depth in sorted(by_depth):
         others = frozenset(e for d, ents in by_depth.items() if d != depth for e in ents)
         view = _view_without(source, entity_class, parameter_name, others, "facet_depth")
-        resolved = resolve_param_shape(view, entity_class, parameter_name)
+        resolved = resolve_param_shape(view, entity_class, parameter_name, shapes=shapes)
         if resolved is not None:
             out.append(resolved)
     return out
@@ -2588,6 +2709,38 @@ def facet_long_frame(
 
     raise FlexToolConfigError(
         f"facet_long_frame: unsupported shape {resolved.shape!r} (expected a facet-leaf shape).")
+
+
+def resolve_ladder_param(
+    source: "InputSource",
+    entity_class: str,
+    parameter_name: str,
+    period_filter: "pl.DataFrame | None" = None,
+) -> "tuple[ResolvedShape | None, list[ResolvedShape]]":
+    """``(numbers, ladders)`` of a :data:`LADDER_PARAMS` parameter: the entities whose value is a constant or a
+    period / time map resolved as by :func:`resolve_param_shape`, and the facet groups
+    (:func:`resolve_facet_groups`) of the entities whose value is a tier ladder (:func:`is_ladder_path`).  Each kind
+    is read on a view without the other kind's values, so the reader never meets both in one frame.  Every entity's
+    label path is checked against the whole allow-list first (:func:`_check_entity_label_paths`)."""
+    key = (entity_class, parameter_name)
+    if key not in LADDER_PARAMS:
+        raise FlexToolConfigError(f"resolve_ladder_param: {key!r} is not a LADDER_PARAMS parameter.")
+    _check_entity_label_paths(source, entity_class, parameter_name, PARAM_ALLOWED_SHAPES[key])
+    fn = getattr(source, "parameter_entity_label_paths", None)
+    try:
+        paths = fn(entity_class, parameter_name) if fn is not None else {}
+    except KeyError:
+        paths = {}
+    ladders = frozenset(e for e, path in paths.items() if is_ladder_path(tuple(path)))
+    if not ladders:
+        return resolve_param_shape(source, entity_class, parameter_name, period_filter=period_filter), []
+    others = frozenset(e for e in paths if e not in ladders)
+    numbers = None
+    if others:
+        view = _view_without(source, entity_class, parameter_name, ladders, "ladder_numbers")
+        numbers = resolve_param_shape(view, entity_class, parameter_name, period_filter=period_filter)
+    view = _view_without(source, entity_class, parameter_name, others, "ladder_tiers") if others else source
+    return numbers, resolve_facet_groups(view, entity_class, parameter_name, shapes=_FACET_SHAPES)
 
 
 # ---------------------------------------------------------------------------
@@ -3369,482 +3522,3 @@ def fill_default_over_grid(
     if out.height == 0:
         return None
     return Param(tuple(keys), out)
-
-
-# ---------------------------------------------------------------------------
-# Period coverage — a period map must give a value for every period of the solve
-# ---------------------------------------------------------------------------
-
-#: The periods a :class:`PeriodNeed` lists, by ``kind``: the noun of the error message and the closing rule.
-_PERIOD_NEED_WORDING: dict[str, tuple[str, str]] = {
-    "solve": ("period(s) {periods} used by {solve} (including look-ahead periods)",
-              "every period of the solve, including its look-ahead periods"),
-    "invest": ("investment period(s) {periods} of {solve}",
-               "every investment period of the solve"),
-    "online": ("period(s) {periods} in which investments of {solve} start to operate (construction lead time)",
-               "every period in which an investment of the solve starts to operate"),
-}
-
-
-@dataclass(frozen=True)
-class PeriodNeed:
-    """The periods a limit's period map must cover in one solve (:func:`require_period_coverage`).
-
-    * ``periods`` — one set for every entity, or ``{entity label: periods}`` when the periods differ per entity
-      (an entity missing from the mapping needs none);
-    * ``kind`` — what the periods are, for the error message: ``"solve"`` (every period of the solve, look-ahead
-      included), ``"invest"`` (the investment periods) or ``"online"`` (the periods in which investments start
-      to operate, with a construction lead time);
-    * ``solve`` — the name of the active solve (a roll ``<solve>_roll_<n>`` is named as solve and roll), or
-      ``None`` when not known.
-
-    Falsy when no entity needs a period, which skips the check.
-    """
-
-    periods: "frozenset[str] | dict[str, frozenset[str]]"
-    kind: str = "solve"
-    solve: "str | None" = None
-
-    def __post_init__(self) -> None:
-        if self.kind not in _PERIOD_NEED_WORDING:
-            raise ValueError(f"PeriodNeed.kind must be one of {sorted(_PERIOD_NEED_WORDING)}, not {self.kind!r}")
-
-    def __bool__(self) -> bool:
-        if isinstance(self.periods, dict):
-            return any(self.periods.values())
-        return bool(self.periods)
-
-    def of(self, entity: str) -> "frozenset[str]":
-        """The periods ``entity`` (an entity label) must cover."""
-        if isinstance(self.periods, dict):
-            return self.periods.get(entity, frozenset())
-        return self.periods
-
-    def solve_words(self) -> str:
-        """``"solve 'a'"``, ``"solve 'a', roll 3"`` or ``"this solve"``."""
-        return _solve_words(self.solve)
-
-
-def _period_coverage_problems(
-    resolved: ResolvedShape,
-    out: "Param | None",
-    entity_keys: "tuple[str, ...]",
-    period_filter: pl.DataFrame,
-    *,
-    need: PeriodNeed,
-    active: "set[str] | None",
-) -> "list[tuple[str, list[str], list[str]]]":
-    """``[(entity, missing periods, periods without a time step)]`` of the entities whose period map leaves out
-    a needed period.
-
-        need[k]    = { d ∈ period_filter.d : d ∈ need.of(k) }                  (period_filter order)
-        mapped     = { k : resolved has a row of k with a non-null period } ∩ active
-        stepped[k] = { d : a (period, time) map of k has a number in period d }
-        have[k]    = { d : out[k, d(, t)] is not null and not NaN }
-        lacking[k] = need[k] − have[k]                                          ∀ k ∈ mapped, lacking[k] ≠ ∅
-        missing[k] = lacking[k] − stepped[k];  no_step[k] = lacking[k] ∩ stepped[k]
-
-    ``no_step`` is a period a (period, time) map gives but none of whose time steps is in the solve.  A
-    constant (a null-period row) applies to every period and is never checked.  ``out`` is the broadcast
-    without the zero filter, so an authored 0 counts as a value.  Entity labels are the entity's dim values
-    joined with ``", "`` (the bare name for a 0-dim class); ``active`` holds the same labels.
-    """
-    if resolved.frame is None or resolved.period_index_column is None:
-        return []
-    order = [str(d) for d in period_filter.get_column("d").cast(pl.Utf8).unique(maintain_order=True).to_list()]
-    ent_cols = list(resolved.entity_dim_columns)
-    label = pl.concat_str([pl.col(c).cast(pl.Utf8) for c in ent_cols], separator=", ").alias("__k")
-    mapped = set(resolved.frame.filter(pl.col(resolved.period_index_column).is_not_null())
-                 .select(label).get_column("__k").to_list())
-    if active is not None:
-        mapped &= set(active)
-    mapped = {k for k in mapped if need.of(k)}
-    if not mapped:
-        return []
-    # A period a (period, time) map gives with a number in it, but at none of the solve's time steps.
-    stepped: dict[str, set[str]] = {}
-    if resolved.time_index_column is not None and "value" in resolved.frame.columns:
-        num = pl.col("value").cast(pl.Float64, strict=False)
-        for k, d in (resolved.frame.filter(pl.col(resolved.period_index_column).is_not_null()
-                                           & num.is_not_null() & num.is_not_nan())
-                     .select(label, pl.col(resolved.period_index_column).cast(pl.Utf8).alias("__d"))
-                     .iter_rows()):
-            stepped.setdefault(k, set()).add(d)
-    have: dict[str, set[str]] = {}
-    if out is not None and "d" in out.dims:
-        value = pl.col("value").cast(pl.Float64, strict=False)
-        rows = (out.lazy
-                .filter(value.is_not_null() & value.is_not_nan())
-                .select(pl.concat_str([pl.col(c).cast(pl.Utf8) for c in entity_keys], separator=", ").alias("__k"),
-                        pl.col("d").cast(pl.Utf8))
-                .unique()
-                .collect())
-        for k, d in rows.iter_rows():
-            have.setdefault(k, set()).add(d)
-    problems = []
-    for k in sorted(mapped):
-        wanted = need.of(k)
-        lacking = [d for d in order if d in wanted and d not in have.get(k, set())]
-        if lacking:
-            given = stepped.get(k, set())
-            problems.append((k, [d for d in lacking if d not in given], [d for d in lacking if d in given]))
-    return problems
-
-
-def _raise_period_coverage(problems: "list[tuple[str, list[str], list[str]]]", *, entity_class: str,
-                           parameter_name: str, need: PeriodNeed) -> None:
-    """Raise one :class:`FlexToolConfigError` listing every entity of ``problems`` (no-op when empty).
-
-    The message names the class, the entity, the parameter, the missing periods with what they are
-    (``need.kind``) and the solve (and roll)."""
-    if not problems:
-        return
-    noun, rule = _PERIOD_NEED_WORDING[need.kind]
-    solve = need.solve_words()
-    parts = []
-    for k, missing, no_step in problems:
-        what = []
-        if missing:
-            what.append("the period map has no value for " + noun.format(periods=", ".join(missing), solve=solve))
-        if no_step:
-            what.append(f"the period map gives period(s) {', '.join(no_step)} but none of their time steps is in "
-                        f"{solve}")
-        parts.append(f"{entity_class} '{k}', parameter '{parameter_name}': " + "; ".join(what))
-    raise FlexToolConfigError(
-        "; ".join(parts) + f". A period map must give a value for {rule} (a constant applies to all periods).")
-
-
-def _drop_zero_rows(out: "Param | None") -> "Param | None":
-    """``out`` without its rows of value 0 (None stays None)."""
-    if out is None:
-        return None
-    return Param(out.dims, out.lazy.filter(pl.col("value") != 0.0))
-
-
-# ---------------------------------------------------------------------------
-# Limit values — ``inf`` is "no limit", a huge finite stand-in is warned about
-# ---------------------------------------------------------------------------
-
-#: A finite limit value at least this large in absolute value looks like a stand-in for "no limit" (e.g. 1e18): it
-#: reaches the LP as a right-hand side and spoils the scaling, so the reader warns and suggests ``inf``.
-HUGE_LIMIT_VALUE = 1e15
-
-#: How many periods (or time steps) a limit-value message names.
-_LIMIT_VALUES_SHOWN = 5
-
-
-def no_limit_value(side: str) -> float:
-    """The value that means "no limit": ``inf`` for an upper limit (``side = "upper"``), ``-inf`` for a lower one."""
-    if side not in ("upper", "lower"):
-        raise ValueError(f"limit side must be 'upper' or 'lower', not {side!r}")
-    return float("inf") if side == "upper" else float("-inf")
-
-
-def _limit_rows(out: "Param", entity_keys: "tuple[str, ...]", condition: pl.Expr) -> "dict[str, list[str]]":
-    """``{entity label: [period(/time) labels]}`` of the rows of ``out`` where ``condition`` holds (on the Float64
-    ``value``), in first-appearance order; the label is ``period``, ``period/time`` or ``time`` by the dims of
-    ``out``, ``constant`` without either."""
-    place = [c for c in ("d", "t") if c in out.dims]
-    rows = (out.lazy
-            .filter(condition)
-            .select(pl.concat_str([pl.col(c).cast(pl.Utf8) for c in entity_keys], separator=", ").alias("__k"),
-                    (pl.concat_str([pl.col(c).cast(pl.Utf8).fill_null("") for c in place], separator="/")
-                     if place else pl.lit("constant")).alias("__at"),
-                    pl.col("value").cast(pl.Float64).alias("__v"))
-            .collect())
-    found: dict[str, list[str]] = {}
-    for k, at, v in rows.iter_rows():
-        found.setdefault(k, []).append(f"{at.strip('/') or 'constant'} ({v:g})")
-    return found
-
-
-def check_limit_values(out: "Param | None", entity_keys: "tuple[str, ...]", *, entity_class: str,
-                       parameter_name: str, side: str) -> None:
-    """Refuse an infinite limit on the wrong side and warn about a huge finite one.
-
-        v = out[k, d(, t)]                                       ∀ row of out
-        raise FlexToolConfigError   if v = −inf and side = upper, or v = +inf and side = lower
-        warn once per (entity_class, parameter_name, k)          if v is finite and |v| ≥ HUGE_LIMIT_VALUE
-
-    ``inf`` on an upper limit (``-inf`` on a lower one) means no limit in that period; the opposite infinity is a
-    limit no solution can meet.  A finite value of 1e15 or more is kept as given (the limit applies), but such a
-    value is mostly meant as "no limit" and, as a right-hand side, spoils the numerical scaling: the warning names
-    the parameter, the entity, the periods and the value and suggests ``inf``.  Rolls and repeated solves of a run
-    warn once per entity and parameter (W-0514, ``run_warnings.warn_grouped(..., per_run=True)``).
-    """
-    if out is None:
-        return
-    value = pl.col("value").cast(pl.Float64, strict=False)
-    wrong = no_limit_value("lower" if side == "upper" else "upper")
-    bad = _limit_rows(out, entity_keys, value == wrong)
-    if bad:
-        what, use = (("an upper limit of -inf", "inf") if side == "upper"
-                     else ("a lower limit of inf", "-inf"))
-        parts = [f"{entity_class} '{k}', parameter '{parameter_name}': "
-                 + ", ".join(at[:_LIMIT_VALUES_SHOWN]) + (" …" if len(at) > _LIMIT_VALUES_SHOWN else "")
-                 for k, at in sorted(bad.items())]
-        raise FlexToolConfigError(
-            "; ".join(parts) + f". This is {what}, which no solution can meet. For no limit in a period, give "
-            f"{use} there.")
-    huge = _limit_rows(out, entity_keys, value.is_finite() & (value.abs() >= HUGE_LIMIT_VALUE))
-    if not huge:
-        return
-    from flextool import run_warnings
-
-    found = {(f"{entity_class} {k}", parameter_name): ", ".join(at[:_LIMIT_VALUES_SHOWN]) + (
-             f" and {len(at) - _LIMIT_VALUES_SHOWN} more" if len(at) > _LIMIT_VALUES_SHOWN else "")
-             for k, at in sorted(huge.items())}
-    run_warnings.warn_grouped("W-0514", list(found), per_run=True, details=found)
-
-
-def drop_no_limit_rows(out: "Param | None", side: str) -> "Param | None":
-    """``out`` without its rows of value :func:`no_limit_value` (``inf`` / ``-inf``); None stays None."""
-    if out is None:
-        return None
-    return Param(out.dims, out.lazy.filter(pl.col("value").cast(pl.Float64, strict=False) != no_limit_value(side)))
-
-
-def no_limit_keys(param: "Param | None", side: str) -> "pl.DataFrame | None":
-    """The dims of the rows of ``param`` whose value is :func:`no_limit_value` (``inf`` for ``side = "upper"``,
-    ``-inf`` for ``"lower"``), as Utf8 columns; None when there are none."""
-    if param is None:
-        return None
-    keys = (param.lazy
-            .filter(pl.col("value").cast(pl.Float64, strict=False) == no_limit_value(side))
-            .select(*(pl.col(c).cast(pl.Utf8) for c in param.dims))
-            .unique(maintain_order=True)
-            .collect())
-    return keys if keys.height > 0 else None
-
-
-def without_no_limit_rows(frame: "pl.DataFrame", param: "Param | None", side: str) -> "pl.DataFrame":
-    """``frame`` (a row domain) without the rows a no-limit value of ``param`` covers.
-
-        drop = { r ∈ frame : ∃ k ∈ no_limit_keys(param, side), r[c] = k[c] ∀ c ∈ dims(param) ∩ columns(frame) }
-
-    A dim of ``param`` that ``frame`` lacks is not compared (a constant ``inf`` covers every period of the entity;
-    a ``(g, t)`` limit every period of that time step).  Order and dtypes of ``frame`` are kept; without any no-limit
-    row ``frame`` is returned as is."""
-    keys = no_limit_keys(param, side)
-    if keys is None or frame is None or frame.height == 0:
-        return frame
-    on = [c for c in keys.columns if c in frame.columns]
-    if not on:
-        return frame
-    sep = "\x1f"
-    key_of = pl.concat_str([pl.col(c).cast(pl.Utf8) for c in on], separator=sep)
-    drop = keys.select(key_of.alias("__k")).get_column("__k").unique()
-    return frame.filter(~key_of.is_in(drop.implode()))
-
-
-def _limit_tail(out: "Param | None", resolved: "ResolvedShape | None", entity_dim_aliases, helper: str, *,
-                entity_class: str, parameter_name: str, limit_side: "str | None", filter_zero: bool,
-                drop_no_limit: bool) -> "Param | None":
-    """The common end of :func:`require_period_coverage` / :func:`require_period_coverage_time`: the limit-value
-    check (:func:`check_limit_values`, with ``limit_side``) on the unfiltered broadcast, then the zero filter, then
-    the no-limit filter (``drop_no_limit``: a ``inf`` / ``-inf`` row is left out, for a limit whose missing row
-    already means no limit)."""
-    if limit_side is not None and out is not None and resolved is not None and resolved.frame is not None:
-        _rename, keys = _resolve_entity_dim_aliases(resolved, entity_dim_aliases, helper)
-        check_limit_values(out, keys, entity_class=entity_class, parameter_name=parameter_name, side=limit_side)
-    if filter_zero:
-        out = _drop_zero_rows(out)
-    if drop_no_limit:
-        if limit_side is None:
-            raise ValueError(f"{helper}: drop_no_limit needs limit_side")
-        out = drop_no_limit_rows(out, limit_side)
-    return out
-
-
-def require_period_coverage(
-    resolved: "ResolvedShape | None",
-    entity_dim_aliases: "str | dict[str, str]",
-    period_filter: "pl.DataFrame | None",
-    *,
-    entity_class: str,
-    parameter_name: str,
-    need_periods: "PeriodNeed | None",
-    active: "set[str] | None" = None,
-    filter_zero: bool = False,
-    limit_side: "str | None" = None,
-    drop_no_limit: bool = False,
-) -> "Param | None":
-    """:func:`broadcast_to_period`, after checking that every period map covers the periods it must.
-
-        out        = broadcast_to_period(resolved, aliases, period_filter, filter_zero=False)
-        missing[k] = (need_periods.of(k) ∩ period_filter.d) − { d : out[k, d] is a number }
-                     ∀ entity k with a period map (∩ active)
-        raise FlexToolConfigError naming entity_class, k, parameter_name, missing[k] and the solve
-                                                                                    if any missing[k] ≠ ∅
-        return out, without the rows of value 0 when filter_zero
-
-    A period a limit applies to but its period map leaves out would otherwise get no row, or a null that a
-    consumer reads as 0, so it is an error.  A constant applies to every period and is never checked.  A
-    stochastic branch period without a value of its own inherits the value of its anchor in the broadcast
-    (:func:`_with_branch_periods`), so it counts as covered.  The zero filter runs after the check, so an
-    authored 0 is never read as a missing period.  ``need_periods`` (:class:`PeriodNeed`) is intersected with
-    ``period_filter``'s periods, because the broadcast only keeps those; None or an empty need skips the check
-    (e.g. a solve with no investment periods).  ``active`` (entity labels, see
-    :func:`_period_coverage_problems`) limits the check to the entities whose limit is switched on; None
-    checks every entity.  Pure: the caller works out the period sets, the gate and the solve name.
-
-    ``limit_side`` (``"upper"`` / ``"lower"``) marks a limit: ``inf`` (``-inf`` for a lower limit) means no limit in
-    that period and passes the check, the opposite infinity is refused and a huge finite value is warned about
-    (:func:`check_limit_values`).  ``drop_no_limit`` then leaves the no-limit rows out, for a limit whose missing
-    row already means no limit; without it they stay, and the consumer leaves the row of that period out.
-    """
-    checked = bool(need_periods) and period_filter is not None and period_filter.height > 0
-    # Without a check the zero filter runs in the broadcast (an authored 0 needs no telling apart from a gap).
-    out = broadcast_to_period(resolved, entity_dim_aliases, period_filter, filter_zero=filter_zero and not checked)
-    if checked and resolved is not None and resolved.frame is not None:
-        _rename, keys = _resolve_entity_dim_aliases(resolved, entity_dim_aliases, "require_period_coverage")
-        _raise_period_coverage(
-            _period_coverage_problems(resolved, out, keys, period_filter, need=need_periods, active=active),
-            entity_class=entity_class, parameter_name=parameter_name, need=need_periods)
-    return _limit_tail(out, resolved, entity_dim_aliases, "require_period_coverage", entity_class=entity_class,
-                       parameter_name=parameter_name, limit_side=limit_side, filter_zero=filter_zero and checked,
-                       drop_no_limit=drop_no_limit)
-
-
-def require_period_coverage_time(
-    resolved: "ResolvedShape | None",
-    entity_dim_aliases: "str | dict[str, str]",
-    period_filter: "pl.DataFrame | None",
-    *,
-    entity_class: str,
-    parameter_name: str,
-    need_periods: "PeriodNeed | None",
-    active: "set[str] | None" = None,
-    filter_zero: bool = False,
-    limit_side: "str | None" = None,
-    drop_no_limit: bool = False,
-) -> "Param | None":
-    """:func:`broadcast_to_period_time` with the period check of :func:`require_period_coverage`.
-
-    Only the entities with a period level (a period map, or the period level of a period + time map) are
-    checked, and only against the periods: a time map, a constant and the time steps inside a period are
-    not.  The value of a (period, time) map covers a period when it has at least one number in it; a period
-    the map gives but with none of the solve's time steps is reported as such.  ``limit_side`` /
-    ``drop_no_limit`` as in :func:`require_period_coverage`, per (period, time) row.
-    """
-    checked = bool(need_periods) and period_filter is not None and period_filter.height > 0
-    out = broadcast_to_period_time(resolved, entity_dim_aliases, period_filter,
-                                   filter_zero=filter_zero and not checked)
-    if checked and resolved is not None and resolved.frame is not None:
-        _rename, keys = _resolve_entity_dim_aliases(resolved, entity_dim_aliases, "require_period_coverage_time")
-        _raise_period_coverage(
-            _period_coverage_problems(resolved, out, keys, period_filter, need=need_periods, active=active),
-            entity_class=entity_class, parameter_name=parameter_name, need=need_periods)
-    return _limit_tail(out, resolved, entity_dim_aliases, "require_period_coverage_time",
-                       entity_class=entity_class, parameter_name=parameter_name, limit_side=limit_side,
-                       filter_zero=filter_zero and checked, drop_no_limit=drop_no_limit)
-
-
-# ---------------------------------------------------------------------------
-# Time coverage — a time map must give a value for every time step of the solve
-# ---------------------------------------------------------------------------
-
-#: How many missing time steps an error message names (the rest are counted).
-_TIME_COVERAGE_SHOWN = 5
-
-
-def _solve_words(solve: "str | None") -> str:
-    """``"solve 'a'"``, ``"solve 'a', roll 3"`` or ``"this solve"``."""
-    if not solve:
-        return "this solve"
-    base, sep, roll = solve.rpartition("_roll_")
-    if sep and base and roll.isdigit():
-        return f"solve '{base}', roll {roll}"
-    return f"solve '{solve}'"
-
-
-def _time_coverage_problems(
-    resolved: "ResolvedShape | None",
-    steps: "pl.DataFrame | None",
-    *,
-    active: "set[str] | None",
-) -> "list[tuple[str, list[str]]]":
-    """``[(entity, missing steps)]`` of the entities whose time map leaves out a time step of ``steps``.
-
-        need       = the (d, t) pairs of steps                                   (steps order)
-        timed      = { k : resolved has a row of k with a time step } ∩ active
-        miss[k]    = { t : (d, t) ∈ need } − { t : k's time map has a number at t }      k has a time map
-                   = { (d, t) ∈ need : k's map gives d } − { (d, t) : a number at (d, t) }  period + time map
-        ∀ k ∈ timed, miss[k] ≠ ∅
-
-    A constant and a period map have no time level and are never checked.  A period that a period + time map
-    does not give at all is left to the period check (:func:`require_period_coverage_time`, where a stochastic
-    branch period inherits its anchor's value).  An authored 0 counts as a value, a null or NaN does not.
-    ``steps`` are the original time steps (a solve with ``new_stepduration`` lists the time steps its solve
-    steps combine).  A missing pair of a period + time map is named ``period/time``.  The time steps of a period
-    that a period + time map does not give are not checked here (the inner join on ``d``): a stochastic branch
-    period it leaves out has its anchor's time steps, which the anchor's own entry covers.
-    """
-    if (resolved is None or resolved.frame is None or resolved.time_index_column is None
-            or steps is None or steps.height == 0):
-        return []
-    frame = resolved.frame
-    tcol, pcol = resolved.time_index_column, resolved.period_index_column
-    label = pl.concat_str([pl.col(c).cast(pl.Utf8) for c in resolved.entity_dim_columns], separator=", ")
-    num = pl.col("value").cast(pl.Float64, strict=False) if "value" in frame.columns else pl.lit(None, pl.Float64)
-    rows = (frame.filter(pl.col(tcol).is_not_null())
-            .select(label.alias("__k"),
-                    (pl.col(pcol).cast(pl.Utf8) if pcol is not None else pl.lit(None, pl.Utf8)).alias("__d"),
-                    pl.col(tcol).cast(pl.Utf8).alias("__t"),
-                    num.alias("__v")))
-    if active is not None:
-        rows = rows.filter(pl.col("__k").is_in(sorted(active)))
-    if rows.height == 0:
-        return []
-    need = (steps.select(pl.col("d").cast(pl.Utf8).alias("__d"), pl.col("t").cast(pl.Utf8).alias("__t"))
-            .unique(maintain_order=True).with_row_index("__i"))
-    given = rows.filter(pl.col("__v").is_not_null() & pl.col("__v").is_not_nan())
-    time_only = rows.filter(pl.col("__d").is_null()).select("__k").unique()
-    missing_t = (time_only.join(need.select("__i", "__t"), how="cross")
-                 .join(given.filter(pl.col("__d").is_null()).select("__k", "__t").unique(), on=["__k", "__t"],
-                       how="anti")
-                 .group_by("__k", "__t").agg(pl.col("__i").min())
-                 .select("__k", "__i", pl.col("__t").alias("__what")))
-    periods = rows.filter(pl.col("__d").is_not_null()).select("__k", "__d").unique()
-    missing_dt = (periods.join(need, on="__d", how="inner")
-                  .join(given.filter(pl.col("__d").is_not_null()).select("__k", "__d", "__t").unique(),
-                        on=["__k", "__d", "__t"], how="anti")
-                  .select("__k", "__i", pl.concat_str(["__d", "__t"], separator="/").alias("__what")))
-    missing = pl.concat([missing_t, missing_dt]).sort("__k", "__i")
-    return [(k, list(group.get_column("__what")))
-            for (k,), group in missing.group_by("__k", maintain_order=True)]
-
-
-def require_time_coverage(
-    resolved: "ResolvedShape | None",
-    steps: "pl.DataFrame | None",
-    *,
-    entity_class: str,
-    parameter_name: str,
-    active: "set[str] | None" = None,
-    solve: "str | None" = None,
-    hint: str = "",
-) -> None:
-    """Raise :class:`FlexToolConfigError` when a time map (or the time level of a period + time map) leaves out a
-    time step of ``steps`` (``(d, t)``, the original time steps the solve uses; :func:`_time_coverage_problems`).
-
-    The message names the class, each entity, the parameter, the first missing time steps with their count and
-    the solve (``solve``: the solve or roll name, None for "this solve").  ``active`` (entity labels) limits the
-    check to the entities whose limit is switched on; None checks every entity.  ``hint``: an extra clause of the
-    message (what to give for a time step without a limit).  Pure: the caller works out the
-    steps, the gate and the solve name.
-    """
-    problems = _time_coverage_problems(resolved, steps, active=active)
-    if not problems:
-        return
-    where = _solve_words(solve)
-    parts = []
-    for k, missing in problems:
-        shown = ", ".join(missing[:_TIME_COVERAGE_SHOWN])
-        more = f" and {len(missing) - _TIME_COVERAGE_SHOWN} more" if len(missing) > _TIME_COVERAGE_SHOWN else ""
-        parts.append(f"{entity_class} '{k}', parameter '{parameter_name}': the map has no value for "
-                     f"{len(missing)} time step(s) used by {where}: {shown}{more}")
-    raise FlexToolConfigError(
-        "; ".join(parts) + ". A time map (or the time level of a period+time map) must give a value for every "
-        "time step of the solve, look-ahead included (a constant applies to every time step"
-        + (f"; {hint}" if hint else "") + ").")

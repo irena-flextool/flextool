@@ -119,7 +119,6 @@ def _group_values(r: str, method: str, *, reservation: float | None, group_ratio
                       (PLANT, {"large_failure_ratio": 1.0, "max_share": 0.01, "reliability": 1.0})):
         key = [r, "up", unit, "west"]
         ents.append([REL, key, None])
-        vals.append([REL, key, "is_enabled", b64("yes", "str")])
         vals += [[REL, key, n, b64(v, "float")] for n, v in prm.items()]
         if wind_dynamic is not None and unit == "wind_plant":
             vals.append([REL, key, "increase_reserve_ratio", b64(wind_dynamic, "float")])
@@ -271,7 +270,6 @@ def test_reserve_price_stochastic(tmp_path_factory) -> None:
                       ("gas_plant", {"max_share": 0.2, "reliability": 1.0})):
         key = ["rq", "up", unit, "demand_node"]
         ents.append([REL, key, None])
-        vals.append([REL, key, "is_enabled", b64("yes", "str")])
         vals += [[REL, key, n, b64(v, "float")] for n, v in prm.items()]
     url, scen = make_db(tmp_path_factory, alt="rps_stoch", values=vals + _unequal_branches(),
                         base_chain=["init", "system", "2day"], entities=ents, fixture_json=STOCH_JSON)

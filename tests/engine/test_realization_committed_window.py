@@ -21,6 +21,7 @@ import pytest
 import spinedb_api as api
 
 import flextool
+from tests.db_utils import storage_rows
 
 SCHEMA_JSON = Path(flextool.__file__).parent / "schemas" / "spinedb_schema.json"
 STEPS = [f"t{i:04d}" for i in range(1, 9)]
@@ -63,8 +64,13 @@ def _run(tmp_path_factory, *, solves: list[str], profile: api.Map, wind: list[tu
     db = work / "t.sqlite"
     initialize_database(str(SCHEMA_JSON), str(db))
     url = f"sqlite:///{db.resolve().as_posix()}"
+    # bat: one storage of 100 MWh.
+    bat_entities, bat_values = storage_rows(
+        "bat", unit_size_energy=100.0, number_of_existing_storages=1.0, storage_start_end_method="fix_start",
+        storage_state_start=0.5, storage_solve_horizon_method="use_reference_price",
+        storage_state_reference_price=30.0)
     entities = [("model", "flextool"), ("timeline", "tl"), ("timeset", "ts30"), ("timeset", "ts40"),
-                ("node", "elec"), ("node", "bat"), ("unit", "wind"), ("unit", "gas"),
+                ("node", "elec"), ("node", "bat"), *[tuple(e) for e in bat_entities], ("unit", "wind"), ("unit", "gas"),
                 ("unit__outputNode", ("wind", "elec")), ("unit__outputNode", ("gas", "elec")),
                 ("profile", "wprof"), ("unit__node__profile", ("wind", "elec", "wprof")),
                 ("group", "g"), ("group__unit", ("g", "wind")),
@@ -77,10 +83,7 @@ def _run(tmp_path_factory, *, solves: list[str], profile: api.Map, wind: list[tu
         ("timeset", "ts40", "timeline", "tl"), ("timeset", "ts40", "timeset_duration", _m({"t0005": 4.0}, "time")),
         ("node", "elec", "node_type", "balance"), ("node", "elec", "inflow", inflow),
         ("node", "elec", "penalty_up", 10000.0), ("node", "elec", "penalty_down", 10000.0),
-        ("node", "bat", "node_type", "storage"), ("node", "bat", "existing", 100.0),
-        ("node", "bat", "storage_start_end_method", "fix_start"), ("node", "bat", "storage_state_start", 0.5),
-        ("node", "bat", "storage_solve_horizon_method", "use_reference_price"),
-        ("node", "bat", "storage_state_reference_price", 30.0),
+        *[tuple(v) for v in bat_values],
         ("node", "bat", "penalty_up", 10000.0), ("node", "bat", "penalty_down", 10000.0),
         ("connection", "bconn", "existing", 50.0), ("connection", "bconn", "efficiency", 0.9),
         ("unit", "gas", "existing", 200.0), ("unit", "gas", "efficiency", 1.0),
@@ -99,7 +102,8 @@ def _run(tmp_path_factory, *, solves: list[str], profile: api.Map, wind: list[tu
             mp, alternatives=[("a", "")], scenarios=[("sc", False, "")], scenario_alternatives=[("sc", "a", None)],
             entities=entities,
             entity_alternatives=[(c, (e,), "a", True) for c, e in
-                                 [("node", "elec"), ("node", "bat"), ("unit", "wind"), ("unit", "gas"),
+                                 [("node", "elec"), ("node", "bat"), ("storage", "bat"), ("unit", "wind"),
+                                  ("unit", "gas"),
                                   ("connection", "bconn")]],
             parameter_values=[(c, e, p, v, "a") for c, e, p, v in values])
         assert not errors, errors

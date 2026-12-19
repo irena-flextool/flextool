@@ -16,7 +16,9 @@ imported only inside the package; the supervisor passes its own loader (:func:`s
   read tells a file that is absent (``None``) from one that cannot be read now (``{"state": "unreadable"}``) and
   one that is damaged or has the wrong shape (``{"state": "malformed"}``);
 * :func:`results_usable` / :func:`unusable_reason` / :func:`unusable_code`, the one rule the GUI and the
-  assistant share for whether a folder's results may be offered.
+  assistant share for whether a folder's results may be offered (also :data:`RESULTS_FORMAT`: results of an earlier
+  FlexTool are not; :func:`later_version_warning` for those of a later one, which are), and
+  :func:`check_results_format` for the readers that are given a folder.
 """
 from __future__ import annotations
 
@@ -48,6 +50,14 @@ STATUS_TMP_SUFFIX = ".tmp"
 
 STATUS_SCHEMA = "flextool.run_status"
 STATUS_SCHEMA_VERSION = 1
+
+#: The results format: ``outputs.results_format`` of every run record whose parquet was written.  A record without
+#: it is format 1 (every release before 4.8.0).  Bumped when result tables change so that the plots, the
+#: comparison and the assistant of this FlexTool cannot use the old ones; a patch release that keeps the tables
+#: keeps the number, so it reads the results of the release before it.
+RESULTS_FORMAT = 2
+#: The first FlexTool release that wrote each results format (format 1 is every release before format 2's).
+RESULTS_FORMAT_RELEASES = {2: "4.8.0"}
 
 #: The line the engine prints once for its pipe owner, followed by ``{"folder": ..., "run_id": ...}`` (ASCII).
 MARKER = "##flextool-run-record## "
@@ -1219,21 +1229,102 @@ def _record_run_without_marker(
 # ---------------------------------------------------------------------------
 
 
+class EarlierResultsError(Exception):
+    """The results of a folder were written by an earlier FlexTool (an older results format): they are not read."""
+
+
+def _results_format(outputs: Mapping[str, Any]) -> int:
+    """``outputs.results_format`` of a record; 1 when it is absent (a release before 4.8.0) or not a number."""
+    value = outputs.get("results_format")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 1
+
+
+def writer_version_label(status: Mapping[str, Any] | None) -> str | None:
+    """The version of the FlexTool that wrote the record *status* as people read it (its ``versions.flextool``, with
+    ``versions.test_build`` when a test build wrote it); ``None`` when the record names no version."""
+    from flextool.update_flextool.install_info import version_label
+
+    versions = (status or {}).get("versions") or {}
+    writer = versions.get("flextool") if isinstance(versions, Mapping) else None
+    if not isinstance(writer, str) or not writer:
+        return None
+    test_build = versions.get("test_build")
+    return version_label(writer, test_build if isinstance(test_build, str) else None)
+
+
+def _installed_label() -> str:
+    from flextool.update_flextool.install_info import flextool_version_label
+
+    return flextool_version_label()
+
+
+def _earlier_version_reason(status: Mapping[str, Any]) -> str | None:
+    """The refusal of a well-formed ``succeeded`` record whose written parquet is of a results format before
+    :data:`RESULTS_FORMAT`, naming the FlexTool that wrote it (its ``versions.flextool``, else the releases of its
+    format); ``None`` otherwise."""
+    outputs = status.get("outputs") or {}
+    if status.get("state") != "succeeded" or outputs.get("parquet_state") != "written":
+        return None
+    found = _results_format(outputs)
+    if found >= RESULTS_FORMAT:
+        return None
+    writer = writer_version_label(status) or f"before {RESULTS_FORMAT_RELEASES[found + 1]}"
+    return (f"FlexTool cannot plot results from an earlier FlexTool version: written by FlexTool {writer}, this is "
+            f"FlexTool {_installed_label()}; re-run the scenario")
+
+
 def results_usable(status: Mapping[str, Any] | None) -> bool:
     """Whether the results in a run folder whose status is *status* may be offered (plots, comparison, assistant).
 
-    ``None`` (a folder from before run records) counts as usable; the caller still checks for ``*.parquet``.
-    Otherwise only a ``succeeded`` run that wrote its parquet (``outputs.parquet_state == "written"``) is usable.
-    Any other state -- running, failed, interrupted, killed, crashed -- is not, whatever parquet of an earlier run
-    the folder still holds; nor is a succeeded run that wrote no parquet, nor a record that could not be read or
-    has the wrong shape (:func:`well_formed`).  Pure: no I/O.
+    ``None`` (a folder from before run records, or written by a library call that records no run) counts as
+    usable; the caller still checks for ``*.parquet``.  Otherwise only a ``succeeded`` run that wrote its parquet
+    (``outputs.parquet_state == "written"``) in the current :data:`RESULTS_FORMAT` is usable.  Any other state --
+    running, failed, interrupted, killed, crashed -- is not, whatever parquet of an earlier run the folder still
+    holds; nor is a succeeded run that wrote no parquet, results of an earlier FlexTool, nor a record that could
+    not be read or has the wrong shape (:func:`well_formed`).  Pure: no I/O.
     """
     if status is None:
         return True
     if not well_formed(status):
         return False
     outputs = status.get("outputs") or {}
-    return status.get("state") == "succeeded" and outputs.get("parquet_state") == "written"
+    return (status.get("state") == "succeeded" and outputs.get("parquet_state") == "written"
+            and _results_format(outputs) >= RESULTS_FORMAT)
+
+
+def later_version_warning(status: Mapping[str, Any] | None) -> str | None:
+    """The warning for a well-formed ``succeeded`` record whose written parquet is of a results format after
+    :data:`RESULTS_FORMAT` (results of a later FlexTool, still offered: :func:`results_usable` says yes), naming
+    the FlexTool that wrote them (its ``versions.flextool`` and format) and this one; ``None`` otherwise.  Pure."""
+    if status is None or not well_formed(status):
+        return None
+    outputs = status.get("outputs") or {}
+    if status.get("state") != "succeeded" or outputs.get("parquet_state") != "written":
+        return None
+    found = _results_format(outputs)
+    if found <= RESULTS_FORMAT:
+        return None
+    writer = writer_version_label(status)
+    written_by = f"FlexTool {writer}, results format {found}" if writer else f"results format {found}"
+    return (f"These results were written by a later FlexTool ({written_by}; this is FlexTool "
+            f"{_installed_label()}, results format {RESULTS_FORMAT}): FlexTool shows them as far as it can, and "
+            "some plots or tables may be missing or wrong; update FlexTool to see them fully")
+
+
+def check_results_format(folder: Path | str) -> str | None:
+    """The results-format check of a reader given *folder* (a replot, a comparison from the terminal) rather than
+    offered it by the GUI or the assistant through :func:`results_usable`: raise :class:`EarlierResultsError`
+    (``"<folder name>: <reason>"``) when its run record says an earlier FlexTool wrote the results; return
+    ``"<folder name>: <warning>"`` (:func:`later_version_warning`) for the caller to show when a later one did;
+    ``None`` otherwise, also for a folder without a readable record."""
+    status = read_status_file(folder)
+    if status is None or not well_formed(status):
+        return None
+    reason = _earlier_version_reason(status)
+    if reason is not None:
+        raise EarlierResultsError(f"{Path(folder).name}: {reason}")
+    warning = later_version_warning(status)
+    return f"{Path(folder).name}: {warning}" if warning is not None else None
 
 
 def unusable_reason(status: Mapping[str, Any] | None) -> str | None:
@@ -1253,6 +1344,9 @@ def unusable_reason(status: Mapping[str, Any] | None) -> str | None:
     message = error.get("message") if isinstance(error, dict) else None
     outputs = status.get("outputs") or {}
     parquet = outputs.get("parquet_state")
+    earlier = _earlier_version_reason(status)
+    if earlier is not None:
+        return earlier
     if state == "running":
         return "latest run is still running"
     if state == "failed":
@@ -1276,7 +1370,7 @@ def unusable_reason(status: Mapping[str, Any] | None) -> str | None:
 
 #: The values of :func:`unusable_code`.
 UNUSABLE_CODES = ("failed", "running", "abandoned", "no_parquet", "previous_run", "partial", "unreadable",
-                  "malformed")
+                  "malformed", "earlier_version")
 
 
 def unusable_code(status: Mapping[str, Any] | None, effective: str | None = None) -> str | None:
@@ -1285,7 +1379,8 @@ def unusable_code(status: Mapping[str, Any] | None, effective: str | None = None
     ``running`` -- the latest run has not finished; ``abandoned`` -- the same, when *effective* (the caller's
     ``effective_state`` of the status) says the recording process is gone; ``failed`` -- the latest run failed,
     was interrupted, killed or crashed; for a run that succeeded: ``previous_run`` -- the parquet files are an
-    earlier run's, ``partial`` -- its parquet output is incomplete, ``no_parquet`` -- it wrote none;
+    earlier run's, ``partial`` -- its parquet output is incomplete, ``no_parquet`` -- it wrote none,
+    ``earlier_version`` -- it was written by an earlier FlexTool (an older results format);
     ``unreadable`` -- the record could not be read now (ask again), ``malformed`` -- it is damaged or has the wrong
     shape.  Pure: no I/O.
     """
@@ -1301,6 +1396,8 @@ def unusable_code(status: Mapping[str, Any] | None, effective: str | None = None
         return "abandoned" if effective == ABANDONED_STATE else "running"
     if state != "succeeded":
         return "failed"
+    if _earlier_version_reason(status) is not None:
+        return "earlier_version"
     parquet = (status.get("outputs") or {}).get("parquet_state")
     if parquet in ("previous_run", "partial"):
         return parquet
@@ -1308,6 +1405,9 @@ def unusable_code(status: Mapping[str, Any] | None, effective: str | None = None
 
 
 __all__ = [
+    "EarlierResultsError",
+    "check_results_format",
+    "later_version_warning",
     "ExpectedRun",
     "LOG_HEAD_BYTES",
     "LOG_TAIL_BYTES_DEFAULT",
@@ -1342,6 +1442,8 @@ __all__ = [
     "read_status_settled",
     "read_stop_reason",
     "record_run_without_marker",
+    "RESULTS_FORMAT",
+    "RESULTS_FORMAT_RELEASES",
     "results_usable",
     "solve_verdict",
     "UNUSABLE_CODES",

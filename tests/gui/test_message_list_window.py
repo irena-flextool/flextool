@@ -453,3 +453,19 @@ def test_ranks_follow_the_input_source_numbers(tmp_path) -> None:
     assert ctl._rank(database_key(tmp_path / "y.sqlite")) == 1
     assert ctl._rank("db:elsewhere") > 3
 
+
+
+def test_message_about_finds_the_one_upgrade_message_of_each_database(tmp_path) -> None:
+    """The one message listing several upgraded databases is the message about each of them."""
+    from flextool.gui.message_sources import upgraded_source
+
+    keys = [_db(tmp_path, n) for n in ("a.sqlite", "b.sqlite")]
+    center = MessageCenter(tmp_path / "gui_messages.json", [upgraded_source(lambda: keys)])
+    for k, name in zip(keys, ("a.sqlite", "b.sqlite"), strict=True):
+        center.post_event("database_upgraded", k, name, run="r1", facts={"from": 80, "to": 82})
+    center.recompute("other")
+    ctl = MessageListController.__new__(MessageListController)
+    ctl.center = center
+    (msg,) = center.messages
+    assert [ctl.message_about(k) for k in keys] == [msg.key, msg.key]
+    assert ctl.message_about(database_key(tmp_path / "c.sqlite")) is None

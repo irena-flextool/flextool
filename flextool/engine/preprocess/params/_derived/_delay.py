@@ -1,7 +1,9 @@
-"""§3.15 — the delay of units: the delay distributions, ``p_process_delay_weight``,
-``process_delayed__duration``, ``dtt__delay_duration`` and :func:`apply_delay_params`."""
+"""§3.15 — the delay of units: the delay distributions, ``p_process_delay_weight``, ``process_delayed__duration``
+(:func:`apply_delay_params`), and the time shift ``dtt__delay_duration`` with the realized inflow from before the
+solve ``p_delay_history_input`` (:func:`apply_delay_shifts`)."""
 from __future__ import annotations
 
+import bisect
 from typing import TYPE_CHECKING
 
 import polars as pl
@@ -171,91 +173,216 @@ def process_delayed__duration_from_weight(
     return out if out.height > 0 else None
 
 
-def apply_delay_params(flex_data: object, source: "InputSource") -> None:
-    """Set the three delay frames — ``dtt__delay_duration``,
-    ``p_process_delay_weight`` and ``process_delayed__duration`` — from one
-    read of ``unit.delay`` over ``flex_data.dt`` (a connection ``delay``
-    is ignored).
 
-    Solve-agnostic: :func:`apply_derived_g` calls it, and so does the
-    synthetic (rolling) sub-solve path in ``flex_data._db_overrides._apply_db_overrides``,
-    which skips the derived passes.  Producing all three together keeps
-    the ``td`` labels identical across them.
+
+def apply_delay_params(flex_data: object, source: "InputSource") -> None:
+    """Set ``p_process_delay_weight`` and ``process_delayed__duration`` from one read of ``unit.delay`` (a connection
+    ``delay`` is ignored), so their ``td`` labels are identical.
+
+    Solve-agnostic: :func:`apply_derived_g` calls it, and so does the synthetic (rolling) sub-solve path in
+    ``flex_data._db_overrides._apply_db_overrides``, which skips the derived passes.  The time shift over the
+    sub-solve's steps (:func:`apply_delay_shifts`) comes at the end of the load, when its window fractions are known.
     """
-    flex_data.dtt__delay_duration = dtt__delay_duration_from_source(
-        source, getattr(flex_data, "dt", None))
-    flex_data.p_process_delay_weight = p_process_delay_weight_from_source(
-        source)
+    flex_data.p_process_delay_weight = p_process_delay_weight_from_source(source)
     flex_data.process_delayed__duration = (
         process_delayed__duration_from_weight(flex_data.p_process_delay_weight))
 
 
-def dtt__delay_duration_from_source(
-    source: "InputSource",
-    dt: pl.DataFrame | None,
-) -> pl.DataFrame | None:
-    """Per-(d, t_source, t_sink, td) delay shift map — audit §3.15.1.
+# ---------------------------------------------------------------------------
+# The time shift of the sub-solve (D1-D4 of specs/release_4.8.0/realized_store/r5/spec.md)
+# ---------------------------------------------------------------------------
 
-    For each delay duration ``td`` and each (d, t_source) in dt, produce
-    one row (d, t_source, t_sink, td) where ``t_sink = t_source + td``
-    timesteps within the period.  Wraps at period boundaries::
+_EPS = 1e-9
+#: The columns of the realized inflow history a sub-solve reads (``handoff/delay_history``,
+#: ``solve._realized_delay.delay_history``): per delayed input arc and base period, each realized cell before the
+#: solve's first step there, ``lag`` hours from the cell's end to that step (the cells laid back to back).
+HISTORY_COLUMNS = ("process", "source", "period", "lag", "duration", "value")
 
-        if k + td_int < len(time_steps):
-            t_sink = time_steps[k + td_int]
-        else:
-            t_sink = time_steps[k - len(time_steps) + td_int]
 
-    flextool casts ``td`` through ``int(float(delay_duration))`` so the
-    csv-string "4.0" becomes shift index 4.
-
-    Inputs: ``dt`` (period-time index) + the union of all delay durations
-    from ``unit.delay`` (a connection ``delay`` is ignored).
-
-    Returns ``None`` when no delays are defined or dt is empty.
-    """
-    if dt is None or dt.height == 0:
-        return None
-    info = _delay_distributions_from_source(source)
-    if info is None:
-        return None
-    weighted, single, _ = info
-    # Distinct delay duration set (string keys, as written by the CSV).
-    durations: set[str] = set()
-    for (_, td) in weighted:
-        durations.add(td)
-    for (_, td) in single:
-        durations.add(td)
-    if not durations:
-        return None
-    # Build per-period ordered timestep lists from dt.
-    dt_sorted = (dt.lazy().sort("d", "t")
-                    .group_by("d", maintain_order=True)
-                    .agg(pl.col("t").alias("steps"))
-                    .collect())
-    rows: list[tuple[str, str, str, float]] = []
-    for row in dt_sorted.iter_rows(named=True):
-        d = row["d"]
-        steps: list[str] = list(row["steps"])
-        n = len(steps)
-        if n == 0:
-            continue
-        for td in sorted(durations):  # a set: its order varies with the hash seed
-            try:
-                td_int = int(float(td))
-                td_float = float(td)
-            except (TypeError, ValueError):
-                continue
-            for k, t_src in enumerate(steps):
-                if k + td_int < n:
-                    t_sink = steps[k + td_int]
-                else:
-                    t_sink = steps[k - n + td_int]
-                rows.append((d, t_src, t_sink, td_float))
-    if not rows:
-        return None
-    out = pl.DataFrame(rows, schema={"d": schema_dtype(_enums, "d"),
-                                       "t_source": schema_dtype(_enums, "t_source"),
-                                       "t_sink": schema_dtype(_enums, "t_sink"),
-                                       "td": pl.Float64},
-                       orient="row")
+def _steps_by_period(dt: pl.DataFrame, step_duration: Param) -> dict[str, list[tuple[str, float]]]:
+    """``{period: [(step, duration h), ...]}`` in the solve order of ``dt``."""
+    duration = {(d, t): float(v) for d, t, v in step_duration.frame.select(
+        pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows()}
+    out: dict[str, list[tuple[str, float]]] = {}
+    for d, t in dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).iter_rows():
+        out.setdefault(d, []).append((t, duration[(d, t)]))
     return out
+
+
+def _whole_periods(flex_data, steps: dict, split: set[str]) -> set[str]:
+    """The periods the sub-solve holds whole (``p_window_fraction`` 1; every period without the parameter) and
+    realizes whole or not at all, not a split realization roll's label or branch period.  A roll whose horizon holds
+    the period but whose jump realizes a part of it holds it in part: the next roll continues the period."""
+    wf = getattr(flex_data, "p_window_fraction", None)
+    frac = ({} if wf is None else
+            dict(wf.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64)).iter_rows()))
+    realized = getattr(flex_data, "realized_dispatch", None)
+    count: dict[str, int] = {}
+    if realized is not None and realized.height > 0:
+        for d, n in (realized.select(pl.col(realized.columns[0]).cast(pl.Utf8).alias("d"),
+                                     pl.col(realized.columns[1]).cast(pl.Utf8).alias("t")).unique()
+                     .group_by("d").len().iter_rows()):
+            count[d] = n
+    return {d for d in steps if d not in split and frac.get(d, 1.0) >= 1.0 - _EPS
+            and count.get(d, 0) in (0, len(steps[d]))}
+
+
+def _paths(flex_data, steps: dict) -> dict[str, list[tuple[str, str, float, float]]]:
+    """``{sink period: [(period, step, start h, end h), ...]}``: the source steps of each period on one clock that
+    starts at the first of them (cumulative durations in solve order; a gap between time blocks is not counted).  A
+    split realization roll's branch period continues its label's jump: its path is the label's steps, then its own."""
+    from flextool.engine.preprocess._step_relations import labels_with_steps
+
+    label_of = {f: p for p, fs in labels_with_steps(flex_data).items() for f in fs}
+    out = {}
+    for d in steps:
+        cells, hour = [], 0.0
+        for period in ([label_of[d]] if d in label_of and label_of[d] in steps else []) + [d]:
+            for t, dur in steps[period]:
+                cells.append((period, t, hour, hour + dur))
+                hour += dur
+        out[d] = cells
+    return out
+
+
+def _overlaps(sinks: list[tuple[str, float, float]], starts: list[float], lo: float, hi: float):
+    """``(step, share)`` of each sink step ``(step, start, end)`` that ``[lo, hi)`` overlaps: the overlap over the
+    sink step's duration."""
+    i = max(bisect.bisect_right(starts, lo + _EPS) - 1, 0)
+    while i < len(sinks) and sinks[i][1] < hi - _EPS:
+        t, a, b = sinks[i]
+        overlap = min(b, hi) - max(a, lo)
+        if overlap > _EPS:
+            yield t, overlap / (b - a)
+        i += 1
+
+
+def _share(x: float) -> float:
+    return 1.0 if abs(x - 1.0) <= 1e-12 else x
+
+
+def delay_shift_table(flex_data, durations: list[float]) -> "pl.DataFrame | None":
+    """``dtt__delay_duration`` ``(d_source, t_source, d, t_sink, td, share)``: the source step ``(d_source, t_source)``
+    delivers ``share`` of its flow delayed by ``td`` hours to the sink step ``(d, t_sink)``.
+
+    A source step ``[a, a+Δs)`` delivers over ``[a+td, a+Δs+td)``; a sink step ``k`` gets ``overlap / Δk`` of it
+    (power in, power out: the energy is kept).  A period the sub-solve holds and realizes whole (or holds whole only in
+    its look-ahead) wraps (the period as a steady cycle); a period held or realized in part does not: what would arrive after its last step is dropped, its first steps take the
+    realized history (:func:`delay_history_input`); no row where every delayed flow falls after the sub-solve.  None
+    without a delay or a step."""
+    dt = getattr(flex_data, "dt", None)
+    step_duration = getattr(flex_data, "p_step_duration", None)
+    if dt is None or dt.height == 0 or step_duration is None or not durations:
+        return None
+    steps = _steps_by_period(dt, step_duration)
+    paths = _paths(flex_data, steps)
+    split = {c[0] for d, cells in paths.items() for c in cells if c[0] != d} | {
+        d for d, cells in paths.items() if any(c[0] != d for c in cells)}
+    whole = _whole_periods(flex_data, steps, split)
+    rows: list[tuple] = []
+    for d, cells in paths.items():
+        sinks = [(t, a, b) for period, t, a, b in cells if period == d]
+        starts = [a for _t, a, _b in sinks]
+        length = cells[-1][3] if cells else 0.0
+        for td in durations:
+            acc: dict[tuple, float] = {}
+            for period, t, a, b in cells:
+                lo, hi = a + td, b + td
+                pieces = [(lo, hi)]
+                if d in whole and length > _EPS:
+                    lo -= length * ((lo + _EPS) // length)
+                    hi = lo + (b - a)
+                    pieces = [(lo, min(hi, length))] + ([(0.0, hi - length)] if hi > length + _EPS else [])
+                for p_lo, p_hi in pieces:
+                    for sink, share in _overlaps(sinks, starts, p_lo, p_hi):
+                        key = (period, t, sink)
+                        acc[key] = acc.get(key, 0.0) + share
+            rows.extend((period, t, d, sink, td, _share(share)) for (period, t, sink), share in acc.items())
+    return pl.DataFrame(rows, schema={"d_source": schema_dtype(_enums, "d"),
+                                      "t_source": schema_dtype(_enums, "t_source"),
+                                      "d": schema_dtype(_enums, "d"),
+                                      "t_sink": schema_dtype(_enums, "t_sink"),
+                                      "td": pl.Float64, "share": pl.Float64}, orient="row")
+
+
+def _base_period(flex_data) -> dict[str, str]:
+    """``{period: base period}``: a stochastic forecast branch period's root period (the period it branches from)."""
+    pbf = getattr(flex_data, "period_branch_full", None)
+    if pbf is None or pbf.height == 0:
+        return {}
+    parent = {b: d for d, b in pbf.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8)).iter_rows()
+              if b != d}
+    out = {}
+    for b in parent:
+        root, seen = b, set()
+        while root in parent and root not in seen:
+            seen.add(root)
+            root = parent[root]
+        out[b] = root
+    return out
+
+
+def delay_history_input(flex_data, history: "pl.DataFrame | None") -> "Param | None":
+    """``p_delay_history_input`` ``(p, d, t)`` MW: the input that delayed flows realized before the sub-solve deliver
+    to its steps (the input side of ``conversion_indirect`` / ``conversion_piecewise``)::
+
+        Σ_s Σ_td w[p,td] · conv_in[p,s] · Σ_cells value · overlap([−lag−dur+td, −lag+td), sink k) / Δk
+
+    over the cells of ``history`` (:data:`HISTORY_COLUMNS`) of the sink period's base period, on the clock of
+    :func:`delay_shift_table` (0 at the first step of the period's path), for the periods the sub-solve holds in
+    part.  None without a history or a delay."""
+    weight = getattr(flex_data, "p_process_delay_weight", None)
+    dt = getattr(flex_data, "dt", None)
+    step_duration = getattr(flex_data, "p_step_duration", None)
+    if (history is None or history.height == 0 or weight is None or dt is None or dt.height == 0
+            or step_duration is None):
+        return None
+    weights: dict[str, list[tuple[float, float]]] = {}
+    for p, td, w in weight.frame.select(pl.col("p").cast(pl.Utf8), "td", "value").iter_rows():
+        if w:
+            weights.setdefault(p, []).append((float(td), float(w)))
+    coef_param = getattr(flex_data, "p_process_source_conversion_flow_coeff", None)
+    coef = ({} if coef_param is None else
+            {(p, s): float(v) for p, s, v in coef_param.frame.select(
+                pl.col("p").cast(pl.Utf8), pl.col("source").cast(pl.Utf8), pl.col("value")).iter_rows()})
+    steps = _steps_by_period(dt, step_duration)
+    paths = _paths(flex_data, steps)
+    split = {c[0] for d, cells in paths.items() for c in cells if c[0] != d} | {
+        d for d, cells in paths.items() if any(c[0] != d for c in cells)}
+    whole = _whole_periods(flex_data, steps, split)
+    base = _base_period(flex_data)
+    by_base: dict[str, list[tuple]] = {}
+    for p, s, period, lag, dur, value in history.select(
+            pl.col("process").cast(pl.Utf8), pl.col("source").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
+            *(pl.col(c).cast(pl.Float64) for c in ("lag", "duration", "value"))).iter_rows():
+        if p in weights and value:
+            by_base.setdefault(period, []).append((p, s, lag, dur, value))
+    acc: dict[tuple[str, str, str], float] = {}
+    for d, cells in paths.items():
+        held = by_base.get(base.get(d, d))
+        if d in whole or not held:
+            continue
+        sinks = [(t, a, b) for period, t, a, b in cells if period == d]
+        starts = [a for _t, a, _b in sinks]
+        for p, s, lag, dur, value in held:
+            k = coef.get((p, s), 1.0)
+            for td, w in weights[p]:
+                for sink, share in _overlaps(sinks, starts, td - lag - dur, td - lag):
+                    acc[(p, d, sink)] = acc.get((p, d, sink), 0.0) + w * k * value * share
+    if not acc:
+        return None
+    frame = pl.DataFrame([(p, d, t, v) for (p, d, t), v in sorted(acc.items())],
+                         schema={"p": schema_dtype(_enums, "p"), "d": schema_dtype(_enums, "d"),
+                                 "t": schema_dtype(_enums, "t"), "value": pl.Float64}, orient="row")
+    return Param(("p", "d", "t"), frame)
+
+
+def apply_delay_shifts(flex_data: object, history: "pl.DataFrame | None") -> None:
+    """Set ``dtt__delay_duration`` (:func:`delay_shift_table`) over the delay durations of ``p_process_delay_weight``
+    and ``p_delay_history_input`` (:func:`delay_history_input`) from the realized ``history`` the sub-solve reads.
+    Called at the end of the load on every path, once the sub-solve's steps and window fractions are known."""
+    weight = getattr(flex_data, "p_process_delay_weight", None)
+    durations = (sorted(set(weight.frame.get_column("td").cast(pl.Float64).to_list()))
+                 if weight is not None and weight.frame.height > 0 else [])
+    flex_data.dtt__delay_duration = delay_shift_table(flex_data, durations)
+    flex_data.p_delay_history_input = delay_history_input(flex_data, history) if durations else None

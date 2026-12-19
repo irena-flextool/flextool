@@ -31,6 +31,7 @@ from flextool.engine.solve._solver_dispatch import (
     resolve_commercial_options,
 )
 from flextool.run_options import RunOptions
+from flextool.update_flextool.db_handle import open_database_mapping
 
 REPO = Path(__file__).resolve().parents[2]
 _NO_FLAGS = RunOptions.from_env({})
@@ -363,7 +364,7 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
     migration's own steps: the run's upfront check passes with one warning per name, and the solve's Gurobi
     options leave the three out.  No fixture is older than v56 (they are re-exported at the current version), so
     the FlexTool 3 rows are planted in a current database and the v56 steps are run on it."""
-    from spinedb_api import DatabaseMapping, import_data
+    from spinedb_api import import_data
     from spinedb_api.filters.scenario_filter import apply_scenario_filter_to_subqueries
 
     from flextool.engine.input._solve_config import SolveConfig
@@ -372,7 +373,7 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
 
     url = json_to_db(REPO / "tests" / "fixtures" / "stochastics.json", tmp_path / "ft3.sqlite")
     solve, scenario, alternative = "1week_rolling", "1_week_rolling_wind", "1week_rolling"
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         _count, errors = import_data(db, parameter_definitions=[
             ("solve", "highs_method"), ("solve", "highs_parallel"), ("solve", "highs_presolve")], parameter_values=[
             ("solve", solve, "solver", "gurobi", alternative),
@@ -385,7 +386,7 @@ def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solv
         for step in ("method", "parallel", "presolve"):
             getattr(v56_renames, f"_migrate_v56_fold_highs_{step}_into_solver_arguments")(db)
             getattr(v56_renames, f"_migrate_v56_remove_highs_{step}")(db)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         apply_scenario_filter_to_subqueries(db, scenario)
         sc = SolveConfig.load_from_db(db, logging.getLogger("test.ft3"))
     assert sc.solver_settings.arguments[solve] == {"solver": "simplex", "parallel": "on", "presolve": "on"}

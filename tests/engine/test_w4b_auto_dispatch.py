@@ -6,8 +6,7 @@ can come from a SEPARATE deterministic dispatch solve whose investments
 are fixed from a stochastic solve — using an AUTHOR-DECLARED second solve.
 W4b removes the author-declared solve: a single top-level investment solve
 with a ``realized: yes`` branch reaching its realized period (and no
-``dispatch_realization_method``: an investment solve does not read it, and
-``separate_dispatch`` there is ignored with warning W-0640) causes the
+``dispatch_realization_method``: an investment solve does not read it) causes the
 engine to AUTOMATICALLY register a deterministic realized-dispatch SIBLING
 ``<parent>__realized_dispatch`` that takes the full override path
 (invest→dispatch handoff fixes committed capacity; realized last-wins
@@ -28,10 +27,8 @@ This module pins:
   * the two in-memory registration primitives
     (:meth:`SpineDbReader.register_derived_solve`,
     :meth:`SolveConfig.spawn_realized_dispatch_sibling`);
-  * ``separate_dispatch`` on the investment solve ignored with W-0640 (the
-    same realization), and the two-solve structure the warning points to
-    (investment solve, then a ``separate_dispatch`` dispatch solve)
-    reproducing the realized dispatch.
+  * the two-solve structure (investment solve, then a ``within_solve``
+    dispatch solve) reproducing the realized dispatch.
 """
 from __future__ import annotations
 
@@ -389,7 +386,7 @@ def test_spawn_realized_dispatch_sibling_copies_sets_and_drops(tmp_path):
     assert SIBLING not in sc.invest_periods
     assert sc.invest_periods[SIBLING] == []
     assert SIBLING not in sc.realized_invest_periods
-    assert SIBLING not in sc.fix_storage_periods
+    assert SIBLING not in sc.plans_to_lower_solve_periods
     assert SIBLING not in sc.decomposition
     assert SIBLING not in sc.invest_solve_branching_method
     assert SIBLING not in sc.contains_solves
@@ -445,14 +442,14 @@ def test_spawn_helper_collision_raises(tmp_path):
 
 def test_spawn_helper_fix_storage_guard_raises():
     """Positive storage-pinning guard (investigation outcome): a
-    ``separate_dispatch`` parent authoring ANY non-empty
-    ``fix_storage_periods`` is rejected — the auto sibling drops
-    ``fix_storage_periods`` (the only solve-level storage mechanism it
+    designated parent (a ``realized: yes`` branch reaching its committed window) authoring ANY non-empty
+    ``plans_to_lower_solve_periods`` is rejected — the auto sibling drops
+    ``plans_to_lower_solve_periods`` (the only solve-level storage mechanism it
     sheds), which would silently re-float the pinned storage boundaries.
     Rejection is CONSERVATIVE and independent of realized-period count
     (gating on >1 realized period would UNDER-fire for a single realized
     period with a multi-period fix_storage authored).  Empty / unset
-    ``fix_storage_periods`` is NOT rejected."""
+    ``plans_to_lower_solve_periods`` is NOT rejected."""
     from flextool.engine.input._solve_config import SolveConfig
     from flextool.engine.solve._orchestration._guards import _spawn_realized_dispatch_siblings
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -472,21 +469,27 @@ def test_spawn_helper_fix_storage_guard_raises():
         sc.model_solve = {"m": [PARENT]}
         sc.contains_solves = {}
         sc.solve_modes = {PARENT: "single_solve"}
-        sc.dispatch_realization_method = {PARENT: "separate_dispatch"}
+        sc.dispatch_realization_method = {PARENT: "within_solve"}
+        sc.stochastic_branches = {PARENT: [("p2035", "rlz", "t0001", "yes", 0.0), ("p2035", "a", "t0001", "no", 1.0)]}
+        sc.deterministic_branches = {}
+        sc.delay_durations = {}
+        sc.invest_solve_branching_method = {}
+        sc.invest_periods = {}
+        sc.realized_invest_periods = {}
         sc.realized_periods = {PARENT: realized}
         sc.timesets_used_by_solves = {PARENT: [("p2035", "ts35"), ("p2040", "ts40")]}
         sc.solve_period_years_represented = {PARENT: [("p2035", 5.0), ("p2040", 5.0)]}
-        sc.fix_storage_periods = {PARENT: fix_storage}
+        sc.plans_to_lower_solve_periods = {PARENT: fix_storage}
         # W4c — spawn records the sibling -> parent map on this dict.
         sc.realized_dispatch_parent = {}
         return sc
 
-    # Multi-period fix_storage_periods → reject.
+    # Multi-period plans_to_lower_solve_periods → reject.
     sc = _cfg([("p2035", "p2035"), ("p2040", "p2040")],
               [("p2035", "p2035"), ("p2040", "p2040")])
     with pytest.raises(FlexToolConfigError) as exc:
         _spawn_realized_dispatch_siblings(sc, _FakeReader(), logger=None)
-    assert "fix_storage_periods" in str(exc.value)
+    assert "plans_to_lower_solve_periods" in str(exc.value)
 
     # SINGLE realized period but a (2-period) fix_storage authored → still
     # reject (this is exactly the case a realized-period-count gate would
@@ -495,9 +498,9 @@ def test_spawn_helper_fix_storage_guard_raises():
                      [("p2035", "p2035"), ("p2040", "p2040")])
     with pytest.raises(FlexToolConfigError) as exc:
         _spawn_realized_dispatch_siblings(sc_single, _FakeReader(), logger=None)
-    assert "fix_storage_periods" in str(exc.value)
+    assert "plans_to_lower_solve_periods" in str(exc.value)
 
-    # Multiple realized periods but NO fix_storage_periods → allowed
+    # Multiple realized periods but NO plans_to_lower_solve_periods → allowed
     # (the monolithic solve links storage via its own balance constraints).
     sc_ok = _cfg([("p2035", "p2035"), ("p2040", "p2040")], [])
     reader_ok = _FakeReader()
@@ -506,7 +509,7 @@ def test_spawn_helper_fix_storage_guard_raises():
 
 
 # ===========================================================================
-# separate_dispatch on the investment solve: ignored, and the structure the warning points to
+# An investment solve followed by a dispatch solve
 # ===========================================================================
 
 
@@ -523,38 +526,15 @@ def _variant(tmp_path: Path, name: str, mutate) -> Path:
     return out
 
 
-@pytest.mark.solver
-def test_separate_dispatch_on_the_investment_solve_is_ignored(tmp_path) -> None:
-    """``stoch_rd`` invests (``invest_periods`` [p2035]): ``separate_dispatch`` on it is not read.  One W-0640 line
-    names the solve, and the run is the one without the value: the engine realization ``stoch_rd__realized_dispatch``
-    of the ``realized: yes`` branch, with W8.1's oracle (peaker 60 MW per step, objective 60 · 10 · 8760)."""
-    from tests._support.coded_warnings import capture_coded
-
-    def mutate(data: dict) -> None:
-        data["parameter_values"].append(
-            ["solve", PARENT, "dispatch_realization_method", _enc("separate_dispatch"), "init"])
-
-    with capture_coded() as got:
-        steps, wf = _run_chain(_variant(tmp_path, "w4b_separate", mutate), tmp_path)
-    assert [c for c in got.codes() if c in ("W-0640", "W-0636", "W-0593")] == ["W-0640"]
-    assert got.lines("W-0640") == [
-        f"Warning: investment solve '{PARENT}': dispatch_realization_method separate_dispatch ignored [W-0640]"]
-    assert set(steps) == {PARENT, SIBLING}
-    obj = float(pl.read_parquet(wf / "output_raw" / f"v_obj__{SIBLING}.parquet")["objective"][0])
-    assert obj == pytest.approx(DISPATCH_OBJECTIVE, rel=1e-9)
-    peaker = steps[SIBLING].solution.value("v_flow").filter(pl.col("source") == "peaker")
-    assert peaker["value"].to_list() == pytest.approx([60.0] * 3)
-
-
 DISPATCH = "stoch_rd_dispatch"
 
 
 @pytest.mark.solver
-def test_investment_solve_then_separate_dispatch_solve(tmp_path) -> None:
-    """The structure W-0640 points to.  ``stoch_rd`` keeps ``invest_periods`` / ``realized_invest_periods``
-    [p2035] and its forecasts, without ``realized_periods`` (so no realization of its own); ``stoch_rd_dispatch``
-    follows it: no invest periods, ``realized_periods`` [p2035], the same ``stochastic_branches`` (realized ``rlz``
-    weight 0, forecasts ``high`` / ``low``) and ``separate_dispatch``.
+def test_investment_solve_then_dispatch_solve(tmp_path) -> None:
+    """An investment solve followed by a dispatch solve (docs/how_to/stochastics.md).  ``stoch_rd`` keeps
+    ``invest_periods`` / ``realized_invest_periods`` [p2035] and its forecasts, without ``realized_periods`` (so no
+    realization of its own); ``stoch_rd_dispatch`` follows it: no invest periods, ``realized_periods`` [p2035], the
+    same ``stochastic_branches`` (realized ``rlz`` weight 0, forecasts ``high`` / ``low``) and ``within_solve``.
 
     By hand (W8.1's numbers, ``build_stoch_realized_dispatch.py``): every branch reads the same data, residual
     100 − 40 = 60 MW per step, so ``stoch_rd`` invests 60 MW of peaker; ``stoch_rd_dispatch`` starts from that
@@ -567,7 +547,7 @@ def test_investment_solve_then_separate_dispatch_solve(tmp_path) -> None:
         data["parameter_values"] = [r for r in rows if not (
             r[0] == "solve" and r[1] == PARENT and r[2] == "realized_periods")]
         data["parameter_values"] += copied + [
-            ["solve", DISPATCH, "dispatch_realization_method", _enc("separate_dispatch"), "init"]]
+            ["solve", DISPATCH, "dispatch_realization_method", _enc("within_solve"), "init"]]
         for r in data["parameter_values"]:
             if r[0] == "model" and r[2] == "solves":
                 r[3] = _enc({"value_type": "str", "data": [PARENT, DISPATCH]})

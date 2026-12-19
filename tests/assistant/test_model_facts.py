@@ -237,7 +237,8 @@ def test_a_deterministic_solve_is_not_described_as_stochastic() -> None:
     """``dispatch_realization_method`` deterministic (also when absent): the engine solves only the realized
     branch, so the facts name it and say the forecasts are not solved; without one the run stops."""
     assert model_facts._realization(None) == model_facts._realization("") == "deterministic"
-    assert model_facts._realization("separate_dispatch") == "separate_dispatch"
+    # The former separate_dispatch (a market design since data version 88) is no method: read as the default.
+    assert model_facts._realization("separate_dispatch") == "deterministic"
     assert model_facts._realization(" Within_Solve ") == "within_solve"
     # An investment solve does not read the method: it solves its forecasts whatever the value.
     assert [model_facts._realization(v, investment=True) for v in (None, "", "deterministic", "separate_dispatch")] \
@@ -505,6 +506,8 @@ def test_the_session_sends_the_facts_and_gives_them_to_the_window(facts_project:
 ENGINE_CHECK = """
 import json, sys
 sys.path.insert(0, {root!r})
+from flextool import project_paths
+project_paths.TEST_BUILD_TAG = ""  # a normal build, as every test is (tests/conftest.py)
 import flextool_assistant_entry
 try:
     flextool_assistant_entry.main(["--project-path", {project!r}, "--input-source", "tests.sqlite", "--scenario",
@@ -531,3 +534,36 @@ def test_the_engine_is_never_imported(facts_project: Path) -> None:
     after_startup, got_facts, after_facts = json.loads(found[-1].removeprefix("RESULT "))
     assert got_facts
     assert not after_startup and not after_facts
+
+
+def test_market_stages_are_listed_under_their_design() -> None:
+    """A market design (solve_mode market_design) and its stages: each stage is a rolling window, named as a stage
+    of the design, with its first decision and lead time when they are not 0."""
+    facts = ScenarioFacts((
+        _solve("market", mode="market_design"),
+        _solve("day_ahead", parent="market", mode="rolling_window", horizon=36.0, jump=24.0, stage=True,
+               decision_offset=12.0, lead_time=12.0),
+        _solve("real_time", parent="market", mode="rolling_window", horizon=1.0, jump=1.0, stage=True,
+               decision_offset=None, lead_time=0.0),
+    ), _run())
+    lines = render(facts).splitlines()
+    assert lines[2] == "- market: market design (its stages follow)."
+    assert lines[3] == ("- day_ahead (a market stage of market): rolling window (horizon 36 h, jump 24 h, first "
+                        "decision at 12 h, lead time 12 h).")
+    assert lines[4] == "- real_time (a market stage of market): rolling window (horizon 1 h, jump 1 h)."
+
+
+def test_a_stage_without_solve_mode_rolls(tmp_path: Path) -> None:
+    """The reading: the stages follow their design in the sequence, and a stage without solve_mode is a rolling
+    window (the engine's rule)."""
+    from tests.engine import _tiny_model_db as T
+
+    solves = {"market": T.dispatch_solve(solve_mode="market_design", market_stages=T.arr(["rt"])),
+              "rt": {**T.dispatch_solve(rolling_solve_jump=1.0, rolling_solve_horizon=1.0)}}
+    del solves["rt"]["solve_mode"]
+    T.build_db(tmp_path, solves, model_solves=["market"])
+    from flextool.assistant.inputs._db import load_uncached
+
+    facts = model_facts.input_facts(load_uncached(tmp_path / "tiny.sqlite"), T.SCENARIO)
+    assert [(s.name, s.parent, s.mode, s.stage) for s in facts] == [
+        ("market", None, "market_design", False), ("rt", "market", "rolling_window", True)]

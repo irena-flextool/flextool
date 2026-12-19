@@ -51,6 +51,9 @@ _AXIS_SYNONYMS: dict[str, str] = {
     "d_previous": "d",
     "d_upper": "d",
     "d_back": "d",
+    # The source period of a delayed flow (``dtt__delay_duration``: a split realization roll's branch period takes the
+    # label's jump steps).
+    "d_source": "d",
     # Cohort table (``preprocess/params/_cohorts.py``): the decision period of a cohort and the period a
     # retirement is decided in.
     "d_build": "d",

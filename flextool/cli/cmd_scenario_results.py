@@ -9,6 +9,7 @@ from pathlib import Path
 
 import matplotlib
 from spinedb_api import from_database, Array
+from flextool import project_paths
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.sqlite_url import sqlite_file_path
 from spinedb_api.filters.alternative_filter import alternative_filter_config
@@ -35,7 +36,7 @@ def main() -> None:
              '(alternative to db_url; requires --alternatives)')
     parser.add_argument(
         '--parquet-subdir',
-        default='output_parquet',
+        default=project_paths.PARQUET,
         help='Subdirectory containing parquet files (default: output_parquet)')
     parser.add_argument('--settings-db-url', default=None,
                         help='Settings database URL (fills in unset params; CLI overrides DB)')
@@ -282,30 +283,35 @@ def main() -> None:
     # Carry the bare CWD-relative default so an explicit value still wins and
     # the no-common-root fallback is byte-identical to the old behaviour.
     plot_dir_is_default = args.plot_dir is None
-    plot_dir = 'output_plot_comparisons' if plot_dir_is_default else args.plot_dir
+    plot_dir = project_paths.PLOT_COMPARISONS if plot_dir_is_default else args.plot_dir
 
-    orchestrator.run(
-        db_url=db_url,
-        parquet_subdir=parquet_subdir,
-        plot_dir=plot_dir,
-        output_config_path=output_config_path,
-        active_configs=active_configs,
-        plot_rows=plot_rows,
-        write_to_xlsx=write_to_xlsx,
-        write_dispatch_xlsx=write_dispatch_xlsx,
-        write_to_ods=write_to_ods,
-        show_plots=show_plots,
-        dispatch_plots=do_dispatch,
-        plot_file_format=plot_file_format,
-        scenario_folders=pre_built_folders,
-        excel_dir=args.excel_dir,
-        shared_legend=shared_legend,
-        only_first_file=args.only_first_file_per_plot,
-        write_plot_data=args.write_plot_data,
-        comparison_parquet_dir=args.comparison_parquet_dir,
-        debug=args.debug != 'off',
-        plot_dir_is_default=plot_dir_is_default,
-    )
+    from flextool.run_record import EarlierResultsError
+    try:
+        orchestrator.run(
+            db_url=db_url,
+            parquet_subdir=parquet_subdir,
+            plot_dir=plot_dir,
+            output_config_path=output_config_path,
+            active_configs=active_configs,
+            plot_rows=plot_rows,
+            write_to_xlsx=write_to_xlsx,
+            write_dispatch_xlsx=write_dispatch_xlsx,
+            write_to_ods=write_to_ods,
+            show_plots=show_plots,
+            dispatch_plots=do_dispatch,
+            plot_file_format=plot_file_format,
+            scenario_folders=pre_built_folders,
+            excel_dir=args.excel_dir,
+            shared_legend=shared_legend,
+            only_first_file=args.only_first_file_per_plot,
+            write_plot_data=args.write_plot_data,
+            comparison_parquet_dir=args.comparison_parquet_dir,
+            debug=args.debug != 'off',
+            plot_dir_is_default=plot_dir_is_default,
+        )
+    except EarlierResultsError as exc:
+        logging.error("%s", exc)
+        sys.exit(1)
 
 
 def cli():

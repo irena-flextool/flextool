@@ -1,7 +1,8 @@
 """Prices from balance-row duals: currency per physical unit.
 
-One definition for every dual-based per-(d,t) price: the node prices (``price_t``, written by
-``process_outputs.read_highs_solution.write_v_dual_node_balance``), the reserve prices (``reserve_price_t``,
+One definition for every dual-based price: the node prices (``price_t``, written by
+``process_outputs.read_highs_solution.write_v_dual_node_balance``), the period prices of ``balance_within_period``
+nodes (``price_period``, ``process_outputs.period_node_prices``), the reserve prices (``reserve_price_t``,
 ``write_v_dual_reserve_balance``) and the nested ``fix_price`` handoff (``preprocess.flex_data.
 build_handoff_from_solution``).
 
@@ -20,6 +21,15 @@ Every operational cost term of the objective carries ``w_op[d,t] = Δt · tw · 
   # The cost of one more MWh of demand at (n,d,t), in CUR/MWh in the price base of the cost inputs (inflation and
   # the years the period represents removed), not weighted by the timestep weight or by the branch probability.
   # A node balance row is in MWh per step, so its dual is already per MWh (no Δt).
+
+  # ─── PRICE. ─── price_period (v_dual_node_balance_period) ─────────────────
+  # price[n,d] = dual[nodeBalancePeriod_eq[n,d]] / s / w[d]
+  #   w[d] = inflation_op[d] / period_share[d] · pd_branch_weight[d]
+  #   split realization roll: the row on branch period p_f sums the cells of p and p_f; w = w[p_f]
+  #   s = scale_the_objective (live, per solve);   price = null where w = 0
+  # The cost of one more MWh of the period's demand at a balance_within_period node, in CUR/MWh in the price base
+  # of the cost inputs, not weighted by the branch probability.  The row sums tw[d,t] · MWh, so one more weighted
+  # MWh served at the marginal step t costs s · c · tw · inflation_op / period_share · bw / tw: no tw and no Δt in w.
 
   # ─── PRICE. ─── reserve_price_t ───────────────────────────────────────────
   # reserve_price[r,ud,g,d,t] = ( dual[reserveBalance_timeseries_eq[r,ud,g,d,t]]
@@ -153,3 +163,54 @@ def node_prices(duals: dict[str, pl.DataFrame | None], fd: "FlexData", *, inv_sc
     if not parts:
         return pl.DataFrame(schema={"n": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "price": pl.Float64})
     return pl.concat(parts, how="vertical")
+
+
+def period_price_weight(fd: "FlexData") -> pl.DataFrame:
+    """``(d, w)``: the objective weight of one timestep-weighted MWh of a period balance row,
+    w = inflation_op[d] / period_share[d] · pd_branch_weight[d] (absent components count as 1)."""
+    w = price_weight_from_components(inflation_op=getattr(fd, "p_inflation_op", None),
+                                     period_share=getattr(fd, "p_period_share", None))
+    bw = _frame(getattr(fd, "pd_branch_weight", None))
+    if bw is None:
+        return w
+    return (w.join(bw.rename({"value": "bw"}), on="d", how="full", coalesce=True)
+            .select("d", (pl.col("w").fill_null(1.0) * pl.col("bw").fill_null(1.0)).alias("w")))
+
+
+def node_period_prices(raw: pl.DataFrame, fd: "FlexData", *, inv_scale: float) -> pl.DataFrame:
+    """``(n, d, price)`` from the raw duals ``(n, d, dual)`` of ``nodeBalancePeriod_eq`` (PRICE header above)."""
+    long = raw.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("dual").cast(pl.Float64))
+    return to_price(long, period_price_weight(fd), sign=1.0, inv_scale=inv_scale)
+
+
+def _node_step_duals(sol, family: str, step_col: str) -> pl.DataFrame | None:
+    """``(n, d, <step_col>, dual)`` (Utf8 keys) of the rows of the node balance family *family* of a solved LP; None
+    without such rows.  Row names are ``"<family>[n,d,t]"``; ``constraint_dual`` gives the comma-joined dims as one
+    ``key`` column."""
+    try:
+        raw = sol.constraint_dual(family)
+    except KeyError:
+        return None
+    if raw is None or raw.height == 0 or "key" not in raw.columns:
+        return None
+    raw = raw.with_columns(pl.col("key").str.split_exact(",", 2).alias("_parts"))
+    return raw.select(
+        n=pl.col("_parts").struct.field("field_0").cast(pl.Utf8),
+        d=pl.col("_parts").struct.field("field_1").cast(pl.Utf8),
+        **{step_col: pl.col("_parts").struct.field("field_2").cast(pl.Utf8)},
+        dual=pl.col("dual"),
+    )
+
+
+def solution_node_prices(sol, fd: "FlexData", *, inv_scale: float) -> pl.DataFrame:
+    """Node prices ``(n, d, t, price)`` of a solved LP (PRICE header ``price_t`` above), read from its live duals:
+    :func:`node_prices` of the node balance families the solve has (``nodeBalanceCoarse_eq`` with
+    ``fd.node_coarse_step``, ``nodeBalanceBlock_eq`` with ``fd.period_block_time``)."""
+    duals = {"nodeBalance_eq": _node_step_duals(sol, "nodeBalance_eq", "t")}
+    coarse_steps = getattr(fd, "node_coarse_step", None)
+    if coarse_steps is not None and coarse_steps.height > 0:
+        duals["nodeBalanceCoarse_eq"] = _node_step_duals(sol, "nodeBalanceCoarse_eq", "b_first")
+    block_time = getattr(fd, "period_block_time", None)
+    if block_time is not None and block_time.height > 0:
+        duals["nodeBalanceBlock_eq"] = _node_step_duals(sol, "nodeBalanceBlock_eq", "b_first")
+    return node_prices(duals, fd, inv_scale=inv_scale)

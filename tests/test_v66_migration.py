@@ -20,6 +20,7 @@ from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import migrate_database
 
 from tests.db_utils import json_to_db
+from flextool.update_flextool.db_handle import open_database_mapping
 
 TEST_DIR = Path(__file__).resolve().parent
 FIXTURES_DIR = TEST_DIR / "fixtures"
@@ -111,7 +112,7 @@ def _build_v65_energy_margin_db(url: str) -> None:
     ``model.version`` default is pinned to 65 so ``migrate_database`` runs
     only the v66 step.
     """
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         count, errors = import_data(
             db,
             entity_classes=[

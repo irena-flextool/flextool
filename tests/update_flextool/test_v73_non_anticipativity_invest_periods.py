@@ -34,6 +34,7 @@ from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.sync_master_json_template import (
     sync_master_template,
 )
+from flextool.update_flextool.db_handle import open_database_mapping
 
 
 
@@ -59,7 +60,7 @@ def _migrated_db(tmp_path: Path) -> DatabaseMapping:
 
 def _db_version(url: str) -> int:
     """Read the migrated ``model.version`` parameter-definition default."""
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         sq = db.object_parameter_definition_sq
         row = (
             db.query(sq)
@@ -120,7 +121,7 @@ def _build_v72_solve_db(url: str) -> None:
     ``non_anticipativity_invest_periods`` — so the v73 block is the ONLY
     path that can add it.  ``model.version`` default pinned to 72 so
     ``migrate_database(..., up_to=73)`` runs only the v73 step."""
-    with DatabaseMapping(url, create=True) as db:
+    with open_database_mapping(url, create=True) as db:
         _count, errors = import_data(
             db,
             entity_classes=[
@@ -155,7 +156,7 @@ def test_migration_reaches_v73_and_is_idempotent(tmp_path: Path) -> None:
 
     # Idempotent re-run of the v73 step.
     migrate_database(url, up_to=73)
-    with DatabaseMapping(url, create=False) as db:
+    with open_database_mapping(url, create=False) as db:
         db.fetch_all()
         pdef = db.get_parameter_definition_item(
             entity_class_name="solve",

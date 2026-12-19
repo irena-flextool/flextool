@@ -7,7 +7,7 @@ or ``realized_invest_periods``, a ``stochastic_branches`` row with an entry).  O
 ``recourse`` row each ``recourse`` row becomes ``investments_after_reveal_period`` and each other row
 ``operations_only``, in its own alternative; nothing else is written (``dispatch_realization_method`` untouched).
 The old definitions and their list go; the solves with a row of any old parameter are printed and listed in the
-W-0637 marker.  Hand-built databases at 83, then the head refresh at 84.
+W-0637 marker.  Hand-built databases at 83.
 """
 from __future__ import annotations
 
@@ -18,13 +18,13 @@ import shutil
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, DatabaseMapping, Map, to_database
+from spinedb_api import Array, Map, to_database
 
 from flextool.engine.input._solve_config import INVEST_SOLVE_BRANCHING_METHODS
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool import db_migration as dm
-from flextool.update_flextool.db_migration import head, runner, v84_branching as m
+from flextool.update_flextool.db_migration import v84_branching as m
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_handle import open_database_mapping
 
 AFTER = "investments_after_reveal_period"
 OPS = "operations_only"
@@ -72,7 +72,7 @@ def v83_db(tmp_path_factory) -> Path:
     with contextlib.redirect_stdout(io.StringIO()):
         initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
         migrate_database(f"sqlite:///{path}", up_to=83)
-    with DatabaseMapping(f"sqlite:///{path}") as db:
+    with open_database_mapping(f"sqlite:///{path}") as db:
         db.add_item("alternative", name="high")
         for solve in dict.fromkeys(r[0] for r in ROWS):
             db.add_item("entity", entity_class_name="solve", name=solve)
@@ -103,7 +103,7 @@ def _values(db, name: str) -> dict:
 
 def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: Path, tmp_path: Path) -> None:
     url, printed = _migrate_copy(v83_db, tmp_path)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         written = _values(db, "invest_solve_branching_method")
         dispatch = _values(db, "dispatch_realization_method")
         names = {d["name"] for d in db.get_items("parameter_definition", entity_class_name="solve")}
@@ -111,7 +111,8 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
         marker = [md for md in db.get_items("metadata")
                   if md["name"] == dm.BEHAVIOUR_CHANGE_MARKER_PREFIX + m.V84_MARKER]
     assert written == {("v", "base"): AFTER, ("v", "high"): OPS}
-    assert dispatch[("v", "base")] == "separate_dispatch"
+    # separate_dispatch did nothing on an investment solve; v88 writes within_solve (the same model) in its place.
+    assert dispatch[("v", "base")] == "within_solve"
     assert not names & set(m._V84_OLD_PARAMETERS) and m._V84_OLD_LIST not in lists
     (md,) = marker
     assert json.loads(md["value"]) == {"since": 84, "solves": ["d", "r", "v"]}
@@ -120,20 +121,25 @@ def test_step_writes_recourse_on_eligible_solves_and_lists_old_settings(v83_db: 
     # A second run changes nothing.
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    with DatabaseMapping(url) as db:
+    with open_database_mapping(url) as db:
         assert _values(db, "invest_solve_branching_method") == written
 
 
-def test_head_refresh_adds_the_missing_v84_definition(v83_db: Path, tmp_path: Path) -> None:
-    url, _printed = _migrate_copy(v83_db, tmp_path)
-    path = Path(url.removeprefix("sqlite:///"))
-    with DatabaseMapping(url) as db:
+def test_a_database_at_84_without_the_v84_definition_gets_it(v83_db: Path, tmp_path: Path) -> None:
+    """A file stamped 84 without ``solve.invest_solve_branching_method`` (a 4.7.0 pre-release build) has it after the
+    migration to the current version (the 4.7.0 refresh runs before step 85)."""
+    dst = tmp_path / "db.sqlite"
+    shutil.copy(v83_db, dst)
+    url = f"sqlite:///{dst}"
+    with contextlib.redirect_stdout(io.StringIO()):
+        migrate_database(url, up_to=84)
+    with open_database_mapping(url) as db:
         (pdef,) = db.get_items("parameter_definition", entity_class_name="solve",
                                name="invest_solve_branching_method")
         db.remove_item("parameter_definition", pdef["id"])
         db.commit_session("a database at 84 without the v84 definition")
-    assert head._head_schema_missing_ro(path)
     with contextlib.redirect_stdout(io.StringIO()):
         migrate_database(url)
-    assert not head._head_schema_missing_ro(path)
-    assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
+    with open_database_mapping(url) as db:
+        assert db.get_items("parameter_definition", entity_class_name="solve", name="invest_solve_branching_method")
+

@@ -13,6 +13,11 @@ So each worker starts its own Xvfb (and openbox when the inherited display runs 
 does) before any test module opens Tk, and points ``DISPLAY`` at it; a serial run (``-n 0``) keeps the display it
 was given.  Without Xvfb installed the workers keep the shared display.
 
+A test that needs the sv_ttk theme takes ``sv_ttk_root``: one themed Tk root per module, as the GUI has one per
+process.  ``sv_ttk.set_theme`` sources the theme (``sv.tcl``, its theme and sprite files, the sprite sheets) into
+each new Tk interpreter; a fresh root per test re-reads those files for every case, and on the Windows CI runners
+such a read intermittently fails (``couldn't read file ".../sv_ttk/sv.tcl": No error``).
+
 Every test module's leftover cyclic garbage is collected when the module ends, on the Tk (main) thread: a
 ``tkinter.Variable`` of a destroyed window collected later on a worker thread (the project hooks of
 test_project_change_store_hooks.py, say) waits about a second per variable for a main loop that never runs.
@@ -71,6 +76,36 @@ def _start_openbox(display: str) -> None:
         if time.monotonic() >= deadline:
             raise pytest.UsageError(f"openbox did not start on {display} for this pytest worker")
         time.sleep(0.05)
+
+
+@pytest.fixture(scope="module")
+def sv_ttk_theme() -> str:
+    """The sv_ttk theme of ``sv_ttk_root``; a module overrides this fixture for "light"."""
+    return "dark"
+
+
+@pytest.fixture(scope="module")
+def sv_ttk_root(sv_ttk_theme):
+    """One Tk root per module with the sv_ttk theme loaded and its fonts read, as the main window sets them up at
+    startup (``sv_ttk.set_theme``, then ``scale_theme_fonts`` at 96 DPI).  Tests on it set their own fonts and
+    styles; the root is the default root while it lives (no other root is open when a module's first test makes
+    it)."""
+    import tkinter as tk
+
+    import sv_ttk
+
+    from flextool.gui.platform_utils import scale_theme_fonts
+
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        pytest.skip(f"No display available: {exc}")
+    try:
+        sv_ttk.set_theme(sv_ttk_theme, root)
+        scale_theme_fonts(root, 1.0)
+        yield root
+    finally:
+        root.destroy()
 
 
 @pytest.fixture(scope="module", autouse=True)

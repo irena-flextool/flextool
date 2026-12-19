@@ -47,10 +47,12 @@ def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realiz
                 ["unit__outputNode", ["peak", "elec"], None], ["unit__outputNode", ["wind", "elec"], None],
                 ["group__unit", ["sg", "wind"], None], ["group__node", ["sg", "elec"], None],
                 ["unit__node__profile", ["wind", "elec", "wp"], None]]
+    s_entities, s_active, s_values = srl._storage("elec", 1.0)
     spec["entities"] = [["model", "flextool", None], ["timeline", "tl", None], ["solve", "st", None],
-                        ["group", "sg", None], *(["timeset", f"ts_{p}", None] for p in periods), *entities]
+                        ["group", "sg", None], *(["timeset", f"ts_{p}", None] for p in periods), *entities,
+                        *s_entities]
     spec["entity_alternatives"] = [[c, [n], "init", True] for c, n in (
-        ("node", "elec"), ("unit", "gas"), ("unit", "peak"), ("unit", "wind"))]
+        ("node", "elec"), *s_active, ("unit", "gas"), ("unit", "peak"), ("unit", "wind"))]
     solve = [("solve_mode", pack(mode, "str")),
              ("period_timeset", pack(pmap([(p, f"ts_{p}") for p in periods], index_name="period"), "map")),
              ("realized_periods", scm.array(realized)),
@@ -70,10 +72,9 @@ def _spec(periods: dict[str, tuple[str, ...]], *, mode: str, method: str, realiz
                                                             "map"), "init"])),
         ["group", "sg", "include_stochastics", pack("yes", "str"), "init"],
         *(["solve", "st", name, value, "init"] for name, value in solve),
-        *srl._node("elec", "storage", pack(-1.0, "float")),
-        ["node", "elec", "existing", pack(1.0, "float"), "init"],
-        ["node", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
-        ["node", "elec", "storage_state_start", pack(0.0, "float"), "init"],
+        *srl._node("elec", "balance", pack(-1.0, "float")), *s_values,
+        ["storage", "elec", "storage_start_end_method", pack("fix_start", "str"), "init"],
+        ["storage", "elec", "storage_state_start", pack(0.0, "float"), "init"],
         *srl._unit("gas", "elec", 2.0, gas), *srl._unit("peak", "elec", 10.0, 30.0),
         *srl._unit("wind", "elec", 1.0, 0.0),
         ["unit__node__profile", ["wind", "elec", "wp"], "profile_method", pack("upper_limit", "str"), "init"],
@@ -164,7 +165,7 @@ def test_author_declared_realization_keeps_two_solves(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# T-sd2: a single separate_dispatch solve with a look-ahead period; only solve (1) changes in 4.7.0 (D3).
+# T-sd2: a single separate_dispatch solve with a look-ahead period, as the market design data version 88 makes of it.
 # ---------------------------------------------------------------------------
 
 SD2_PERIODS = {"p1": ("t01",), "p2": ("t02",)}
@@ -173,34 +174,30 @@ SD2_WIND = {"R": {"t01": {"t01": 0.0, "t02": 0.0}},
 SD2_FAN = _fan([("p1", "R", {"t01": 0.0}, "yes"), ("p1", "A", {"t01": 0.5}, "no"), ("p1", "B", {"t01": 0.5}, "no")])
 
 
-def _sd2_run(folder, monkeypatch, *, today: bool):
-    from flextool.engine.preprocess.flex_data import _load
+def _sd2(design: bool) -> dict:
+    from tests.engine._unit_db import as_market_design
 
-    if today:
-        # Before D3 solve (1) tied every non-anticipative family across its forecasts (no uc_only role).
-        monkeypatch.setattr(_load, "_na_online_fix_in_uc", lambda sd, provider=None: False)
-    spec = _spec(SD2_PERIODS, mode="single_solve", method="separate_dispatch", realized=["p1"], fan=SD2_FAN,
+    spec = _spec(SD2_PERIODS, mode="single_solve", method="within_solve", realized=["p1"], fan=SD2_FAN,
                  wind=SD2_WIND, gas={"t01": 10.0, "t02": 30.0})
-    return scm.run_spec(spec, folder)
+    if design:
+        as_market_design(spec, "st", dispatch_periods=("p1",))
+    return spec
 
 
-def test_single_separate_dispatch_changes_only_solve_one(tmp_path, monkeypatch):
-    """T-sd2.  Single ``separate_dispatch``, p1 (t01) realized, p2 (t02) look-ahead, forecasts made at t01 (A wind 0
-    at t01 and 1 at t02, B 0 at both; 0.5 / 0.5).  Factor 8760 per 1 h period.  Solve (1) has no ``_fix_in_uc`` unit,
-    so under D3 nothing is tied: A stores nothing (10), B stores 1 MWh at 10 for t02 (20): 15 -> 131 400.  Before D3
-    the storage use and state were tied over p1: both store 1 (0.5 x 30 > 10): 20 -> 175 200.  Nothing passes from
-    solve (1) to the realization (no pins), so its LP is byte-identical (canonical diff empty), and its objective
-    the same."""
-    new_built, new_steps = _sd2_run(tmp_path / "new", monkeypatch, today=False)
-    with pytest.MonkeyPatch.context() as mp:
-        old_built, old_steps = _sd2_run(tmp_path / "old", mp, today=True)
-    assert [s for s, _, _ in new_built] == [s for s, _, _ in old_built]
-    assert len(new_built) == 2 and "realized_dispatch" in new_built[1][0]
-    assert list(new_steps.values())[0].solution.obj == pytest.approx(131_400.0, rel=1e-9)
-    assert list(old_steps.values())[0].solution.obj == pytest.approx(175_200.0, rel=1e-9)
-    diff = scm.lp_differences(new_built, old_built)
-    assert diff.get(new_built[1][0]) in (None, []), diff
-    assert new_built[1][1].read_bytes() == old_built[1][1].read_bytes()
-    assert diff.get(new_built[0][0]), diff
-    assert list(new_steps.values())[1].solution.obj == pytest.approx(list(old_steps.values())[1].solution.obj,
-                                                                     rel=1e-12)
+def test_single_separate_dispatch_as_a_market_design(tmp_path):
+    """T-sd2.  The single ``separate_dispatch`` solve as a market design: p1 (t01) realized, p2 (t02) look-ahead,
+    forecasts made at t01 (A wind 0 at t01 and 1 at t02, B 0 at both; 0.5 / 0.5).  Factor 8760 per 1 h period.
+    The stochastic stage fixes the units online of the empty group fix_in_uc, so nothing is tied: A stores nothing
+    (10), B stores 1 MWh at 10 for t02 (20): 15 -> 131 400 (a single within_solve solve ties the storage use and
+    state over p1: both store 1, 0.5 x 30 > 10: 20 -> 175 200).  The realization stage dispatches p1 only (the
+    realization window of the single solve) and holds nothing, so its LP is the one of the realization solve FlexTool
+    adds after the single within_solve solve, byte for byte."""
+    design_built, design_steps = scm.run_spec(_sd2(True), tmp_path / "design")
+    single_built, single_steps = scm.run_spec(_sd2(False), tmp_path / "single")
+    assert [s for s, _, _ in design_built] == ["st_uc", "st_dispatch"]
+    assert [s for s, _, _ in single_built] == ["st", "st__realized_dispatch"]
+    assert design_steps["st_uc_roll_0"].solution.obj == pytest.approx(131_400.0, rel=1e-9)
+    assert single_steps["st"].solution.obj == pytest.approx(175_200.0, rel=1e-9)
+    assert design_built[1][1].read_bytes() == single_built[1][1].read_bytes()
+    assert design_steps["st_dispatch_roll_0"].solution.obj == pytest.approx(
+        single_steps["st__realized_dispatch"].solution.obj, rel=1e-12)

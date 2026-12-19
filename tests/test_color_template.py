@@ -1177,8 +1177,14 @@ class TestTemplateLabelOrder:
 
     def test_missing_section_returns_empty(self):
         assert ct.template_label_order({}, category="costs") == []
-        assert ct.template_label_order({"categories": {}}, category="costs") == []
         assert ct.template_label_order({"x": 1}) == []
+        assert ct.template_label_order({"categories": {"costs": {}}}, category="costs") == []
+
+    def test_a_project_file_without_the_section_takes_the_bundled_order(self):
+        """A plot settings file written before a category section existed reads that section from the bundled
+        starting point."""
+        bundled = list(ct.load_color_template()["categories"]["costs"])
+        assert ct.template_label_order({"categories": {}}, category="costs") == bundled
 
 
 class TestOrderLabelsByTemplate:
@@ -1269,8 +1275,9 @@ class TestResolveDispatchColorsAndOrder:
     Kind 2: special tokens (LossOfLoad, Charge, internal_losses, …)
             → ``categories.dispatch`` (exact); fixed pos/neg positions, so
             NOT placed in ``config_order``.
-    Kind 3: composite ``(process, node)`` / ``(connection)`` reprs and
-            node-level ``<unit>_out`` / ``<conn>_left`` columns (with optional
+    Kind 3: composite ``(process, node)`` / ``(connection)`` reprs and the
+            flow columns ``<unit> consumption``, ``<connection> import`` /
+            ``export``, ``<storage> discharge`` / ``charge`` (with optional
             ``_pos`` / ``_neg``) → entity name extracted, then ``entities``.
     """
 
@@ -1341,18 +1348,18 @@ class TestResolveDispatchColorsAndOrder:
         assert set(o1) == {"Wind", "Solar"}
         assert o1 != o2, "flowGroup band order ignored the flowGroup reorder"
 
-        # The unit 'wind' band ('wind_out') has its OWN position, independent
+        # The unit 'wind' band ('wind') has its OWN position, independent
         # of the flowGroup 'Wind' — reordering units reorders unit bands.
         u1 = {"entities": {"flowGroup": {"Wind": "#1"},
                            "unit": {"aaa": "#2", "wind": "#3"}}}
         u2 = {"entities": {"flowGroup": {"Wind": "#1"},
                            "unit": {"wind": "#3", "aaa": "#2"}}}
-        _, uo1 = ct.resolve_dispatch_colors_and_order(u1, ["wind_out", "aaa_out"])
-        _, uo2 = ct.resolve_dispatch_colors_and_order(u2, ["wind_out", "aaa_out"])
+        _, uo1 = ct.resolve_dispatch_colors_and_order(u1, ["wind", "aaa"])
+        _, uo2 = ct.resolve_dispatch_colors_and_order(u2, ["wind", "aaa"])
         assert uo1 != uo2, "unit band order ignored the unit reorder"
 
     def test_lookup_color_exact_case_before_case_insensitive(self):
-        """A node's 'wind_out' band must take the unit 'wind' COLOR, and a
+        """A node's 'wind' band must take the unit 'wind' COLOR, and a
         nodeGroup's 'Wind' aggregate the flowGroup 'Wind' colour — exact case
         wins before the case-insensitive fallback, so the two don't collapse."""
         ent = {"flowGroup": {"Wind": "#F1F1F1"}, "unit": {"wind": "#0A0A0A"}}
@@ -1407,15 +1414,15 @@ class TestResolveDispatchColorsAndOrder:
         assert colors["(coal, elecA)"] == "#212121"
         assert colors["(AC_link)"] == "#888888"
 
-    def test_node_level_suffix_columns(self):
+    def test_flow_suffix_columns(self):
         colors, _ = ct.resolve_dispatch_colors_and_order(
             self.TEMPLATE,
-            ["coal_out", "battery_in", "AC_link_left", "AC_link_right"],
+            ["battery consumption", "AC_link import", "AC_link export", "battery discharge"],
         )
-        assert colors["coal_out"] == "#212121"
-        assert colors["battery_in"] == "#43A047"
-        assert colors["AC_link_left"] == "#888888"
-        assert colors["AC_link_right"] == "#888888"
+        assert colors["battery consumption"] == "#43A047"
+        assert colors["AC_link import"] == "#888888"
+        assert colors["AC_link export"] == "#888888"
+        assert colors["battery discharge"] == "#43A047"
 
     def test_neg_color_on_split_parts(self):
         # Post-split columns as emitted by _order_dispatch_columns.
@@ -1458,3 +1465,27 @@ class TestResolveDispatchColorsAndOrder:
         names = ct.template_entity_names(self.TEMPLATE)
         # flowGroup (wind, coal) then unit (chp, battery) then connection.
         assert names == ["wind", "coal", "chp", "battery", "AC_link"]
+
+    # A built-in storage ``b1`` shares its name with node ``b1``; connection ``c1`` has a draw-side color.
+    STORAGE_TEMPLATE = {
+        "entities": {
+            "connection": {"c1": {"color": "#ff0000", "neg_color": "#0000ff"}},
+            "node": {"b1": "#111111"},
+            "storage": {"b2": "#00ff00", "b1": "#ff00ff"},
+        },
+    }
+
+    def test_storage_columns_take_the_storage_color(self):
+        columns = ["c1 import", "c1 export", "b1 discharge", "b1 charge", "b2 discharge", "b2 charge"]
+        colors, order = ct.resolve_dispatch_colors_and_order(self.STORAGE_TEMPLATE, columns)
+        # A storage's charge and discharge: its storage entry (not node b1's); the connection's export: its
+        # neg_color.
+        assert colors == {"c1 import": "#ff0000", "c1 import_neg": "#0000ff", "c1 export": "#0000ff",
+                          "b1 discharge": "#ff00ff", "b1 charge": "#ff00ff",
+                          "b2 discharge": "#00ff00", "b2 charge": "#00ff00"}
+        # Top to bottom: the connection, then the storages in their file order (b2, b1); reversed for matplotlib.
+        assert order == ["b1 charge", "b1 discharge", "b2 charge", "b2 discharge", "c1 export", "c1 import"]
+
+    def test_template_entity_names_end_with_storages(self):
+        # The order seed of the dispatch view: the storages after the other classes, in their file order.
+        assert ct.template_entity_names(self.STORAGE_TEMPLATE) == ["c1", "b1", "b2", "b1"]

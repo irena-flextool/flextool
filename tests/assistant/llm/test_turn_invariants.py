@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -53,6 +54,9 @@ CAPS = {"basic": TurnCaps(max_rounds=2, max_calls_per_round=3, max_continuations
 REQUEST_AT = {"basic": {"first": 0, "tool step": 1, "note request": 2, "fresh part": 3, "tool-less": 5},
               "advanced": {"first": 0, "tool step": 1, "tool-less": 2}}
 FAILURES = ("stop", "rate limit", "provider error", "too long twice", "runtime error")
+#: The waits of :func:`run` catch a hung turn; they do not time it.  The deepest request (basic's tool-less one)
+#: comes after about twenty conversation saves, each fsynced, and on a loaded Windows runner those took over 5 s.
+HANG_SECONDS = 60.0
 
 
 @pytest.fixture(autouse=True)
@@ -126,12 +130,16 @@ def run(worker: TurnWorker, text: str, backend: FakeBackend, *, stop: bool) -> l
 
     worker.start(text, lambda _e: None, on_done)
     if stop:
-        assert block is not None and block.started.wait(5)
+        assert block is not None
+        deadline = time.monotonic() + HANG_SECONDS
+        while not block.started.wait(0.01):
+            assert not finished.is_set(), f"the turn ended before the blocked request: {done}"
+            assert time.monotonic() < deadline, "the turn did not reach the blocked request"
         worker.stop()
-        assert worker.join(5), "a stopped turn's worker did not return"
+        assert worker.join(HANG_SECONDS), "a stopped turn's worker did not return"
     else:
-        assert finished.wait(5), "on_done was not called"
-        assert worker.join(5)
+        assert finished.wait(HANG_SECONDS), "on_done was not called"
+        assert worker.join(HANG_SECONDS)
     return done
 
 

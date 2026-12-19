@@ -16,13 +16,14 @@ from __future__ import annotations
 import json
 import logging
 from collections import defaultdict
-from typing import Any
+from typing import Any, Iterable
 
-from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, to_database
+from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, from_database, to_database
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
-from flextool.process_inputs.read_self_describing_excel import SheetData
+from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
+from flextool.process_inputs.read_self_describing_excel import LADDER_ROW, SheetData
 
 logger = logging.getLogger(__name__)
 
@@ -153,6 +154,7 @@ def _index_tuple(rec: dict[str, Any]) -> tuple[tuple[str, str], ...]:
 
 def _combine_facet_records(
     records: list[dict[str, Any]],
+    ladder_parameter: str | None = None,
     sheet_name: str = "",
 ) -> list[dict[str, Any]]:
     """Combine facet-leaf records emitted by the ladder reader into single
@@ -163,12 +165,13 @@ def _combine_facet_records(
     single nested Map under a canonical name (e.g.
     ``commodity.price_ladder_cumulative``) — the registry tells us which.
 
-    Each ladder parameter lives on its own dedicated sheet whose title IS the
-    canonical parameter name, so ``sheet_name`` is the authoritative
-    disambiguator: when two canonical params share the same outer-axes shape
-    (e.g. both ``price_ladder_annual`` and ``price_ladder_cumulative`` allow a
-    2d ``(tier,)`` Map), matching on ``outer_axes`` alone would silently pick
-    whichever the registry happens to list first, relabelling the parameter.
+    Each ladder parameter lives on its own dedicated sheet that names it: *ladder_parameter* is the sheet's
+    ``ladder`` row (:data:`LADDER_ROW`), which must name one of the candidates; a workbook from FlexTool 4.8 or
+    earlier has no such row and its *sheet_name* is the parameter name.  The name is the authoritative
+    disambiguator: when two canonical params share the same outer-axes
+    shape (``price_ladder_annual`` and ``price_ladder_cumulative`` both allow a 2d ``(tier,)`` Map, so do
+    ``fee_above`` and ``fee_below``), matching on ``outer_axes`` alone would silently pick whichever the
+    registry happens to list first, relabelling the parameter.
 
     Records that don't match the registry's facet vocabulary pass through
     unchanged.
@@ -204,24 +207,27 @@ def _combine_facet_records(
         # Pick the registered (canonical_name, outer_axes, fkeys) entry
         # whose outer_axes matches our observed axes.  The facet axes
         # never appear in the index tuple (they're separate columns), so
-        # equality is exact.  When several canonical params share the same
-        # outer-axes shape, prefer the one whose name matches the source
-        # sheet (the dedicated ladder sheet is named after its parameter);
-        # fall back to the first outer-axes match only when the sheet name
-        # is unknown or doesn't correspond to a candidate.
-        match: tuple[str, tuple[str, ...], frozenset[str]] | None = None
-        for cand in targets:
-            if cand[1] == outer_axes and cand[0] == sheet_name:
-                match = cand
-                break
-        if match is None:
-            for cand in targets:
-                if cand[1] == outer_axes:
-                    match = cand
-                    break
-        if match is None:
+        # equality is exact.  The sheet's ladder row names the parameter; without one the sheet name picks
+        # among them, and failing that only a single candidate parameter is unambiguous.
+        candidates = [cand for cand in targets if cand[1] == outer_axes]
+        if not candidates:
             # No registered shape matches; treat as a normal record.
             continue
+        named = [cand for cand in candidates if cand[0] == (ladder_parameter or sheet_name)]
+        if named:
+            match = named[0]
+        elif ladder_parameter:
+            raise ValueError(
+                f"The '{LADDER_ROW}' row names '{ladder_parameter}', but a ladder of entity class '{ec}' with the "
+                f"index {', '.join(outer_axes) or '(none)'} can only be "
+                f"{' or '.join(sorted({cand[0] for cand in candidates}))}.")
+        elif len({cand[0] for cand in candidates}) == 1:
+            match = candidates[0]
+        else:
+            raise ValueError(
+                f"A ladder of entity class '{ec}' (index {', '.join(outer_axes)}) can belong to "
+                f"{' or '.join(sorted({cand[0] for cand in candidates}))}: name the parameter in the sheet's "
+                f"'{LADDER_ROW}' row (sheet '{sheet_name}').")
 
         canonical_name, _axes, fkeys = match
         alt = rec.get("alternative") or ""
@@ -660,7 +666,7 @@ def _write_sheet(
     # (e.g. ``commodity.price_ladder_cumulative``).  Combination must
     # happen BEFORE the generic Map grouper so the resulting top-level
     # Map flows through the scalar branch as a single rec with type=map.
-    records = _combine_facet_records(sheet.records, sheet.sheet_name)
+    records = _combine_facet_records(sheet.records, sheet.metadata.ladder_parameter, sheet.sheet_name)
 
     # -- Split records into scalars and maps --------------------------------
     scalars, maps = _group_map_records(records)
@@ -957,6 +963,74 @@ def merge_behaviour_marker_values(stored: str, restored: str) -> str:
     return json.dumps(merged)
 
 
+def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], listed: Iterable[str] | None,
+                               *, new_target: bool = False) -> frozenset[str]:
+    """Give the database *db_url* the extensions that the workbook lists (*listed*: the workbook's installed list,
+    ``None`` for a workbook from before the list) or whose classes, parameters or value-list entries (a choice its
+    sheets give) its sheets hold.
+
+    - A database at this FlexTool's data version gets those it lacks (installed; a database below data version 88
+      has every extension).
+    - With *new_target* (the import plan built the database for this import, :mod:`workbook_import`) and a list in
+      the workbook, a database at data version 88 or later leaves out the other extensions: a workbook of an
+      earlier data version than this FlexTool's is imported into the v25 template migrated up to its version, which
+      has every extension, and gets its own extensions here.
+
+    Prints one line per extension the database gets because of the workbook; returns the extensions installed or
+    kept so."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.extensions import (
+        FIRST_VERSION, install_into, items_by_extension, read_installed, remove_from_new, shipped_tags,
+        with_dependencies,
+    )
+
+    classes: set[str] = set()
+    definitions: set[tuple[str, str]] = set()
+    choices: set[tuple[str, str, str]] = set()
+    for sheet in sheet_data_list:
+        for record in sheet.records:
+            cls = record.get("entity_class")
+            if not cls:
+                continue
+            classes.add(cls)
+            if record.get("param_name") and record["param_name"] != _ENTITY_EXISTENCE:
+                definitions.add((cls, record["param_name"]))
+                if isinstance(record.get("value"), str):
+                    choices.add((cls, record["param_name"], record["value"]))
+        if sheet.link_entities:
+            classes.update(ec.class_name for ec in sheet.metadata.entity_classes)
+    needed = items_by_extension(classes, definitions, choices)
+    known = set(shipped_tags().dependencies)
+    listed = None if listed is None else set(listed) & known
+    if not needed and not listed and not (new_target and listed is not None):
+        return frozenset()
+    with open_database_mapping(db_url, create=False) as db:
+        version_item = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        version = from_database(version_item["default_value"], version_item["default_type"]) if version_item else None
+        version = None if version is None else int(float(version))
+        if version is None or version < FIRST_VERSION:
+            return frozenset()
+        have = read_installed(db)
+        wanted = set(needed) | (listed or set())
+        added = install_into(db, wanted - have) if version == FLEXTOOL_DB_VERSION and wanted - have else frozenset()
+        kept = removed = frozenset()
+        if new_target and listed is not None:
+            removed = remove_from_new(db, have - with_dependencies(wanted))
+            kept = (have - removed) - with_dependencies(listed)
+        if added or removed:
+            db.commit_session("The extensions of the workbook: " + (", ".join(sorted(read_installed(db))) or "none"))
+    titles = shipped_tags().titles
+    for name in sorted(added | kept):
+        if name in needed:
+            why = "the workbook has data of " + ", ".join(needed[name])
+        elif listed and name in listed:
+            why = "the workbook lists it"
+        else:
+            why = "an extension the workbook uses needs it"
+        print(f"Installed the extension {titles.get(name, name)} ({name}): {why}.")
+    return added | kept
+
+
 def restore_behaviour_markers(db_url: str, markers: list[tuple[str, str]]) -> None:
     """Write behaviour-change markers read from a workbook back into the
     database metadata (see :func:`read_behaviour_markers`).
@@ -1020,12 +1094,19 @@ def write_sheet_data_to_db(
         entity_alts_added: set[tuple[str, tuple[str, ...], str]] = set()
         param_values_added: set[tuple[str, tuple[str, ...], str, str]] = set()
 
-        # Separate scenario sheets from data sheets
+        # Separate the alternative and scenario sheets from data sheets
         scenario_sheets: list[SheetData] = []
         data_sheets_1d: list[SheetData] = []
         data_sheets_nd: list[SheetData] = []
 
+        # Pass 0: the alternatives, in the workbook's order, with their descriptions
         for sheet in sheet_data_list:
+            if is_alternative_sheet_data(sheet):
+                write_alternatives(sheet, db, alternatives_added)
+
+        for sheet in sheet_data_list:
+            if is_alternative_sheet_data(sheet):
+                continue
             if _is_scenario_sheet(sheet):
                 scenario_sheets.append(sheet)
             elif _is_multidimensional(sheet):

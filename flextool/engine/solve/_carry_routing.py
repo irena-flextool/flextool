@@ -1,43 +1,17 @@
-"""Where a sub-solve's roll-forward carries come from: the latest realised state of an earlier sub-solve.
+"""The run's time index: where the steps of every sub-solve lie in time, and the reach helpers built on it.
 
-A storage node continues from the state realised before the sub-solve starts, at the sub-solve's own nesting level
-or a deeper one (owner decision Q-c15e-B, with the nested clarification of 2026-10-25):
-
-* a later roll of a rolling solve continues from the previous roll;
-* a later solve of a sequence continues from the previous solve (``storage_start_end_method`` affects only the start
-  of the whole model, reference/nodes.md);
-* an upper-level solve continues from the dispatch solved below it (the upward feedback of how_to/solve_sequences.md: "the dispatch
-  solves can then send the end storage values to the investment and long-term storage solves as start values");
-* a lower nested level starts from ``fix_start`` at its first appearance (no realised state exists at its level or
-  below), and later instances of the level continue from the latest realised state at that level or below; the
-  upper solve supplies the END of the lower horizon (the nested fix methods) and, for the nodes it fixes that have
-  no realised state yet, the START the cascade adds to the routed state
-  (``_run_model._nested_storage._borrow_upper_start``:
-  borrowed end ⇒ borrowed start, unless fix_start applies at the model start).
-
-A node with no realised state yet starts from ``fix_start`` (or free).  ``nesting_level`` counts the
-``contains_solve`` hops above a sub-solve.  An auto-spawned realised-dispatch sibling is at its parent's level and
-starts where its parent starts: it never sees the state its parent realised in the same window.  A sibling that
-starts later than the dispatch its parent realised (the realization of an investment solve starts at the reveal,
-``SolveConfig.realization_window``) continues from that dispatch, as a later solve does.
-
-The same rule routes the other carriers tied to the realised end step (:data:`STEP_FIELDS`: the committed online
-state, the ramp-limited flows and the step itself, the min up / down time history), taken whole from the latest
-entry: the next roll's unit commitment and ramps continue from the dispatch that was realised last, also across a
-storage or investment solve in between.  The routed ``roll_end_step`` also says where that step ends on the base
-timeline (:func:`with_end_position`), so a solve with longer steps continues the finer dispatch realized before it
-when its own first step's predecessor ends at the same time.  The running totals (``cumulative_co2``, ``cumulative_commodity``,
-``cum_sim_hours``, ``cumulative_flowgroup``) are not routed: every sub-solve passes them on (its own realised part added), so the sequential
-predecessor already holds the total realised before the sub-solve, at any level.
-
-The registry is run-scoped (one :class:`CarryRouter` per cascade run), entries are appended in run order (which is
-deterministic), and "latest" means the last appended entry.  The realised end step of each entry must lie before the
-consuming sub-solve's first step in time; an entry that does not is not used (a warning names it).
+:class:`_TimeIndex` places each step by the rank of its period (first appearance in the run order, a stochastic branch
+period by the period it branches from) and its index on the period's base timeline (the timeline before any
+``new_stepduration`` aggregation, so an aggregated solve's steps and an hourly solve's steps compare), with the hours
+of each base step.  The run's realized timeline (``_realized_timeline``) places its cells on it
+(``clock_from_time_index``); :func:`with_end_position` adds to a carried step where it ends, so a solve with longer
+steps continues the finer dispatch realized before it when its own first step's predecessor ends at the same time;
+:func:`reaches_model_end` / :func:`reaches_solve_end` tell which sub-solves hold the last step of the model or of their
+solve instance.
 """
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
 from typing import Callable
 
 import polars as pl
@@ -47,180 +21,6 @@ _LOG = logging.getLogger(__name__)
 Position = tuple[int, int]
 # (period rank, base timeline, base-timeline index after the step, branch period or None)
 EndPosition = tuple[int, str, int, "str | None"]
-
-# The SolveHandoff carriers tied to the realised end step, routed with the storage state.
-STEP_FIELDS: tuple[str, ...] = ("roll_end_online", "roll_end_flow", "roll_end_step", "online_history")
-
-
-@dataclass(frozen=True)
-class RealisedEntry:
-    """The realised end of one sub-solve: its handoff and where that end lies in time."""
-    index: int
-    solve: str
-    level: int
-    end_step: "tuple[str, str] | None"      # (period, step) of the last realised step
-    end: "Position | None"                  # its position in time (period rank, timeline index)
-    roll_end_state: "pl.DataFrame | None"   # [node, value], MWh
-    handoff: object = None                  # the SolveHandoff (the STEP_FIELDS carriers)
-
-
-class CarryRouter:
-    """Run-scoped registry of realised states and the routing rule of the storage carry.
-
-    ``parent_roll``: sub-solve → the parent sub-solve it is nested in (None at the top level).
-    ``siblings``: realised-dispatch sibling sub-solve → its parent sub-solve.
-    ``position``: ``(period, step) → (period rank, timeline index)`` or None when unknown.
-    ``end_of``: ``(period, step, duration) → EndPosition`` or None (:meth:`_TimeIndex.end_of`); the routed
-    ``roll_end_step`` carries it (:func:`with_end_position`).
-    """
-
-    def __init__(self, parent_roll: dict, siblings: "dict | None" = None,
-                 position: "Callable[[str, str], Position | None] | None" = None,
-                 end_of: "Callable[[str, str, float], EndPosition | None] | None" = None) -> None:
-        self._parent_roll = dict(parent_roll)
-        self._siblings = dict(siblings or {})
-        self._position = position or (lambda _d, _t: None)
-        self._end_of = end_of
-        self._entries: list[RealisedEntry] = []
-        self._cutoff: dict[str, int] = {}
-        self._warned: set = set()
-
-    # -- structure ---------------------------------------------------------------------------------------------
-
-    def nesting_level(self, solve: str) -> int:
-        """0 for a top-level sub-solve, +1 per contains_solve above it; a sibling takes its parent's level."""
-        parent = self._siblings.get(solve)
-        if parent is not None and parent != solve:
-            return self.nesting_level(parent)
-        level, seen = 0, {solve}
-        node = self._parent_roll.get(solve)
-        while node is not None and node not in seen:
-            seen.add(node)
-            level += 1
-            node = self._parent_roll.get(node)
-        return level
-
-    # -- run-time --------------------------------------------------------------------------------------------
-
-    def start(self, solve: str) -> None:
-        """Mark the start of ``solve``: the entries it may draw from are those recorded so far (a sibling: those
-        recorded when its parent started)."""
-        parent = self._siblings.get(solve)
-        if parent is not None and parent in self._cutoff:
-            self._cutoff[solve] = self._cutoff[parent]
-        else:
-            self._cutoff[solve] = len(self._entries)
-
-    def record(self, solve: str, handoff) -> None:
-        """Append the realised end of ``solve`` (its handoff), when it realised a step or a storage state."""
-        if handoff is None:
-            return
-        state = getattr(handoff, "roll_end_state", None)
-        if state is not None and state.height == 0:
-            state = None
-        end_step = _end_step(handoff)
-        if state is None and end_step is None:
-            return
-        end = self._position(*end_step) if end_step is not None else None
-        self._entries.append(RealisedEntry(len(self._entries), solve, self.nesting_level(solve), end_step, end,
-                                           state, handoff))
-
-    def sources(self, solve: str, first_step: "tuple[str, str] | None",
-                quiet: "set | frozenset" = frozenset()) -> list[RealisedEntry]:
-        """The entries ``solve`` may continue from, oldest first: recorded before it started, at its nesting level
-        or deeper, and realised before its first step in time (when both positions are known).  ``quiet``: nodes
-        the shallower-state warning does not name (they start from the upper solve's plan)."""
-        level = self.nesting_level(solve)
-        cutoff = self._cutoff.get(solve, len(self._entries))
-        first = self._position(*first_step) if first_step is not None else None
-        out = []
-        # A sibling's parent realised its dispatch in the same window, so its entry (recorded after the cutoff) is
-        # taken only when it ends before the sibling's first step: the sibling starts after it.
-        parent = self._siblings.get(solve)
-        later = ([e for e in self._entries[cutoff:] if e.solve == parent and e.end is not None and e.end < first]
-                 if parent is not None and parent != solve and first is not None else [])
-        for entry in self._entries[:cutoff] + later:
-            if entry.level < level:
-                continue
-            if first is not None and entry.end is not None and not entry.end < first:
-                key = (solve, entry.solve)
-                if key not in self._warned:
-                    self._warned.add(key)
-                    from flextool import run_warnings
-                    run_warnings.warn_grouped(
-                        "W-0502", [entry.solve], solve=solve,
-                        details={entry.solve: f"its state ends at {entry.end_step}; solve '{solve}' starts at "
-                                              f"{first_step}"})
-                continue
-            out.append(entry)
-        if not out:
-            self._warn_shallower(solve, level, cutoff, first, first_step, quiet)
-        return out
-
-    def roll_end_state(self, solve: str, first_step: "tuple[str, str] | None",
-                       quiet: "set | frozenset" = frozenset()) -> "pl.DataFrame | None":
-        """``[node, value]`` (MWh, sorted by node): per node the state of the latest entry holding it; None when no
-        entry applies (the sub-solve is the first of its level for every node).  ``quiet``: as :meth:`sources`."""
-        latest: dict[str, float] = {}
-        for entry in self.sources(solve, first_step, quiet):
-            frame = entry.roll_end_state
-            if frame is None:
-                continue
-            for node, value in zip(frame["node"].cast(pl.Utf8).to_list(),
-                                   frame["value"].cast(pl.Float64, strict=False).to_list()):
-                latest[node] = 0.0 if value is None else float(value)
-        if not latest:
-            return None
-        nodes = sorted(latest)
-        return pl.DataFrame({"node": nodes, "value": [latest[n] for n in nodes]},
-                            schema={"node": pl.Utf8, "value": pl.Float64})
-
-    def step_carriers(self, solve: str, first_step: "tuple[str, str] | None") -> dict:
-        """``{field: frame | None}`` of :data:`STEP_FIELDS` from the latest entry with a realised end step (all None
-        when there is none: the sub-solve is the first of its level), plus ``unit_detail``: the producing solve's
-        ``reduce_unit_detail_method`` (``"none"`` without a producer), and ``online_left_out``: the processes it
-        left without online variables (empty without a producer)."""
-        entries = [e for e in self.sources(solve, first_step) if e.end_step is not None]
-        handoff = entries[-1].handoff if entries else None
-        out = {f: (getattr(handoff, f, None) if handoff is not None else None) for f in STEP_FIELDS}
-        out["unit_detail"] = getattr(handoff, "unit_detail", "none") if handoff is not None else "none"
-        out["online_left_out"] = (frozenset(getattr(handoff, "online_left_out", ()) or ()) if handoff is not None
-                                  else frozenset())
-        if self._end_of is not None:
-            out["roll_end_step"] = with_end_position(out["roll_end_step"], self._end_of)
-        return out
-
-    def _warn_shallower(self, solve: str, level: int, cutoff: int, first, first_step,
-                        quiet: "set | frozenset" = frozenset()) -> None:
-        """The first sub-solve of a level starts from fix_start although a shallower level realised a state before
-        it (a level that first appears later in the model): visible, not changed (owner rule)."""
-        shallow = [e for e in self._entries[:cutoff] if e.level < level
-                   and (first is None or e.end is None or e.end < first)]
-        if not shallow:
-            return
-        stateful = [e for e in shallow if e.roll_end_state is not None]
-        if not stateful:
-            return
-        entry = stateful[-1]
-        key = ("shallower", solve)
-        if key in self._warned:
-            return
-        self._warned.add(key)
-        names = sorted(str(n) for n in entry.roll_end_state["node"].to_list() if str(n) not in quiet)
-        if not names:
-            return
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0503", names, solve=solve,
-                                  details=f"solve '{solve}': not from the state solve '{entry.solve}' realised at a "
-                                          f"higher level before it")
-
-
-class RoutedCarriers:
-    """The routed :data:`STEP_FIELDS` frames as attributes (the shape the handoff translator reads)."""
-
-    def __init__(self, frames: dict) -> None:
-        for name in STEP_FIELDS:
-            setattr(self, name, frames.get(name))
 
 
 END_POSITION_COLUMNS: tuple[str, ...] = ("end_rank", "end_root", "end_index", "end_branch")
@@ -244,13 +44,6 @@ def with_end_position(step: "pl.DataFrame | None",
     return base.with_columns(pl.Series(c, v, dtype=pl.Utf8) for c, v in cols.items())
 
 
-def _end_step(handoff) -> "tuple[str, str] | None":
-    step = getattr(handoff, "roll_end_step", None)
-    if step is None or step.height == 0:
-        return None
-    return str(step["period"][0]), str(step["step"][0])
-
-
 class _TimeIndex:
     """Places the steps of the run's sub-solves in time: periods ranked by first appearance in the run order (a
     stochastic branch period by the period it branches from), steps by their index in the period's base timeline
@@ -268,6 +61,10 @@ class _TimeIndex:
         # (two solves putting the same period on different base timelines) has no end position (end_of).
         self._placed: dict[tuple[str, str], "tuple[str, int] | None"] = {}
         self._hours: dict[str, list[float]] = {}
+        self._cumulative: dict[str, list[float]] = {}   # base timeline → hours from its start to each index
+        # base period → its base timeline; base timeline → {step name: index}.
+        self._root_of: dict[str, str] = {}
+        self._names: dict[str, dict[str, int]] = {}
 
         def base_of(timeline: str) -> str:
             seen: set = set()
@@ -297,6 +94,7 @@ class _TimeIndex:
                     base_index[root] = {str(name): i for i, (name, _dur) in enumerate(timelines.get(root, []))}
                     base_hours[root] = [float(dur) for _name, dur in timelines.get(root, [])]
                 names = base_index[root]
+                self._root_of.setdefault(base, root)
                 for entry in steps:
                     pos = names.get(str(entry.timestep))
                     if pos is not None:
@@ -313,6 +111,7 @@ class _TimeIndex:
                         ends.append((self._rank[base], _covered_to(base_hours[root], pos, float(last.duration))))
             self._ends[solve] = max(ends) if ends else None
         self._hours = base_hours
+        self._names = base_index
 
     def position(self, period: str, step: str) -> "Position | None":
         """``(period rank, base-timeline index)`` of the start of the step; None when it cannot be placed."""
@@ -320,6 +119,17 @@ class _TimeIndex:
         if base not in self._rank or (base, str(step)) not in self._index:
             return None
         return self._rank[base], self._index[(base, str(step))]
+
+    def timeline_position(self, period: str, step: str) -> "tuple[int, str, int] | None":
+        """``(period rank, base timeline, index)`` of the start of any step of the period's base timeline, also one
+        that no sub-solve uses (a step of a representative-period solve's level plan); None when the period or the
+        step is unknown."""
+        base = self._anchor.get(str(period), str(period))
+        root = self._root_of.get(base)
+        if root is None or base not in self._rank:
+            return None
+        index = self._names.get(root, {}).get(str(step))
+        return None if index is None else (self._rank[base], root, index)
 
     def end_of(self, period: str, step: str, duration: float) -> "EndPosition | None":
         """Where a step ends on the base timeline: ``(period rank, base timeline, base index after the step, branch)``.
@@ -358,6 +168,30 @@ class _TimeIndex:
         if end is None or pos is None:
             return None
         return end[0], end[1], pos[1], end[2]
+
+    def base_of(self, period: str) -> str:
+        """The period a stochastic branch period branches from; the period itself otherwise."""
+        return self._anchor.get(str(period), str(period))
+
+    def start_hours(self, period: str, step: str) -> "tuple[str, float] | None":
+        """``(base timeline, hours from the timeline's start to the start of the step)``; None when the step cannot be
+        placed (:meth:`end_of`)."""
+        placed = self._placed.get((self.base_of(period), str(step)))
+        if placed is None:
+            return None
+        root, pos = placed
+        cum = self._cumulative.get(root)
+        if cum is None:
+            cum = [0.0]
+            for h in self._hours.get(root) or []:
+                cum.append(cum[-1] + h)
+            self._cumulative[root] = cum
+        return root, cum[pos]
+
+    def step_names(self, root: str) -> list[str]:
+        """The step names of the base timeline ``root``, in timeline order."""
+        names = self._names.get(root) or {}
+        return sorted(names, key=names.__getitem__)
 
     def hours(self, root: str, start: int, stop: int) -> float:
         """The hours of the base timeline ``root`` from base index ``start`` up to (not including) ``stop``."""
@@ -461,6 +295,5 @@ def first_step(active_time_list: dict) -> "tuple[str, str] | None":
     return None
 
 
-__all__ = ["STEP_FIELDS", "CarryRouter", "RealisedEntry", "RoutedCarriers", "first_step", "make_position",
-           "make_time_index", "reaches_model_end", "reaches_solve_end", "with_end_position",
-           "END_POSITION_COLUMNS"]
+__all__ = ["first_step", "make_position", "make_time_index", "reaches_model_end", "reaches_solve_end",
+           "with_end_position", "END_POSITION_COLUMNS"]

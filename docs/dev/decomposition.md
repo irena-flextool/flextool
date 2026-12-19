@@ -101,7 +101,9 @@ flowchart TD
 Regions are `group` entities whose `decomposition_method` parameter
 equals the string ``benders_regional``. The group's
 `group__node` / `group__unit` / `group__connection` memberships list
-the entities belonging to that region. The coordinator requires at
+the entities belonging to that region; a built-in storage's state node joins its node's regions through the
+storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local. The
+coordinator requires at
 least two such groups in the active scenario; one is treated as an
 error (use the monolithic path instead).
 
@@ -196,6 +198,19 @@ rows. The loop:
    solve, read `col_dual` of the pinned columns.
 4. **Cuts**: append one optimality cut per region via
    `WarmProblem.add_cut_row`, bounding that region's recourse `η_r`.
+   `_BendersMaster.add_cut` divides each row by a power of two
+   (`_cut_row_scale`): the one nearest `sqrt(hi · lo)`, `hi` the largest
+   of η's 1, the cut's cost, right-hand side and slopes, `lo` the smallest
+   of η's 1 and the slopes above a noise threshold (1e-9 · `hi`), so a
+   cut in raw objective units
+   (`scale_the_objective` near 1, right-hand sides near 1e10) stays above
+   double precision for HiGHS's absolute 1e-7 primal tolerance and η's
+   coefficient stays far from the solver's small-coefficient drop.  The
+   division is exact.  Each cut has its own divisor, except with the
+   dominance compaction (`FLEXTOOL_BENDERS_CUT_POLICY=dominance`): polar-high
+   ranks the cuts of one η assuming the same η coefficient, so the region's
+   first cut fixes the divisor of all its cuts.  The master is not
+   autoscaled otherwise.
 5. **Upper bound**: `UB = master invest cost(C) + Σ_r cost_r(f̄)`;
    incumbent = best (min) `UB`.
 6. Repeat from 2 until `gap = (best_UB − LB) / |best_UB| ≤ tol` or the
@@ -363,14 +378,33 @@ through to the monolithic path** under the same solve name and the same
 | Value | When | Written under the solve's name |
 |---|---|---|
 | `full` | Final solve accepted | Every table, the full handoff |
-| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572), and a later solve follows (`_later_solve_follows`) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
-| `none` | Last solve with the final solve off (W-0570) or not accepted (W-0572); or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI end-of-run skip (`is_benders and benders_results != "full"`) records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
+| `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
+| `none` | No incumbent, or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
-The dispatch-free slice cannot be the last solve's output: the output
-post-processing (`read_variables`, the `calc_*` steps) indexes the
-dispatch columns, so an investment-only table set for a Benders last solve
-is not built (4.7 candidate). Known limit of the slice: periods the
-Benders solve realizes but no later solve does have no dispatch rows.
+The slice and, as the last step, the step's `flex_data` realize no dispatch
+(`_benders_slice.without_dispatch`: `realized_dispatch` emptied), so the
+result readers treat the Benders solve as one that reports its realized
+investment periods only.  As the last step, an `invest_slice` Benders step
+makes the CLI call `write_outputs(..., last_solve_investment_only=True)`
+(with the final solve off, and for a `none` step too, W-0570).
+The slice also writes a marker of its realized investment periods
+(`_no_dispatch_periods.write_benders_marker`, `benders_no_dispatch__<solve>`
+in `output_raw/`); everything below keys on these Benders periods, never on
+a missing dispatch (a stochastic fan without a realization solve also
+realizes no dispatch, but its LP computed its investment marginal values,
+capacity-margin penalties and operation and penalty costs, and they are
+reported).  `process_outputs/_no_dispatch_periods.apply_no_dispatch_periods`
+drops the rows of the Benders periods that no solve realizes the dispatch
+of from every table outside `INVESTMENT_ONLY_OUTPUTS` and empties their
+operation and penalty cost cells; the solve label of such a period is its
+investment solve (`period_solve_labels`).  When those Benders periods are
+the run's only realized periods (no dispatch period): `read_variables` does
+not require `v_flow`, only `INVESTMENT_ONLY_OUTPUTS` run (input sets,
+costs, capacities, cohorts), the operation and penalty categories, the
+dispatch plot groups and every table with a `time` level are left out, and
+`summary_solve_text(..., investment_only=True)` writes the objective (the
+Benders upper bound) with the investment and fixed cost lines only.  A run
+without such Benders periods writes every table, empty ones too.
 
 The `--region <GROUP_NAME>` flag is a separate, filter-only entry
 point that emits a per-region input directory and exits without
@@ -414,7 +448,7 @@ conserves energy at both ends without any per-arc weights or filters.
 A unit or connection whose every balance node is coarse is a *coarse
 process* (`params._coarse.coarse_process_frames` → `processCoarse`,
 `process_coarse_step`): its flows, units online, start-ups / shut-downs,
-reserve and the direction of an exact connection have one column per
+reserve and the direction of an exclusive_mip connection have one column per
 coarse step (`model/_coarse_flows`, §3.6).  Only a process with a delay
 keeps the solve's steps (`flex_data.coarse_process_exclusions`), plus
 Benders cross-region arcs and master flows (§3.5), stochastic processes
@@ -583,9 +617,10 @@ Engine wiring:
   `_recursive_solve.py` expands the parent solve into a sequence
   ``solve_roll_0, solve_roll_1, …`` with per-roll active-time and
   realized-time lists.
-- Per-roll storage carry-over rides
-  `SolveHandoff.roll_end_state` (`solve/_handoff.py`), routed to the
-  sub-solve that continues from it by `solve/_carry_routing.py`.
+- Per-roll storage carry-over rides the roll's realized end
+  (`RealizedEnd.roll_end_state`), which the run's realized timeline
+  (`solve/_realized_timeline.py`, `state_at`) carries to the sub-solve
+  that continues from it.
 - Every roll builds its own LP: the in-process `polar_high.WarmProblem`
   is reused only for an identical sub-solve (every `FlexData` field,
   labels included, and the solver configuration), and a roll's `dt`
@@ -602,9 +637,9 @@ Schema:
 
 - `solve.contains_solves` — array of child solves run after the parent
   using the parent's realised data
-- `solve.fix_storage_periods` — periods where the parent's last
+- `solve.plans_to_lower_solve_periods` — periods where the parent's last
   storage value becomes a target for the child
-- `node.storage_nested_fix_method` — how the child handles the
+- `storage.storage_nested_method` — how the child handles the
   fix-storage target (`fix_quantity` / `fix_price` / etc.; `fix_price`
   requires `storage_state_reference_price`)
 
@@ -615,7 +650,7 @@ Engine wiring:
   nested children.
 - The parent's realised capacity / storage state rides
   `SolveHandoff.realized_cohort` / `realized_retire` /
-  `fix_storage` / `fix_storage_timesteps`.
+  `fix_storage` / `plan_timesteps`.
 - The child's preprocessing reads from `state.handoffs[parent_name]`
   (in memory; there is no disk fallback).
 
@@ -632,7 +667,7 @@ Each branch is itself a sub-solve in the chain. `solve.stochastic_branches`
 is a 4-D map that decorates affected periods with branch-suffixed
 clones (`y2025` → `y2025`, `y2025_low`, `y2025_high`). Only the
 realised branch contributes to `realized_time_lists` and
-`fix_storage_time_lists`; the other branches' LP variables exist for
+`plan_time_lists`; the other branches' LP variables exist for
 the optimisation but do not enter the realised outputs.
 
 The wiring lives in `_stochastic.StochasticSolver` (called from
@@ -692,9 +727,9 @@ features. Quick map (full text in
 - [Model parameters](../reference/index.md) — the parameters touched here:
   `solve.solve_mode`, `solve.rolling_solve_jump`,
   `solve.rolling_solve_horizon`, `solve.contains_solves`,
-  `solve.fix_storage_periods`, `solve.stochastic_branches`,
+  `solve.plans_to_lower_solve_periods`, `solve.stochastic_branches`,
   `solve.new_stepduration`, `group.new_stepduration`,
-  `group.decomposition_method`, `node.storage_nested_fix_method`.
+  `group.decomposition_method`, `storage.storage_nested_method`.
 - [How-to recipes](../how_to/index.md) — practical recipes for setting up
   Benders regions, rolling windows, nested solves, and stochastic
   branches.

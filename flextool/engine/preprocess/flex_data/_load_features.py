@@ -126,9 +126,9 @@ def _load_user_constraints(inp: Path, pss: pl.DataFrame | None, dt: pl.DataFrame
     cs_path = inp / "constraint__sense.csv"
     if not _provider_has(provider, "input/constraint__sense", cs_path):
         return [None]*12
+    # The stored senses only: a constraint without one takes the schema default, which the DB projection
+    # (params._projection.cdt_filter) applies to cdt_*, so no stored sense at all still loads the coefficients.
     cs = _provider_read(provider, "input/constraint__sense", cs_path).pipe(rename_to_axis, {"constraint":"cn"})
-    if cs.height == 0:
-        return [None]*12
     coef_path = inp / "p_process_node_constraint_flow_coeff.csv"
     flow_cstr_idx = None
     # Δ.12-drop: ``p_flow_constraint_coef`` produced authoritatively by

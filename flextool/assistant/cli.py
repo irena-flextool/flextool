@@ -27,6 +27,7 @@ import sys
 import threading
 from pathlib import Path
 
+from flextool import project_paths
 from flextool.assistant.caps import DEFAULT_PRESET, PRESETS
 from flextool.assistant.prompt import LEVELS
 from flextool.assistant.providers import PRESETS as PROVIDERS
@@ -167,6 +168,9 @@ def main(argv: list[str] | None = None, *, proto_in: int | None = None, proto_ou
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
     logging.basicConfig(stream=sys.stderr, level=logging.INFO if args.verbose else logging.WARNING,
                         format="%(levelname)s %(name)s: %(message)s")
+    # The FlexTool window's companion: on a test build it reads the project as the window does (the test build's
+    # input copies, settings and result folders); a normal build is unchanged.
+    project_paths.activate()
     if not args.mcp and not args.call:
         from flextool.assistant import chat_cli
 

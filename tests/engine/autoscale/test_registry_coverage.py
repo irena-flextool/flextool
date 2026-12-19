@@ -298,19 +298,33 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxCumulative_flow_solve_path", "minCumulative_flow_solve_path",
     "maxCumulative_flow_period", "minCumulative_flow_period",
     "maxInstant_flow", "minInstant_flow",
+    # Time windows — model/_window_rows.py passes the window flow limits and the window_total user constraints from
+    # its FLOW_FAMILIES / TOTAL_FAMILIES tables; core/_storage_holding.py builds the max holding time rows as
+    # f"storage_holding_{advance,delay,baseline}[_group]".
+    "maxWindow_flow", "minWindow_flow",
+    "process_constraint_equal_window_total", "process_constraint_less_than_window_total",
+    "process_constraint_greater_than_window_total",
+    "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
+    "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
     # Q16 (#52, #58) per-path stochastic caps — model/core/_co2.py ``_eq_co2_max_total`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.
     "co2_max_total", "co2_max_total_path",
     "ladder_tier_cap_cumulative_roll", "ladder_tier_cap_cumulative_roll_path",
+    # Built-in storage ties — model/_storage_ties.py ``_tie`` takes the family name as an argument.
+    "storageInvestTie", "storageDivestTie", "storageDivestBuiltTie", "storageExtendTie",
     # Coarse processes — model/_coarse_flows.py add_cstr writes f"{name}_coarse" (and passes the fine family's
     # name as an argument, which the literal grep above cannot see either).
-    "maxFlow", "maxFlow_negCap", "maxFlow_back", "maxOutputSum", "maxOutputSum_negCap", "conversion_indirect",
+    "maxFlow", "maxFlow_negCap", "maxFlow_back", "combinedFlowLimit", "combinedFlowLimit_coarse", "maxOutputSum",
+    "maxOutputSum_negCap", "conversion_indirect",
     "conversion_piecewise", "minInputShare", "profile_flow_upper_limit", "profile_flow_lower_limit", "profile_flow_fixed",
     "maxFlow_coarse", "maxFlow_negCap_coarse", "maxFlow_back_coarse", "maxOutputSum_coarse",
     "maxOutputSum_negCap_coarse", "conversion_indirect_coarse", "conversion_piecewise_coarse",
     "minInputShare_coarse",
     "profile_flow_upper_limit_coarse", "profile_flow_lower_limit_coarse", "profile_flow_fixed_coarse",
+    # A round_trip storage's net reserve within a profile — core/_profiles.py (and the coarse rows).
+    "profile_flow_upper_limit_reserve", "profile_flow_lower_limit_reserve", "profile_flow_upper_limit_reserve_coarse",
+    "profile_flow_lower_limit_reserve_coarse",
     # Coarse online processes — the same add_cstr with the UC class suffix before "_coarse".
     *(f"{fam}_{kind}_coarse" for fam in ("maxFlow_online", "maxFlow_back_online", "maxOutputSum_online",
                                          "minFlow_minload", "minFlow_output_floor", "maxFlow_online_shutdown",
@@ -341,6 +355,15 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     # (core._user_constraints._eq_user_constraints), the storage state profiles (core._storage_state._eq_state_profiles), the share rows of the
     # roll-end anchor / close (core._storage_state._eq_storage_roll_end).
     *(f"process_constraint_{s}_period" for s in ("equal", "less_than", "greater_than")),
+    # The rows whose free side has a compliance fee (core._user_constraints._fee_row_split →
+    # _priced_limits.family_with_fee), and their coarse rows (add_row_rule_cstr).
+    *(f"process_constraint_{s}{lvl}_with_fee_{side}{c}" for s, side in (("less_than", "below"), ("greater_than", "above"))
+      for lvl, c in (("", ""), ("", "_coarse"), ("_period", ""), ("_period_total", ""))),
+    # The deviation rows of the profiles' compliance fees (core._profile_fees.add_constraints) and the coarse rows
+    # of the flow ones (_coarse_flows.add_cstr).
+    *(f"profile_flow_fee_{side}{soft}{c}" for side in ("above", "below") for soft in ("", "_soft")
+      for c in ("", "_coarse")),
+    *(f"profile_state_fee_{side}{soft}" for side in ("above", "below") for soft in ("", "_soft")),
     "profile_state_fixed", "profile_state_lower_limit", "profile_state_upper_limit",
     "storage_state_roll_anchor_share", "storage_state_roll_close_share",
 ]

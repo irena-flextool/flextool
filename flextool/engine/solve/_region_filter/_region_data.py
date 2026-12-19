@@ -17,7 +17,12 @@ from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model._pdt_join import compute_pss_dt
 
 from flextool.engine.solve._region_filter._regions import HalfFlow
-from flextool.engine.solve._region_filter._frames import _filter_frame, _filter_param, _is_in_keep
+from flextool.engine.solve._region_filter._frames import (
+    _filter_frame,
+    _filter_param,
+    _is_in_keep,
+    filter_storage_view_fields,
+)
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
     _GROUP_LIMIT_PARAM_FIELDS,
@@ -231,6 +236,10 @@ def _build_region_data(
     new.process_profile_upper = _filter_frame(src.process_profile_upper, "p", keep_procs)
     new.process_profile_lower = _filter_frame(src.process_profile_lower, "p", keep_procs)
     new.process_profile_fixed = _filter_frame(src.process_profile_fixed, "p", keep_procs)
+    new.process_profile_priced = _filter_frame(src.process_profile_priced, "p", keep_procs)
+    for _f in ("p_process_profile_fee_above", "p_process_profile_fee_above_quantity",
+               "p_process_profile_fee_below", "p_process_profile_fee_below_quantity"):
+        setattr(new, _f, _filter_param(getattr(src, _f), "p", keep_procs))
 
     # ---- Storage / nodeState filtered to in-region nodes ----
     new.nodeState = _filter_frame(src.nodeState, "n", keep_nodes)
@@ -280,6 +289,10 @@ def _build_region_data(
     new.p_state_end = _filter_param(getattr(src, "p_state_end", None), "n", keep_nodes)
     new.p_state_existing_capacity = _filter_param(src.p_state_existing_capacity, "n", keep_nodes)
     new.p_node_availability = _filter_param(src.p_node_availability, "n", keep_nodes)
+    new.node_profile_priced = _filter_frame(src.node_profile_priced, "n", keep_nodes)
+    for _f in ("p_node_profile_fee_above", "p_node_profile_fee_above_quantity",
+               "p_node_profile_fee_below", "p_node_profile_fee_below_quantity"):
+        setattr(new, _f, _filter_param(getattr(src, _f), "n", keep_nodes))
     new.p_roll_continue_state = _filter_param(src.p_roll_continue_state, "n", keep_nodes)
     new.p_node_capacity_for_scaling = _filter_param(src.p_node_capacity_for_scaling, "n", keep_nodes)
 
@@ -303,6 +316,7 @@ def _build_region_data(
         new.group_node = src.group_node.filter(
             _is_in_keep("n", keep_nodes)
         )
+    filter_storage_view_fields(new, src, keep_nodes)
     # ---- Investment / retirement limits: this region's entities and groups only (item 286) ----
     # The region keeps the capacity columns (unitsize) of its own entities only, so another region's entity floor
     # would be a row with an empty left-hand side (0 >= the floor: infeasible) and its maximum an empty row.  A

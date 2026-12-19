@@ -37,6 +37,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
 from tests._support.coded_warnings import capture_coded
 from tests.engine._unit_db import b64, is_realization, make_db, run, utf8
 
@@ -657,7 +658,8 @@ def _node_values(shape: str, times: list, periods: list, base: dict = NODE_BASE,
             val = tmap(curve)
         else:
             val = scalar(b)
-        out.append(["node", node, param, val])
+        # A storage parameter is written on the node's storage (named as the node; data version 85).
+        out.append(["storage" if param in NODE_PARAMETERS else "node", node, param, val])
     return out
 
 

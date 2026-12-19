@@ -70,6 +70,10 @@ def _install_exception_logging() -> None:
 
 
 def main() -> None:
+    # A test build (project_paths.TEST_BUILD_TAG set) keeps its files apart from the released FlexTool's.
+    from flextool import project_paths
+    project_paths.activate()
+
     # Ensure projects directory exists and load global settings for theme
     from flextool.gui.project_utils import get_projects_dir
     from flextool.gui.settings_io import load_global_settings

@@ -1,0 +1,191 @@
+"""Data version 87 removes ``is_enabled`` (constraint and the three reserve link classes),
+``unit__inputNode.is_non_synchronous`` and ``group.share_loss_of_load`` with its value list ``load_share_type``.
+
+``is_enabled`` values become ``entity_alternative`` rows of the same entity and alternative (yes → active, no →
+inactive).  A row already there that disagrees: inactive wins (before, an entity was in the model only when both
+switches let it).  The four classes stay active by default, so an entity without a row is in the model.
+
+A database at 86 with, in alternatives B and A:
+
+* reserve link L (r/up/u/n): ``is_enabled`` no in B, yes in A → (L, B, inactive), (L, A, active);
+* reserve link M (r/up/u2/n): no in A, with an active row in A already → (M, A, inactive);
+* connection reserve link K (r/up/c/n): no in A → (K, A, inactive);
+* storage reserve link T (r/up/s/n): no in A → (T, A, inactive);
+* constraint C: no in A → (C, A, inactive);
+* constraint D: yes in A, with an inactive row in A already → (D, A, inactive) kept;
+* constraint E: no value → no row;
+* ``unit__inputNode`` (u, n0): ``is_non_synchronous`` yes and ``inertia_constant`` 2 in A → only the inertia value
+  is left;
+* group G: ``share_loss_of_load`` inflow_weighted and ``penalty_inertia`` 3000 in A → only the penalty is left, and
+  the migration names G, A and inflow_weighted (the value had no effect; sharing by demand is now automatic).
+
+After the migration: exactly those rows, no ``is_enabled`` or input-side ``is_non_synchronous`` definition, and the
+four classes active by default.  The shipped schema has none of the removed definitions.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import shutil
+
+from spinedb_api import to_database
+
+from flextool._resources import package_data_path
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import migrate_database
+
+_UNIT_RES = "reserve__upDown__unit__node"
+_CONN_RES = "reserve__upDown__connection__node"
+_STOR_RES = "reserve__upDown__storage"
+_GATED = ("constraint", _UNIT_RES, _CONN_RES, _STOR_RES)
+
+
+def _value(db, cls: str, byname: tuple, name: str, alt: str, value) -> None:
+    raw, typ = to_database(value)
+    db.add_item("parameter_value", entity_class_name=cls, entity_byname=byname, parameter_definition_name=name,
+                alternative_name=alt, value=raw, type=typ)
+
+
+def _build(path, conflict: bool) -> None:
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        db.add_item("alternative", name="A")
+        db.add_item("alternative", name="B")
+        db.add_item("scenario", name="s")
+        db.add_item("scenario_alternative", scenario_name="s", alternative_name="B", rank=1)
+        db.add_item("scenario_alternative", scenario_name="s", alternative_name="A", rank=2)
+        if conflict:
+            db.add_item("entity", entity_class_name="constraint", name="X")
+            db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("X",),
+                        alternative_name="B", active=False)
+            _value(db, "constraint", ("X",), "is_enabled", "A", "yes")
+        for cls, name in (("reserve", "r"), ("upDown", "up"), ("unit", "u"), ("unit", "u2"), ("node", "n"),
+                          ("node", "n0"), ("connection", "c"), ("storage", "s"), ("constraint", "C"),
+                          ("constraint", "D"), ("constraint", "E"), ("group", "G")):
+            if not db.get_item("entity", entity_class_name=cls, name=name):
+                db.add_item("entity", entity_class_name=cls, name=name)
+        for cls, byname in ((_UNIT_RES, ("r", "up", "u", "n")), (_UNIT_RES, ("r", "up", "u2", "n")),
+                            (_CONN_RES, ("r", "up", "c", "n")), (_STOR_RES, ("r", "up", "s")),
+                            ("unit__inputNode", ("u", "n0"))):
+            db.add_item("entity", entity_class_name=cls, entity_byname=byname)
+        _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "B", "no")
+        _value(db, _UNIT_RES, ("r", "up", "u", "n"), "is_enabled", "A", "yes")
+        _value(db, _UNIT_RES, ("r", "up", "u2", "n"), "is_enabled", "A", "no")
+        db.add_item("entity_alternative", entity_class_name=_UNIT_RES, entity_byname=("r", "up", "u2", "n"),
+                    alternative_name="A", active=True)
+        _value(db, _CONN_RES, ("r", "up", "c", "n"), "is_enabled", "A", "no")
+        _value(db, _STOR_RES, ("r", "up", "s"), "is_enabled", "A", "no")
+        _value(db, "constraint", ("C",), "is_enabled", "A", "no")
+        _value(db, "constraint", ("D",), "is_enabled", "A", "yes")
+        db.add_item("entity_alternative", entity_class_name="constraint", entity_byname=("D",),
+                    alternative_name="A", active=False)
+        _value(db, "unit__inputNode", ("u", "n0"), "is_non_synchronous", "A", "yes")
+        _value(db, "unit__inputNode", ("u", "n0"), "inertia_constant", "A", 2.0)
+        _value(db, "group", ("G",), "share_loss_of_load", "A", "inflow_weighted")
+        _value(db, "group", ("G",), "penalty_inertia", "A", 3000.0)
+        db.commit_session("v86 test data")
+
+
+def _migrated(v86_schema_db_url, tmp_path, printed: io.StringIO | None = None, conflict: bool = False) -> str:
+    path = tmp_path / "v86.sqlite"
+    shutil.copy(v86_schema_db_url.removeprefix("sqlite:///"), path)
+    with open_database_mapping(f"sqlite:///{path}") as db:
+        for cls in _GATED:
+            assert db.get_item("parameter_definition", entity_class_name=cls, name="is_enabled")
+        assert db.get_item("parameter_definition", entity_class_name="unit__inputNode", name="is_non_synchronous")
+        assert db.get_item("parameter_definition", entity_class_name="group", name="share_loss_of_load")
+    _build(path, conflict)
+    url = f"sqlite:///{path}"
+    with contextlib.redirect_stdout(printed if printed is not None else io.StringIO()):
+        migrate_database(url)
+    return url
+
+
+def test_is_enabled_values_become_entity_alternatives(v86_schema_db_url, tmp_path) -> None:
+    url = _migrated(v86_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
+        rows = {(ea["entity_class_name"], tuple(ea["entity_byname"]), ea["alternative_name"]): ea["active"]
+                for ea in db.get_items("entity_alternative") if ea["entity_class_name"] in _GATED}
+        definitions = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
+        by_default = {cls: db.get_item("entity_class", name=cls)["active_by_default"] for cls in _GATED}
+    assert rows == {
+        (_UNIT_RES, ("r", "up", "u", "n"), "B"): False,
+        (_UNIT_RES, ("r", "up", "u", "n"), "A"): True,
+        (_UNIT_RES, ("r", "up", "u2", "n"), "A"): False,
+        (_CONN_RES, ("r", "up", "c", "n"), "A"): False,
+        (_STOR_RES, ("r", "up", "s"), "A"): False,
+        ("constraint", ("C",), "A"): False,
+        ("constraint", ("D",), "A"): False,
+    }
+    assert not {(cls, "is_enabled") for cls in _GATED} & definitions
+    assert by_default == {cls: True for cls in _GATED}
+
+
+def _switch_warning(printed: io.StringIO) -> list[str]:
+    lines = printed.getvalue().splitlines()
+    """The warning's heading and its entity lines (indented)."""
+    start = [i for i, line in enumerate(lines) if line.startswith("v87: WARNING: is_enabled")]
+    if not start:
+        return []
+    out = [lines[start[0]]]
+    for line in lines[start[0] + 1:]:
+        if not line.startswith("  "):
+            break
+        out.append(line)
+    return out
+
+
+def test_switches_disagreeing_in_different_alternatives_warn(v86_schema_db_url, tmp_path) -> None:
+    """Constraint X: inactive in B by entity alternative, is_enabled yes in A; scenario s = [B, A] (A wins).
+    Before, X was off in s (B's entity alternative AND is_enabled yes); after, A's new active row wins: on.  The
+    migration completes (A gets X's active row) and prints one warning naming X, both alternatives and s.  The other
+    entities of the fixture (no switch disagreement in different alternatives, or one in the same alternative) are
+    not named."""
+    printed = io.StringIO()
+    url = _migrated(v86_schema_db_url, tmp_path, printed, conflict=True)
+    with open_database_mapping(url) as db:
+        rows = {ea["alternative_name"]: ea["active"] for ea in db.find_entity_alternatives(
+            entity_class_name="constraint") if ea["entity_byname"] == ("X",)}
+    assert rows == {"B": False, "A": True}
+    warning = _switch_warning(printed)
+    assert len(warning) == 2, printed.getvalue()
+    assert warning[1] == ("  constraint X: is_enabled yes in alternative A, inactive in alternative B; on/off changes "
+                          "in scenario(s) s")
+
+
+def test_no_disagreement_prints_no_warning(v86_schema_db_url, tmp_path) -> None:
+    printed = io.StringIO()
+    _migrated(v86_schema_db_url, tmp_path, printed)
+    assert _switch_warning(printed) == [], printed.getvalue()
+
+
+def test_input_is_non_synchronous_is_removed(v86_schema_db_url, tmp_path) -> None:
+    url = _migrated(v86_schema_db_url, tmp_path)
+    with open_database_mapping(url) as db:
+        assert not db.get_item("parameter_definition", entity_class_name="unit__inputNode",
+                               name="is_non_synchronous")
+        assert db.get_item("parameter_definition", entity_class_name="unit__outputNode", name="is_non_synchronous")
+        values = {pv["parameter_definition_name"] for pv in db.get_items("parameter_value")
+                  if pv["entity_class_name"] == "unit__inputNode"}
+    assert values == {"inertia_constant"}
+
+
+def test_share_loss_of_load_is_removed(v86_schema_db_url, tmp_path) -> None:
+    printed = io.StringIO()
+    url = _migrated(v86_schema_db_url, tmp_path, printed)
+    with open_database_mapping(url) as db:
+        assert not db.get_item("parameter_definition", entity_class_name="group", name="share_loss_of_load")
+        assert not db.get_item("parameter_value_list", name="load_share_type")
+        values = {pv["parameter_definition_name"] for pv in db.get_items("parameter_value")
+                  if pv["entity_class_name"] == "group"}
+    assert values == {"penalty_inertia"}
+    notice = [line for line in printed.getvalue().splitlines() if line.startswith("v87: group.share_loss_of_load")]
+    assert len(notice) == 1 and "G [A] inflow_weighted" in notice[0], printed.getvalue()
+
+
+def test_the_schema_has_no_removed_definition() -> None:
+    schema = json.loads(package_data_path("schemas/spinedb_schema.json").read_text(encoding="utf-8"))
+    removed = {(cls, "is_enabled") for cls in _GATED} | {("unit__inputNode", "is_non_synchronous"),
+                                                         ("group", "share_loss_of_load")}
+    assert not removed & {(r[0], r[1]) for r in schema["parameter_definitions"]}
+    assert not removed & {(r[0], r[1]) for r in schema["parameter_types"]}

@@ -88,7 +88,6 @@ def _values(unit_level: str | None = None) -> list:
             ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
             ["reserve__upDown__group", grp, "reservation", _f(10.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "is_enabled", _s("yes")],
             ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
             ["reserve__upDown__unit__node", key, "reliability", _f(1.0)],
             [out, ["gi", "elec"], "inertia_constant", _f(2.0)],
@@ -98,7 +97,7 @@ def _values(unit_level: str | None = None) -> list:
             [out, ["gp", "elec"], "ramp_speed_down", _f(0.5)]]
     for u in UNITS:
         vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "efficiency", _f(0.5)],
-                 ["unit", u, "startup_method", _s("integer_fix_in_uc")]]
+                 ["unit", u, "startup_method", _s("integer")]]
     if unit_level is not None:
         vals.append(["solve", SOLVE, "reduce_unit_detail_method", _s(unit_level)])
     return vals
@@ -224,7 +223,7 @@ def _two_solves(tmp_path_factory, level_b: str):
             ["unit", "g2", "startup_cost", _f(10.0)], ["unit", "g2", "efficiency", _f(0.4)]]
     for u in ("g1", "g2"):
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
-        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer_fix_in_uc")]]
+        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer")]]
     for solve, ts, period in (("sA", "tsA", "p2020"), ("sB", "tsB", "p2025")):
         vals += [["solve", solve, "period_timeset",
                   b64({"index_type": "str", "index_name": "period", "data": [[period, ts]]}, "map")],
@@ -306,6 +305,8 @@ CONSUMERS: dict[str, set[str]] = {
     "_group_slack:_eq_inertia": {"inertia"},
     "_group_slack:_eq_non_sync": {"min_load_efficiency"},
     "_non_anticipativity:_add_online_ties": {"non_anticipativity"},
+    # A stochastic planning stage leaves its fixed cells (p_fix_online) out of the units-online ties.
+    "_non_anticipativity:_add_market_ties": {"non_anticipativity"},
     "_online:add_variables": {"online_model"},
     "_online:uc_classes": {"online_model"},
     "_online:_online_set": {"online_model"},
@@ -334,6 +335,10 @@ CONSUMERS: dict[str, set[str]] = {
     "core:_startup_draw": {"startup_energy"},
     "core:_validate_startup_inputs": {"validation"},
     "core:_eq_user_constraints": {"user_constraint"},
+    # The realised part of a window_total / period_total constraint (the carry): its online terms evaluated at the
+    # solution, only of the constraints the solve writes (_window_rows.constraint_lengths), which keep their units online as above; a
+    # constraint the level leaves out hands on nothing (test_window_limits C10).
+    "_window_rows_handoff:constraint_values": {"user_constraint"},
     "core:_obj_variable_cost": {"min_load_efficiency"},
     "core:_obj_startup_cost": {"startup_cost"},
     "core:_max_flow_rhs": {"min_load_efficiency"},
@@ -408,7 +413,7 @@ def _margin_step(tmp_path_factory):
     for u, src, sink, cap in (("gf", "fuel", "elec", 400.0), ("gb", "elec", "h2", 100.0)):
         ents += [["unit", u, None], ["unit__inputNode", [u, src], None], ["unit__outputNode", [u, sink], None]]
         vals += [["unit", u, "existing", _f(cap)], ["unit", u, "efficiency", _f(0.5)],
-                 ["unit", u, "startup_method", _s("integer_fix_in_uc")]]
+                 ["unit", u, "startup_method", _s("integer")]]
     steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="ou_margin", values=vals, base_chain=["init"],
                                   entities=ents)
     assert len(steps) == 1, list(steps)
@@ -477,7 +482,7 @@ def _chain(tmp_path_factory, alt: str, level_a: str, level_b: str):
             ["unit__outputNode", ["g2", "elec"], "ramp_speed_down", _f(0.5)]]
     for u in ("g1", "g2"):
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
-        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer_fix_in_uc")]]
+        vals += [["unit", u, "existing", _f(100.0)], ["unit", u, "startup_method", _s("integer")]]
     for solve, ts, level in (("sA", "tsA", level_a), ("sB", "tsB", level_b)):
         vals += [["solve", solve, "period_timeset",
                   b64({"index_type": "str", "index_name": "period", "data": [["p2020", ts]]}, "map")],
@@ -496,7 +501,7 @@ def test_a_kept_unit_keeps_its_online_cells_when_every_carried_unit_is_pruned(tm
     sB integers_min_limits prunes g1 and keeps g2.  sB's online cells of g2 have values, g1's are empty; sA's of
     g1 have values, g2's are empty.  g2's carried ramp flow starts cold in sB (sA left g2 out)."""
     steps, wf, scen = _chain(tmp_path_factory, "ou_chain", "integers_ramps", "integers_min_limits")
-    assert steps["sA"].handoff.online_left_out == frozenset({"g2"})
+    assert steps["sA"].realized_end.online_left_out == frozenset({"g2"})
     fb = steps["sB"].flex_data
     assert fb.process_online["p"].cast(pl.Utf8).to_list() == ["g2"]
     assert "online" not in fb.reduced_output_features
@@ -582,17 +587,17 @@ def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
             ["reserve__upDown__group", grp, "reserve_method", _s("timeseries_only")],
             ["reserve__upDown__group", grp, "reservation", _f(20.0)],
             ["reserve__upDown__group", grp, "penalty_reserve", _f(1000.0)],
-            ["reserve__upDown__unit__node", key, "is_enabled", _s("yes")],
             ["reserve__upDown__unit__node", key, "max_share", _f(1.0)],
             ["reserve__upDown__unit__node", key, "reliability", _f(1.0)],
             ["connection", "c", "existing", _f(50.0)], ["connection", "c", "efficiency", _f(0.95)],
-            ["connection", "c", "startup_method", _s("no_startup" if "c" in no_startup else "integer_fix_in_uc")]]
+            ["connection", "c", "startup_method", _s("no_startup" if "c" in no_startup else "integer")]]
     units = dict(OPT_UNITS)
     if variant == "invest":
         units["ge"] = (OPT_GE_EXISTING, 0.3, [["invest_max_total", 100.0], ["invest_cost", 1.0],
                                               ["lifetime_technical", 30.0],
                                               ["discount_rate", 0.05]])
         vals += [["unit", "ge", "invest_method", _s("invest_total")],
+                 ["unit", "ge", "lifetime_method", _s("reinvest_automatic")],  # the default before data version 86
                  ["solve", SOLVE, "invest_periods", periods], ["solve", SOLVE, "realized_invest_periods", periods]]
     if variant == "chp":
         units["gf"] = (60.0, 0.25, [])
@@ -602,7 +607,7 @@ def _opt_model(level: str, no_startup: tuple[str, ...], variant: str = "base"):
     for u, (cap, eff, extra) in units.items():
         ents += [["unit", u, None], ["unit__inputNode", [u, "fuel"], None], ["unit__outputNode", [u, "elec"], None]]
         vals += [["unit", u, "existing", _f(cap)], ["unit", u, "efficiency", _f(eff)],
-                 ["unit", u, "startup_method", _s("no_startup" if u in no_startup else "integer_fix_in_uc")]]
+                 ["unit", u, "startup_method", _s("no_startup" if u in no_startup else "integer")]]
         vals += [["unit", u, name, _f(v)] for name, v in extra]
     return vals, ents
 

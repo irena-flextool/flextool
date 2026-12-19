@@ -1,15 +1,15 @@
 import pandas as pd
 
 from flextool.process_outputs._annualize import annualize_dt_to_d
+from flextool.process_outputs._solver_noise import snap_within
 
 
-def _with_startup_draws(node_to_unit: pd.DataFrame, r, s) -> "tuple[pd.DataFrame, pd.MultiIndex]":
+def _with_startup_draws(node_to_unit: pd.DataFrame, draw, s) -> "tuple[pd.DataFrame, pd.MultiIndex]":
     """``(node_to_unit with the units' start-up input draws, the (process, node) of the startup_only draws)``.
 
     The draw (``r.startup_draw_dt``, unit__inputNode.startup_input_method) is energy the unit takes from the node,
     as in nodeBalance_eq: added to the flow of a startup_and_input arc, its own column for a startup_only arc
     (which has no flow and no row in the arc sets)."""
-    draw = getattr(r, 'startup_draw_dt', None)
     empty = pd.MultiIndex.from_tuples([], names=['process', 'node'])
     if draw is None or len(draw.columns) == 0:
         return node_to_unit, empty
@@ -22,6 +22,69 @@ def _with_startup_draws(node_to_unit: pd.DataFrame, r, s) -> "tuple[pd.DataFrame
     out = node_to_unit.add(draw, fill_value=0.0)
     out.columns = out.columns.set_names(['process', 'node'])
     return out, pd.MultiIndex.from_tuples(list(only), names=['process', 'node'])
+
+
+def _unit_sides(flows: pd.DataFrame, draw, s) -> "tuple[pd.DataFrame, pd.DataFrame, pd.MultiIndex]":
+    """``(unit → node, node → unit with the start-up draws, the startup_only draws)`` of the units in *flows*
+    (``r.flow_dt`` or its floors ``r.flow_floor_dt``, with *draw* the matching start-up draws), (process, node)
+    columns."""
+    unit_flows = flows[flows.columns[flows.columns.get_level_values('process').isin(s.process_unit)]]
+    unit_to_node = unit_flows[unit_flows.columns[unit_flows.columns.droplevel('source').isin(s.process_sink)]]
+    node_to_unit = unit_flows[unit_flows.columns[unit_flows.columns.droplevel('sink').isin(s.process_source)]]
+    unit_to_node.columns = unit_to_node.columns.droplevel('source')
+    node_to_unit.columns = node_to_unit.columns.droplevel('sink')
+    unit_to_node.columns.names = ['process', 'node']
+    node_to_unit.columns.names = ['process', 'node']
+    node_to_unit, startup_only = _with_startup_draws(node_to_unit, draw, s)
+    return unit_to_node, node_to_unit, startup_only
+
+
+def _aggregate_sides(unit_to_node: pd.DataFrame, node_to_unit: pd.DataFrame, startup_only, par, s):
+    """``(unit → group positive, negative, group → unit positive, negative)``: the flows of the dispatch groups'
+    unit aggregates (``nodeGroupDispatch__processGroup__…``), split by the sign of the unit size, (group,
+    group_aggregate) columns."""
+    unit_to_group_set = s.nodeGroupDispatch__processGroup__process__unit__to_node.droplevel('unit')
+    group_agg_sets = unit_to_node.columns.join(unit_to_group_set, how='inner')
+    unit_to_group_selected = unit_to_node[group_agg_sets.droplevel(['group', 'group_aggregate'])]
+    unit_to_group_selected.columns = group_agg_sets
+    negatives = (par.entity_unitsize[unit_to_group_selected.columns.get_level_values('process')] < 0).values
+    u2g_neg = unit_to_group_selected[unit_to_group_selected.columns[negatives]]
+    u2g_pos = unit_to_group_selected[unit_to_group_selected.columns[~negatives]]
+
+    group_to_unit_set = _with_startup_only_rows(
+        s.nodeGroupDispatch__processGroup__process__node__to_unit.droplevel('unit'), startup_only, s, aggregate=True)
+    group_agg_sets = node_to_unit.columns.join(group_to_unit_set, how='inner')
+    group_to_unit_selected = node_to_unit[group_agg_sets.droplevel(['group', 'group_aggregate'])]
+    group_to_unit_selected.columns = group_agg_sets
+    negatives = (par.entity_unitsize[group_to_unit_selected.columns.get_level_values('process')] < 0).values
+    g2u_neg = group_to_unit_selected[group_to_unit_selected.columns[negatives]]
+    g2u_pos = group_to_unit_selected[group_to_unit_selected.columns[~negatives]]
+
+    def _sum(frame: pd.DataFrame) -> pd.DataFrame:
+        return frame.T.groupby(level=['group', 'group_aggregate']).sum().T
+    return _sum(u2g_pos), _sum(u2g_neg), _sum(g2u_pos), _sum(g2u_neg)
+
+
+def _loss_sides(unit_to_node: pd.DataFrame, node_to_unit: pd.DataFrame, startup_only, s):
+    """``(node → unit, unit → node)`` of the units wholly inside a dispatch group (its internal losses), (group,
+    process, node) columns."""
+    losses_set = s.nodeGroupDispatch__process_fully_inside
+    group_losses_sets_node_to_unit = losses_set.join(node_to_unit.columns, how='inner')
+    if len(startup_only) and len(group_losses_sets_node_to_unit):
+        # A startup_only draw is an internal loss of a group only at a node of the group.
+        only = set(startup_only)
+        sets = group_losses_sets_node_to_unit
+        keep = [(p, n) not in only or (g, n) in s.group_node
+                for g, p, n in zip(sets.get_level_values('group'), sets.get_level_values('process'),
+                                   sets.get_level_values('node'))]
+        group_losses_sets_node_to_unit = sets[keep]
+    group_losses_sets_unit_to_node = losses_set.join(unit_to_node.columns, how='inner')
+
+    node_to_unit_filtered = node_to_unit[group_losses_sets_node_to_unit.droplevel('group')]
+    unit_to_node_filtered = unit_to_node[group_losses_sets_unit_to_node.droplevel('group')]
+    node_to_unit_filtered.columns = group_losses_sets_node_to_unit
+    unit_to_node_filtered.columns = group_losses_sets_unit_to_node
+    return node_to_unit_filtered, unit_to_node_filtered
 
 
 def _startup_only_aggregators(s, p: str) -> list:
@@ -134,18 +197,9 @@ def compute_group_flows(par, s, v, r) -> None:
         r.nodeGroupDispatch_Internal_connection_losses__d = pd.DataFrame()
 
     # --- Group unit flows ---
-
-    unit_flows = r.flow_dt[r.flow_dt.columns[r.flow_dt.columns.get_level_values('process').isin(s.process_unit)]]
-
-    unit_to_node = unit_flows[unit_flows.columns[unit_flows.columns.droplevel('source').isin(s.process_sink)]]
-    node_to_unit = unit_flows[unit_flows.columns[unit_flows.columns.droplevel('sink').isin(s.process_source)]]
-
-    unit_to_node.columns = unit_to_node.columns.droplevel('source')
-    node_to_unit.columns = node_to_unit.columns.droplevel('sink')
-
-    unit_to_node.columns.names = ['process', 'node']
-    node_to_unit.columns.names = ['process', 'node']
-    node_to_unit, startup_only = _with_startup_draws(node_to_unit, r, s)
+    # The flows and, for the differences below, their floors (_solver_noise), through the same selections.
+    unit_to_node, node_to_unit, startup_only = _unit_sides(r.flow_dt, getattr(r, 'startup_draw_dt', None), s)
+    floor_to_node, floor_to_unit, _ = _unit_sides(r.flow_floor_dt, getattr(r, 'startup_draw_floor_dt', None), s)
 
     unit_to_node_set = s.nodeGroupDispatch__process__unit__to_node_Not_in_aggregate.droplevel('unit')
     group_sets = unit_to_node.columns.join(unit_to_node_set, how='inner')
@@ -163,53 +217,26 @@ def compute_group_flows(par, s, v, r) -> None:
     r.nodeGroupDispatch__unit_to_node_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__unit_to_node_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
     r.nodeGroupDispatch__node_to_unit_not_in_aggregate__d = annualize_dt_to_d(r.nodeGroupDispatch__node_to_unit_not_in_aggregate__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 
-    unit_to_group_set = s.nodeGroupDispatch__processGroup__process__unit__to_node.droplevel('unit')
-    group_agg_sets = unit_to_node.columns.join(unit_to_group_set, how='inner')
-    unit_to_group_selected = unit_to_node[group_agg_sets.droplevel(['group', 'group_aggregate'])]
-    unit_to_group_selected.columns = group_agg_sets
-    negatives = (par.entity_unitsize[unit_to_group_selected.columns.get_level_values('process')] < 0).values
-    unit_to_group_selected_negative = unit_to_group_selected[unit_to_group_selected.columns[negatives]]
-    unit_to_group_selected_positive = unit_to_group_selected[unit_to_group_selected.columns[~negatives]]
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group_positive__dt = unit_to_group_selected_positive.T.groupby(level=['group', 'group_aggregate']).sum().T
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group_negative__dt = unit_to_group_selected_negative.T.groupby(level=['group', 'group_aggregate']).sum().T
+    u2g_pos, u2g_neg, g2u_pos, g2u_neg = _aggregate_sides(unit_to_node, node_to_unit, startup_only, par, s)
+    f_u2g_pos, f_u2g_neg, f_g2u_pos, f_g2u_neg = _aggregate_sides(floor_to_node, floor_to_unit, startup_only, par, s)
+    r.nodeGroupDispatch__group_aggregate_Unit_to_group_positive__dt = u2g_pos
+    r.nodeGroupDispatch__group_aggregate_Unit_to_group_negative__dt = u2g_neg
+    r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt = g2u_pos
+    r.nodeGroupDispatch__group_aggregate_Group_to_unit_negative__dt = g2u_neg
 
-    group_to_unit_set = _with_startup_only_rows(
-        s.nodeGroupDispatch__processGroup__process__node__to_unit.droplevel('unit'), startup_only, s, aggregate=True)
-    group_agg_sets = node_to_unit.columns.join(group_to_unit_set, how='inner')
-    group_to_unit_selected = node_to_unit[group_agg_sets.droplevel(['group', 'group_aggregate'])]
-    group_to_unit_selected.columns = group_agg_sets
-    negatives = (par.entity_unitsize[group_to_unit_selected.columns.get_level_values('process')] < 0).values
-    group_to_unit_selected_negative = group_to_unit_selected[group_to_unit_selected.columns[negatives]]
-    group_to_unit_selected_positive = group_to_unit_selected[group_to_unit_selected.columns[~negatives]]
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt = group_to_unit_selected_positive.T.groupby(level=['group', 'group_aggregate']).sum().T
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit_negative__dt = group_to_unit_selected_negative.T.groupby(level=['group', 'group_aggregate']).sum().T
-
-    r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt = r.nodeGroupDispatch__group_aggregate_Unit_to_group_positive__dt.sub(
-        r.nodeGroupDispatch__group_aggregate_Group_to_unit_negative__dt, fill_value=0.0)
-    r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt = r.nodeGroupDispatch__group_aggregate_Group_to_unit_positive__dt.sub(
-        r.nodeGroupDispatch__group_aggregate_Unit_to_group_negative__dt, fill_value=0.0)
+    # Net aggregates and internal losses are differences of flows: 0 within the floors of the flows.
+    r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt = snap_within(
+        u2g_pos.sub(g2u_neg, fill_value=0.0), f_u2g_pos.add(f_g2u_neg, fill_value=0.0))
+    r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt = snap_within(
+        g2u_pos.sub(u2g_neg, fill_value=0.0), f_g2u_pos.add(f_u2g_neg, fill_value=0.0))
 
     r.nodeGroupDispatch__group_aggregate_Group_to_unit__d = annualize_dt_to_d(r.nodeGroupDispatch__group_aggregate_Group_to_unit__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
     r.nodeGroupDispatch__group_aggregate_Unit_to_group__d = annualize_dt_to_d(r.nodeGroupDispatch__group_aggregate_Unit_to_group__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 
-    losses_set = s.nodeGroupDispatch__process_fully_inside
-    group_losses_sets_node_to_unit = losses_set.join(node_to_unit.columns, how='inner')
-    if len(startup_only) and len(group_losses_sets_node_to_unit):
-        # A startup_only draw is an internal loss of a group only at a node of the group.
-        only = set(startup_only)
-        sets = group_losses_sets_node_to_unit
-        keep = [(p, n) not in only or (g, n) in s.group_node
-                for g, p, n in zip(sets.get_level_values('group'), sets.get_level_values('process'),
-                                   sets.get_level_values('node'))]
-        group_losses_sets_node_to_unit = sets[keep]
-    group_losses_sets_unit_to_node = losses_set.join(unit_to_node.columns, how='inner')
-
-    node_to_unit_filtered = node_to_unit[group_losses_sets_node_to_unit.droplevel('group')]
-    unit_to_node_filtered = unit_to_node[group_losses_sets_unit_to_node.droplevel('group')]
-    node_to_unit_filtered.columns = group_losses_sets_node_to_unit
-    unit_to_node_filtered.columns = group_losses_sets_unit_to_node
-
-    unit_losses_dt = node_to_unit_filtered.sub(unit_to_node_filtered, axis=1, fill_value=0.0)
+    node_to_unit_filtered, unit_to_node_filtered = _loss_sides(unit_to_node, node_to_unit, startup_only, s)
+    floor_to_unit_filtered, floor_to_node_filtered = _loss_sides(floor_to_node, floor_to_unit, startup_only, s)
+    unit_losses_dt = snap_within(node_to_unit_filtered.sub(unit_to_node_filtered, fill_value=0.0),
+                                 floor_to_unit_filtered.add(floor_to_node_filtered, fill_value=0.0))
     r.nodeGroupDispatch_Internal_unit_losses__dt = unit_losses_dt
     r.nodeGroupDispatch_Internal_unit_losses__d = annualize_dt_to_d(r.nodeGroupDispatch_Internal_unit_losses__dt, par.timestep_weight, par.complete_period_share_of_year, step_duration)
 

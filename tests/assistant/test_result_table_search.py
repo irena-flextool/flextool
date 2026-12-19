@@ -15,7 +15,7 @@ import pytest
 from flextool.assistant.registry import call_tool
 from flextool.assistant.results import _catalog
 
-CAPACITY = ["unit_capacity_ed_p", "connection_capacity_ed_p", "node_capacity_ed_p"]
+CAPACITY = ["unit_capacity_ed_p", "connection_capacity_ed_p", "storage_capacity_ed_p"]
 SYSTEM_COSTS = ["annualized_costs_d_p", "costs_discounted_p_", "costs_discounted_d_p", "costs_dt_p"]
 UNSERVED = ["node_slack_up_d_e", "node_slack_up_dt_e", "node_d_ep"]
 
@@ -34,7 +34,7 @@ def _stems(query: str, n: int = 8) -> list[str]:
     ("capacity", CAPACITY),
     # Another word of the question that names a table of the group puts it first.
     ("connection capacity", ["connection_capacity_ed_p"]),
-    ("storage capacity", ["node_capacity_ed_p"]),
+    ("storage capacity", ["storage_capacity_ed_p"]),
     ("unserved energy", UNSERVED),
     ("loss of load", UNSERVED),
     ("not served demand", UNSERVED),
@@ -50,13 +50,13 @@ def _stems(query: str, n: int = 8) -> list[str]:
     ("unit cost", ["cost_unit_annualized_d_ec", "cost_unit_discounted_d_ec"]),
     # Asking for duals: no penalty.
     ("dual", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
-              "dual_invest_effective_node_d_e"]),
+              "dual_invest_effective_storage_d_e"]),
     ("marginal value of investment", ["dual_invest_effective_connection_d_e", "dual_invest_effective_unit_d_e",
-                                      "dual_invest_effective_node_d_e"]),
+                                      "dual_invest_effective_storage_d_e"]),
     # No-regression pins: no synonym, no preference, no dual table near the top.
     ("nodal energy price", ["node_prices_dt_e"]),
     ("co2 price", ["co2_price_period_d_g", "co2_price_total_d_g"]),
-    ("emissions", ["CO2__", "CO2_d_g", "process_co2_d_eee"]),
+    ("emissions", ["CO2__", "CO2_d_g", "CO2_d", "process_co2_d_eee"]),
     ("slack", ["nodeGroup_slack_inertia_dt_g", "node_slack_down_dt_e", "node_slack_up_dt_e"]),
     ("curtailment", ["unit_curtailment_share_outputNode_d_ee", "unit_curtailment_outputNode_dt_ee"]),
 ])
@@ -66,9 +66,9 @@ def test_the_main_tables_come_first(query: str, first: list[str]) -> None:
 
 def test_dual_tables_rank_below_the_capacity_tables_on_invest() -> None:
     """Without dual, marginal or shadow in the question a dual table's score is halved: "invest" lists the three
-    capacity tables, then the duals (before: only the duals)."""
-    stems = _stems("invest", 6)
-    assert stems[:3] == CAPACITY and all(s.startswith("dual_") for s in stems[3:6])
+    capacity tables, then the built-in storages' flow capacity table, then the duals (before: only the duals)."""
+    stems = _stems("invest", 7)
+    assert stems[:4] == [*CAPACITY, "storage_flow_capacity_ed_p"] and all(s.startswith("dual_") for s in stems[4:7])
 
 
 def test_the_tool_lists_the_preferred_tables(ctx) -> None:

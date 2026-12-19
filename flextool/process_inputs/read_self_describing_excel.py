@@ -26,10 +26,15 @@ logger = logging.getLogger(__name__)
 # Keywords recognised in the definition column (row labels)
 # ---------------------------------------------------------------------------
 
+# The row of a ladder sheet (price / quantity columns) naming its parameter (``fee_above``): fee names repeat across
+# classes and sheet names are cut at 31 characters.  Workbooks of 4.8 and earlier lack it (sheet name = parameter).
+LADDER_ROW = "ladder"
+
 ROW_KEYWORDS = frozenset({
     "description",
     "unit",  # the units row of an export with --units-row (content ignored, like the description)
     "index name",  # per-column index names on a sheet whose parameters' indexes differ
+    LADDER_ROW,
     "data type",
     "parameter",
     "alternative",
@@ -111,6 +116,9 @@ class SheetMetadata:
     # Index names per data column (an ``index name`` row); a column without one uses ``index_name``
     index_names: dict[int, str] = field(default_factory=dict)
 
+    # The parameter a ladder sheet's price / quantity columns belong to (its ``ladder`` row), or None
+    ladder_parameter: str | None = None
+
     # Parsed entity class definitions
     entity_classes: list[EntityClassDef] = field(default_factory=list)
 
@@ -142,10 +150,12 @@ class SheetMetadata:
     # Whether this is a transposed (timeseries-style) sheet
     is_transposed: bool = False
 
-    # For transposed: row indices for alternative, parameter, entity
+    # For transposed: row indices for alternative, parameter, entity (its first dimension; the rows after it hold
+    # the other dimensions) and the filter (merged classes, ``filter_map``)
     alt_row: int | None = None
     param_row: int | None = None
     entity_row: int | None = None
+    filter_row: int | None = None
     index_col_transposed: int | None = None  # column with index values (usually 0)
 
     # Whether this is a stochastic (_s) sheet — a transposed sheet whose
@@ -474,12 +484,8 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
             meta.param_cols[c] = val
 
     # --- Parse crossing point for defaults ---
-    # NOTE: kept defensively — the current exporter ALWAYS writes a
-    # parameter name into every right-of-crossing header cell, so the
-    # back-fill loop below is dead code on writer-generated files.  It
-    # remains in place to keep hand-edited sheets (where the user relies
-    # on the crossing's ``parameter: <default>`` to label an empty
-    # column) loadable.  If the exporter contract changes, revisit.
+    # The exporter names every parameter column; a hand-edited sheet may label empty columns by the crossing's
+    # ``parameter: <default>``.
     keyword, default = _parse_default_value(crossing_val)
     if keyword.lower() == "parameter" and default:
         meta.default_parameter = default
@@ -508,6 +514,13 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
                 name = _cell_value(ws, r, c)
                 if name:
                     meta.index_names[c] = name
+
+        elif kw_lower == LADDER_ROW:
+            names = {_cell_value(ws, r, c) for c in meta.param_cols} - {""}
+            if len(names) > 1:
+                raise ValueError(f"Sheet '{ws.title}': the {LADDER_ROW} row names more than one parameter: "
+                                 f"{', '.join(sorted(names))}.")
+            meta.ladder_parameter = names.pop() if names else None
 
         elif kw_lower == "data type":
             if default_val:
@@ -621,6 +634,8 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
         elif vl.startswith("entity"):
             meta.entity_row = r
             meta.entity_classes = _parse_entity_def(val)
+        elif vl.startswith("filter"):
+            meta.filter_row, meta.filter_map = r, _parse_filter_def(val)
 
     # Read per-column data types (one per transposed data column, C+).
     if datatype_row is not None:
@@ -639,7 +654,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 
     # Determine data start row (row after last metadata row)
     metadata_rows = [
-        r for r in [meta.alt_row, meta.param_row, meta.entity_row, datatype_row, default_row, index_name_row]
+        r for r in [meta.alt_row, meta.param_row, *_entity_rows(meta, ws, label_col), datatype_row, default_row, index_name_row]
         if r is not None
     ]
     if metadata_rows:
@@ -827,13 +842,15 @@ def parse_stochastic_sheet_metadata(ws: Worksheet, def_col: int) -> SheetMetadat
         elif vl.startswith("entity"):
             meta.entity_row = r
             meta.entity_classes = _parse_entity_def(val)
+        elif vl.startswith("filter"):
+            meta.filter_row, meta.filter_map = r, _parse_filter_def(val)
 
     if triplet_dtype:
         meta.default_data_type = triplet_dtype.lower()
 
     # Data rows start after the last header (role) row.
     role_rows = [
-        r for r in (meta.alt_row, meta.param_row, meta.entity_row)
+        r for r in (meta.alt_row, meta.param_row, *_entity_rows(meta, ws, def_col))
         if r is not None
     ]
     meta.data_start_row = (max(role_rows) + 1) if role_rows else def_col + 1
@@ -856,11 +873,6 @@ def _extract_stochastic(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     max_col = ws.max_column or 1
     def_col = meta.def_col
 
-    entity_class = meta.entity_classes[0] if meta.entity_classes else None
-    if entity_class is None:
-        return data
-
-    n_dims = len(entity_class.dimensions)
     leaf_dtype = meta.default_data_type or "string"
 
     for c in range(def_col + 1, max_col):
@@ -868,32 +880,12 @@ def _extract_stochastic(ws: Worksheet, meta: SheetMetadata) -> SheetData:
         pname = (
             _cell_value(ws, meta.param_row, c) if meta.param_row is not None else None
         )
-        ent_name = (
-            _cell_value(ws, meta.entity_row, c) if meta.entity_row is not None else None
-        )
         if not pname and meta.default_parameter:
             pname = meta.default_parameter
-        if not alt or not ent_name or not pname:
+        entity = _column_entity(ws, meta, c)
+        if not alt or entity is None or not pname:
             continue
-
-        # The entity header carries only the FIRST dimension element for a
-        # multi-dim class (the writer emits ``byname[0]``).  Stochastic
-        # params in the schema are single-dimension (profile, node, …); a
-        # multi-dim header would be ambiguous, so we only build a byname we
-        # can trust.
-        if n_dims == 1:
-            entity_byname: tuple[str, ...] = (ent_name,)
-        else:
-            # Reaching here means a multi-dim class was routed onto an _s
-            # sheet whose header can't carry the full byname — surface it
-            # rather than silently fabricating a wrong entity.
-            logger.warning(
-                "Sheet '%s' col %d: stochastic sheet for multi-dim class "
-                "%r cannot recover the full entity byname from a single "
-                "header value %r; skipping column.",
-                meta.sheet_name, c + 1, entity_class.class_name, ent_name,
-            )
-            continue
+        entity_class, entity_byname = entity
 
         for r in range(meta.data_start_row, max_row):
             val = _cell_value(ws, r, c)
@@ -1027,30 +1019,15 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
     max_row = _actual_max_row(ws)
 
-    # Find entity element columns (columns in definition row between entity def and first
-    # non-structural column).  These are the dimension name columns.
-    for c in sorted(meta.col_defs.keys()):
-        defn = meta.col_defs[c].lower()
-        if not (defn == "alternative" or defn.startswith("entity") or
-                defn.startswith("filter") or defn.startswith("index")):
-            continue
-        if defn == "alternative" or defn.startswith("filter") or defn.startswith("index"):
-            continue
-        # This is an entity-related column but not the entity def itself
-        # Actually, the entity def column has the "entity:" prefix.
-        # The dimension columns follow it and have plain dimension names.
-
-    # Simpler approach: entity def column + subsequent dimension columns
-    # are identified from the entity_classes definitions.
-    # The entity column index is the one with "entity:" in col_defs.
+    # The entity def column ("entity:" in col_defs) and the dimension columns after it (as many as the
+    # entity_classes definitions have dimensions) name the entity.
     entity_col: int | None = None
     for c, defn in meta.col_defs.items():
         if defn.lower().startswith("entity"):
             entity_col = c
             break
 
-    # Dimension element columns follow the entity column
-    # Their count = max dimensions across entity classes
+    # Dimension element columns follow the entity column, as many as the most dimensions of its classes
     if meta.entity_classes:
         max_dims = max(len(ec.dimensions) for ec in meta.entity_classes)
     else:
@@ -1097,23 +1074,9 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
             continue
 
         # Determine entity class for this row (using filter if present)
-        if meta.filter_col is not None and meta.filter_map and len(meta.entity_classes) > 1:
-            filter_val = _cell_value(ws, r, meta.filter_col)
-            entity_class = None
-            for ec in meta.entity_classes:
-                pattern = meta.filter_map.get(ec.class_name, "")
-                if pattern and re.match(pattern, filter_val):
-                    entity_class = ec
-                    break
-            if entity_class is None:
-                logger.warning(
-                    "Sheet '%s' row %d: filter value '%s' didn't match any entity class",
-                    meta.sheet_name, r + 1, filter_val,
-                )
-                continue
-        elif meta.entity_classes:
-            entity_class = meta.entity_classes[0]
-        else:
+        filter_val = _cell_value(ws, r, meta.filter_col) if meta.filter_col is not None else None
+        entity_class = _filtered_class(meta, filter_val, f"row {r + 1}")
+        if entity_class is None:
             continue
 
         # Read index value (for periodic/map sheets)
@@ -1259,6 +1222,55 @@ def _extract_link(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     return data
 
 
+def _filtered_class(meta: SheetMetadata, filter_val: str | None, where: str) -> EntityClassDef | None:
+    """The entity class of a row (column) of a sheet: the one whose ``filter_map`` pattern *filter_val* matches
+    when the sheet merges several classes, else its only class."""
+    if filter_val is not None and meta.filter_map and len(meta.entity_classes) > 1:
+        for ec in meta.entity_classes:
+            pattern = meta.filter_map.get(ec.class_name, "")
+            if pattern and re.match(pattern, filter_val):
+                return ec
+        logger.warning("Sheet '%s' %s: filter value '%s' didn't match any entity class",
+                       meta.sheet_name, where, filter_val)
+        return None
+    return meta.entity_classes[0] if meta.entity_classes else None
+
+
+def _entity_rows(meta: SheetMetadata, ws: Worksheet | None = None, label_col: int = 0) -> list[int]:
+    """The header rows of a transposed sheet that name the entity: one per dimension from the entity row on, and
+    the filter row.  With *ws*, each further dimension row must be labelled with its dimension's name in *label_col*
+    (a sheet of FlexTool 4.8 or earlier wrote one entity row on an _s sheet); otherwise the sheet's columns are
+    skipped with a warning."""
+    if meta.entity_row is None or not meta.entity_classes:
+        return []
+    dims = meta.entity_classes[0].dimensions
+    n_dims = len(dims)
+    if ws is not None and any(_cell_value(ws, meta.entity_row + i, label_col) != dims[i] for i in range(1, n_dims)):
+        logger.warning("Sheet '%s': no header row per dimension (%s) under the entity row; re-export the sheet to "
+                       "import its values.", meta.sheet_name, ", ".join(dims[1:]))
+        meta.entity_classes = []
+        return []
+    rows = list(range(meta.entity_row, meta.entity_row + n_dims))
+    return rows + ([meta.filter_row] if meta.filter_row is not None else [])
+
+
+def _column_entity(ws: Worksheet, meta: SheetMetadata,
+                   c: int) -> tuple[EntityClassDef, tuple[str, ...]] | None:
+    """The entity class and byname of data column *c* of a transposed (_t / _s) sheet: one element per dimension,
+    from the entity row and the rows after it, and the class from the filter row of merged classes."""
+    rows = _entity_rows(meta)
+    if not rows:
+        return None
+    filter_val = _cell_value(ws, meta.filter_row, c) if meta.filter_row is not None else None
+    if filter_val == "":
+        return None  # a blank column
+    entity_class = _filtered_class(meta, filter_val, f"column {c + 1}")
+    if entity_class is None:
+        return None
+    byname = tuple(_cell_value(ws, meta.entity_row + i, c) for i in range(len(entity_class.dimensions)))
+    return (entity_class, byname) if all(byname) else None
+
+
 def _extract_transposed(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     """Extract data from a transposed (timeseries) sheet."""
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
@@ -1285,18 +1297,12 @@ def _extract_transposed(ws: Worksheet, meta: SheetMetadata) -> SheetData:
         # Read column metadata from the header rows
         alt = _cell_value(ws, meta.alt_row, c) if meta.alt_row is not None else None
         pname = _cell_value(ws, meta.param_row, c) if meta.param_row is not None else None
-        ent_name = _cell_value(ws, meta.entity_row, c) if meta.entity_row is not None else None
-
         if not pname and meta.default_parameter:
             pname = meta.default_parameter
-        if not alt or not ent_name:
+        entity = _column_entity(ws, meta, c)
+        if not alt or entity is None:
             continue
-
-        entity_class = meta.entity_classes[0] if meta.entity_classes else None
-        if entity_class is None:
-            continue
-
-        entity_byname = (ent_name,)
+        entity_class, entity_byname = entity
 
         # Per-column data type (multi-param _t sheets) takes precedence over
         # the single-param triplet; fall back to the triplet then "string".
@@ -1309,13 +1315,8 @@ def _extract_transposed(ws: Worksheet, meta: SheetMetadata) -> SheetData:
             if not val or not index_val:
                 continue
 
-            # Use the column/triplet data type for value conversion.
-            # The pre-fix code force-cast every cell to float, which only
-            # worked by accident for ``boolean (array)`` (period names
-            # like ``"Y2025"`` raise on ``float()`` and ``_convert_value``
-            # falls back to returning the raw string).  A schema-string
-            # series with numeric-looking entries (e.g. ``"01"``) would
-            # silently get coerced to ``1.0`` and round-trip wrong.
+            # The column / triplet data type converts the value: a string series of numeric-looking entries
+            # (``"01"``) stays a string.
             value_dtype = col_dtype or "string"
             converted = _convert_value(val, value_dtype)
             data.records.append({
@@ -1424,26 +1425,15 @@ def _convert_value(val: str, dtype: str) -> Any:
 
 def read_behaviour_markers(file_path: str) -> list[tuple[str, str]]:
     """Behaviour-change markers ``(name, value)`` stored in an exported
-    workbook: on the navigate sheet below the version (columns F/G) or on the
-    version sheet below row 1 (columns A/B)."""
+    workbook (:func:`flextool.process_inputs.workbook_metadata_rows`)."""
+    from flextool.process_inputs import workbook_metadata_rows
     from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
 
     wb = openpyxl.load_workbook(file_path, data_only=True)
-    markers: list[tuple[str, str]] = []
     try:
-        for sheet_name, name_col in (("navigate", 6), ("version", 1)):
-            if sheet_name not in wb.sheetnames:
-                continue
-            ws = wb[sheet_name]
-            for row in range(1, min(ws.max_row, 200) + 1):
-                name = ws.cell(row=row, column=name_col).value
-                if isinstance(name, str) and name.startswith(BEHAVIOUR_CHANGE_MARKER_PREFIX):
-                    value = ws.cell(row=row, column=name_col + 1).value
-                    if value is not None:
-                        markers.append((name, str(value)))
+        return workbook_metadata_rows(wb, BEHAVIOUR_CHANGE_MARKER_PREFIX)
     finally:
         wb.close()
-    return sorted(set(markers))
 
 
 def read_self_describing_excel(
@@ -1462,6 +1452,8 @@ def read_self_describing_excel(
     if skip_sheets is None:
         skip_sheets = {"navigate", "version"}
 
+    from flextool.process_inputs.alternative_sheet import is_alternative_sheet, parse_alternative_sheet
+
     # Note: do NOT use read_only=True — it reports max_row=1048576 for
     # sheets without explicit dimensions, which makes iteration hang.
     wb = openpyxl.load_workbook(file_path, data_only=True)
@@ -1472,15 +1464,14 @@ def read_self_describing_excel(
             continue
 
         ws = wb[sheet_name]
+        if is_alternative_sheet(ws):    # every alternative with its description
+            results.append(parse_alternative_sheet(ws))
+            continue
         meta, is_scenario = detect_and_parse_sheet(ws)
-
         if is_scenario:
             sheet_data = parse_scenario_sheet(ws)
             results.append(sheet_data)
-            logger.info(
-                "Sheet '%s' (scenario): %d records",
-                sheet_name, len(sheet_data.records),
-            )
+            logger.info("Sheet '%s' (scenario): %d records", sheet_name, len(sheet_data.records))
             continue
 
         if meta is None:

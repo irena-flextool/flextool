@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 import pandas as pd
+from flextool import project_paths
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
@@ -140,7 +141,7 @@ def read_scenario_folders(db_url: str) -> dict[str, str]:
 
 def collect_parquet_files(
     scenario_folders: dict[str, str],
-    output_subdir: str = "output_parquet",
+    output_subdir: str = project_paths.PARQUET,
 ) -> dict[str, list[tuple[str, Path]]]:
     """Collect all parquet files from all scenario folders.
 
@@ -312,7 +313,7 @@ def build_scenario_folders_from_dir(
 
 def get_scenario_results(
     db_url: str | None = None,
-    parquet_subdir: str = 'output_parquet',
+    parquet_subdir: str = project_paths.PARQUET,
     scenario_folders: dict[str, str] | None = None,
 ) -> tuple[dict[str, str], TimeSeriesResults]:
     """Load and combine all scenario parquet files into TimeSeriesResults.
@@ -383,10 +384,10 @@ def combine_scenario_parquets(
         The output directory.
     """
     project_path = Path(project_path)
-    parquet_base = project_path / "output_parquet"
+    parquet_base = project_paths.parquet_dir(project_path)
 
     if output_dir is None:
-        output_dir = project_path / "output_parquet_comparison"
+        output_dir = project_paths.parquet_comparison_dir(project_path)
     output_dir = Path(output_dir)
 
     # 1. Build scenario folder mapping

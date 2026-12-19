@@ -252,14 +252,33 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
     return None
 
 
-def _storage_start_and_level(sol, flex_data, nsfm_df, unitsize: dict):
+def storage_usage_realized_increment(sol, flex_data) -> "pl.DataFrame | None":
+    """``[node, period, value]``: the energy (MWh) the solve drew in its realized steps from the nodes an upper-level
+    solve caps by fix_usage (``n_fix_storage_usage``), per period: its part of the run's realized storage use
+    (``solve._realized_timeline``, quantity ``storage_usage``, counted per solve instance); None without such a
+    node or a realized step."""
+    n_fu = getattr(flex_data, "n_fix_storage_usage", None) if flex_data is not None else None
+    rd = getattr(flex_data, "realized_dispatch", None) if flex_data is not None else None
+    if n_fu is None or n_fu.height == 0 or rd is None or rd.height == 0 or not {"period", "step"} <= set(rd.columns):
+        return None
+    used = _storage_usage_mwh(sol, flex_data, set(n_fu["n"].cast(pl.Utf8).to_list()),
+                              rd.select(pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8)))
+    if used is None or used.height == 0:
+        return None
+    return (used.select(pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8),
+                        pl.col("p_fix_storage_usage").alias("value"))
+            .group_by("node", "period").agg(pl.col("value").sum())
+            .sort("node", "period"))
+
+
+def _storage_start_and_level(sol, flex_data, nsm_df, unitsize: dict):
     """``(cycle_start_state, storage_level, scope_start_state)`` of a solved solve (:class:`SolveHandoff`), each None
     when empty.
 
     ``cycle_start_state`` ``[node, value]`` (MWh): the level each storage node's first step starts from
     (``model._self_discharge.start_levels``).  ``storage_level`` ``[node, period, step, value]`` (MWh, the end of
     each step): v_state × state_unitsize at every step of the solve for the nodes of
-    ``node__storage_nested_fix_method`` (``nsfm_df``, any method).  ``scope_start_state`` ``[node, period, step,
+    ``node__storage_nested_method`` (``nsm_df``, any method).  ``scope_start_state`` ``[node, period, step,
     value]`` (MWh): the level each cyclic period / timeblock scope that starts in the solve starts from
     (``model._self_discharge.scope_start_levels``).  All need ``flex_data`` and a solved v_state.
     """
@@ -284,8 +303,8 @@ def _storage_start_and_level(sol, flex_data, nsfm_df, unitsize: dict):
     from flextool.engine.model import _self_discharge
     start = _self_discharge.start_levels(flex_data, state, chosen)
     level = None
-    if nsfm_df is not None and nsfm_df.height > 0 and "method" in nsfm_df.columns:
-        nodes = sorted(set(nsfm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage"]))
+    if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns:
+        nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(["fix_quantity", "fix_price", "fix_usage", "follow_quantity"]))
                            ["node"].cast(pl.Utf8).to_list()))
         if nodes:
             us = pl.DataFrame({"n": nodes, "us": [float(unitsize.get(n, 1.0)) for n in nodes]})
@@ -312,3 +331,104 @@ def _storage_start_and_level(sol, flex_data, nsfm_df, unitsize: dict):
             [start.select("node", pl.col("value").cast(pl.Float64)),
              chain.select("node", pl.col("value").cast(pl.Float64))], how="vertical")
     return start, level, scopes
+
+
+#: The ``storage_nested_method`` values whose storages follow the level plan of a representative-period upper solve.
+PLAN_METHODS: tuple[str, ...] = ("fix_quantity", "follow_quantity")
+
+
+def is_rp_solve(flex_data) -> bool:
+    """Whether the solve of ``flex_data`` runs on representative periods (its storage states are relative to each
+    representative block): it has base-period steps (``rp_base_step``)."""
+    frame = getattr(flex_data, "rp_base_step", None) if flex_data is not None else None
+    return frame is not None and frame.height > 0
+
+
+def _storage_level_plan(sol, flex_data, nsm_df, periods: set) -> "pl.DataFrame | None":
+    """``storage_level_plan`` ``[node, period, step, start, value]`` (:class:`SolveHandoff`) of a solved
+    representative-period solve: the chronological level (MWh) of each blended-weight storage node (``nodeState_rp``)
+    with a :data:`PLAN_METHODS` ``storage_nested_method`` (``nsm_df``), for each period of ``periods`` (the periods
+    of its ``plans_to_lower_solve_periods``).
+
+    Per (node, period): one row with ``start`` true at the period's first base-period step, the level the period's
+    base-period chain starts from (:func:`_rp_level.rp_period_start_levels`), then the rebuilt level at the end of
+    every base-period step the blocks cover (:func:`_rp_level.rebuild_rp_level`), ``start`` false.  At the last
+    covered step of a base period the rebuilt level is the chain level ``v_state_inter``.  Steps on the base
+    timeline; a stochastic solve hands the periods of its real names (the realised branch).  None when empty."""
+    from flextool.engine.model._rp_level import rebuild_rp_level, rp_period_start_levels
+
+    if not periods or nsm_df is None or nsm_df.height == 0 or "method" not in nsm_df.columns:
+        return None
+    rp = getattr(flex_data, "nodeState_rp", None)
+    su = getattr(flex_data, "p_state_unitsize", None)
+    base = getattr(flex_data, "rp_base_step", None)
+    if rp is None or rp.height == 0 or su is None or base is None or base.height == 0:
+        return None
+    nodes = sorted(set(nsm_df.filter(pl.col("method").is_in(list(PLAN_METHODS)))["node"].cast(pl.Utf8).to_list())
+                   & set(rp["n"].cast(pl.Utf8).to_list()))
+    if not nodes:
+        return None
+
+    def values(var: str) -> "pl.DataFrame | None":
+        if var not in getattr(sol, "_vars", {}):
+            return None
+        frame = sol.value(var)
+        if frame is None or frame.height == 0:
+            return None
+        return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"])
+
+    state, inter = values("v_state"), values("v_state_inter")
+    if state is None or inter is None:
+        return None
+    wanted = sorted(str(p) for p in periods)
+    level = rebuild_rp_level(flex_data, state, inter)
+    starts = rp_period_start_levels(flex_data, values)
+    if level is None or starts is None:
+        return None
+    scale = su.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("su"))
+    # The base-period steps in timeline order: the first one of a period is where its chain starts.
+    order = (base.select(period=pl.col("d").cast(pl.Utf8), step=pl.col("t_base").cast(pl.Utf8))
+             .with_row_index("_i"))
+    first = order.group_by("period").agg(pl.col("step").sort_by("_i").first())
+    steps = (level.filter(pl.col("n").is_in(nodes) & pl.col("d").is_in(wanted))
+             .join(scale, on="n", how="inner")
+             .select(node=pl.col("n"), period=pl.col("d"), step=pl.col("time"), start=pl.lit(False),
+                     value=pl.col("value") * pl.col("su")))
+    begin = (starts.filter(pl.col("node").is_in(nodes) & pl.col("period").is_in(wanted))
+             .join(first, on="period", how="inner")
+             .select("node", "period", "step", start=pl.lit(True), value=pl.col("value").cast(pl.Float64)))
+    plan = pl.concat([begin, steps], how="vertical")
+    if plan.height == 0:
+        return None
+    return (plan.join(order.select("period", "step", "_i"), on=["period", "step"], how="left")
+            .sort("node", "period", "_i", pl.col("start").not_()).drop("_i"))
+
+
+#: The energy-to-power ratio (hours) from which a storage counts as long-duration (note W-0649).
+LONG_DURATION_HOURS = 168.0
+
+
+def long_duration_storages(flex_data, nsm_df) -> "pl.DataFrame | None":
+    """``[node, hours]``: the storage nodes of a representative-period solve without a plan method (no
+    ``storage_nested_method``, or fix_nothing) whose existing energy capacity is at least :data:`LONG_DURATION_HOURS`
+    times their largest existing charge or discharge capacity (``p_entity_all_existing`` of the node and of the
+    processes with an arc into or out of it; the largest over the periods): the storages a rolling solve below it
+    cannot run down over the year without a plan.  None when there are none."""
+    existing = getattr(flex_data, "p_entity_all_existing", None) if flex_data is not None else None
+    nodes = getattr(flex_data, "nodeState", None) if flex_data is not None else None
+    arcs = getattr(flex_data, "process_source_sink", None) if flex_data is not None else None
+    if existing is None or nodes is None or nodes.height == 0 or arcs is None or arcs.height == 0:
+        return None
+    planned = (set(nsm_df.filter(pl.col("method") != "fix_nothing")["node"].cast(pl.Utf8).to_list())
+               if nsm_df is not None and nsm_df.height > 0 and "method" in nsm_df.columns else set())
+    cap = (existing.frame.select(e=pl.col("e").cast(pl.Utf8), value=pl.col("value").cast(pl.Float64))
+           .group_by("e").agg(pl.col("value").max()))
+    state = set(nodes["n"].cast(pl.Utf8).to_list()) - planned
+    flows = pl.concat([arcs.select(n=pl.col(side).cast(pl.Utf8), e=pl.col("p").cast(pl.Utf8))
+                       for side in ("source", "sink")]).filter(pl.col("n").is_in(sorted(state))).unique()
+    power = flows.join(cap, on="e", how="inner").group_by("n").agg(power=pl.col("value").max())
+    energy = cap.filter(pl.col("e").is_in(sorted(state))).select(n="e", energy="value")
+    out = (energy.join(power, on="n", how="inner").filter(pl.col("power") > 0)
+           .select(node="n", hours=pl.col("energy") / pl.col("power"))
+           .filter(pl.col("hours") >= LONG_DURATION_HOURS).sort("node"))
+    return out if out.height > 0 else None

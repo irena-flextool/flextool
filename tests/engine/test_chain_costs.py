@@ -33,6 +33,7 @@ from tests.engine.test_construction_lead_time_calendar import ROLLING, ROLLING_V
 from tests.engine.test_construction_lead_time_limits import ENTITIES, _values
 from tests.engine.test_user_constraint_capacity_terms import CHAIN, PLANT, SINGLE
 from flextool.engine.preprocess.params._cost_lines import TABLE_LINES
+from flextool.update_flextool.db_handle import open_database_mapping
 
 PERIODS = ["p2020", "p2025", "p2030", "p2035"]
 YEARS = {"p2020": 0.0, "p2025": 5.0, "p2030": 10.0, "p2035": 15.0}
@@ -466,7 +467,8 @@ def _retire_values(lifetime: float) -> list:
               ["unit", PLANT, "retire_min_period", pins],
               ["unit", PLANT, "retire_max_period", pins],
               ["unit", PLANT, "net_salvage_value", b64(SALVAGE, "float")],
-              ["unit", PLANT, "lifetime_technical", b64(lifetime, "float")]]
+              ["unit", PLANT, "lifetime_technical", b64(lifetime, "float")],
+              ["unit", PLANT, "lifetime_method", b64("reinvest_automatic", "str")]]  # the default before data version 86
     return values
 
 
@@ -624,7 +626,6 @@ def _realized_fan_chain_db(tmp_path_factory) -> tuple[str, str]:
     built from the schema JSON."""
     import spinedb_api as api
 
-    from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
 
     def m(d: dict, name: str):
@@ -794,8 +795,9 @@ def test_fan_without_realization_reports_investment_and_existing_fixed_cost(tmp_
     online: p2040 replacement 80 · 1000 · F_inv(p2040) and investment 40 · 1000 · F_inv(p2040).  The fixed cost of
     new capacity is that of the capacity in service in each period: p2035 80 · 20 000 · F_ops(p2035), p2040 (the
     replacement and the new 40 MW) 120 · 20 000 · F_ops(p2040)."""
-    fan = _results(tmp_path_factory, "stoch_fan_costs", FAN_VALUES, ["init", "base", "stoch"],
-                   fixture_json=FAN_JSON)
+    out = _write_csv(tmp_path_factory, "stoch_fan_costs", FAN_VALUES, ["init", "base", "stoch"],
+                     fixture_json=FAN_JSON)
+    fan = {stem: pd.read_csv(out / f"{stem}.csv") for stem in COST_STEMS if (out / f"{stem}.csv").exists()}
     discounted = fan["cost_unit_discounted__d"]
     first = _row(discounted, "p2035", "peaker")
     assert first["investment"] * MEGA == pytest.approx(80.0 * FAN_ANNUITY * FAN_F_INV["p2035"], rel=1e-7)
@@ -805,6 +807,17 @@ def test_fan_without_realization_reports_investment_and_existing_fixed_cost(tmp_
     assert second["replacement"] * MEGA == pytest.approx(80.0 * FAN_ANNUITY * FAN_F_INV["p2040"], rel=1e-7)
     assert second["fixed cost invested"] * MEGA == pytest.approx(120.0 * FAN_FIXED * FAN_F_OPS["p2040"], rel=1e-7)
     _assert_fan_reports_no_operations(fan)
+    # The fan's LP is solved, so what it computes is reported (not the investment-only output of a Benders solve
+    # without its final solve result): the investment marginal value of the peaker in both investment periods, and
+    # the capacity-margin penalty category (0: the fixture has no capacity margin).  The fan realizes no dispatch,
+    # so its tables per time step have a header and no row, and they are written as in 4.8.0.
+    marginal = pd.read_csv(out / "unit_invest_marginal__d.csv")
+    assert set(marginal["period"]) == {"p2035", "p2040"}, marginal
+    total = fan["costs_discounted"].set_index("category").iloc[:, 0]
+    assert total["capacity margin penalty"] == 0.0
+    for name in ("costs__dt.csv", "node__dt.csv"):
+        lines = (out / name).read_text(encoding="utf-8").splitlines()
+        assert lines and not [x for x in lines if x.split(",")[1:2] in (["p2035"], ["p2040"])], (name, lines)
 
 
 FAN_LEAD_TIME = [["unit", "peaker", "construction_lead_time", b64(1.0, "float")]]
@@ -871,14 +884,13 @@ NOTICE_MARKER = f"flextool_behaviour_change:{NOTICE_ID}"
 def _printed(tmp_path_factory, log, alt: str, values: list, chain: list[str], marker: bool,
              entities: list | None = None) -> list[str]:
     """The notice lines a run prints."""
-    from spinedb_api import DatabaseMapping
 
     from flextool.engine import run_chain_from_db
     from flextool.engine._behaviour_changes import BEHAVIOUR_CHANGES
 
     url, scen = make_db(tmp_path_factory, alt=alt, values=values, base_chain=chain, entities=entities)
     if marker:
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             db.add_item("metadata", name=NOTICE_MARKER, value="77")
             db.commit_session("behaviour-change marker")
     log()

@@ -41,6 +41,7 @@ from pathlib import Path
 
 import polars as pl
 import pytest
+from flextool.update_flextool.db_handle import open_database_mapping
 
 _TESTS_DIR = Path(__file__).resolve().parent.parent
 if str(_TESTS_DIR) not in sys.path:
@@ -79,9 +80,9 @@ def _build_db(tmp_path_factory, *, with_margin: bool) -> str:
     migrate_database(url)
 
     if with_margin:
-        from spinedb_api import DatabaseMapping, import_data
+        from spinedb_api import import_data
 
-        with DatabaseMapping(url) as db:
+        with open_database_mapping(url) as db:
             _count, errors = import_data(
                 db,
                 parameter_values=[

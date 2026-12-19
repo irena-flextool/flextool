@@ -48,6 +48,8 @@ from pathlib import Path
 import polars as pl
 import pytest
 
+from tests.engine._unit_db import append_override_rows, inactive
+
 FLEXTOOL_ROOT = Path(__file__).resolve().parents[2]
 TESTS_DIR = FLEXTOOL_ROOT / "tests"
 BASE_FIXTURE_JSON = TESTS_DIR / "fixtures" / "tests.json"
@@ -88,8 +90,7 @@ def _make_db(tmp_path_factory: pytest.TempPathFactory, *, alt: str,
         if ent[0] == "node":
             # ``node`` is not active by default: activate it in ``alt``.
             data["entity_alternatives"].append(["node", [ent[1]], alt, True])
-    for cls, ent, param, val in values:
-        data["parameter_values"].append([cls, ent, param, val, alt])
+    append_override_rows(data, alt, values)
     scenario = f"{alt}_test"
     chain = list(base_chain or CHP_CHAIN) + [alt]
     data["scenarios"].append([scenario, False, ""])
@@ -141,7 +142,7 @@ def _demand(node: str, mw: float) -> list:
 
 
 def _no_ratio_constraint() -> list:
-    return [["constraint", "coal_chp_fix", "is_enabled", _b64("no", "str")]]
+    return [inactive("constraint", "coal_chp_fix")]
 
 
 def _gas(price: float, share: float | None = None) -> list:
@@ -409,6 +410,7 @@ def test_share_binds_with_investment_and_scales_with_built_capacity(
             ["unit", UNIT, "invest_max_total", _b64(5000.0, "float")],
             ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
             ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
+            ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],
             ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
             ["solve", "y2020_2day_dispatch", "invest_periods",
              _b64({"type": "array", "value_type": "str",
@@ -458,6 +460,7 @@ def test_multi_period_investment_fuel_not_limited_below_need(
                   "map")],
             ["unit", UNIT, "invest_cost", _b64(1.0, "float")],
             ["unit", UNIT, "lifetime_technical", _b64(20.0, "float")],
+            ["unit", UNIT, "lifetime_method", _b64("reinvest_automatic", "str")],  # the default before data version 86
             ["unit", UNIT, "discount_rate", _b64(0.05, "float")],
         ])
     step = _solve(tmp_path_factory, url, scen)
@@ -596,7 +599,10 @@ def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
     """Rolling: the roll sub-solves' fuel-arc ``p_flow_upper`` (CSV-chain
     seed) and ``p_indirect_input_cap`` both divide by the delayed input's
     ``conversion_flow_coeff`` 2: limit 0.6 / 0.9 / 2 per unit of
-    capacity, and west stops at 600 MW in every roll."""
+    capacity, and west stops at 600 MW in every roll.  The 1-h delay at
+    1-h steps leaves the first step of roll 0 without output (nothing
+    before the model start and no wrap in a roll); every later roll's first
+    step takes the previous roll's realized coal input."""
     rolling = [
         ["solve", "y2020_2day_dispatch", "solve_mode",
          _b64("rolling_window", "str")],
@@ -631,5 +637,6 @@ def test_delayed_input_share_rolling_csv_chain(tmp_path_factory) -> None:
         assert pfu["value"].to_list() == pytest.approx(
             [limit * CAPACITY / us] * pfu.height, rel=1e-6), name
         west = _flow(step, UNIT, "west")
+        first = 0.0 if name.endswith("_roll_0") else 0.6 * CAPACITY
         assert west.to_list() == pytest.approx(
-            [0.6 * CAPACITY] * west.len(), rel=1e-6), name
+            [first] + [0.6 * CAPACITY] * (west.len() - 1), rel=1e-6), name

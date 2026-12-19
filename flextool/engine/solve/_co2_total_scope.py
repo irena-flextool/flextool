@@ -13,7 +13,9 @@ of its own.  The periods come from the expanded solve tree, before the stochasti
 periods, so a fan's branches never appear: its period stands for them.  The model's periods are the union of what
 every solve sees, without a period that represents no years (``years_represented`` 0 in every solve that lists it,
 e.g. an initial period): the total limit gives it no weight (``_co2_carry``).  The solves of a chain that each hold a
-part of the same period all see that period, so they pass.
+part of the same period all see that period, so they pass.  A solve instance whose total-capped groups all have
+``co2_max_nested_method`` *cap_from_upper_level* and get the plan of the solve that contains it for every period
+they see is exempt: that solve holds the whole limit and sees every period.
 """
 from __future__ import annotations
 
@@ -51,10 +53,13 @@ def weightless_periods(years_represented: Mapping[str, Iterable[tuple[str, float
 
 
 def check_co2_total_sees_all_periods(views: Mapping[Instance, set[str]], groups: Sequence[str],
-                                     weightless: "set[str] | frozenset[str]" = frozenset()) -> None:
+                                     weightless: "set[str] | frozenset[str]" = frozenset(),
+                                     exempt: "set[Instance] | frozenset[Instance]" = frozenset()) -> None:
     """Raise :class:`FlexToolConfigError` when *groups* (the groups with a ``co2_max_total`` row) is not empty and
     a solve instance of *views* (:func:`solve_period_views`) does not see every period of the model, the
-    *weightless* periods (:func:`weightless_periods`) left out."""
+    *weightless* periods (:func:`weightless_periods`) left out.  The *exempt* instances are not checked: their
+    limits follow the plan of the solve that contains them (``_run_model._nested_co2.co2_plan_exempt_instances``),
+    which is checked itself."""
     if not groups or not views:
         return
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -62,7 +67,7 @@ def check_co2_total_sees_all_periods(views: Mapping[Instance, set[str]], groups:
     model = set().union(*views.values()) - set(weightless)
     short: dict[str, dict["str | None", list[str]]] = {}
     for (solve, parent), seen in views.items():
-        if model - seen:
+        if model - seen and (solve, parent) not in exempt:
             short.setdefault(solve, {})[parent] = sorted(model - seen)
     if not short:
         return

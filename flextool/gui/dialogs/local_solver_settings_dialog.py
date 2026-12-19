@@ -32,6 +32,8 @@ from tkinter import filedialog, ttk
 
 from flextool import _local_solver_settings as local
 from flextool.gui.dialogs import message_box
+from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.ui_metrics import derived_font
 
 _DOCS_SOLVER = "flextool_gui_interface.md#solver-options-on-this-computer"
 
@@ -115,7 +117,8 @@ class LocalSolverSettingsDialog(tk.Toplevel):
         ).grid(row=row, column=0, columnspan=3, sticky="w", pady=(0, 8))
         row += 1
 
-        ttk.Label(body, text="Solver wrapper", font=("TkDefaultFont", 10, "bold")).grid(
+        self._section_font = derived_font(self, "TkDefaultFont", weight="bold")
+        ttk.Label(body, text="Solver wrapper", font=self._section_font).grid(
             row=row, column=0, columnspan=3, sticky="w")
         row += 1
         ttk.Label(
@@ -235,20 +238,9 @@ class LocalSolverSettingsDialog(tk.Toplevel):
         ttk.Button(buttons, text="OK", command=self.ok).pack(side="right")
         self.bind("<Escape>", lambda _e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
-        self._install_grab()
-
-    def _install_grab(self) -> None:
-        """Take the input grab once the window is viewable (retried on the main loop)."""
-        if not self.winfo_exists():
-            return
-        if self.winfo_viewable():
-            try:
-                self.grab_set()
-                self.focus_set()
-            except tk.TclError:
-                pass
-            return
-        self.after(50, self._install_grab)
+        # The grab once the dialog is viewable; it goes back to the dialog underneath (Solver options) at close.
+        self._grab = ModalGrab(self, focus=lambda: self)
+        self._grab.start()
 
     def _browse(self, var: tk.StringVar) -> None:
         chosen = filedialog.askopenfilename(parent=self, title="Solver wrapper program")
@@ -302,17 +294,8 @@ class LocalSolverSettingsDialog(tk.Toplevel):
         self._close()
 
     def _close(self) -> None:
-        try:
-            self.grab_release()
-        except tk.TclError:
-            pass
+        self._grab.release()
         self.destroy()
-        # Give the input grab back to the dialog this one was opened from (Solver options).
-        try:
-            if self._parent.winfo_exists() and isinstance(self._parent, tk.Toplevel):
-                self._parent.grab_set()
-        except tk.TclError:
-            pass
 
 
 def open_local_solver_settings(

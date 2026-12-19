@@ -22,6 +22,8 @@ import polars as pl
 import pytest
 import spinedb_api as api
 
+from flextool.engine.input._storage_view import NODE_PARAMETERS
+from tests.db_utils import storage_rows
 from tests.engine._lp_rows import row_bounds
 from tests.engine._unit_db import build, utf8
 
@@ -59,7 +61,8 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], tank: dict, load: d
                 ("unit", "dis"), ("unit", "gen"), ("unit__inputNode", ("dis", "tank")),
                 ("unit__outputNode", ("dis", "load")), ("unit__outputNode", ("gen", "tank"))]
     entities += [("timeset", ts) for ts in timesets] + [("solve", s) for s in solves]
-    tank_values = {"node_type": "storage", "existing": 100.0, "storage_binding_method": "bind_within_solve",
+    tank_values = {"unit_size_energy": 100.0, "number_of_existing_storages": 1.0,
+                   "storage_binding_method": "bind_within_solve",
                    "storage_start_end_method": "fix_start", "storage_state_start": 0.5,
                    "penalty_up": 20000.0, "penalty_down": 20000.0, **tank}
     values = [
@@ -75,7 +78,11 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], tank: dict, load: d
         ("unit", "gen", "efficiency", 1.0),
         ("unit", "gen", "availability", series(gen, 0.0)),
         ("unit__outputNode", ("gen", "tank"), "other_operational_cost", 1.0),
-    ] + [("node", "tank", k, v) for k, v in tank_values.items()]
+    ] + [("node", "tank", k, v) for k, v in tank_values.items() if k not in NODE_PARAMETERS]
+    # tank: a storage of unit size 100 MWh (one of them) unless the test says otherwise.
+    s_entities, s_values = storage_rows("tank", **{k: v for k, v in tank_values.items() if k in NODE_PARAMETERS})
+    entities += [tuple(e) for e in s_entities]
+    values += [tuple(v) for v in s_values]
     for ts, blocks in timesets.items():
         values += [("timeset", ts, "timeline", "tl"), ("timeset", ts, "timeset_duration", tmap(blocks))]
     for solve, params in solves.items():
@@ -84,8 +91,8 @@ def build_db(tmp_dir: Path, solves: dict, *, top: list[str], tank: dict, load: d
         _count, errors = api.import_data(
             db, alternatives=[(ALT, "")], scenarios=[(SCENARIO, False, "")],
             scenario_alternatives=[(SCENARIO, ALT, None)], entities=entities,
-            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("node", "load"),
-                                                                   ("unit", "dis"), ("unit", "gen"))],
+            entity_alternatives=[(c, (e,), ALT, True) for c, e in (("node", "tank"), ("storage", "tank"),
+                                                                   ("node", "load"), ("unit", "dis"), ("unit", "gen"))],
             parameter_values=[(c, e, p, v, ALT) for c, e, p, v in values])
         if errors:
             raise RuntimeError(f"import errors: {errors[:5]}")
@@ -358,11 +365,11 @@ def test_intraperiod_blocks_close_the_period(tmp_path):
 def nested(method: str, st: dict) -> tuple[dict, dict]:
     up = {"solve_mode": "single_solve", "new_stepduration": 4.0, "period_timeset": tmap({"p1": "coarse"}, "period"),
           "years_represented": tmap({"p1": 1.0}, "period"), "realized_periods": arr(["p1"]),
-          "fix_storage_periods": arr(["p1"]), "contains_solves": arr(["st"])}
+          "plans_to_lower_solve_periods": arr(["p1"]), "contains_solves": arr(["st"])}
     base = {"solve_mode": "rolling_window", "rolling_solve_jump": 4.0, "rolling_solve_horizon": 8.0,
             "rolling_duration": 16.0, "period_timeset": tmap({"p1": "full"}, "period"),
             "years_represented": tmap({"p1": 1.0}, "period"), "realized_periods": arr(["p1"])}
-    return {"up": up, "st": {**base, **st}}, {"storage_nested_fix_method": method}
+    return {"up": up, "st": {**base, **st}}, {"storage_nested_method": method}
 
 
 def usage_mwh(step, steps: list[str]) -> float:
@@ -458,28 +465,28 @@ def test_rolling_forward_free_start_matches_its_end(tmp_path):
     assert levels(rs[-1])[("p1", "t16")] >= start - 1e-6
 
 
-def test_fix_storage_timesteps_output_set(tmp_path):
-    """The output set dt_fix_storage_timesteps holds the steps of a solve's own fix_storage_periods (it was always
+def test_plan_timesteps_output_set(tmp_path):
+    """The output set dt_plan_timesteps holds the steps of a solve's own plans_to_lower_solve_periods (it was always
     empty), and is empty in a solve without them."""
     from flextool.process_outputs.read_sets import read_sets
 
     solves, tank = nested("fix_usage", {})
     steps = run(tmp_path, solves, top=["up"], tank=tank)
     up = read_sets(steps["up"].flex_data, steps["up"].solution, solve_name="up")
-    assert sorted(t for _s, _d, t in up.dt_fix_storage_timesteps) == ["t01", "t05", "t09", "t13"]
+    assert sorted(t for _s, _d, t in up.dt_plan_timesteps) == ["t01", "t05", "t09", "t13"]
     roll = rolls(steps)[0]
-    assert len(read_sets(roll.flex_data, roll.solution, solve_name=roll.solve_name).dt_fix_storage_timesteps) == 0
+    assert len(read_sets(roll.flex_data, roll.solution, solve_name=roll.solve_name).dt_plan_timesteps) == 0
 
 
 def test_storage_usage_output(tmp_path):
-    """node_storage_usage_dt_e: the realised net use of the fix_usage tank in each step (MWh, out − in), written by
+    """storage_usage_dt_e: the realised net use of the fix_usage tank in each step (MWh, out − in), written by
     the output writer (parquet and csv): the rolls of the cumulative fix_usage case above draw 10 MWh an hour in
     t01-t02 and recharge it in t03-t04; 0 elsewhere."""
     import contextlib
     import io
 
     from flextool.lean_parquet import read_lean_parquet
-    from flextool.process_outputs.out_node import node_storage_usage
+    from flextool.process_outputs.out_storage import storage_usage
     from flextool.process_outputs.write_outputs import write_outputs
 
     solves, tank = nested("fix_usage", {"rolling_solve_jump": 2.0, "rolling_solve_horizon": 4.0})
@@ -490,16 +497,16 @@ def test_storage_usage_output(tmp_path):
     with contextlib.redirect_stdout(io.StringIO()):
         write_outputs(SCENARIO, output_location=str(out), subdir=SCENARIO,
                       output_config_path=str(FLEXTOOL_ROOT / "flextool" / "schemas" / "default_plots.yaml"),
-                      output_funcs=[node_storage_usage], write_methods=["parquet", "csv"],
+                      output_funcs=[storage_usage], write_methods=["parquet", "csv"],
                       fallback_output_location=str(tmp_path / "work"),
                       raw_output_dir=str(tmp_path / "work" / "output_raw"), solution=last.solution,
                       solve_name=last.solve_name, flex_data=last.flex_data,
                       flex_data_provider=last.flex_data_provider)
-    frame = read_lean_parquet(out / "output_parquet" / SCENARIO / "node_storage_usage_dt_e.parquet")
+    frame = read_lean_parquet(out / "output_parquet" / SCENARIO / "storage_usage_dt_e.parquet")
     usage = {t: v for (_d, t), v in frame.droplevel("scenario", axis=1)["tank"].items()}
     assert usage == pytest.approx({t: {"t01": 10.0, "t02": 10.0, "t03": -10.0, "t04": -10.0}.get(t, 0.0)
                                    for t in STEPS}, abs=1e-6)
-    assert (out / "output_csv" / SCENARIO / "node_storage_usage__dt.csv").is_file()
+    assert (out / "output_csv" / SCENARIO / "storage_usage__dt.csv").is_file()
 
 
 @pytest.mark.parametrize("start", ["fix_start", "fix_nothing"])
@@ -526,13 +533,19 @@ def test_nested_first_roll_of_a_period_starts_from_the_upper_start(tmp_path, sta
     assert levels(rs[-1])[("p1", "t16")] == pytest.approx(up_levels[max(up_levels)], abs=1e-6)
 
 
+def _capacities(p1: float, p2: float) -> dict:
+    """The tank's MWh in p1 and p2: units of the larger of the two, p1 / unit and p2 / unit of them."""
+    unit = max(p1, p2)
+    return {"unit_size_energy": unit, "number_of_existing_storages": tmap({"p1": p1 / unit, "p2": p2 / unit}, "period")}
+
+
 @pytest.mark.parametrize("p2_capacity, closing", [(40.0, 40.0), (200.0, 50.0)])
 def test_closing_level_capped_at_the_closing_period_capacity(tmp_path, p2_capacity, closing):
     """bind_within_solve, fix_start 0.5 on 100 MWh in p1, rolling over p1 and p2: the closing rolls end at the MWh
     the first roll started from (50; no new energy when p2's capacity grows to 200) but never above the storage p2
     holds (40 MWh when it shrinks; owner decision).  Before: always 50, so a shrinking store could not close."""
     rs = rolls(run(tmp_path, {"st": two_periods(rolling_solve_jump=4.0)},
-                   tank={"existing": tmap({"p1": 100.0, "p2": p2_capacity}, "period")}))
+                   tank=_capacities(100.0, p2_capacity)))
     closes = [row_bounds(build(r.flex_data), CLOSE, "tank") for r in rs if "close" in kinds(r)]
     assert closes
     for rows in closes:
@@ -551,7 +564,7 @@ def test_capacity_added_later_starts_empty(tmp_path, rolling):
     if not rolling:
         solve = {k: v for k, v in solve.items() if not k.startswith("rolling")} | {"solve_mode": "single_solve"}
     steps = run(tmp_path, {"st": solve}, tank={"storage_binding_method": "bind_forward_only",
-                                               "existing": tmap({"p1": 100.0, "p2": 200.0}, "period")})
+                                               **_capacities(100.0, 200.0)})
     seq = rolls(steps) if rolling else [steps["st"]]
     lv: dict = {}
     for r in seq:                                            # the realised part of each roll (jump 4 h)
@@ -644,9 +657,9 @@ def test_fix_usage_cap_covers_the_period_a_roll_realises_into_the_next(tmp_path)
     up = {"solve_mode": "single_solve", "new_stepduration": 4.0,
           "period_timeset": tmap({"p1": "coarse", "p2": "coarse"}, "period"),
           "years_represented": tmap({"p1": 1.0, "p2": 1.0}, "period"), "realized_periods": arr(["p1", "p2"]),
-          "fix_storage_periods": arr(["p1", "p2"]), "contains_solves": arr(["st"])}
+          "plans_to_lower_solve_periods": arr(["p1", "p2"]), "contains_solves": arr(["st"])}
     steps = run(tmp_path, {"up": up, "st": two_periods()}, top=["up"],
-                tank={"storage_nested_fix_method": "fix_usage", "storage_binding_method": "bind_within_solve"},
+                tank={"storage_nested_method": "fix_usage", "storage_binding_method": "bind_within_solve"},
                 load={"t13": 10.0, "t14": 10.0}, gen={"t15": 1.0, "t16": 1.0})
     rs = rolls(steps)
     crossing = next(r for r in rs if ("p1", "t13") in levels(r) and any(d == "p2" for d, _t in levels(r)))

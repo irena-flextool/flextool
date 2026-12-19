@@ -1,6 +1,13 @@
 import pandas as pd
 
+from flextool.process_outputs._solver_noise import snap_within_expr
 from flextool.process_outputs.calc_costs import _invest_with_fan, _with_fan
+from flextool.process_outputs.out_storage import (
+    by_storage,
+    storage_flows,
+    storage_of_node,
+    to_storage_unit,
+)
 
 
 def _invest_columns(par, s, v, entities) -> tuple[pd.Series, pd.Series]:
@@ -68,9 +75,31 @@ def _with_built_divested(divested: pd.Series, par, v, members, names) -> pd.Seri
 
 def unit_capacity(par, s, v, r, debug):
     """Unit capacity by period"""
+    return _process_capacity(par, s, v, r, list(s.process_unit), 'unit'), 'unit_capacity_ed_p'
 
-    # Get all periods and filter to process_unit entities.  Sort
-    # periods deterministically: the nested cascade unions
+
+def connection_capacity(par, s, v, r, debug):
+    """Connection capacity by period"""
+    return _process_capacity(par, s, v, r, list(s.process_connection), 'connection'), 'connection_capacity_ed_p'
+
+
+def storage_flow_capacity(par, s, v, r, debug):
+    """Flow capacity of each built-in storage by period (MW): the capacity of its internal connection, keyed by the
+    storage (:func:`flextool.process_outputs.out_storage.by_storage`)."""
+    flows = storage_flows(s)
+    if len(flows) == 0:
+        return []
+    results = _process_capacity(par, s, v, r, list(flows.get_level_values("process")), 'process')
+    results.index = by_storage(results.index, s, level=0)
+    # The connection is in its node's unit in the model; unit_size_flow is in the storage's.
+    return [(to_storage_unit(results, s, axis="index").sort_index(), 'storage_flow_capacity_ed_p')]
+
+
+def _process_capacity(par, s, v, r, processes: list, level: str) -> pd.DataFrame:
+    """``(<level>, period)`` × existing, invested, in_construction, divested, total of the units or connections
+    *processes*."""
+
+    # Get all periods.  Sort periods deterministically: the nested cascade unions
     # ``d_realize_dispatch_or_invest`` across rolls and the invest
     # parent step's invest_periods come from a Polars ``.unique()``
     # call whose row order is hash-partitioned and unstable across
@@ -84,99 +113,47 @@ def unit_capacity(par, s, v, r, debug):
         ))
     else:
         periods = sorted(set(s.d_realize_dispatch_or_invest))
-    processes = list(s.process_unit)
 
-    # Create base dataframe with all combinations (unit, period order)
-    index = pd.MultiIndex.from_product([processes, periods], names=['unit', 'period'])
+    # Create base dataframe with all combinations (process, period order)
+    index = pd.MultiIndex.from_product([processes, periods], names=[level, 'period'])
     results = pd.DataFrame(index=index)
     results.columns.name = 'parameter'
 
-    # Existing capacity - filter to process_unit only.  Uses
-    # ``par.entity_pre_existing`` (the static pre-invest baseline), NOT
-    # ``entity_all_existing`` (the cumulative chain-sum).  On a multi-
-    # solve handoff (e.g. an invest solve feeding a dispatch solve) the
-    # handoff folds the prior solve's ``v_invest`` into
-    # ``entity_all_existing``; reading that here would misreport newly
-    # invested capacity under "existing" in the dispatch solve.  The
+    # Existing capacity.  Uses ``par.entity_pre_existing`` (the static
+    # pre-invest baseline), NOT ``entity_all_existing`` (the cumulative
+    # chain-sum).  On a multi-solve handoff (e.g. an invest solve feeding
+    # a dispatch solve) the handoff folds the prior solve's ``v_invest``
+    # into ``entity_all_existing``; reading that here would misreport
+    # newly invested capacity under "existing" in the dispatch solve.  The
     # invested capacity is reported in the ``invested`` column (this
-    # solve's / roll's ``v_invest``) and the ``total`` column carries
-    # the cumulative sum; ``existing`` stays at the original baseline,
-    # before retirements (also those of earlier solves): they are the
+    # solve's / roll's ``v_invest``) and the ``total`` column carries the
+    # cumulative sum; ``existing`` stays at the original baseline, before
+    # retirements (also those of earlier solves): they are the
     # ``divested`` column of their period.
-    existing = par.entity_pre_existing[processes].unstack()
-    results['existing'] = existing
+    results['existing'] = par.entity_pre_existing[processes].unstack()
 
     # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, s.process_unit)
-
-    # Divested capacity - default to None, overwrite if data exists
-    results['divested'] = pd.Series(dtype=float)
-    divest = _realized_divest(v)
-    if not divest.empty and len(divest.columns) > 0:
-        ed_unit_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(s.process_unit)]
-        unstacked_divest = divest.unstack()
-        ed_unit_divest = ed_unit_divest.intersection(unstacked_divest.index)
-        unit_divest = ed_unit_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_unit_divest] * par.entity_unitsize[unit_divest]
-    results['divested'] = _with_built_divested(results['divested'], par, v, s.process_unit, results.index.names)
-
-    # Total capacity - filter to process_unit only
-    total = r.entity_all_capacity[processes].unstack()
-    results['total'] = total
-    results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-    return results, 'unit_capacity_ed_p'
-
-
-def connection_capacity(par, s, v, r, debug):
-    """Connection capacity by period"""
-
-    # Get all periods and filter to process_connection entities.
-    # See unit_capacity above for the deterministic-period-order rationale.
-    if hasattr(s.d_realize_dispatch_or_invest, 'get_level_values') \
-            and 'period' in (s.d_realize_dispatch_or_invest.names or []):
-        periods = sorted(set(
-            s.d_realize_dispatch_or_invest.get_level_values('period')
-        ))
-    else:
-        periods = sorted(set(s.d_realize_dispatch_or_invest))
-    connections = list(s.process_connection)
-
-    # Create base dataframe with all combinations (connection, period order)
-    index = pd.MultiIndex.from_product([connections, periods], names=['connection', 'period'])
-    results = pd.DataFrame(index=index)
-    results.columns.name = 'parameter'
-
-    # Existing capacity - filter to process_connection only.  Uses
-    # ``entity_pre_existing`` (pre-invest baseline); see unit_capacity
-    # above for why carried-forward invest must not land here.
-    existing = par.entity_pre_existing[connections].unstack()
-    results['existing'] = existing
-
-    # Capacity coming online (invested) and in construction
-    results['invested'], results['in_construction'] = _invest_columns(par, s, v, s.process_connection)
+    results['invested'], results['in_construction'] = _invest_columns(par, s, v, processes)
 
     # Divested capacity - default to empty, overwrite if data exists
     results['divested'] = pd.Series(dtype=float)
     divest = _realized_divest(v)
     if not divest.empty and len(divest.columns) > 0:
-        ed_conn_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(s.process_connection)]
+        ed_divest = s.ed_divest[s.ed_divest.get_level_values('entity').isin(processes)]
         unstacked_divest = divest.unstack()
-        ed_conn_divest = ed_conn_divest.intersection(unstacked_divest.index)
-        conn_divest = ed_conn_divest.get_level_values('entity').unique()
-        results['divested'] = unstacked_divest[ed_conn_divest] * par.entity_unitsize[conn_divest]  # was: results['invested']
-    results['divested'] = _with_built_divested(results['divested'], par, v, s.process_connection, results.index.names)
+        ed_divest = ed_divest.intersection(unstacked_divest.index)
+        divested = ed_divest.get_level_values('entity').unique()
+        results['divested'] = unstacked_divest[ed_divest] * par.entity_unitsize[divested]
+    results['divested'] = _with_built_divested(results['divested'], par, v, processes, results.index.names)
 
-    # Total capacity - filter to process_connection only
-    results['total'] = r.entity_all_capacity[connections].unstack()
-
-    # Reorder columns
-    results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-
-    return results, 'connection_capacity_ed_p'
+    # Total capacity
+    results['total'] = r.entity_all_capacity[processes].unstack()
+    return results[['existing', 'invested', 'in_construction', 'divested', 'total']]
 
 
-def node_capacity(par, s, v, r, debug):
-    """Node capacity by period"""
+def storage_capacity(par, s, v, r, debug):
+    """Energy capacity of each storage by period (MWh): its state node's capacity, keyed by the storage
+    (:func:`flextool.process_outputs.out_storage.by_storage`)."""
 
     # Get all periods and filter to node_state entities.
     # See unit_capacity above for the deterministic-period-order rationale.
@@ -224,13 +201,15 @@ def node_capacity(par, s, v, r, debug):
         results['total'] = pd.Series(dtype=float)
 
     results = results[['existing', 'invested', 'in_construction', 'divested', 'total']]
-    return results, 'node_capacity_ed_p'
+    # The first level is the state node (its name may be lost to the column assignments above).
+    results.index = by_storage(results.index, s, level=0)
+    return to_storage_unit(results, s, axis="index"), 'storage_capacity_ed_p'
 
 
 #: The columns of the retirement tables: the capacity leaving service at the start of a period, by cause.
 RETIREMENT_CAUSES = ("end_of_life", "economic", "replaced", "extended")
 _COHORT_ROWS = ("cohort", "kind", "period_online", "period_end_of_life", "period")
-_CLASSES = (("unit", "process_unit"), ("connection", "process_connection"), ("node", "node_state"))
+_CLASSES = (("unit", "process_unit"), ("connection", "process_connection"), ("storage", "node_state"))
 
 
 def _realized_periods(s) -> list[str]:
@@ -241,7 +220,7 @@ def _realized_periods(s) -> list[str]:
     return sorted({str(d) for d in periods})
 
 
-def retirement_causes(cohorts, periods: list[str]):
+def retirement_causes(cohorts, periods: list[str], floor=None):
     """``[e, d, end_of_life, economic, replaced, extended]`` (MW, MWh) of the cohort capacity ``cohorts`` (the
     union of :func:`flextool.engine.output._cohort_capacity.read_cohort_capacity` in the realized ``periods``):
 
@@ -254,7 +233,9 @@ def retirement_causes(cohorts, periods: list[str]):
     N[k,d] its capacity in d (0 when out of service), econ[k,d] its part retired at the start of d, d⁻ the realized
     period before d (a block in service there).  A block that leaves service (its end of life, a fall of a
     period-map ``existing``) is end of life, less the capacity a life extension keeps; a rise of a period-map
-    ``existing`` is no cause.  The first realized period has no end of life."""
+    ``existing`` is no cause.  The first realized period has no end of life.  ``floor`` ``[e, d, floor]``: the noise
+    floor of each capacity (``r.capacity_floor_d``); a fall or an end of life within the floors of the capacities it
+    is the difference of is 0 (_solver_noise; floor 0 without a row)."""
     import polars as pl
 
     rows = cohorts.filter(pl.col("d").is_in(periods))
@@ -269,9 +250,20 @@ def retirement_causes(cohorts, periods: list[str]):
                   .filter(pl.col("_i") < len(periods))
                   .select("e", "block", d=pl.col("_i").replace_strict(dict(enumerate(periods)), return_dtype=pl.Utf8),
                           before=pl.col("capacity")))
+    floors = (floor.select(pl.col("e").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("floor").cast(pl.Float64))
+              if floor is not None else pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "floor": pl.Float64}))
+    # The floor of a change from d⁻ to d: the floors of the capacity in both periods.
+    floors = (floors.with_columns(_i=pl.col("d").replace_strict(order, default=None, return_dtype=pl.Int64))
+                    .join(floors.with_columns(_i=pl.col("d").replace_strict(order, default=None,
+                                                                             return_dtype=pl.Int64) + 1)
+                                .select("e", "_i", before_floor="floor"), on=["e", "_i"], how="left")
+                    .select("e", "d", floor=pl.col("floor") + pl.col("before_floor").fill_null(0.0)))
     leaving = (before.join(held, on=["e", "block", "d"], how="left")
-                     .select("e", "d", leaving=(pl.col("before") - pl.col("capacity").fill_null(0.0)
-                                                - pl.col("retired_in_period").fill_null(0.0)).clip(lower_bound=0.0))
+                     .join(floors, on=["e", "d"], how="left")
+                     .select("e", "d", leaving=snap_within_expr(   # 0 within the floors (_solver_noise)
+                         pl.col("before") - pl.col("capacity").fill_null(0.0)
+                         - pl.col("retired_in_period").fill_null(0.0), pl.col("floor")
+                     ).clip(lower_bound=0.0))
                      .group_by("e", "d").agg(pl.col("leaving").sum()))
     starts = pl.col("d_on") == pl.col("d")
     by_period = (rows.group_by("e", "d").agg(
@@ -281,15 +273,17 @@ def retirement_causes(cohorts, periods: list[str]):
         replaced=pl.when((pl.col("kind") == "replacement") & starts).then(pl.col("capacity")).otherwise(0.0).sum()))
     grid = rows.select("e").unique().join(pl.DataFrame({"d": periods}, schema={"d": pl.Utf8}), how="cross")
     return (grid.join(by_period, on=["e", "d"], how="left").join(leaving, on=["e", "d"], how="left")
+                .join(floors, on=["e", "d"], how="left")
                 .with_columns(pl.col("economic", "extended", "replaced", "leaving").fill_null(0.0))
-                .with_columns(end_of_life=(pl.col("leaving") - pl.col("extended")).clip(lower_bound=0.0) + 0.0)
+                .with_columns(end_of_life=snap_within_expr(pl.col("leaving") - pl.col("extended"), pl.col("floor"))
+                              .clip(lower_bound=0.0) + 0.0)
                 .with_columns(_o=pl.col("d").replace_strict(order, return_dtype=pl.Int64))
                 .sort("e", "_o")
                 .select("e", "d", *RETIREMENT_CAUSES))
 
 
 def cohort_capacity(par, s, v, r, debug):
-    """Capacity by cohort and retirements by cause, per class (unit / connection / node):
+    """Capacity by cohort and retirements by cause, per class (unit / connection / storage, by its state node):
 
     * ``<class>_cohort_capacity_ed_p`` — rows (entity, cohort, kind, period_online, period_end_of_life, period), one
       column ``capacity``: each cohort's capacity in service in the period
@@ -306,20 +300,34 @@ def cohort_capacity(par, s, v, r, debug):
         return []
     periods = _realized_periods(s)
     rows = frame.filter(pl.col("d").is_in(periods))
-    causes = retirement_causes(frame, periods)
+    capacity_floor = getattr(r, 'capacity_floor_d', None)
+    floor = None
+    if capacity_floor is not None and not capacity_floor.empty:
+        long = capacity_floor.rename_axis(index='d', columns='e').stack().rename('floor').reset_index()
+        floor = pl.DataFrame({"e": long["e"].astype(str).tolist(), "d": long["d"].astype(str).tolist(),
+                              "floor": long["floor"].astype(float).tolist()})
+    causes = retirement_causes(frame, periods, floor)
     results = []
+    storages = storage_of_node(s)
     for name, members in _CLASSES:
         entities = [str(e) for e in getattr(s, members)]
+        # A storage's capacity is its state node's, under the storage's name.
+        names = pl.col("e").replace(storages) if name == "storage" else pl.col("e")
         cap = (rows.filter(pl.col("e").is_in(entities))
-                   .select(pl.col("e").alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
+                   .select(names.alias(name), "cohort", "kind", pl.col("d_on").alias("period_online"),
                            pl.col("d_eol").fill_null("").alias("period_end_of_life"), pl.col("d").alias("period"),
                            "capacity")
                    .to_pandas())
         cap = cap.set_index([name, *_COHORT_ROWS])
         cap.columns.name = 'parameter'
+        if name == "storage":
+            cap = to_storage_unit(cap, s, axis="index")
         results.append((cap, f'{name}_cohort_capacity_ed_p'))
-        gone = causes.filter(pl.col("e").is_in(entities)).rename({"e": name, "d": "period"}).to_pandas()
+        gone = (causes.filter(pl.col("e").is_in(entities)).with_columns(names.alias("e"))
+                      .rename({"e": name, "d": "period"}).to_pandas())
         gone = gone.set_index([name, 'period'])
         gone.columns.name = 'cause'
+        if name == "storage":
+            gone = to_storage_unit(gone, s, axis="index")
         results.append((gone, f'{name}_retirement_ed_p'))
     return results

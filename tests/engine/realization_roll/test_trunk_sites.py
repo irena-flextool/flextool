@@ -174,7 +174,7 @@ def test_split_roll_gap_in_the_realized_series(tmp_path, monkeypatch):
     spec = _spec(real_at={"t01": STEPS[:3]}, forecast_at=forecasts, start="t03")
     with pytest.raises(FlexToolConfigError, match=(
             r"profile 'wp', parameter 'profile': solve '\w+' has stochastic_branches and dispatch_realization_method "
-            r"deterministic, or realizes a jump of a rolling within_solve or separate_dispatch solve, .*"
+            r"deterministic, or realizes a jump of a rolling within_solve solve, .*"
             r"No realized series covers time step 't04' \(period 'p1'\); the realized series start at analysis_time "
             r"'t01'")):
         _first_build(spec, tmp_path, monkeypatch)
@@ -201,12 +201,13 @@ def test_rolls_without_tail_read_the_realized_branch_flattened(tmp_path_factory,
 
 
 # ---------------------------------------------------------------------------
-# S13: the separate_dispatch realization roll.
+# S13: the realization rolls of the market design of a rolling separate_dispatch solve.
 # ---------------------------------------------------------------------------
 
 def _rsd_horizon_is_jump(folder: Path) -> Path:
-    """``rolling_separate_dispatch.json`` with ``rolling_solve_horizon`` = its jump (24 h): each realization roll's
-    plan is ``deterministic``, so it builds without a label with steps."""
+    """``rolling_separate_dispatch.json`` (since data version 88 the market design ``1week_rolling`` of the stages
+    ``1week_rolling_uc`` and ``1week_rolling_dispatch``) with ``rolling_solve_horizon`` = its jump (24 h) on every
+    stage: each realization roll's plan is ``deterministic``, so it builds without a label with steps."""
     data = json.loads((FIXTURES / "rolling_separate_dispatch.json").read_text(encoding="utf-8"))
     for row in data["parameter_values"]:
         if row[2] == "rolling_solve_horizon":
@@ -217,11 +218,10 @@ def _rsd_horizon_is_jump(folder: Path) -> Path:
     return path
 
 
-def test_separate_dispatch_realization_roll_reads_its_plan(tmp_path_factory, monkeypatch):
-    """T-s13 (§2.7 items 2-3): a realization roll of ``separate_dispatch`` reads its realized branch from its
-    plan (3.8: ``realized`` through flat tiers nearest to the UC roll's start), not from the W4c projection of its
-    UC roll.  ``realized`` is made at t0001, t0025 and t0049 and covers each roll's jump, so the LPs equal today's
-    (the W4c projection reads the same series, made at the roll start)."""
+def test_two_stage_realization_roll_reads_its_plan(tmp_path_factory, monkeypatch):
+    """T-s13 (§2.7 items 2-3): a realization roll of the realization stage reads its realized branch from its plan
+    (3.8: ``realized`` through flat tiers nearest to its own start, the stochastic stage's roll start too).
+    ``realized`` is made at t0001, t0025 and t0049 and covers each roll's jump."""
     from flextool.engine.solve._run_model import _native_run_model
 
     frames: dict[str, list] = {}
@@ -232,20 +232,13 @@ def test_separate_dispatch_realization_roll_reads_its_plan(tmp_path_factory, mon
         return emit(rows, **kw)
 
     path = _rsd_horizon_is_jump(tmp_path_factory.mktemp("rsd"))
-    with monkeypatch.context() as unplanned:
-        # Today's realization rolls: no plan (the W4c projection of the UC roll; horizon = jump, so the window is
-        # the jump either way).
-        unplanned.setattr(_native_run_model, "_roll_tail_plans", lambda *a: {})
-        today, _ = scm.run_capturing(scm.build_db(path, tmp_path_factory.mktemp("today")),
-                                     "rolling_separate_dispatch", tmp_path_factory.mktemp("today_run"))
     _live_plan(monkeypatch)
     monkeypatch.setattr(_native_run_model.solve_writers, "emit_branch_time_start", recording)
     planned, _ = scm.run_capturing(scm.build_db(path, tmp_path_factory.mktemp("planned")),
                                    "rolling_separate_dispatch", tmp_path_factory.mktemp("planned_run"))
-    assert [s for s, _, _ in planned] == [s for s, _, _ in today]
-    assert not scm.lp_differences(planned, today, rtol=0.0)
-    # The realization rolls (every second sub-solve, after its UC roll) read flat tiers by distance from the UC
-    # roll's start (24 h apart, the earlier one first on a tie).
+    assert [s for s, _, _ in planned] == ["1week_rolling_uc", "1week_rolling_dispatch"] * 3
+    # The realization rolls (every second sub-solve, after the stochastic roll) read flat tiers by distance from their
+    # start (24 h apart, the earlier one first on a tie).
     flat = [rows for rows in frames["rows"] if rows and rows[0][2:] == ("flat",)]
     assert flat == [
         [("period1", t, "flat") for t in ("t0001", "t0025", "t0049")],
