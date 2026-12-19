@@ -109,7 +109,6 @@ GROWTH_SLACK = 150
 LARGE_MODULES: dict[str, int] = {
     "flextool/assistant/chat_cli.py": 1592,
     "flextool/assistant/session.py": 1948,
-    "flextool/engine/input/_timeline.py": 1872,
     "flextool/engine/model/_group_slack.py": 1570,
     "flextool/engine/model/_reserve.py": 1897,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,

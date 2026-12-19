@@ -562,7 +562,7 @@ For a unit, connection or storage node `e` in period `d`:
    (`_eq_max_state`), not a variable bound.
 3. Constraints: the state change enters `nodeBalance_eq` through
    `_state_change_terms`, one term per `storage_binding_method`, using
-   the predecessor lookup `dtttdt` from `_timeline.py`. Start binding,
+   the predecessor lookup `dtttdt` from `_active_time.py` (`make_step_jump`). Start binding,
    cyclic period binding, state profiles and the solve-horizon reference
    value are `_eq_storage_start_binding`,
    `_eq_storage_start_binding_cyclic`, `_eq_state_profiles` and
