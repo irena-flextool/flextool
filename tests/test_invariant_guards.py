@@ -124,7 +124,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/solve/_subprocess_solve.py": 2951,
     "flextool/gui/dialogs/plot_settings_picker.py": 2215,
     "flextool/gui/execution_manager.py": 2080,
-    "flextool/input_derivation/_validators.py": 3303,
     "flextool/plot_outputs/plan.py": 1869,
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,

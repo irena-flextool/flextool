@@ -1,0 +1,353 @@
+"""Map keys of period-axis parameters that are not periods (items 46 / 65), and the profile period maps the model
+cannot read (items 73, 223).
+
+Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
+
+from __future__ import annotations
+
+import difflib
+import json
+import re
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool import run_warnings
+from flextool.spinedb_backend._storage_view_mapping import is_projected
+from flextool.input_derivation._validators._common import _pv_rows
+from flextool.input_derivation._validators._time_facts import (
+    DatabaseTimeFacts,
+    _branch_periods,
+    _period_axis_params,
+    _period_universe,
+    _scenario_time_vocab,
+    _used_solve_periods,
+)
+from flextool.input_derivation._validators._time import _RAW_NESTED, _StepForms, _looks_like_time_keys, _value_levels
+
+
+# ---- period keys (items 46 / 65) ------------------------------------------
+
+
+# The first key of a Map's database JSON (the outermost level's: nested levels sit inside its data).
+_RAW_FIRST_KEY = re.compile(rb'"data"\s*:\s*\[\s*\[\s*"([^"\\]*)"')
+_DIGIT_RUN = re.compile(r"\d+")
+
+
+def _digit_run(key: str) -> str:
+    """The longest run of digits in ``key`` ('' when none): '2030' of 'p2030x', '2020' of '2020.0'."""
+    runs = _DIGIT_RUN.findall(key)
+    return max(runs, key=len) if runs else ""
+
+
+def _period_suggestions(key: str, missing: list[str], rest: list[str], branch: list[str] = ()) -> list[str]:
+    """Periods ``key`` was probably meant to be: first among the scenario periods the map misses (``missing``),
+    then among the other periods (``rest``), then among the stochastic branch periods (``branch``); by the same
+    longest digit run, else by spelling (``difflib.get_close_matches``, cutoff 0.6).  Up to 3."""
+    run = _digit_run(key)
+    if run:
+        for pool in (missing, rest, branch):
+            hits = [p for p in pool if _digit_run(p) == run]
+            if hits:
+                return hits[:3]
+    for pool in (missing, rest, branch):
+        hits = difflib.get_close_matches(key, pool, n=3, cutoff=0.6)
+        if hits:
+            return hits
+    return []
+
+
+def _did_you_mean(bad: list[str], keys: list[str], scenario_periods: set[str], universe: set[str],
+                  branch: set[str] = frozenset()) -> str:
+    """`` Did you mean 'p2020'?`` for the shown offending keys (empty when no period is close).  The candidates
+    are the scenario periods the map misses, then the other periods of ``universe`` (no branch periods), then the
+    branch periods ``branch``; a period the map already has is never suggested."""
+    missing = sorted(scenario_periods.difference(keys))
+    rest = sorted(universe.difference(missing).difference(keys))
+    branch_rest = sorted(set(branch).difference(keys))
+    parts: list[str] = []
+    for key in bad:
+        hits = _period_suggestions(key, missing, rest, branch_rest)
+        if not hits:
+            continue
+        text = repr(hits[0]) if len(hits) == 1 else "one of " + ", ".join(repr(h) for h in hits)
+        parts.append(text if len(bad) == 1 else f"{text} (for {key!r})")
+    return f" Did you mean {', '.join(parts)}?" if parts else ""
+
+
+def _shown(keys: list[str]) -> str:
+    return ", ".join(repr(k) for k in keys[:3]) + (", …" if len(keys) > 3 else "")
+
+
+def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
+                        timesteps: frozenset[str] | set[str], timesteps_b: frozenset[bytes], step_forms=None):
+    """``(code, level keys, offending keys)`` of one Map value of a period-axis parameter, or None when its keys
+    are fine (or not period keys; rank 3 and deeper are not checked).  A value of a time-capable parameter whose
+    first key is a time step is a time series: it is never parsed (one regex on the database JSON).  Codes:
+    ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
+    key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
+    map of a time-capable parameter whose keys are neither periods nor time steps but look like time steps,
+    :func:`_looks_like_time_keys` against ``step_forms``; keys that do not are ``unknown``).  See
+    :func:`validate_period_keys`."""
+    from flextool.engine.input._param_shapes import _normalise_label
+
+    if takes_time:
+        first = _RAW_FIRST_KEY.search(raw)
+        if first is not None and first.group(1) in timesteps_b:
+            return None  # a time series (its off-timeline keys are validate_time_series_keys')
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        return None
+    levels = _value_levels(value)
+    rank = len(levels)
+    if rank not in (1, 2):
+        return None
+    label = _normalise_label(levels[0][0])
+    keys = list(dict.fromkeys(levels[0][1]))
+    if not keys:
+        return None
+    if value.get("index_type") == "float":
+        return ("number", keys, keys)
+
+    def unknown():
+        bad = [k for k in keys if k not in universe]
+        return ("unknown", keys, bad) if bad else None
+
+    if label == "period":
+        return unknown()
+    if rank == 2:
+        # The outer level of a period x time map (a silent outer level reads as period when its keys hit periods
+        # and no time step; else it is a branch or time level, not checked).
+        if label is None and takes_time and not universe.isdisjoint(keys) and timesteps.isdisjoint(keys):
+            return unknown()
+        return None
+    if label in ("time", "t"):
+        return None if takes_time else ("time", keys, keys)
+    if label is not None:
+        return None
+    if takes_time:
+        if any(k in timesteps for k in keys):
+            return None
+    else:
+        steps = [k for k in keys if k in timesteps and k not in universe]
+        if steps:
+            return ("time", keys, steps)
+    if takes_time and universe.isdisjoint(keys) and _looks_like_time_keys(keys, step_forms or ()):
+        return ("nothing", keys, keys)
+    return unknown()
+
+
+def _profile_period_finding(raw: bytes, universe: set[str], universe_b: tuple[bytes, ...],
+                            timesteps: frozenset[str] | set[str], solve_periods: set[str]):
+    """``(code, keys)`` or None for one Map value of ``profile.profile`` (items 73, 223).
+
+    A profile map without an index name (Spine's ``x``) on its outer level is read by its keys
+    (``_profiles._silent_map_tier``): a 1-D map is a period map when its keys are periods and a time series when
+    they are time steps; a 2-D map is a period x time map when its outer keys are periods (else it would be read
+    as a stochastic map, which has three levels, and give 0).  Codes:
+
+    * ``both``: the (outer) keys match periods and time steps of the model (or one key is both, a period named
+      like a time step) — there is no right reading;
+    * ``time``: the outer keys of a 2-D map are time steps (none a period);
+    * ``unknown``: the outer keys of a 2-D map are neither periods nor time steps (the keys are returned);
+    * ``inner_period``: the inner level of a period x time map (outer level labelled ``period`` or read as periods)
+      has no index name and its keys are periods, none a time step (the keys that are periods are returned);
+    * ``missing``: a period map (labelled ``period``, the outer level of a period x time map labelled ``period``
+      or without a label, or a silent 1-D map read as periods) without a value for some of ``solve_periods``;
+      the profile is 0 in those periods.
+
+    A value naming no period of ``universe`` (``universe_b``: their quoted JSON forms) and without a nested level
+    is a time series or a 1-D map of keys that are no period (:func:`_period_key_finding` reports those) and is
+    not parsed.  Rank 3 and deeper (stochastic maps) are not checked."""
+    from flextool.engine.input._param_shapes import _normalise_label
+
+    if not any(name in raw for name in universe_b) and _RAW_NESTED.search(raw) is None:
+        return None
+    value = json.loads(raw)
+    if not isinstance(value, dict) or value.get("index_type") == "float":
+        return None
+    levels = _value_levels(value)
+    if len(levels) not in (1, 2):
+        return None
+    label = _normalise_label(levels[0][0])
+    keys = set(levels[0][1])
+    if not keys:
+        return None
+    if label is None:
+        hits_periods = not keys.isdisjoint(universe)
+        hits_steps = not keys.isdisjoint(timesteps)
+        if hits_periods and hits_steps:
+            return ("both", sorted(keys & universe) + sorted((keys & set(timesteps)) - universe))
+        if len(levels) == 2 and not hits_periods:
+            return ("time", sorted(keys & set(timesteps))) if hits_steps else ("unknown", list(dict.fromkeys(
+                levels[0][1])))
+        if not hits_periods:
+            return None
+    elif label != "period":
+        return None
+    if len(levels) == 2 and _normalise_label(levels[1][0]) is None:
+        # The inner level of a period x time map without an index name is read as the time step (whatever the
+        # outer level's label).  Inner keys that are not time steps either are reported by
+        # validate_time_series_keys; inner keys that are periods (the levels swapped, or a period map nested in a
+        # period map) are not, because that check takes an unnamed level keyed by periods for a period level.
+        inner = set(levels[1][1])
+        if inner and inner.isdisjoint(timesteps) and not inner.isdisjoint(universe):
+            return ("inner_period", sorted(inner & universe))
+    missing = sorted(solve_periods - keys)
+    return ("missing", missing) if missing else None
+
+
+_PERIOD_KEY_HEADER = "Map keys that are not periods of any solve in the database:\n  "
+_PERIOD_KEY_ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
+_PERIOD_SHAPE_HEADER = "Period maps that the model cannot read:\n  "
+
+
+def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
+                         time_vocab: tuple[set[str], dict[str, list[str]]] | None = None) -> None:
+    """Stop the run on map keys of a period-axis parameter that are not periods (items 46 / 65).
+
+    The readers join a period map with the solve's periods, so a mistyped key (``y2020`` for ``p2020``, ``2020``,
+    ``p2030x``) is dropped without a word: ``existing`` became 0, ``startup_cost`` vanished, an extra key of
+    ``co2_max_period`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
+    the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
+    by hours are not period maps), rank 1 and 2 maps (rank 2: the outer level only; rank 3, the stochastic and
+    ladder maps, is out of scope), time series.
+
+    Period universe: the periods of the **whole** database (``whole``, :func:`database_time_facts`), so a key
+    that is a period of another scenario's solve, or listed in ``model.periods_available``, is fine; the
+    stochastic branch periods (``p2035_high``, :func:`_branch_periods`) are periods too, because a branch
+    period's own value wins over its anchor's.  Time steps:
+    every ``timestep_duration`` key of the whole database.  Rules:
+
+    * a level labelled ``period``: every key not in the universe → error;
+    * a silent (``x``) rank-1 map of a parameter that cannot vary over time (``existing``, ``lifetime_technical``,
+      ...): a time-step key that is no period → error (a name that is both a period and a time step is a period,
+      #76), any other key not in the universe → error;
+    * a silent map of a parameter that takes a time map: a key that is a time step makes it a time series (not
+      checked here); else keys hitting the periods make it a period map (the other keys → error); no key a period
+      → error, unless the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time stamp;
+      then a warning, the value is not used, and :func:`validate_time_series_keys` has stopped the run first for a
+      time-series parameter) — ``{p2050: ...}`` is a period map with a key that is no period;
+    * a ``time`` / ``t`` level or a time series on a parameter that cannot vary over time → error;
+    * numeric keys (2020) → error (periods are names; such a value crashed the read);
+    * ``profile.profile`` (:func:`_profile_period_finding`, items 73 / 223): an unnamed 1-D map, and the outer
+      level of an unnamed 2-D map, is read as periods when its keys are periods, so keys that match both periods
+      and time steps of the model (or a key that is both) → error; a 2-D map whose unnamed outer keys are time
+      steps → error, or neither periods nor time steps → error (keys that are no period); an unnamed inner level
+      of a period x time map (outer level labelled ``period`` or read as periods) keyed by periods → error (the
+      inner level is read as time steps; other inner keys are :func:`validate_time_series_keys`'s); a period map (unnamed,
+      or labelled ``period``) without a value for some periods of the solves that run (:func:`_used_solve_periods`; a solve no model runs does not count) → one warning per map (the profile is 0 there; the parameter resolver would drop such an
+      entity without a word, ``_param_shapes._silent_entity_axes``).
+
+    Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
+    (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
+    so the keys that are not periods are a warning (W-0312); the time-step, time-series and numeric-key errors
+    still stop the run.  No period at all (no solve periods, no ``periods_available``) → no
+    check (the time-structure checks report that).  Each distinct raw value is classified once.
+
+    ``time_vocab``: :func:`_scenario_time_vocab` of ``src`` when the caller has it (``input_derivation.run``),
+    so the scenario's periods and timelines are not read twice.  The error lists the keys that are not periods
+    (header :data:`_PERIOD_KEY_HEADER`, then the ``periods_available`` hint) and the maps of the wrong kind
+    (:data:`_PERIOD_SHAPE_HEADER`) as two blocks.
+    """
+    if time_vocab is None:
+        time_vocab = _scenario_time_vocab(src)
+    scenario_periods = _period_universe(src, time_vocab[0])
+    branch = _branch_periods(src) | (set(whole.branch_periods) if whole is not None else set())
+    universe = scenario_periods | branch | (set(whole.periods) if whole is not None else set())
+    if not universe:
+        return
+    suggestable = universe - branch
+    timelines = time_vocab[1]
+    timesteps: set[str] = {step for steps in timelines.values() for step in steps}
+    if whole is not None:
+        timesteps |= whole.timesteps
+    timesteps_b = frozenset(t.encode() for t in timesteps)
+    step_forms = _StepForms(lambda: timesteps)
+    seen: dict[tuple, object] = {}
+    profile_seen: dict[bytes, object] = {}
+    universe_b = tuple(f'"{name}"'.encode() for name in universe)
+    solve_periods: set[str] | None = None  # periods of the solves that run, read at the first profile map
+    errors: list[str] = []      # keys that are no period (depend on the universe)
+    shape_errors: list[str] = []  # time steps, time series and numbers (always errors)
+    unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
+    for (cls, par), takes_time in sorted(_period_axis_params().items()):
+        for pv in _pv_rows(src, cls, par):
+            if is_projected(pv):
+                continue  # a storage's value on its node: checked (and named) as the storage's own row
+            kind = pv["type"]
+            entity = ", ".join(str(b) for b in pv["entity_byname"])
+            where = f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}')"
+            if kind == "time_series":
+                if not takes_time:
+                    shape_errors.append(f"{where} is a time series, but {par} cannot vary over time. Use a constant or "
+                                  "a map keyed by period (p2020: ..., p2030: ...).")
+                continue
+            if kind != "map":
+                continue
+            raw = pv["value"]
+            if isinstance(raw, str):
+                raw = raw.encode()
+            if (cls, par) == ("profile", "profile"):
+                profile_finding = profile_seen.get(raw, False)
+                if profile_finding is False:
+                    if solve_periods is None:
+                        solve_periods = _used_solve_periods(src)
+                    profile_finding = profile_seen[raw] = _profile_period_finding(
+                        raw, universe, universe_b, timesteps, solve_periods)
+                if profile_finding is not None:
+                    code, names = profile_finding
+                    if code == "both":
+                        shape_errors.append(
+                            f"{where}: the map keys match both periods and time steps of the model; set the "
+                            f"map's index name to 'period' or 'time' (keys {_shown(names)}).")
+                    elif code == "time":
+                        shape_errors.append(
+                            f"{where}: the outer keys of the two-level map are time steps ({_shown(names)}). A "
+                            "two-level profile map is period x time: key the outer level by period (index name "
+                            "'period') and the inner level by time step, or use a one-level time map.")
+                    elif code == "inner_period":
+                        shape_errors.append(
+                            f"{where}: the inner keys of the two-level map are periods ({_shown(names)}), not time "
+                            "steps. A two-level profile map is period x time: key the outer level by period and the "
+                            "inner level by time step.")
+                    elif code == "unknown":
+                        one = len(names) == 1
+                        unknown_entities.append(f"{cls} {entity}")
+                        errors.append(
+                            f"{where}: outer map key{'' if one else 's'} {_shown(names)} "
+                            f"{'is not a period' if one else 'are not periods'} (a two-level profile map is "
+                            f"period x time).{_did_you_mean(names[:3], names, scenario_periods, suggestable, branch)}")
+                    else:
+                        run_warnings.warn("W-0310", entity, details={
+                            entity: f"alternative '{pv['alternative_name']}': no value for {', '.join(names)}"})
+            cache_key = (raw, takes_time)
+            finding = seen.get(cache_key, False)
+            if finding is False:
+                finding = seen[cache_key] = _period_key_finding(raw, takes_time, universe, timesteps, timesteps_b,
+                                                                   step_forms)
+            if finding is None:
+                continue
+            code, keys, bad = finding
+            if code == "unknown":
+                one = len(bad) == 1
+                unknown_entities.append(f"{cls} {entity}")
+                errors.append(
+                    f"{where}: map key{'' if one else 's'} {_shown(bad)} {'is not a period' if one else 'are not periods'}"
+                    f".{_did_you_mean(bad[:3], keys, scenario_periods, suggestable, branch)}")
+            elif code == "time":
+                shape_errors.append(f"{where}: map key {bad[0]!r} is a time step, but {par} cannot vary over time. Use a "
+                              "constant or a map keyed by period (p2020: ..., p2030: ...).")
+            elif code == "number":
+                shape_errors.append(f"{where}: map keys are numbers ({_shown(bad)}); periods are names such as "
+                              f"'p2020'.{_did_you_mean(bad[:1], [], scenario_periods, suggestable)}")
+            else:
+                run_warnings.warn("W-0311", f"{cls} {entity}", details={
+                    f"{cls} {entity}": f"{par} (alternative '{pv['alternative_name']}'): keys {_shown(keys)}"})
+    unknown = _PERIOD_KEY_HEADER + "\n  ".join(errors) + _PERIOD_KEY_ESCAPE if errors else ""
+    if whole is None and unknown:
+        run_warnings.warn_grouped("W-0312", unknown_entities, details=unknown)
+        unknown = ""
+    blocks = [unknown] if unknown else []
+    if shape_errors:
+        blocks.append(_PERIOD_SHAPE_HEADER + "\n  ".join(shape_errors))
+    if blocks:
+        raise FlexToolConfigError("\n".join(blocks))
