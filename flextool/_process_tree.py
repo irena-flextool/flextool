@@ -1,9 +1,10 @@
 """Stopping a process together with the processes it started (stdlib + psutil; no GUI imports).
 
 Used by the FlexTool window (a job's engine run, a calibrator's runs) and by the commercial solver spawn
-(``engine/solve/_subprocess_solve.py``: the solver, and whatever its own program started, on a watchdog stop, an
-interrupt or an orphan that keeps the log pipe open).  The solver is not started in a process group or session of
-its own: it stays in FlexTool's, so whatever ends FlexTool's group (a closed terminal) ends the solver too.
+(``engine/solve/_subprocess_solve/_commercial_subprocess.py``: the solver, and whatever its own program started, on
+a watchdog stop, an interrupt or an orphan that keeps the log pipe open).  The solver is not started in a process
+group or session of its own: it stays in FlexTool's, so whatever ends FlexTool's group (a closed terminal) ends the
+solver too.
 """
 from __future__ import annotations
 

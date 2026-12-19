@@ -121,7 +121,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/engine/solve/_solver_dispatch.py": 1874,
-    "flextool/engine/solve/_subprocess_solve.py": 2951,
     "flextool/gui/dialogs/plot_settings_picker.py": 2215,
     "flextool/gui/execution_manager.py": 2080,
     "flextool/plot_outputs/plan.py": 1869,

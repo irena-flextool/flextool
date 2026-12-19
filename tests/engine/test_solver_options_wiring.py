@@ -616,7 +616,7 @@ def test_second_run_in_a_process_uses_its_own_solver_config(gurobi_db, tmp_path,
         built.append(opt.read_text(encoding="utf-8") if opt is not None else "")
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w1",
                       solver_config_dir=first)
     assert "FLEXTOOL_SOLVER_CONFIG_DIR" not in os.environ
@@ -643,7 +643,7 @@ def test_cli_gap_reaches_the_commercial_solver_and_its_args_line(gurobi_db, tmp_
         passed.append(dict(options))
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_options = RunOptions.from_cli(
         build_parser().parse_args([gurobi_db, "--solver-mip-gap", "0.001"]), environ={})
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w",
@@ -688,7 +688,7 @@ def test_option_files_are_read_once_per_run(gurobi_db, tmp_path, monkeypatch) ->
         passed.append(dict(options))
         return problem.solve(keep_solver=True)
 
-    monkeypatch.setattr(_subprocess_solve, "_solve_commercial_subprocess", commercial)
+    monkeypatch.setattr(_subprocess_solve._entry, "_solve_commercial_subprocess", commercial)
     run_chain_from_db(input_db_url=gurobi_db, scenario_name="custom", work_folder=tmp_path / "w",
                       solver_config_dir=cfg)
     assert passed and all(p == {"Threads": "3"} for p in passed), passed
@@ -721,7 +721,7 @@ def test_cli_flags_reach_a_fake_gurobi_cl_through_the_whole_run(gurobi_db, tmp_p
     stub_dir = tmp_path / "stub"
     stub_dir.mkdir()
     stub = _write_fake_gurobi(stub_dir, [], solve_mps=True)
-    monkeypatch.setattr(_subprocess_solve, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(_subprocess_solve._commercial_subprocess, "_find_solver_binary", lambda name: stub)
     run_options = RunOptions.from_cli(build_parser().parse_args([
         gurobi_db, "--solver-config-dir", str(cfg), "--solver-mip-gap", "0.001", "--solver-time-limit", "60",
     ]), environ={})

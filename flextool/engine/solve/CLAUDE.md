@@ -25,3 +25,10 @@
   `_coupling`, run options in `_options`, self-checks and failure messages in `_diagnostics` (map in
   `_benders/__init__.py`).  Patch a name on the submodule whose code reads it (`WarmProblem` on `_loop` and
   `_master`); `solve_benders` on the package (`_cascade` imports it from there).
+- **The subprocess solve** is `_subprocess_solve/` (a package): `_entry.solve_via_subprocess` sends a solve to the
+  HiGHS `--save-memory` child (`_highs_subprocess`: warm-start A/B gate, option files, `.sol` reader) or to a
+  commercial program (`_commercial_subprocess`: binary lookup, live log, watchdog); the per-solver scripts and native
+  `.opt` files are in `_commercial_scripts`, the result parsers in `_commercial_results`, the shared names, errors
+  and `_SolHighsShim` in `_common` (map in `_subprocess_solve/__init__.py`).  Tests patch `_find_solver_binary`,
+  `_run_solver_process` and `_READER_JOIN_S` on `_commercial_subprocess`, `_solve_commercial_subprocess` on
+  `_entry`, `_WARM_AB_MARGIN` and `_write_highs_option_files` on `_highs_subprocess`.

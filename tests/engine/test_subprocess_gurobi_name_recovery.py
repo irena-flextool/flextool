@@ -255,7 +255,7 @@ def test_commercial_path_maps_generic_primal_by_index(
     ]
     # A text result file has no status: Gurobi's console line says the LP finished.
     stub = _write_fake_gurobi(tmp_path, sol_lines, stdout="Optimal objective  2.000000000e+01\n")
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
     sol = _solve_commercial_subprocess(
         pb, "gurobi", options=None, solve_name="unit",
@@ -278,7 +278,7 @@ def test_commercial_path_missing_primal_defaults_zero(
     pb = _cost_lp(["A", "B"], costs=[1.0, 2.0])
     sol_lines = ["# Objective value = 5", "C0000001 5"]   # C0000002 absent
     stub = _write_fake_gurobi(tmp_path, sol_lines)
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
     sol = _solve_commercial_subprocess(
         pb, "gurobi", options=None, solve_name="unit",
@@ -296,7 +296,7 @@ def test_commercial_path_no_real_names_in_mps(
     nodes = ["coal fired", "gas", "wind"]
     pb = _cost_lp(nodes)
     stub = _write_fake_gurobi(tmp_path, ["# Objective value = 0", "C0000001 0"])
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
     work = tmp_path / "work"
     _solve_commercial_subprocess(
@@ -434,7 +434,7 @@ def test_real_commercial_solver_handles_spaces(
     shim = _make_solver_shim(solver, tmp_path)
     if shim is None:
         pytest.skip(f"{_SOLVER_MODULE[solver]} not installed")
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: shim)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: shim)
 
     nodes = ["coal fired", "gas", "wind"]     # space in a real entity name
     pb = _cost_lp(nodes)
@@ -492,7 +492,7 @@ def _mip_lp(nodes: list[str]) -> Problem:
 
 
 def _gurobi(stub: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sps, "_find_solver_binary", lambda name: stub)
+    monkeypatch.setattr(sps._commercial_subprocess, "_find_solver_binary", lambda name: stub)
 
 
 def test_gurobi_time_limit_from_the_console(tmp_path, monkeypatch) -> None:
@@ -781,7 +781,7 @@ def test_flags_reach_gurobi_and_set_the_watchdog(tmp_path, monkeypatch) -> None:
         timeouts.append(kwargs.get("watchdog"))
         return real_run(*args, **kwargs)
 
-    monkeypatch.setattr(sps, "_run_solver_process", spy)
+    monkeypatch.setattr(sps._commercial_subprocess, "_run_solver_process", spy)
     flags = ["sqlite:///x.sqlite", "--solver-time-limit", "60", "--solver-mip-gap", "0.001"]
     run_one_solve(
         _cost_lp(["A", "B", "C"]), SolverConfig(name="gurobi"), solve_name="unit",
