@@ -343,6 +343,7 @@ exclude = ["flextool*.__pycache__"]
 #                                         input database may do with it (item 240 B1;
 #                                         written by tools/solver_catalogue.py)
 #   * export_to_tabular/*.yaml          — export settings (sheet config etc.)
+#   * gui/*.png                         — the GUI window icon
 #   * process_inputs/*.json             — old-Excel/CSV import spec
 #                                         (import_old_excel_input.json), loaded by
 #                                         the flextool-read-tabular-input CLI.
@@ -367,6 +368,7 @@ flextool = [
     "solver_config/*.opt.template",
     "engine/solve/solver_catalogue/*.json",
     "export_to_tabular/*.yaml",
+    "gui/*.png",
     "process_inputs/*.json",
     "assistant/_docs/md/*.md",
     "assistant/_docs/md/dev/*.md",

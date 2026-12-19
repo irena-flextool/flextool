@@ -13,6 +13,7 @@ from pathlib import Path
 from tkinter import ttk
 from typing import Any
 
+from flextool._resources import package_data_path
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import load_global_settings
 from flextool.gui.assistant.entry import AssistantEntry
@@ -137,10 +138,8 @@ class MainWindow(
         self.title("FlexTool")
 
         # ── Window icon (works on Windows, macOS, Linux) ──────────
-        # docs/ is shipped in the source repo but not in the PyPI wheel.
-        # In editable installs the icon is found; in wheel installs it
-        # silently doesn't load (the iconphoto call is non-fatal).
-        icon_path = Path(__file__).resolve().parent.parent.parent.parent / "docs" / "irena_flextool_favicon.png"
+        # Shipped as package data (gui/flextool_icon.png, a copy of the docs favicon).
+        icon_path = package_data_path("gui/flextool_icon.png")
         if icon_path.exists():
             try:
                 self._icon_image = tk.PhotoImage(file=str(icon_path))
