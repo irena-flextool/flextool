@@ -31,10 +31,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._axis_enums import rename_to_axis
-from flextool.engine.preprocess._provider_io import (
-    _emit,
-    _read_csv,
-)
+from flextool.engine.preprocess._provider_io import _emit, _read_csv, _drop_blank_rows
 from flextool.engine.preprocess._reserve_methods import (
     RESERVE_DYNAMIC_METHODS,
     RESERVE_N_1_METHODS,
@@ -48,13 +45,6 @@ from flextool.engine.preprocess._reserve_methods import (
 #   * positional column rename (handle legacy headers that differ in label)
 #   * empty frame still writes header line
 # ---------------------------------------------------------------------------
-
-
-def _drop_blank_rows(df: pl.DataFrame, required_cols: list[str]) -> pl.DataFrame:
-    expr = pl.col(required_cols[0]) != ""
-    for c in required_cols[1:]:
-        expr = expr & (pl.col(c) != "")
-    return df.filter(expr)
 
 
 # ===========================================================================

@@ -27,22 +27,12 @@ from polar_high.engine import Expr
 from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.model import _balance_terms, _coarse_flows, _dc_power_flow, _extend, _retire_built
 from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _var_view
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
-
-
-def _provider_get(provider, path: Path) -> pl.DataFrame | None:
-    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
-    if provider is None:
-        return None
-    key = _provider_key(path)
-    if not provider.has(key):
-        return None
-    return provider.get(key)
 
 
 # ---------------------------------------------------------------------------

@@ -17,22 +17,11 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_get
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
 
-
-def _provider_get(provider, path: "Path") -> "pl.DataFrame | None":
-    """Provider-only fetch.  Returns ``None`` when the Provider is
-    missing or doesn't carry *path*'s canonical key.
-    """
-    if provider is None:
-        return None
-    key = _provider_key(path)
-    if not provider.has(key):
-        return None
-    return provider.get(key)
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
 # Bare ``None`` here; ``cast_dim`` / ``schema_dtype`` in

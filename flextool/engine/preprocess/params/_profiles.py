@@ -71,10 +71,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess._provider_io import (
-    _cell_str,
-    _provider_key,
-)
+from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_read
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -101,28 +98,6 @@ from flextool.engine.input._solve_step_aggregation import aggregate_if_active
 # activation set by ``load_flextool`` automatically.
 _enums: "dict | None" = None
 
-
-def _provider_has_key(provider, path: "Path") -> bool:
-    """Provider-only existence check used by the profile cascade.
-    Returns ``False`` when *provider* is ``None`` or the key is
-    missing.  The disk-fallback arm was removed in Step 2.5.
-    """
-    if provider is None:
-        return False
-    return provider.has(_provider_key(path))
-
-
-def _provider_read(provider, path: "Path") -> "pl.DataFrame":
-    """Provider-only read used by the profile cascade.  Guard with
-    :func:`_provider_has_key` first; calling without a provider
-    raises :class:`ValueError`.
-    """
-    if provider is None:
-        raise ValueError(
-            "_provider_read requires a FlexDataProvider; guard with "
-            "_provider_has_key first."
-        )
-    return provider.get(_provider_key(path))
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource

@@ -22,7 +22,10 @@ from flextool.engine.preprocess.emit._base_steps import (
     read_new_step_base_steps,
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
-from flextool.engine.preprocess.emit._vectorize import _render_value_column
+from flextool.engine.preprocess.emit._vectorize import (
+    _rows_to_frame,
+    _ordered_value_frame,
+)
 from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
 
 
@@ -36,27 +39,6 @@ def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], prov
     if not split:
         return cpsoy
     return {d: (hours_d[d] / HOURS_PER_YEAR if d in split and d in hours_d else v) for d, v in cpsoy.items()}
-
-
-def _rows_to_frame(
-    header: tuple[str, str, str],
-    rows: list[tuple[str, str, float]],
-) -> pl.DataFrame:
-    """Materialise (k1, k2, repr(value)) rows as an all-Utf8 frame.
-
-    Pre-stringifies values via ``repr(v)`` so the polars ``write_csv``
-    output is byte-identical to the legacy ``f"{a},{b},{repr(v)}\\n"``
-    text emitter.  Note this uses ``repr(v)`` NOT ``repr(float(v))`` —
-    the legacy emitter assumes the caller already produced floats.
-    """
-    return pl.DataFrame(
-        {
-            header[0]: [r[0] for r in rows],
-            header[1]: [r[1] for r in rows],
-            header[2]: [repr(r[2]) for r in rows],
-        },
-        schema={h: pl.Utf8 for h in header},
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -495,35 +477,6 @@ def _compute_inflow_scaling_frames(
 # period_flow_proportional_multiplier, new_old_slope, new_old_section) are
 # Tier B (last-ULP drift tolerated).
 # ---------------------------------------------------------------------------
-
-
-def _empty_value_frame(header: tuple[str, str, str]) -> pl.DataFrame:
-    """An explicit all-Utf8 empty 3-col frame (key1, key2, value)."""
-    return pl.DataFrame(
-        {h: [] for h in header},
-        schema={h: pl.Utf8 for h in header},
-    )
-
-
-def _ordered_value_frame(
-    df: pl.DataFrame,
-    header: tuple[str, str, str],
-    order_cols: list[str],
-) -> pl.DataFrame:
-    """Sort *df* by *order_cols*, render its ``value_f`` Float64 column via
-    ``repr`` and project to the all-Utf8 ``(key1, key2, value)`` shape.
-
-    *df* must carry the two key columns named ``header[0]``/``header[1]``,
-    a Float64 ``value_f`` column, and the integer *order_cols*.  An empty
-    *df* yields the explicit empty schema.
-    """
-    if df.height == 0:
-        return _empty_value_frame(header)
-    df = df.sort(order_cols)
-    value = _render_value_column(df["value_f"])
-    return df.select([header[0], header[1]]).with_columns(
-        value.alias(header[2]),
-    )
 
 
 def _compute_inflow_scaling_frames_vectorized(

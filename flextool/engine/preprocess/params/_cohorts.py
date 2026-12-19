@@ -269,7 +269,7 @@ def _entity_methods(source: "InputSource") -> dict[str, str]:
     """``{entity: lifetime_method}`` of every unit, node and connection: the method its capacity follows
     (:func:`._lifetime_inputs._lifetime_method_with_default_lf`: its own or the default, ``reinvest_automatic``
     without a ``lifetime_technical``)."""
-    from flextool.engine.preprocess.params._existing import _all_entities_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _all_entities_lf
     from flextool.engine.preprocess.params._lifetime_inputs import _lifetime_method_with_default_lf
     df = _lifetime_method_with_default_lf(source, _all_entities_lf(source)).select("e", "method").collect()
     out: dict[str, str] = {}
@@ -1056,7 +1056,7 @@ def invest_cohorts(source: "InputSource",
 
 def _entity_class_names(source: "InputSource") -> dict[str, str]:
     """``{entity: class}`` of the units, nodes and connections (the class a message names)."""
-    from flextool.engine.preprocess.params._existing import _entity_class_lf
+    from flextool.engine.preprocess.params._lifetime_inputs import _entity_class_lf
     return {str(e): str(c) for e, c in _entity_class_lf(source).select("e", "ec").collect().iter_rows()}
 
 

@@ -31,6 +31,7 @@ from flextool.assistant import project
 from flextool.assistant.context import NO_RECORD_STATE, AssistantContext
 from flextool.assistant.caps import Rendered
 from flextool.assistant.errors import ToolError, close_names, message, name_list, quoted
+from flextool.assistant.project import _iso
 
 COMPARISON_METADATA = "_metadata.json"
 #: The ``format`` of ``_metadata.json`` whose members can be fresh (``db_reader.COMPARISON_METADATA_FORMAT``).
@@ -83,10 +84,6 @@ def clear_cache() -> None:
     with _status_lock:
         _status_cache.clear()
     _summaries.clear()
-
-
-def _iso(stamp: float) -> str:
-    return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
 
 
 # ---------------------------------------------------------------------------------------------------------

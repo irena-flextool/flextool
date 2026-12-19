@@ -50,6 +50,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_io import _emit
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FAN
+from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
 
 def _emit_path(provider, path: "Path | str", df: pl.DataFrame) -> None:
@@ -73,23 +74,6 @@ def _emit_path(provider, path: "Path | str", df: pl.DataFrame) -> None:
 # locked to ``Utf8`` per column so polars' ``write_csv`` does no extra
 # numeric formatting or quoting at flush time.
 # ---------------------------------------------------------------------------
-
-
-def _to_utf8_frame(
-    headers: tuple[str, ...],
-    rows: list[tuple[Any, ...]],
-) -> pl.DataFrame:
-    """Build an all-``Utf8`` polars frame from a header tuple + row list.
-
-    Each row cell is taken as-is when already a string, otherwise
-    rendered via ``str(v)`` — matching ``csv.writer``'s exact byte
-    output for ``int`` / ``float`` cells.
-    """
-    cols: dict[str, list[str]] = {h: [] for h in headers}
-    for row in rows:
-        for h, v in zip(headers, row):
-            cols[h].append(v if isinstance(v, str) else str(v))
-    return pl.DataFrame(cols, schema={h: pl.Utf8 for h in headers})
 
 
 # ---------------------------------------------------------------------------

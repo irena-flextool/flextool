@@ -23,7 +23,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import rename_to_axis, schema_dtype
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_get
 from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _reserve_market, _retire_built
 from flextool.engine.model._common import (
     _drop_uncapped, _entity_rows, _flow_node_view, _has_rows, _indirect_input_cap, _utf8_keys, _var_view,
@@ -47,16 +47,6 @@ def _check(d, fields: tuple[str, ...]) -> None:
 
 # ---------------------------------------------------------------------------
 # Loader
-
-
-def _provider_get(provider, path: Path) -> "pl.DataFrame | None":
-    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
-    if provider is None:
-        return None
-    key = _provider_key(path)
-    if not provider.has(key):
-        return None
-    return provider.get(key)
 
 
 def _empty(cols: tuple[str, ...]) -> pl.DataFrame:

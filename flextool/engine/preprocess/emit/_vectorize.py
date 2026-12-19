@@ -59,6 +59,77 @@ def _render_value_column(s: pl.Series) -> pl.Series:
 
 
 # ---------------------------------------------------------------------------
+# All-Utf8 output frames — the cells rendered in Python, never by a cast.
+# ---------------------------------------------------------------------------
+
+def _to_utf8_frame(
+    headers: tuple[str, ...],
+    rows: list[tuple],
+) -> pl.DataFrame:
+    """Build an all-``Utf8`` polars frame from a header tuple + row list.
+
+    Each row cell is taken as-is when already a string, otherwise
+    rendered via ``str(v)`` — matching ``csv.writer``'s exact byte
+    output for ``int`` / ``float`` cells.
+    """
+    cols: dict[str, list[str]] = {h: [] for h in headers}
+    for row in rows:
+        for h, v in zip(headers, row):
+            cols[h].append(v if isinstance(v, str) else str(v))
+    return pl.DataFrame(cols, schema={h: pl.Utf8 for h in headers})
+
+
+def _rows_to_frame(
+    header: tuple[str, str, str],
+    rows: list[tuple[str, str, object]],
+) -> pl.DataFrame:
+    """Materialise (k1, k2, repr(value)) rows as an all-Utf8 frame.
+
+    Pre-stringifies values via ``repr(v)`` (NOT ``repr(float(v))``) so
+    that an empty ``sum(())`` -> int 0 round-trips as ``"0"`` and a
+    float arithmetic result round-trips as ``"1.0"`` — matching the
+    legacy 3-col emitter's byte shape exactly.
+    """
+    return pl.DataFrame(
+        {
+            header[0]: [r[0] for r in rows],
+            header[1]: [r[1] for r in rows],
+            header[2]: [repr(r[2]) for r in rows],
+        },
+        schema={h: pl.Utf8 for h in header},
+    )
+
+
+def _empty_value_frame(header: tuple[str, str, str]) -> pl.DataFrame:
+    """An explicit all-Utf8 empty 3-col frame (key1, key2, value)."""
+    return pl.DataFrame(
+        {h: [] for h in header},
+        schema={h: pl.Utf8 for h in header},
+    )
+
+
+def _ordered_value_frame(
+    df: pl.DataFrame,
+    header: tuple[str, str, str],
+    order_cols: list[str],
+) -> pl.DataFrame:
+    """Sort *df* by *order_cols*, render its ``value_f`` Float64 column via
+    ``repr`` and project to the all-Utf8 ``(key1, key2, value)`` shape.
+
+    *df* must carry the two key columns named ``header[0]``/``header[1]``,
+    a Float64 ``value_f`` column, and the integer *order_cols*.  An empty
+    *df* yields the explicit empty schema.
+    """
+    if df.height == 0:
+        return _empty_value_frame(header)
+    df = df.sort(order_cols)
+    value = _render_value_column(df["value_f"])
+    return df.select([header[0], header[1]]).with_columns(
+        value.alias(header[2]),
+    )
+
+
+# ---------------------------------------------------------------------------
 # Base grid — entity-major ``domain × dt`` with integer order keys.
 # ---------------------------------------------------------------------------
 

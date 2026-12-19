@@ -47,13 +47,11 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
-from flextool.engine.preprocess._provider_io import (
-    _emit,
-    _read_csv,
-)
+from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles
 from flextool.engine.preprocess.params._branch import branch_periods_inherit_carry
 from flextool.engine.preprocess.params._discount import _INFL_OFFSET_INV_DEFAULT, _INFL_OFFSET_OPS_DEFAULT
 from flextool.engine.preprocess.params._derived._time import split_period_hours_of
+from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
 
 # ---------------------------------------------------------------------------
@@ -75,31 +73,6 @@ def scalar_max(csv_path: Path, default: float, *, provider: "object | None" = No
         except ValueError:
             continue
     return max(vals) if vals else default
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    """List the first column of a header+rows CSV, dropping blanks."""
-    df = _read_csv(path, ["v"], provider=provider)
-    return [v for v in df["v"].to_list() if v]
-
-
-def _to_utf8_frame(
-    headers: tuple[str, ...],
-    rows: list[tuple],
-) -> pl.DataFrame:
-    """Build an all-``Utf8`` polars frame from a header tuple + row list.
-
-    Each cell is taken verbatim when already a string, otherwise via
-    ``str(v)``.  Float cells are pre-rendered with ``repr(float(v))``
-    by the ``derive_*`` builders so polars' ``write_csv`` does not
-    re-format numbers (preserves byte parity with the legacy emitter).
-    """
-    cols: dict[str, list[str]] = {h: [] for h in headers}
-    for row in rows:
-        for h, v in zip(headers, row):
-            cols[h].append(v if isinstance(v, str) else str(v))
-    return pl.DataFrame(cols, schema={h: pl.Utf8 for h in headers})
 
 
 def _keyed_frame(header: tuple[str, str],
@@ -251,9 +224,9 @@ def emit_period_calculated_params(
         except (ValueError, TypeError):
             continue
 
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
+    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv",
                                    provider=provider)
-    periodAll = _read_singles(solve_data_dir / "periodAll_set.csv",
+    periodAll = _read_raw_singles(solve_data_dir / "periodAll_set.csv",
                               provider=provider)
 
     sum_step_dur_by_period: dict[str, float] = {}
@@ -348,7 +321,7 @@ def emit_period_calculated_params(
                 history[d] = float(v)
             except (ValueError, TypeError):
                 continue
-    solve_current = (_read_singles(solve_data_dir / "solve_current.csv", provider=provider) or [None])[0]
+    solve_current = (_read_raw_singles(solve_data_dir / "solve_current.csv", provider=provider) or [None])[0]
     year_rows = year_rows_from_history(
         history,
         {d: [(y, p_years_represented.get((d, y), 1.0)) for y in ys] for d, ys in years_for_period.items()},
@@ -417,7 +390,7 @@ def emit_period_calculated_params(
     _emit_keyed_2(provider, "solve_data/p_years_until_dispatch.csv",
                   ("period", "year", "value"), pyy_dispatch)
 
-    period_universe = _read_singles(solve_data_dir / "period_set.csv",
+    period_universe = _read_raw_singles(solve_data_dir / "period_set.csv",
                                      provider=provider)
     inv_yearly = [
         (d, inflation_invest.get(d, 1.0)) for d in period_universe
@@ -551,7 +524,7 @@ def emit_branch_weights(input_dir: Path, solve_data_dir: Path,
         dt_pairs.append((d, t))
         branches_for_t.setdefault(t, set()).add(d)
 
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
+    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv",
                                    provider=provider)
 
     # Forecasts-only cohort rule (unconditional) — a period label is a

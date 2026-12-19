@@ -59,6 +59,50 @@ def _provider_key(path: "Path | str") -> str:
     return stem
 
 
+def _provider_get(provider, path: "Path | str") -> "pl.DataFrame | None":
+    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
+    if provider is None:
+        return None
+    key = _provider_key(path)
+    if not provider.has(key):
+        return None
+    return provider.get(key)
+
+
+def _provider_has_key(provider, path: "Path | str") -> bool:
+    """Provider-only existence check.  Returns ``True`` iff the live
+    :class:`FlexDataProvider` carries the artefact for *path* (under
+    its canonical name); ``False`` when *provider* is ``None`` or the
+    key is missing.  The disk-fallback arm was removed in Step 2.5 —
+    cascade modules consume frames exclusively from the Provider.
+    """
+    if provider is None:
+        return False
+    return provider.has(_provider_key(path))
+
+
+def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
+    """Provider-only read.  Returns the frame for *path* (under its
+    canonical key) from the Provider.  Caller must guard with
+    :func:`_provider_has_key` first; calling with ``provider=None``
+    raises :class:`ValueError`.
+    """
+    if provider is None:
+        raise ValueError(
+            "_provider_read requires a FlexDataProvider; guard with "
+            "_provider_has_key first."
+        )
+    return provider.get(_provider_key(path))
+
+
+def _drop_blank_rows(df: pl.DataFrame, required_cols: list[str]) -> pl.DataFrame:
+    """*df* without the rows that hold an empty string in any of *required_cols*."""
+    expr = pl.col(required_cols[0]) != ""
+    for c in required_cols[1:]:
+        expr = expr & (pl.col(c) != "")
+    return df.filter(expr)
+
+
 def _provider_lookup_positional(
     provider: "object | None",
     name: str,
@@ -110,6 +154,23 @@ def _read_csv(path: Path, columns: list[str],
     return pl.DataFrame(
         {c: [] for c in columns}, schema={c: pl.Utf8 for c in columns},
     )
+
+
+def _read_raw_singles(path: Path,
+                      *, provider: "object | None" = None) -> list[str]:
+    """The first column of *path*'s frame, dropping falsy cells.  The cells are returned as the frame holds them
+    (:func:`_read_singles` renders each through :func:`_cell_str` instead)."""
+    df = _read_csv(path, ["v"], provider=provider)
+    return [v for v in df["v"].to_list() if v]
+
+
+def _read_raw_pairs(path: Path,
+                    *, provider: "object | None" = None) -> list[tuple[str, str]]:
+    """2-tuples of the first two columns of *path*'s frame, dropping rows with a falsy cell.  The cells are
+    returned as the frame holds them (:func:`_read_pairs` renders each through :func:`_cell_str` instead)."""
+    df = _read_csv(path, ["a", "b"], provider=provider)
+    return [(a, b) for a, b in zip(df["a"].to_list(), df["b"].to_list())
+            if a and b]
 
 
 # ---------------------------------------------------------------------------

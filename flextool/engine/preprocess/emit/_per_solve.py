@@ -28,16 +28,14 @@ import polars as pl
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._lifetime_roles import NO_REINVESTMENT
 from flextool.engine.preprocess import _provider_keys as K
-from flextool.engine.preprocess._provider_io import (
-    _emit,
-    _read_csv,
-)
+from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles, _read_raw_pairs
 from flextool.engine.preprocess.params._branch import fan_period_labels
 from flextool.engine.preprocess.params._cohorts import eol_methods_of
 from flextool.engine.preprocess.params._derived._periods import _expand_invest_branch_periods
 from flextool.engine.preprocess.params._run_calendar import (
     RUN_EXISTING_COHORT_KEY,
 )
+from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
 
 # ---------------------------------------------------------------------------
@@ -61,18 +59,6 @@ _DIVEST_PERIOD_METHODS: frozenset[str] = frozenset((
 # ---------------------------------------------------------------------------
 
 
-def _to_utf8_frame(
-    headers: tuple[str, ...],
-    rows: list[tuple],
-) -> pl.DataFrame:
-    """Build an all-``Utf8`` polars frame from a header tuple + row list."""
-    cols: dict[str, list[str]] = {h: [] for h in headers}
-    for row in rows:
-        for h, v in zip(headers, row):
-            cols[h].append(v if isinstance(v, str) else str(v))
-    return pl.DataFrame(cols, schema={h: pl.Utf8 for h in headers})
-
-
 def _emit_singles(provider, key: str, header: str, values: list[str]) -> None:
     """Provider-emit a one-column header + rows frame under *key*."""
     _emit(provider, key, _to_utf8_frame((header,), [(v,) for v in values]))
@@ -82,21 +68,6 @@ def _emit_tuples(provider, key: str, header: tuple[str, ...],
                  rows: list[tuple[str, ...]]) -> None:
     """Provider-emit a multi-column header + tuple rows frame under *key*."""
     _emit(provider, key, _to_utf8_frame(header, rows))
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    """List the first column of a header+rows CSV, dropping blanks."""
-    df = _read_csv(path, ["v"], provider=provider)
-    return [v for v in df["v"].to_list() if v]
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    """List 2-tuples from a 2+-column CSV, dropping rows with any blank."""
-    df = _read_csv(path, ["a", "b"], provider=provider)
-    return [(a, b) for a, b in zip(df["a"].to_list(), df["b"].to_list())
-            if a and b]
 
 
 def _project_column(df: pl.DataFrame, col_idx: int) -> list[str]:
@@ -591,33 +562,33 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     (``RunnerState.input_source``): the investment window (:func:`_invest_window`) reads the lifetimes and lead
     times from it.
     """
-    entityInvest = _read_singles(solve_data_dir / "entityInvest.csv", provider=provider)
-    entityDivest = _read_singles(solve_data_dir / "entityDivest.csv", provider=provider)
-    period_invest = _read_singles(
+    entityInvest = _read_raw_singles(solve_data_dir / "entityInvest.csv", provider=provider)
+    entityDivest = _read_raw_singles(solve_data_dir / "entityDivest.csv", provider=provider)
+    period_invest = _read_raw_singles(
         solve_data_dir / "invest_periods_of_current_solve.csv", provider=provider
     )
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv", provider=provider)
-    period_with_history = _read_singles(
+    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv", provider=provider)
+    period_with_history = _read_raw_singles(
         solve_data_dir / "period_with_history.csv", provider=provider
     )
-    process_set = frozenset(_read_singles(input_dir / "process.csv", provider=provider))
+    process_set = frozenset(_read_raw_singles(input_dir / "process.csv", provider=provider))
     # Node investment is storage capacity: only storage nodes (nodeState) get v_invest_n / v_divest_n.
-    node_set = frozenset(_read_singles(solve_data_dir / "nodeState.csv", provider=provider))
-    entity_set = _read_singles(input_dir / "entity.csv", provider=provider)
+    node_set = frozenset(_read_raw_singles(solve_data_dir / "nodeState.csv", provider=provider))
+    entity_set = _read_raw_singles(input_dir / "entity.csv", provider=provider)
 
-    eim = _read_pairs(input_dir / "entity__invest_method.csv", provider=provider)
+    eim = _read_raw_pairs(input_dir / "entity__invest_method.csv", provider=provider)
     methods_for_e: dict[str, set[str]] = {}
     for e, m in eim:
         methods_for_e.setdefault(e, set()).add(m)
 
-    group_invest = _read_singles(solve_data_dir / "group_invest.csv", provider=provider)
-    group_divest = _read_singles(solve_data_dir / "group_divest.csv", provider=provider)
+    group_invest = _read_raw_singles(solve_data_dir / "group_invest.csv", provider=provider)
+    group_divest = _read_raw_singles(solve_data_dir / "group_divest.csv", provider=provider)
     del group_divest
-    group_entity = _read_pairs(solve_data_dir / "group_entity.csv", provider=provider)
+    group_entity = _read_raw_pairs(solve_data_dir / "group_entity.csv", provider=provider)
     entities_for_g: dict[str, list[str]] = {}
     for g, e in group_entity:
         entities_for_g.setdefault(g, []).append(e)
-    gim = _read_pairs(input_dir / "group__invest_method.csv", provider=provider)
+    gim = _read_raw_pairs(input_dir / "group__invest_method.csv", provider=provider)
     methods_for_g: dict[str, set[str]] = {}
     for g, m in gim:
         methods_for_g.setdefault(g, set()).add(m)
@@ -753,7 +724,7 @@ def emit_ed_invest_forbidden_no_investment(
     from flextool.engine.preprocess.emit._chain_params import solve_run_years
     from flextool.engine.preprocess.params._cohorts import cohort_frame_from_utf8, no_reinvestment_closed
     del input_dir  # legacy signature parity; no input/ reads here.
-    ed_invest_pairs = _read_pairs(solve_data_dir / "ed_invest.csv", provider=provider)
+    ed_invest_pairs = _read_raw_pairs(solve_data_dir / "ed_invest.csv", provider=provider)
     rows: list[tuple[str, str]] = []
     if ed_invest_pairs:
         if not provider.has(RUN_EXISTING_COHORT_KEY):

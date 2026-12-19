@@ -61,6 +61,7 @@ from flextool.engine.input._axis_enums import (
 )
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.params._walks import period_walk_iterator, WindowMethod
+from flextool.engine.preprocess.params._lifetime_inputs import _entity_class_lf, _entity_method_lf, _all_entities_lf
 
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -143,65 +144,6 @@ REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "re
 # ---------------------------------------------------------------------------
 # Building blocks (lazy frames)
 # ---------------------------------------------------------------------------
-
-
-def _entity_class_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e, ec]``: every (entity, entity_class) pairing.
-
-    Mirror of :func:`._lifetime_inputs._entity_class_lf` (kept local to
-    avoid cross-module coupling).
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        try:
-            df = source.entities(ec)
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        parts.append(df.lazy().select(
-            alias_to_axis("name", "e"),
-            pl.lit(ec).alias("ec"),
-        ))
-    if not parts:
-        return pl.LazyFrame(schema={
-            "e": schema_dtype(_enums, "e"),
-            "ec": pl.Utf8,
-        })
-    return pl.concat(parts, how="vertical")
-
-
-def _all_entities_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e]`` — union of unit + node + connection."""
-    return _entity_class_lf(source).select("e").unique()
-
-
-def _entity_method_lf(source: "InputSource",
-                          parameter_name: str,
-                          ) -> pl.LazyFrame:
-    """Lazy ``[e, method]`` from ``unit/node/connection.<param>``.
-
-    ``parameter_name`` ∈ {``invest_method``, ``lifetime_method``}.
-    Mirror of :func:`._lifetime_inputs._entity_method_lf`.
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(ec, parameter_name)
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        parts.append(df.lazy().select(
-            alias_to_axis("name", "e"),
-            pl.col("value").cast(pl.Utf8, strict=False).alias("method"),
-        ))
-    if not parts:
-        return pl.LazyFrame(schema={
-            "e": schema_dtype(_enums, "e"),
-            "method": pl.Utf8,
-        })
-    return pl.concat(parts, how="vertical")
 
 
 def _per_entity_param_lf(source: "InputSource",

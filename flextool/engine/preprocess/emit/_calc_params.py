@@ -37,7 +37,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._axis_enums import schema_dtype
-from flextool.engine.preprocess._provider_io import _emit
+from flextool.engine.preprocess._provider_io import _emit, _drop_blank_rows
 
 
 # ---------------------------------------------------------------------------
@@ -68,13 +68,6 @@ def _read_csv(path: Path, columns: list[str],
         {c: [] for c in columns},
         schema={c: schema_dtype(None, c) for c in columns},
     )
-
-
-def _drop_blank_rows(df: pl.DataFrame, required_cols: list[str]) -> pl.DataFrame:
-    expr = pl.col(required_cols[0]) != ""
-    for c in required_cols[1:]:
-        expr = expr & (pl.col(c) != "")
-    return df.filter(expr)
 
 
 # ===========================================================================

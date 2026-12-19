@@ -71,6 +71,7 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     read_fan_for_d,
     ts_tiers,
 )
+from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
 
 # ---------------------------------------------------------------------------
@@ -81,24 +82,6 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
 # by the ``derive_*`` builders, so the underlying frame is all-``Utf8``
 # and polars does no extra numeric formatting at emission time.
 # ---------------------------------------------------------------------------
-
-
-def _to_utf8_frame(
-    headers: tuple[str, ...],
-    rows: list[tuple],
-) -> pl.DataFrame:
-    """Build an all-``Utf8`` polars frame from a header tuple + row list.
-
-    Each cell is taken verbatim when already a string, otherwise via
-    ``str(v)``.  All ``derive_*`` builders in this module pre-render
-    float cells through ``repr(float(v))`` so byte parity with the
-    legacy emit holds.
-    """
-    cols: dict[str, list[str]] = {h: [] for h in headers}
-    for row in rows:
-        for h, v in zip(headers, row):
-            cols[h].append(v if isinstance(v, str) else str(v))
-    return pl.DataFrame(cols, schema={h: pl.Utf8 for h in headers})
 
 
 # ---------------------------------------------------------------------------

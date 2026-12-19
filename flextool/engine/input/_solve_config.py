@@ -73,6 +73,7 @@ from flextool.engine.input._solve_copies import _SolveCopies, register_solve_cop
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.input._solver_settings import HiGHSConfig, SolverConfig, SolverSettings
 from flextool.sqlite_url import sqlite_url_string
+from flextool.engine.input._db_reader import get_single_entities
 
 if TYPE_CHECKING:
     from spinedb_api import DatabaseMapping
@@ -89,14 +90,6 @@ class DictMode(Enum):
     DICT = "dict"
     DEFAULTDICT = "defaultdict"
     LIST = "list"
-
-
-def get_single_entities(db: "DatabaseMapping", entity_class_name: str) -> list[str]:
-    """Return entity names for a single-dimension entity class."""
-    return [
-        entity["entity_byname"][0]
-        for entity in db.find_entities(entity_class_name=entity_class_name)
-    ]
 
 
 def params_to_dict(

@@ -45,6 +45,7 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     path_values,
+    _collected,
 )
 
 if TYPE_CHECKING:
@@ -1270,10 +1271,6 @@ def objective_terms(b: _Build) -> "Expr | None":
     for piece in pieces[1:]:
         total = total + piece
     return total
-
-
-def _collected(frame) -> pl.DataFrame:
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _cumulative_fee_weight(b: _Build, cells: pl.DataFrame, h_row: Param) -> Param:

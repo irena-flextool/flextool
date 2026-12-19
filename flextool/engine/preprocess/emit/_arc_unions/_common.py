@@ -14,18 +14,7 @@ import polars as pl
 # Step 2.5 Phase B collapsed the local copy that carried a disk-fallback
 # arm; cascade code uses the Provider-only shim.
 
-from flextool.engine.preprocess._provider_io import (  # noqa: E402
-    _cell_str,
-    _provider_key,
-    _read_csv,
-)
-
-
-def _drop_blank_rows(df: pl.DataFrame, required_cols: list[str]) -> pl.DataFrame:
-    expr = pl.col(required_cols[0]) != ""
-    for c in required_cols[1:]:
-        expr = expr & (pl.col(c) != "")
-    return df.filter(expr)
+from flextool.engine.preprocess._provider_io import _cell_str, _drop_blank_rows, _provider_key, _read_csv  # noqa: E402
 
 
 def _read_n_col_rows(path: Path, columns: list[str],

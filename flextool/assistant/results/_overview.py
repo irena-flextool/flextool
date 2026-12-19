@@ -31,7 +31,7 @@ from flextool.assistant.caps import dumps, sent_payload
 from flextool.assistant.errors import ToolError
 from flextool.assistant.results import _query, _slacks
 from flextool.assistant.unit_wording import scaled, shown_unit, table_scaling
-from flextool.lean_parquet import to_long
+from flextool.assistant.results._slacks import _long
 
 COSTS_TABLE = "costs_discounted_p_"
 #: The capacity tables of the overview: (key, table, the level that names the entity).
@@ -97,13 +97,6 @@ def read_costs(folder: Path) -> Costs | None:
             sums[str(name)] = sums.get(str(name), 0.0) + float(value)
     unit = shown_unit(table.measures[0].unit) if table.measures else None
     return Costs(unit, tuple(sums.items()))
-
-
-def _long(table: _query.Table):
-    """Every value of *table* as rows ``<row levels>, <column levels>, value`` without the scenario level."""
-    wide = _query.read_wide(table, list(table.layout.physical))
-    long = to_long(wide, table.layout)
-    return long.drop(_query.SCENARIO_LEVEL) if _query.SCENARIO_LEVEL in long.columns else long
 
 
 def cost_unit_text(unit: str | None, *, scan: bool) -> str:

@@ -353,13 +353,11 @@ def test_aggregate_timeline_chunks_without_raising() -> None:
     shorter chunk; a group step shorter than the fine step gives one chunk per
     step.  It never raises (the model's coarse steps and their errors come
     from ``params._coarse``)."""
-    from flextool.engine.preprocess.emit._blocks import _aggregate_timeline as emit_agg
     from flextool.engine.preprocess.params._block_layout import _aggregate_timeline
 
-    for agg in (_aggregate_timeline, emit_agg):
-        rows = [(f"t{i}", 1.0) for i in range(1, 8)]
-        assert agg(rows, coarse_duration=3.0) == [("t1", 3.0), ("t4", 3.0), ("t7", 3.0)]
-        assert agg([("t1", 2.0), ("t2", 2.0)], coarse_duration=1.0) == [("t1", 1.0), ("t2", 1.0)]
+    rows = [(f"t{i}", 1.0) for i in range(1, 8)]
+    assert _aggregate_timeline(rows, coarse_duration=3.0) == [("t1", 3.0), ("t4", 3.0), ("t7", 3.0)]
+    assert _aggregate_timeline([("t1", 2.0), ("t2", 2.0)], coarse_duration=1.0) == [("t1", 1.0), ("t2", 1.0)]
 
 
 def test_load_from_solve_data_bridge_work_lh2(scenario_workdir) -> None:

@@ -10,7 +10,7 @@ import logging
 import re
 from pathlib import Path
 
-from flextool._solver_option_rules import cplex_set_word_problem
+from flextool._solver_option_rules import cplex_set_word_problem, _is_number, _option_key
 from flextool.engine.solve import _solver_catalogue
 from flextool.engine.solve._solver_catalogue import (
     CPLEX_PATH_FIRST_WORDS,
@@ -277,12 +277,6 @@ def solver_workspace(work_folder: "Path | str | None") -> Path | None:
     return Path(work_folder) / "solve_data" / "subprocess" if work_folder is not None else None
 
 
-def _option_key(solver: str, name: str) -> str:
-    """The name as *solver* reads it: :func:`commercial_option_key`; HiGHS lower case (a superset of its exact
-    names, so that no spelling slips past the database check)."""
-    return str(name).strip().casefold() if solver == "highs" else commercial_option_key(solver, name)
-
-
 def is_path_option(solver: str, name: object) -> bool:
     """Whether *name* is an option of *solver* that takes a file, folder or path.
 
@@ -321,14 +315,6 @@ def is_server_option(solver: str, name: object) -> bool:
     if key in _SERVER_OPTIONS.get(solver, frozenset()) or key.startswith(_SERVER_OPTION_PREFIXES.get(solver, ())):
         return True
     return solver == "cplex" and bool(key) and "distmip".startswith(key.split(" ")[0])
-
-
-def _is_number(text: str) -> bool:
-    try:
-        float(text)
-    except ValueError:
-        return False
-    return True
 
 
 def _instead(solver: str) -> str:

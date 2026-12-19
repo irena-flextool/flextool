@@ -16,17 +16,7 @@ from polar_high import Param, Sum, Where
 from polar_high.engine import Expr, Var
 
 from flextool.engine.input._axis_enums import cast_dim
-from flextool.engine.preprocess._provider_io import _provider_key
-
-
-def _provider_get(provider, path: Path) -> pl.DataFrame | None:
-    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
-    if provider is None:
-        return None
-    key = _provider_key(path)
-    if not provider.has(key):
-        return None
-    return provider.get(key)
+from flextool.engine.preprocess._provider_io import _provider_get
 
 
 # ---------------------------------------------------------------------------

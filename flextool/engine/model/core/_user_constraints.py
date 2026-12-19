@@ -23,6 +23,7 @@ from flextool.engine.model._common import (
     path_rows,
     path_values,
     with_share_reached,
+    _collected,
 )
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build, _check_covers_dt
@@ -869,10 +870,6 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
         run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
                                   details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
     return build
-
-
-def _collected(frame) -> pl.DataFrame:
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def _user_constraint_carried(d, coef: "Param | None", kind: str, *, node: bool, sign: float) -> "Param | None":
