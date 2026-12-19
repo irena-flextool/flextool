@@ -114,7 +114,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/model/_group_slack.py": 1570,
     "flextool/engine/model/_reserve.py": 1897,
     "flextool/engine/preprocess/params/_branch.py": 2119,
-    "flextool/engine/preprocess/params/_projection.py": 2206,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/gui/dialogs/plot_settings_picker.py": 2215,

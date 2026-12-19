@@ -232,7 +232,7 @@ divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
 parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
 to one arc: `connection__profile_sink` (connection, node, profile; read on the emit route by `emit/_arc_unions` and in
-the projection by `params/_projection._profile_method_arc`) and `connection__coeff_sink` (connection; read by
+the projection by `params/_projection/_process._profile_method_arc`) and `connection__coeff_sink` (connection; read by
 `p_flow_constraint_coef_from_source`, which drops the source leg, and by `apply_derived_b`, which trims
 `flow_constraint_idx`).  `StorageView.reserve_links` writes each `reserve__upDown__storage` on the
 connection at the storage's node, and `StorageView.flow_group_links` each `flowGroup__storage` as the connection's
@@ -653,7 +653,7 @@ and `bind_forward_only_blended_weights` — are projected from the user-side
 `storage_binding_method` value list by
 `storage_bind_within_solve_blended_weights` /
 `storage_bind_within_period_blended_weights` /
-`storage_bind_forward_only_blended_weights` in `_projection.py`,
+`storage_bind_forward_only_blended_weights` in `_projection/_storage.py`,
 which populate the corresponding `FlexData` fields. `nodeState_rp` is
 the union (the inter-period constraints all share it); the cyclic
 constraint further filters back to the within-solve / within-period
