@@ -1,4 +1,4 @@
-"""Commodity sets: the commodity flows of the process arcs and the commodity price ladders.
+"""Commodity sets: the commodity price ladders.
 
 Part of :mod:`flextool.engine.preprocess.params._projection` (see the package docstring).
 """
@@ -18,82 +18,11 @@ from flextool.engine.input._param_shapes import (
 )
 from flextool.engine.preprocess.params._projection._common import (
     _empty,
-    _try_entities,
     _try_param,
-)
-from flextool.engine.preprocess.params._projection._topology import (
-    process_source_sink,
-    process_source_sink_eff,
-    process_source_sink_noEff,
 )
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-
-
-def flow_from_commodity_eff(source: "InputSource",
-                             pss_eff: pl.DataFrame | None = None) -> pl.DataFrame:
-    """``pss_eff ⋈ commodity__node`` on ``source = node`` →
-    ``(p, source, sink, c)``.  Empty if either side is empty.
-    """
-    if pss_eff is None:
-        pss_eff = process_source_sink_eff(source)
-    if pss_eff.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    cn = _try_entities(source, "commodity__node")
-    if cn is None:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    return (pss_eff.lazy()
-              .join(cn.lazy(), left_on="source", right_on="node", how="inner")
-              .pipe(rename_to_axis, {"commodity": "c"})
-              .select("p", "source", "sink", "c")
-              .sort("p", "source", "sink", "c")
-              .collect())
-
-
-def flow_from_commodity_noEff(source: "InputSource",
-                                pss_noEff: pl.DataFrame | None = None) -> pl.DataFrame:
-    """``pss_noEff ⋈ commodity__node`` on ``source = node``."""
-    if pss_noEff is None:
-        pss_noEff = process_source_sink_noEff(source)
-    if pss_noEff.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    cn = _try_entities(source, "commodity__node")
-    if cn is None:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    return (pss_noEff.lazy()
-              .join(cn.lazy(), left_on="source", right_on="node", how="inner")
-              .pipe(rename_to_axis, {"commodity": "c"})
-              .select("p", "source", "sink", "c")
-              .sort("p", "source", "sink", "c")
-              .collect())
-
-
-def flow_to_commodity(source: "InputSource",
-                      pss: pl.DataFrame | None = None) -> pl.DataFrame:
-    """``pss ⋈ commodity__node`` on ``sink = node`` →
-    ``(p, source, sink, c)``.  Sink-side flow into a priced
-    commodity node.
-    """
-    if pss is None:
-        pss = process_source_sink(source)
-    if pss.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    cn = _try_entities(source, "commodity__node")
-    if cn is None:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8,
-                       "sink": pl.Utf8, "c": pl.Utf8})
-    return (pss.lazy()
-              .join(cn.lazy(), left_on="sink", right_on="node", how="inner")
-              .pipe(rename_to_axis, {"commodity": "c"})
-              .select("p", "source", "sink", "c")
-              .sort("p", "source", "sink", "c")
-              .collect())
 
 
 # ---------------------------------------------------------------------------

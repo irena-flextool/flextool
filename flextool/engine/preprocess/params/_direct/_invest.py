@@ -27,25 +27,6 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
 
 
-def _entity_methods_pairs(source: "InputSource") -> set[tuple[str, str]]:
-    """Mirror ``entity__invest_method.csv`` — return ``{(e, method)}``.
-
-    Spine source: ``unit/node/connection.invest_method``.  Empty when
-    no entity has an explicit method.
-    """
-    out: set[tuple[str, str]] = set()
-    for cls in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(cls, "invest_method")
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        for e, m in df.select("name", "value").iter_rows():
-            out.add((str(e), str(m)))
-    return out
-
-
 # The invest/retire method lists live once in params/_existing.py.
 _INVEST_METHOD_NOT_ALLOWED = INVEST_NOT_ALLOWED
 

@@ -28,8 +28,8 @@ The helpers are intentionally tiny (5–25 LOC each).  Common patterns:
    where the commodity carries an annual ladder.
 
 3. **Structural join.**  Inner-join two membership sets.  Example:
-   ``flow_from_commodity_eff`` is ``pss_eff ⋈ commodity__node`` on
-   ``source = node``.
+   ``process_profile_upper`` joins ``unit__node__profile`` to the
+   ``unit__inputNode`` / ``unit__outputNode`` arcs.
 
 4. **Union.**  Concatenate two membership sets with column alignment.
    Example: ``group_entity`` unions ``group__node``, ``group__unit``,
@@ -41,12 +41,12 @@ enters the balance of both its nodes.
 Modules
 -------
 * ``_common``: shared helpers (the entity-union cast, the tolerant ``source`` reads).
-* ``_topology``: node types, the process arc table and its partitions, the single-input curve remap, indirect and
-  delayed processes.
+* ``_topology``: node types, the process arc table and its partitions, the single-input curve remap, delayed
+  processes.
 * ``_process``: ramp limits and ramp cost, profile links, online and min-load units.
-* ``_storage``: storage nodes, the built-in storage classes, binding and start / end methods.
+* ``_storage``: storage nodes, the built-in storage classes, start / end methods.
 * ``_groups``: CO2 period-cap groups, constraint sense partitions, group slack sets, reserves, investment filters.
-* ``_commodity``: commodity flows of the process arcs, commodity price ladders.
+* ``_commodity``: commodity price ladders.
 * ``_apply``: the catalogue ``SIMPLE_PROJECTIONS`` and :func:`apply_projection_params`.
 
 This package re-exports the names read from outside it.  A test that patches a reader patches the module whose code

@@ -3,7 +3,6 @@ twin and ``emit_node_inflow_scaling_params``.
 """
 from __future__ import annotations
 
-import logging
 from pathlib import Path
 
 import polars as pl
@@ -27,9 +26,6 @@ from flextool.engine.preprocess.emit._inflow_scaling._readers import (
     _read_singles,
 )
 from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
-
-
-_logger = logging.getLogger(__name__)
 
 
 def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], provider) -> dict[str, float]:

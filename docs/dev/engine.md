@@ -649,12 +649,12 @@ In a stochastic solve every forecast branch period is an rp period with the time
 
 The three blended-weights methods that activate the block —
 `bind_within_solve_blended_weights`, `bind_within_period_blended_weights`,
-and `bind_forward_only_blended_weights` — are projected from the user-side
-`storage_binding_method` value list by
-`storage_bind_within_solve_blended_weights` /
+and `bind_forward_only_blended_weights` — are read from the per-solve
+`solve_data/node__storage_binding_method` frame (after the downgrades of
+`_run_model._rp_methods`) by `flex_data._load_storage._load_storage`,
+which populates the `storage_bind_within_solve_blended_weights` /
 `storage_bind_within_period_blended_weights` /
-`storage_bind_forward_only_blended_weights` in `_projection/_storage.py`,
-which populate the corresponding `FlexData` fields. `nodeState_rp` is
+`storage_bind_forward_only_blended_weights` `FlexData` fields. `nodeState_rp` is
 the union (the inter-period constraints all share it); the cyclic
 constraint further filters back to the within-solve / within-period
 subset because the forward-only variant deliberately leaves the chain

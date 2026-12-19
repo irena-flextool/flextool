@@ -681,24 +681,6 @@ def pdt_branch_weight_from_source(
 
 
 # ---------------------------------------------------------------------------
-# Catalog (used by parity tests)
-# ---------------------------------------------------------------------------
-
-DERIVED_A_FIELDS = (
-    "dt",
-    "p_step_duration",
-    "p_period_share",
-    "p_inflation_op",
-    "p_timestep_weight",
-    "pd_branch_weight",
-    "pdt_branch_weight",
-    "p_inflow",
-    "p_process_existing_count",
-    "p_profile_value",
-)
-
-
-# ---------------------------------------------------------------------------
 # Integration entrypoint
 # ---------------------------------------------------------------------------
 

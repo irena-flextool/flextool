@@ -180,7 +180,7 @@ def _load_user_constraints(inp: Path, pss: pl.DataFrame | None, dt: pl.DataFrame
     # ``p_node_constraint_prebuilt_capacity_coeff`` /
     # ``p_process_constraint_prebuilt_capacity_coeff`` and
     # ``p_constraint_constant`` produced authoritatively by
-    # ``apply_direct_params``.  Seeds dropped.
+    # ``params._direct``.  Seeds dropped.
     n_inv_cstr_coef = None
     p_inv_cstr_coef = None
     n_state_cstr_coef = None
@@ -406,11 +406,11 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     # authoritative are set to None below.  The override chain repopulates
     # each field unconditionally:
     #   * ``e_invest_max_total`` / ``e_divest_max_total`` / ``e_invest_min_total``
-    #     / ``e_divest_min_total``  ← ``apply_direct_params._e_total_param``.
+    #     / ``e_divest_min_total``  ← ``params._direct._e_total_param``.
     #   * ``ed_lifetime_fixed_cost`` / ``ed_lifetime_fixed_cost_divest`` /
     #     ``ed_entity_annual_discounted`` ← ``apply_derived_f`` (npv).
     #   * ``ed_invest_max_period`` / ``ed_divest_max_period``
-    #     ← ``apply_direct_params`` via ``ed_*_max_period_from_source``.
+    #     ← ``params._direct`` via ``ed_*_max_period_from_source``.
     #
     # Δ.12c — handoff carriers (``p_entity_previously_invested_capacity`` /
     # ``p_entity_invested`` / ``p_entity_divested``) dropped: now produced
@@ -501,7 +501,7 @@ def _load_profiles(inp: Path, sd: Path, pss: pl.DataFrame | None,
     existing_count = Param(("p","d"), cap_pd.rename({"base":"value"}))
 
     # Δ.17c Gap C: ``p_process_availability`` produced authoritatively
-    # by ``apply_direct_params`` via ``p_process_availability_from_source``
+    # by ``params._direct`` via ``p_process_availability_from_source``
     # (uses the ``_param_shapes`` resolver — unions ``unit.availability``
     # + ``connection.availability`` with full broadcast cascade).  Local
     # pdtProcess.csv slice dropped.
@@ -680,8 +680,8 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     # retained from Δ.12-drop (their consumer Params were retired but
     # the inner-function definitions weren't cleaned up).  Removed; the
     # override chain produces the corresponding fields:
-    #   * ``ed_invest_min_period`` etc. ← ``apply_direct_params``.
-    #   * ``p_group_invest_*_period`` etc. ← ``apply_direct_params``.
+    #   * ``ed_invest_min_period`` etc. ← ``params._direct``.
+    #   * ``p_group_invest_*_period`` etc. ← ``params._direct``.
     # 5 dead-code ``_read_csv_file`` calls retired.
 
     def _slice_pdtgroup(param_name: str) -> pl.DataFrame | None:
@@ -746,7 +746,7 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``pd_group_cumulative_max_capacity`` / ``pd_group_cumulative_min_capacity`` /
     # ``p_group_max_cumulative_flow`` / ``p_group_min_cumulative_flow`` /
     # ``pd_max_cumulative_flow`` / ``pd_min_cumulative_flow``
-    # all produced authoritatively by ``apply_direct_params`` (Δ.4b).
+    # all produced authoritatively by ``params._direct`` (Δ.4b).
     # Seeds dropped.
     out["ed_invest_min_period"]       = None
     out["ed_divest_min_period"]       = None
@@ -756,7 +756,7 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     out["e_divest_min_total"]         = None
 
     # Δ.17c Gap C: ``pdt_max_instant_flow`` / ``pdt_min_instant_flow``
-    # produced authoritatively by ``apply_direct_params`` via
+    # produced authoritatively by ``params._direct`` via
     # ``pdt_max_instant_flow_from_source`` / ``pdt_min_instant_flow_from_source``
     # (use the ``_param_shapes`` resolver — full scalar / 1d_map[period] /
     # 1d_map[time] / 2d_map[period,time] cascade).  Local pdtGroup.csv

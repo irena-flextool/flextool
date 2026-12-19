@@ -1,5 +1,5 @@
 """The entity-period parameters: the ``varCost`` pair and the ``pssdt_varCost`` filters (row-wise and vectorized),
-the cap-reduction reader and the ``ed_*_period`` / ``ed_cumulative_*`` limits.
+and the ``ed_*_period`` / ``ed_cumulative_*`` limits.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ from flextool.engine.preprocess.emit._period_params._common import (
 
 
 # ---------------------------------------------------------------------------
-# Phase 1 follow-up 5 — entity_period_calc_params: varCost + cap_reduction +
+# Phase 1 follow-up 5 — entity_period_calc_params: varCost +
 # ed_period_params + pssdt_varCost filters.
 # ---------------------------------------------------------------------------
 
@@ -566,28 +566,6 @@ def emit_pssdt_varCost_filters(
     _emit(provider, "solve_data/pssdt_varCost_eff_unit_source.csv", eff_src)
     _emit(provider, "solve_data/pssdt_varCost_eff_unit_sink.csv", eff_snk)
     _emit(provider, "solve_data/pssdt_varCost_eff_connection.csv", eff_conn)
-
-
-# ---- write_cap_reduction_params (mod L1637-1663) --------------------------
-
-def _read_p_side_3(path: Path,
-                   *, provider: "object | None" = None,
-                   ) -> dict[tuple[str, str, str], float]:
-    """Per-side 4-col CSV ``(k1, k2, k3, value)`` → ``(k1, k2, k3) → v``."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c = [_cell_str(row[i]) for i in range(3)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2])] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
 
 
 # ---- write_ed_period_params (mod L1252-1255 family, ed_*_period) ----------

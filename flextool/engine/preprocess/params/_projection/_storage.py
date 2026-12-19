@@ -1,4 +1,4 @@
-"""Storage sets: storage nodes, the storage view's built-in storage classes, binding and start / end methods.
+"""Storage sets: storage nodes, the storage view's built-in storage classes, start / end methods.
 
 Part of :mod:`flextool.engine.preprocess.params._projection` (see the package docstring).
 """
@@ -120,23 +120,6 @@ def _storage_pairs(source: "InputSource", cls: str, dim: str, axis: str) -> pl.D
               .select(pl.col("storage").cast(pl.Utf8), pl.col(dim).cast(pl.Utf8).alias(axis))
               .sort("storage", axis)
               .collect())
-
-
-def storage_bind_filter(source: "InputSource", method: str) -> pl.DataFrame:
-    """Filter ``node`` set by ``storage_binding_method``."""
-    df = _try_param(source, "node", "storage_binding_method")
-    if df is None:
-        return _empty({"n": pl.Utf8})
-    return (df.lazy()
-              .filter(pl.col("value") == method)
-              .pipe(rename_to_axis, {"name": "n"})
-              .select("n")
-              .sort("n")
-              .collect())
-
-
-def storage_bind_within_solve_blended_weights(source: "InputSource") -> pl.DataFrame:
-    return storage_bind_filter(source, "bind_within_solve_blended_weights")
 
 
 def storage_fix_start(source: "InputSource") -> pl.DataFrame:

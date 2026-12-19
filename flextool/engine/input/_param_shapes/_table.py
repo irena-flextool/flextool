@@ -62,8 +62,8 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET},
     ("group", "fee_above_co2_max_total"): {Shape.SCALAR, Shape.MAP_TIER_FACET},
     # Tier-1 silent-default migration (pdGroup_* / p_group_* 1d_map[period]).
-    # Each parameter was previously routed through
-    # ``_entity_period_scalar`` and so cross-joined silent-default Maps
+    # Each parameter was previously routed through a per-period scalar
+    # reader that cross-joined silent-default Maps
     # (index_name="x") against the period filter, producing duplicate
     # (g, d) rows.  Migrating to ``resolve_param_shape`` +
     # ``broadcast_to_period`` carries the silent-default disambiguation

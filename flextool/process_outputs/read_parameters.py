@@ -66,20 +66,6 @@ from flextool.process_outputs._param_pivots import (
 )
 
 
-def _ensure_value_zero(df: pd.DataFrame, columns) -> pd.DataFrame:
-    """Ensure ``df`` has columns with zero values.  Used to create the
-    ``p_node`` / ``p_process_source`` / ``p_process_sink`` row-by-param
-    legacy frames for which we no longer have a single source FlexData
-    field; downstream consumers test ``loc['inertia_constant']`` etc.
-    """
-    if df is None:
-        return None
-    for c in columns:
-        if c not in df.columns:
-            df[c] = 0.0
-    return df
-
-
 # ---------------------------------------------------------------------------
 # Composite legacy frames
 # ---------------------------------------------------------------------------

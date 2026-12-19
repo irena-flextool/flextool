@@ -35,11 +35,6 @@ def _to_native(value: Any) -> Any:
     return value
 
 
-def _array_to_str(arr: Array) -> str:
-    """Convert an Array value to a comma-separated string."""
-    return ", ".join(str(_to_native(v)) for v in arr.values)
-
-
 def _is_map(value: Any) -> bool:
     """Check if a value is a Map."""
     return isinstance(value, Map)

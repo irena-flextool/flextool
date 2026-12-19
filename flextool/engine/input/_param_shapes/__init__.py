@@ -54,7 +54,7 @@ Computational efficiency
 ------------------------
 
 :func:`resolve_param_shape` is called once per (entity_class,
-parameter_name) per ``apply_direct_params`` invocation — at most ~10
+parameter_name) per Direct Param pass — at most ~10
 calls per ``load_flextool``, all cached at the source-plugin level.
 The resolver itself does no per-row work; it only inspects the
 parameter's structural metadata.

@@ -89,7 +89,7 @@ def apply_flowgroup_fees(source: "InputSource", flex_data: object, dt: "pl.DataF
 # §1.16 — pdGroup_* (1d_map period) — dropping zeros and nulls
 #
 # Δ.17c-Tier1 — silent-default index migration.  These helpers were
-# previously routed through ``_entity_period_scalar``, which keyed the
+# previously routed through a per-period scalar reader, which keyed the
 # scalar/explicit branch off ``"period" not in cols``.  When the source
 # DB authored the Map without ``index_name`` (spinedb_api's silent
 # default ``"x"``), the helper fell into the scalar branch and

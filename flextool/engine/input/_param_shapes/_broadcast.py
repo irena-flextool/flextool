@@ -569,8 +569,7 @@ def broadcast_to_period(
     shape = resolved.shape
     if shape == Shape.SCALAR:
         # Δ.17c-Tier1 — emit ``(entity, d)`` even for scalar sources by
-        # cross-joining with the active solve's period axis.  Mirrors
-        # the legacy ``_entity_period_scalar`` semantic (one
+        # cross-joining with the active solve's period axis (one
         # (entity, d, value) row per active period) so eager consumers
         # like :mod:`flextool.engine.model._cumulative_invest` (which
         # does ``cap_param.frame.select("g", "d")``) keep working.

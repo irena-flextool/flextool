@@ -143,7 +143,7 @@ def _load_ramp(inp: Path, sd: Path, pss: pl.DataFrame | None,
         return blank
 
     # Δ.12-drop: ``p_ramp_speed_*_{sink,source}`` Params produced
-    # authoritatively by ``apply_direct_params`` via
+    # authoritatively by ``params._direct`` via
     # ``p_ramp_speed_up_sink_from_source`` etc.; ``p_process_sink.csv`` /
     # ``p_process_source.csv`` are not read here.  The four ramp-limit set
     # frames above remain CSV-loaded — apply_projection_params doesn't
@@ -261,7 +261,7 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``specs/fix_map_reading.md`` §5.
     p_min_load = None
 
-    # startup_cost is per (p, d) — produced by ``apply_direct_params``
+    # startup_cost is per (p, d) — produced by ``params._direct``
     # via ``p_startup_cost_from_source`` with full scalar / 1d_map(period)
     # broadcast cascade.  Δ.17b Gap C: local seed dropped.
     # However the LOCAL pdt_online_lin / pdt_online_int sets DEPEND on

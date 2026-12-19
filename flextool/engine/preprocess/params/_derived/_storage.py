@@ -451,31 +451,6 @@ def period_branch_from_source(source: "InputSource",
     return None
 
 
-# ---------------------------------------------------------------------------
-# Public — Γ.3.E field list (selective scope-checking).
-# ---------------------------------------------------------------------------
-
-
-E_PUBLIC_FIELDS: tuple[str, ...] = (
-    "dtttdt",
-    "dtttdt_forward_only",
-    "dtttdt_within_solve",
-    "dtttdt_block_interior",
-    "dtttdt_block_lag",
-    "nodeStateBlock",
-    "period_block",
-    "period_block_succ",
-    "period_block_time",
-    "p_state_upper",
-    "p_state_existing_capacity",
-    "storage_use_reference_value",
-    "p_roll_continue_state",
-    "p_fix_storage_quantity",
-    "dtt_timeline_matching",
-    "period_branch",
-)
-
-
 def apply_derived_e(
     flex_data: object,
     source: "InputSource",

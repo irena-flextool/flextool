@@ -240,26 +240,6 @@ def _enter_recourse_anchor_scope(
 # ===========================================================================
 
 
-DERIVED_C_FIELDS = (
-    # §3.7
-    "ed_invest_set", "ed_divest_set",
-    "cohort", "cohort_alive", "dd_forward",
-    "p_entity_max_units",
-    # §3.8
-    "p_section",
-    "uptime_lookback", "downtime_lookback",
-    "pdt_uptime_set", "pdt_downtime_set",
-    # §3.12
-    "process_group_inside_nonSync",
-    "p_group_capacity_for_scaling", "p_inv_group_cap",
-    "p_node_capacity_for_scaling",
-    "p_positive_inflow", "p_negative_inflow",
-    "pdtNodeInflow_per_step",
-    # §3.1.3 multi-year (extends Γ.3.A)
-    "p_inflation_op",
-)
-
-
 def _build_commission_lf(source: "InputSource",
                              active_solve: str | None,
                              ed_lf: "pl.LazyFrame",

@@ -1,6 +1,6 @@
-"""Node types and process topology: the node-type sets, the process arc table (``process_source_sink``,
-its collapsed and canonical forms, the eff / noEff partitions), the single-input curve remap, the two-way
-one-variable arcs, the indirect-conversion arcs and the delayed processes.
+"""Node types and process topology: the node-type sets, the process arc table (its collapsed and canonical
+forms, the eff / noEff partitions), the single-input curve remap, the two-way one-variable arcs and the delayed
+processes.
 
 Part of :mod:`flextool.engine.preprocess.params._projection` (see the package docstring).
 """
@@ -12,7 +12,6 @@ import polars as pl
 
 from flextool.engine.input._axis_enums import (
     alias_to_axis,
-    cast_dim,
     cast_frame_axes,
     get_global_axis_enums,
     rename_to_axis,
@@ -92,66 +91,6 @@ def nodeBalancePeriod(source: "InputSource") -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# §1.3 — Process topology Projections
-# ---------------------------------------------------------------------------
-
-def process_source_sink(source: "InputSource") -> pl.DataFrame:
-    """Union of ``unit__inputNode``, ``unit__outputNode``, and
-    ``connection__node__node`` into the canonical ``(p, source, sink)``
-    arc table.
-
-    For unit input arcs: ``source = node``, ``sink = unit``.
-    For unit output arcs: ``source = unit``, ``sink = node``.
-    For connection arcs: a connection's ``node_1 → node_2``, and the
-    reverse ``node_2 → node_1`` if the connection is bidirectional —
-    here we materialise both directions as the .mod's
-    ``process_source_sink`` includes them when the connection is
-    bidirectional.  flextool's preprocessor decides directionality
-    via ``connection.is_DC`` / transfer-method semantics; for the
-    Projection-only port we mirror flextool's CSV: process_source_sink
-    is the **union** of the input/output unit arcs and **all**
-    (connection, node_1, node_2) and (connection, node_2, node_1)
-    pairs.
-
-    Schema: ``[p, source, sink]``.
-
-    This produces the **expanded** form (one arc per input + one arc per
-    output) where indirect / no-collapse units appear as ``(p, source, p)``
-    and ``(p, p, sink)``.  Use :func:`process_source_sink_collapsed` to
-    obtain flextool's preprocessing-side **collapsed** shape (direct-
-    method units flattened to ``(p, source, sink)``) — that's the form
-    written to ``solve_data/process_source_sink.csv``.
-    """
-    parts: list[pl.LazyFrame] = []
-
-    uin = _try_entities(source, "unit__inputNode")
-    if uin is not None:
-        parts.append(uin.lazy().select(
-            alias_to_axis("unit", "p"),
-            alias_to_axis("node", "source"),
-            alias_to_axis("unit", "sink"),
-        ))
-    uout = _try_entities(source, "unit__outputNode")
-    if uout is not None:
-        parts.append(uout.lazy().select(
-            alias_to_axis("unit", "p"),
-            alias_to_axis("unit", "source"),
-            alias_to_axis("node", "sink"),
-        ))
-    cnn = _try_entities(source, "connection__node__node")
-    if cnn is not None:
-        parts.append(cnn.lazy().select(
-            alias_to_axis("connection", "p"),
-            alias_to_axis("node_1", "source"),
-            alias_to_axis("node_2", "sink"),
-        ))
-
-    if not parts:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    return pl.concat(parts).unique().sort("p", "source", "sink").collect()
-
-
-# ---------------------------------------------------------------------------
 # Δ.17b Gap B — flextool preprocessing-style collapsed pss
 # ---------------------------------------------------------------------------
 #
@@ -224,8 +163,6 @@ def process_source_sink_collapsed(source: "InputSource",
 # .mod calls these the ``method_X_LP`` family; flextool's preprocessor
 # also includes ``min_load_efficiency`` and ``constant_efficiency`` for
 # the Projection.  See preprocessing/process_method_sets.py.
-_EFF_CONVERSION_METHODS = ("min_load_efficiency", "constant_efficiency",
-                            "method_X_LP")
 
 
 def process_source_sink_canonical(source: "InputSource",
@@ -626,94 +563,6 @@ def process_source_sink_2way_1var(source: "InputSource") -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# §1.5 — Indirect-conversion (CHP) Projections
-# ---------------------------------------------------------------------------
-
-_INDIRECT_CONVERSION_METHODS = ("method_indirect", "method_indirect_LP")
-
-
-def process_indirect(source: "InputSource") -> pl.DataFrame:
-    """Units with ``conversion_method`` in the indirect family.
-
-    Schema: ``[p]``.
-    """
-    df = _try_param(source, "unit", "conversion_method")
-    if df is None:
-        return _empty({"p": pl.Utf8})
-    return (df.lazy()
-              .filter(pl.col("value").is_in(_INDIRECT_CONVERSION_METHODS))
-              .select(alias_to_axis("name", "p"))
-              .sort("p")
-              .collect())
-
-
-def process_input_flows(source: "InputSource",
-                          pss: pl.DataFrame | None = None,
-                          process_indirect_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Indirect-process input arcs: ``pss`` filtered to ``sink == p``
-    AND ``p ∈ process_indirect``.  In the indirect family the unit
-    name appears as both ``p`` and ``sink`` (one row per (p, source)).
-
-    Schema: ``[p, source, sink]``.
-    """
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_indirect_set is None:
-        process_indirect_set = process_indirect(source)
-    if pss.height == 0 or process_indirect_set.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    return (pss.lazy()
-              # Cross-axis compare: sink (e) vs p (p).  Per contract
-              # p ⊂ e; up-cast p to e so the compare runs in Enum.
-              .filter(pl.col("sink") == cast_dim(pl.col("p"), None, "e"))
-              .join(process_indirect_set.lazy(), on="p", how="inner")
-              .sort("p", "source", "sink")
-              .collect())
-
-
-def process_output_flows(source: "InputSource",
-                          pss: pl.DataFrame | None = None,
-                          process_indirect_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Indirect-process output arcs: ``pss`` filtered to ``source == p``
-    AND ``p ∈ process_indirect``.
-
-    Schema: ``[p, source, sink]``.
-    """
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_indirect_set is None:
-        process_indirect_set = process_indirect(source)
-    if pss.height == 0 or process_indirect_set.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    return (pss.lazy()
-              # Cross-axis compare: source (e) vs p (p).  Per contract
-              # p ⊂ e; up-cast p to e so the compare runs in Enum.
-              .filter(pl.col("source") == cast_dim(pl.col("p"), None, "e"))
-              .join(process_indirect_set.lazy(), on="p", how="inner")
-              .sort("p", "source", "sink")
-              .collect())
-
-
-def process_indirect_dt(process_indirect_set: pl.DataFrame,
-                          dt: pl.DataFrame) -> pl.DataFrame:
-    """``process_indirect × dt`` cross-product.  Schema: ``[p, d, t]``.
-    """
-    if process_indirect_set is None or process_indirect_set.height == 0:
-        return _empty({"p": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8})
-    if dt is None or dt.height == 0:
-        return _empty({"p": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8})
-    # Defensive re-cast: ensure d/t are canonical Enum on the cross-join
-    # output (process_indirect_set carries Enum p).
-    return (process_indirect_set.lazy()
-              .join(dt.lazy()
-                       .with_columns(alias_to_axis(pl.col("d"), "d"),
-                                     alias_to_axis(pl.col("t"), "t")),
-                    how="cross")
-              .sort("p", "d", "t")
-              .collect())
-
-
-# ---------------------------------------------------------------------------
 # §1.17 — Delayed processes
 # ---------------------------------------------------------------------------
 
@@ -735,71 +584,3 @@ def process_delayed(source: "InputSource") -> pl.DataFrame:
     if not parts:
         return _empty({"p": pl.Utf8})
     return pl.concat(parts).unique().sort("p").collect()
-
-
-def process_source_delayed(source: "InputSource",
-                            pss: pl.DataFrame | None = None,
-                            process_delayed_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Source-side arcs of delayed processes.  Schema: ``[p, source]``."""
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_delayed_set is None:
-        process_delayed_set = process_delayed(source)
-    if pss.height == 0 or process_delayed_set.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8})
-    return (pss.lazy()
-              .join(process_delayed_set.lazy(), on="p", how="inner")
-              .select("p", "source")
-              .unique()
-              .sort("p", "source")
-              .collect())
-
-
-def process_source_undelayed(source: "InputSource",
-                              pss: pl.DataFrame | None = None,
-                              process_delayed_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Source-side arcs of NON-delayed processes.  Schema: ``[p, source]``."""
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_delayed_set is None:
-        process_delayed_set = process_delayed(source)
-    if pss.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8})
-    return (pss.lazy()
-              .join(process_delayed_set.lazy(), on="p", how="anti")
-              .select("p", "source")
-              .unique()
-              .sort("p", "source")
-              .collect())
-
-
-def process_source_sink_delayed(source: "InputSource",
-                                  pss: pl.DataFrame | None = None,
-                                  process_delayed_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Full pss tuples of delayed processes.  Schema: ``[p, source, sink]``."""
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_delayed_set is None:
-        process_delayed_set = process_delayed(source)
-    if pss.height == 0 or process_delayed_set.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    return (pss.lazy()
-              .join(process_delayed_set.lazy(), on="p", how="inner")
-              .sort("p", "source", "sink")
-              .collect())
-
-
-def process_source_sink_undelayed(source: "InputSource",
-                                    pss: pl.DataFrame | None = None,
-                                    process_delayed_set: pl.DataFrame | None = None) -> pl.DataFrame:
-    """Full pss tuples of NON-delayed processes.  Schema: ``[p, source, sink]``."""
-    if pss is None:
-        pss = process_source_sink(source)
-    if process_delayed_set is None:
-        process_delayed_set = process_delayed(source)
-    if pss.height == 0:
-        return _empty({"p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    return (pss.lazy()
-              .join(process_delayed_set.lazy(), on="p", how="anti")
-              .sort("p", "source", "sink")
-              .collect())

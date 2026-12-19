@@ -325,7 +325,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                                          rename={"entity":"p"},
                                          provider=provider)
     # Δ.17c Gap C: ``p_commodity_price`` produced authoritatively by
-    # ``apply_direct_params`` via ``p_commodity_price_from_source``
+    # ``params._direct`` via ``p_commodity_price_from_source``
     # (uses the ``_param_shapes`` resolver — scalar / 1d_map[period] /
     # 1d_map[time] cascade with explicit allow-list).  Local
     # pdtCommodity.csv slice dropped.
@@ -357,7 +357,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         flow_upper = Param(("p","source","sink","d","t"), flow_upper_psskdt),
         slope = Param(("p","d","t"), slope_long.select("p","d","t","value")),
         # Δ.17c Gap C: ``p_commodity_price`` populated authoritatively by
-        # ``apply_direct_params``.  The seed used to materialise a fully-
+        # ``params._direct``.  The seed used to materialise a fully-
         # zero-filled (c, d, t) Param for fixtures with no explicit price
         # (preprocessed pdtCommodity.csv emits 0.0 rows for every cell);
         # the model/core/ ``PROCESSES`` invariant requires the field non-None.

@@ -94,10 +94,7 @@ if TYPE_CHECKING:
 #   pdt_online_linear / pdt_online_integer (depend on p_online_dt — Derived)
 #   p_online_dt itself (block-aware — Derived)
 #
-# These are still implemented in this module (taking pre-built ``pss`` /
-# ``process_indirect_set`` / ``process_delayed_set`` arguments) so they
-# can be invoked once the prerequisite Derived frames land in Γ.3 — but
-# they are NOT wired into ``apply_projection_params``.
+# They are built by the Derived layer (``params._derived``), not here.
 
 # Mapping: FlexData field → callable taking only ``source``.  These are
 # clean, source-only Projections — no dependencies on Derived state.
@@ -124,10 +121,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     # (``_run_model._rp_methods._downgrade_rp_methods_for_non_rp_solve``) is honoured.
     # A DB-source projection of the raw method would drop the downgraded
     # nodes (item 127: a downgraded bind_within_solve_blended_weights node
-    # lost its storage chain next to plain bind_within_solve nodes).  The
-    # helper :func:`storage_bind_within_solve_blended_weights` remains
-    # exported below for callers that want raw DB-source projection (e.g.
-    # diagnostics), but is not wired here.
+    # lost its storage chain next to plain bind_within_solve nodes).
     "storage_fix_start": storage_fix_start,
     "storage_fix_end": storage_fix_end,
     "n_fix_storage_quantity": n_fix_storage_quantity,

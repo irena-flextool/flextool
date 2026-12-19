@@ -12,16 +12,6 @@ import warnings
 from collections.abc import Iterable
 
 import numpy as np
-import spinedb_api as api
-
-
-def _str_leaves(value, out: list[str]) -> None:
-    """Append the string values of a (nested) Map, outer to inner, to ``out``."""
-    if isinstance(value, api.Map):
-        for sub in value.values:
-            _str_leaves(sub, out)
-    elif isinstance(value, str):
-        out.append(value)
 
 
 class _RowsView:
@@ -124,8 +114,6 @@ def _process_methods(provider) -> dict[str, str]:
         return {}
     return dict(zip(df.get_column("process").to_list(),
                     df.get_column("method").to_list()))
-
-
 
 
 def _entity_names(db, entity_class: str) -> set[str]:

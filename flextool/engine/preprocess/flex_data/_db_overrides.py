@@ -210,7 +210,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # MINLOAD-1 — same class of gap as SECTION-1 / RESERVE-1.  The
         # synthetic-solve early-return skips passes 3-10, so
         # ``apply_derived_b``'s ``p_min_load`` producer never runs.  After
-        # this fix moved ``p_min_load`` out of pass 1a (``apply_direct_params``)
+        # this fix moved ``p_min_load`` out of pass 1a (``apply_direct_params_a``)
         # into ``apply_derived_b`` (so a Map min_load becomes a shape-correct
         # (p, d, t) Param instead of a summed (p,) scalar — see
         # ``specs/fix_map_reading.md`` §5), a rolling / synthetic sub-solve
@@ -419,8 +419,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
     # Δ.28 — pass 1b: broadcast-needing Direct Params now have
     # ``flex_data.dt`` populated by ``apply_derived_a`` step 1.  The
     # broadcast helpers (``broadcast_to_period_time`` /
-    # ``broadcast_to_period`` / ``_entity_period_scalar`` /
-    # ``_entity_period_time_param``) require non-empty ``period_filter``
+    # ``broadcast_to_period``) require non-empty ``period_filter``
     # to fan scalar/1d_map values across the (d, t) axis; running this
     # pass before ``apply_derived_a`` (the legacy ordering) left
     # ``p_commodity_price`` / ``p_process_availability`` / similar

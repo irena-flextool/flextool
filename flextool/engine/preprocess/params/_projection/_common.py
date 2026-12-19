@@ -8,24 +8,9 @@ from typing import TYPE_CHECKING
 
 import polars as pl
 
-from flextool.engine.input._axis_enums import (
-    cast_dim,
-    get_global_axis_enums,
-)
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-
-
-def _to_e(expr: pl.Expr) -> pl.Expr:
-    """Cast *expr* to the entity-union (``e``) axis enum if active.
-
-    Used at ``pl.col("p").alias("source"/"sink")`` sites where a
-    process-typed column is reused as an entity-union slot.  Without
-    the cast, ``vertical_relaxed`` concat downstream raises
-    ``SchemaError: failed to determine supertype of enum and enum``.
-    """
-    return cast_dim(expr, get_global_axis_enums(), "e")
 
 
 # ---------------------------------------------------------------------------

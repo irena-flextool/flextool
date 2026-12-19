@@ -3,7 +3,7 @@
 Validates that the production loader call (``load_flextool(folder,
 provider=..., db_reader=SpineDbReader(...), handoff=...)``) produces a
 ``FlexData`` whose LP solves to the cascade's own objective.  The
-DB-direct apply chain (``apply_direct_params → apply_projection_params
+DB-direct apply chain (``params._direct → apply_projection_params
 → apply_derived_a..g``) must populate every load-bearing field
 correctly so the LP doesn't regress.
 

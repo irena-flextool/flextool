@@ -26,13 +26,13 @@ Modules
 -------
 * ``_common``: shared helpers (period gate, method / group name sets, entity and group scalars, period filters).
 * ``_constraints``: user constraints (constant, no-limit rows, fees, period total, sense, coefficients).
-* ``_entities``: method discriminators, existing, membership sets, conversion coefficients, storage nodes.
+* ``_entities``: storage-node states and availability, connection susceptance.
 * ``_groups``: capacity margin, inertia, non-synchronous limits; flow-group flow limits and their fees.
 * ``_invest``: investment and retirement limits of entities and groups, and their period-coverage check.
 * ``_process``: per-(process, side) scalars, startup, availability, variable costs.
 * ``_reserves``: reserve parameters.
 * ``_commodity_co2``: commodity price, ladders and unit size; CO2 content, price and cap.
-* ``_apply``: the passes :func:`apply_direct_params_a` / ``_b`` / :func:`apply_direct_params`.
+* ``_apply``: the passes :func:`apply_direct_params_a` and :func:`apply_direct_params_b`.
 
 This package re-exports the names read from outside it.  A test that patches a reader patches the module whose code
 reads it: ``apply_direct_params_a`` / ``_b`` on this package (``flex_data._db_overrides`` reads them from here).
@@ -76,7 +76,6 @@ from flextool.engine.preprocess.params._direct._commodity_co2 import (
     p_commodity_unitsize_from_source,
 )
 from flextool.engine.preprocess.params._direct._apply import (
-    apply_direct_params,
     apply_direct_params_a,
     apply_direct_params_b,
 )
@@ -86,7 +85,6 @@ __all__ = [
     "_e_period_param_union",
     "_names_with_method",
     "_node_constraint_coef",
-    "apply_direct_params",
     "apply_direct_params_a",
     "apply_direct_params_b",
     "apply_varcost_params",
