@@ -113,7 +113,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
-    "flextool/project_package.py": 1647,
     "tools/assistant_eval.py": 3531,
     "tools/lp_snapshot.py": 3490,
     # One topic: the proof that a split only moved code; the class-into-mixins check (check 8) shares its
