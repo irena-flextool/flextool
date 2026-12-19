@@ -481,7 +481,7 @@ reaching the generic broadcast raises.
 Not every DB read goes through `resolve_param_shape`. The **per-entity cascades** in `params/_derived/` /
 `_existing.py` / `_lifetime_inputs.py` read raw entity params (`source.parameter(...)`) and must detect the period
 axis themselves. The failure mode is the resolver's: spinedb_api's default `index_name` is the literal string
-`"x"` (real 2-D maps carry `index_name='x'`, see `_spinedb_reader._discover_index_cols`), so an
+`"x"` (real 2-D maps carry `index_name='x'`, see `_spinedb_reader._unroll._ValueUnroll._discover_index_cols`), so an
 `if "period" in cols` gate misfires and the code drops the row or collapses it via a downstream
 `.unique(subset=["e"], keep="last")` — for a *retiring* `existing` map (nameplate → 0 at expiry) that keeps the
 last period's `0`, defaulting `unitsize` to `1000` and making `existing_count = capacity / unitsize` a spurious

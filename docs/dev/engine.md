@@ -170,7 +170,7 @@ The loaders are stacked on two protocols defined in `input/_input_source.py`:
 | Source | Implementation | When used |
 |---|---|---|
 | `CsvSource` | `_input_source.py` | Path wrapper for a sub-solve's work folder (`input/` + `solve_data/`). `load_flextool(path_or_csv_source, provider=..., db_reader=...)` forms the provider keys from its directories and reads the provider, never the files. |
-| `SpineDbReader` | `_spinedb_reader.py` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
+| `SpineDbReader` | `_spinedb_reader/` | The DB-direct reader — returns one polars frame per `(entity_class, parameter_name)` pair. Consumed by the override chain in `_apply_db_overrides` and by `run_chain_from_db`. |
 | `InMemoryReader` | `_inmemory_reader.py` | Same `InputSource` protocol as `SpineDbReader`, driven by an in-memory dict-of-frames fixture. The vehicle for fast unit tests under `tests/engine/`. |
 
 **Database extensions.**  `SpineDbReader` adds the entity classes and parameter definitions of the shipped
@@ -900,7 +900,7 @@ Known gaps (not exercised, or not Enum, in this mode):
   load with `axis_enums=True` cover it.
 - Intended narrowing casts null labels outside the scenario's
   vocabulary: `d` casts of periods outside the solve (`_retire_settlement.py`,
-  `params/_derived/`) and the `constraint` cast in `_spinedb_reader.py`. No
+  `params/_derived/`) and the `constraint` cast in `_spinedb_reader/_unroll.py`. No
   LP effect in the fixtures; a site that needs such a label must not
   read it through the cast.
 
