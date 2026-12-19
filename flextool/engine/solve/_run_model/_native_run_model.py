@@ -458,7 +458,7 @@ def native_run_model(state, solver) -> int:
 
     # 3.7 ``dispatch_realization_method`` deterministic: the stochastic pass
     # above solved the solve as a deterministic one (its stochastic_branches
-    # rows are set aside, ``_deterministic_realization.apply_deterministic_realization``).
+    # rows are set aside, ``_solve_config.apply_deterministic_realization``).
     # It reads its realized branch flattened into one timeline: every period
     # of every roll reads the realized branch (``solve_branch__time_branch``)
     # through one analysis-time tier per ``realized: yes`` row, the one

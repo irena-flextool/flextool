@@ -197,7 +197,7 @@ def _spawn_realized_dispatch_siblings(
     for p in sorted(top_level):
         if p in deterministic:
             # dispatch_realization_method deterministic: the solve reads its realized branch itself, no
-            # realization solve (_deterministic_realization.apply_deterministic_realization).
+            # realization solve (_solve_config.apply_deterministic_realization).
             continue
         roll_method = _realization_tail.realization_roll_method(solve_cfg, p)
         if roll_method == "within_solve":
