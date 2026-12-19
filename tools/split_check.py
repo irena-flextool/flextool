@@ -5,6 +5,7 @@ The old modules are read from git (``REV:PATH``), the new ones from the working 
     python tools/split_check.py --old BASE:flextool/engine/model/core.py flextool/engine/model/core [--import-check]
 
 (``--old`` once per old module, e.g. SPLIT-1 moved ``db_migration.py`` and ``v84_branching.py`` from 9605e9dd.)
+A tool split into modules it imports from its own folder through ``sys.path`` is checked with ``--root tools``.
 
 Checked, each failure printed and counted (exit code 1 when any; ``--accept REGEX`` lists a failure reviewed and
 accepted on purpose instead of counting it — name each one in the split's spec):
@@ -178,9 +179,11 @@ def _is_import_block(n: ast.stmt) -> bool:
             and all(isinstance(x, (ast.Import, ast.ImportFrom)) for x in n.body))
 
 
-def _old_mod(spec: str, text: str) -> _Mod:
+def _old_mod(spec: str, text: str, root: Path = ROOT) -> _Mod:
     path = Path(spec.split(":", 1)[-1])
-    parts = list(path.with_suffix("").parts)
+    rel = (ROOT / path).resolve()
+    parts = list((rel.relative_to(root.resolve()) if rel.is_relative_to(root.resolve()) else path)
+                 .with_suffix("").parts)
     is_pkg = parts[-1] == "__init__"
     return _make_mod(spec, ".".join(parts[:-1] if is_pkg else parts), is_pkg, path.as_posix(), ast.parse(text))
 
@@ -1040,17 +1043,20 @@ def _check_class_effects(splits: list[_ClassSplit], news: dict[Path, _Mod], olds
 
 def check(old_specs: list[str], new_paths: list[str], import_check: bool = False,
           allow_lost: tuple[str, ...] = (), classes: tuple[str, ...] = (),
-          pure_decorators: tuple[str, ...] = ()) -> list[str]:
-    """The failures of the checks of this module (empty: the split only moved code)."""
+          pure_decorators: tuple[str, ...] = (), root: Path = ROOT) -> list[str]:
+    """The failures of the checks of this module (empty: the split only moved code).  *root*: the folder the
+    dotted module names are taken under (a folder on ``sys.path``, e.g. ``tools/`` for a tool and the modules it
+    imports from its own folder)."""
     files = _new_files(new_paths)
     olds = {spec: _git_show(spec) for spec in old_specs}
-    dotteds = {_old_mod(spec, "").dotted for spec in olds}
-    callers, patched = _callers(dotteds, files)
-    return check_texts(olds, {f: f.read_text(encoding="utf-8") for f in files}, import_check, allow_lost,
+    dotteds = {_old_mod(spec, "", root).dotted for spec in olds}
+    callers, patched = _callers(dotteds, files, root)
+    return check_texts(olds, {f: f.read_text(encoding="utf-8") for f in files}, import_check, allow_lost, root,
                        callers=callers, patched=patched, classes=classes, pure_decorators=pure_decorators)
 
 
-def _callers(dotteds: set[str], exclude: list[Path]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+def _callers(dotteds: set[str], exclude: list[Path],
+             root: Path = ROOT) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
     """The names the tracked modules of the repository other than *exclude* take from each module of *dotteds*
     (``from D import x``, ``D.x``, ``alias.x`` after ``import D as alias`` / ``from P import last`` /
     ``alias = importlib.import_module("D")``), and the names they patch on it (``setattr`` / ``monkeypatch.setattr``
@@ -1082,7 +1088,7 @@ def _callers(dotteds: set[str], exclude: list[Path]) -> tuple[dict[str, set[str]
             tree = ast.parse(f.read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError):
             continue
-        dotted = _dotted(f)
+        dotted = _dotted(f, root) if f.is_relative_to(root.resolve()) else _dotted(f)
         package = dotted if f.name == "__init__.py" else dotted.rpartition(".")[0]
         alias: dict[str, str] = {}
         for x in ast.walk(tree):
@@ -1137,7 +1143,7 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
     (``[old dotted:]Name``, check 8), *pure_decorators* the dotted names of decorators that only wrap."""
     errors: list[str] = []
     files = list(new_texts)
-    olds = {spec: _old_mod(spec, text) for spec, text in old_texts.items()}
+    olds = {spec: _old_mod(spec, text, root) for spec, text in old_texts.items()}
     news = {f: _new_mod(f, t, root) for f, t in new_texts.items()}
     old_set, new_set = {m.dotted for m in olds.values()}, {m.dotted for m in news.values()}
     splits, mixin_ids = _split_classes(classes, olds, news, old_set, new_set, errors) if classes else ([], set())
@@ -1227,8 +1233,9 @@ def check_texts(old_texts: dict[str, str], new_texts: dict[Path, str], import_ch
     for cyc in _cycles(_import_graph(list(news.values()))):
         errors.append(f"import cycle: {' -> '.join(cyc)}")
     if import_check:
-        if str(ROOT) not in sys.path:
-            sys.path.insert(0, str(ROOT))
+        for folder in (ROOT, root):
+            if str(folder) not in sys.path:
+                sys.path.insert(0, str(folder))
         for f in files:
             try:
                 importlib.import_module(_dotted(f, root))
@@ -1515,9 +1522,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="a decorator that only wraps the function it gets (e.g. "
                              "flextool.gui.error_handling.safe_callback): a member it decorates may run at its "
                              "mixin's creation (repeatable)")
+    parser.add_argument("--root", type=Path, default=ROOT, metavar="DIR",
+                        help="the folder module names are taken under (default: the repository); e.g. tools for a "
+                             "tool that imports modules of its own folder through sys.path")
     args = parser.parse_args(argv)
     found = check(args.old, args.new, args.import_check, tuple(args.allow_lost_comment), tuple(args.classes),
-                  tuple(args.pure_decorator))
+                  tuple(args.pure_decorator), args.root.resolve())
     accepted = [re.compile(r) for r in args.accept]
     errors = [e for e in found if not any(r.search(e) for r in accepted)]
     for e in found:

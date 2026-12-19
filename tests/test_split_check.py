@@ -242,6 +242,19 @@ def test_a_relative_import_one_level_off_fails(tmp_path: Path) -> None:
     assert errors == [f"changed: f (old line 1, now {part}:1)", f"new statement: {part}:1 f"]
 
 
+def test_a_tool_split_into_modules_of_its_own_folder_is_checked_under_that_root(tmp_path: Path, monkeypatch) -> None:
+    """``--root tools``: a tool imports its new sibling module through ``sys.path`` (``from helpers import ...``),
+    and the old ``tools/tool.py`` and the new modules are named under that folder."""
+    monkeypatch.setattr(split_check, "ROOT", tmp_path)
+    old = "def helper(x):\n    return x + 1\n\n\ndef run(x):\n    return helper(x)\n"
+    tools = tmp_path / "tools"
+    texts = {tools / "helpers.py": "def helper(x):\n    return x + 1\n",
+             tools / "tool.py": "from helpers import helper\n\n\ndef run(x):\n    return helper(x)\n"}
+    assert split_check.check_texts({"tools/tool.py": old}, texts, root=tools) == []
+    errors = split_check.check_texts({"tools/tool.py": old}, texts, root=tmp_path)
+    assert f"{tools / 'tool.py'}:4 run: helper resolves to helpers.helper, was tools/tool.py statement 0" in errors
+
+
 def test_the_main_block_moves_to_the_package_main_module(tmp_path: Path) -> None:
     old = "import sys\n\nif __name__ == '__main__':\n    sys.exit(0)\n"
     assert split_check.check_texts({"pkg.py": old}, _texts(tmp_path, pkg__init='"""P."""\n', pkg__main=old)) == []

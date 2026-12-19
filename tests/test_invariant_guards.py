@@ -112,7 +112,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
     "tools/assistant_eval.py": 3531,
-    "tools/lp_snapshot.py": 3490,
     # One topic: the proof that a split only moved code; the class-into-mixins check (check 8) shares its
     # resolution, scope and order logic.
     "tools/split_check.py": 1530,

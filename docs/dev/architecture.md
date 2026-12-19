@@ -240,7 +240,8 @@ solver_config/                     Workspace solver options (highs.opt and
 templates/                         Example databases and project assets.
 tests/                             Test suite (single root; "Test layout").
 execution_tests/                   Spine Toolbox subprocess execution tests.
-tools/                             Developer tools (lp_snapshot.py, ...).
+tools/                             Developer tools (lp_snapshot.py and its
+                                     lp_snapshot_fixtures/, ...).
 docs/                              MkDocs site: docs/dev/ developer reference,
                                      the rest user-facing.
 .spinetoolbox/                     Spine Toolbox project integration.

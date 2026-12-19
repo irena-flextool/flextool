@@ -97,7 +97,7 @@ pytest tests/ -k "coal" -v
 
 ### LP snapshot gate (model-layer refactors)
 
-A change to `flextool/engine/model/core/` or its feature modules that should not change the model is checked with `tools/lp_snapshot.py`: it builds the LP of a fixed fixture set and writes named MPS files, then compares two snapshots byte for byte (or, with `--canonical`, up to row/column order). Emit order is part of the LP, so this also shows what reordering steps does.
+A change to `flextool/engine/model/core/` or its feature modules that should not change the model is checked with `tools/lp_snapshot.py`: it builds the LP of a fixed fixture set and writes named MPS files, then compares two snapshots byte for byte (or, with `--canonical`, up to row/column order). Emit order is part of the LP, so this also shows what reordering steps does. The fixture set (`FIXTURES`) and the JSON patches that make a patched fixture (`PATCHES`) are in `tools/lp_snapshot_fixtures/`: a new patch goes into the module of its family, next to the helpers in `_common.py`.
 
 ```bash
 python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_base   # before the change
