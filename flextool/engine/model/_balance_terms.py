@@ -173,7 +173,7 @@ def balance_flow_values(d, sol, *, group_nodes: pl.DataFrame,
 
     The variables of coarse processes are read on every fine step (``engine.output._coarse_flows.var_values``),
     as the fine rows of the LP read them.  The capacity margin's output breakdown
-    (``_group_slack.capacity_margin_report``) sums these per step."""
+    (``engine.output._capacity_margin.capacity_margin_report``) sums these per step."""
     from flextool.engine.model.core._prepare import _two_way_one_var_arcs
     from flextool.engine.output._coarse_flows import var_values
     from flextool.engine.output._solution_noise import family_threshold

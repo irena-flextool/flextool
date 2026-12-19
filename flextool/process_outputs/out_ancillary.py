@@ -584,7 +584,7 @@ def co2_plan(par, s, v, r, debug):
     return [(wide.astype(float), 'group_co2_plan_dt_gp')]
 
 
-#: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.model._group_slack.capacity_margin_report).
+#: The measures of ``nodeGroup_capacity_margin_d_g``, in column order (engine.output._capacity_margin.capacity_margin_report).
 CAPACITY_MARGIN_COLUMNS = (
     "margin", "peak_demand", "demand", "requirement", "firm", "vre", "storage_flow", "unit_flow",
     "connections_net", "consumption", "dumped", "counted", "shortfall", "penalty_cost", "capacity_price",

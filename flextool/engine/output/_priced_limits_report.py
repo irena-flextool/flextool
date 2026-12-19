@@ -357,7 +357,7 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     (``(p, source, sink, f, d)``): (PK − flow)·unitsize below, (flow − PK)·unitsize above, PK = profile·av·(exist +
     inv − div); the tier is the fee's one tier (its label from ``quantity``: a one-tier ladder keeps its own)."""
     from flextool.engine.input._param_shapes import promote_param_to_dt
-    from flextool.engine.model._group_slack import with_units_in_service
+    from flextool.engine.output._capacity_margin import with_units_in_service
     from flextool.engine.output._coarse_flows import var_values
     dt = _frame_utf8(flex_data.dt.select("d", "t"))
     tiers = _frame_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
