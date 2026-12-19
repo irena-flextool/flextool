@@ -12,6 +12,8 @@
         "flextool/process_outputs/out_node.py",
         "flextool/process_outputs/out_ancillary.py",
         "flextool/process_outputs/read_parameters.py",
+        "flextool/process_outputs/_param_pivots.py",
+        "flextool/process_outputs/_derived_params.py",
         "flextool/process_outputs/process_results.py",
         "flextool/process_outputs/__init__.py",
         "flextool/process_outputs/write_outputs.py",

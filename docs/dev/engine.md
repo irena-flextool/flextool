@@ -995,8 +995,8 @@ through `polar_high`.
 Spine shape — `SCALAR` → `(entity,)`, `MAP_PERIOD` → `(entity, d)`,
 `MAP_PERIOD_TIME` → `(entity, d, t)`. `polar_high` broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
-assume `(entity, d, t)`: every writer in
-`flextool/process_outputs/read_parameters.py` checks `param.dims` for `"d"`
+assume `(entity, d, t)`: every pivot of
+`read_parameters` (`flextool/process_outputs/_param_pivots.py`) checks `param.dims` for `"d"`
 and `"t"` and, when either is missing, promotes the Param against
 `flex_data.dt` with `_param_shapes.promote_param_to_dt` before the pivot.
 Empty Params take the empty-frame fallback.
