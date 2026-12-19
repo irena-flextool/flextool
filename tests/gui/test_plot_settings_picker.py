@@ -1241,7 +1241,7 @@ class TestColorPickerDialog:
         assert dlg.result == ("#4d4d4d", None)
 
     def test_chooser_roundtrips_hex(self, tk_root):
-        from flextool.gui.dialogs.plot_settings_picker import _ColorChooser
+        from flextool.gui.dialogs.plot_settings_picker._color_picker import _ColorChooser
 
         ch = _ColorChooser(tk_root, "#3a7bd5")
         assert ch.get_hex() == "#3a7bd5"
