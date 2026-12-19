@@ -1,53 +1,5 @@
-"""Node inflow scaling params — per-solve emitters.
-
-Called per-solve from ``_solve_time.run`` (batch 17).
-
-Output CSVs (6 emitted — the 6 with a downstream consumer):
-
-* ``ptNode_inflow.csv``                            — (n, t) merged inflow
-* ``_node_cap_inflow_fallback.csv``                — (n, d) abs(max)
-* ``period_flow_annual_multiplier.csv``            — (n, d) cpsoy / psaf
-* ``period_flow_proportional_multiplier.csv``      — (n, d) af / (abs(sum_t)/tdy)
-* ``new_old_slope.csv``                            — (n, d) npop * (1 + nom)
-* ``new_old_section.csv``                          — (n, d) peak * nom
-
-These feed ``derive_pdtNodeInflow`` (5) and the lp-scaling emitter (1).
-
-One further standalone diagnostic CSV is emitted alongside (NOT part of
-the parity-gated 6, no LP consumer):
-
-* ``inflow_scaling_diagnostics.csv`` — (node, period, inflow_method,
-  annual_flow, f, level_shift_pct), the Part-B annualisation-divergence
-  ``f`` diagnostic.  See ``_compute_inflow_scaling_diagnostics``.
-
-The 9 internal middle parameters that used to be emitted as scratch CSVs
-— ``orig_flow_sum``, ``period_share_of_annual_flow``, ``new_peak_sign``,
-``old_peak_max``, ``old_peak_min``, ``old_peak_sign``,
-``new_peak_divided_by_old_peak``, ``new_peak_inflow_sum``,
-``new_old_multiplier`` — have NO external consumer (all internal middle
-parameters); they are computed in-memory where still needed to feed the 6
-consumed outputs, but no longer written.  The legacy oracle
-``_compute_inflow_scaling_frames`` still materialises all 15 as the
-independent parity reference for the 6 consumed outputs.
-
-Reuse note (Phase 2 sub-dispatch 4 brief)
------------------------------------------
-
-``flextool.engine._inflow_scaling`` already implements every
-per-(n, d) formula here (``_compute_period_share_of_annual_flow``,
-``_compute_period_flow_annual_multiplier``,
-``_compute_period_flow_proportional_multiplier``, ``_compute_peak_scaling``).
-But that helper operates on :class:`InputSource` + per-solve aggregates
-and folds all the intermediates into a single ``p_inflow`` Param —
-the per-CSV intermediates are never materialised.  Sharing it would
-require either threading intermediate accessors through the helper
-(cross-cutting) or running a different data path (legacy CSV reads
-here, InputSource there).  Instead this writer mirrors the legacy
-preprocessing's CSV-in / CSV-out shape verbatim; the formulas match
-``_inflow_scaling`` line-by-line so the two paths agree numerically.
-
-Float values formatted with ``repr(float(v))`` for byte-identical
-parity with the legacy emitter.
+"""The six consumed inflow-scaling frames: the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized
+twin and ``emit_node_inflow_scaling_params``.
 """
 from __future__ import annotations
 
@@ -59,7 +11,6 @@ import polars as pl
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.preprocess._provider_io import (
     _emit,
-    _provider_key,
 )
 from flextool.engine.preprocess.emit._base_steps import (
     base_steps_of_solve_steps,
@@ -68,138 +19,17 @@ from flextool.engine.preprocess.emit._base_steps import (
 )
 from flextool.engine.preprocess.emit._inflow_scaling_checks import check_inflow_scaling_inputs
 from flextool.engine.preprocess.emit._vectorize import _render_value_column
+from flextool.engine.preprocess.emit._inflow_scaling._readers import (
+    _read_keyed2_float,
+    _read_keyed3_float,
+    _read_keyed_float,
+    _read_pairs,
+    _read_singles,
+)
+from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
+
 
 _logger = logging.getLogger(__name__)
-
-# Scaling inflow methods whose annualisation depends on the per-(d, t)
-# representative weight ``w = p_timestep_weight``.  ``use_original`` /
-# ``no_inflow`` do not annualise, so they carry no f diagnostic.
-_SCALING_METHODS = (
-    "scale_to_annual_flow",
-    "scale_in_proportion",
-    "scale_to_annual_and_peak_flow",
-)
-
-
-# ---------------------------------------------------------------------------
-# Native-frame row helpers.
-#
-# These read the in-memory polars frame directly from the Provider via
-# ``provider.get(_provider_key(path))`` instead of round-tripping through
-# CSV text (the former write-CSV + manual ``line.split(",")``
-# path, which had no quoted-field handling).
-#
-# Type-fidelity contract — reproduce *exactly* what the legacy
-# ``line.rstrip("\n").split(",")`` over a ``DataFrame.write_csv``
-# serialisation would have yielded:
-#
-#   * Key columns (single-value entries and dict-key positions) were
-#     split strings.  ``write_csv`` serialises ``null`` → ``""`` and any
-#     scalar (Enum / Int / Float / Utf8) → its string form.  We coerce
-#     each key cell with :func:`_cell_str` (``None`` → ``""``, else
-#     ``str``) and apply the original truthiness guard to the *string*
-#     form so a null cell is skipped (matching the legacy ``if parts[i]``
-#     test) while a literal ``"0"`` is kept.
-#   * Value columns were re-coerced with ``float(...)``.  We apply
-#     ``float(...)`` to the native cell — harmless on an already-float
-#     frame, necessary on an int frame, and identical to the legacy
-#     ``float(str_cell)`` on a stringified-value frame.  A value that
-#     cannot be parsed as a float is skipped: the legacy ``except
-#     ValueError`` is widened to ``except (ValueError, TypeError)`` so a
-#     native ``None`` value cell (``float(None)`` raises ``TypeError``)
-#     is skipped exactly as the legacy ``float("")`` ``ValueError`` was.
-#
-# ``provider.get`` returns data rows only (no header), so there is no
-# header row to skip; an empty / missing frame yields the same empty
-# list / dict the legacy loop produced.
-# ---------------------------------------------------------------------------
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a split CSV cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; the legacy ``line.split(",")`` then
-    read those strings back.  Mirror that here so dict keys / single
-    values stay byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
-def _read_singles(path: Path,
-                  *, provider: "object | None" = None) -> list[str]:
-    """First-column reader → list of non-empty first-column strings."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[str] = []
-    for row in df.iter_rows():
-        if not row:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            out.append(c0)
-    return out
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    """First-two-column reader → list of (c0, c1) with both non-empty."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
-    return out
-
-
-def _read_keyed2_float(path: Path,
-                       *, provider: "object | None" = None,
-                       ) -> dict[tuple[str, str], float]:
-    """Three-col frame (key1, key2, value) → {(k1, k2): float}.
-
-    Mirrors legacy ``_read_p`` / ``_read_pt_node_inflow``: malformed
-    or non-numeric rows silently skipped.
-    """
-    out: dict[tuple[str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 3:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            try:
-                out[(c0, c1)] = float(row[2])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
-def _read_keyed3_float(path: Path,
-                       *, provider: "object | None" = None,
-                       ) -> dict[tuple[str, str, str], float]:
-    """Four-col frame (k1, k2, k3, value) → {(k1, k2, k3): float}."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c0, c1, c2 = _cell_str(row[0]), _cell_str(row[1]), _cell_str(row[2])
-        if c0 and c1 and c2:
-            try:
-                out[(c0, c1, c2)] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
 
 
 def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], provider) -> dict[str, float]:
@@ -212,26 +42,6 @@ def _own_complete_share(cpsoy: dict[str, float], hours_d: dict[str, float], prov
     if not split:
         return cpsoy
     return {d: (hours_d[d] / HOURS_PER_YEAR if d in split and d in hours_d else v) for d, v in cpsoy.items()}
-
-
-def _read_keyed_float(path: Path,
-                      *, provider: "object | None" = None,
-                      ) -> dict[str, float]:
-    """Two-col frame (key, value) → {key: float}."""
-    out: dict[str, float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0 = _cell_str(row[0])
-        if c0:
-            try:
-                out[c0] = float(row[1])
-            except (ValueError, TypeError):
-                continue
-    return out
 
 
 def _rows_to_frame(
@@ -1376,161 +1186,6 @@ def _compute_inflow_scaling_frames_vectorized(
     )
 
     return out
-
-
-# ---------------------------------------------------------------------------
-# Part B — the ``f`` annualisation-divergence diagnostic.
-#
-# For every scaling node ``n`` and period ``d`` report the factor by which an
-# even-sample annualisation and the representative-weight annualisation
-# disagree:
-#
-#     f[n, d] = ( Σ_{t in dt_complete[d]} I[n, t] )
-#               / ( Σ_{t in dt_complete[d]} I[n, t]·w[d, t] )
-#             = multiplier_new / multiplier_old
-#
-# ``f == 1.0`` exactly when the weights are uniform/absent (``w ≡ 1.0``).
-# This is a PURE diagnostic: it never enters the LP and is NOT added to the
-# scaling frames returned by ``_compute_inflow_scaling_frames*`` (the parity
-# gate asserts those return EXACTLY the 6 consumed keys).  It is emitted as a
-# standalone ``solve_data/inflow_scaling_diagnostics.csv`` frame on the
-# Provider (surfaced by ``--csv-dump`` like the other solve_data artifacts),
-# and a WARNING is logged for any (n, d) whose timeset carries non-uniform
-# weights and whose ``|f - 1| > 0.01``.
-# ---------------------------------------------------------------------------
-
-
-def _compute_inflow_scaling_diagnostics(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> tuple[pl.DataFrame, list[tuple[str, str, float]]]:
-    """Compute the per-(node, period) ``f`` diagnostic.
-
-    Reads the same sources as the scaling compute (nodes, periods,
-    inflow methods, the merged per-(n, t) inflow series, the
-    representative weight ``w[(d, t)]`` and ``annual_flow``).  Returns a
-    two-tuple ``(frame, warnings)`` where:
-
-    * ``frame`` carries one row per scaling (node, period) with columns
-      ``node, period, inflow_method, annual_flow, f, level_shift_pct``
-      (``level_shift_pct = 100·(f - 1)``).  ``inflow_method`` is the set of
-      scaling methods authored on the node joined by ``+`` (a node may
-      legitimately carry more than one).
-    * ``warnings`` is the subset of ``(node, period, f)`` for which the
-      node's period carries NON-UNIFORM weights AND ``|f - 1| > 0.01`` —
-      the rows the caller logs at WARNING level.
-
-    Guards mirror the scaling code: a (node, period) whose weighted
-    denominator is 0 (an all-zero / cancelling profile under the weights)
-    is reported with ``f = 1.0`` (no divergence to flag) rather than
-    dividing by zero; the same when the unweighted numerator is 0.
-    """
-    # ── Sources (subset of the scaling reader block) ───────────────────
-    nodes = _read_singles(input_dir / "node.csv", provider=provider)
-    period_in_use = _read_singles(solve_data_dir / "period_in_use_set.csv",
-                                   provider=provider)
-    time_set = _read_singles(solve_data_dir / "time.csv", provider=provider)
-    p_node = _read_keyed2_float(input_dir / "p_node.csv", provider=provider)
-    pt_node_inflow = _read_keyed2_float(
-        solve_data_dir / "pt_node_inflow.csv", provider=provider,
-    )
-    node_time_inflow = frozenset(_read_pairs(
-        solve_data_dir / "pt_node_inflow.csv", provider=provider,
-    ))
-
-    inflow_method = _read_pairs(solve_data_dir / "node__inflow_method.csv",
-                                provider=provider)
-    methods_for_node: dict[str, set[str]] = {}
-    for n, m in inflow_method:
-        methods_for_node.setdefault(n, set()).add(m)
-
-    pdNode = _read_keyed3_float(solve_data_dir / "pdNode.csv", provider=provider)
-
-    # Representative weight w[(d, t)] = p_timestep_weight[d, t]; DEFAULT 1.0
-    # for any (d, t) absent → f == 1.0 when weights are uniform/absent.
-    w_dt = _read_keyed2_float(
-        solve_data_dir / "timestep_weight.csv", provider=provider,
-    )
-
-    # dt_complete from steps_complete_solve.csv — (period, step) pairs.
-    # A stochastic branch period's complete steps are its parent's (the
-    # mapping complete_hours_in_period uses).
-    dt_complete_pairs = complete_steps_by_period(
-        solve_data_dir, period_in_use, provider=provider,
-    )
-    dt_complete_for_d: dict[str, list[str]] = {}
-    for d, t in dt_complete_pairs:
-        dt_complete_for_d.setdefault(d, []).append(t)
-
-    # Merged per-(n, t) inflow series (same rule as the scaling Stage 1):
-    # explicit pt_node_inflow when (n, t) is set, else the per-node scalar
-    # default p_node[(n, "inflow")].
-    p_node_inflow_default = {
-        n: p_node.get((n, "inflow"), 0.0) for n in nodes
-    }
-    pti: dict[tuple[str, str], float] = {}
-    for n in nodes:
-        default = p_node_inflow_default[n]
-        for t in time_set:
-            if (n, t) in node_time_inflow:
-                pti[(n, t)] = pt_node_inflow.get((n, t), 0.0)
-            else:
-                pti[(n, t)] = default
-
-    rows: list[tuple[str, str, str, float, float, float]] = []
-    warnings: list[tuple[str, str, float]] = []
-    for n in nodes:
-        scaling = [m for m in _SCALING_METHODS
-                   if m in methods_for_node.get(n, ())]
-        if not scaling:
-            continue
-        method_label = "+".join(scaling)
-        for d in period_in_use:
-            af = pdNode.get((n, "annual_flow", d), 0.0)
-            steps = dt_complete_for_d.get(d, ())
-            # Unweighted numerator and weighted denominator over the
-            # complete-period timesteps.
-            num = sum(pti[(n, t)] for t in steps)
-            den = sum(pti[(n, t)] * w_dt.get((d, t), 1.0) for t in steps)
-            # Whether this period's timesteps carry a non-uniform weight
-            # (a divergence is only meaningful — and only warned on — when
-            # the representativeness actually varies across the sample).
-            weights_here = [w_dt.get((d, t), 1.0) for t in steps]
-            non_uniform = (
-                len(weights_here) > 1
-                and any(abs(wv - weights_here[0]) > 1e-12
-                        for wv in weights_here)
-            )
-            if den == 0.0 or num == 0.0:
-                # Degenerate profile under the weights — no meaningful
-                # divergence; report f = 1.0 (no shift) and never warn.
-                f_val = 1.0
-            else:
-                f_val = num / den
-            level_shift_pct = 100.0 * (f_val - 1.0)
-            rows.append((n, d, method_label, af, f_val, level_shift_pct))
-            if non_uniform and abs(f_val - 1.0) > 0.01:
-                warnings.append((n, d, f_val))
-
-    frame = pl.DataFrame(
-        {
-            "node": [r[0] for r in rows],
-            "period": [r[1] for r in rows],
-            "inflow_method": [r[2] for r in rows],
-            "annual_flow": [repr(r[3]) for r in rows],
-            "f": [repr(r[4]) for r in rows],
-            "level_shift_pct": [repr(r[5]) for r in rows],
-        },
-        schema={
-            "node": pl.Utf8,
-            "period": pl.Utf8,
-            "inflow_method": pl.Utf8,
-            "annual_flow": pl.Utf8,
-            "f": pl.Utf8,
-            "level_shift_pct": pl.Utf8,
-        },
-    )
-    return frame, warnings
 
 
 def emit_node_inflow_scaling_params(
