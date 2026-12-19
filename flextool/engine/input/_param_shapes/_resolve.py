@@ -569,7 +569,7 @@ def resolve_param_shape(
     timesteps (mirroring the legacy CSV pipeline's value-domain
     discrimination in
     :func:`flextool.engine.input._timeline.separate_period_and_timeseries_data`).
-    This recovers Rivendell-style fixtures where ``group.co2_price`` is
+    This recovers databases where ``group.co2_price`` is
     authored as ``Map(period→value)`` but the author omitted
     ``index_name`` so the DB stores the silent ``"x"`` label.  Without
     this probing the resolver returns ``None`` and ``p_co2_price`` is
