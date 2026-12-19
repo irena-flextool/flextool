@@ -113,7 +113,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/engine/input/_timeline.py": 1872,
     "flextool/engine/model/_group_slack.py": 1570,
     "flextool/engine/model/_reserve.py": 1897,
-    "flextool/engine/preprocess/emit/_arc_unions.py": 1577,
     "flextool/engine/preprocess/emit/_inflow_scaling.py": 1555,
     "flextool/engine/preprocess/params/_branch.py": 2119,
     "flextool/engine/preprocess/params/_projection.py": 2206,

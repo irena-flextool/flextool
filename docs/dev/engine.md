@@ -718,7 +718,7 @@ Representative entries:
 | `_lifetime_costs.py` | The apply boundary: `apply_npv` (a Spine solve) and `apply_run_fields_of_synthetic_solve` (a roll or nested sub-solve) set the lifetime costs on `flex_data`. |
 | `_profiles.py` | `p_profile_value` and the `p_process_existing_count` factor used by profile-bound constraints. |
 | `_walks.py` | Backward / forward step lookups (`dtttdt`, `dtttdt_forward_only`, the block-interior variant). |
-| `_arc_unions.py` | Arc set algebra: `flow_to_n`, `flow_from_n`, the commodity-flow joins, the reverse-arc additions for connections. |
+| `emit/_arc_unions/` | The process-arc sets and parameters (`_arcs`), the param-in-use sets (`_param_in_use`) and the `nodeGroupDispatch` sets (`_node_group_dispatch`). |
 | `_calc_params.py` | The `pdtX` / `pdX` per-step parameter cascade. |
 | `_co2_accumulators.py` | Cumulative-CO2 ladder feeding the CO2-cap constraint. |
 | `_pdt_params.py` | The full `pdt_*` family (online indices, varCost frames, …). |

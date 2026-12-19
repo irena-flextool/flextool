@@ -202,7 +202,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     flowGroup indicators sum nothing and emit all-zero rows in production.
 
     Also backfills the 12 ``nodeGroupDispatch__*`` arc-union MultiIndex
-    sets emitted by ``flextool/engine/preprocess/emit/_arc_unions.py``.
+    sets emitted by ``flextool/engine/preprocess/emit/_arc_unions/_node_group_dispatch.py``.
     Without these, ``calc_group_flows`` finds zero rows for the unit /
     connection aggregator joins, and ``out_group.nodeGroup_flows`` emits
     only the slack/inflow/loss column families — group_flows__dt loses
