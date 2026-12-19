@@ -305,7 +305,8 @@ packages rely on.
 #### Output writers read only memory; one run per work folder
 
 The output cascade has the same contract as the loader: every writer —
-`flextool/process_outputs/{read_highs_solution,handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
+`flextool/process_outputs/read_highs_solution/`,
+`flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
 and `engine/output/_writer.py` — sources its values from the sub-solve's
 `FlexData`, `FlexDataProvider` or `OutputWriterState` (cross-solve writer
 scratch: `divested`, `existing` / `invested`, `mirrors_written`,
@@ -542,7 +543,7 @@ Three-layer architecture:
 
 ```
 Solution extraction (in-memory, from highspy.Highs):
-  read_highs_solution.py         VARIABLE_SPECS — variables, row duals,
+  read_highs_solution/           VARIABLE_SPECS (_specs.py) — variables, row duals,
                                  column duals harvested directly from
                                  the live solver instance.
 
@@ -960,7 +961,7 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 
 ## Solution extraction
 
-`process_outputs.read_highs_solution.VARIABLE_SPECS` declares every
+`process_outputs.read_highs_solution._specs.VARIABLE_SPECS` declares every
 variable and dual to harvest from the live `highspy.Highs` instance:
 `v_flow`, `v_state`, `v_invest`, `v_divest`, `vq_*`, period / total /
 cumulative invest-cap duals, `co2_max_*` duals, the discount-factor-adjusted
@@ -1030,7 +1031,7 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
    `engine/solve/_acceptance.py` from the solver's diagnostics ("Solve acceptance"), not by the range report.
 6. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) pins Layer 3's bound-scale
    exponent and disables the auto-pick.
-7. **Output un-scaling** (`process_outputs/read_highs_solution.py`). Every `VariableSpec` carries an `unscale_by`
+7. **Output un-scaling** (`process_outputs/read_highs_solution/_extract.py`). Every `VariableSpec` carries an `unscale_by`
    field; the Layer 2 + Layer 3 reverse maps are applied in the writer so downstream consumers see absolute units
    regardless of which layers fired.
 

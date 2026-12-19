@@ -977,7 +977,7 @@ def test_csv_reload_leaf_detector_ignores_non_imports(source: str, package: list
 #     ``.is_file()``, ``.read_text()``, ``open(`` in a read mode, or a read_csv/scan_csv call).
 #
 # design_163.md §6's own text offers a "simpler" shortcut for (b) — "no such constants anywhere
-# in the file" — but that is NOT what's implemented here: ``read_highs_solution.py`` and
+# in the file" — but that is NOT what's implemented here: ``read_highs_solution/`` and
 # ``write_outputs.py`` legitimately keep bare ``"solve_data"`` / ``"input"`` literals as
 # PROVIDER-KEY SELECTORS (``_provider_lookup``, ``_provider_lookup_df`` — e.g.
 # ``Path(work_folder) / "solve_data" / "enable_optional_outputs.csv"`` passed to
@@ -989,7 +989,12 @@ def test_csv_reload_leaf_detector_ignores_non_imports(source: str, package: list
 RULE_5_ROOT = Path(__file__).resolve().parents[2]
 
 RULE_5_FILES: tuple[str, ...] = (
-    "flextool/process_outputs/read_highs_solution.py",
+    "flextool/process_outputs/read_highs_solution/__init__.py",
+    "flextool/process_outputs/read_highs_solution/_specs.py",
+    "flextool/process_outputs/read_highs_solution/_index.py",
+    "flextool/process_outputs/read_highs_solution/_extract.py",
+    "flextool/process_outputs/read_highs_solution/_writers.py",
+    "flextool/process_outputs/read_highs_solution/_write_all.py",
     "flextool/process_outputs/handoff_writers.py",
     "flextool/process_outputs/read_variables.py",
     "flextool/process_outputs/solve_order.py",
@@ -1137,7 +1142,7 @@ def test_output_writers_read_no_work_folder_inputs() -> None:
 @pytest.mark.parametrize("source,fname", [
     # (a) an absolute ban, anywhere
     ("pd.read_csv(p)", "flextool/process_outputs/handoff_writers.py"),
-    ("pl.read_csv(p)", "flextool/process_outputs/read_highs_solution.py"),
+    ("pl.read_csv(p)", "flextool/process_outputs/read_highs_solution/_extract.py"),
     ("pl.scan_csv(p)", "flextool/process_outputs/read_variables.py"),
     # (b)/(c) banned segment co-occurring with a disk read, in one function
     (
@@ -1145,7 +1150,7 @@ def test_output_writers_read_no_work_folder_inputs() -> None:
         "    p = Path(wf) / 'solve_data' / 'x.csv'\n"
         "    if p.exists():\n"
         "        return p.read_text()\n",
-        "flextool/process_outputs/read_highs_solution.py",
+        "flextool/process_outputs/read_highs_solution/_index.py",
     ),
     (
         "def g(wf):\n"
@@ -1173,7 +1178,7 @@ def test_rule_5_detector_flags_every_pattern(source: str, fname: str) -> None:
         "def f(wf, *, provider=None):\n"
         "    path = Path(wf) / 'solve_data' / 'enable_optional_outputs.csv'\n"
         "    return _provider_lookup(provider, path)\n",
-        "flextool/process_outputs/read_highs_solution.py",
+        "flextool/process_outputs/read_highs_solution/_index.py",
     ),
     # a disk read elsewhere in the file for something unrelated (not input/ or solve_data/)
     (
