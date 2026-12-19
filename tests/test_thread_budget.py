@@ -260,7 +260,7 @@ def test_toolbox_run_gives_every_solver_one_thread(toolbox_argv, monkeypatch, ca
 
     (override,) = sd._operator_native_overrides("gurobi", opts)
     assert (override.name, override.value, override.layer) == ("Threads", "1", sd.TOOLBOX_THREADS_LAYER)
-    monkeypatch.setattr(sd, "_warned_thread_overrides", set())
+    monkeypatch.setattr(sd._commercial_options, "_warned_thread_overrides", set())
     sd._note_thread_override("gurobi", sd.CommercialOption("Threads", "0", "gurobi.opt"), override)
     line = capsys.readouterr().out
     assert "the run's thread budget (Spine Toolbox run's default), instead of Threads 0 (all cores)" in line

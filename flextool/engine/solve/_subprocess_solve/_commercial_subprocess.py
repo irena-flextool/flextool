@@ -584,7 +584,7 @@ def _solve_commercial_subprocess(
         )
         log_ref = _solver_log_reference(run, echoed=echo, log_path=log_path)
         if run.timed_out:
-            from flextool.engine.solve._solver_dispatch import _WATCHDOG_FACTOR, _WATCHDOG_GRACE_S
+            from flextool.engine.solve._solver_dispatch._commercial_options import _WATCHDOG_FACTOR, _WATCHDOG_GRACE_S
 
             raise SolveOutcomeError(
                 f"{solver_name!r}{via} did not stop at its own time limit of "

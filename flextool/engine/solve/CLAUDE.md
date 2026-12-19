@@ -32,3 +32,11 @@
   and `_SolHighsShim` in `_common` (map in `_subprocess_solve/__init__.py`).  Tests patch `_find_solver_binary`,
   `_run_solver_process` and `_READER_JOIN_S` on `_commercial_subprocess`, `_solve_commercial_subprocess` on
   `_entry`, `_WARM_AB_MARGIN` and `_write_highs_option_files` on `_highs_subprocess`.
+- **The solver options and dispatch** are `_solver_dispatch/` (a package): `_dispatch.run_one_solve` sends a solve
+  to in-process HiGHS or to `_subprocess_solve`; the option checks of every source are in `_option_checks`, the
+  effective HiGHS options in `_highs_option_values`, the commercial option stack, its watchdog and its once-per-run
+  notes in `_commercial_options`, the checks a run makes before its first solve and `reset_run_warnings` in
+  `_run_checks` (map in `_solver_dispatch/__init__.py`).  A warned-once set is cleared, never rebound, so
+  `reset_run_warnings` and its readers share one object; `_warned_ignored_highs_opt_keys` and
+  `_LICENSE_PROBE_CACHE` are rebound with `global` and stay unexported.  Tests patch `_WATCHDOG_GRACE_S` and
+  `_warned_thread_overrides` on `_commercial_options`, `run_one_solve` on the package (`_cascade` imports it there).

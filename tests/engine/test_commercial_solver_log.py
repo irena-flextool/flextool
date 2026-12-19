@@ -135,7 +135,7 @@ def _wait_gone(pid: int, timeout: float = 5.0) -> bool:
 def test_watchdog_stops_solver_and_its_child_and_keeps_the_log(tmp_path: Path, monkeypatch, capsys) -> None:
     """TimeLimit 0.5 s with no grace gives a 1 s watchdog: the solver and the process it started are stopped,
     and the log so far is kept."""
-    monkeypatch.setattr(dispatch, "_WATCHDOG_GRACE_S", 0.0)
+    monkeypatch.setattr(dispatch._commercial_options, "_WATCHDOG_GRACE_S", 0.0)
     pids = tmp_path / "pids"
     stub = _gurobi_stub(tmp_path, before=f"""\
         import os, subprocess, time

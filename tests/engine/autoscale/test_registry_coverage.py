@@ -60,7 +60,7 @@ _ADD_VAR_PATT = re.compile(r"add_var\(\s*[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
 _ADD_CSTR_PATT = re.compile(r"add_(?:row_rule_)?cstr\(\s*(?:b\s*,\s*)?[\"']([a-zA-Z_][a-zA-Z0-9_]*)[\"']")
 
 
-# The solver-license probe in ``_solver_dispatch.py`` builds a
+# The solver-license probe in ``_solver_dispatch/_dispatch.py`` builds a
 # throwaway Problem with a one-var LP called ``"x"`` purely to check
 # whether the solver is licensed.  That variable never appears in a
 # FlexTool LP — it lives entirely inside the probe — so excluding it

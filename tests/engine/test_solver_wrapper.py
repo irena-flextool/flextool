@@ -235,7 +235,7 @@ def test_a_solve_runs_through_the_wrapper(tmp_path, monkeypatch, capsys) -> None
 def test_the_watchdog_stops_the_wrapper_the_solver_and_its_child(tmp_path, monkeypatch, capsys) -> None:
     """A wrapper that keeps running while the solver runs under it: the 1 s watchdog stops the wrapper, the solver
     and the process the solver started, keeps the log, and the message names the wrapper."""
-    monkeypatch.setattr(dispatch, "_WATCHDOG_GRACE_S", 0.0)
+    monkeypatch.setattr(dispatch._commercial_options, "_WATCHDOG_GRACE_S", 0.0)
     wrapper, record = _recording_wrapper(tmp_path)
     pids = tmp_path / "pids"
     stub = _gurobi_stub(tmp_path, before=f"""\

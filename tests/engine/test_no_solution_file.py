@@ -115,7 +115,7 @@ def test_legacy_highs_opt_lines_dropped_silently(tmp_path, caplog) -> None:
 
 def test_customised_solution_file_lines_dropped_with_one_warning(
         tmp_path, caplog, monkeypatch) -> None:
-    monkeypatch.setattr(_solver_dispatch, "_warned_ignored_highs_opt_keys", False)
+    monkeypatch.setattr(_solver_dispatch._highs_option_values, "_warned_ignored_highs_opt_keys", False)
     opt = tmp_path / "highs.opt"
     opt.write_text("write_solution_to_file = true\nwrite_solution_style=0\n")
     with caplog.at_level(logging.WARNING):
