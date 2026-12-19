@@ -1,0 +1,372 @@
+"""Shared helpers: add entities, relationships and parameter values (counted), and look up unit types, master
+parameters, time series and FT2 flags.
+
+Part of :mod:`flextool.process_inputs.write_old_flextool_to_db` (see the package docstring)."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+import spinedb_api as api
+from spinedb_api import DatabaseMapping, Map, SpineDBAPIError
+
+from flextool.process_inputs.read_old_flextool import (
+    DemandTimeSeries,
+    OldFlexToolData,
+    TimeSeriesData,
+    UnitInstance,
+    UnitTimeSeries,
+    UnitType,
+)
+from flextool.process_inputs.write_old_flextool_to_db._report import (
+    ImportStrictError,
+    _Counters,
+)
+
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Helper functions
+# ---------------------------------------------------------------------------
+
+
+def _add_entity(
+    db: DatabaseMapping,
+    class_name: str,
+    name: str,
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+) -> None:
+    """Add a 0-dimensional entity and its entity_alternative."""
+    key = (class_name, (name,))
+    if key not in entities_added:
+        entities_added.add(key)
+        try:
+            db.add_entity(entity_class_name=class_name, name=name)
+            counters.entities += 1
+        except SpineDBAPIError as exc:
+            logger.debug("Entity %s '%s' may already exist: %s", class_name, name, exc)
+
+    ea_key = (class_name, (name,), alt_name)
+    if ea_key not in entity_alts_added:
+        entity_alts_added.add(ea_key)
+        try:
+            db.add_entity_alternative(
+                entity_class_name=class_name,
+                entity_byname=(name,),
+                alternative_name=alt_name,
+                active=True,
+            )
+            counters.entity_alternatives += 1
+        except SpineDBAPIError as exc:
+            logger.debug(
+                "Entity alternative %s '%s' alt='%s' may already exist: %s",
+                class_name, name, alt_name, exc,
+            )
+
+
+def _add_relationship(
+    db: DatabaseMapping,
+    class_name: str,
+    elements: tuple[str, ...],
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+) -> None:
+    """Add a multi-dimensional entity (relationship) and its entity_alternative."""
+    key = (class_name, elements)
+    if key not in entities_added:
+        entities_added.add(key)
+        try:
+            db.add_entity(entity_class_name=class_name, entity_byname=elements)
+            counters.relationships += 1
+        except SpineDBAPIError as exc:
+            logger.debug(
+                "Relationship %s %s may already exist: %s", class_name, elements, exc,
+            )
+
+    ea_key = (class_name, elements, alt_name)
+    if ea_key not in entity_alts_added:
+        entity_alts_added.add(ea_key)
+        try:
+            db.add_entity_alternative(
+                entity_class_name=class_name,
+                entity_byname=elements,
+                alternative_name=alt_name,
+                active=True,
+            )
+            counters.entity_alternatives += 1
+        except SpineDBAPIError as exc:
+            logger.debug(
+                "Relationship entity_alt %s %s alt='%s' may already exist: %s",
+                class_name, elements, alt_name, exc,
+            )
+
+
+def _add_param(
+    db: DatabaseMapping,
+    class_name: str,
+    entity_byname: tuple[str, ...],
+    param_name: str,
+    value: Any,
+    alt_name: str,
+    counters: _Counters,
+) -> None:
+    """Add a parameter value, converting via api.to_database()."""
+    if value is None:
+        return
+    db_value, db_type = api.to_database(value)
+    try:
+        db.add_parameter_value(
+            entity_class_name=class_name,
+            entity_byname=entity_byname,
+            parameter_definition_name=param_name,
+            alternative_name=alt_name,
+            value=db_value,
+            type=db_type,
+        )
+        counters.parameters += 1
+    except SpineDBAPIError as exc:
+        message = (
+            f"{class_name}.{param_name} {'/'.join(entity_byname)} "
+            f"[{alt_name}]: {exc}"
+        )
+        if counters.strict:
+            raise ImportStrictError(f"Could not add param {message}") from exc
+        logger.warning("Could not add param %s", message)
+        counters.failed.append(message)
+
+
+def _add_param_if_set(
+    db: DatabaseMapping,
+    class_name: str,
+    entity_byname: tuple[str, ...],
+    param_name: str,
+    value: Any,
+    alt_name: str,
+    counters: _Counters,
+    skip_zero: bool = True,
+) -> None:
+    """Add a parameter value only if it is not None and (optionally) not zero."""
+    if value is None:
+        return
+    if skip_zero and isinstance(value, (int, float)) and value == 0:
+        return
+    _add_param(db, class_name, entity_byname, param_name, value, alt_name, counters)
+
+
+def _make_time_map(
+    ts_data: dict[str, float],
+    index_name: str = "time",
+) -> Map:
+    """Convert a {time_id: value} dict to a spinedb_api.Map."""
+    indexes = list(ts_data.keys())
+    values = list(ts_data.values())
+    return Map(indexes, values, index_name=index_name)
+
+
+def _get_unit_type(data: OldFlexToolData, unit: UnitInstance) -> UnitType | None:
+    """Look up the UnitType matching a unit's unit_type field."""
+    for ut in data.unit_types:
+        if ut.name == unit.unit_type:
+            return ut
+    return None
+
+
+def _get_unit_type_param(
+    data: OldFlexToolData,
+    unit: UnitInstance,
+    param_key: str,
+) -> float | None:
+    """Look up a parameter value from the unit's unit_type template."""
+    ut = _get_unit_type(data, unit)
+    if ut is None:
+        return None
+    return ut.params.get(param_key)
+
+
+def _get_unit_name(unit: UnitInstance) -> str:
+    """Generate a unique unit name: {unit_type}_{output_node}."""
+    return f"{unit.unit_type}_{unit.output_node}"
+
+
+def _unit_has_storage(unit: UnitInstance) -> bool:
+    """Return True if the unit has existing or investable storage capacity."""
+    return (
+        (unit.storage_mwh is not None and unit.storage_mwh != 0)
+        or (unit.invested_storage_mwh is not None and unit.invested_storage_mwh > 0)
+        or (unit.max_invest_mwh is not None and unit.max_invest_mwh > 0)
+    )
+
+
+def _ft2_capacity(capacity: float | None, invested: float | None) -> float | None:
+    """FT4 ``existing`` of an FT2 capacity: ``capacity`` + ``invested capacity``.
+
+    FT2 ``invested capacity (MW)`` / ``invested storage (MWh)`` is a parameter
+    (``flexModel.mod``: C = capacity + invested capacity + v_invest), capacity
+    already built, not a decision: it is in every capacity limit in every mode,
+    and outside ``v_invest`` (the kW/kWh ratio and the unitGroup invest limits
+    count v_invest only).  So it is FT4 existing capacity, not a forced
+    investment (which a dispatch-only solve, or an entity without an
+    investment cost, would never make).  ``None`` when both are empty.
+    """
+    if capacity is None and invested is None:
+        return None
+    return (capacity or 0.0) + (invested or 0.0)
+
+
+def _storage_max_invest(
+    max_mw: float | None, max_mwh: float | None, ratio: float | None,
+) -> tuple[float, float]:
+    """(MW, MWh) investment limits of an FT2 storage unit.
+
+    ``flexModel.mod`` ``p_unit_max_invest_MW`` / ``p_unit_max_invest_MWh``:
+    each is its own ``max invest`` when given, else the other one through the
+    ``fixed kW/kWh ratio`` (MW = ratio x MWh), else 0.  (The unitGroup
+    fallback is not per unit.)
+    """
+    mw = max_mw if max_mw is not None and max_mw > 0 else 0.0
+    mwh = max_mwh if max_mwh is not None and max_mwh > 0 else 0.0
+    has_ratio = ratio is not None and ratio > 0
+    out_mw = mw if mw > 0 else (mwh * ratio if has_ratio and mwh > 0 else 0.0)
+    out_mwh = mwh if mwh > 0 else (mw / ratio if has_ratio and mw > 0 else 0.0)
+    return out_mw, out_mwh
+
+
+def _get_unit_node_name(unit: UnitInstance) -> str:
+    """Generate the input node name for a non-charger/discharger unit.
+
+    Uses '_storage' if the unit has storage capacity or investment,
+    '_node' otherwise (pure inflow / run-of-river).
+    """
+    suffix = "_storage" if _unit_has_storage(unit) else "_node"
+    return f"{_get_unit_name(unit)}{suffix}"
+
+
+def _get_master_param(data: OldFlexToolData, key: str, default: float = 0.0) -> float:
+    """Get a master parameter with a default fallback.
+
+    Tries the key as-is first, then with underscores replaced by spaces
+    and vice versa, to handle naming variations between files.
+    """
+    if key in data.master.params:
+        return data.master.params[key]
+    alt_key = key.replace(" ", "_")
+    if alt_key in data.master.params:
+        return data.master.params[alt_key]
+    alt_key = key.replace("_", " ")
+    if alt_key in data.master.params:
+        return data.master.params[alt_key]
+    return default
+
+
+def _find_demand_ts(
+    data: OldFlexToolData, grid: str, node: str,
+) -> DemandTimeSeries | None:
+    """Find the demand time series for a given grid/node pair."""
+    for dts in data.demand_ts:
+        if dts.grid == grid and dts.node == node:
+            return dts
+    return None
+
+
+def _find_inflow_profile(
+    data: OldFlexToolData, profile_name: str,
+) -> TimeSeriesData | None:
+    """Find an inflow profile by name."""
+    for ip in data.inflow_profiles:
+        if ip.name == profile_name:
+            return ip
+    return None
+
+
+def _find_cf_profile(
+    data: OldFlexToolData, profile_name: str,
+) -> TimeSeriesData | None:
+    """Find a capacity factor profile by name."""
+    for cp in data.cf_profiles:
+        if cp.name == profile_name:
+            return cp
+    return None
+
+
+def _find_unit_ts(
+    data: OldFlexToolData,
+    unit: UnitInstance,
+    param_name: str,
+) -> UnitTimeSeries | None:
+    """Find a unit time series by grid/node/unit/param match."""
+    for uts in data.unit_ts:
+        if (
+            uts.grid == unit.output_grid
+            and uts.node == unit.output_node
+            and uts.unit == unit.unit_type
+            and uts.param_name == param_name
+        ):
+            return uts
+    return None
+
+
+def _fuel_market_name(fuel_name: str) -> str:
+    """Return the market node name for a fuel."""
+    return f"{fuel_name}_market"
+
+
+def _unit_flag(unit: UnitInstance, column: str) -> float | None:
+    """Value of a ``units`` column kept in ``extra_params`` (header case-insensitive)."""
+    for header, value in unit.extra_params.items():
+        if _norm_key(header) == column:
+            return value
+    return None
+
+
+def _norm_key(key: str) -> str:
+    """FT2 header normalisation: lower case, underscores as spaces."""
+    return " ".join(str(key).strip().lower().replace("_", " ").split())
+
+
+def _positive(value: Any) -> bool:
+    return isinstance(value, (int, float)) and value > 0
+
+
+def _has_eff_charge(unit: UnitInstance, data: OldFlexToolData) -> bool:
+    """Return True if the unit's unit_type has an eff_charge parameter."""
+    ut = _get_unit_type(data, unit)
+    if ut is None:
+        return False
+    ec = ut.params.get("eff charge")
+    return ec is not None and ec > 0
+
+
+def _needs_charger_discharger(unit: UnitInstance, data: OldFlexToolData) -> bool:
+    """Return True if the unit should be split into charger + discharger.
+
+    Based on the existence of ``eff_charge`` in the unit_type, which indicates
+    the unit has a charging/storage dimension (battery, pumped hydro, etc.).
+    """
+    return _has_eff_charge(unit, data)
+
+
+def _get_reserve_method(
+    use_ts_reserve: float | None,
+    use_dynamic_reserve: float | None,
+) -> str | None:
+    """Map old boolean flags to the new reserve_method string.
+
+    Returns None for "no_reserve" (both flags off) to signal the caller
+    should skip creating this reserve.
+    """
+    ts = use_ts_reserve is not None and use_ts_reserve == 1
+    dyn = use_dynamic_reserve is not None and use_dynamic_reserve == 1
+    if ts and dyn:
+        return "timeseries_and_dynamic"
+    if ts:
+        return "timeseries_only"
+    if dyn:
+        return "dynamic_only"
+    return None  # no_reserve — skip

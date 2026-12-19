@@ -33,7 +33,7 @@ import json
 from pathlib import Path
 
 _REPO = Path(__file__).resolve().parent.parent
-_IMPORTER = _REPO / "flextool" / "process_inputs" / "write_old_flextool_to_db.py"
+_IMPORTER = _REPO / "flextool" / "process_inputs" / "write_old_flextool_to_db"
 # The importer targets its FROZEN template, not the live schema — migration
 # bridges the two, so checking against the live schema would wrongly fail the
 # moment a future rename lands.
@@ -52,9 +52,10 @@ def _importer_param_pairs() -> set[tuple[str, str]]:
     internal delegation to ``_add_param``) are skipped — they are exercised
     through their concrete literal callers.
     """
-    tree = ast.parse(_IMPORTER.read_text())
     pairs: set[tuple[str, str]] = set()
-    for node in ast.walk(tree):
+    nodes = (node for path in sorted(_IMPORTER.glob("*.py"))
+             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))))
+    for node in nodes:
         if (
             isinstance(node, ast.Call)
             and isinstance(node.func, ast.Name)
@@ -87,6 +88,6 @@ def test_importer_params_exist_in_schema() -> None:
     assert not missing, (
         "FlexTool-2 importer writes parameters absent from "
         "schemas/spinedb_schema.json (a schema rename was not propagated to "
-        "write_old_flextool_to_db.py; _add_param drops these silently):\n"
+        "write_old_flextool_to_db; _add_param drops these silently):\n"
         + "\n".join(f"  {cls}.{name}" for cls, name in missing)
     )

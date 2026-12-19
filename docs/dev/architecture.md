@@ -533,7 +533,7 @@ Spine DB the engine consumes.
 | `read_matpower.py` | MATPOWER case → import structure. |
 | `write_to_input_db.py` (`write_to_flextool_input_db`) | Tabular → Spine DB. |
 | `write_self_describing_to_db.py` | Self-describing Excel → Spine DB. |
-| `write_old_flextool_to_db.py` | Old FlexTool data → Spine DB. |
+| `write_old_flextool_to_db/` (package) | Old FlexTool data → Spine DB (`import_old_flextool_xlsm`, sensitivities, import report). |
 | `import_old_excel_input.json` / `import_excel_input.json` | Excel import specifications. |
 
 ### `flextool/process_outputs/` — solution → parquet → downstream
