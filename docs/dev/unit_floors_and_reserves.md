@@ -331,7 +331,7 @@ the `≥` rows). The total is not written to the outputs.
 
 ## Connections and reserve
 
-`_reserve._add_connection_reserve_constraints`.  Connections are the processes of `process_source_sink`
+`_reserve_connection._add_connection_reserve_constraints`.  Connections are the processes of `process_source_sink`
 that are not in `process_unit` (`_common._connection_procs`; `process_unit` None — hand-built data — keeps
 the old process-generic coupling; an empty `process_unit` makes every process a connection, so the DB
 projection keeps it empty instead of None).  `maxFlow`, `maxFlow_negCap` and `maxFlow_online_*` carry the

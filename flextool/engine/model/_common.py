@@ -42,6 +42,21 @@ def _var_view(v: Var, suffix: str, rename: dict, *, to_axis: bool = False) -> Va
                frame=frame, lower=v.lower, upper=v.upper)
 
 
+def _flow_node_view(v_flow: Var, side: str, extra: "dict[str, str] | None" = None) -> Var:
+    """``v_flow`` with its ``side`` axis (``"source"`` or ``"sink"``) relabelled to the node axis ``n``.
+
+    The dynamic and n-1 requirements sum v_flow over the flows whose ``side`` node is the reserve node n.
+    Relabelling ties that axis to n (and to the ratio Param's n), so the enclosing Sum collapses it;
+    a separately renamed join column would leave ``source`` / ``sink`` open.  ``extra`` relabels further
+    axes (the n-1 rows: ``{"p": "p_fail"}``).  The view keeps the LP columns and the name ``v_flow``
+    (autoscale keys on it).
+    """
+    mapping = {side: "n", **(extra or {})}
+    return Var(name=v_flow.name,
+               dims=tuple(mapping.get(c, c) for c in v_flow.dims),
+               frame=v_flow.frame.pipe(rename_to_axis, mapping))
+
+
 def _entity_rows(frame: pl.DataFrame, ent_col: str, members: pl.DataFrame,
                  axis: str) -> pl.DataFrame:
     """Rows of ``frame`` whose ``ent_col`` is in ``members[axis]``, with

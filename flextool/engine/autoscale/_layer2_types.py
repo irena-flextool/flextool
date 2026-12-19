@@ -708,7 +708,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "reserve_process_upward": CstrFamily(QuantityType.POWER),
     "reserve_process_downward": CstrFamily(QuantityType.POWER),
     # Connection reserve by its net position, in units of unitsize like maxFlow
-    # (flextool/engine/model/_reserve.py _add_connection_reserve_constraints).  Registered explicitly (the
+    # (flextool/engine/model/_reserve_connection.py _add_connection_reserve_constraints).  Registered explicitly (the
     # suffixed online / exact names too): no prefix of another family may resolve them silently.
     "connection_reserve_up": CstrFamily(QuantityType.DIMENSIONLESS),
     "connection_reserve_down": CstrFamily(QuantityType.DIMENSIONLESS),

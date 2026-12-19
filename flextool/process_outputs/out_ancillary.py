@@ -615,7 +615,7 @@ def capacity_margin(par, s, v, r, debug):
     return results
 
 
-#: The quantities of ``nodeGroup_reserve_dt_eegp``, in column order (engine.model._reserve.reserve_requirement_report).
+#: The quantities of ``nodeGroup_reserve_dt_eegp``, in column order (engine.output._reserve_report.reserve_requirement_report).
 RESERVE_GROUP_QUANTITIES = (
     "requirement", "requirement_timeseries", "requirement_dynamic", "requirement_n_1",
     "provided", "counted", "shortfall",
@@ -646,7 +646,7 @@ def _reserve_wide(frame, columns: list[str], values: list[str], dt_index) -> pd.
 
 def reserve_requirement(par, s, v, r, debug):
     """The reserve requirement of each reserve group (#234), from the requirement rows evaluated at the solution
-    (``engine.model._reserve.reserve_requirement_report``):
+    (``engine.output._reserve_report.reserve_requirement_report``):
 
     * ``nodeGroup_reserve_dt_eegp`` (period, time) × (reserve, updown, node_group, quantity): the binding row's
       ``requirement`` and ``counted`` reserve (so ``shortfall = requirement − counted`` when there is one), each

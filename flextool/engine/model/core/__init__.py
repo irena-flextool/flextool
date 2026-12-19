@@ -92,9 +92,10 @@ Equation families, in emit order (module of model/ in brackets when not this pac
                       constant),
                       divest_built_cost [_retire_built], extend_cost [_extend]
   Feature modules     capacityMargin, inertia_constraint, non_sync_constraint + slack penalties [_group_slack];
-                      reserveBalance_*, reserve_total_upper, reserve_process_*, connection_reserve_*,
+                      reserveBalance_*, reserve_total_upper, reserve_process_*,
                       reserve_storage_*
                       + shortfall penalty [_reserve];
+                      connection_reserve_* [_reserve_connection];
                       reserve_fix_eq (the reserve awards a market stage holds) + its slack penalty
                       [_reserve_market];
                       investment floors, cumulative, group and flow-group limits [_cumulative_invest];
