@@ -493,7 +493,7 @@ round each class has only a few cells, so these tables are evidence for the owne
 ## The answer key
 
 The oracle writes the key from `tests/fixtures/tests.json`, `tests/assistant/grounding_projects.py`, the user
-docs, `flextool/process_outputs/_output_meta.py` and the model's equation headers. It never runs FlexTool, the
+docs, `flextool/process_outputs/_output_meta/` and the model's equation headers. It never runs FlexTool, the
 tools or the runner. Every value has a `derivation`.
 
 The format is in the docstring of `tools/assistant_eval_scoring.py`. A number taken from a result table carries
