@@ -108,7 +108,6 @@ GROWTH_SLACK = 150
 #: module shrinks; drop it when it is split under the limit.
 LARGE_MODULES: dict[str, int] = {
     "flextool/assistant/chat_cli.py": 1592,
-    "flextool/assistant/session.py": 1948,
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
     "flextool/plot_outputs/plot_bars.py": 1543,

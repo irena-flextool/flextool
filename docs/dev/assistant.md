@@ -92,6 +92,9 @@ nor the chat (`tests/assistant/test_import_hygiene.py`).
   the process-wide tool lock, the history kept valid for every provider after a cut-off, refusal, stop or error;
   compaction points (every `compaction_every` questions, a context overflow, a rejected signature, a resume with
   changed instructions) drop all provider data. `TurnWorker` runs turns in a daemon thread; a stop returns at once.
+  Beside it: `_session_data.py` (the session's messages, limits and turn data types), `_session_history.py`
+  (the continuation note and `Keep:` line, earlier answers, `/new carry`, `repair_history`, asking again),
+  `_session_checkpoint.py` (the checkpoint as plain JSON and back).
 - **Prompt** (`prompt.py`): five byte-stable layers (core rules, orientation, documentation map, level text,
   front-end note) and the context block (project, input source, scenario) at the start of a user message; the
   agent connection's instructions reuse the same rules.
