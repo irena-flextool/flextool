@@ -1,6 +1,6 @@
-## Release 4.8.0 (unreleased) — storages get their own class; market simulation with day-ahead, intraday and real-time stages; compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time; database extensions (data versions 85, 86, 87 and 88)
+## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 
-Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four; a tester's v85, v86 or v87 copy gets the later ones). With
+Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four). With
 data version 85 a migrated database solves the same model (the exceptions, printed by the migration, are below), and
 the numbers of its results do not change, but the storage results move to tables of their own and results of FlexTool
 4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit profiles,
@@ -120,11 +120,6 @@ it turns `dispatch_realization_method` `separate_dispatch` — and a `within_sol
 - **The loss of load and excess load of a node group count only the group's nodes.** The node group indicators
   (`nodeGroup_gdt_p`, `nodeGroup_gd_p`, `nodeGroup_g_p`) summed the balance slack of every node of the model into
   each group; a group's indicators now differ where nodes outside it had loss of load or excess load.
-- **Test version only (removed before the release):** the test version's FlexTool window, the runs it starts and
-  `flextool-assistant` work on a copy `<name>.v85test.sqlite` (`.xlsx`) of each input source, made once next to it,
-  keep the project settings in `settings.v85test.yaml` and write results to `output_*.v85test/` folders and
-  `results.v85test.sqlite`, so a tester's FlexTool 4.7 files are never changed. Delete a copy to copy the original
-  again. Command-line runs use the files you name.
 - **A maximum the `invest_method` reads must be given.** A unit, connection, storage or group whose
   `invest_method` is a *period* method needs `invest_max_period` (and `retire_max_period` when it retires), a
   *total* method `invest_max_total` (and `retire_max_total`), and *cumulative_limits* `cumulative_max_capacity`

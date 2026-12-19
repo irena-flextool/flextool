@@ -36,19 +36,6 @@ its node where noted below ("Groups" under [Built-in storages](#built-in-storage
 
 ## What changed for my storages in 4.8.0
 
-- **Test version only: your 4.7 files stay as they are.** The test version's FlexTool window copies each input
-  source `<name>.sqlite` (`<name>.xlsx`) once to `<name>.v85test.sqlite` (`<name>.v85test.xlsx`) next to it and
-  works only on the copy (upgrade, editing, runs); its project settings are `settings.v85test.yaml` and its results
-  go to `output_parquet.v85test/`, `output_csv.v85test/`, `output_plots.v85test/`, `output_excel.v85test/`, the
-  comparison folders with the same mark and `results.v85test.sqlite`, so FlexTool 4.7 keeps using its own files.
-  Delete a copy to copy the original again (the log names the file in use). `flextool-assistant` reads the same
-  files as the window; command-line runs use the files you name. The test version also converts the storages of
-  each database copy into built-in storages where they qualify (the rules of
-  [Converting existing storages](#converting-existing-storages)), once, right after it upgrades the copy: the log
-  and the Execution window list the converted storages and, for each other storage, why it was not converted; the
-  full report is `<name>.v85test.flatten_storages.txt` beside the copy. A copy that another program keeps busy is
-  converted at the next refresh. Excel copies (`<name>.v85test.xlsx`) are not converted. The test version keeps no
-  `.v84.bak` of its copies: the original is the copy from before the upgrade.
 - **Your database is upgraded when it is opened, and the original is kept.** FlexTool keeps the file as it was as
   `<name>.v84.bak` beside it (e.g. `input.sqlite.v84.bak`; an older database gets its own version number), which
   FlexTool 4.7 can still open. An existing copy is never overwritten. An Excel workbook is kept as
