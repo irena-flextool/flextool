@@ -95,10 +95,10 @@ BEHAVIOUR_CHANGES: dict[str, BehaviourChange] = {
         BehaviourChange(id="minimum_time_method_written", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="rolling_within_solve_one_solve", since="4.7.0", published="24.11.2026"),
         BehaviourChange(id="stochastic_invest_controls_rewritten", since="4.7.0", published="24.11.2026"),
-        BehaviourChange(id="rp_storage_block_envelope"),
-        BehaviourChange(id="lifetime_method_written"),
-        BehaviourChange(id="existing_schedule"),
-        BehaviourChange(id="nested_storage_start_at_plan_start"),
+        BehaviourChange(id="rp_storage_block_envelope", since="4.8.0", published="19.12.2026"),
+        BehaviourChange(id="lifetime_method_written", since="4.8.0", published="19.12.2026"),
+        BehaviourChange(id="existing_schedule", since="4.8.0", published="19.12.2026"),
+        BehaviourChange(id="nested_storage_start_at_plan_start", since="4.8.0", published="19.12.2026"),
         BehaviourChange(
             id="gui_solver_defaults",
             summary=("Runs started from the FlexTool GUI now use the same solver settings as terminal and Spine "
