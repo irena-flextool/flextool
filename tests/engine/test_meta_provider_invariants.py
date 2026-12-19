@@ -1000,6 +1000,8 @@ RULE_5_FILES: tuple[str, ...] = (
     "flextool/process_outputs/solve_order.py",
     "flextool/process_outputs/union_realized_slice.py",
     "flextool/process_outputs/write_outputs.py",
+    "flextool/process_outputs/_solve_summary.py",
+    "flextool/process_outputs/_output_settings.py",
     "flextool/engine/output/_writer.py",
 )
 

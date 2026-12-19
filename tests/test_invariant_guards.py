@@ -121,7 +121,6 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/plot_outputs/plan.py": 1869,
     "flextool/plot_outputs/plot_bars.py": 1543,
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
-    "flextool/process_outputs/write_outputs.py": 1566,
     "flextool/project_package.py": 1647,
     "tools/assistant_eval.py": 3531,
     "tools/lp_snapshot.py": 3490,

@@ -17,6 +17,8 @@
         "flextool/process_outputs/process_results.py",
         "flextool/process_outputs/__init__.py",
         "flextool/process_outputs/write_outputs.py",
+        "flextool/process_outputs/_solve_summary.py",
+        "flextool/process_outputs/_output_settings.py",
         "flextool/process_outputs/calc_slacks.py",
         "flextool/process_outputs/calc_storage_vre.py",
         "flextool/process_outputs/calc_capacity_flows.py",

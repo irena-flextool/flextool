@@ -1,0 +1,165 @@
+"""Where and how ``write_outputs`` writes: the write methods, output location, plot settings and results-database
+URL resolved from the caller, the settings database and the fallbacks.
+"""
+import logging
+import os
+
+from spinedb_api import from_database, Array
+from flextool.update_flextool.db_handle import open_database_mapping
+
+from flextool.sqlite_url import is_sqlite_url, sqlite_file_path
+
+
+def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warning):
+    """A results-database URL from the settings database that is not ``sqlite:`` (a database server): an error when
+    the ``spinedb`` write-method runs, otherwise a warning and ``None`` (the URL is not used).  A server URL is
+    taken only from the command line (``--results-db-url``); a settings database is a file that others may hand
+    over, and it must not send the results to a server it names."""
+    if 'spinedb' in write_methods:
+        from flextool.engine.input._solve_state import FlexToolConfigError
+        raise FlexToolConfigError(
+            f"The settings database names the results database {results_db_url!r} (output-results-db-url), which "
+            "is not a sqlite: URL. A results database server is used only from the command line: pass it with "
+            "--results-db-url. In the settings database, give a sqlite: URL (a file on any drive, a network "
+            "drive too) or leave output-results-db-url empty."
+        )
+    warn(
+        "The settings database names the results database %r (output-results-db-url), which is not a sqlite: URL; "
+        "it is not used (a server URL is taken only from --results-db-url).", results_db_url,
+    )
+    return None
+
+
+def _resolve_settings(write_methods, output_config_path, active_configs, plot_rows,
+                      output_location, plot_file_format, settings_db_url,
+                      fallback_output_location, results_db_url=None, warn=logging.warning):
+    """Resolve output settings: explicit args > settings DB > hardcoded defaults.
+
+    *warn* (``logging.warning``-like) gets the warnings: a caller that resolves twice passes a no-op the second
+    time, so each warning shows once.
+
+    ``output-spinedb`` from the settings DB is honored on BOTH the native
+    solve path and the parquet-replay path: a True flag writes the results
+    SpineDB either way (the run produces it from the live solve; re-create
+    rebuilds/augments it from parquet without re-solving).
+    """
+    db_reachable = False
+    results_db_url_from_settings = False
+    if settings_db_url:
+        if settings_db_url.startswith('sqlite:///'):
+            # The file as it is after ``sqlite:///``: a drive path (``C:/a/s.sqlite``), a UNC path on a network share
+            # (``//server/share/s.sqlite``, ``\\server\share\s.sqlite``) or a POSIX path.
+            settings_db_path = sqlite_file_path(settings_db_url)
+            db_reachable = settings_db_path is not None and settings_db_path.exists()
+            if not db_reachable:
+                warn("The settings database %s was not found; its output settings are not used.", settings_db_url)
+        else:
+            db_reachable = True  # HTTP or other remote URLs — let DatabaseMapping handle errors
+    if db_reachable:
+        with open_database_mapping(settings_db_url) as settings_db:
+            settings_entities = settings_db.get_entity_items(entity_class_name="settings")
+            if len(settings_entities) == 1:
+                settings_name = settings_entities[0]["name"]
+                settings_params: dict = {}
+                for pv in settings_db.get_parameter_value_items(entity_class_name="settings"):
+                    if pv["entity_byname"] == (settings_name,):
+                        settings_params[pv["parameter_definition_name"]] = from_database(pv["value"], pv["type"])
+                logging.debug(f"Settings DB parameters: {settings_params}")
+
+                if write_methods is None:
+                    method_keys = [f'output-{m}' for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']]
+                    if any(k in settings_params for k in method_keys):
+                        write_methods = [m for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']
+                                         if settings_params.get(f'output-{m}', False)]
+
+                # CLI-supplied results_db_url wins; otherwise honor the
+                # optional settings value (mirrors the write_methods
+                # CLI-vs-settings precedence above).
+                # A blank or None value (blanked in Toolbox rather than removed) is "not set": the default
+                # ``<output_location>/results.sqlite`` is used.
+                settings_results_url = settings_params.get('output-results-db-url')
+                if results_db_url is None and settings_results_url is not None and str(settings_results_url).strip():
+                    results_db_url = str(settings_results_url)
+                    results_db_url_from_settings = True
+
+                if output_config_path is None and 'output-config-path' in settings_params:
+                    output_config_path = str(settings_params['output-config-path'])
+
+                if active_configs is None and 'active-output-configs' in settings_params:
+                    val = settings_params['active-output-configs']
+                    if isinstance(val, str):
+                        active_configs = [val]
+                    elif isinstance(val, Array):
+                        active_configs = list(val.values)
+                    else:
+                        active_configs = list(val)
+
+                if plot_rows is None:
+                    first = settings_params.get('plot_first_timestep')
+                    duration = settings_params.get('plot_duration')
+                    if first is not None and duration is not None:
+                        plot_rows = (int(first), int(first) + int(duration))
+
+                if output_location is None and 'output-location' in settings_params:
+                    output_location = str(settings_params['output-location'])
+
+                if plot_file_format is None and 'plot-file-format' in settings_params:
+                    plot_file_format = str(settings_params['plot-file-format'])
+
+    # Apply hardcoded defaults for anything still unset
+    from flextool._resources import package_data_path
+    _default_plots = str(package_data_path("schemas/default_plots.yaml"))
+    if write_methods is None:
+        write_methods = ['plot', 'parquet', 'excel']
+    if output_config_path is None:
+        output_config_path = _default_plots
+    elif not os.path.isabs(output_config_path):
+        # Legacy: a settings DB may carry a repo-relative override like
+        # ``templates/default_plots.yaml``.  Treat such relative paths as
+        # references to the bundled default — installing from a wheel no
+        # longer has a repo root to resolve against.
+        if os.path.basename(output_config_path) in {
+            'default_plots.yaml', 'default_comparison_plots.yaml'
+        }:
+            output_config_path = _default_plots
+        else:
+            output_config_path = os.path.abspath(output_config_path)
+    # Self-heal for stale settings DBs that still point at the deleted
+    # ``default_comparison_plots.yaml`` (comparison rules now live inside
+    # default_plots.yaml via per-leaf ``scenario_rule``).
+    if (os.path.basename(output_config_path) == 'default_comparison_plots.yaml'
+            or not os.path.isfile(output_config_path)):
+        if output_config_path != _default_plots:
+            logging.info(
+                "output-config-path %s not found or superseded — using "
+                "bundled %s instead.", output_config_path, _default_plots,
+            )
+        output_config_path = _default_plots
+    if active_configs is None:
+        active_configs = ['default']
+    if plot_rows is None:
+        plot_rows = (0, 167)
+    if output_location is None:
+        output_location = fallback_output_location or ''
+    if plot_file_format is None:
+        plot_file_format = 'png'
+    if results_db_url_from_settings and not is_sqlite_url(results_db_url):
+        results_db_url = _refuse_settings_server_url(results_db_url, write_methods, warn)
+
+    return write_methods, output_config_path, active_configs, plot_rows, output_location, plot_file_format, results_db_url
+
+
+def resolve_output_settings(*, write_methods, output_location, settings_db_url, fallback_output_location,
+                            results_db_url=None, warn=logging.warning):
+    """Where a run's outputs land and which write methods run: ``(absolute output location, write methods)``.
+
+    The same rule as :func:`write_outputs` (explicit argument > settings DB > default), so a caller that resolves
+    once can name the output folder before the solve (the run record) and pass both values on.  A results-database
+    server URL in the settings DB is refused here already (before the solve) when ``spinedb`` runs and
+    *results_db_url* (the command line's) is not given.  *warn* gets the warnings (see :func:`_resolve_settings`).
+    """
+    write_methods, _, _, _, output_location, _, _ = _resolve_settings(
+        write_methods, None, None, None, output_location, None, settings_db_url, fallback_output_location,
+        results_db_url, warn,
+    )
+    return os.path.abspath(output_location), list(write_methods)

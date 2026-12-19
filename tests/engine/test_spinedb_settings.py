@@ -183,12 +183,12 @@ def test_settings_results_db_server_url_refused_with_spinedb(tmp_path, monkeypat
     """A server URL from the settings DB is refused when spinedb runs, before any results database is opened;
     the error names the command-line flag."""
     url = _build_settings_db(tmp_path, {"spinedb": True}, results_db_url="http://host/db")
-    wo = importlib.import_module("flextool.process_outputs.write_outputs")
+    output_settings = importlib.import_module("flextool.process_outputs._output_settings")
     from flextool.engine.input._solve_state import FlexToolConfigError
 
     opened = []
-    real_open = wo.open_database_mapping
-    monkeypatch.setattr(wo, "open_database_mapping", lambda u, *a, **k: (opened.append(u), real_open(u, *a, **k))[1])
+    real_open = output_settings.open_database_mapping
+    monkeypatch.setattr(output_settings, "open_database_mapping", lambda u, *a, **k: (opened.append(u), real_open(u, *a, **k))[1])
     with pytest.raises(FlexToolConfigError, match="--results-db-url"):
         _resolve_results_url(url)
     assert opened == [url]  # only the settings DB itself
@@ -219,7 +219,7 @@ def test_cli_results_db_server_url_accepted(tmp_path):
 ])
 def test_settings_db_on_network_drive_is_read(monkeypatch, settings_url, expected):
     """A settings DB on a UNC share or a mapped drive is looked up at that path and read, not silently skipped."""
-    wo = importlib.import_module("flextool.process_outputs.write_outputs")
+    output_settings = importlib.import_module("flextool.process_outputs._output_settings")
 
     checked, opened = [], []
     monkeypatch.setattr(Path, "exists", lambda self: (checked.append(str(self)), True)[1])
@@ -238,7 +238,7 @@ def test_settings_db_on_network_drive_is_read(monkeypatch, settings_url, expecte
             return [{"entity_byname": ("s",), "parameter_definition_name": "output-csv",
                      "value": to_database(True)[0], "type": to_database(True)[1]}]
 
-    monkeypatch.setattr(wo, "open_database_mapping", lambda u, *a, **k: (opened.append(u), _Settings())[1])
+    monkeypatch.setattr(output_settings, "open_database_mapping", lambda u, *a, **k: (opened.append(u), _Settings())[1])
     methods, _ = _resolve_results_url(settings_url)
     assert checked[0] == str(Path(expected))
     assert opened == [settings_url]

@@ -1,10 +1,7 @@
-import io
 import logging
 import os
-import re
 import time
 import warnings
-from datetime import datetime, timezone
 from pathlib import Path
 
 import matplotlib
@@ -12,12 +9,9 @@ matplotlib.use('Agg')  # Use non-interactive backend; must precede any pyplot im
 import pandas as pd
 import polars as pl
 import yaml
-from spinedb_api import from_database, Array
-from flextool.update_flextool.db_handle import open_database_mapping
 from flextool import project_paths
 from flextool import run_record
-# The lines around the solve summary printed at the end of a run (the GUI folds similar rows between them).
-from flextool.console_markers import SOLVE_SUMMARY_END, SOLVE_SUMMARY_START
+from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
 from flextool.process_outputs._sheet_names import excel_sheet_name
@@ -55,7 +49,7 @@ from flextool.process_outputs.out_capacity import (
     unit_capacity,
 )
 from flextool.process_outputs.out_costs import (
-    generic, cost_summaries, cost_breakdown_by_entity, CO2, realized_leaf_periods, shown_lines,
+    generic, cost_summaries, cost_breakdown_by_entity, CO2,
 )
 from flextool.process_outputs.out_flowgroup import flowGroup_indicators
 from flextool.process_outputs.out_market import market_results
@@ -99,7 +93,19 @@ from flextool.process_outputs.union_realized_slice import (
     union_sets,
 )
 from flextool.process_outputs.write_spinedb import write_spinedb
-from flextool.sqlite_url import is_sqlite_url, sqlite_file_path, sqlite_url_string
+from flextool.sqlite_url import sqlite_url_string
+
+from flextool.process_outputs._output_settings import (
+    _resolve_settings,
+    resolve_output_settings as resolve_output_settings,
+)
+from flextool.process_outputs._solve_summary import (
+    SUMMARY_TITLE as SUMMARY_TITLE,
+    print_solve_summary as print_solve_summary,
+    solve_summary_lines as solve_summary_lines,
+    summary_solve_text,
+    write_summary_csv,
+)
 
 
 def _parse_rename_entry(entry) -> tuple[str, bool]:
@@ -533,252 +539,6 @@ def print_namespace_structure(namespace, name='r', max_items=3, output_file='nam
         sys.stdout = original_stdout
 
 
-#: The first line of ``summary_solve.csv`` (followed by the UTC time of the output).
-SUMMARY_TITLE = "Diagnostic results from all solves. Output at (UTC): "
-
-
-def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = False) -> str:
-    """The content of ``summary_solve.csv`` (the GNU MathProg format): the run's costs, period factors,
-    emissions and slacks.  Its first line is :data:`SUMMARY_TITLE` and *timestamp* (default: now, UTC).
-
-    *investment_only*: the run has no dispatch (its only solve is a Benders solve without its final solve
-    result).  The objective row is the Benders upper bound; only the investment-type and fixed cost lines and the
-    period factors follow (no calculated totals, operation, penalty, emission or slack rows, which need a
-    dispatch)."""
-    # Imported here: flextool.engine pulls in polar_high and its solver backends, which `import flextool` must not.
-    from flextool.engine.preprocess.params._cost_lines import PRE_EXISTING_LINES
-
-    # Get common parameters - these are Series indexed by period
-    p_inflation_factor_operations_yearly = par.inflation_factor_operations_yearly
-    p_inflation_factor_investment_yearly = par.inflation_factor_investment_yearly
-    complete_period_share_of_year = par.complete_period_share_of_year
-
-    # Get period sets
-    period_in_use = complete_period_share_of_year.index
-    d_realized_period = s.d_realized_period
-
-    f = io.StringIO()
-    # Header with timestamp
-    if timestamp is None:
-        timestamp = datetime.now(timezone.utc)
-    f.write(f'"{SUMMARY_TITLE}{timestamp}"\n\n')
-
-    # Total cost from solver (M CUR).  Iterate solve names in
-    # natural-sort order (so ``roll_0, roll_1, ..., roll_10, ...``
-    # not ``roll_1, roll_10, ...``).  ``v.obj.index`` carries the
-    # parquet-concat order, which depends on
-    # ``solve_data/solve__p_entity_pre_existing.csv`` — written as a
-    # header-only stub by the engine cascade for some rolling-solve
-    # paths, leaving the sort key unstable.  Natural-sort here is
-    # the writer-side guard that matches v3.32.0's numeric solve
-    # ordering.
-    f.write('\n')
-    if investment_only:
-        f.write('"Solve","Objective","The Benders upper bound (investment, operation and penalty costs); the run '
-                'has no dispatch, so only the investment and fixed costs are reported below"\n')
-    else:
-        f.write('"Solve","Objective","Total cost from solver, includes all penalty costs"\n')
-    sorted_solves = sorted(
-        v.obj.index,
-        key=lambda s: [int(t) if t.isdigit() else t
-                       for t in re.split(r"(\d+)", str(s))],
-    )
-    for row_idx in sorted_solves:
-        f.write(f'{row_idx},{v.obj.loc[row_idx, "objective"] / 1000000:.12g}\n')
-
-    # Total cost (calculated) full horizon (M CUR).  Mirrors the LP
-    # objective: oper + penalty + invest + divest + fixed (pre-existing
-    # + invested + divested).  Fixed-cost terms are in the LP obj at
-    # flextool.mod:2107-2126; omitting them here would under-report
-    # the objective for any scenario with non-zero existing capacity
-    # or a non-zero lifetime_fixed_cost on invest/divest entities.
-    lines_d = r.costLinesByCause_d
-    total_cost_d = (
-        r.costOper_and_penalty_d
-            .add(lines_d.sum(axis=1), fill_value=0.0)
-            .add(r.costFixedPreExisting_d, fill_value=0.0)
-            .add(r.costFixedInvested_d, fill_value=0.0)
-            .add(r.costFixedDivested_d, fill_value=0.0)
-    )
-    total_cost_full = total_cost_d.sum(axis=0) / 1000000
-    # Realized periods: the rows of the periods some solve realizes (dispatch or investment), each once and
-    # from the start of the run (union_realized_slice / drop_levels).  The full horizon adds the rows no solve
-    # realizes: the fixed cost of existing capacity in the last solve's look-ahead periods.
-    realized_periods = s.d_realized_period.union(s.d_realize_invest)
-    total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000
-
-    if not investment_only:
-        f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
-        f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
-        # The total the objectives count: the calculated total without the objective constants of existing
-        # capacity (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which
-        # the optimised objective leaves out (include_existing_fixed_cost is not set by a run).
-        constants = (r.costFixedPreExisting_d.sum() + lines_d[list(PRE_EXISTING_LINES)].sum().sum()) / 1000000
-        f.write(f'"Total cost counted in the objective (M CUR)",{total_cost_full - constants:.12g},'
-                '"The solver objective for one deterministic solve that realizes every period it optimises; with '
-                'look-ahead periods, the realized part of it (the look-ahead operation is in the solver objective '
-                'only); for several solves or a stochastic solve, the realized run total priced as the objectives '
-                'price it"\n')
-
-        # Operational costs for realized periods (M CUR)
-        operational_costs = r.costOper_d.sum(axis=0) / 1000000
-        f.write(f'"Operational costs for realized periods (M CUR)",{operational_costs:.12g}\n')
-
-    # The investment-type costs by cost line (M CUR), each counted in the period its event is reported in.
-    # A positive salvage value shows as a negative cost.  The pre-existing lines only where they are not 0.
-    shown = shown_lines(lines_d)
-    for line in (c for c in shown if c not in PRE_EXISTING_LINES):
-        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{lines_d[line].sum() / 1000000:.12g}\n')
-
-    # Fixed costs for existing entities (M CUR)
-    fixed_costs_pre_existing = r.costFixedPreExisting_d.sum(axis=0) / 1000000
-    fixed_costs_invested = r.costFixedInvested_d.sum(axis=0) / 1000000
-    fixed_costs_divested = r.costFixedDivested_d.sum(axis=0) / 1000000
-
-    f.write(f'"Fixed costs for pre-existing entities (M CUR)",{fixed_costs_pre_existing:.12g}\n')
-    for line in (c for c in shown if c in PRE_EXISTING_LINES):
-        # The replacement of existing reinvest_automatic capacity and the salvage credits of existing capacity.
-        f.write(f'"{line[0].upper()}{line[1:]} (M CUR)",{lines_d[line].sum() / 1000000:.12g}\n')
-    f.write(f'"Fixed costs for invested entities (M CUR)",{fixed_costs_invested:.12g}\n')
-    f.write(f'"Fixed cost removal due to divested entities (M CUR)",{fixed_costs_divested:.12g}\n')
-
-    # Penalty (slack) costs for realized periods (M CUR)
-    if not investment_only:
-        penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
-        f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
-        # The compliance fees of every priced-limit family (part of the operational total above, not of the slack
-        # penalties); a line only in a run with a fee, so the summaries of the other runs keep their lines.
-        fee_d = getattr(r, "costFee_d", None)
-        if fee_d is not None and len(fee_d):
-            f.write(f'"Compliance fees for realized periods (M CUR)",{fee_d.sum(axis=0) / 1000000:.12g}\n')
-
-    # Period information table
-    f.write('\nPeriod')
-    for d in period_in_use:
-        f.write(f',{d}')
-    f.write('\n')
-
-    # Time in use in years
-    f.write('"Time in use in years"')
-    for d in period_in_use:
-        f.write(f',{complete_period_share_of_year[d]:.12g}')
-    f.write('\n')
-
-    # Operational discount factor
-    f.write('"Operational discount factor"')
-    for d in period_in_use:
-        f.write(f',{p_inflation_factor_operations_yearly[d]:.12g}')
-    f.write('\n')
-
-    # Investment discount factor — iterate ``period_in_use`` (the
-    # same axis as the "Operational discount factor" / "Time in use
-    # in years" rows above) so the per-period values align under
-    # the period header.  Earlier HEAD iterated ``s.d_realize_invest``
-    # which (a) emits no values for scenarios without realized
-    # invest decisions (e.g. ``capacity_margin``, where v3.32.0
-    # still wrote ``,1`` against the single p2020 period) and
-    # (b) carries a different period order on multi-period invest
-    # scenarios than the surrounding rows.  v3.32.0 wrote one
-    # value per period in ``period_in_use``.
-    f.write('"Investment discount factor"')
-    for d in period_in_use:
-        f.write(f',{p_inflation_factor_investment_yearly[d]:.12g}')
-    f.write('\n\n')
-    if investment_only:
-        return f.getvalue()
-
-    # Emissions section
-    f.write('Emissions\n')
-    # Per scenario path only when the realized periods differ between
-    # paths (out_costs.realized_leaf_periods); otherwise one line.
-    leaf_periods = realized_leaf_periods(s)
-    if len(leaf_periods) > 1:
-        for leaf, periods in leaf_periods.items():
-            leaf_total = r.emissions_co2_d.reindex(periods).sum() / 1000000
-            f.write(f'"CO2 [Mt] ({leaf})",{leaf_total:.6g},'
-                    f'"System-wide annualized CO2 emissions for realized periods, scenario path {leaf}"\n')
-    else:
-        co2_total = r.emissions_co2_d.sum(axis=0) / 1000000
-        f.write(f'"CO2 [Mt]",{co2_total:.6g},"System-wide annualized CO2 emissions for realized periods"\n')
-
-    # Slack variables section
-    f.write('\n"Slack variables multiplied by timestep duration and timestep weight, summed over the solved '
-            'time steps of each period (creating or removing energy/matter, creating inertia, adding '
-            'synchronous generation, creating reserve); capacity margin per period"\n')
-
-    # Node state slack - upward (creating energy)
-    for node in r.upward_node_slack_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.upward_node_slack_d_sample.index and r.upward_node_slack_d_sample.loc[period, node] > 0:
-                f.write(f'Created, {node}, {period}, {r.upward_node_slack_d_sample.loc[period, node]:.5g}\n')
-
-    # Node state slack - downward (removing energy)
-    for node in r.downward_node_slack_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.downward_node_slack_d_sample.index and r.downward_node_slack_d_sample.loc[period, node] > 0:
-                f.write(f'Removed, {node}, {period}, {r.downward_node_slack_d_sample.loc[period, node]:.5g}\n')
-
-    # Inertia slack
-    for group in r.q_inertia_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_inertia_d_sample.index and r.q_inertia_d_sample.loc[period, group] > 0:
-                f.write(f'Inertia, {group}, {period}, {r.q_inertia_d_sample.loc[period, group]:.5g}\n')
-
-    # Non-synchronous slack
-    for group in r.q_non_synchronous_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_non_synchronous_d_sample.index and r.q_non_synchronous_d_sample.loc[period, group] > 0:
-                f.write(f'NonSync, {group}, {period}, {r.q_non_synchronous_d_sample.loc[period, group]:.5g}\n')
-
-    # Capacity margin slack — iterate realized periods rather than
-    # d_realize_invest.  The capacity-margin constraint is defined
-    # per realized period and is independent of invest/divest
-    # entities; scenarios such as ``capacity_margin`` have no
-    # invest entities, so d_realize_invest is empty and this loop
-    # would silently drop legitimate slack rows.
-    for group in r.q_capacity_margin_d_not_annualized.columns:
-        for period in d_realized_period:
-            if period in r.q_capacity_margin_d_not_annualized.index and r.q_capacity_margin_d_not_annualized.loc[period, group] > 0:
-                f.write(f'CapMargin, {group}, {period}, {r.q_capacity_margin_d_not_annualized.loc[period, group]:.5g}\n')
-
-    # Reserve slack
-    for group in r.q_reserves_d_sample.columns:
-        for period in d_realized_period:
-            if period in r.q_reserves_d_sample.index and r.q_reserves_d_sample.loc[period, group] > 0:
-                f.write(f'Reserve, {group}, {period}, {r.q_reserves_d_sample.loc[period, group]:.5g}\n')
-    return f.getvalue()
-
-
-
-
-def solve_summary_lines(text: str) -> list[str]:
-    """The console lines of the solve summary *text* (:func:`summary_solve_text`): its rows between
-    :data:`SOLVE_SUMMARY_START` and :data:`SOLVE_SUMMARY_END`, without the title line (the time of the output)
-    and the blank lines around it."""
-    rows = text.splitlines()
-    if rows and rows[0].startswith(f'"{SUMMARY_TITLE}'):
-        rows = rows[1:]
-    while rows and not rows[0].strip():
-        rows = rows[1:]
-    while rows and not rows[-1].strip():
-        rows = rows[:-1]
-    return [SOLVE_SUMMARY_START, *rows, SOLVE_SUMMARY_END]
-
-
-def print_solve_summary(text: str) -> None:
-    """Print the solve summary (:func:`solve_summary_lines`) to stdout."""
-    print("\n".join(solve_summary_lines(text)), flush=True)
-
-
-def write_summary_csv(par, s, v, r, csv_dir, text=None):
-    """Write ``summary_solve.csv`` (:func:`summary_solve_text`; *text* when the caller built it already)."""
-    import os
-    if text is None:
-        text = summary_solve_text(par, s, v, r)
-    with open(os.path.join(csv_dir, 'summary_solve.csv'), 'w', encoding='utf-8') as f:
-        f.write(text)
-
-
 # List of all output functions
 ALL_OUTPUTS = [
     input_sets,
@@ -847,161 +607,6 @@ INVESTMENT_ONLY_OUTPUTS = [
     storage_flow_capacity,
     cohort_capacity,
 ]
-
-
-def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warning):
-    """A results-database URL from the settings database that is not ``sqlite:`` (a database server): an error when
-    the ``spinedb`` write-method runs, otherwise a warning and ``None`` (the URL is not used).  A server URL is
-    taken only from the command line (``--results-db-url``); a settings database is a file that others may hand
-    over, and it must not send the results to a server it names."""
-    if 'spinedb' in write_methods:
-        from flextool.engine.input._solve_state import FlexToolConfigError
-        raise FlexToolConfigError(
-            f"The settings database names the results database {results_db_url!r} (output-results-db-url), which "
-            "is not a sqlite: URL. A results database server is used only from the command line: pass it with "
-            "--results-db-url. In the settings database, give a sqlite: URL (a file on any drive, a network "
-            "drive too) or leave output-results-db-url empty."
-        )
-    warn(
-        "The settings database names the results database %r (output-results-db-url), which is not a sqlite: URL; "
-        "it is not used (a server URL is taken only from --results-db-url).", results_db_url,
-    )
-    return None
-
-
-def _resolve_settings(write_methods, output_config_path, active_configs, plot_rows,
-                      output_location, plot_file_format, settings_db_url,
-                      fallback_output_location, results_db_url=None, warn=logging.warning):
-    """Resolve output settings: explicit args > settings DB > hardcoded defaults.
-
-    *warn* (``logging.warning``-like) gets the warnings: a caller that resolves twice passes a no-op the second
-    time, so each warning shows once.
-
-    ``output-spinedb`` from the settings DB is honored on BOTH the native
-    solve path and the parquet-replay path: a True flag writes the results
-    SpineDB either way (the run produces it from the live solve; re-create
-    rebuilds/augments it from parquet without re-solving).
-    """
-    db_reachable = False
-    results_db_url_from_settings = False
-    if settings_db_url:
-        if settings_db_url.startswith('sqlite:///'):
-            # The file as it is after ``sqlite:///``: a drive path (``C:/a/s.sqlite``), a UNC path on a network share
-            # (``//server/share/s.sqlite``, ``\\server\share\s.sqlite``) or a POSIX path.
-            settings_db_path = sqlite_file_path(settings_db_url)
-            db_reachable = settings_db_path is not None and settings_db_path.exists()
-            if not db_reachable:
-                warn("The settings database %s was not found; its output settings are not used.", settings_db_url)
-        else:
-            db_reachable = True  # HTTP or other remote URLs — let DatabaseMapping handle errors
-    if db_reachable:
-        with open_database_mapping(settings_db_url) as settings_db:
-            settings_entities = settings_db.get_entity_items(entity_class_name="settings")
-            if len(settings_entities) == 1:
-                settings_name = settings_entities[0]["name"]
-                settings_params: dict = {}
-                for pv in settings_db.get_parameter_value_items(entity_class_name="settings"):
-                    if pv["entity_byname"] == (settings_name,):
-                        settings_params[pv["parameter_definition_name"]] = from_database(pv["value"], pv["type"])
-                logging.debug(f"Settings DB parameters: {settings_params}")
-
-                if write_methods is None:
-                    method_keys = [f'output-{m}' for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']]
-                    if any(k in settings_params for k in method_keys):
-                        write_methods = [m for m in ['plot', 'parquet', 'csv', 'excel', 'spinedb']
-                                         if settings_params.get(f'output-{m}', False)]
-
-                # CLI-supplied results_db_url wins; otherwise honor the
-                # optional settings value (mirrors the write_methods
-                # CLI-vs-settings precedence above).
-                # A blank or None value (blanked in Toolbox rather than removed) is "not set": the default
-                # ``<output_location>/results.sqlite`` is used.
-                settings_results_url = settings_params.get('output-results-db-url')
-                if results_db_url is None and settings_results_url is not None and str(settings_results_url).strip():
-                    results_db_url = str(settings_results_url)
-                    results_db_url_from_settings = True
-
-                if output_config_path is None and 'output-config-path' in settings_params:
-                    output_config_path = str(settings_params['output-config-path'])
-
-                if active_configs is None and 'active-output-configs' in settings_params:
-                    val = settings_params['active-output-configs']
-                    if isinstance(val, str):
-                        active_configs = [val]
-                    elif isinstance(val, Array):
-                        active_configs = list(val.values)
-                    else:
-                        active_configs = list(val)
-
-                if plot_rows is None:
-                    first = settings_params.get('plot_first_timestep')
-                    duration = settings_params.get('plot_duration')
-                    if first is not None and duration is not None:
-                        plot_rows = (int(first), int(first) + int(duration))
-
-                if output_location is None and 'output-location' in settings_params:
-                    output_location = str(settings_params['output-location'])
-
-                if plot_file_format is None and 'plot-file-format' in settings_params:
-                    plot_file_format = str(settings_params['plot-file-format'])
-
-    # Apply hardcoded defaults for anything still unset
-    from flextool._resources import package_data_path
-    _default_plots = str(package_data_path("schemas/default_plots.yaml"))
-    if write_methods is None:
-        write_methods = ['plot', 'parquet', 'excel']
-    if output_config_path is None:
-        output_config_path = _default_plots
-    elif not os.path.isabs(output_config_path):
-        # Legacy: a settings DB may carry a repo-relative override like
-        # ``templates/default_plots.yaml``.  Treat such relative paths as
-        # references to the bundled default — installing from a wheel no
-        # longer has a repo root to resolve against.
-        if os.path.basename(output_config_path) in {
-            'default_plots.yaml', 'default_comparison_plots.yaml'
-        }:
-            output_config_path = _default_plots
-        else:
-            output_config_path = os.path.abspath(output_config_path)
-    # Self-heal for stale settings DBs that still point at the deleted
-    # ``default_comparison_plots.yaml`` (comparison rules now live inside
-    # default_plots.yaml via per-leaf ``scenario_rule``).
-    if (os.path.basename(output_config_path) == 'default_comparison_plots.yaml'
-            or not os.path.isfile(output_config_path)):
-        if output_config_path != _default_plots:
-            logging.info(
-                "output-config-path %s not found or superseded — using "
-                "bundled %s instead.", output_config_path, _default_plots,
-            )
-        output_config_path = _default_plots
-    if active_configs is None:
-        active_configs = ['default']
-    if plot_rows is None:
-        plot_rows = (0, 167)
-    if output_location is None:
-        output_location = fallback_output_location or ''
-    if plot_file_format is None:
-        plot_file_format = 'png'
-    if results_db_url_from_settings and not is_sqlite_url(results_db_url):
-        results_db_url = _refuse_settings_server_url(results_db_url, write_methods, warn)
-
-    return write_methods, output_config_path, active_configs, plot_rows, output_location, plot_file_format, results_db_url
-
-
-def resolve_output_settings(*, write_methods, output_location, settings_db_url, fallback_output_location,
-                            results_db_url=None, warn=logging.warning):
-    """Where a run's outputs land and which write methods run: ``(absolute output location, write methods)``.
-
-    The same rule as :func:`write_outputs` (explicit argument > settings DB > default), so a caller that resolves
-    once can name the output folder before the solve (the run record) and pass both values on.  A results-database
-    server URL in the settings DB is refused here already (before the solve) when ``spinedb`` runs and
-    *results_db_url* (the command line's) is not given.  *warn* gets the warnings (see :func:`_resolve_settings`).
-    """
-    write_methods, _, _, _, output_location, _, _ = _resolve_settings(
-        write_methods, None, None, None, output_location, None, settings_db_url, fallback_output_location,
-        results_db_url, warn,
-    )
-    return os.path.abspath(output_location), list(write_methods)
 
 
 def _is_run_record_file(filename: str) -> bool:
