@@ -5,6 +5,7 @@ from pathlib import Path
 
 
 from flextool.engine.preprocess._provider_io import (
+    _cell_str,
     _provider_key,
 )
 
@@ -43,17 +44,6 @@ from flextool.engine.preprocess._provider_io import (
 # ---------------------------------------------------------------------------
 
 
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a split CSV cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; the legacy ``line.split(",")`` then
-    read those strings back.  Mirror that here so dict keys / single
-    values stay byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
-
-
 def _read_singles(path: Path,
                   *, provider: "object | None" = None) -> list[str]:
     """First-column reader → list of non-empty first-column strings."""
@@ -67,22 +57,6 @@ def _read_singles(path: Path,
         c0 = _cell_str(row[0])
         if c0:
             out.append(c0)
-    return out
-
-
-def _read_pairs(path: Path,
-                *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    """First-two-column reader → list of (c0, c1) with both non-empty."""
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.append((c0, c1))
     return out
 
 

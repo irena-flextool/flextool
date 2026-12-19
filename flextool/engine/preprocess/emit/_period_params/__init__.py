@@ -19,7 +19,8 @@ parity tests — but we keep the structure for forward-compatibility.
 
 Modules (each family keeps its row-wise derive, the vectorized twin and the emit together):
 
-* ``_common`` — ``_cell_str``, ``_utf8_frame`` and the CSV readers the families share.
+* ``_common`` — ``_utf8_frame`` and the CSV readers the families share (``_cell_str`` and ``_read_pairs`` are the
+  shared ones of ``preprocess/_provider_io``).
 * ``_inflow`` — ``pdtNodeInflow`` and ``p_positive_inflow`` / ``p_negative_inflow``.
 * ``_profile`` — ``pdtProfile`` and the conversion trio (``pdtProcess_section`` / ``pdtProcess_slope``).
 * ``_group`` — ``pdGroup``, ``pdtGroup`` and ``pdtCommodity``.
@@ -27,7 +28,7 @@ Modules (each family keeps its row-wise derive, the vectorized twin and the emit
 """
 from __future__ import annotations
 
-from flextool.engine.preprocess.emit._period_params._common import _cell_str
+from flextool.engine.preprocess._provider_io import _cell_str
 from flextool.engine.preprocess.emit._period_params._entity_period import (
     _derive_pssdt_varCost_filters,
     _derive_pssdt_varCost_filters_vectorized,

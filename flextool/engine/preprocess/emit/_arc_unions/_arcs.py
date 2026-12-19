@@ -8,11 +8,11 @@ from pathlib import Path
 
 import polars as pl
 from flextool.engine.preprocess._provider_io import (
+    _cell_str,
     _emit,
     _provider_key,
 )
 from flextool.engine.preprocess.emit._arc_unions._common import (
-    _cell_str,
     _drop_blank_rows,
     _read_csv,
     _read_n_col_csv,

@@ -15,19 +15,9 @@ import polars as pl
 # arm; cascade code uses the Provider-only shim.
 
 from flextool.engine.preprocess._provider_io import (  # noqa: E402
+    _cell_str,
     _provider_key,
 )
-
-
-def _cell_str(value: "object | None") -> str:
-    """Reproduce a ``csv.reader`` cell string for a native frame value.
-
-    ``DataFrame.write_csv`` renders ``null`` as the empty string and every
-    other scalar as its textual form; ``csv.reader`` then reads those
-    strings back.  Mirror that here so dict/set keys and string
-    comparisons stay byte-identical to the legacy CSV round-trip.
-    """
-    return "" if value is None else str(value)
 
 
 def _read_csv(path: Path, columns: list[str],

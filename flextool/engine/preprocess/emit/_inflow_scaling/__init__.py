@@ -66,7 +66,6 @@ from flextool.engine.preprocess.emit._inflow_scaling._frames import (
 )
 from flextool.engine.preprocess.emit._inflow_scaling._readers import (
     _read_keyed_float,
-    _read_pairs,
 )
 
 __all__ = [
@@ -74,6 +73,5 @@ __all__ = [
     "_compute_inflow_scaling_frames",
     "_compute_inflow_scaling_frames_vectorized",
     "_read_keyed_float",
-    "_read_pairs",
     "emit_node_inflow_scaling_params",
 ]

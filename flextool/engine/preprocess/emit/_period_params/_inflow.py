@@ -6,8 +6,10 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
+    _cell_str,
     _emit,
     _provider_key,
+    _read_pairs,
 )
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps
 from flextool.engine.preprocess.emit._pdt_lookup import (
@@ -30,8 +32,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     lift_dict_to_lookup,
 )
 from flextool.engine.preprocess.emit._period_params._common import (
-    _cell_str,
-    _read_pairs,
     _read_pairs_to_dict,
     _read_singles,
     _utf8_frame,
