@@ -1,9 +1,6 @@
 """Time checks: timelines without ``timestep_duration``, ``inflow`` keyed by period, and time-series keys that are
 not time steps of any timeline (#205).
 
-``_RAW_NESTED`` is bound twice (both statements kept from the old single module, in their old order); the second
-binding is the one :func:`_raw_keys_on_timeline` and ``_period_keys._profile_period_finding`` read.
-
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
 from __future__ import annotations
@@ -180,7 +177,7 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
 # Time-series keys that are not time steps of any timeline (#205)
 
 # The start of a nested value in a Map's database JSON, and the label of a level.
-_RAW_NESTED = re.compile(rb'\{\s*"type"')
+_RAW_NESTED_START = re.compile(rb'\{\s*"type"')
 _RAW_LABEL = re.compile(rb'"index_name"\s*:\s*"([^"]*)"')
 # The quoted strings of a Map's database JSON that are not keys.
 _RAW_STRUCTURE = frozenset((b"type", b"map", b"index_type", b"str", b"date_time", b"duration", b"index_name",
@@ -275,7 +272,7 @@ def _raw_keys_on_timeline(raw: bytes, periods_b: frozenset[bytes], base_b: froze
     quoted = raw.split(b'"')[1::2]
     extra: set[bytes] = set()
     # The keys of the nested maps: the last key before each nested value (few, one per period).
-    for match in _RAW_NESTED.finditer(raw):
+    for match in _RAW_NESTED_START.finditer(raw):
         pos = match.start()
         open_at = raw.rfind(b'["', 0, pos)
         close_at = raw.find(b'"', open_at + 2, pos)
@@ -618,4 +615,4 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
 
 
 # A nested level in a Map's database JSON (a map or time series value inside the outer map's data).
-_RAW_NESTED = re.compile(rb'"type"\s*:\s*"(?:map|time_series)"')
+_RAW_NESTED_LEVEL = re.compile(rb'"type"\s*:\s*"(?:map|time_series)"')

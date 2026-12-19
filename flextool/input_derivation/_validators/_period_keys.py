@@ -21,7 +21,7 @@ from flextool.input_derivation._validators._time_facts import (
     _scenario_time_vocab,
     _used_solve_periods,
 )
-from flextool.input_derivation._validators._time import _RAW_NESTED, _StepForms, _looks_like_time_keys, _value_levels
+from flextool.input_derivation._validators._time import _RAW_NESTED_LEVEL, _StepForms, _looks_like_time_keys, _value_levels
 
 
 # ---- period keys (items 46 / 65) ------------------------------------------
@@ -159,7 +159,7 @@ def _profile_period_finding(raw: bytes, universe: set[str], universe_b: tuple[by
     not parsed.  Rank 3 and deeper (stochastic maps) are not checked."""
     from flextool.engine.input._param_shapes import _normalise_label
 
-    if not any(name in raw for name in universe_b) and _RAW_NESTED.search(raw) is None:
+    if not any(name in raw for name in universe_b) and _RAW_NESTED_LEVEL.search(raw) is None:
         return None
     value = json.loads(raw)
     if not isinstance(value, dict) or value.get("index_type") == "float":

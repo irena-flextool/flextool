@@ -281,3 +281,29 @@ def test_period_time_map(tmp_path_factory, extra, warning) -> None:
     else:
         assert got.names("W-0309", parameter="unit.availability") == ["coal_plant"]
         assert got.detail("W-0309", "").startswith(f"unit.availability: {warning}")
+
+
+def _fast_path(raw: bytes) -> bool:
+    """``_raw_keys_on_timeline`` with the periods ``p1``, the time steps ``t01`` / ``t02`` and the base words as
+    ``validate_time_series_keys`` builds them."""
+    from flextool.input_derivation._validators._time import _RAW_STRUCTURE, _raw_keys_on_timeline
+
+    base = frozenset((b"t01", b"t02")) | _RAW_STRUCTURE | {b"time", b"period", b"t"}
+    return _raw_keys_on_timeline(raw, frozenset((b"p1",)), base, {})
+
+
+def test_fast_path_reads_the_period_key_before_each_nested_map():
+    """The period key of a period x time map is the last key before the nested map's ``{"type"``: a canonical value
+    (as spinedb_api writes it, ``type`` first) passes the fast path.  A nested map with ``type`` last has no such
+    start, so it is parsed (False), also when its inner key ``p1`` is not a time step: the inner ``p1`` must not be
+    taken for a period key, which would pass the value and miss the off key."""
+    import spinedb_api as api
+
+    canonical, _ = api.to_database(api.Map(["p1"], [api.Map(["t01", "t02"], [1.0, 2.0])]))
+    assert _fast_path(canonical) is True
+    type_last = (b'{"index_type": "str", "data": [["p1", {"index_type": "str", '
+                 b'"data": [["t01", 1.0], ["t02", 2.0]], "type": "map"}]], "type": "map"}')
+    assert _fast_path(type_last) is False
+    off_inner = (b'{"index_type": "str", "data": [["p1", {"index_type": "str", '
+                 b'"data": [["t01", 1.0], ["p1", 2.0]], "type": "map"}]], "type": "map"}')
+    assert _fast_path(off_inner) is False
