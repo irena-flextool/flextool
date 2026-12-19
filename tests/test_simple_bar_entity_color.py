@@ -19,9 +19,9 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.orchestrator import prepare_plot_data
 from flextool.plot_outputs.plan import (
     resolve_color_bar_level,
-    _color_level_values,
     build_simple_bar_color_map,
 )
+from flextool.plot_outputs.plan._bar_plan import _color_level_values
 from flextool.plot_outputs.plot_bars_detail import (
     _resolve_bar_color,
     DEFAULT_SIMPLE_BAR_COLOR,

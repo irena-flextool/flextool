@@ -586,7 +586,7 @@ saves precomputed *plot plans* (one parquet per result key) so the GUI's
 |---|---|
 | `orchestrator.py` | `plot_dict_of_dataframes`, `prepare_plot_data`, `compute_all_plot_plans`. |
 | `config.py` | `PlotConfig`, `DIMENSION_RULES`, `PLOT_FIELD_NAMES`. |
-| `plan.py` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation). |
+| `plan/` | `compute_plot_plans_for_result`, `save_plot_plan`, `load_plot_plan` (with `schema_version` invalidation); `_model` (the `PlotPlan` dataclass, save / load), `_selectors`, `_render` (`build_figure_from_plan`), `_time_plan` / `_bar_plan` (the planners), `_compute` (per result). |
 | `plot_lines.py` | Line and stacked-area rendering. |
 | `plot_bars.py` / `plot_bars_detail.py` | Bar chart orchestration and rendering. |
 | `axis_helpers.py`, `legend_helpers.py`, `subplot_helpers.py`, `format_helpers.py` | Layout, formatting, filename generation. |

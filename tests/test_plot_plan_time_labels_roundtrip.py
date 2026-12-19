@@ -16,11 +16,11 @@ import pandas as pd
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.plan import (
     PlotPlan,
-    _compute_time_plan,
-    _extract_time_labels,
     load_plot_plan,
     save_plot_plan,
 )
+from flextool.plot_outputs.plan._model import _extract_time_labels
+from flextool.plot_outputs.plan._time_plan import _compute_time_plan
 
 
 def _make_time_plan(with_period: bool = True) -> PlotPlan:
