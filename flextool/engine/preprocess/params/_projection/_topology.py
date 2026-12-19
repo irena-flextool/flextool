@@ -436,7 +436,7 @@ def single_input_curve_arc_remap(source: "InputSource") -> pl.DataFrame:
     ramp limit, ramp cost, profile and ``constraint_flow_coeff`` (moved to the output arc at the load boundary,
     ``params/_piecewise.remap_input_items``) and its ``input_share_max`` (an output cap
     ``min(capacity_max_coeff, input_share_max)``; the input's own share is 1 —
-    ``_derived._arc_capacity._arc_max_capacity_coef_lf`` and ``_direct._p_side_scalar`` read it so).  The rule for the arc
+    ``_derived._arc_capacity._arc_max_capacity_coef_lf`` and ``_direct._process._p_side_scalar`` read it so).  The rule for the arc
     counts is the classifier's (``_derived._process_method._classify_process_method`` step 6)."""
     from flextool.engine.input._param_shapes import _run_memo
 

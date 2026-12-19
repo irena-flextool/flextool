@@ -727,7 +727,7 @@ def prepare_plot_data(
     axis_bounds = _normalize_axis_bounds(cfg.axis_bounds)
 
     # Load color template once so build_*_figures can apply template colors
-    # consistently (matching what plan.py's _compute_*_plan path does).
+    # consistently (matching what the plan package's _compute_*_plan path does).
     color_tmpl = load_color_template(color_path)
     color_category = cfg.color_category if cfg is not None else None
     color_entity_class = cfg.color_entity_class if cfg is not None else None

@@ -175,7 +175,7 @@ STORAGE_TIE = "storage__tie"
 #: share the flow capacity (``model/core/_flows.py``, combinedFlowLimit), on the internal connection.
 STORAGE_COMBINED_LIMIT = "storage__combined_limit"
 #: The engine's class ``(connection, node)``: the arcs of the connection into *node* pay its
-#: ``other_operational_cost``; a connection without a row pays it on every arc (``params/_direct.py``).
+#: ``other_operational_cost``; a connection without a row pays it on every arc (``params/_direct/_process.py``).
 CONNECTION_COST_SINK = "connection__cost_sink"
 
 #: ``{storage parameter: the connection parameter it becomes}`` of the user-constraint coefficients of the flow

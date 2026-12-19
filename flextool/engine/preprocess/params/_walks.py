@@ -93,7 +93,7 @@ def _assert_lineage_castable(lineage: pl.DataFrame,
     DELETE a pair that IS in the lineage frame — exactly the
     silent-lineage failure class the recourse program keeps
     eliminating.  Mirrors the Slice A ``_finalize_lineage_frame``
-    live-assert idiom (``_branch.py``).
+    live-assert idiom (``_branch/_lineage.py``).
 
     Empirical polars 1.40.1 behavior this guard exists for (Slice B
     design W5(c)): a NON-STRICT cast between two different Enum

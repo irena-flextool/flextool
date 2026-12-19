@@ -17,7 +17,7 @@ maps across the model period list (sourced from the Provider's
 periods only through ``solve.period_timeset``).
 
 Tier labels are kept as written (text: ``01``, ``1`` and ``a`` are three tiers).  A tier without a price gets a
-null price here; the engine's ladder reader (``_direct._ladder_split``) reports it.
+null price here; the engine's ladder reader (``_direct._commodity_co2._ladder_split``) reports it.
 """
 from __future__ import annotations
 

@@ -24,8 +24,8 @@ on:
       - ".github/workflows/docs.yml"
       # The formulation page and the results catalogue are generated from the code (tools/mkdocs_hooks.py).
       - "flextool/engine/model/**"
-      - "flextool/engine/solve/_benders.py"
-      - "flextool/process_outputs/_output_meta.py"
+      - "flextool/engine/solve/_benders/**"
+      - "flextool/process_outputs/_output_meta/**"
       - "flextool/process_outputs/write_spinedb.py"
       - "flextool/schemas/default_plots.yaml"
       - "flextool/docs_build/**"

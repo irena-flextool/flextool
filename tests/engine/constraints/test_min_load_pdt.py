@@ -2,7 +2,7 @@
 
 Background (``specs/fix_map_reading.md`` §5): ``p_min_load`` used to be a
 ``(p,)`` Direct Param whose scalar helper
-(``_direct._entity_scalar_explicit``) did ``.select(dim, "value")`` and
+(``_direct._common._entity_scalar_explicit``) did ``.select(dim, "value")`` and
 **dropped the Map index column**.  A period Map ``{p1: 0.4, p2: 0.3}`` then
 unrolled to two ``(unit, value)`` rows for the same unit, and polar_high
 **summed** the duplicate ``(p)`` keys in the ``minFlow_minload`` constraint

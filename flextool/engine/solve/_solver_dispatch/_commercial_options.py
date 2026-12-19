@@ -277,7 +277,7 @@ def note_xpress_mip_log_overrides(
     overrides: Sequence[tuple[str, str, str]], option_layers: Mapping[str, str] | None,
 ) -> None:
     """One printed line per run for each Xpress log control a MIP solve sets back to 1
-    (:func:`flextool.engine.solve._subprocess_solve.xpress_mip_log_overrides`): FlexTool reads how a MIP search
+    (:func:`flextool.engine.solve._subprocess_solve._commercial_scripts.xpress_mip_log_overrides`): FlexTool reads how a MIP search
     ended from the log.  Printed, as :func:`_note_thread_override`, next to the solve's ``Solver args`` line."""
     layers = {commercial_option_key("xpress", k): v for k, v in (option_layers or {}).items()}
     for name, value, old in overrides:

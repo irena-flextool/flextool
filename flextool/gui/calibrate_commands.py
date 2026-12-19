@@ -39,7 +39,7 @@ def final_write_methods_from_settings(settings) -> list[str]:
     NOT a choice here; the calibrator regenerates the remaining formats from
     that parquet after the loop (no re-solve).  This mirrors the regular-run
     write-method assembly in
-    :meth:`flextool.gui.execution_manager.ExecutionManager._build_run_command`
+    :meth:`flextool.gui.execution_manager._commands._JobCommands._build_run_command`
     (same ``auto_generate_*`` flags, same order) minus parquet, so a
     calibration's outputs match exactly what a normal run of the same project
     would produce.  An empty list means the operator unchecked every file

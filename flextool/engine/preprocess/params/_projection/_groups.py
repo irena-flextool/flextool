@@ -304,7 +304,7 @@ _INVEST_METHODS_DIVEST_TOTAL: frozenset[str] = frozenset((
     "retire_total", "retire_period_total",
     "invest_retire_total", "invest_retire_period_total",
 ))
-# Mirror ``_mid_sets.py:673`` / the schema's ``invest_methods`` enum.
+# Mirror ``_mid_sets._CUMULATIVE_METHODS`` / the schema's ``invest_methods`` enum.
 _CUMULATIVE_METHODS: frozenset[str] = frozenset(("cumulative_limits",))
 
 

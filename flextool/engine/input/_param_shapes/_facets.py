@@ -108,14 +108,14 @@ def facet_long_frame(
 
     ``d`` and ``i`` are cast to Utf8 so a depth-2 group's cross-joined ``d`` (below) and a depth-3
     group's own, raw ``d`` carry the SAME dtype when a caller concatenates several groups' frames
-    (:func:`flextool.engine.preprocess.params._direct._ladder_split` does, for a commodity that authors
+    (:func:`flextool.engine.preprocess.params._direct._commodity_co2._ladder_split` does, for a commodity that authors
     both depths on different tiers).
 
     When *period_filter* is given and the shape is ``MAP_TIER_FACET`` (depth 2: "the same ladder in
     every period"), the frame is cross-joined with *period_filter*'s own periods, EXCLUDING the active
     stochastic branch periods (:func:`flextool.engine.preprocess.params._branch.active_branch_anchor_pairs`)
     -- the emit's "same ladder in every period" rule, restricted to the solve's periods the way
-    :func:`._direct._filter_param_by_periods` restricts it later anyway.  Branch periods are excluded so a
+    :func:`flextool.engine.preprocess.params._direct._common._filter_param_by_periods` restricts it later anyway.  Branch periods are excluded so a
     depth-2 ladder matches its depth-3 equivalent and the vectorized emit seed: neither of those gives a
     ladder a row for a branch period today (tracked, not fixed, as design.md's O-2).
     """

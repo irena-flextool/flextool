@@ -406,7 +406,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     # authoritative are set to None below.  The override chain repopulates
     # each field unconditionally:
     #   * ``e_invest_max_total`` / ``e_divest_max_total`` / ``e_invest_min_total``
-    #     / ``e_divest_min_total``  ← ``params._direct._e_total_param``.
+    #     / ``e_divest_min_total``  ← ``params._direct._invest._e_total_param``.
     #   * ``ed_lifetime_fixed_cost`` / ``ed_lifetime_fixed_cost_divest`` /
     #     ``ed_entity_annual_discounted`` ← ``apply_derived_f`` (npv).
     #   * ``ed_invest_max_period`` / ``ed_divest_max_period``

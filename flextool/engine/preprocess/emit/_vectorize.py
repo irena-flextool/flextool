@@ -231,7 +231,7 @@ def build_fold_frame(
     """Vectorize the stochastic + parent-period fold (branches 1 & 2).
 
     Reproduces ``PdtLookup.get`` branches 1-2 exactly (the scalar
-    ``_pdt_lookup.py:407-463`` cascade):
+    ``_pdt_lookup.PdtLookup.get`` cascade):
 
     * **Branch 1 (stochastic):** for an entity whose ``stoch_filter_cols``
       key is in *stoch_entities*, sum ``pbt[(e, …, tb, ts, t)]`` over

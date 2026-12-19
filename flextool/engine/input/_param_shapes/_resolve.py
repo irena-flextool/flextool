@@ -630,7 +630,7 @@ def _resolve_param_shape(
         raise FlexToolConfigError(
             f"resolve_param_shape: parameter {key!r} is not in "
             f"PARAM_ALLOWED_SHAPES.  Add an explicit allow-list entry "
-            f"to flextool/engine/input/_param_shapes.py.")
+            f"to flextool/engine/input/_param_shapes/_table.py.")
     if shapes is not None:
         if not set(shapes) <= allowed:
             raise FlexToolConfigError(f"resolve_param_shape: shapes {sorted(s.value for s in shapes)} of {key!r} "

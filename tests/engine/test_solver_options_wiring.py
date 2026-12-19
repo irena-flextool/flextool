@@ -331,7 +331,7 @@ def test_solver_precommand_is_never_run(tmp_path, monkeypatch) -> None:
 
 
 class _Recorder:
-    """Stand-in for ``_benders.WarmProblem`` that records the Problem options at construction."""
+    """Stand-in for ``_benders._loop.WarmProblem`` that records the Problem options at construction."""
 
     def __init__(self, real, stop_after: int | None = None):
         self.real, self.stop_after, self.seen = real, stop_after, []

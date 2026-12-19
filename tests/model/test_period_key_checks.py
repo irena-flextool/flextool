@@ -222,7 +222,7 @@ def _startup(steps: dict, unit: str) -> dict[str, float]:
 
 
 def test_branch_period_keys_are_periods(tmp_path_factory) -> None:
-    """A branch period's own value wins over its anchor's (``_param_shapes._with_branch_periods``), so a period
+    """A branch period's own value wins over its anchor's (``_param_shapes._broadcast._with_branch_periods``), so a period
     map keyed by ``p2035_high`` (a branch of p2035) or ``p2040_low`` (the continuation into p2040) passes the
     check and is read: p2035_high's authored 0 is dropped by the startup-cost zero filter, p2035_low takes the
     anchor's 7, p2040_low its own 4, p2040_high the anchor's 9."""

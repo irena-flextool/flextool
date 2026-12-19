@@ -34,7 +34,7 @@ Handoff-side (handoff_writers.py):
   * ``p_model.csv``  (replaced by cascade-supplied ``is_first_solve`` bool)
   * ``period_capacity.csv``  (replaced by writer_state in-memory set)
 
-Extractor-side (read_highs_solution.py):
+Extractor-side (read_highs_solution):
 
   * ``p_step_duration.csv``                              (canonical row order)
   * ``p_years_from_start_d.csv``                         (canonical period order)
@@ -83,7 +83,7 @@ _PHASE_G_TARGETS = (
     "steps_in_use.csv",
     "p_model.csv",
     "period_capacity.csv",
-    # read_highs_solution.py targets
+    # read_highs_solution targets
     "p_step_duration.csv",
     "p_years_from_start_d.csv",
     "solve__node_capacity_for_scaling.csv",

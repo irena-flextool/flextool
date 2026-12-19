@@ -207,7 +207,7 @@ def _drive_cascade(
     runner.state._level_providers = {}
     # Step 2.5 — forward the cascade-input Provider seeded in
     # ``run_chain_from_db`` onto runner.state so the per-sub-solve hook
-    # at :mod:`flextool.engine.solve._run_model` (line 365-370)
+    # at :func:`flextool.engine.solve._run_model._native_run_model.native_run_model`
     # picks it up.  ``None`` is allowed for entry points that bypass
     # ``run_chain_from_db`` — the hook then builds an empty Provider.
     _cip = getattr(state, "cascade_input_provider", None)

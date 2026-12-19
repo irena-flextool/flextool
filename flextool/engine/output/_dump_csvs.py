@@ -451,7 +451,7 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
     # ``input/{entity,process_unit,process_connection,node}.csv``
     # (single-column lists). Item 163 (design_163.md): these are now
     # write-only ``--csv-dump`` debug output with NO main-code reader —
-    # ``read_highs_solution._entity_class_members`` and every
+    # ``read_highs_solution._writers._entity_class_members`` and every
     # ``handoff_writers`` helper read the sub-solve's FlexDataProvider /
     # FlexData, never these files. Kept for manual inspection of a dump and
     # for parity with the historical slow-path preprocessing output; a grep

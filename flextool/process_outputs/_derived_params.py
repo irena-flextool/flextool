@@ -205,7 +205,7 @@ def _build_pssdt_varCost_alwaysProcess(
     rec_snk: list[str] = []
     rec_v: list[float] = []
     # A built-in storage's connection pays ``other_operational_cost`` only on the arcs into its paying nodes
-    # (``connection_cost_sink``; the objective's ``_paying_arcs`` in ``params/_direct.py``).
+    # (``connection_cost_sink``; the objective's ``_paying_arcs`` in ``params/_direct/_process.py``).
     paying: dict[str, set[str]] = {}
     cost_sinks = getattr(flex_data, "connection_cost_sink", None)
     if cost_sinks is not None and cost_sinks.height > 0:

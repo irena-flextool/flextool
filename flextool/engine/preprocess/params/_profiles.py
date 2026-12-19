@@ -231,7 +231,7 @@ def _silent_map_tier(keys: "object", periods: "set[str] | None",
     A key that is not a period of this solve (a period of another roll / sub-solve, or of no solve) does not
     stop the period reading: the map has no value in this solve's other periods and the profile is 0 there, as
     for a map labelled ``period``.  Unlike the parameter resolver, which drops such an entity without a word
-    (``_param_shapes._silent_entity_axes``), the run is told: ``validate_period_keys`` warns once per run about
+    (``_param_shapes._resolve._silent_entity_axes``), the run is told: ``validate_period_keys`` warns once per run about
     a profile period map that misses model periods, and stops the run on a map whose keys match both periods
     and time steps of the model (so the "both" case never reaches a solve from the database; here it keeps the
     time reading).  Keys matching neither stay ``time`` (0, as before; ``validate_period_keys`` reports keys

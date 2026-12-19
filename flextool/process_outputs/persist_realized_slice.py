@@ -184,7 +184,7 @@ def _realized_dt_set(flex_data: "FlexData") -> set[tuple[str, str]]:
 
     Source is the in-memory ``flex_data.realized_dispatch`` ``(period,
     step)`` frame — the same carrier the variable writer prefers
-    (``read_highs_solution._load_realized_set``).  Empty / absent →
+    (``read_highs_solution._index._load_realized_set``).  Empty / absent →
     empty set (this roll realized nothing on the dispatch axis).
     """
     rd = getattr(flex_data, "realized_dispatch", None)
@@ -221,7 +221,7 @@ def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
     """``entity_all_existing`` hack periods: realized-dispatch periods ∪
     the ``"d"`` values of ``ed_invest_set`` / ``ed_divest_set``.
 
-    Replicates ``read_parameters_multi`` (read_parameters.py:1681-1705).
+    Replicates ``read_parameters.read_parameters_multi``.
     """
     periods = _realized_dispatch_periods(flex_data)
     for src_attr in ("ed_invest_set", "ed_divest_set"):
@@ -235,7 +235,7 @@ def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
 
 def _annual_carrier_empty(flex_data: "FlexData", src_attr: str) -> bool:
     """True iff the annual-NPV carrier ``src_attr`` is empty/None — i.e.
-    this is a dispatch-only step (read_parameters.py:1707-1752)."""
+    this is a dispatch-only step (as in ``read_parameters.read_parameters_multi``)."""
     src_param = getattr(flex_data, src_attr, None)
     if isinstance(src_param, pl.DataFrame):  # a cost-line frame
         return src_param.height == 0

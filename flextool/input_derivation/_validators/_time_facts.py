@@ -117,7 +117,7 @@ def _branch_periods(src) -> set[str]:
     branch names (the continuation after the branching period).  The periods of a solve are its
     ``period_timeset`` keys, else (Rule 5) its ``invest_periods`` + ``realized_periods``, else every
     ``model.periods_available``.  A branch period's own value in a period map wins over its anchor's
-    (``_param_shapes._with_branch_periods``), so these names are period keys too."""
+    (``_param_shapes._broadcast._with_branch_periods``), so these names are period keys too."""
     branches: dict[str, set[str]] = {}
     out: set[str] = set()
     for pv in _pv_rows(src, "solve", "stochastic_branches"):

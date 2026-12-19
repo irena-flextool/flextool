@@ -235,7 +235,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       of a period x time map (outer level labelled ``period`` or read as periods) keyed by periods → error (the
       inner level is read as time steps; other inner keys are :func:`validate_time_series_keys`'s); a period map (unnamed,
       or labelled ``period``) without a value for some periods of the solves that run (:func:`_used_solve_periods`; a solve no model runs does not count) → one warning per map (the profile is 0 there; the parameter resolver would drop such an
-      entity without a word, ``_param_shapes._silent_entity_axes``).
+      entity without a word, ``_param_shapes._resolve._silent_entity_axes``).
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,

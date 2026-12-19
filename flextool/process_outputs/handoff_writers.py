@@ -35,7 +35,7 @@ Sourcing strategy
 The writers source SOLVER values directly from ``highspy.Highs``:
 
 * variable values via :func:`extract_variable` (already used by
-  ``read_highs_solution.py``).
+  ``read_highs_solution``).
 * constraint duals — same machinery, with ``source="row_dual"``.
 
 Every other input comes from the sub-solve's ``flex_data``, ``provider``

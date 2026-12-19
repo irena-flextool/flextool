@@ -47,7 +47,7 @@ PROVIDER_KEYS = ("reserve", "updown", "node_group", "process", "node", "period",
 
 
 #: The provider frame of the steps a solve realizes, the one the variable writer filters by
-#: (:func:`flextool.process_outputs.read_highs_solution._load_realized_set`).
+#: (:func:`flextool.process_outputs.read_highs_solution._index._load_realized_set`).
 REALIZED_DISPATCH_KEY = "solve_data/realized_dispatch"
 
 

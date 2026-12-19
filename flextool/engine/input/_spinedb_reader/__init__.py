@@ -869,7 +869,7 @@ class SpineDbReader(_ValueUnroll):
         else:
             overrides = {"value": leaf_dtype} if leaf_dtype is not None else None
             # ``strict=False`` preserves pre-columnar tolerance of mixed
-            # Map-index types (see _spinedb_reader.py:415).
+            # Map-index types (see ``parameter_explicit``).
             v_lf = pl.DataFrame(
                 columns, schema_overrides=overrides, strict=False,
             ).lazy()

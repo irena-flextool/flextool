@@ -96,7 +96,7 @@ class Shape(Enum):
       depth-3 variant of ``commodity.price_ladder_annual``.
 
     The Phase A choice was (a) — extend this enum in-place — because the
-    existing ``Shape`` use sites (3 test files + ``_direct.py``
+    existing ``Shape`` use sites (3 test files + ``params._direct``
     imports only the resolver / broadcasters, not the enum members
     directly) confine the blast radius to this module.  A natural
     follow-up (option b in the Phase A design doc) is to make ``Shape``

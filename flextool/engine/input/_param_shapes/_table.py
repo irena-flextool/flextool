@@ -230,7 +230,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # ─── unit / connection: efficiency-curve (period, time) Params ────────
     # ``efficiency``, ``efficiency_at_min_load`` and ``min_load`` are all
     # members of ``_PROCESS_TIME_PARAM``
-    # (_arc_unions.py:146-149 — flextool_base.dat:153), so each admits
+    # (emit ``_arc_unions._param_in_use`` — flextool_base.dat:153), so each admits
     # the full (period, time) shape family exactly like ``availability``.
     # Consumed by :func:`._derived.p_slope_from_source` /
     # :func:`._derived.p_section_from_source` via
@@ -258,7 +258,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     },
     # ─── Tier-3 silent-default migration ─────────────────────────────────
     # Map(period → time) variable-cost / reservation parameters previously
-    # routed through inline helpers in ``_direct.py`` that gated on
+    # routed through inline helpers in ``params._direct`` that gated on
     # ``{"period", "t"}.issubset(cols)`` — silently dropping silent-default
     # Maps whose ``index_name`` carried spinedb_api's ``"x" / "" / None``
     # instead of the canonical ``"period" / "t"``.  Routing through
@@ -435,7 +435,7 @@ PERIOD_TIME_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
 #                                pdtProcess over process_TimeParam_in_use: required for every process;
 #                                consumers: all processes                                     covered
 #   unit.min_load                pdtProcess: min_load_efficiency units and every online unit
-#                                (emit ``_arc_unions._derive_process_time_param_in_use``); consumers:
+#                                (emit ``_arc_unions._param_in_use._derive_process_time_param_in_use``); consumers:
 #                                the minFlow_minload floor of the units with min_load > 0 (no value
 #                                = 0), the min_load_efficiency section                       covered
 #   unit__inputNode / unit__outputNode.other_operational_cost

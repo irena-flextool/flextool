@@ -582,7 +582,7 @@ others, so totals and costs are the LP's); a grep gate in the tests keeps
 direct reads out.  A coarse storage state is constant within its coarse
 step.  Coarse-node prices are the `nodeBalanceCoarse_eq` duals broadcast
 to the fine steps of each coarse step
-(`read_highs_solution._broadcast_block_node_duals`).
+(`engine/output/_prices.node_prices`).
 
 ### 3.8 Caveats
 
