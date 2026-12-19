@@ -11,10 +11,10 @@ on:
   workflow_dispatch:
     inputs:
       git-ref:
-        description: "Spine Toolbox git branch, tag or SHA to bundle (empty: the latest Spine Toolbox release)."
+        description: "Spine Toolbox git branch, tag or SHA to bundle (default master: its requirements install spine-items, spine-engine and spinedb_api from their master, so a Toolbox release tag can fall behind them)."
         required: false
         type: string
-        default: ""
+        default: "master"
       flextool-ref:
         description: "FlexTool branch or tag to bundle."
         required: false
@@ -31,7 +31,7 @@ on:
       git-ref:
         required: false
         type: string
-        default: ""
+        default: "master"
       flextool-ref:
         required: false
         type: string
@@ -64,8 +64,7 @@ jobs:
           TOOLBOX_REF: ${{ inputs.git-ref }}
         run: |
           $ref = $Env:TOOLBOX_REF
-          if (-not $ref) { $ref = gh api repos/spine-tools/Spine-Toolbox/releases/latest --jq .tag_name }
-          if (-not $ref) { throw "could not find the latest Spine Toolbox release" }
+          if (-not $ref) { $ref = "master" }
           "ref=$ref" >> $Env:GITHUB_OUTPUT
           Write-Output "Spine Toolbox $ref"
       - uses: actions/checkout@v4

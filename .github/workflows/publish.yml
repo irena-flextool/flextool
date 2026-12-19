@@ -248,7 +248,7 @@ jobs:
 
   toolbox-bundle:
     name: Attach the Windows Toolbox bundle
-    # The Windows zip with Spine Toolbox (its latest release) and this FlexTool
+    # The Windows zip with Spine Toolbox (its master, as Toolbox's own CI tests it) and this FlexTool
     # version, built and smoke-tested by the bundle workflow and attached to the
     # Release just created. It runs after PyPI and the Release, so a failing
     # bundle never holds back the release itself; re-run it by hand with
