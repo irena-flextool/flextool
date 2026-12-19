@@ -35,8 +35,9 @@ from flextool.export_to_tabular.excel_writer import (
     write_timeseries_sheet,
     write_timeseries_sheet_v2,
     write_version_sheet,
+    is_pure_array_param,
 )
-import flextool.export_to_tabular.excel_writer as _ew
+from flextool.export_to_tabular.excel_writer import _common, _periodic, _transposed, _v2_metadata
 from flextool.export_to_tabular import index_names
 
 
@@ -193,20 +194,20 @@ def export_to_excel(
     db_contents: DatabaseContents = read_database(db_url)
 
     # 1b. Build index classifier and entity alternatives index
-    _ew._index_classifier = IndexClassifier(db_contents)
-    _ew._build_entity_alts_index(db_contents)
+    _common._index_classifier = IndexClassifier(db_contents)
+    _common._build_entity_alts_index(db_contents)
 
     # 2. Load settings and build ordered sheet specifications
     print("Building sheet specifications...")
     settings = load_settings()
 
     # 2b. Load data type overrides and width settings
-    _ew._data_type_overrides = settings.get("data_type_overrides", {})
-    _ew._units_row = units_row
-    _ew._period_only_params = settings.get("period_only_params", {})
-    _ew._stochastic_index_names = settings.get("stochastic_index_names",
-                                                ["forecast", "branch_time", "time", "is_realized"])
-    _ew._time_structure_classes = set(settings.get("time_structure_classes", []))
+    _v2_metadata._data_type_overrides = settings.get("data_type_overrides", {})
+    _v2_metadata._units_row = units_row
+    _v2_metadata._period_only_params = settings.get("period_only_params", {})
+    _transposed._stochastic_index_names = settings.get("stochastic_index_names",
+                                                        ["forecast", "branch_time", "time", "is_realized"])
+    _periodic._time_structure_classes = set(settings.get("time_structure_classes", []))
     index_names.configure(settings)
     specs: list[SheetSpec] = build_sheet_specs(
         db_contents,
@@ -236,7 +237,7 @@ def export_to_excel(
                  if s.sheet_name not in advanced_sheets or _has_data(s)]
 
     # Load info rows setting
-    _ew._info_rows = settings.get("info_rows", {})
+    _transposed._info_rows = settings.get("info_rows", {})
 
     # 3. Create the workbook
     wb = Workbook()
@@ -258,7 +259,7 @@ def export_to_excel(
                 # Check if this is a pure-array sheet (model_solve_sequence etc.)
                 _is_array_sheet = (
                     len(spec.parameter_names) == 1
-                    and _ew.is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents)
+                    and is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents)
                 )
                 if _is_array_sheet:
                     write_array_transposed_sheet_v2(ws, spec, db_contents)

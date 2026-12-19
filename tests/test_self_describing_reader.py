@@ -394,7 +394,7 @@ class TestConvertValueMapLeafDtype:
 class TestEntityExistenceHeaderStrict:
     """The legacy ``"entity alternative"`` alias is no longer rewritten.
 
-    The exporter emits exactly ``"entity existence"`` (excel_writer.py:2526).
+    The exporter emits exactly ``"entity existence"`` (``excel_writer/_constant.py``).
     A hand-edited sheet carrying the legacy header must not be silently
     rebranded — the column is treated as an unknown parameter so the user
     sees a mismatch instead of a phantom rename.

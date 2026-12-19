@@ -617,7 +617,7 @@ Exports a Spine input DB to `.xlsx` in self-describing v2 or original v1.
 | `export_to_excel.py` | Orchestrator; v1 vs v2 format selection. |
 | `db_reader.py` | `DatabaseContents` + `read_database()`. |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
-| `excel_writer.py` | Sheet writers (periodic, time-series, ...). |
+| `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |
 | `formatting.py` | Cell formatting / type conversion. |
 | `export_settings.yaml` | Export configuration. |
 
