@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2802,7 +2862,7 @@ row-scaler <code>S[i, ...]</code>:</p>
 <span class="w">            </span><span class="o">/</span><span class="w"> </span>complete_period_share_of_year<span class="p">[</span>d<span class="p">]</span>
 </code></pre></div>
 <h2 id="the-slack-roster">The slack roster</h2>
-<p>Seven <code>vq_*</code> slacks.  "No t" means period-only indexing (no time
+<p>Six <code>vq_*</code> slacks.  "No t" means period-only indexing (no time
 dimension).</p>
 <table>
 <thead>
@@ -2849,12 +2909,6 @@ dimension).</p>
 <td><code>(g, d)</code> for <code>g</code> in <code>groupCapacityMargin</code> — no t</td>
 <td><code>group_capacity_for_scaling[g, d]</code></td>
 <td>none</td>
-</tr>
-<tr>
-<td><code>vq_state_up_group</code></td>
-<td><code>(g, d, t)</code> for <code>g</code> in <code>group_loss_share</code></td>
-<td><code>group_capacity_for_scaling[g, d]</code></td>
-<td>none; penalised indirectly through <code>vq_state_up</code> via <code>group_loss_share_constraint</code></td>
 </tr>
 </tbody>
 </table>

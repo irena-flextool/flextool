@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -730,6 +730,8 @@
       
         
       
+        
+      
     
     
     
@@ -822,6 +824,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1542,6 +1572,8 @@
       
         
       
+        
+      
     
     
     
@@ -1597,6 +1629,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -3143,6 +3203,7 @@ pip<span class="w"> </span>install<span class="w"> </span><span class="s2">"flex
 <span class="w">    </span>--extra-index-url<span class="w"> </span>https://pypi.org/simple/<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>flextool
 </code></pre></div>
+<p>A test build uses a copy <code>&lt;name&gt;.&lt;tag&gt;.sqlite</code> (e.g. <code>input.v85test.sqlite</code>) of each input source of a project, made once next to it, so the released FlexTool keeps working on the original. A copy that an earlier test build upgraded to the current data version, with parameters that differ from this build's, is copied again from its original when the input sources are refreshed; the old copy is kept as <code>&lt;copy&gt;.v&lt;version&gt;.bak</code>. When the original itself was upgraded by an earlier test build, the message list says so: rebuild the original, or restore it from the copy its upgrade kept (<code>&lt;name&gt;.sqlite.v84.bak</code>).</p>
 <p>The PyPI install does not include the <code>update_flextool.py</code> initialization script or the example databases that live alongside it. If you need those — or want the <code>update_flextool.py</code> migration workflow described below — install from a clone instead.</p>
 <h3 id="7-initialize-flextool">7. Initialize FlexTool</h3>
 <p>Create the necessary database files and templates:</p>

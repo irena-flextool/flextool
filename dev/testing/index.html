@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2442,6 +2502,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#hang-watchdog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hang watchdog
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -2938,6 +3009,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#hang-watchdog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hang watchdog
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3200,7 +3282,8 @@ differ from test-coverage curation. <code>generate_canonical --verify</code>
 fails when a projected canonical drifts from its source.</p>
 <h3 id="golden-objectives-scenario-goldens">Golden objectives &amp; scenario goldens</h3>
 <p><code>tests/scenarios.yaml</code> defines a parametrised end-to-end scenario
-set that runs in <code>tests/test_scenarios.py</code>:</p>
+set that runs in <code>tests/test_scenarios_&lt;group&gt;.py</code> (one module per
+<code>group</code> of the entries; the shared driver is <code>tests/_scenario_cases.py</code>):</p>
 <ol>
 <li>Build the session-scoped SQLite DB from
    <code>tests/fixtures/&lt;fixture&gt;.json</code>.</li>
@@ -3221,7 +3304,7 @@ Benders gap-to-monolithic check — see
 <a href="../decomposition/"><code>decomposition.md</code></a> and
 <a href="../slack_convention/"><code>slack_convention.md</code></a>.</p>
 <h2 id="layer-3-full-integration">Layer 3 — full integration</h2>
-<p>The <code>tests/test_scenarios.py</code> driver above covers Layer 3 for the
+<p>The <code>tests/_scenario_cases.py</code> driver above covers Layer 3 for the
 in-tree scenarios (<code>tests/scenarios.yaml</code> parametrises it, goldens
 live in <code>tests/expected/&lt;scenario&gt;/</code>). The separate <code>execution_tests/</code>
 directory contains Spine Toolbox workflow execution tests
@@ -3303,11 +3386,11 @@ contract.</p>
 </tr>
 <tr>
 <td><code>slow</code></td>
-<td>&gt;~30 s — nightly only</td>
+<td>&gt;~30 s; CI runs them in the sharded Tests workflow</td>
 </tr>
 <tr>
 <td><code>decomposition</code></td>
-<td>Tier 8 objective-decomposition parity (<code>tests/test_scenarios.py</code>)</td>
+<td>Tier 8 objective-decomposition parity (<code>tests/test_scenarios_*.py</code>)</td>
 </tr>
 <tr>
 <td><code>perturbation</code></td>
@@ -3320,6 +3403,10 @@ contract.</p>
 <tr>
 <td><code>csv_reload</code></td>
 <td>CSV reload contract tests in <code>tests/csv_reload/</code> — opt-in</td>
+</tr>
+<tr>
+<td><code>release_only</code></td>
+<td>Fringe, expensive tests run locally at each minor release — opt-in</td>
 </tr>
 <tr>
 <td><code>gui</code></td>
@@ -3338,17 +3425,27 @@ sub-solve's provider and a DB reader, and never reads the work folder. The defau
 deselects them, and because a command-line <code>-m</code> replaces that one, the
 conftest also skips them unless the <code>-m</code> expression names <code>csv_reload</code>.
 Run them with <code>pytest -m csv_reload tests/csv_reload/</code>.</p>
-<p><code>.github/workflows/ci.yml</code> defines the three-tier CI gate:</p>
+<p><code>release_only</code> marks tests that are expensive and guard behaviour that shows only under rare circumstances: the
+rerun-convergence kill and restamp grids, kills inside one migration step, FlexTool 3.x shipped files other than
+v3.22.0, hash-seed determinism probes beyond the <code>main</code> cascade, 72-roll twins of rules that a short rolling twin
+checks per commit.  No CI job runs them.  The default <code>addopts</code> deselects them, and <code>tests/conftest.py</code> skips them
+unless the <code>-m</code> expression names <code>release_only</code> (a command-line <code>-m</code> replaces the addopts one).  At each minor
+release (x.Y.0) the release procedure runs them locally:
+<code>pytest -m release_only -n 8</code>.  Mark a test <code>release_only</code>
+only when a cheaper test of the same behaviour stays in the per-commit run.</p>
+<p><code>.github/workflows/ci.yml</code> gates every push and PR:</p>
 <ul>
-<li><strong>smoke</strong> — every push and PR; runs
-  <code>pytest -m "smoke or (not slow and not solver)"</code> with a 1-minute
-  timeout.</li>
-<li><strong>full</strong> — push to <code>master</code> and nightly cron; full Layer-1 plus
-  Layer-2 MPS parity (30-minute timeout).</li>
-<li><strong>slow</strong> — nightly only; <code>-m slow</code>.</li>
-<li><strong>gui-tests</strong> — every push and PR, a required check: the Tk tests
-  under xvfb (see "GUI tests" below).</li>
+<li><strong>smoke</strong> — <code>ruff check .</code> and <code>pytest -m smoke</code> (5-minute timeout).</li>
+<li><strong>docs-check</strong> — <code>tests/docs</code> and a strict mkdocs build.</li>
+<li><strong>gui-tests</strong> — a required check: the Tk tests under xvfb (see "GUI
+  tests" below).</li>
+<li><strong>enum-mode</strong> — nightly and on a manual run, non-gating: the axis-Enum
+  mode LP parity.</li>
 </ul>
+<p>The whole suite, the <code>slow</code> tests included, runs in <code>.github/workflows/tests.yml</code>:
+4 time-balanced shards per OS / Python cell (without <code>nightly_heavy</code> and <code>release_only</code>), and the <code>nightly_heavy</code> tests in its
+nightly-heavy job (nightly, and on a manual run unless its <code>nightly_heavy</code> input
+is unticked).</p>
 <h3 id="gui-tests">GUI tests</h3>
 <p>The tests that open a real Tk window are the modules listed in
 <code>_GUI_DISPLAY_MODULES</code> (<code>tests/conftest.py</code>) and the tests marked <code>gui</code>
@@ -3396,6 +3493,12 @@ Tests workflow. Windows and macOS Tk are checked by hand.</p>
 <td>Rewrite <code>tests/engine/data/solver_handoff_golden.json</code> from the current code (<code>tests/engine/test_solver_handoff_golden.py</code>; the test then skips). Only when a change to what the solvers are handed is intended.</td>
 </tr>
 <tr>
+<td><code>FLEXTOOL_TEST_WATCHDOG_DIR</code></td>
+<td><code>&lt;temp&gt;/flextool_test_watchdog</code></td>
+<td>folder</td>
+<td>Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under <code>$RUNNER_TEMP</code> and upload the folder.</td>
+</tr>
+<tr>
 <td><code>FLEXTOOL_TEST_RSS_BUDGET_MB</code></td>
 <td><code>1500</code></td>
 <td>MB</td>
@@ -3427,6 +3530,22 @@ Tests workflow. Windows and macOS Tk are checked by hand.</p>
 </tr>
 </tbody>
 </table>
+<h3 id="hang-watchdog">Hang watchdog</h3>
+<p>Every test runs under two timers.  pytest-timeout (<code>timeout = 900</code>, <code>timeout_method = "thread"</code> in
+<code>pyproject.toml</code>; <code>@pytest.mark.timeout(N)</code> or <code>--timeout=N</code> change it) fails an ordinary hang.  Its timer is a
+Python thread, so it cannot run while a test is stuck in C code that holds the GIL (seen on macOS: a highspy or
+polars call that never returns).  For that case <code>tests/_support/watchdog.py</code> arms <code>faulthandler</code>'s watchdog, a C
+thread, for the same timeout plus 60 s (ini <code>flextool_watchdog_grace</code>): it writes every Python thread's stack and
+ends the process, xdist replaces the worker and reports the test as failed (<code>node down: Not properly terminated</code>).
+No timeout (<code>--timeout=0</code>) arms neither.</p>
+<p>xdist does not forward a worker's stderr, so the stacks go to a file: <code>&lt;worker&gt;-&lt;pid&gt;.log</code> (<code>main-&lt;pid&gt;.log</code>
+without xdist) in <code>FLEXTOOL_TEST_WATCHDOG_DIR</code>, else <code>&lt;temp&gt;/flextool_test_watchdog</code>.  The file starts with the
+node id of the test the timer was armed for, and a process that ends cleanly deletes its file, so a file left
+behind names the test of a killed worker: with the stacks after <code>Timeout (h:mm:ss)!</code> when the watchdog killed it,
+without them when pytest-timeout did (its own dump went to the lost stderr).  In CI, the <code>test</code> and
+<code>nightly-heavy</code> jobs of <code>tests.yml</code>, the jobs of <code>tests-old-python.yml</code> and the <code>enum-mode</code> job of <code>ci.yml</code> print
+these files in a "Watchdog dumps" step and upload them as the artifact <code>watchdog-&lt;job&gt;</code> (on the run's summary
+page), both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.</p>
 <h2 id="running-the-tests">Running the tests</h2>
 <div class="highlight"><pre><span></span><code>pytest<span class="w"> </span>-m<span class="w"> </span>smoke<span class="w">              </span><span class="c1"># the CI smoke gate, fast</span>
 pytest<span class="w"> </span>-m<span class="w"> </span><span class="s2">"not solver"</span><span class="w">       </span><span class="c1"># everything that doesn't touch a solver</span>
@@ -3434,7 +3553,7 @@ pytest<span class="w"> </span>tests/engine/<span class="w">  </span><span class=
 pytest<span class="w"> </span>tests/<span class="w">                </span><span class="c1"># activation truth (slow)</span>
 </code></pre></div>
 <p>Regenerate a single scenario's golden CSVs in place:</p>
-<div class="highlight"><pre><span></span><code>pytest<span class="w"> </span>tests/test_scenarios.py<span class="w"> </span>--regenerate<span class="w"> </span>coal
+<div class="highlight"><pre><span></span><code>pytest<span class="w"> </span>tests/test_scenarios_*.py<span class="w"> </span>--regenerate<span class="w"> </span>coal
 </code></pre></div>
 <p>This runs only the matching <code>scenario</code> parametrize-case, writes fresh
 CSVs into <code>tests/expected/coal/</code>, and lets you commit the diff.</p>
@@ -3452,8 +3571,8 @@ test so scenarios that share solve names cannot cross-contaminate.</p>
   <code>tests/engine/</code> (or the matching <code>loaders/</code> / <code>constraints/</code>
   / <code>objective/</code> subdirectory) — pytest auto-discovers.</li>
 <li><strong>New scenario golden.</strong> Append a scenario entry to
-  <code>tests/scenarios.yaml</code>, then
-  <code>pytest tests/test_scenarios.py --regenerate &lt;name&gt;</code> and commit the
+  <code>tests/scenarios.yaml</code> (with its <code>group</code>), then
+  <code>pytest tests/test_scenarios_*.py --regenerate &lt;name&gt;</code> and commit the
   resulting <code>tests/expected/&lt;name&gt;/</code> directory.</li>
 <li><strong>New fixture content (append-only).</strong> Use
   <code>flextool.update_flextool.extend_tests_fixture</code> with a YAML delta

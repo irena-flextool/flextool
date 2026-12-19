@@ -10,14 +10,14 @@
 <link href="../dev/inject_between_solves/" rel="prev"/>
 <link href="../archived/browser_interface/" rel="next"/>
 <link href="../img/irena_flextool_favicon.png" rel="icon"/>
-<meta content="mkdocs-1.6.1, mkdocs-material-9.8.2" name="generator"/>
+<meta content="mkdocs-1.6.1, mkdocs-material-9.8.3" name="generator"/>
 <title>Changelog - IRENA FlexTool</title>
 <link href="../assets/stylesheets/main.57a0d79d.min.css" rel="stylesheet"/>
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback" rel="stylesheet"/>
 <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
 <link href="../stylesheets/extra.css" rel="stylesheet"/>
-<script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+<script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
 </head>
 <body dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox"/>
@@ -252,6 +252,18 @@
     
   
     Nodes
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="../reference/storages/">
+<span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -572,6 +584,18 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="../compliance_fees/">
+<span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -1041,14 +1065,14 @@
     </label>
 <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">
+<a class="md-nav__link" href="#release-480-19122026-storages-get-their-own-class-database-extensions-market-simulation-day-ahead-intraday-real-time-compliance-fees-on-limits-stochastic-commodity-price-storage-balance-windows-window-limits-max-holding-time-data-versions-8588">
 <span class="md-ellipsis">
       
-        Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
+        Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
       
     </span>
 </a>
-<nav aria-label="Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load" class="md-nav">
+<nav aria-label="Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading">
@@ -1060,7 +1084,56 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#new-features">
+<span class="md-ellipsis">
+      
+        New features
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#improvements">
+<span class="md-ellipsis">
+      
+        Improvements
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#fixes">
+<span class="md-ellipsis">
+      
+        Fixes
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">
+<span class="md-ellipsis">
+      
+        Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
+      
+    </span>
+</a>
+<nav aria-label="Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_1">
+<span class="md-ellipsis">
+      
+        Behaviour changes — read before upgrading
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#fixes_1">
 <span class="md-ellipsis">
       
         Fixes
@@ -1082,7 +1155,7 @@
 <nav aria-label="Release 4.7.2 (27.11.2026) — large engine modules split into packages of smaller modules (no schema change, no result change)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#improvements">
+<a class="md-nav__link" href="#improvements_1">
 <span class="md-ellipsis">
       
         Improvements
@@ -1102,46 +1175,6 @@
     </span>
 </a>
 <nav aria-label="Release 4.7.1 (26.11.2026) — Benders master solves units with nodes in several regions; flowGroup cumulative limits carry across rolls and solves; co2_max_total needs a solve that sees every period; stochastic forecasts must cover the horizon; FlexTool 2 import gaps closed; easier to read Excel workbooks; stochastic and demand response examples (no schema change)" class="md-nav">
-<ul class="md-nav__list">
-<li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_1">
-<span class="md-ellipsis">
-      
-        Behaviour changes — read before upgrading
-      
-    </span>
-</a>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#new-features">
-<span class="md-ellipsis">
-      
-        New features
-      
-    </span>
-</a>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_1">
-<span class="md-ellipsis">
-      
-        Fixes
-      
-    </span>
-</a>
-</li>
-</ul>
-</nav>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#release-470-24112026-stochastic-realization-rolling-within_solve-realizes-each-jump-in-one-solve-separate_dispatch-realization-looks-ahead-deterministic-default-startup_method-_fix_in_uc-members-minimum_time_method-gates-min-up-down-times-outages-end-carried-obligations-rounded-carried-units-online-one-branching-setting-for-stochastic-investment-solves-schema-v84">
-<span class="md-ellipsis">
-      
-        Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)
-      
-    </span>
-</a>
-<nav aria-label="Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_2">
@@ -1174,14 +1207,14 @@
 </nav>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#release-463-23112026-fixes-list-valued-defaults-kept-when-migrating-flextool-3x-databases-benders-between-regions-flextool-20-conversion-in-the-gui-repair-tool-for-w-0490-databases-gui-message-list">
+<a class="md-nav__link" href="#release-470-24112026-stochastic-realization-rolling-within_solve-realizes-each-jump-in-one-solve-separate_dispatch-realization-looks-ahead-deterministic-default-startup_method-_fix_in_uc-members-minimum_time_method-gates-min-up-down-times-outages-end-carried-obligations-rounded-carried-units-online-one-branching-setting-for-stochastic-investment-solves-schema-v84">
 <span class="md-ellipsis">
       
-        Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list
+        Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)
       
     </span>
 </a>
-<nav aria-label="Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list" class="md-nav">
+<nav aria-label="Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_3">
@@ -1214,6 +1247,46 @@
 </nav>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#release-463-23112026-fixes-list-valued-defaults-kept-when-migrating-flextool-3x-databases-benders-between-regions-flextool-20-conversion-in-the-gui-repair-tool-for-w-0490-databases-gui-message-list">
+<span class="md-ellipsis">
+      
+        Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list
+      
+    </span>
+</a>
+<nav aria-label="Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_4">
+<span class="md-ellipsis">
+      
+        Behaviour changes — read before upgrading
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#new-features_3">
+<span class="md-ellipsis">
+      
+        New features
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#fixes_4">
+<span class="md-ellipsis">
+      
+        Fixes
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#release-462-22112026-fixes-one-variable-connections-ignore-variable-cost-and-losses-efficiency-only-converts-between-units-warning-for-databases-possibly-hit-by-the-spinedb_api-value-list-bug-with-a-checklist">
 <span class="md-ellipsis">
       
@@ -1224,7 +1297,7 @@
 <nav aria-label="Release 4.6.2 (22.11.2026) — fixes: one-variable connections ignore variable cost and losses (efficiency only converts between units); warning for databases possibly hit by the spinedb_api value-list bug, with a checklist" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_4">
+<a class="md-nav__link" href="#fixes_5">
 <span class="md-ellipsis">
       
         Fixes
@@ -1246,7 +1319,7 @@
 <nav aria-label="Release 4.6.1 (22.11.2026) — fixes: Benders results with a final solve, migration reruns converge, reverse flows of one-variable connections, stochastic CO2 price, two-stage realization; precise HiGHS solver note" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_5">
+<a class="md-nav__link" href="#fixes_6">
 <span class="md-ellipsis">
       
         Fixes
@@ -1255,7 +1328,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#improvements_1">
+<a class="md-nav__link" href="#improvements_2">
 <span class="md-ellipsis">
       
         Improvements
@@ -1277,7 +1350,7 @@
 <nav aria-label="Release 4.6.0 (19.11.2026) — investment vintages: technical lifetime and payback time, age of existing capacity, retiring built capacity, life extension, replacement at the end of life; continuous storage across rolls and representative periods; clearer execution log with coded warnings (schema v82)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_4">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_5">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -1286,7 +1359,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_3">
+<a class="md-nav__link" href="#new-features_4">
 <span class="md-ellipsis">
       
         New features
@@ -1295,7 +1368,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_6">
+<a class="md-nav__link" href="#fixes_7">
 <span class="md-ellipsis">
       
         Fixes
@@ -1326,7 +1399,7 @@
 <nav aria-label="Release 4.5.2 (18.11.2026) — migration of large databases, all-or-nothing migration (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_7">
+<a class="md-nav__link" href="#fixes_8">
 <span class="md-ellipsis">
       
         Fixes
@@ -1348,7 +1421,7 @@
 <nav aria-label="Release 4.5.1 (17.11.2026) — database migration fixes (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_8">
+<a class="md-nav__link" href="#fixes_9">
 <span class="md-ellipsis">
       
         Fixes
@@ -1370,7 +1443,7 @@
 <nav aria-label="Release 4.5.0 (16.11.2026) — inf as no limit, scaling guard, ramp envelope and ramp frequency plots, piecewise linear efficiency, full-load efficiency in reduced unit detail, capacity margin renames and many fixes (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_5">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_6">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -1379,7 +1452,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_4">
+<a class="md-nav__link" href="#new-features_5">
 <span class="md-ellipsis">
       
         New features
@@ -1388,7 +1461,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_9">
+<a class="md-nav__link" href="#fixes_10">
 <span class="md-ellipsis">
       
         Fixes
@@ -1410,7 +1483,7 @@
 <nav aria-label="Release 4.4.0 (13.11.2026) — capacity margin, units of measure, start-up inputs, period-total constraints, FT2 import, stochastic input checks (no future information), per-project solver options, solver limits kept with warnings, Xpress MIPs, objective options in model units and many fixes (schema v79)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_6">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_7">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -1419,7 +1492,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_5">
+<a class="md-nav__link" href="#new-features_6">
 <span class="md-ellipsis">
       
         New features
@@ -1428,7 +1501,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_10">
+<a class="md-nav__link" href="#fixes_11">
 <span class="md-ellipsis">
       
         Fixes
@@ -1459,7 +1532,7 @@
 <nav aria-label="Release 4.3.0 (11.11.2026) — AI assistant" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_7">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_8">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -1710,7 +1783,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_11">
+<a class="md-nav__link" href="#fixes_12">
 <span class="md-ellipsis">
       
         Fixes
@@ -1750,7 +1823,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_12">
+<a class="md-nav__link" href="#fixes_13">
 <span class="md-ellipsis">
       
         Fixes
@@ -2590,7 +2663,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_13">
+<a class="md-nav__link" href="#fixes_14">
 <span class="md-ellipsis">
       
         Fixes
@@ -3263,14 +3336,14 @@
     </label>
 <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix="">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">
+<a class="md-nav__link" href="#release-480-19122026-storages-get-their-own-class-database-extensions-market-simulation-day-ahead-intraday-real-time-compliance-fees-on-limits-stochastic-commodity-price-storage-balance-windows-window-limits-max-holding-time-data-versions-8588">
 <span class="md-ellipsis">
       
-        Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
+        Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
       
     </span>
 </a>
-<nav aria-label="Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load" class="md-nav">
+<nav aria-label="Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading">
@@ -3282,7 +3355,56 @@
 </a>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#new-features">
+<span class="md-ellipsis">
+      
+        New features
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#improvements">
+<span class="md-ellipsis">
+      
+        Improvements
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#fixes">
+<span class="md-ellipsis">
+      
+        Fixes
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">
+<span class="md-ellipsis">
+      
+        Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load
+      
+    </span>
+</a>
+<nav aria-label="Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_1">
+<span class="md-ellipsis">
+      
+        Behaviour changes — read before upgrading
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#fixes_1">
 <span class="md-ellipsis">
       
         Fixes
@@ -3304,7 +3426,7 @@
 <nav aria-label="Release 4.7.2 (27.11.2026) — large engine modules split into packages of smaller modules (no schema change, no result change)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#improvements">
+<a class="md-nav__link" href="#improvements_1">
 <span class="md-ellipsis">
       
         Improvements
@@ -3324,46 +3446,6 @@
     </span>
 </a>
 <nav aria-label="Release 4.7.1 (26.11.2026) — Benders master solves units with nodes in several regions; flowGroup cumulative limits carry across rolls and solves; co2_max_total needs a solve that sees every period; stochastic forecasts must cover the horizon; FlexTool 2 import gaps closed; easier to read Excel workbooks; stochastic and demand response examples (no schema change)" class="md-nav">
-<ul class="md-nav__list">
-<li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_1">
-<span class="md-ellipsis">
-      
-        Behaviour changes — read before upgrading
-      
-    </span>
-</a>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#new-features">
-<span class="md-ellipsis">
-      
-        New features
-      
-    </span>
-</a>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_1">
-<span class="md-ellipsis">
-      
-        Fixes
-      
-    </span>
-</a>
-</li>
-</ul>
-</nav>
-</li>
-<li class="md-nav__item">
-<a class="md-nav__link" href="#release-470-24112026-stochastic-realization-rolling-within_solve-realizes-each-jump-in-one-solve-separate_dispatch-realization-looks-ahead-deterministic-default-startup_method-_fix_in_uc-members-minimum_time_method-gates-min-up-down-times-outages-end-carried-obligations-rounded-carried-units-online-one-branching-setting-for-stochastic-investment-solves-schema-v84">
-<span class="md-ellipsis">
-      
-        Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)
-      
-    </span>
-</a>
-<nav aria-label="Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_2">
@@ -3396,14 +3478,14 @@
 </nav>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#release-463-23112026-fixes-list-valued-defaults-kept-when-migrating-flextool-3x-databases-benders-between-regions-flextool-20-conversion-in-the-gui-repair-tool-for-w-0490-databases-gui-message-list">
+<a class="md-nav__link" href="#release-470-24112026-stochastic-realization-rolling-within_solve-realizes-each-jump-in-one-solve-separate_dispatch-realization-looks-ahead-deterministic-default-startup_method-_fix_in_uc-members-minimum_time_method-gates-min-up-down-times-outages-end-carried-obligations-rounded-carried-units-online-one-branching-setting-for-stochastic-investment-solves-schema-v84">
 <span class="md-ellipsis">
       
-        Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list
+        Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)
       
     </span>
 </a>
-<nav aria-label="Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list" class="md-nav">
+<nav aria-label="Release 4.7.0 (24.11.2026) — stochastic realization: rolling within_solve realizes each jump in one solve, separate_dispatch realization looks ahead, deterministic default; startup_method _fix_in_uc members; minimum_time_method gates min up / down times; outages end carried obligations; rounded carried units online; one branching setting for stochastic investment solves (schema v84)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
 <a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_3">
@@ -3436,6 +3518,46 @@
 </nav>
 </li>
 <li class="md-nav__item">
+<a class="md-nav__link" href="#release-463-23112026-fixes-list-valued-defaults-kept-when-migrating-flextool-3x-databases-benders-between-regions-flextool-20-conversion-in-the-gui-repair-tool-for-w-0490-databases-gui-message-list">
+<span class="md-ellipsis">
+      
+        Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list
+      
+    </span>
+</a>
+<nav aria-label="Release 4.6.3 (23.11.2026) — fixes: list-valued defaults kept when migrating FlexTool 3.x databases, Benders between regions, FlexTool 2.0 conversion in the GUI; repair tool for W-0490 databases; GUI message list" class="md-nav">
+<ul class="md-nav__list">
+<li class="md-nav__item">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_4">
+<span class="md-ellipsis">
+      
+        Behaviour changes — read before upgrading
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#new-features_3">
+<span class="md-ellipsis">
+      
+        New features
+      
+    </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="#fixes_4">
+<span class="md-ellipsis">
+      
+        Fixes
+      
+    </span>
+</a>
+</li>
+</ul>
+</nav>
+</li>
+<li class="md-nav__item">
 <a class="md-nav__link" href="#release-462-22112026-fixes-one-variable-connections-ignore-variable-cost-and-losses-efficiency-only-converts-between-units-warning-for-databases-possibly-hit-by-the-spinedb_api-value-list-bug-with-a-checklist">
 <span class="md-ellipsis">
       
@@ -3446,7 +3568,7 @@
 <nav aria-label="Release 4.6.2 (22.11.2026) — fixes: one-variable connections ignore variable cost and losses (efficiency only converts between units); warning for databases possibly hit by the spinedb_api value-list bug, with a checklist" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_4">
+<a class="md-nav__link" href="#fixes_5">
 <span class="md-ellipsis">
       
         Fixes
@@ -3468,7 +3590,7 @@
 <nav aria-label="Release 4.6.1 (22.11.2026) — fixes: Benders results with a final solve, migration reruns converge, reverse flows of one-variable connections, stochastic CO2 price, two-stage realization; precise HiGHS solver note" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_5">
+<a class="md-nav__link" href="#fixes_6">
 <span class="md-ellipsis">
       
         Fixes
@@ -3477,7 +3599,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#improvements_1">
+<a class="md-nav__link" href="#improvements_2">
 <span class="md-ellipsis">
       
         Improvements
@@ -3499,7 +3621,7 @@
 <nav aria-label="Release 4.6.0 (19.11.2026) — investment vintages: technical lifetime and payback time, age of existing capacity, retiring built capacity, life extension, replacement at the end of life; continuous storage across rolls and representative periods; clearer execution log with coded warnings (schema v82)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_4">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_5">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -3508,7 +3630,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_3">
+<a class="md-nav__link" href="#new-features_4">
 <span class="md-ellipsis">
       
         New features
@@ -3517,7 +3639,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_6">
+<a class="md-nav__link" href="#fixes_7">
 <span class="md-ellipsis">
       
         Fixes
@@ -3548,7 +3670,7 @@
 <nav aria-label="Release 4.5.2 (18.11.2026) — migration of large databases, all-or-nothing migration (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_7">
+<a class="md-nav__link" href="#fixes_8">
 <span class="md-ellipsis">
       
         Fixes
@@ -3570,7 +3692,7 @@
 <nav aria-label="Release 4.5.1 (17.11.2026) — database migration fixes (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_8">
+<a class="md-nav__link" href="#fixes_9">
 <span class="md-ellipsis">
       
         Fixes
@@ -3592,7 +3714,7 @@
 <nav aria-label="Release 4.5.0 (16.11.2026) — inf as no limit, scaling guard, ramp envelope and ramp frequency plots, piecewise linear efficiency, full-load efficiency in reduced unit detail, capacity margin renames and many fixes (schema v80)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_5">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_6">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -3601,7 +3723,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_4">
+<a class="md-nav__link" href="#new-features_5">
 <span class="md-ellipsis">
       
         New features
@@ -3610,7 +3732,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_9">
+<a class="md-nav__link" href="#fixes_10">
 <span class="md-ellipsis">
       
         Fixes
@@ -3632,7 +3754,7 @@
 <nav aria-label="Release 4.4.0 (13.11.2026) — capacity margin, units of measure, start-up inputs, period-total constraints, FT2 import, stochastic input checks (no future information), per-project solver options, solver limits kept with warnings, Xpress MIPs, objective options in model units and many fixes (schema v79)" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_6">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_7">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -3641,7 +3763,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#new-features_5">
+<a class="md-nav__link" href="#new-features_6">
 <span class="md-ellipsis">
       
         New features
@@ -3650,7 +3772,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_10">
+<a class="md-nav__link" href="#fixes_11">
 <span class="md-ellipsis">
       
         Fixes
@@ -3681,7 +3803,7 @@
 <nav aria-label="Release 4.3.0 (11.11.2026) — AI assistant" class="md-nav">
 <ul class="md-nav__list">
 <li class="md-nav__item">
-<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_7">
+<a class="md-nav__link" href="#behaviour-changes-read-before-upgrading_8">
 <span class="md-ellipsis">
       
         Behaviour changes — read before upgrading
@@ -3932,7 +4054,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_11">
+<a class="md-nav__link" href="#fixes_12">
 <span class="md-ellipsis">
       
         Fixes
@@ -3972,7 +4094,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_12">
+<a class="md-nav__link" href="#fixes_13">
 <span class="md-ellipsis">
       
         Fixes
@@ -4812,7 +4934,7 @@
 </a>
 </li>
 <li class="md-nav__item">
-<a class="md-nav__link" href="#fixes_13">
+<a class="md-nav__link" href="#fixes_14">
 <span class="md-ellipsis">
       
         Fixes
@@ -5425,8 +5547,1166 @@
 <div class="md-content" data-md-component="content">
 <article class="md-content__inner md-typeset">
 <h1 id="release-notes">Release notes</h1>
-<h2 id="release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load</h2>
+<h2 id="release-480-19122026-storages-get-their-own-class-database-extensions-market-simulation-day-ahead-intraday-real-time-compliance-fees-on-limits-stochastic-commodity-price-storage-balance-windows-window-limits-max-holding-time-data-versions-8588">Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)</h2>
+<p>Data versions 85, 86, 87 and 88 (an upgrade from 4.7 runs all four). With
+data version 85 a migrated database solves the same model (the exceptions, printed by the migration, are below), and
+the numbers of its results do not change, but the storage results move to tables of their own and results of FlexTool
+4.7 are no longer plotted (re-run the scenarios). Results change only where a connection profile meets unit profiles,
+where no reserve link of the model has a <code>max_share</code> (both fixed, see below), and in the marginal investment value of
+capped investments and of built-in storages (an output fix, below), and with representative periods for
+<code>*_blended_weights</code> storages (bounded within their capacity in every base period, below). Testers: the Storages
+reference page has a section "What changed for my storages in 4.8.0". Data version 86 changes results where the
+Behaviour changes below say so: the default <code>lifetime_method</code>, a per-period <code>existing</code> as a schedule, and the plans an
+upper solve hands to the solves it contains.</p>
+<p>Data version 87 adds parameters and the <code>constraint_period_method</code> value <em>window_total</em>, removes the unused
+<code>solve.timeline_hole_multiplier</code>, <code>unit__inputNode.is_non_synchronous</code> and <code>group.share_loss_of_load</code>, replaces
+<code>is_enabled</code> by entity alternatives, and widens the allowed value types of <code>commodity.price</code>: a database migrated
+from 86 solves the same model, and a model without the new values solves the same LP as with data version 86, except
+a chain of solves that splits a period between its solves (see Behaviour changes).</p>
+<p>Data version 88 introduces database extensions (see New features): it records every extension as installed in the
+upgraded database, which keeps every class and parameter it had. It adds the parameters of market stages to the
+extension <em>complex solves</em> and the reserve parameter <code>realization_release_method</code> to the extension <em>reserves</em>, and
+it turns <code>dispatch_realization_method</code> <code>separate_dispatch</code> — and a <code>within_solve</code> solve whose realization kept
+<em>linear_fix_in_uc</em> / <em>integer_fix_in_uc</em> units online — into a market design and those <code>startup_method</code> members into
+<em>linear</em> / <em>integer</em> (see Behaviour changes).</p>
 <h3 id="behaviour-changes-read-before-upgrading">Behaviour changes — read before upgrading</h3>
+<ul>
+<li><strong>A unit <code>delay</code> continues across rolls and counts hours at any time step length.</strong> The delayed input used to be
+  shifted by as many time steps as the delay has hours (right only with 1 h steps: a 2 h delay at 2 h steps took 4
+  h, 1.5 h was cut to 1 h), and within each roll of a rolling solve the input of the roll's last hours wrapped back to
+  its own first steps instead of reaching the next roll, which got its own last hours' input instead (also the first
+  roll of the model, which had nothing before it).  Now the input of a time step arrives the delay later over the
+  same length of time, each time step it overlaps taking its share (a 1 h delay at 2 h steps: half in the same step,
+  half in the next); a solve that holds or realizes a period in part (a roll) gets the input the solves before it
+  realized at its first steps (nothing at the model start) and drops what would arrive after its last step.  A solve
+  that holds and realizes a whole period still treats it as a cycle.  Results change for rolling models with delayed
+  units and for models whose time steps are not 1 h long (or delays not whole steps).  With this, a stochastic rolling solve with
+  <code>dispatch_realization_method</code> <em>within_solve</em>, and the realization stage of a market design, realize each jump with
+  look-ahead also in a model with delayed units (the input of the realized jump reaches each forecast): the
+  realization solve after each roll and note W-0594 are gone.</li>
+<li><strong><code>period_total</code> user constraints hold in every roll of a rolling solve.</strong> A rolling solve whose rolls did not each
+  realize whole periods left the constraints with <code>constraint_period_method</code> <em>period_total</em> out (with a warning; an
+  error when no other solve enforced them), as did a solve of a chain holding only a part of a period (W-0598), a
+  planning stage of a market design, and the look-ahead part of a period in any roll.  Now each roll writes the row
+  for the part of the period it reaches: the limit times the share of the period's hours reached by the end of its
+  horizon, minus what the earlier rolls and solves realized, for <em>less_than</em>, <em>greater_than</em> and <em>equal</em> alike (as
+  <code>co2_max_period</code> and the cumulative flow limits of a group).  A compliance fee is paid on the deviation of that
+  part (per year, times the share reached); the reported fee is the last realizing roll's, at the period's end the
+  realized period's.  Results change for models with <em>period_total</em> constraints in rolling solves, in chains that
+  split a period, and in rolls whose look-ahead holds a period in part.  The warning, the error and note W-0598 are
+  gone.</li>
+<li><strong>The first realization roll counts what earlier solves realized.</strong> In a stochastic solve with a separate
+  realization solve (<code>dispatch_realization_method</code> <em>within_solve</em> in a single solve with a <code>realized: yes</code> branch;
+  also <em>separate_dispatch</em>, now a market design) that runs after
+  another solve of the model, the first realized dispatch (the first roll of a rolling solve, or the realization of a
+  single solve) did not count the emissions, the flow-group flow, the ladder purchases and the hours that the earlier
+  solves had realized: its CO2 limits, cumulative flow-group limits and commodity ladder tiers were as loose as at
+  the start of the model, while the later rolls counted them again.  It now counts them, as every other solve does.
+  Results change only for such models that have a CO2 limit (<code>co2_max_period</code>, <code>co2_max_total</code>), a flow-group
+  <code>max_cumulative_flow</code> / <code>min_cumulative_flow</code> or a commodity price ladder.</li>
+<li><strong><code>group.share_loss_of_load</code> is removed.</strong> It had no effect in FlexTool 4: each node keeps its own loss of load.
+  When several nodes have the same <code>penalty_up</code> and the grid can move energy between them freely, where the loss of
+  load lands among them is not determined (the solver may pick any of them). To steer it, give the nodes different
+  <code>penalty_up</code> values. The upgrade to data version 87 deletes the parameter, its values and its value list, and
+  names the groups that had <em>equal</em> or <em>inflow_weighted</em>.</li>
+<li><strong><code>is_enabled</code> is gone: entity alternatives switch user constraints and reserve links on and off.</strong> User
+  constraints (<code>constraint</code>) and the reserve links of units, connections and storages had two switches: the entity
+  alternatives every class has, and the parameter <code>is_enabled</code>. The upgrade to data version 87 turns each
+  <code>is_enabled</code> value into an entity alternative of the same entity in the same alternative (<em>yes</em> active, <em>no</em>
+  inactive) and deletes the parameter. Where an entity alternative was already set there and disagreed, the entity
+  stays inactive, since it was in the model only when both switches let it. The four classes stay active by default,
+  so an entity without an entity alternative is in the model. To leave a constraint or a reserve link out of a
+  scenario, make it inactive in one of its alternatives. A model that used only one of the two switches for an
+  entity solves the same LP as before. An entity that had both set in different alternatives may change (e.g.
+  inactive in Base and <code>is_enabled</code> <em>yes</em> in a later alternative: it was off, and is now on where that alternative
+  wins); the upgrade completes and prints a warning that names each such entity, both alternatives and the
+  scenarios where its on/off changes.
+  Testers: a storage reserve link (<code>reserve__upDown__storage</code>) with <code>is_enabled</code> <em>no</em> still provided reserve;
+  after the upgrade it is inactive and provides none.</li>
+<li><strong><code>unit__inputNode.is_non_synchronous</code> is removed.</strong> It had no effect: a unit's input always counts as demand in
+  a group's non-synchronous limit, whatever the kind of load. A synchronous load, e.g. a pump with a synchronous
+  motor, supports the system through <code>inertia_constant</code> on its <code>unit__inputNode</code>, in the inertia limit. The upgrade
+  to data version 87 deletes the parameter and its values; no result changes.</li>
+<li><strong><code>solve.timeline_hole_multiplier</code> is removed.</strong> FlexTool read it but applied it nowhere, so no result depended
+  on it. The upgrade to data version 87 deletes the parameter and its values.</li>
+<li><strong>A user constraint without its own <code>sense</code> is an <code>equal</code> constraint everywhere.</strong> <code>sense</code> defaults to <code>equal</code>,
+  but two places read only stored values: when no user constraint of the model had a stored <code>sense</code>, none of them
+  was applied; and a <code>period_total</code> constraint without one was not checked against the rolls of a rolling solve, so
+  a roll that held only part of a period wrote the whole period's row for that part. Such a constraint now holds as
+  <code>left side = constant</code>, and a rolling solve treats it as any other <code>period_total</code> constraint (left out of rolls
+  that split a period, with the warning, or an error when no solve enforces it). Models where every user constraint
+  has a stored <code>sense</code>, or where some constraint has one and no <code>period_total</code> constraint lacks one, do not change.</li>
+<li><strong>A rolling solve needs a positive <code>rolling_solve_horizon</code> and <code>rolling_solve_jump</code>, the horizon at least the
+  jump.</strong> A <code>rolling_window</code> solve without one of them, with a value of 0 or less, or with a horizon shorter than the
+  jump now stops the run before the solve with an input error naming the solve and the parameter. Before, a missing
+  value counted as 0: a missing jump gave one-step rolls, a missing horizon a crash in the roll builder, and a
+  horizon shorter than the jump left the hours between the rolls unsolved.</li>
+<li><strong>Values within the solver's tolerance are exactly 0: one noise rule for every result.</strong> Each value read from
+  the solution is set to exactly 0 when the solver cannot tell it from 0: when it is at most the solver's primal
+  feasibility tolerance in the variable's own units (the tolerance the solve used, e.g. HiGHS' 1e-7, times the
+  scaling FlexTool applied to that variable; 1e-6 when a commercial solver's tolerance is not set). This applies
+  to every variable: flows, capacities, investments and retirements, units online, start-ups, storage levels,
+  connection flows and every slack. A solve that ends inside the feasible region (an interior-point or PDLP solve
+  without crossover, e.g. <code>run_crossover=off</code>) leaves far more noise: there a value is 0 (or its bound) also when
+  its reduced cost shows it at its bound, or when it is at most 100 times the tolerance. The flows, reserves and
+  units online of a unit or connection without capacity in a period are 0 (after any solve), in the results and in
+  what a solve hands to the next solve or roll. Unbuilt investment candidates of
+  such runs used to show flows of 1e-5 MW, capacities of 1e-4 MW and CO2 of 0.01 t a year, and appeared in plot
+  legends; they now show 0. A result computed as a difference of such values (VRE curtailment and its share, the
+  curtailed VRE of node groups, connection net flows and losses, the net flow behind CO2 emissions, unit ramps,
+  node group net unit flows and internal losses, storage usage and losses, the rooms of the ramp envelope,
+  end-of-life retirements, cohort capacities, the binding step of a capacity margin) is 0 within the sum of its
+  operands' tolerances, also in the investment results of a Benders solve run with <code>--benders-final-solve off</code>. These rules replace the relative rule (1e-6 of the operands' size) and the absolute 1e-9
+  rule of the earlier 4.8.0 test versions: a real curtailment of 0.01 MW of a 14 571 MW VRE plant is now kept (the
+  relative rule hid anything below 0.015 MW). Plots leave out a series only when it is exactly 0 (before, below
+  1e-6), and the assistant counts a slack or investment as zero only when it is 0. The values a solve hands to the
+  next (storage levels, units online, investments) follow the same rule, so a multi-solve run can differ slightly
+  from 4.7 where a carried value was within the tolerance.</li>
+<li><strong>The loss of load and excess load of a node group count only the group's nodes.</strong> The node group indicators
+  (<code>nodeGroup_gdt_p</code>, <code>nodeGroup_gd_p</code>, <code>nodeGroup_g_p</code>) summed the balance slack of every node of the model into
+  each group; a group's indicators now differ where nodes outside it had loss of load or excess load.</li>
+<li><strong>A maximum the <code>invest_method</code> reads must be given.</strong> A unit, connection, storage or group whose
+  <code>invest_method</code> is a <em>period</em> method needs <code>invest_max_period</code> (and <code>retire_max_period</code> when it retires), a
+  <em>total</em> method <code>invest_max_total</code> (and <code>retire_max_total</code>), and <em>cumulative_limits</em> <code>cumulative_max_capacity</code>
+  and / or <code>cumulative_min_capacity</code>. A missing one now stops the run before the solve with an input error naming
+  the entity or group, its method and the parameter to add: 0 forbids the investment (retirement), <code>inf</code> sets no
+  limit. Before, a unit's, connection's or storage's missing investment maximum silently allowed no investment
+  (with a minimum the problem was infeasible), its missing retirement maximum meant no limit; a group's missing
+  maximum meant no limit (an error only when another group gave that parameter); <em>cumulative_limits</em> without either
+  limit meant none. To keep the old results, give 0 for a missing investment maximum of a unit, connection or
+  storage, and <code>inf</code> for any other missing maximum.</li>
+<li><strong>Storages are a class of their own.</strong> A storage is now a <code>storage</code> entity linked to its balance node by
+  <code>storage__node</code>; its parameters (<code>availability</code>, <code>self_discharge_loss</code>, the <code>storage_*</code> state settings, the
+  investment, retirement, lifetime and cumulative capacity parameters, the <code>constraint_*_coeff</code> maps) are on the
+  storage, and <code>node</code> keeps only the balance (inflow, penalties, <code>unit_of_measure</code>, energy margin). <code>node_type</code> no
+  longer has <code>storage</code>. <code>invest_cost</code> and <code>fixed_cost</code> of a storage are <code>invest_cost_energy</code> and
+  <code>fixed_cost_energy</code>; <code>existing</code> and <code>virtual_unitsize</code> are replaced by <code>unit_size_energy</code> (the energy capacity
+  of one unit, required) and <code>number_of_existing_storages</code> (default 0); the capacity coefficients of user constraints
+  (<code>constraint_capacity_coeff</code>, <code>constraint_invested_capacity_coeff</code>, <code>constraint_retired_capacity_coeff</code>,
+  <code>constraint_cumulative_pre_built_capacity_coeff</code>, <code>constraint_in_construction_capacity_coeff</code>) are
+  <code>constraint_energy_capacity_coeff</code> and its <code>constraint_energy_…</code> siblings on a storage (they count the energy
+  capacity; units and connections keep their names). <code>storage_method</code> <code>node_is_the_storage</code> is
+  today's storage node: the units and connections attached to the node charge and discharge it. State profiles
+  are <code>storage__profile</code>; <code>group__storage</code> puts a storage in a group's investment, retirement and cumulative
+  capacity limits (a <code>group__node</code> membership of its node still counts there, once). In the Spine database
+  editor a storage has a car-battery icon, so it stands apart from its node of the same name in the graph view.</li>
+<li><strong>Migration.</strong> Each storage node becomes a storage of the same name with <code>storage_method</code> <code>node_is_the_storage</code>,
+  active in the alternatives where <code>node_type</code> was <code>storage</code> and inactive where it had another value or where
+  the node itself was switched off; <code>node_type</code> becomes <code>balance</code>. An <code>existing</code>
+  without <code>virtual_unitsize</code> becomes <code>unit_size_energy</code> = its largest value and <code>number_of_existing_storages</code> its
+  share of it (a period map stays a period map); with <code>virtual_unitsize</code> the two are the unit size and the count.
+  Where <code>existing</code> and <code>virtual_unitsize</code> sit in alternatives that no single pair can reproduce in every scenario,
+  the migration prints the storage and the scenarios whose size changes. Storage parameters of nodes that were
+  never storages are removed (printed): they changed nothing except group cumulative capacity limits and the fixed
+  cost of existing capacity.</li>
+<li><strong>A migrated database keeps its original.</strong> Migrating a database from data version 84 or older keeps the file as
+  it was as <code>&lt;name&gt;.v&lt;version&gt;.bak</code> beside it, e.g. <code>input.sqlite.v84.bak</code> (FlexTool 4.7 can still open it; an
+  existing copy is never overwritten, the next is <code>input.sqlite.v84.2.bak</code>). Updating an older Excel workbook in
+  the window keeps it as <code>&lt;stem&gt;.v&lt;version&gt;.bak.xlsx</code>.</li>
+<li><strong>Warning W-0304</strong> (an <code>invest_method</code> on a node that is not a storage) is gone: a node has no <code>invest_method</code>
+  now. New <strong>W-0313</strong>: a storage with no active node is left out.</li>
+<li><strong>Workbook sheets of storages.</strong> The Excel export has <code>storage_c</code>, <code>storage_p</code>, <code>storage_t</code>,
+  <code>storage_s_availability</code>, <code>storage_node</code>, <code>storage_profile_c</code>, <code>group_storage</code> and <code>storage_constraint_c</code>;
+  <code>node_profile_c</code>, <code>node_constraint_c</code> and <code>node_s_availability</code> are gone, and <code>node_c</code> / <code>node_p</code> keep only the
+  balance parameters. The storage parameters are documented on the new <strong>Storages</strong> reference page.</li>
+<li><strong>Other tools follow the storage class.</strong> The model builder writes a storage of the same name on each storage
+  node; the AI assistant explains storages (their inputs and their <code>storage_*</code> results; a node with a storage of
+  its own name shows both) and reads a storage's units from its node; the value-list repair tool and the W-0491
+  note find the storage method defaults on <code>storage</code>.</li>
+<li><strong>Storage results are in tables of their own, keyed by the storage's name.</strong> The numbers do not change; the
+  tables they are in do (CSV and Excel names in brackets):</li>
+<li><code>node_state_dt_e</code> → <code>storage_state_dt_e</code> (<code>storage_state__dt</code>);</li>
+<li><code>node_storage_usage_dt_e</code> → <code>storage_usage_dt_e</code> (<code>storage_usage__dt</code>);</li>
+<li><code>node_capacity_ed_p</code> → <code>storage_capacity_ed_p</code> (<code>storage_capacity__d</code>), and the cohort and retirement tables
+    → <code>storage_cohort_capacity_ed_p</code> / <code>storage_retirement_ed_p</code>;</li>
+<li><code>dual_invest_effective_node_d_e</code> → <code>dual_invest_effective_storage_d_e</code> (<code>storage_invest_marginal__d</code>);</li>
+<li>the investment, retirement and fixed-cost lines of a storage move from <code>cost_node_*_d_ec</code> to the new
+    <code>cost_storage_annualized_d_ec</code> / <code>cost_storage_discounted_d_ec</code>; the node tables keep the balance slack
+    penalties.</li>
+</ul>
+<p>The node tables keep the node's balance: its flows, self discharge, prices and slacks. In <code>results.sqlite</code> the
+  storage results are on a new <code>storage</code> class (<code>state_t</code>, <code>capacity</code>, <code>retirement</code>, <code>invest_marginal</code>,
+  <code>cost_annualized</code>, <code>cost_discounted</code>). Result folders written by FlexTool 4.7 keep their old tables, and the 4.8
+  plots do not read them: re-run with 4.8 to get the storage plots (the model is the same, so a re-run gives the
+  same results).
+- <strong>Storage plots are in a Storages group.</strong> The result viewer has a new group <strong>Storages</strong> (number 10, shown after
+  Nodes) with <em>Storage state</em> and <em>Storage marginal investment value</em>; these left the Capacities and Nodes groups
+  (<em>Node marginal investment value</em>, <em>Node state</em>), whose other plots are renumbered within the group. <em>Capacity
+  nodes</em> is now <em>Storage capacity</em>, in Capacities after <em>Capacity connections</em>, followed by the new <em>Storage flow
+  capacity</em>; <em>Storage flows</em> is new in Flows, after <em>Flows connection</em>. The plots after them in those groups move
+  down (a plot selection the viewer remembered there may point to another plot once). <em>Cost by storage</em> (annualized and
+  discounted) is new in Costs, after <em>Cost by node</em>. <em>Storage state</em>
+  and <em>Storage marginal investment value</em> are coloured by the new <code>entities: storage:</code> section of <code>plot_settings.yaml</code>
+  (filled from the input databases like the other classes); a colour a project set for a storage node under <code>node:</code> no
+  longer applies to them. <em>Storage capacity</em> and <em>Cost by storage</em> are coloured by their categories, as the unit and
+  connection plots are. The plot image files are named after the new plots.
+- <strong>New warning W-0407</strong>: plot settings of your own that name a result table removed in 4.8.0 (<code>node_state_dt_e</code>,
+  <code>node_storage_usage_dt_e</code>, <code>node_capacity_ed_p</code>, the node cohort and retirement tables,
+  <code>dual_invest_effective_node_d_e</code>) say that this FlexTool no longer writes the table, so its results have
+  nothing for that plot, and name the table that replaces it. The plot settings are not changed.
+- <strong>Results of an earlier FlexTool are not plotted.</strong> A result folder's run status file now records its results
+  format (<code>outputs.results_format</code>, 2 in 4.8.0). Results written by FlexTool 4.7 or earlier are refused with
+  "FlexTool cannot plot results from an earlier FlexTool version", naming both versions: the FlexTool window does
+  not offer them for plots or comparison, <code>flextool-write-outputs --read-parquet-dir</code> and
+  <code>flextool-scenario-results</code> stop with that error, and the AI assistant does not read them. Run the scenarios
+  again. A patch release keeps the format, so 4.8.x reads 4.8.0 results. Results written by a later FlexTool (a
+  higher results format) are still shown as far as this FlexTool can, after a warning naming both versions: a
+  dialog in the result viewer (once per result folder in a session), a warning line from
+  <code>flextool-write-outputs --read-parquet-dir</code> and <code>flextool-scenario-results</code>, and a note on every result the AI
+  assistant reads from them.</p>
+<ul>
+<li><strong>Connection <code>transfer_method</code> <em>exact</em> is now <em>exclusive_mip</em></strong> (also in a group's <code>transfer_method</code>), the name the
+  built-in storage method <em>round_trip_exclusive_mip</em> uses for the same rule (never both directions in one step). Databases are converted when they
+  are opened; results do not change.</li>
+<li><strong>New storages default to the built-in method <em>round_trip_combined_limit</em>.</strong> A storage without a <code>storage_method</code>
+  value is now a built-in storage (see below). Migrated databases are not affected: the migration writes
+  <code>node_is_the_storage</code> on every storage it creates. A storage you add yourself and that should be charged by your
+  own units or connections needs <code>storage_method</code> <code>node_is_the_storage</code>.</li>
+<li><strong>A connection profile now holds in a model that also has unit profiles.</strong> A <code>connection__profile</code> limit was
+  dropped whenever any <code>unit__node__profile</code> was in the model (for example a wind profile), so the connection's
+  flow was not limited by it. It now limits both directions of the connection, as the docs say. Results change for
+  such models.</li>
+<li><strong>A reserve link without <code>max_share</code> provides no reserve, also when no link of the model has one.</strong> The Reserves
+  page says a unit, connection or storage link without <code>max_share</code> offers no reserve, and that held when some
+  other link had a <code>max_share</code>. When none had, the limit was left out and every linked unit and connection could
+  hold reserve up to its free capacity. Results change for such models: give the links a <code>max_share</code> (1 for the
+  whole capacity) to keep their reserve. New warning <strong>W-0110</strong> names each link without <code>max_share</code>.</li>
+<li><strong>The marginal investment value (<code>invest_marginal</code>, <code>dual_invest_effective_*</code>) counts every binding
+  investment limit.</strong> A binding <code>invest_max_period</code> or <code>invest_max_total</code> can hold its value on a parallel limit of
+  the number of units invested, which the results did not read, so a capped unit, connection or storage showed 0
+  instead of the value of more capacity. A built-in storage whose flow capacity is invested with its energy now
+  also counts the value of that flow capacity, so an unbuilt one shows what it lacks instead of 0. Only these
+  results change; the model and its other results do not (the units limit also in 4.7).</li>
+<li><strong>Blended-weight storages stay within their capacity in every base period.</strong> With representative periods and a
+  <code>*_blended_weights</code> <code>storage_binding_method</code>, the level of each base period followed the weighted net change of
+  its representative blocks, but the hourly path inside a block was bounded only by the capacity on its own, not
+  relative to that level: a block could start full while the level of the base period it stands for was low, so an
+  investment solve used stored energy that was not there (and could underbuild storage that a full-year dispatch
+  then lacked). Now the level at every step of a base period (its level plus the weighted deviation of its blocks)
+  stays between empty and full: exactly where one block stands for a base period, conservatively for blends of
+  blocks that peak at different hours (Kotzur et al. 2018; the same bounds as Tulipa's
+  <code>inter_and_intra_rep_period</code>). Consecutive blocks that each stand for their own base period now continue where
+  the previous one ended. Results change for such models: more storage built, or more slack, where the old model
+  drew on energy not in store. The new solve parameter <code>representative_period_storage_window</code> (hours) bounds blends
+  per window of that duration instead of per whole block: tighter for daily-cycling batteries, at the cost of a
+  larger model. New warning <strong>W-0595</strong>: a blend of blocks of different lengths, where the window is not used. New
+  result table <code>storage_state_rp__dt</code>: the level of such storages rebuilt on the time steps of each base period.</li>
+<li><strong>A per-period <code>existing</code> is a schedule.</strong> A period map of <code>existing</code> (unit, connection) or of
+  <code>number_of_existing_storages</code> (storage, and so its energy and flow capacity) is now the existing capacity of each
+  period: <code>lifetime_technical</code> and the age (<code>age_at_model_start</code>, <code>build_year</code>) never cut it, it is never replaced
+  (also with <code>lifetime_method</code> <em>reinvest_automatic</em>) and it has no salvage value; a retirement of it counts to the end
+  of the horizon (at most the lowest later value of the map). Before, the end of life (<code>lifetime_technical</code> minus the
+  age) set the capacity to 0 from there on with <em>reinvest_choice</em> / <em>no_reinvestment</em>, the age also applied to
+  capacity the map added in a later period, and with <em>reinvest_automatic</em> the values after the end of life were
+  priced as replacements. A constant <code>existing</code> keeps the rule it had: aged, it ends at its end of life (and is
+  replaced there with <em>reinvest_automatic</em>). An age given with a period map is ignored with warning <strong>W-0596</strong>; a
+  period map that leaves out a period of a solve is now an error naming the entity, the parameter, the periods and the
+  solve (before: 0 in that period). Results change for such entities. In a database upgraded to data version 86,
+  note <strong>W-0644</strong> names, at each run, the entities whose period map comes with a <code>lifetime_technical</code> or an age, with
+  where a constant <code>existing</code> would have gone out of service.</li>
+<li><strong>The default <code>lifetime_method</code> is <code>reinvest_choice</code></strong> (was <em>reinvest_automatic</em>): capacity without a
+  <code>lifetime_method</code> retires at the end of its <code>lifetime_technical</code> and the model decides what to build. The upgrade
+  to data version 86 writes <code>reinvest_automatic</code> on the units, connections and storages that have a
+  <code>lifetime_technical</code> and relied on the old default, so their results do not change. Where a scenario takes the
+  method from another alternative that the written value would override, the upgrade writes nothing and prints the
+  entity: set its <code>lifetime_method</code> yourself (<em>reinvest_automatic</em> keeps the results). Note <strong>W-0642</strong> names the
+  entities written and not written at each run of an upgraded database.</li>
+<li><strong>Without a <code>lifetime_technical</code> capacity never reaches an end of life</strong>, whatever the <code>lifetime_method</code>. Before,
+  <em>reinvest_choice</em> or <em>no_reinvestment</em> without a <code>lifetime_technical</code> on an entity with existing capacity, or one
+  that invests or retires, was an input error.</li>
+<li><strong>A solve that contains several solves hands its storage plans to each of them.</strong> With
+  <code>plans_to_lower_solve_periods</code>, a solve whose <code>contains_solves</code> lists more than one solve now hands its
+  <code>storage_nested_method</code> levels to every one of them; before, it handed them to none (only a solve that contained a
+  single solve handed them on). Results change for such databases.</li>
+<li><strong>Long-term storage levels from a representative-period investment solve.</strong> An investment solve on representative
+  periods with <code>plans_to_lower_solve_periods</code> now hands each storage with a <code>*_blended_weights</code>
+<code>storage_binding_method</code> and <code>storage_nested_method</code> <em>fix_quantity</em> a chronological level plan for each period:
+  the level its chain of base periods starts the period from and the rebuilt level at every hour. The rolling
+  dispatch it contains ends each horizon at the planned level of that hour, and the roll that begins a period of a
+  storage that closes on itself each period (<em>bind_within_period</em>) starts from the plan's start of the period, so no
+  storage solve is needed between them. A planned level above the dispatch's capacity is clipped (warning W-0645); a
+  stochastic investment solve hands its <code>realized: yes</code> branch (without one: a configuration error). Before, the
+  states of the representative periods were matched to the dispatch by compressed time, which gave wrong targets:
+  results change for such databases. Such a solve now stops before it is solved with a configuration error naming
+  the storages it cannot hand: <em>fix_usage</em> or <em>fix_price</em> (the plan is a level), and <em>fix_quantity</em> or
+  <em>follow_quantity</em> without a <code>*_blended_weights</code> <code>storage_binding_method</code> (no chronological level); and when a
+  solve it contains uses another timeline in a period it hands. Before, these got wrong targets, caps or prices
+  without a warning.</li>
+<li><strong>A nested storage restarts from the plan of the solve that contains it.</strong> A storage with
+  <code>storage_nested_method</code> <em>fix_quantity</em>, <em>follow_quantity</em> or <em>fix_usage</em> now starts from the upper solve's planned
+  level where that plan restarts, also when it carries a level from an earlier solve: at the start of each period for
+  <em>bind_within_period</em> (also <em>bind_within_period_blended_weights</em> and, in a rolling solve, <em>bind_within_timeblock</em>),
+  and at the start of the upper solve for <em>bind_within_solve</em> (also <em>bind_within_solve_blended_weights</em>) in a rolling
+  solve. A typical case: one storage solve per period, each containing its rolling dispatch. The dispatch of a later
+  period now starts from its own storage solve's plan, not from the level the previous period's dispatch ended at.
+  The same holds for the next period of a storage solve that closes the storage on each period. Before, the dispatch
+  continued from the carried level while the upper solve still fixed its end, so its year was open: it produced or
+  spilled the difference at the cost of the dispatch. Note <strong>W-0651</strong> names the storages whose level steps at such a
+  restart, with both levels in the debug log. <em>bind_forward_only</em>, <em>fix_price</em> and <em>fix_nothing</em> are unchanged.
+  Results change for such chains; in a database upgraded to data version 86, note <strong>W-0652</strong> names the storages at
+  each run.</li>
+<li><strong>The representative periods built from the window score sustained net load over the whole period by default,
+  as the command line does.</strong> The "Calibrate investments" dialog's force-include <strong>Window</strong> was 24 time steps, while
+  <code>--force-window</code> defaults to the whole period, so the same request could force a different base period in.  An
+  empty Window now means the whole period, and a new project starts empty; a project that saved a window keeps it.</li>
+<li><strong>Spine Toolbox's "Read input spreadsheet" step (and <code>flextool-read-tabular-input</code>) converts a workbook as the
+  window does.</strong> It wrote a FlexTool 3.x specification workbook straight into the input database: a database at the
+  current version lost what the 3.x names no longer hold (since 4.8.0 every storage parameter), and an older database
+  was refused.  It now reads a FlexTool workbook of any format and version, builds the database from the matching
+  template, migrates it to the current data version and then replaces the input database's data with it; after a
+  failed step the database is unchanged, and a frozen database is refused.  <code>flextool-execute-workflow
+  --tabular-file-path</code> does the same.</li>
+<li><strong>A storage fixed by an upper solve is fixed at the end of every period of the lower solve.</strong> With
+  <code>storage_nested_method</code> <em>fix_quantity</em> the lower solve's storage level equals the upper solve's level at the end of
+  every period it holds, and with <em>fix_usage</em> its use is capped in every period it holds, as the Storages reference
+  describes. Before, only the last period of the lower solve was fixed or capped: a single dispatch solve over several
+  years, or a roll whose horizon crosses the end of a year, could empty the storage in its earlier years beyond what
+  the upper solve planned. Results change for nested solves whose lower solve holds more than one period under
+  <em>fix_quantity</em> or <em>fix_usage</em>; <em>fix_price</em> still values only the end of the horizon.</li>
+<li><strong>A unit whose <code>existing</code> is negative in some period gets that size as its unit size.</strong> The unit size of an entity
+  without <code>virtual_unitsize</code> comes from <code>existing</code>; for a period map it is now the non-zero value of the largest
+  magnitude, sign kept. A unit with <code>existing</code> {p2020: -50, p2025: 0} (an "anti-energy" unit) got the 1000 fallback
+  and made the solve infeasible; it now gets -50, as a constant -50 does. Other maps are unchanged unless they mix
+  signs.</li>
+<li><strong>Calibrating a scenario again replaces its earlier calibration.</strong> The calibrator writes its margins into the
+  <code>&lt;scenario&gt;_adeq_calib</code> alternative. A second calibration of the same scenario now first removes the node values
+  the earlier one left there; before, it started its baseline solve with the earlier margins and kept them on every
+  node it did not adjust itself. Values of other classes in that alternative stay. A calibration that fails (a
+  solve it cannot trust, or a stop) puts the earlier calibration's margins back.</li>
+<li><strong>Benders cuts are scaled before they reach the solver.</strong> Each optimality cut of the Benders master is divided by
+  a power of two that brings its numbers (coefficients, cost and right-hand side) around 1. A model with large costs and <code>scale_the_objective</code> near 1
+  no longer ends master solves with residuals above the solver tolerance (or an unknown solver status). The cuts
+  are the same constraints, but the solver works on different numbers: Benders bounds, investments and iteration
+  counts can differ in the last digits from 4.7.</li>
+<li><strong>Benders: CO2 terms that the decomposition would lose are errors.</strong> A CO2 removal credit (a flow into a node of a
+  CO2-priced or CO2-capped group) was left out of the master's side of a CO2 cap with master-hosted nodes, so a
+  removal flow in the master was dropped from a regional cap and a regional one from a master cap. A removal flow
+  now counts towards the side of its cap like an emission (a cap split between the master and a region stays an
+  error). A CO2 emission or removal credit on a connection (or a unit cut like one) between regions, or between a
+  region and the master, was lost because each region holds only half of that flow; it now stops the run with an
+  error naming the connection or unit and the CO2 group (before, only a CO2-priced emission on a region–master
+  connection did). A connection with both nodes in the same CO2 group is still allowed: its emission and credit
+  cancel, and only the CO2 of its losses is left out, as before.</li>
+<li><strong>A Benders solve that is the last solve writes its investment results without a final solve.</strong> When the final
+  solve of a last Benders solve is off (<code>--benders-final-solve off</code>, warning W-0570) or fails (W-0572), the run
+  wrote no result tables. It now writes the investment and retirement decisions, the capacity tables and the
+  investment and fixed costs, as a Benders solve followed by other solves already did, next to the earlier solves'
+  results. Its periods have no dispatch: the dispatch tables have no rows for them and their operation and penalty
+  costs are empty (a Benders solve followed by other solves wrote zero dispatch rows for a period no later solve
+  realized; those rows are gone too). When it is the run's only solve, the dispatch tables and the tables per time
+  step are not written, the cost tables have only the investment and fixed cost categories, and <code>summary_solve</code>
+  gives the Benders upper bound as the objective with the investment and fixed cost lines only.</li>
+<li><strong>A period split across the solves of a chain is one period.</strong> When the solves of a chain each realize a part of
+  one period (their <code>period_timeset</code> holds a part of it), each solve took its own part as the whole period: it
+  annualised its hours by its own part, and the results annualised the period's costs, fees and emissions by the
+  largest part. With two equal parts the operating costs, the CO2 fee table and the CO2 total-limit excess came out
+  doubled or more. The period is now as long as the hours the run realizes of it: every solve weighs its hours as
+  hours of that period (its objective is smaller by its part's share), the CO2 and flow-group limits share the
+  period's budget by hours, and the results annualise the period over its real length. User constraints with
+  <code>constraint_period_method</code> <em>period_total</em> have no row in a solve that holds only a part of the period (warning
+  W-0598), as in the rolls of a rolling solve that do not realize whole periods; when no solve writes them, the run
+  stops with an error. Single and rolling solves, and chains whose solves each realize whole periods, do not
+  change.</li>
+<li><strong>The start energy of a <code>fix_start</code> storage counts retired and extended capacity in the results.</strong> Where a
+  storage's capacity at a fixed start includes model-built capacity retired by then, or extended capacity, the model
+  already fixed the start at <code>storage_state_start</code> × that capacity, but the results took the start energy without
+  them. So the self-discharge loss reported at that step, and the start level handed on to the next solve (a nested
+  lower-level solve starting from the upper solve's level, a rolling solve's cyclic or scope start), were off by
+  <code>storage_state_start</code> × the retired or extended capacity. Both now use the capacity the model uses; models without
+  retired built or extended storage capacity do not change.</li>
+<li><strong>Shorter default vertical bar plots.</strong> The default plot settings draw the value axis of vertical bar plots at
+  most 6 inches long, so a plot of one row fits a 1366×768 screen: the comparison plots of <em>Costs</em>, <em>Costs total</em>
+  and <em>Costs discounted</em> (were 8 or 10 inches), <em>NodeGroup inflow</em> (8) and the horizon total of <em>NodeGroup
+  dispatch</em> (12). Their PNG files are shorter; a project's own copy of the plot settings keeps its values.</li>
+<li><strong>NodeGroup indicators: one page per node group, two columns of four.</strong> The time-series <em>NodeGroup indicators</em>
+  plots (hourly and weekly) draw each node group in its own file, named and titled with the node group, its eight
+  indicators in two columns of four rows without a legend (a comparison keeps one line and a legend entry per
+  scenario). They had three columns and the node groups as lines of one file. In the Result viewer the page stays
+  in one piece (<code>fixed_layout</code>): it shrinks to fit, then scrolls.</li>
+<li><strong>A <code>unit__node__profile</code> without its own <code>profile_method</code>, in a database started from the examples of FlexTool
+  3.41 - 4.1, is an upper limit.</strong> Those databases had no default for it, so such a profile was not applied; the
+  upgrade now gives it the default <code>upper_limit</code> that every other database has (see Fixes).</li>
+<li><strong>CO2 emissions are reported for every node group, and per period for the whole model.</strong> The group CO2 table
+  (<code>CO2_d_g</code>, <code>group_CO2__d.csv</code>, the group's <code>CO2_annualized</code> in the results database, the plot "Emissions CO2 per
+  nodeGroup") had only the groups with a CO2 price or cap; it now has every group with node members. The emissions
+  of a fuel count in the groups of the node the fuel leaves, as before, so a group without such a node has none. A
+  new table <code>CO2_d</code>
+  (<code>co2__d.csv</code>, the <code>model</code> entity's <code>CO2_annualized</code>) and the plot "Emissions CO2 whole model per period" give the
+  annual CO2 of the whole model in each period. Both plots draw one bar per period (the group plot a subplot per
+  group) instead of stacking the periods' annual values into one bar. The model and the CO2 costs do not change: only
+  groups with a CO2 price or cap have a CO2 cost.</li>
+<li><strong><code>separate_dispatch</code> is a two-stage market design.</strong>  The upgrade to data version 88 makes every solve with
+  <code>dispatch_realization_method</code> <code>separate_dispatch</code> a market design, in the alternative that had the method: its
+  <code>solve_mode</code> is <code>market_design</code> and its <code>market_stages</code> are two new solves, <code>&lt;solve&gt;_uc</code> (the stochastic stage,
+  <code>dispatch_realization_method</code> <code>within_solve</code>, <code>fixes</code> <code>online</code> → the new group <code>fix_in_uc</code>) and <code>&lt;solve&gt;_dispatch</code>
+  (the realization, <code>within_solve</code>); both copy every other value of the solve in every alternative.  The group
+  <code>fix_in_uc</code> holds the units and connections that had a <code>startup_method</code> <em>linear_fix_in_uc</em> or <em>integer_fix_in_uc</em>,
+  active in each alternative where they had it (an entity alternative), so in every scenario it holds the units
+  whose units online the realization kept.  A single (non-rolling) solve becomes the same design with single-solve
+  stages: a stage with <code>solve_mode</code> <code>single_solve</code> decides once, at its first time step, with one roll over the rest
+  of the design's time; as in a single solve, its <code>realized_periods</code> are what it decides for good (its ties and
+  fixes end with them) and the periods after them its look-ahead (new).
+  The results are the same as before, roll by roll: the stochastic stage's roll k is the old solve (1) of roll k, the
+  realization stage's roll k the old realization roll (<code>&lt;solve&gt;__realized_dispatch_roll_k</code> is now
+  <code>&lt;solve&gt;_dispatch_roll_k</code>), except that the minimum up and down time rows between two fixed time steps are left
+  out (market stages do that; the fixing stage respected them) and that a solution with the same cost may differ
+  where it is not unique (with storage, a roll can then hand a different state to the next roll, whose objective
+  changes).  As before, the realization's results are the run's; the stochastic stage adds its units online
+  (and, as an LP, its prices) to the new market stage tables.  On an investment solve, where <code>separate_dispatch</code> did nothing (warning W-0640, now retired), and on a
+  solve that contains solves, where it stopped the run, it becomes <code>within_solve</code>.  The upgrade prints each
+  solve it changed.  Notice W-0636 (4.7.0, about the first solve of <code>separate_dispatch</code>) is retired with the method.</li>
+<li><strong><code>startup_method</code> <em>linear_fix_in_uc</em> and <em>integer_fix_in_uc</em> are now <em>linear</em> and <em>integer</em>.</strong>  Outside a
+  <code>separate_dispatch</code> solve they acted only in a realization solve: one that FlexTool adds after a single
+  <code>within_solve</code> solve with a <code>realized: yes</code> branch, after a rolling <code>within_solve</code> solve in a model with delayed
+  units, or after a stochastic investment solve, or one you declare after a stochastic solve.  The upgrade makes the
+  first two the market design of a <code>separate_dispatch</code> solve (in the alternatives with <code>within_solve</code>; a solve that
+  invests, contains solves, is contained in one or has a realization solve you declared stays as it is): the
+  stochastic stage <code>&lt;solve&gt;_uc</code> fixes <code>online</code> of
+  the group <code>fix_in_uc</code> and the realization stage <code>&lt;solve&gt;_dispatch</code> keeps it, so the realized results stay those of
+  4.7.  A rolling one's realization stage now looks ahead with the forecasts made at the end of each jump (the old
+  realization did not, only because of the delayed units; see the delay entry); its stochastic stage ties across the
+  forecasts only the units online of the group, where the old solve also tied storage, the other units online and
+  reserves, so where those ties mattered the committed units online, and the realized results, can differ.  The
+  realization of an investment solve, and one you declare, now keep only the investments and decide the units
+  online again with the realized data, as they already did for <em>linear</em> and <em>integer</em> units (note W-0588 says so);
+  the upgrade prints those units and the solves.  To keep a commitment made against the forecasts there, run a
+  market design after the investment solve (see "Commitment against the forecasts, then the realized dispatch" in
+  How to use stochastics).</li>
+</ul>
+<h3 id="new-features">New features</h3>
+<ul>
+<li><strong>Database extensions: a new database can leave out the parts of the data structure it does not use.</strong> An
+  extension is a named part of the schema: <code>user_constraints</code> (the <code>constraint</code> class with its parameters and every
+  <code>constraint_*_coeff</code> parameter), <code>reserves</code> (the <code>reserve</code> and <code>upDown</code> classes, every <code>reserve__upDown__*</code>
+  relationship with its parameters, and the non-synchronous limits: <code>has_non_synchronous</code>, <code>non_synchronous_limit</code>,
+  <code>penalty_non_synchronous</code>, <code>is_non_synchronous</code>), <code>transfer_physics</code> (DC power flow: <code>reactance</code>,
+  <code>base_MVA</code>, <code>reference_node</code>, the group's <code>transfer_method</code> and <code>candidate_precapacity_to_avoid_big_m</code>; the
+  connection's <code>transfer_method</code> and <code>is_DC</code> are core), <code>stochastics</code> (the solve's <code>stochastic_branches</code>,
+  <code>dispatch_realization_method</code> and <code>invest_solve_branching_method</code>, the group's <code>include_stochastics</code>),
+  <code>complex_solves</code> (Benders decomposition: <code>decomposition</code>, <code>benders_*</code>, the group's <code>decomposition_method</code>;
+  representative periods: <code>representative_period_weights</code>, <code>representative_period_storage_window</code>,
+  <code>use_for_representative_periods</code>, the <code>*_blended_weights</code> storage binding methods; the detail reduction of a solve:
+  <code>reduce_unit_detail_method</code>, <code>reduce_system_detail_method</code>; rolling and nested solves are core, with the storage
+  and CO2 plans an upper solve hands down (<code>plans_to_lower_solve_periods</code>); the representative-periods tool installs it into a database that lacks it) and <code>complex_investments</code> (complex investments and
+  retirements: the <em>retire_…</em>, <em>invest_retire_…</em> and <em>cumulative_limits</em> methods, the retirement limits, the
+  cumulative capacities, <code>lifetime_method</code>, <code>end_of_life_method</code>, life extension, <code>net_salvage_value</code>, construction
+  lead time, <code>payback_time</code>, the age of existing capacity (<code>age_at_model_start</code>, <code>build_year</code> and the
+  <code>model</code> parameter <code>start_year</code>, with the parameter group <code>retirement</code>), every group investment limit with the group's <code>invest_method</code>, the capacity margin and the
+  energy margin; plain investment, <code>lifetime_technical</code> and the discount rates are core: without the extension,
+  capacity retires at the end of its <code>lifetime_technical</code> and the model decides how much new capacity to build, a
+  constant <code>existing</code> is new at the model start, and a period map of <code>existing</code> describes a fleet that declines
+  during the model horizon). <code>flextool-extensions new DB --core-only</code> (or <code>--extensions
+  NAME...</code>) creates a database without them, <code>flextool-extensions add DB NAME</code> adds one later and
+  <code>flextool-extensions list DB</code> shows which a database has. A database without an extension runs as one with it in
+  which none of its parameters has a value. A new database still has every extension unless it is created with
+  <code>--core-only</code> or <code>--extensions</code> (also on <code>python -m flextool.update_flextool.initialize_database</code> and
+  <code>flextool-read-matpower</code>, which always installs <code>transfer_physics</code>); upgraded databases and the examples have
+  every extension. The database records its
+  extensions as <code>flextool_extension:&lt;name&gt;</code> rows of its <code>metadata</code> table, and an upgrade changes only the extensions
+  a database has. An Excel export writes only the sheets of the parameters the database has and lists its
+  extensions; importing the workbook gives the database the same extensions, and installs an extension whose data a
+  workbook holds without listing it (the import log names it). A workbook from a FlexTool before 4.8.0 imports with
+  every extension. The AI assistant's input tools report a class or parameter of an extension the input source lacks
+  (<code>describe_parameter</code> names the extension of a parameter). In the GUI, <strong>Add → empty database</strong> and <strong>Add →
+  empty Excel</strong> ask which extensions the new file gets (every extension ticked), and right-click a <code>.sqlite</code> input
+  source → <strong>Database extensions…</strong> lists the database's extensions and adds the ticked ones. See "Database
+  extensions" in the terminal workflow and the GUI documentation.</li>
+<li><strong>Converting existing storages: <code>flextool-flatten-storages</code>.</strong> The upgrade keeps every old storage as a
+  <em>node_is_the_storage</em> storage. The new command converts the ones a built-in storage can carry exactly: a
+  storage node with one connection becomes a built-in storage on the other node, and so does one with a charging and
+  / or a discharging unit when the two units are one flow capacity (the same size, efficiency e each way: <code>efficiency</code>
+  e², and one unit's <code>efficiency</code> in full for <em>charge_only</em> / <em>discharge_only</em>). It writes a converted copy, never the database you give, and a
+  report of what it converted and why each other storage was not. Each scenario is checked, so the objective and
+  the dispatch stay the same. The report names any balance slack of the storage node that the built-in storage does
+  not have, and any penalty carried over from the node that differs from the storage's default. A storage node in
+  another unit than its node is not converted (the old efficiencies carry the unit conversion). A user constraint that ties invested power to invested
+  energy (as the FlexTool 2 importer and many 4.7 models write it) becomes <code>tie_energy_power_ratio_method</code>
+<em>tie_by_unit_size</em> when that is the same model. <code>--rename OLD=NEW</code> gives a converted storage a new name (after the
+  upgrade it has its old storage node's name). In the copy, the converted storages report in the storage tables
+  instead of the connection, unit and node tables. See
+  <a href="../reference/storages/#converting-existing-storages">Storages</a>.</li>
+<li><strong>The FlexTool window offers the conversion after the upgrade.</strong> When the window upgrades a database to data
+  version 85 and some of its storages would convert, it asks once: "N storages can be converted to built-in
+  storages", with <strong>Convert</strong>, <strong>Not now</strong> and <strong>Show report</strong>. Convert converts that database by the same rules
+  as <code>flextool-flatten-storages</code>, in one database transaction (all or nothing; the copy kept before the upgrade,
+  <code>&lt;name&gt;.v84.bak</code>, stays as it is), and writes the report beside it; Not now leaves it as it is and the question
+  does not come back (the command still converts it later). A test version of FlexTool converts its database test
+  copies itself, once, right after it upgrades them (a copy another program keeps busy at the next refresh), and
+  writes the summary to the log and the full report beside the copy; Excel test copies are not converted.</li>
+<li><strong>Built-in storages.</strong> A storage can now charge and discharge from its node by itself, through one flow capacity
+  and with one <code>efficiency</code>, instead of a storage node plus a unit or a connection. <code>storage_method</code> chooses how:
+  <em>round_trip_combined_limit</em> (the default: charge + discharge share the flow capacity in each step),
+  <em>round_trip_simultaneous_allowed</em> (each up to the flow capacity), <em>round_trip_exclusive_mip</em> (never both in one
+  step; an integer variable per step), <em>charge_only</em> or <em>discharge_only</em>. For the <em>round_trip_…</em> methods <code>efficiency</code>
+  is the round trip, √ of it lost each way; for <em>charge_only</em> / <em>discharge_only</em> it is lost in full on the one way.
+  Its sizes are <code>unit_size_energy</code> and <code>unit_size_flow</code>; the flow size is measured after the efficiency, at the
+  output of each direction (charge into the storage, discharge into the node), so a time-varying efficiency changes
+  only the draw. A 400 MWh battery with <code>unit_size_flow</code> 100 and <code>efficiency</code> 0.9025 delivers 100 MW to its node
+  while taking ≈ 105.3 MW from the storage, so it empties in ≈ 3.8 h; charging puts 100 MW in and draws ≈ 105.3 MW.
+  The storage's <code>availability</code> is the availability of its flow (power) capacity: the limits of <code>storage_method</code> use
+  <code>availability</code> × the flow capacity. It does not limit the energy capacity: stored energy stays stored while the
+  storage cannot charge or discharge (availability 0.5 on a 50 MW, 100 MWh storage: at most 25 MW in a step, and
+  the whole 100 MWh usable). New storage parameters: <code>efficiency</code>, <code>unit_size_flow</code>, <code>invest_cost_flow</code>,
+  <code>fixed_cost_flow</code>, <code>other_operational_cost</code> with <code>other_operational_cost_method</code> (which directions pay it), <code>inflow</code>
+  with <code>penalty_down</code> (spill, default 0) and <code>penalty_up</code> (default 10000) — a storage has a slack only on the side its
+  inflow needs — and <code>is_non_synchronous</code>. Without <code>invest_cost_energy</code> energy and flow are one plant, invested and
+  retired together and priced by the flow costs; with it, the flow is invested and retired on its own only when it
+  has its own <code>invest_cost_flow</code> (note W-0314 says which; fixed costs do not decide). On a node in a group with
+  stochastics, <code>new_stepduration</code> or a decomposition region the storage goes with its node (tied across forecasts,
+  the coarse step, the node's region); the group's other roles see only the node. Its <code>inflow</code> counts in the
+  representative-period selection as a storage node's would. Charging and discharging machines of their own sizes,
+  efficiencies or costs (a pump and a turbine, an electrolyser and a fuel cell) stay a <em>node_is_the_storage</em>
+  storage with a unit for each. See the Storages reference page.</li>
+<li><strong>Built-in storages: the energy / power tie and the flow capacities in user constraints.</strong> New storage parameter
+  <code>tie_energy_power_ratio_method</code>: <em>tie_by_unit_size</em> invests and retires energy and flow together in the ratio of
+  the unit sizes even when both parts have an invest cost (each cost applies to its part of the tied unit);
+  <em>not_tied</em> invests each part on its own. Without it the invest costs decide as before (note W-0314 says which
+  applies). The flow capacities of a built-in storage take user-constraint coefficients like the energy capacity:
+  <code>constraint_flow_capacity_coeff</code>, <code>constraint_flow_invested_capacity_coeff</code> and
+  <code>constraint_flow_retired_capacity_coeff</code>, for in-service, invested and retired capacity. Two constraints with energy − 8 × flow ≤ 0 and energy − 2 × flow ≥ 0 keep a
+  storage invested part by part between 2 and 8 hours; one with the flow coefficient alone caps it in MW.</li>
+<li><strong>A built-in storage in its own unit of measure.</strong> A built-in storage takes its own
+  <code>unit_of_measure</code> (e.g. kg of hydrogen on an electricity node in MWh) and <code>unit_conversion</code> (node units per storage
+  unit, e.g. 0.0333 MWh/kg; lossless, default 1). Its energy size, inflow, limits and per-unit prices are in the
+  storage's unit, and so is <code>unit_size_flow</code> per hour; the efficiency stays a dimensionless loss.
+  <code>other_operational_cost</code> is per storage unit, and
+  a group's investment, retirement and cumulative limits count each storage in its own unit (warning W-0107 when the
+  members' units differ). A different unit without <code>unit_conversion</code>, or a <code>unit_conversion</code> without <code>unit_of_measure</code>,
+  is warning W-0317; on a <em>node_is_the_storage</em> storage <code>unit_conversion</code>, or a <code>unit_of_measure</code> other than its node's,
+  is an error. Its results are in the unit where each is measured (state, charge, capacities in the storage's unit;
+  discharge and charge loss in the node's), labelled per column; <code>results.sqlite</code>
+  gets the storage's <code>unit_of_measure</code>. See the Storages reference page.</li>
+<li>
+<p><strong>Results of a built-in storage.</strong> New tables <code>storage_flow__dt</code> / <code>storage_flow__d</code> (charge, discharge, the
+  losses each way, self discharge), <code>storage_flow_capacity__d</code> and <code>slack__upward__storage__dt</code> /
+  <code>slack__downward__storage__dt</code> (and <code>__d</code>); its flow-side costs are in <code>cost_storage_*</code>. Its node's balance
+  (<code>node__dt</code>) shows it as <em>From storages</em> / <em>To storages</em>, a node group's dispatch as <em>from_storage</em> /
+  <em>to_storage</em> under the storage's name; <code>results.sqlite</code> has the storage parameters <code>flow_t</code>, <code>flow_capacity</code>,
+  <code>slack_up_t</code> and <code>slack_down_t</code>. Its reserve is under its name in the process reserve tables and in
+  <code>results.sqlite</code> as <code>storage__reserve__upDown</code>. A
+  <em>round_trip_simultaneous_allowed</em> storage with <code>efficiency</code> 1 and no variable
+  cost uses one signed flow variable internally (a smaller model, the same results). The result viewer plots the
+  flows at the node with the other flows (<em>Storage flows</em>, as the unit flows: the storages stacked, discharge above
+  zero and the charging draw below it, from the new tables <code>storage_node_flow__dt</code> / <code>storage_node_flow__d</code>) and the
+  flow capacity with the other capacities (<em>Storage flow capacity</em>), so a battery converted from a storage node
+  behind a connection shows its charge and discharge there instead of in the connection flow plots; the flows with
+  their losses are the <code>debug</code> plot <em>Storage flows and losses</em>.</p>
+</li>
+<li>
+<p><strong>Profiles and user constraints on a built-in storage's charge and discharge.</strong> <code>storage__profile</code> gets
+  <code>profile_target</code>: <em>state</em> (the default, as before), <em>charge</em> (measured into the storage) or <em>discharge</em> (measured
+  at the node), each a share of the flow capacity × <code>availability</code>. New storage parameters
+  <code>constraint_charge_coeff</code> and <code>constraint_discharge_coeff</code> put the charge and the discharge in user constraints
+  (the charge in the storage's unit of measure per hour). In the capacity margin a built-in storage counts by its
+  flows, as a storage node behind a unit or a connection: its discharge helps cover the demand, its charging adds to
+  it. See the Storages reference page.</p>
+</li>
+<li><strong>Reserves from a built-in storage.</strong> New class <code>reserve__upDown__storage</code> (reserve, upDown, storage; the
+  reserve is at the storage's <code>storage__node</code> node) with <code>max_share</code>, <code>reliability</code>, <code>increase_reserve_ratio</code> and
+  <code>large_failure_ratio</code>, as for units.
+  Upward reserve is the free discharge capacity plus the charging the storage can stop; after the reserve is used,
+  charge and discharge stay within the storage's flow capacity (<em>round_trip_combined_limit</em>) or in one direction
+  (<em>round_trip_exclusive_mip</em>); its charge or discharge profile limits what its reserve may add to that flow. A
+  <em>node_is_the_storage</em> storage takes its reserves from its node's
+  units and connections (an error otherwise). <code>reserve_duration</code> applies through the stored energy. See the
+  Reserves reference page.</li>
+<li>
+<p><strong>Built-in storages in flow groups.</strong> New class <code>flowGroup__storage</code> (flowGroup, storage): the storage's net flow
+  at its <code>storage__node</code> node is a member of the flow group as a connection's flow is (discharge into the node
+  positive, charging draw from it negative), with every flow limit and compliance fee of the group
+  (<code>max_instant_flow</code>, <code>min_instant_flow</code>, the cumulative and window limits). With <code>flow_aggregator</code>
+<em>dispatch_plots_only</em> or <em>both</em> the storage's charge and discharge columns in a node group's dispatch become the
+  flow group's band; without a flow group each storage keeps its own columns. A <em>node_is_the_storage</em> storage
+  cannot be a member (an error): put the flows of its units and connections in the group instead
+  (<code>flowGroup__unit__node</code>, <code>flowGroup__connection__node</code>). Excel sheet <code>flowGroup_storage</code>.
+  <code>flextool-flatten-storages</code> turns a converted connection's (or both units') flows at the storage's node in a flow
+  group into <code>flowGroup__storage</code>. See the Flow groups reference page.</p>
+</li>
+<li>
+<p><strong>Example scenarios with built-in storages.</strong> The example database (<code>examples.sqlite</code> and its Excel template) has
+  <em>wind_battery_round_trip</em> (a 400 MWh, 100 MW built-in battery with <code>efficiency</code> 0.9025) and
+  <em>wind_hydrogen_round_trip</em> (a built-in hydrogen tank in kg, charged and discharged up to 1500 kg/h, <code>efficiency</code>
+  0.35); the storage
+  how-to describes both. The other examples keep their <em>node_is_the_storage</em> storages, so their results stay as in
+  4.7.</p>
+</li>
+<li><strong><code>storage_nested_method</code> <em>follow_quantity</em>.</strong> The lower solve's storage level at each horizon end is at least the
+  upper solve's planned level; each MWh below it costs the new <code>storage_nested_shortfall_penalty</code> (CUR/MWh, constant
+  or per period; empty: half the <code>penalty_up</code> of the storage's node, note W-0646, warning W-0647 when a value is at
+  or above it). A hard floor keeps the level at the plan at the end of the model, and at each period end for
+  storages bound over periods; the storage's upward balance slack fills a floor it cannot reach (a built-in storage
+  gets that slack on its state node; a storage whose node has none is a configuration error before the upper solve
+  runs). Works below any upper
+  solve, with the level plan of a representative-period solve or the level of another solve.</li>
+<li><strong>Result table <code>storage_plan__dt</code></strong> (MWh): the plan's target or floor at each horizon end and period end of the
+  lower solves, the level reached, the shortfall and the part clipped to the capacity; the run log names each
+  sub-solve that ends below the plan. <code>storage_state_rp__dt</code> now also holds the periods a solve hands plans for, so
+  the plan of an investment solve can be plotted against the dispatch (default plot "Storage plan of an upper
+  solve"). Note W-0649 names long-duration storages (at least 168 h of storage) left without a plan in a rolling
+  solve below a solve with representative periods.</li>
+<li><strong>CO2 limits of a rolling solve from the plan of the solve that contains it.</strong> New group parameter
+  <code>co2_max_nested_method</code>: <em>evenly_over_time</em> (default, today's rule) gives each roll the part of <code>co2_max_period</code> /
+  <code>co2_max_total</code> its horizon reaches by hours, minus what earlier rolls emitted; <em>cap_from_upper_level</em> gives it the
+  CO2 that the containing solve planned up to the roll's horizon end, plus that solve's unused allowance spread by
+  hours, minus what earlier rolls emitted, for the periods of that solve's <code>plans_to_lower_solve_periods</code>. A rolling
+  dispatch below a full-year solve then uses the budget where the year's emissions fall, not evenly over the hours.
+  A rolling solve without such a plan keeps the hours share (warning W-0650); a containing solve with representative
+  periods, or a rolling one, cannot hand the plan (a configuration error). A nested solve whose <code>co2_max_total</code>
+  follows the plan need not see every period of the model; the solve that contains it still must. Result table
+  <code>group__co2_plan__period__t</code> (group "9. extras"): the planned and realised cumulative CO2 and each roll's limit.</li>
+<li><strong>Compliance fees on user constraints.</strong> <code>fee_above</code> and <code>fee_below</code> on a <code>constraint</code> put a price [CUR per unit
+  of the constraint] on its left-hand side going above, or staying below, the <code>constant</code>. On a side the <code>sense</code>
+  makes hard, the limit becomes soft: for example an alternative compliance payment per MWh of shortfall of a
+  renewable portfolio standard. On the free side the fee prices the deviation from a target (the row becomes an
+  equality). The fee is per hour on a row per time step and per year on a period row (<code>period_total</code>, or capacity
+  terms only); it takes a constant, a period or time map, or a fee ladder of tiers (<code>tier</code> → <code>price</code>,
+  <code>quantity</code>) whose prices do not decrease. The new result tables <code>constraint_fee_dt_cstp</code> / <code>constraint_fee_d_cstp</code>
+  give the deviation and its fee per constraint, side and tier, and the cost tables get the lines
+  <code>user constraint fee</code> / <code>user constraint period fee</code> in a run with a fee. In an Excel workbook a constant, period
+  or time fee is on the <code>constraint_sense_c</code> / <code>_p</code> / <code>_t</code> sheets, a period + time fee (when the database has one)
+  on <code>constraint_sense_s_fee_above</code> / <code>_fee_below</code> and a fee ladder on <code>constraint_fee_above</code> /
+  <code>constraint_fee_below</code>. Reference: User constraints, "Compliance fees".</li>
+<li><strong>Compliance fees on flow-group limits.</strong> <code>fee_above_max_cumulative_flow</code>, <code>fee_below_min_cumulative_flow</code>,
+  <code>fee_above_max_instant_flow</code> and <code>fee_below_min_instant_flow</code> on a <code>flowGroup</code> [CUR/MWh] let the net flow go
+  beyond the limit at a price per MWh of violation: a take-or-pay contract, a soft import or export cap. They take a
+  constant, a period map or a fee ladder (the instant fees also a time map); a ladder tier's <code>quantity</code> is in MW (of
+  average flow on a cumulative limit). With a fee on a cumulative limit each period pays for its own violation and
+  the whole-model limit of a constant is not added on that side. In a rolling solve or a chain of solves each roll
+  prices the violation of the period so far, against the carried realized flow, and the fee in the results is settled
+  once from the realized flow of the period (a run that ends partway through a period settles pro rata). New result
+  tables <code>flowGroup_fee_dt_glstp</code> / <code>flowGroup_fee_d_glstp</code> and the cost lines <code>instant flow fee</code> /
+  <code>cumulative flow fee</code> in a run with such a fee. In an Excel workbook a number fee is on the <code>flowGroup_c</code> / <code>_p</code>
+  / <code>_t</code> / <code>_s</code> sheets and a fee ladder on <code>fg_fee_above_max_cumul</code>, <code>fg_fee_below_min_cumul</code>,
+  <code>fg_fee_above_max_inst</code> and <code>fg_fee_below_min_inst</code>. Reference: Flow groups, "Compliance fees".</li>
+<li><strong>Compliance fees on profiles.</strong> <code>fee_above</code> and <code>fee_below</code> on <code>unit__node__profile</code>, <code>connection__profile</code> and
+  <code>storage__profile</code> (state, charge or discharge) price the flow or the storage going above, or staying below, the
+  profile × availability × capacity; the <code>profile_method</code> still says which sides are hard. <code>fee_below</code> on an
+  <em>upper_limit</em> profile is a curtailment cost [CUR/MWh]: it scales with the capacity in service (so it curbs
+  investment in capacity that would only be curtailed), counts reserve held in the headroom as curtailment, and adds
+  no variable or constraint to the model. A fee on a hard side makes the profile soft; on a <em>none</em> profile the fees
+  make a soft target, such as a reservoir rule curve (CUR/MWh per hour on a storage state). Constants, period and
+  time maps and fee ladders are accepted, as for the user constraints. New result tables <code>profile_fee_dt_eefstp</code> /
+  <code>profile_fee_d_eefstp</code> and the cost line <code>profile fee</code>. In an Excel workbook a number fee is on the class's
+  <code>_c</code> / <code>_p</code> / <code>_t</code> / <code>_s</code> sheets (<code>unit_node_profile_c</code>, ...) and a fee ladder on <code>unit_node_profile_fee_above</code> /
+  <code>_fee_below</code>, <code>connection_profile_fee_above</code> / <code>_fee_below</code> and <code>storage_profile_fee_above</code> / <code>_fee_below</code>.
+  Reference: Units, "Compliance fees on profiles".</li>
+<li><strong>Compliance fees on CO2 caps.</strong> <code>fee_above_co2_max_period</code> and <code>fee_above_co2_max_total</code> on a <code>group</code>
+  [CUR/tCO2] let the group emit above <code>co2_max_period</code> / <code>co2_max_total</code> at a price per tonne, as under an emission
+  trading system with an excess-emission penalty: the model cuts emissions where that costs less than the fee and
+  pays the fee on the rest, so the reported CO2 price is at most the fee. The period fee takes a constant, a period
+  map or a fee ladder (tier quantities in tCO2/a), the total fee a constant or a ladder (tCO2); no time series. The
+  two caps are separate limits, each priced by its own fee. In a rolling solve or a chain of solves each roll prices
+  the excess so far against the carried realized emissions, and the fee in the results is settled once from the
+  realized emissions (pro rata in a run that ends partway); with <code>co2_max_nested_method</code> <em>cap_from_upper_level</em> the
+  fee prices the lower rolls' rows whatever their limit from the plan. New result table <code>group_fee_d_glstp</code> and the
+  cost line <code>CO2 fee</code> in a run with such a fee. In an Excel workbook a number fee is on the <code>group_c</code> / <code>group_p</code>
+  sheets and a ladder on <code>group_fee_above_co2_max_period</code> / <code>group_fee_above_co2_max_total</code>. Reference: Groups,
+  "Compliance fees on the CO2 caps".</li>
+<li><strong>One page on compliance fees.</strong> The new Concepts page "Compliance fees" explains what the fees of all limits share
+  (hard, free and priced sides, fee ladders, special values, duals capped at the fee, the settlement of carried limits
+  in rolling runs) and links to each family's reference. The AI assistant's slack summary lists the compliance fees of
+  a run (<code>compliance_fees</code>: the fee tables and the fee cost lines) apart from the slack penalties.</li>
+<li><strong>Stochastic commodity price.</strong> <code>commodity.price</code> takes a stochastic-time value (a map over branch, analysis_time
+  and time), like <code>other_operational_cost</code> and the other stochastic-time parameters. When a node of the commodity is
+  in a group with <code>include_stochastics</code>, every forecast pays its own branch's price, at every node of the commodity;
+  otherwise every forecast pays the price of the branch marked <code>realized: yes</code>. The checks of the other
+  stochastic-time values apply (a forecasts-only fan needs a value for every forecast or none, and a realized branch
+  for a commodity outside such a group; the forecasts must cover the horizon). Fuel-price uncertainty no longer has to be given as
+  <code>other_operational_cost</code> on each unit that burns the fuel.</li>
+<li><strong>Storage balance windows.</strong> <code>storage_balance_window</code> [hours] on a <code>storage</code> makes its state at the end of each
+  window of that many hours equal its state at the start of the window: a heat store or a demand-response storage
+  that cycles every day, a storage that returns to its level every week, on top of <code>storage_binding_method</code>. On a
+  <code>group</code> it acts on the summed state of the group's storages (<code>group__storage</code>): one storage may end a window
+  lower and another higher. Windows run from the first step of the timeline or, on a timeline of date-time steps, from midnight
+  (a multiple of 24 h) or Monday 00:00 (a multiple of 168 h); a gap in the timeline ends a window, each forecast of
+  a stochastic solve has its own windows along its path, and a rolling solve or a chain of solves continues a window
+  that an earlier solve began from the state at its start. Constant or period; a window boundary inside a time
+  step, a roll that does not see the end of a window it realises a part of, date-time step names that jump by other
+  than whole days (whole weeks) under a day- (week-) aligned window and <em>bind_intraperiod_blocks</em> are errors.
+  Reference: Storages, "Windows".</li>
+<li><strong>Window flow limits.</strong> <code>max_window_flow</code> / <code>min_window_flow</code> [MW] with <code>flow_window</code> [hours] on a <code>flowGroup</code>
+  limit the average net flow into the group over each window (a weekly minimum release under an annual budget, a
+  daily nomination under a yearly contract), on top of the cumulative and instant limits. The value at a window's
+  first time step applies to the whole window, so a time series gives each window its own value (<code>inf</code> at the first
+  hour of the weekend days: a weekday-only limit). The windows are placed as the storage balance windows; a rolling
+  solve or a chain of solves counts what earlier solves realised of a window. A limit without its window length, or
+  the other way round, is an error naming the group. Reference: Flow groups, "Window flow limits".</li>
+<li><strong>User constraints per window.</strong> <code>constraint_period_method</code> <em>window_total</em> with <code>constraint_window</code> [hours] writes a
+  user constraint once per window over the window's total: flows in MWh, units online in unit-hours, capacity terms
+  times the window's hours (so "at most 16 full-load hours a day" is one constraint), in plain hours without
+  annualisation. Its <code>constant</code> is per window and may be a time series (the value at each window's first step). A
+  state coefficient or a compliance fee on such a constraint is an error. Reference: User constraints, "Window total".</li>
+<li><strong>Max holding time of a storage.</strong> <code>storage_max_advance_time</code> and <code>storage_max_delay_time</code> [hours] on a <code>storage</code>
+  limit how long a load-shifting storage (demand response, a pre-heated building) holds energy away from its
+  baseline, <code>storage_state_reference_value</code> × the energy capacity: the state above the baseline is at most what
+  entered the storage in the last <code>storage_max_advance_time</code> hours (load moved earlier) and the state below it at
+  most what left it in the last <code>storage_max_delay_time</code> hours (load moved later), so each shifted unit comes back
+  within its time. Either may be given alone. The storage starts at its baseline and ends at it at the end of each
+  cycle of its <code>storage_binding_method</code>; rolling solves and chains of solves hand on the recent history, stochastic
+  forecasts hold their own windows, a step partly inside the hours counts with its share and <code>self_discharge_loss</code>
+  is accounted for. On a <code>group</code> the limits act on the summed states of its storages (<code>group__storage</code>). A storage
+  that can charge and discharge in the same step is warned about (W-0667): <em>round_trip_combined_limit</em> (the default)
+  or <em>round_trip_exclusive_mip</em> keep shifted energy from waiting longer. Errors: no or a time-varying baseline, a fixed start or
+  end, <em>bind_intraperiod_blocks</em> and the <em>_blended_weights</em> methods, a holding time shorter than a time step, a
+  storage balanced per coarse step or used as a start-up input, and a roll whose horizon ends less than the holding
+  time after its last realised step (with no return to the baseline in between). Where the state runs from one
+  period into the next (<em>bind_forward_only</em>, <em>bind_within_solve</em>) and the baseline differs between them (a
+  per-period reference value, a capacity change, an investment), the state moves with the baseline at the first step
+  of the next period. The
+  demand response how-to has a new scenario <em>dr_shift_holding</em>. Reference: Storages, "Max holding time".</li>
+<li><strong>Market simulation: day-ahead, intraday and real-time stages in one run.</strong>  A solve with <code>solve_mode</code>
+<code>market_design</code> (extension <em>complex solves</em>) runs a sequence of market stages on one clock: each stage is a rolling
+  solve that decides at its own times, with its own horizon, time resolution and forecasts, and fixes the units
+  online, the reserve awards or the flows of the groups it names for a fixing window after a lead time; every later
+  stage holds those fixes, lowered to its own data where it cannot meet them, and the last stage, the realization,
+  dispatches the system with them.  Every stage starts from the realized state.  Stages may be stochastic, and the
+  realization can release the held reserves.  The schedules each stage fixed, each stage's prices and the
+  realization's imbalance against the schedule are new result tables, and the cost of the fixes a stage could hold
+  only in part is in the cost tables.  <code>dispatch_realization_method</code> <code>separate_dispatch</code> is now such a design (see
+  Behaviour changes).  How to: "How to simulate day-ahead, intraday and real-time markets" (Solve sequences); the
+  entries below give the details.</li>
+<li><strong>Results of the market stages.</strong>  A run with a market design writes <code>market_online__dt</code>, <code>market_flow__dt</code> and
+  <code>market_reserve__dt</code> (what each stage fixed, as decided, on the design's time steps), <code>market_prices__dt</code> (each
+  stage's node prices over its fixing windows; none for a stage with integer variables, a stochastic stage's
+  probability-weighted over its forecasts) and <code>market_imbalance_online__dt</code> / <code>_flow__dt</code> / <code>_reserve__dt</code> (the
+  realization minus the last fixed value at each realized time step).  Where the fixing windows of a stage overlap,
+  its latest roll's value holds (a price: none where that roll has no shadow prices).  A later stage's price is the cost of re-dispatching with the earlier fixes, not an
+  imbalance price.  The cost tables gain the lines <em>flow fix slack penalty</em> and <em>reserve fix slack penalty</em> (only in a
+  run that used such a slack), so they add up to the objective of the realization.  Not in the results database or
+  the result viewer.</li>
+<li><strong>Market stages: the data of a market design (day-ahead, intraday, real time).</strong> A solve with the new
+  <code>solve_mode</code> <code>market_design</code> lists its stages in <code>market_stages</code>, in the order they run at one clock time; the
+  last stage is the realization.  A stage is a rolling solve (<code>rolling_solve_jump</code> is its decision interval,
+  <code>rolling_solve_horizon</code> its look-ahead) with the new <code>decision_offset</code> (hours from the first step of the market
+  design to its first decision), <code>lead_time</code> (from a decision to the delivery it fixes), <code>fixing_duration</code> (how long
+  the fixes hold; no value means the jump) and <code>fixes</code> (a map from decision type <code>online</code>, <code>reserve</code> or <code>flow</code> to a
+  group name or <em>all</em>).  The input is checked when it is read: the decision intervals of the stages nest, a stage's
+  horizon covers its lead time and fixing window, the fixing windows leave no gap, the realization has no lead time
+  and fixes everything, and a stage is not in <code>model.solves</code>, contains no solves, decides no investments and runs on
+  no representative periods.  In Excel, <code>market_stages</code> is on the <code>solve</code> sheet, the timing on <code>rolling_parameters</code>
+  and the fixes on the new sheet <code>solve_fixes</code>.</li>
+<li><strong>Market stages run on one clock.</strong> A market design runs the rolls of its stages in the order of their decision
+  times (hours from the first step of the design solve; at one time, in <code>market_stages</code> order).  Each roll starts
+  from the realized state — the storage levels, units online, ramps and minimum up / down times the realization
+  left — never from a stage's own earlier plan, and the results are the realization's.  A stage needs its own
+  <code>period_timeset</code> on the design's time steps (with its own <code>new_stepduration</code>, a timeset of its own), no
+  <code>rolling_duration</code> (the design solve's <code>rolling_duration</code> ends the design's time, as it ends the rolls of a rolling
+  solve) and decision times at starts of its time steps; the realization needs its <code>realized_periods</code>.
+  A market design contained in another solve is refused for now; inside an investment solve the error names both
+  solves (an investment solve decides only investments: run the market design after it in <code>model.solves</code>).</li>
+<li><strong>Market stages fix units online and flows for the later stages.</strong> After each roll of a stage other than the
+  realization, the units online (<code>fixes</code> <code>online</code>) and the flows (<code>flow</code>) of the units and connections of the group it
+  names (by <code>group__unit</code> and <code>group__connection</code>; <code>all</code>: every one) hold for its fixing window — from its decision
+  plus <code>lead_time</code> for <code>fixing_duration</code> hours — in every later roll of any stage, which keeps them as equalities.
+  The flows fixed are those into a node (a unit's outputs, both directions of a connection; a unit without an output:
+  its inputs), so storage follows from its fixed charge and discharge.  Stages with other step lengths share the
+  fixes by the duration-weighted mean over each step (energy is kept; a unit with integer start-ups takes the nearest
+  whole count); a step only partly inside a fixing window is not fixed.  A stage with <code>decomposition</code> <code>benders</code> is
+  refused.</li>
+<li><strong>A fix a later market stage cannot meet is lowered to its data.</strong>  Before a stage roll is solved, each fixed flow
+  and units online is lowered, per entity and time step, to what that stage's own data allow, keeping its sign: a
+  flow to its capacity times <code>availability</code> or to its profile limit (a lower wind forecast), the units online to the
+  units available (an outage), and where a unit's fixed flow is below the <code>min_load</code> of its fixed units online, the
+  units online to those the flow keeps running and the flow to what they produce (also where a fixed output is below
+  its <code>capacity_min_coeff</code> share of that minimum).  A flow fix below a <code>lower_limit</code> or <code>fixed</code> profile is released.
+  A lowered fix stays lowered for the later stages; the run log lists each one (note W-0599).  Ramp limits and
+  minimum up / down times between two fixed time steps are not enforced; they apply where a fixed time step meets a
+  free one.</li>
+<li><strong>A storage follows its fixed flows only as far as its level allows.</strong>  A stage starts from the realized storage
+  level, so before a roll is solved the level of each storage whose charge or discharge is fixed is followed forward
+  (inflow, self-discharge and efficiencies included): a fixed discharge that would take it below its minimum (a
+  charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides
+  freely, or several fixed flows could be lowered, the flow and online fixes of the storage's units and connections
+  are released for the rest of their fixing window.  The run log lists them (note W-0599).</li>
+<li><strong>A fix that a stage still cannot hold costs the node's penalty.</strong>  What the lowering does not see (a user
+  constraint, a flow group limit, a connection capacity shared with other flows, a storage's end level) may still
+  conflict with a fixed flow.  The stage then moves that flow from the fix towards zero, never past it (nor below the
+  minimum load of fixed units online), and pays for the difference at the <code>penalty_up</code> of the node the flow feeds (<code>penalty_down</code> of the node a unit without an output
+  takes from) — no new parameter.  The run log lists each such fix with what was held (note W-0700).</li>
+<li><strong>Market stages fix reserve awards; the realization can release them.</strong> <code>fixes</code> <code>reserve</code> fixes the reserve each
+  unit or connection of the group holds (per reserve, direction and node) for the later stages, which hold the award
+  whatever their own requirement: more than they need is still held, and a higher requirement is met by the other
+  providers or left short.  An award is lowered to what the unit can hold in the stage (<code>max_share</code> of its capacity
+  times <code>availability</code>, note W-0599); one the stage still cannot hold (because of the flow or units online it also
+  holds, a ramp limit, a storage's energy) costs the reserve's <code>penalty_reserve</code> for the difference (note W-0701).
+  The new reserve parameter <code>realization_release_method</code> (extension <em>reserves</em>; <code>keep</code> by default) set to <code>release</code>
+  makes the realization drop the requirement and the awards of that reserve at its realized time steps, so the
+  capacity the earlier stages held back produces energy.  A ramp limit between two time steps whose flows are both
+  fixed still limits the reserve held on that flow (by the whole ramp room).  In Excel the parameter is on the new
+  sheet <code>reserve</code>.</li>
+<li><strong>Stochastic market stages.</strong>  A stage with <code>stochastic_branches</code> and <code>dispatch_realization_method</code> <code>within_solve</code>
+  solves forecasts (without a method it reads only its <code>realized: yes</code> branch, as any solve).  Each roll of a stochastic stage other than the realization
+  solves the forecasts made at its decision time and fixes only what they all share: what its <code>fixes</code> select (units
+  online, reserve awards, flows) is the same in every forecast from the decision to the end of its jump or of its
+  fixing window, whichever is later — no new parameter — while the rest (storage use, the units it does not fix) is
+  decided per forecast (also a flow with a <code>lower_limit</code> or <code>fixed</code> profile, and a time step an earlier fix holds
+  already).  A stochastic realization stage realizes each jump with the <code>realized: yes</code> branch and looks
+  ahead with the forecasts made at the end of the jump, at its own cadence; the fixes of the earlier stages hold in
+  each forecast.</li>
+</ul>
+<h3 id="improvements">Improvements</h3>
+<ul>
+<li><strong>Long parameter descriptions are laid out in lines.</strong> A description now starts with a one-line summary (its unit
+  first, as before), followed by one bullet line per option, method or case and short paragraphs, instead of many
+  sentences in one paragraph: all storage parameters (<code>storage_method</code> has one bullet per method) and the long
+  descriptions of units, connections, nodes, groups, solves and the other classes. Nothing is left out. The
+  database migration updates these descriptions in your database (data version 87); a description you edited
+  yourself is kept. The parameter catalogue shows the lines, the Excel input workbooks keep them in the
+  description row and the note on each parameter name, and the AI assistant's list of a class's parameters shows
+  each summary line. Spine Toolbox shows the text as one paragraph in its tooltips for now.</li>
+<li><strong>Parameter descriptions are short reminders.</strong> The parameter descriptions of the <code>storage</code>, <code>node</code>, <code>unit</code>,
+  <code>unit__inputNode</code>, <code>unit__outputNode</code>, <code>connection</code>, <code>connection__node</code>, <code>group</code>, <code>flowGroup</code>, <code>constraint</code>,
+  <code>commodity</code>, <code>model</code>, <code>timeline</code>, <code>timeset</code>, <code>solve</code>, profile and reserve classes now say in one line what the
+  parameter is (its unit first), followed by short bullets: how to use it, one bullet per option of a method, and the
+  allowed shapes last ("Constant or period."). Parameter and option names are in backticks, and a few key words are
+  in bold. The modelling details moved out of the descriptions into the reference pages of the documentation. The
+  parameter catalogue shows the formatting, and so do the Excel workbooks (next entry).</li>
+<li><strong>Excel workbooks show the formatting of parameter descriptions.</strong> In the parameter reference next to the data (a
+  wide, wrapped column) and the data dictionary (<code>python -m flextool.docs_build --xlsx</code>), the key words of a
+  description are bold, parameter and option names are in a monospace font (Consolas, one point smaller) and each
+  bullet line starts with "•". The description row of a data sheet shows only the unit bracket (<code>[MW]</code>, <code>[choice]</code>)
+  on one line, since a full description never fit the cell; the full description, as plain text, is in the note on
+  that cell and on the parameter name. Reading a workbook back is unchanged: the reader does not use the description
+  row.</li>
+<li><strong>The Project drop-down in the main window shows as many projects as fit on the monitor</strong> (it showed ten and
+  scrolled). It is sized each time it opens, so it follows the monitor, the window position and the font size;
+  at least ten rows when the screen is short.</li>
+<li><strong>Result viewer plots fit the plot area's height.</strong> The configured heights are maximums in the viewer, as the
+  widths already were: the subplot height of a line or area plot and the value axis of a vertical bar plot
+  (<code>base_length</code>), and the drawing area of the dispatch and ramp envelope plots, shrink until the plot fits without
+  a vertical scroll bar, to at least 2 inches; titles, labels, legends and bar thickness keep their size. When a
+  file's subplot rows do not fit even at 2 inches, the viewer shows it as pages of fewer rows (the File buttons step
+  through them), and a single row taller than the plot area scrolls. A plot never grows beyond its configured size,
+  and it is redrawn when a resize changes what fits. Horizontal bar plots keep their height (it comes from the
+  number of bars). A plot with the new setting <code>fixed_layout: true</code> keeps its <code>subplots_per_row</code> and all its rows on
+  one page (its subplots shrink to 2 inches, then the plot area scrolls). The PNG files keep the configured sizes.</li>
+<li><strong>Result viewer plot text is the size of the GUI text</strong> (it was a tenth larger), so the plots take about 10 %
+  less of the screen. The plots had grown with the GUI on Linux when the GUI text started to follow the desktop's
+  text scaling (Xft.dpi; 1.5 times larger at 144 DPI); their sizes in inches did not change.</li>
+<li><strong>The Result viewer shows every file of a plot split into files</strong> (<code>f</code> in <code>map_dimensions_for_plots</code>): each
+  member's pages follow the previous member's, titled with the member. It showed only the first member (e.g. the
+  first node group of <em>NodeGroup indicators</em> bars).</li>
+<li><strong>Main window keys work wherever the focus is.</strong> <strong>A</strong> selects all available scenarios (and focuses that list),
+  <strong>Space</strong> checks / unchecks the selected available scenarios, <strong>E</strong>, <strong>V</strong> and <strong>X</strong> work as before, from any
+  widget of the main window, not only from a list; a text field still gets the keys typed into it, a focused button
+  keeps Space, and Space in the Input sources or Executed scenarios list checks that list's rows. The <strong>Select all
+  [A]</strong> button selects all available scenarios. These keys no longer act from the result viewer or the Execution
+  jobs window (Ctrl-A still selects all rows of a focused list there). F9 adds the checked scenarios from
+  anywhere, as before.</li>
+<li>Grouped bar plots keep 0.04 inches between the groups of two categories and 0.02 inches between the bars of a
+  group; before, the bars of a group were a tenth of a bar apart and groups whose bars filled their row (e.g.
+  capacities with value labels) touched the next group.</li>
+<li>The Result viewer's Plots [P] list (single and comparison modes) has rows 20 % lower than before, at
+  every font size, so more plots fit on screen; the other lists keep their row height.</li>
+<li>A value axis with a fixed tick format (<code>axis_tick_format</code>, e.g. <code>'1,.0f'</code> of the <em>Curtailment amount</em> plots or
+  <code>'.0%'</code> of the shares) gets more decimals where the format would print the same label for different ticks: an
+  axis from 0 to 0.000002 MWh/h read 0, 0, 0, … and now reads 0.0000000, 0.0000005, …</li>
+<li><strong>The ramp envelope is one plot, drawn alike everywhere.</strong> The Result viewer's <em>Ramp envelope</em> view (Dispatch
+  mode, for a node or a node group) and the comparison's <code>ramp_envelope_*</code> plots stack the bands cumulatively, the
+  up bands above zero and the down bands below it, with units nearest zero, then storage, VRE and connections; the
+  demand ramp is a solid yellow line and the net-load ramp a dotted black one over them; the legend lists
+  Connections, VRE, Storage, Units, Demand ramp, Net load ramp. The colours (units brown, storage blue, VRE green,
+  connections pink, a band the same in both directions) are in the new plot settings section
+  <code>categories: ramp_envelope_bands:</code>; the earlier section <code>ramp_envelope</code> is no longer read, so colours a project
+  set there are replaced by the new ones (set them again under <code>ramp_envelope_bands</code>). The line plots <em>Node ramp
+  envelope</em> and <em>NodeGroup ramp envelope</em> of the <code>debug</code> plot set, which drew every band and ramp as its own line,
+  are removed: the Ramp envelope view shows the same tables.</li>
+<li><strong>A project's plot settings file without a colour section uses the bundled one.</strong> A <code>plot_settings.yaml</code> written
+  before a <code>categories:</code> section existed (for example <code>storage_flows</code> or <code>ramp_envelope_bands</code>) now takes that
+  section's colours and order from the bundled starting point in the PNG files and the result viewer, as the
+  <em>Colors, order…</em> dialog already showed them, instead of the default palette.</li>
+<li>The PNG files of stacked and line plots order their series as the result viewer does (the plot settings' order,
+  the others alphabetically after them), not alphabetically; and a shared value axis (<code>axis_bounds: shared</code>) of a
+  stacked plot with a subplot per item fits the stacks, not only the largest single series.</li>
+<li>The result viewer's Plots list shows the plot groups and plots by name only, without their numbers,
+  leaving the narrow column more room for the names. The order is the same.</li>
+<li>The hourly "Curtailment amount" plot is a stacked area plot of the units' curtailment, like the flow plots, instead
+  of one line per unit. The weekly average and the per-period plots are unchanged.</li>
+<li><strong>Windows: a ready-made Spine Toolbox + FlexTool zip with every release.</strong> Each GitHub release now carries
+  <code>FlexTool-&lt;version&gt;-SpineToolbox-&lt;toolbox version&gt;-win64.zip</code>: the latest Spine Toolbox release with this FlexTool
+  version and its own Python, nothing else to install. Unzip it anywhere and start <code>Flextool.bat</code>. The zip also has
+  the FlexTool GUI: start <code>FlexTool GUI.bat</code> (its projects are in the bundle's <code>flextool\projects</code> folder). See
+  "Install with Spine Toolbox".</li>
+<li>The version FlexTool shows (update dialog, messages, run notes, the assistant) is that of the code that runs, also
+  in a git checkout not reinstalled since, and a test build adds its tag, e.g. "4.8.0.dev0 (test build v85test)".</li>
+<li><strong>One message for all upgraded databases.</strong> When FlexTool upgrades several databases of a project at once, the
+  message list shows one message, "N databases were upgraded", listing each database with its data versions before
+  and after, followed by each database's behaviour notes, instead of one message per database. Dismissing it
+  dismisses it for all of them; a single upgraded database still gets its own "This database was upgraded" message.</li>
+<li><strong>Smaller UI font available, and a smaller default.</strong> UI settings → UI font size now offers 8 pt as well (8, 9,
+  10, 11, 12, 14 pt), and the default is 9 pt instead of 10 pt. A size you already chose is kept: an existing
+  <code>projects/projects.yaml</code> carries it, so only a new installation starts at 9 pt; pick 9 pt in the menu to switch.</li>
+<li><strong>Storage warnings and descriptions.</strong> Warning W-0318 names a storage that has values in the scenario and whose
+  node is active while the storage itself is not (it is left out of the model, as before). Note W-0319 names a
+  storage whose <code>storage_state_reference_value</code> has no effect, and why: its <code>storage_solve_horizon_method</code> is not
+  <em>use_reference_value</em>, <code>storage_start_end_method</code> <em>fix_end</em> or <em>fix_start_end</em> fixes the end, or its
+  <code>storage_binding_method</code> ties the end to the start (<em>bind_within_solve</em>, <em>bind_within_period</em>, <em>bind_within_timeblock</em>,
+  the cyclic <em>_blended_weights</em> methods and <em>bind_intraperiod_blocks</em>). The database
+  descriptions of <code>invest_cost_energy</code>, <code>lifetime_technical</code>, <code>payback_time</code>, <code>discount_rate</code>, <code>lifetime_method</code> and
+  <code>invest_method</code> of a storage name the storage's invest costs and limits (they still named a unit's or a node's),
+  and <code>storage_method</code> describes the limits of the built-in methods.</li>
+<li><strong>The how-tos, the tutorial, the guides and the developer docs describe the storage class.</strong> Storage parameters
+  are given on the storage (<code>unit_size_energy</code>, <code>number_of_existing_storages</code>, <code>invest_cost_energy</code>,
+  <code>storage_binding_method</code> ...), not on the node; old parameter and value names in the solve-sequence and
+  stochastics how-tos are corrected (<code>storage_start_end_method</code>, <em>use_reference_value</em>, <em>fixed</em> profiles).</li>
+<li><strong>The Excel templates follow an upgraded example database.</strong> When FlexTool sets up its runtime files (the FlexTool
+  window at start, <code>flextool-update</code>) and rebuilds a <code>templates/examples.sqlite</code> left by an earlier FlexTool,
+  <code>templates/example_input_template.xlsx</code> is rebuilt from it too (before, it was made only when missing, so a project
+  folder from 4.7 kept a workbook without the storage sheets).</li>
+<li><strong>The FlexTool window warns about an input database newer than this FlexTool.</strong> Opening a project or refreshing
+  its input sources shows a warning that names the database, its data version and this FlexTool's version, and
+  says to update FlexTool (once per database in a session). Before, the newer database was listed silently and
+  only its run failed. The database is left as it is and the other sources load as before.</li>
+<li><strong>Copies made by a FlexTool test version are not listed as input sources.</strong> A test version of FlexTool works on
+  copies of the input sources named with a test mark (<code>&lt;name&gt;.v85test.sqlite</code>, <code>&lt;name&gt;.v85test.xlsx</code>; any
+  <code>.v&lt;number&gt;test.</code> mark); the FlexTool window leaves those files out of a project's input sources and project
+  packages leave them out, so a test copy is never upgraded, edited, run or shared by mistake. Delete them when the
+  test is over. The Add dialog refuses a file whose name has such a mark and says why.</li>
+<li><strong>The Add dialog copies a template and names the copy.</strong> A new section "Copy from FlexTool template" opens the
+  file chooser in FlexTool's <code>templates</code> folder. It and "Copy existing FlexTool input file to the project" (was
+  "Copy an existing FlexTool 3.x input file to the project") have a New name field: a name typed there names the copy
+  of the one file chosen (the file's extension is kept), so a project can start from <code>time_settings_only.sqlite</code>
+  copied as <code>tutorial.sqlite</code>. Empty, every chosen file keeps its name, as before. The section titles are a point
+  smaller and bold, with a line (visible in the dark theme too) and the same space between the sections.</li>
+<li><strong>The how-to pages and Reading results match FlexTool 4.8 and their example databases.</strong> Scenario, group, class,
+  parameter and result table names are corrected (for example <em>coal_co2_price</em> / <em>coal_co2_limit</em>, <code>group__node</code>,
+  <code>penalty_up</code>, <code>peak_inflow</code>, <code>scale_to_annual_flow</code>, <code>group: sum_flow_t</code>, <code>unit_invest_marginal__d</code>), output
+  toggles removed in earlier versions are no longer described, descriptions of the example databases follow the data,
+  the Results viewer and run-log texts are those of today, and the screenshots from the old database editor are
+  retaken. The wind plants use <code>conversion_method</code> <em>none</em> (a unit without inputs), in the pages and in the how-to
+  example databases.</li>
+<li><strong>The tutorial matches the FlexTool window and the Spine database editor of today</strong> (#388): the set-up steps
+  follow the Add dialog, entities are put in the step's alternative in the Add entities dialog, <em>west</em> is added to
+  the seed's existing <em>Test-scenario</em>, the <code>coal_market</code> node is a <em>commodity</em> node, runs start when scenarios are
+  added, a box shows how to copy the <code>inflow</code> and <code>profile</code> maps from <code>examples.sqlite</code>, and the screenshots are new. The <em>init_2day-test</em> alternative of <code>templates/time_settings_only.sqlite</code> now
+  solves t0001–t0048 (it was t4001–t4048), so the <code>inflow</code> and <code>profile</code> maps the tutorial copies from
+  <code>templates/examples.sqlite</code> (t0001–t0072) cover the solved hours. A seed left by FlexTool 4.7 is rebuilt when
+  FlexTool sets up its runtime files; copies already in a project do not change. The Results viewer keys in the
+  FlexTool GUI page (V and X are main-window keys; PgUp / PgDn page through files) and the place of the comparison
+  workbook (<code>compare_&lt;N&gt;_scens.xlsx</code> in the project folder) are corrected.</li>
+<li>Developers: a <code>release_only</code> test marker for fringe, expensive tests (the migration kill and restamp grids, old
+  shipped 3.x files other than v3.22.0, hash-seed determinism probes beyond one cascade, 72-roll timeline twins).
+  No CI job runs them; they run locally at each minor release (<code>pytest -m release_only -n 8</code>, see CONTRIBUTING.md
+  "Releasing").  A cheaper test of each behaviour stays in the per-commit run.</li>
+<li><strong>Renamed: <code>storage_nested_fix_method</code> is <code>storage_nested_method</code></strong> (storage; its value list too, the values
+  <em>fix_nothing</em>, <em>fix_quantity</em>, <em>fix_price</em>, <em>fix_usage</em> keep their names), and <strong><code>fix_storage_periods</code> is
+  <code>plans_to_lower_solve_periods</code></strong> (solve): the periods for which a solve hands its plans to the solves it contains.
+  The upgrade to data version 86 renames them in your database; results do not change.</li>
+<li><strong>An Excel ladder sheet names its parameter.</strong> A ladder sheet (<code>price_ladder_annual</code>, <code>price_ladder_cumulative</code>,
+  <code>constraint_fee_above</code>, ...) has a <code>ladder</code> row above the column names that holds the name of the parameter, and
+  the import reads the parameter from there instead of from the sheet name, so a renamed sheet still imports. A
+  workbook of an earlier version, without the row, imports as before.</li>
+<li><strong>Reserve prices in the results database.</strong> A run with the results database on writes the reserve price of each
+  reserve, direction and group as <code>group__reserve__upDown</code> <code>price_t</code> (solve → period → time), the same values as
+  the <code>reserve_price__upDown__group__dt</code> table.  A results database made by an earlier version gets the new
+  parameter at the next run.</li>
+<li><strong>Reserve price unit label is CUR/MWh.</strong> The reserve price was labelled CUR/MW in the unit row of the CSV and
+  Excel outputs, the results catalogue and the default plot axes; it is the cost of one more MW of reserve held for
+  one hour, CUR/MWh (the unit of <code>penalty_reserve</code>, CUR per MW per hour).  The values do not change.</li>
+</ul>
+<h3 id="fixes">Fixes</h3>
+<ul>
+<li><strong>A price-ladder commodity without its own <code>unitsize</code> buys at its ladder prices when another commodity has a
+  <code>unitsize</code>.</strong> "No value means 1" held only while no commodity of the model had a <code>unitsize</code>; with one, a ladder
+  commodity without its own value lost its ladder purchases from its balance, its tier limits and the objective (its
+  fuel was free and unlimited). It now counts as 1 in every case; models where every ladder commodity has its own
+  <code>unitsize</code>, or none has one, do not change.</li>
+<li><strong>Databases started from the examples of FlexTool 3.41 - 4.1 get the method choices they lacked.</strong> The example and
+  how-to databases of those releases missed some entries that the upgrade never added: <code>none</code> for <code>ramp_method</code> and
+  <code>profile_method</code> (refused as "not in ramp_methods"), the choice list and default of a group's <code>transfer_method</code>
+  (any text was taken), the yes/no list of <code>is_non_synchronous</code> on unit inputs and outputs and empty defaults of
+  those methods. The upgrade now adds them where missing. A list is attached only
+  when every stored value is one of its choices, and only empty defaults are filled; no stored value changes.</li>
+<li><strong>Example databases left by a test build, or upgraded by a newer FlexTool, are rebuilt.</strong> <code>templates/examples.sqlite</code>,
+  the time-settings template, the how-to example databases and <code>templates/input_data_template.sqlite</code> were rebuilt
+  only when older than this FlexTool, so one at the current data version made by a test build of this release (with
+  an earlier form of the storage class) was kept, and one a newer FlexTool had upgraded was never touched. Such a
+  file is now rebuilt from its source too: at the current data version when its entity classes, parameters or value
+  list members differ from this FlexTool's, and at a newer data version always (this FlexTool cannot run it). The
+  old file, with any edits, is kept as <code>&lt;name&gt;.v&lt;version&gt;.bak</code>; a frozen database is still never rebuilt.</li>
+<li><strong>A test build copies an input source again when an earlier test build upgraded its copy.</strong> A test build works on
+  a copy <code>&lt;name&gt;.&lt;tag&gt;.sqlite</code> of each input source; a copy that an earlier test build left at the current data
+  version with parameters that differ from this build's (it stopped the storage conversion with "no
+  parameter_definition matching storage/efficiency") is now kept as <code>&lt;copy&gt;.v&lt;version&gt;.bak</code> and copied again from
+  the original, which is then upgraded as a fresh copy. When the original itself was upgraded by an earlier test
+  build, nothing can be copied again: the message list names the file and says to rebuild it or to restore it from
+  the copy its upgrade kept (<code>&lt;name&gt;.sqlite.v84.bak</code>).</li>
+<li><strong>Weekly-average plots show every week, fitted to the data.</strong> The chunk-averaged time plots
+  (<code>time_average_duration</code>, the weekly "w" variants such as NodeGroup indicators, unit flows, node balance and
+  costs) drew nothing for a time block of one week: three empty gap rows surrounded a lone point, or a stacked area
+  of no width. Their stacks are now stacked bars, one per chunk, that touch within a time block and leave a gap
+  between blocks and periods (no edge lines). In every line plot (also the scenario comparison's dispatch lines) a
+  point with no neighbour on either side, such as a block of one week or of one step, gets a marker in its line's
+  colour. The chunks restart at each time block (no chunk averages steps of two blocks); each is the mean of the
+  steps it has, so a 3-day block is one point averaged over its 72 hours. Time plots now span the rows drawn: a
+  duration longer than the data (e.g. a weekly duration kept from a full-year run) no longer squeezes a few weeks
+  into the left edge, and a saved hourly plot whose window holds a timeline break no longer cuts off its last steps.</li>
+<li>
+<p><strong>Converting existing storages no longer refuses values a built-in storage carries.</strong> The capacity coefficients
+  of the connection or units in user constraints (<code>constraint_capacity_coeff</code>, <code>constraint_invested_capacity_coeff</code>,
+  <code>constraint_retired_capacity_coeff</code>) become the storage's flow capacity coefficients (two units: summed). An
+  investment, retirement or cumulative limit of the connection or units that the old model did not use (its
+  <code>invest_method</code> does not read it, e.g. <code>invest_max_period</code> without a <em>period</em> method) no longer stops the
+  conversion; the report names it. When a tie constraint ties the part's investment to the energy's (power = r ×
+  energy), an investment limit of the part that acts becomes the storage's energy limit F / r, combined with the
+  storage's own (the smaller maximum, the larger minimum, per period). Without a tie it still stops the conversion,
+  and the report now says why: it limits the flow capacity, and the storage's parameter of the same name limits the
+  energy capacity.</p>
+</li>
+<li>
+<p><strong>The empty Excel template of a workspace set up by FlexTool 4.7 gets the storage sheets.</strong> FlexTool made
+  <code>templates/input_data_template.sqlite</code> only when it was missing, so a workspace from an earlier FlexTool kept the
+  old one and <code>templates/empty_input_template.xlsx</code> made from it had no storage sheets (and still had
+  <code>node_s_availability</code> and <code>node_profile</code>). FlexTool now rebuilds that template when it is older than the current
+  data version, as it does for the example databases, keeps the old file as
+  <code>input_data_template.sqlite.v&lt;version&gt;.bak</code>, and the Excel template follows.</p>
+</li>
+<li>
+<p><strong>A database upgrade no longer leaves <code>&lt;database&gt;.migrate.lock</code> files beside the database.</strong> The lock that keeps
+  two upgrades of one database apart is removed when the upgrade ends (also when it fails or is cancelled). A lock
+  file left by FlexTool 4.7 and older goes at the next upgrade of its database, and the FlexTool window removes the
+  ones no FlexTool is using when it lists a project's input sources.</p>
+</li>
+<li><strong>The copy of a workbook kept by an upgrade (<code>&lt;stem&gt;.v84.bak.xlsx</code>) is not listed as an input source.</strong></li>
+<li><strong>A FlexTool test version keeps no <code>.v84.bak</code> of its test copies</strong> (<code>&lt;name&gt;.v85test.sqlite.v84.bak</code>): the original
+  file is the copy of the database before the upgrade.</li>
+<li><strong>The results of a run of one time step with a storage are written.</strong> Writing them stopped with
+  <code>'numpy.float64' object has no attribute 'reindex'</code> in the storage state change (also in 4.7).</li>
+<li><strong>The description of unit <code>availability</code> in the database describes the 4.7.3 behaviour.</strong> It said the online
+  variable is multiplied by the availability; the migration to data version 85 replaces that sentence: for a unit
+  with online variables availability derates its capacity, not the units online, and a unit online keeps its full
+  capacity and <code>min_load</code>. A built-in storage's <code>availability</code> derates its flow capacity in the same way (its
+  flow has no online variables), and never its energy capacity.</li>
+<li><strong>Re-plotting results from their parquet files keeps one-row tables as the run wrote them.</strong> A re-plot (the
+  window's re-plot, <code>flextool-write-outputs</code>) squeezed every one-column table: a set with one member (for example
+  one group with <code>print_indicators</code>) came out with rows and columns swapped in its CSV and plots, and a one-row
+  series became a single number.  Sets now come back as the sets the run held, also with more members (their
+  CSVs no longer carry a <code>scenario</code> column).  The CSV of a set (<code>nodeGroupIndicators.csv</code>, <code>nodeGroupDispatch.csv</code>
+  and the like) also lost its leading <code>index</code> column of row numbers, as the Excel sheets of the sets never had it.</li>
+<li><strong>The window's dialogs open on every desktop.</strong> The Project menu, Plot settings, parameter group, file, Update,
+  Add input sources, project export and import dialogs asked for the keyboard and mouse before the desktop had shown
+  them; on a desktop that shows windows a moment later this failed and the dialog did nothing.  Every dialog now
+  waits until it is shown, and closing a dialog opened over another gives the input back to the one underneath.</li>
+<li><strong>An Excel round trip keeps every alternative.</strong> The workbook wrote an alternative only where it had data or a
+  scenario used it, so an alternative with neither (for example <code>Base</code>) was lost on import.  A new <code>alternative</code>
+  sheet lists every alternative with its description; the import adds them in that order.  Workbooks of earlier
+  versions, without the sheet, import as before.</li>
+<li><strong>An AI agent no longer sees a closed FlexTool window as open when the system has reused its process id.</strong> The
+  window's runtime context file now records when its process started; a file whose process id now belongs to
+  another process is skipped and cleaned up at the next start.</li>
+<li><strong>A unit profile on the input node of a unit with one input and one output no longer stops the solve.</strong> Such a
+  <code>unit__node__profile</code> acts on the unit's one flow, as the Units reference says; the model put it on a flow that does
+  not exist and the solve stopped with "Error: 1".</li>
+<li><strong><code>--csv-dump</code> shows the profile values the model used.</strong> <code>solve_data/pdtProfile.csv</code> showed 0 for a profile given
+  per period or per period and time step, although the model used its values.</li>
+<li><strong>A <code>balance_within_period</code> node has a price.</strong> Such a node balances its energy over the period, not in each time
+  step, so it had no price in the results, although the documentation promised one for every node with an energy
+  balance. Its price is now in the new table <code>node_prices_d_e</code> (CSV <code>node_prices__d</code>, an Excel sheet, the plot "Node
+  period prices") and in the results database as the <code>node</code> parameter <code>price_period</code>: per solve and period, the
+  cost of one more MWh of demand in the period, in the same price base as <code>price_t</code>. In a rolling solve each roll
+  reports its own price for the periods it realizes. Models without such nodes get no new table.</li>
+<li><strong>Excel keeps infinite values.</strong> An export wrote an <code>inf</code> or <code>-inf</code> value as an empty cell (except in the ladder
+  sheets), so it was lost on import: a constant, a step of a time series (where <code>inf</code> leaves a limit out, e.g. a
+  <code>max_instant_flow</code> on weekdays only), a period or a multi-index value. The export now writes the text <code>inf</code> /
+  <code>-inf</code> (and <code>nan</code> for a stored NaN, which used to vanish too), which the import reads back as a number, as it
+  already did for a typed <code>inf</code>.</li>
+<li><strong>Excel time series and multi-index maps of multi-dimensional classes import.</strong> On a <code>_t</code> or <code>_s</code> sheet the
+  importer read only the first part of the entity name of a class with several dimensions (for example
+  <code>reserve__upDown__group</code> <code>reservation</code> as a time series on <code>reserve_group_t</code>), so such a value was lost on import;
+  an <code>_s</code> sheet also wrote only the first part. Every part is now written and read, one header row per dimension.
+  The merged <code>unit__inputNode</code> / <code>unit__outputNode</code> sheets tell the two classes apart by a <code>filter</code> row on
+  <code>unit_node_t</code>, and get <code>unit_node_s</code> / <code>unit_node_pt</code> sheets for a stochastic-time or period + time
+  <code>other_operational_cost</code>, which an export used to drop. Re-export a workbook of an earlier version to bring such
+  values over: its <code>_s</code> sheets of these classes are skipped with a warning, and its <code>unit_node_t</code> time series still
+  do not import.</li>
+<li><strong>Excel: period + time maps no longer share a sheet with stochastic maps.</strong> A parameter that takes both (for
+  example <code>unit.efficiency</code>, <code>other_operational_cost</code>, <code>reservation</code>) wrote its period + time values into the index
+  columns of the stochastic <code>_s</code> sheet when the database also held a stochastic value of it, and the import dropped
+  them. Such period + time values now have a sheet of their own, <code>&lt;class&gt;_pt</code> (<code>&lt;class&gt;_pt_&lt;parameter&gt;</code> when the
+  class has several). A 2-level map of a parameter that takes no stochastic map stays on its <code>_s</code> sheet.</li>
+<li><strong>A FlexTool installed from a git worktree is recognised as a git checkout.</strong> In a worktree (<code>git worktree add</code>)
+  <code>.git</code> is a file, not a directory, so FlexTool took such an editable install for a PyPI install: it showed the
+  version of the last <code>pip install -e .</code> instead of the checkout's, and its update offered <code>pip install --upgrade</code>
+  instead of <code>git pull</code>.</li>
+<li><strong>On Linux all text of the GUI follows the desktop's text scaling.</strong> The theme's fonts (buttons, lists, most
+  labels) stayed at their 100 % size while the other text ("Scenarios [S]", frame titles, tree headings) was drawn
+  at the desktop's <code>Xft.dpi</code> (GNOME, KDE and Xfce set it from their text scaling, 120 at 125 %), so at 125 % and
+  above the two kinds of text no longer matched. Sizes Tk takes from its own scaling (the plot toolbar's icons,
+  for one) followed the DPI the X server reports, which comes from the screen's physical size (208 on a 4K laptop
+  panel, say) rather than from the desktop, and came out up to 1.7 times too large; without <code>Xft.dpi</code> the other
+  text did too, about twice the theme text. Now, as on Windows, Tk's scaling is DPI / 72 and the theme fonts are
+  multiplied by DPI / 96, with the DPI from <code>Xft.dpi</code>, else <code>GDK_SCALE</code> × 96, else the monitor's DPI from
+  <code>xrandr</code>, else the X server's DPI (the last three never below 96), capped so that the 100 % layout (about
+  1280 × 800 pixels) still fits the primary monitor: at most 100 % on 1366 × 768, 135 % on 1920 × 1080 and 180 %
+  on 2560 × 1440. A 125 % desktop on a large enough screen gets a GUI 1.25 times its 100 % size and a 200 % one
+  twice. All Tk fonts follow the same DPI (they are set in pixels, as Tk draws a size in points at <code>Xft.dpi</code>),
+  also in the dialogs that had fixed sizes (solver settings, update, database upgrade), and the UI font size
+  setting now changes the theme's text too. <code>FLEXTOOL_DPI</code> still overrides without a cap (one below 96 now also
+  shrinks the theme fonts); Windows and macOS are otherwise unchanged. On every system the main window now opens
+  no taller than the monitor (its lists give up rows instead of pushing the buttons below the screen), its
+  "Project:" label is no longer covered by the project list at large text sizes, the text of the update and
+  database-upgrade dialogs wraps at a width that grows with the display scale (440 px at 100 %), and the solver
+  settings dialog's heading follows the UI font.</li>
+<li><strong>A window's saved size is kept when the text size changes.</strong> FlexTool scaled the saved size of the main,
+  result viewer, execution and AI assistant windows by the change in text size, width and height alike, so after the
+  Linux text scaling fix above (or a font size change) a window saved at the full height of the screen reopened
+  shorter, with the old width-to-height ratio. The saved size is now restored as it was saved for that monitor
+  layout, only clamped to the screen and the window's minimum size. A size already shrunk this way stays until the
+  window is resized or <strong>Reset window layout</strong> (UI settings) is used.</li>
+<li><strong>The result viewer gives the plots more room.</strong> Without a saved divider position the Scenarios / Plots column
+  takes a quarter of the window's width (at least 32 characters), not the width its lists ask for; the position is
+  saved only when the divider was dragged. A position saved by an earlier version stays until <strong>Reset window
+  layout</strong> (UI settings). A plot's
+  <code>subplots_per_row</code> is now a maximum in the viewer: a line or area plot drops to fewer columns, down to one, when
+  they would not fit the plot area without a horizontal scroll bar, and is redrawn when a resize changes the
+  number that fits. Then, down to one column, the drawing area itself narrows to fit, to at least 3 inches (below
+  that the plot area scrolls); the labels and legend keep their size. Horizontal bar plots narrow their bars the
+  same way but keep their columns; vertical bar plots and the PNG files are unchanged.</li>
+<li><strong>The execution window's settings take two rows:</strong> their names on the first, the controls under them. The single
+  row needed about 1650 pixels and was cut off on 1366-pixel screens.</li>
+<li><strong>NodeGroup dispatch plots name their flows and give each flow its own color.</strong> The legend of the <em>NodeGroup
+  dispatch</em> plots (time series, weekly averages and period bars, in the PNG files and the Result viewer) listed the
+  raw <code>(type, item)</code> pairs, e.g. <code>('to_storage', 'battery_2h')</code>; it now reads <code>PV</code>, <code>battery_2h discharge</code> /
+  <code>battery_2h charge</code>, <code>link import</code> / <code>link export</code>, <code>desalination consumption</code>, <code>Demand</code> (the group's inflow
+  below zero; <code>Inflow</code> above), <code>Internal losses, connections</code> and <code>Loss of load</code> / <code>Excess load</code>. Colors repeated
+  within a subplot: the plot settings color each entity class (flow groups, units, connections, storages) from the
+  start of the palette on its own, so a flow group, a connection and a storage could share a color, and the palette
+  fallback ignored the colors already used. Each flow of these plots now has a color clearly different from the
+  others (a plot settings color is kept unless an earlier flow of the plot has one too close to it, then the next
+  free palette color), the same in every subplot; a storage's charge and discharge, and a connection's import and
+  export, share their entity's color on the two sides of zero. The <em>dispatch</em> plots of the Result viewer and the
+  comparison run (<code>dispatch_nodeGroup_*</code>, <code>dispatch_node_*</code>) color their columns the same way. The group's demand
+  stays an area in <em>NodeGroup dispatch</em>, as it has been since FlexTool 4.0; the <em>dispatch</em> plots draw it as a line.</li>
+<li><strong>The Result viewer's dispatch shows the built-in storages and names its flows.</strong> The <em>dispatch</em> view of a node
+  group or a node (also <code>dispatch_nodeGroup_*</code> / <code>dispatch_node_*</code> of the comparison run) left out the built-in
+  storages, so its stack did not add up to the demand line; each storage is now shown by its <code>&lt;storage&gt; discharge</code>
+  and <code>&lt;storage&gt; charge</code> at its node. Its columns were raw pairs such as <code>(link, elec)_pos</code>, <code>(pv, elec)</code> or
+  <code>pv_out</code>; they now read as in the <em>NodeGroup dispatch</em> plots: <code>pv</code>, <code>pv consumption</code>, <code>link import</code> /
+  <code>link export</code>, and a flow group's band <code>&lt;flowGroup&gt; import</code> / <code>&lt;flowGroup&gt; export</code> for its connections and
+  storages. A plot settings file still colors and orders them by entity name.</li>
+<li><strong>A storage's default color is never a connection's.</strong> The plot settings gave every entity class its default
+  colors from the start of the same palette, so the first storage and the first connection (and so on) had the
+  same color in the dispatch plots, where they stack side by side. Storages now take their default colors from
+  their own palette (tab20b; the other classes keep tab20). Colors already in a project's <code>plot_settings.yaml</code> stay;
+  delete a storage's entry there to give it the new default.</li>
+<li><strong>The colors and order set for a storage apply in the Result viewer's dispatch, and the Colors, order window lists
+  the storages of the results.</strong> The <em>dispatch</em> view (and <code>dispatch_*</code> of the comparison run) looked a column's
+  entity up among the flow groups, units, connections and nodes only, so a storage's <code>&lt;storage&gt; discharge</code> /
+  <code>&lt;storage&gt; charge</code> ignored its color and position in the storage list (or took a node's of the same name); they now
+  take the storage's, and the draw side of a flow (<code>charge</code>, <code>export</code>, <code>consumption</code>) takes the entity's negative
+  side color when one is set, as in the <em>NodeGroup dispatch</em> plots. The Colors, order window now adds the built-in
+  storages of the results to its storage list (before, only a run started from the GUI added them), and reads the
+  results once instead of twice when it opens, which halves the wait on a project with many scenarios.</li>
+<li><strong>The per-period <em>Process CO2 emissions</em> plot draws one bar per process with its periods stacked.</strong> It drew a bar
+  for each period and process (<code>p2030 | CC_gas</code>, <code>p2040 | CC_gas</code>, …), split over subplots once there were more
+  than 40; each process now has one bar whose segments, in a color per period, are its annual emissions in each
+  period. The <em>total</em> variant and the comparison plots do not change.</li>
+<li><strong>The <em>Process CO2 emissions</em> plots leave out the processes that emit nothing.</strong> The per-period plot, the <em>total</em>
+  plot and their comparison versions drew a label for every unit and connection with a CO2-content commodity, also
+  those with no emissions; a process is now drawn only where it emits (in a comparison, in at least one scenario).</li>
+</ul>
+<h2 id="release-473-28112026-fixing-a-bug-affecting-multi-sub-units-where-availability-lower-than-min_load">Release 4.7.3 (28.11.2026) — fixing a bug affecting multi sub-units where availability lower than min_load</h2>
+<h3 id="behaviour-changes-read-before-upgrading_1">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong><code>availability</code> of a unit or connection with online variables derates its capacity, not the output of a unit
   online.</strong> The flow (and the upward reserve) stays within capacity × <code>availability</code>, as before, but a unit online
@@ -5449,7 +6729,7 @@
   The parameter description of unit <code>availability</code> in the database still describes the old behaviour; it is
   updated with the next data version.</li>
 </ul>
-<h3 id="fixes">Fixes</h3>
+<h3 id="fixes_1">Fixes</h3>
 <ul>
 <li><strong>The run log names the solver option folder once.</strong> A <code>flextool-run</code> printed the <code>Solver config:</code> line in its
   header and the engine logged it again; the engine now logs it only when it chose the folder itself.</li>
@@ -5459,7 +6739,7 @@
 <h2 id="release-472-27112026-large-engine-modules-split-into-packages-of-smaller-modules-no-schema-change-no-result-change">Release 4.7.2 (27.11.2026) — large engine modules split into packages of smaller modules (no schema change, no result change)</h2>
 <p>Patch release: no schema change, databases stay at data version 84. Requires <code>polar-high&gt;=3.16.1</code>. Results do not
 change: the code is moved, not changed.</p>
-<h3 id="improvements">Improvements</h3>
+<h3 id="improvements_1">Improvements</h3>
 <ul>
 <li><strong>Large engine modules are now packages of smaller modules.</strong> <code>flextool/engine/model/core.py</code>,
   <code>flextool/engine/preprocess/flex_data.py</code>, <code>flextool/engine/preprocess/params/_derived.py</code>,
@@ -5477,7 +6757,7 @@ cumulative limits, for chains of solves that split a period under <code>co2_max_
 <code>node_type</code> default is empty, and for models imported from FlexTool 2 again. Some models that ran before now stop
 with an error that says what to change: <code>co2_max_total</code> in a solve that does not see every period, a stochastic
 forecast shorter than its solve's horizon, and a Benders group limit over both the master and a region.</p>
-<h3 id="behaviour-changes-read-before-upgrading_1">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_2">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong>Benders: a unit with nodes in more than one region is solved in the master.</strong> A unit that converts through the
   unit itself (several inputs or outputs, or a <code>piecewise_linear_efficiency</code> curve of two or more segments) and has
@@ -5567,7 +6847,7 @@ forecast shorter than its solve's horizon, and a Benders group limit over both t
   and capacity-margin tables now names the investment solve, as for the other settings, instead of the dispatch
   solve. The model and its solution are unchanged.</li>
 </ul>
-<h3 id="new-features">New features</h3>
+<h3 id="new-features_1">New features</h3>
 <ul>
 <li><strong>Easier to read input workbooks (Excel export).</strong> On every input sheet the header rows and the key columns
   (alternative, entity, index) stay in view while you scroll. Every other parameter column has a slightly different
@@ -5594,7 +6874,7 @@ forecast shorter than its solve's horizon, and a Benders group limit over both t
   daily driving need). Each is one scenario of a small two-day model, built from units, storage nodes and
   connections with existing parameters.</li>
 </ul>
-<h3 id="fixes_1">Fixes</h3>
+<h3 id="fixes_2">Fixes</h3>
 <ul>
 <li><strong>Excel export: sheet names fit Excel.</strong> A stochastic sheet of a class with several stochastic parameters is
   named <code>&lt;class&gt;_s_&lt;parameter&gt;</code>, which can exceed Excel's 31 characters (<code>unit_s_piecewise_linear_efficiency</code>), so
@@ -5659,7 +6939,7 @@ realization and stochastic investment entries below), for units whose minimum up
 rolling solves with a capacity margin, and for databases without a <code>Base</code> alternative upgraded from data version
 55 or older; upgraded databases keep their results elsewhere, and the upgrade notes (W-0601, W-0634, W-0635,
 W-0636, W-0637) name what changed.</p>
-<h3 id="behaviour-changes-read-before-upgrading_2">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_3">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong><code>startup_method</code> members.</strong> The members are now <code>no_startup</code>, <code>linear</code>, <code>linear_fix_in_uc</code>, <code>integer</code> and
   <code>integer_fix_in_uc</code>; <code>binary</code> is gone. The upgrade rewrites every <code>binary</code> value and default, in every
@@ -5868,7 +7148,7 @@ W-0636, W-0637) name what changed.</p>
   change only for such databases upgraded from data version 55 or older; one already upgraded past 56 is not
   repaired (check its reserve provisions and <code>unit__node__profile</code> methods by hand).</li>
 </ul>
-<h3 id="new-features_1">New features</h3>
+<h3 id="new-features_2">New features</h3>
 <ul>
 <li><strong>The GUI's "This database was upgraded" message lists the behaviour notes the upgrade added</strong>, in two groups: the
   changes that affect the results of the model (with the note codes, e.g. W-0635) and the other notes (W-0601,
@@ -5888,7 +7168,7 @@ W-0636, W-0637) name what changed.</p>
   asked about. Storage nodes whose start an old upgrade left free are listed to check, and Enter keeps them as they
   are. W-0491 and its GUI message are titled "Method parameter defaults lost in an old upgrade".</li>
 </ul>
-<h3 id="fixes_2">Fixes</h3>
+<h3 id="fixes_3">Fixes</h3>
 <ul>
 <li><strong>A rolling solve without storage nodes and with <code>stochastic_invest_method</code> <code>recourse</code> no longer stops with
   "recourse in nested sub-solve ... is not supported".</strong> The upgrade to data version 84 drops <code>recourse</code> from
@@ -5917,7 +7197,7 @@ W-0636, W-0637) name what changed.</p>
 only for Benders solves with a <code>no_losses_no_variable_cost</code> connection between regions, and for storage nodes of a
 database last saved by FlexTool 3.x that relied on the old <code>storage_start_end_method</code> default <code>fix_start</code>. Some
 Benders models with units or DC lines between regions are now refused with an error.</p>
-<h3 id="behaviour-changes-read-before-upgrading_3">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_4">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong>Storage start of a database last saved by FlexTool 3.x.</strong> Because the migration now sees its list-valued
   defaults (see Fixes), a storage node that relied on the old <code>storage_start_end_method</code> default <code>fix_start</code> with
@@ -5937,7 +7217,7 @@ Benders models with units or DC lines between regions are now refused with an er
   reserves and a single efficiency is cut between the regions like a connection, as before; with online
   variables or reserves it is refused, as before.</li>
 </ul>
-<h3 id="new-features_2">New features</h3>
+<h3 id="new-features_3">New features</h3>
 <ul>
 <li><strong><code>flextool-repair-value-list</code> repairs a database that W-0490 names, and restores list-valued defaults that an
   upgrade before 4.6.3 left empty.</strong> It never changes the database: it writes a repaired copy
@@ -5982,7 +7262,7 @@ Benders models with units or DC lines between regions are now refused with an er
   named by their action ("Delete", "Upgrade a copy") instead of Yes / No, a question that deletes or changes files
   starts on Cancel, an <strong>Open documentation</strong> button opens the section that explains the subject (where there is
   one), and Ctrl+C copies the text.</p>
-<h3 id="fixes_3">Fixes</h3>
+<h3 id="fixes_4">Fixes</h3>
 <ul>
 <li><strong>Migrating a database last saved by FlexTool 3.x (data version 22–25, August 2024 onwards) no longer empties
   its list-valued defaults (such as <code>conversion_method</code>, <code>invest_method</code>, <code>solve_mode</code>).</strong> An older Spine library
@@ -6005,7 +7285,7 @@ Benders models with units or DC lines between regions are now refused with an er
 <p>Patch release: no new data version (input databases stay at 82). Requires <code>polar-high&gt;=3.16.1</code>. Results change
 only for models with a <code>no_losses_no_variable_cost</code> connection or a line of a <code>dc_power_flow_with_angles</code> group
 that has an <code>efficiency</code> other than 1 or an <code>other_operational_cost</code>.</p>
-<h3 id="fixes_4">Fixes</h3>
+<h3 id="fixes_5">Fixes</h3>
 <ul>
 <li><strong>A one-variable connection (<code>no_losses_no_variable_cost</code>, and the lines of a <code>dc_power_flow_with_angles</code>
   group) ignores its <code>other_operational_cost</code>, and its <code>efficiency</code> unless it converts between units.</strong> One
@@ -6035,7 +7315,7 @@ for Benders solves followed by other solves, for flow groups and user constraint
 total CO2 price was missing before), for the realization solves of stochastic solves with reserves or with
 linear units online, and for models with units online (the first time step of each solve and period, and the end
 of the horizon).</p>
-<h3 id="fixes_5">Fixes</h3>
+<h3 id="fixes_6">Fixes</h3>
 <ul>
 <li><strong>A Benders solve ends with one solve of the whole model with its investments fixed</strong>, so it writes all result
   tables, including the investment marginal values, and hands the next solve the same carriers as an
@@ -6120,7 +7400,7 @@ of the horizon).</p>
   and the commercial solvers, e.g. the integer units online of a unit with more than one unit). Needs
   polar-high 3.16.1.</li>
 </ul>
-<h3 id="improvements_1">Improvements</h3>
+<h3 id="improvements_2">Improvements</h3>
 <ul>
 <li><strong>More warnings carry a code</strong> (<code>[W-xxxx]</code>, explained on the <em>Warnings and notes</em> page of the documentation) and
   print one line per solve or per run: the storage messages (W-0534..W-0539, W-0580..W-0583), the once-per-run
@@ -6146,7 +7426,7 @@ of the horizon).</p>
 --migrate</code> migrate them. All cost inputs and rates must be in the same terms (normally real prices with real
 rates); the investment, salvage and retirement costs assume it (see <code>docs/advanced_concepts.md</code>, "Real vs nominal
 values").</p>
-<h3 id="behaviour-changes-read-before-upgrading_4">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_5">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong>Parameters renamed (versions 81 and 82).</strong> Unit, connection and node: <code>lifetime</code> is split into
   <code>lifetime_technical</code> (how long capacity operates) and <code>payback_time</code> (the years over which <code>invest_cost</code> is
@@ -6350,7 +7630,7 @@ values").</p>
   <code>--csv-dump</code> files <code>solve_data/p_entity_period_existing_capacity.csv</code> and <code>p_entity_divested_period.csv</code> are
   replaced by <code>produced_handoff/realized_cohort.csv</code> and <code>realized_retire.csv</code>.</li>
 </ul>
-<h3 id="new-features_3">New features</h3>
+<h3 id="new-features_4">New features</h3>
 <ul>
 <li><strong>Age of existing capacity.</strong> <code>age_at_model_start</code> (years), or <code>build_year</code> with the new <code>model.start_year</code>
   (age = <code>start_year</code> − <code>build_year</code>), shortens the remaining life of existing capacity: its end of life is
@@ -6379,7 +7659,7 @@ values").</p>
   <code>node_retirement__d</code>) gives the capacity leaving service at the start of each period by cause: end of life,
   economic retirement, replaced, extended.</li>
 </ul>
-<h3 id="fixes_6">Fixes</h3>
+<h3 id="fixes_7">Fixes</h3>
 <ul>
 <li><strong>The output set <code>dt_fix_storage_timesteps</code> holds the steps at which a solve hands its nested storage fix
   down</strong> (the steps of its <code>fix_storage_periods</code>). It was always empty, and with it the storage usage the result
@@ -6421,7 +7701,7 @@ values").</p>
 </ul>
 <h2 id="release-452-18112026-migration-of-large-databases-all-or-nothing-migration-schema-v80">Release 4.5.2 (18.11.2026) — migration of large databases, all-or-nothing migration (schema v80)</h2>
 <p>Migration only: no change to the model, results or data version. A failed migration now leaves the original database in place.</p>
-<h3 id="fixes_7">Fixes</h3>
+<h3 id="fixes_8">Fixes</h3>
 <ul>
 <li><strong>A large database migrates.</strong> A migration step that deletes many rows (values, flow-group memberships, entity
   alternatives) stopped with "Expression tree is too large (maximum depth 1000)" when the rows were scattered over
@@ -6452,7 +7732,7 @@ values").</p>
 </ul>
 <h2 id="release-451-17112026-database-migration-fixes-schema-v80">Release 4.5.1 (17.11.2026) — database migration fixes (schema v80)</h2>
 <p>Migrating older input databases works again in more cases. No change to the model, results or data version.</p>
-<h3 id="fixes_8">Fixes</h3>
+<h3 id="fixes_9">Fixes</h3>
 <ul>
 <li><strong>Migrating a database whose parameter default names a renamed value works.</strong> A database whose
   <code>capacity_margin_method</code> default was <em>manual</em> or <em>share_of_peak</em> stopped migrating at data version 79 ("default
@@ -6479,7 +7759,7 @@ values").</p>
 <h2 id="release-450-16112026-inf-as-no-limit-scaling-guard-ramp-envelope-and-ramp-frequency-plots-piecewise-linear-efficiency-full-load-efficiency-in-reduced-unit-detail-capacity-margin-renames-and-many-fixes-schema-v80">Release 4.5.0 (16.11.2026) — inf as no limit, scaling guard, ramp envelope and ramp frequency plots, piecewise linear efficiency, full-load efficiency in reduced unit detail, capacity margin renames and many fixes (schema v80)</h2>
 <p>Input databases move to data version 80. The FlexTool window, the Spine Toolbox workflow and <code>flextool-run
 --migrate</code> migrate them. FlexTool now needs polar-high 3.15.0 or newer (installed with FlexTool).</p>
-<h3 id="behaviour-changes-read-before-upgrading_5">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_6">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong>Capacity margin parameters renamed.</strong> <code>group.capacity_margin</code> is now <code>capacity_margin_absolute</code> and
   <code>group.capacity_margin_share</code> is now <code>capacity_margin_relative</code>; the <code>capacity_margin_method</code> values <em>manual</em> and
@@ -6511,7 +7791,7 @@ values").</p>
   <code>MultiObjSettings</code>, <code>TuneBaseSettings</code>, <code>TuneIgnoreSettings</code> and <code>TuneParams</code> in <code>solver_arguments</code> (or an option
   file FlexTool does not trust) stop the run before the first solve; put them in your own <code>gurobi.opt</code>.</li>
 </ul>
-<h3 id="new-features_4">New features</h3>
+<h3 id="new-features_5">New features</h3>
 <ul>
 <li><strong>Part-load efficiency curves (<code>conversion_method</code> <em>piecewise_linear</em>).</strong> A unit can take its fuel use from
   <code>piecewise_linear_efficiency</code>, a map from load share (0–1 of the capacity online, or built) to efficiency, one
@@ -6547,7 +7827,7 @@ values").</p>
   <code>min_instant_flow</code>, <code>inertia_limit</code> and <code>non_synchronous_limit</code> take the mean over a solve's coarse step, so such
   a step has no limit at all; the warning names the steps. A step mixing <code>inf</code> and <code>-inf</code> is an error.</li>
 </ul>
-<h3 id="fixes_9">Fixes</h3>
+<h3 id="fixes_10">Fixes</h3>
 <ul>
 <li><strong><code>reduce_unit_detail_method</code> <em>online</em> runs <em>min_load_efficiency</em> and <em>piecewise_linear</em> units at their
   full-load efficiency</strong> (<code>efficiency</code>, or the curve's point at load share 1), as <em>constant_efficiency</em> units, also
@@ -6591,7 +7871,7 @@ values").</p>
 <p>Input databases move to data version 79. The FlexTool window, the Spine Toolbox workflow and <code>flextool-run
 --migrate</code> migrate them; upgrading prints a notice for each behaviour change that affects the database. FlexTool now
 needs polar-high 3.14.0 or newer (installed with FlexTool).</p>
-<h3 id="behaviour-changes-read-before-upgrading_6">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_7">Behaviour changes — read before upgrading</h3>
 <p>Each line says what changes for a model that ran before and what to do; the details are in the sections below.</p>
 <ul>
 <li><strong>Capacity margin rewritten.</strong> Units count at capacity derated by <code>availability</code> (VRE by its profile), storage-fed
@@ -6884,7 +8164,7 @@ needs polar-high 3.14.0 or newer (installed with FlexTool).</p>
   that others may hand over, so it no longer sends results to a server it names. Pass a server URL with
   <code>--results-db-url</code>.</li>
 </ul>
-<h3 id="new-features_5">New features</h3>
+<h3 id="new-features_6">New features</h3>
 <ul>
 <li><strong>A solver wrapper set on your computer</strong> starts in front of Gurobi, CPLEX, Xpress or COPT, for example to hold
   a floating licence or to lower the solver's priority: FlexTool window Solver options → On this computer, or
@@ -7246,7 +8526,7 @@ needs polar-high 3.14.0 or newer (installed with FlexTool).</p>
   texts changed, so a chat resumed starts a fresh history with the AI service, and an evaluation run asks its
   unfinished cells again.</li>
 </ul>
-<h3 id="fixes_10">Fixes</h3>
+<h3 id="fixes_11">Fixes</h3>
 <h4 id="settings-comparison-and-project-files">Settings, comparison and project files</h4>
 <ul>
 <li><strong>A settings database that is not found is no longer ignored silently</strong>: the run warns that its output settings
@@ -8158,7 +9438,7 @@ needs polar-high 3.14.0 or newer (installed with FlexTool).</p>
   parameter does not raise an error (see above).</li>
 </ul>
 <h2 id="release-430-11112026-ai-assistant">Release 4.3.0 (11.11.2026) — AI assistant</h2>
-<h3 id="behaviour-changes-read-before-upgrading_7">Behaviour changes — read before upgrading</h3>
+<h3 id="behaviour-changes-read-before-upgrading_8">Behaviour changes — read before upgrading</h3>
 <ul>
 <li><strong>Rolling solves of a unit, connection or storage node whose <code>existing</code> is a Map by period</strong> (without
   <code>virtual_unitsize</code>) now use the right unit size, so their rolling results can change; see "Solvers and rolling
@@ -11056,7 +12336,7 @@ migrated database solves byte-identically until you opt into the new levers.</p>
   cascade's exit scan. Tunable via <code>FLEXTOOL_ACCEPT_*</code> knobs; default
   thresholds are conservative.</li>
 </ul>
-<h3 id="fixes_11">Fixes</h3>
+<h3 id="fixes_12">Fixes</h3>
 <ul>
 <li><strong>Reserve balance crashed on dynamic / N-1 reserves.</strong> The dynamic and
   N-1 reserve-balance right-hand side left the flow variable's native
@@ -11126,7 +12406,7 @@ exercise those paths.</p>
   weighted by regional demand. Default (no flags / no region groups) is the
   unweighted, byte-parity path.</li>
 </ul>
-<h3 id="fixes_12">Fixes</h3>
+<h3 id="fixes_13">Fixes</h3>
 <ul>
 <li><strong>Storage nested-fix handoff was inert / inverted.</strong> Three fixes to the
   multi-solve coarse→fine storage handoff: (1) the
@@ -12281,7 +13561,7 @@ model or input changes.</p>
 <li>Execution log no longer unresponsive / unselectable (refreshes coalesced).</li>
 <li>Status icons, spinners and checkboxes use Windows-renderable glyphs.</li>
 </ul>
-<h3 id="fixes_13">Fixes</h3>
+<h3 id="fixes_14">Fixes</h3>
 <ul>
 <li>Migration: the <code>timeblockSet</code> -&gt; <code>timeset</code> timeline collapse is now deterministic.</li>
 <li>Input: <code>p_section</code> wired on the synthetic-solve early return.</li>

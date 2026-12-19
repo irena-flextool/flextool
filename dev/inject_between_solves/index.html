@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2910,7 +2970,7 @@ in <code>flextool.engine.preprocess._provider_keys</code>; import as
 <tr>
 <td><code>K.HANDOFF_CUMULATIVE_CO2</code></td>
 <td>Cumulative CO2 per group/period for the next emission cap</td>
-<td><code>group, period, value</code></td>
+<td><code>group, period, value, represented</code></td>
 </tr>
 <tr>
 <td><code>K.HANDOFF_CUMULATIVE_COMMODITY</code></td>
@@ -2945,27 +3005,25 @@ read as <code>Utf8</code> and cast on consumption (the legacy CSV-roundtrip
 contract). Building the frame as numeric <code>Float64</code> also works — polars
 casts on the consumer side. Match the natural handoff carrier's schema
 if in doubt; the easiest pattern is to start from a captured
-<code>SolveHandoff.&lt;field&gt;</code> frame and transform it (see the example below).</p>
+<code>SolveHandoff.&lt;field&gt;</code> (or <code>OrchestrationStep.realized_end.&lt;field&gt;</code>) frame and transform it (see the example below).</p>
 <h2 id="lifecycle">Lifecycle</h2>
 <p>At the start of each sub-solve iteration, the orchestrator runs the
 following steps in order:</p>
 <ol>
-<li><strong>Sequential handoff translation.</strong> The previous sub-solve's
-   <code>SolveHandoff</code> is fanned into <code>handoff/*</code> Provider keys
-   (<code>translate_handoff_to_provider</code>). A realised-dispatch roll takes
-   only <code>PIN_FIELDS</code> from its UC roll and <code>ROLL_FORWARD_FIELDS</code> from the
-   previous dispatch roll.</li>
-<li><strong>Parent handoff translation.</strong> In nested cascades, the parent's
-   handoff is translated next, <code>PIN_FIELDS</code> only (realised investment /
-   existing / divest, fixed online, the nested storage fixes).</li>
-<li><strong>Routed carriers.</strong> The carriers tied to the realised end — the
-   storage state (<code>handoff/roll_end_state</code>, <code>handoff/upward_roll_end_state</code>)
-   and the step carriers (online state, last flow, last step, online
-   history) — are written by the carry router (<code>solve/_carry_routing.py</code>):
-   the latest state realised before this sub-solve at its nesting level or
-   deeper, or empty when the sub-solve is the first of its level. The
-   running totals (<code>cumulative_*</code>, <code>cum_sim_hours</code>) are not routed: every
-   sub-solve passes them on, so they come from the sequential predecessor.</li>
+<li><strong>Handoff translation.</strong> One <code>SolveHandoff</code> (the investment chain
+   and the nested storage plans) is fanned into <code>handoff/*</code> Provider keys
+   (<code>translate_handoff_to_provider</code>): a nested sub-solve's parent's,
+   any other sub-solve's previous one's (a realization solve: the solve
+   it realizes).</li>
+<li><strong>Realized timeline.</strong> The end states — the storage level
+   (<code>handoff/roll_end_state</code>, <code>handoff/upward_roll_end_state</code>), the step
+   group (online state, last flow, last step, online history) and the
+   window and holding states — come from the run's realized timeline
+   (<code>solve/_realized_timeline.py</code>, <code>RealizedTimeline.state_at</code>): the latest
+   end realised before this sub-solve at its nesting level or deeper, or
+   empty when the sub-solve is the first of its level.  The running totals
+   (<code>cumulative_*</code>, <code>cum_sim_hours</code>) are what the sub-solves before this
+   one realized, from the same store.</li>
 <li><strong>Override callable.</strong> If <code>state.override_provider</code> is non-<code>None</code>,
    it is invoked. The returned dict is fanned into the parallel
    <code>override/*</code> Provider keys
@@ -2976,8 +3034,8 @@ following steps in order:</p>
 <li><strong>Solve.</strong> The LP is built (cold) or updated (warm) and dispatched
    to the solver.</li>
 <li><strong>Produced handoff.</strong> After the solve, the sub-solve's own
-   <code>SolveHandoff</code> is written under <code>produced_handoff/*</code>
-   (<code>translate_produced_handoff_to_provider</code>). The <code>handoff/*</code> keys keep
+   <code>SolveHandoff</code> and realized end are written under <code>produced_handoff/*</code>
+   (<code>translate_produced_handoff_to_provider</code>, <code>translate_end_to_provider</code>). The <code>handoff/*</code> keys keep
    the values the solve consumed, so a LP rebuilt from the post-solve
    provider is the LP that was solved; read <code>produced_handoff/*</code> for what
    the solve passes on (e.g. a roll's final running totals).</li>

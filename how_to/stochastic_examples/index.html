@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1337,6 +1367,8 @@
       
         
       
+        
+      
     
     
     
@@ -1392,6 +1424,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2665,15 +2725,15 @@
 
 
 <h1 id="stochastic-examples">Stochastic examples</h1>
-<p>Two small models in <code>stochastics.sqlite</code> that put the stochastic settings side by side: the realization methods of a stochastic rolling dispatch, and the investment choices of a stochastic investment solve. <a href="../stochastics/">Stochastics</a> explains every setting used here.</p>
+<p>Two small models in <code>stochastics.sqlite</code> that put the stochastic settings side by side: the realization methods of a stochastic rolling dispatch, and the investment choices of a stochastic investment solve. <a href="../stochastics/">Stochastics</a> explains every setting used here; they need the database extension <em>stochastics</em> (<code>stochastics</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <h2 id="how-to-compare-the-realization-methods-of-a-stochastic-rolling-dispatch">How to compare the realization methods of a stochastic rolling dispatch</h2>
 <p><strong>(stochastics.sqlite scenarios: rolling_deterministic, rolling_within_solve, rolling_separate_dispatch, rolling_perfect_within_solve, rolling_perfect_separate_dispatch)</strong></p>
-<p>The model (alternative <em>rolling_demo</em>): three periods <em>period1</em> - <em>period3</em> of three days each (216 hours, one time step per hour), each representing one year, and one rolling solve <em>rolling_dispatch</em> with <code>rolling_solve_jump</code> 24 and <code>rolling_solve_horizon</code> 48: each roll dispatches a day and looks a day ahead. One node <em>elec</em> with a daily demand curve (peak at 19:00); <em>wind_farm</em> 650 MW on the stochastic profile <em>wind_cf</em>; <em>coal_units</em> 3 x 100 MW (<code>startup_method</code> <em>integer_fix_in_uc</em>, minimum up time 8 h, start-up 5000 EUR a unit); <em>gas_peaker</em> 350 MW (<code>startup_method</code> <em>linear</em>); <em>battery</em> 400 MWh with the 100 MW <em>battery_inverter</em>. The wind farm and the battery are in the <code>include_stochastics</code> group <em>rolling_stochastic</em>.</p>
-<p>The wind profile is a (branch, analysis_time, time) map. At the start of each day (t0001, t0025, ... t0193) there are two forecasts, <em>high</em> and <em>low</em>, of the next 48 hours, and the actual wind of that day in branch <em>actual</em>. The solve's <code>stochastic_branches</code> gives, at each of these times, <em>high</em> and <em>low</em> with weight 0.5 each (<code>realized: no</code>) and <em>actual</em> (<code>realized: yes</code>). The scenarios differ only in <code>dispatch_realization_method</code>, and two of them in the forecasts:</p>
+<p>The model (alternative <em>rolling_demo</em>): three periods <em>period1</em> - <em>period3</em> of three days each (216 hours, one time step per hour), each representing one year, and one rolling solve <em>rolling_dispatch</em> with <code>rolling_solve_jump</code> 24 and <code>rolling_solve_horizon</code> 48: each roll dispatches a day and looks a day ahead. One node <em>elec</em> with a daily demand curve (peak at 19:00); <em>wind_farm</em> 650 MW on the stochastic profile <em>wind_cf</em>; <em>coal_units</em> 3 x 100 MW (<code>startup_method</code> <em>integer</em>, minimum up time 8 h, start-up 5000 EUR a unit, in the group <em>fix_in_uc</em>); <em>gas_peaker</em> 350 MW (<code>startup_method</code> <em>linear</em>); <em>battery</em> 400 MWh with the 100 MW <em>battery_inverter</em>. The wind farm and the battery are in the <code>include_stochastics</code> group <em>rolling_stochastic</em>.</p>
+<p>The wind profile is a (branch, analysis_time, time) map. At the start of each day (t0001, t0025, ... t0193) there are two forecasts, <em>high</em> and <em>low</em>, of the next 48 hours, and the actual wind of that day in branch <em>actual</em>. The solve's <code>stochastic_branches</code> gives, at each of these times, <em>high</em> and <em>low</em> with weight 0.5 each (<code>realized: no</code>) and <em>actual</em> (<code>realized: yes</code>). The scenarios differ only in how the forecasts are solved, and two of them in the forecasts:</p>
 <ul>
 <li><strong>rolling_deterministic</strong> (rolling_demo): <code>deterministic</code>. The forecasts are not solved: each roll reads the actual wind as one timeline, also in its look-ahead, so it knows the next day's wind exactly. This is the perfect-foresight benchmark of the rolling solve; warning W-0593 says that the forecasts are ignored.</li>
 <li><strong>rolling_within_solve</strong> (rolling_demo, within_solve): one solve per roll. The day is dispatched once, on the actual wind, under the period's own name; from the end of the day the roll looks ahead with the forecasts made then, each in its own branch period (<em>period1_high</em>, <em>period1_low</em>, ...). The day's units online and battery use hedge against both forecasts of the next day.</li>
-<li><strong>rolling_separate_dispatch</strong> (rolling_demo, separate_dispatch): two solves per roll. <em>rolling_dispatch_roll_k</em> is stochastic from the roll's first hour on the forecasts made then, and ties across the forecasts only the units online of <em>coal_units</em> (<em>integer_fix_in_uc</em>) over the day. <em>rolling_dispatch__realized_dispatch_roll_k</em> keeps that commitment, dispatches the day on the actual wind and looks ahead with the forecasts made at the end of the day. The peaker (<em>linear</em>) and the battery are decided again there.</li>
+<li><strong>rolling_separate_dispatch</strong> (rolling_demo, separate_dispatch): two solves per roll, a market design (see <a href="../stochastics/#commitment-against-the-forecasts-then-the-realized-dispatch">Commitment against the forecasts, then the realized dispatch</a>). Alternative <em>separate_dispatch</em> makes <em>rolling_dispatch</em> a <code>market_design</code> with the stages <em>rolling_dispatch_uc</em> and <em>rolling_dispatch_dispatch</em>, which copy its settings with <code>dispatch_realization_method</code> <em>within_solve</em>. <em>rolling_dispatch_uc_roll_k</em> is stochastic from the roll's first hour on the forecasts made then, and ties across the forecasts only the units online of the group <em>fix_in_uc</em> (<em>coal_units</em>) over the day (<code>fixes</code> <code>online</code> → <em>fix_in_uc</em>). <em>rolling_dispatch_dispatch_roll_k</em> keeps that commitment, dispatches the day on the actual wind and looks ahead with the forecasts made at the end of the day. The peaker (<em>linear</em>) and the battery are decided again there. (Before FlexTool 4.8.0 this was <code>dispatch_realization_method</code> <em>separate_dispatch</em>, hence the names.)</li>
 <li><strong>rolling_perfect_within_solve</strong> and <strong>rolling_perfect_separate_dispatch</strong> (rolling_demo, perfect_forecast, the method): alternative <em>perfect_forecast</em> replaces the forecasts with one forecast <em>exact</em> (weight 1) equal to the actual wind. Both methods then give the deterministic result, roll by roll.</li>
 </ul>
 <p>Results over the 216 hours. They are the realized operation only: the look-ahead of the forecasts is not in the results. The cost is the fuel, start-ups, battery inverter and unserved energy of the realized hours (the sum of <code>costs__dt</code>). Starts and energies are over the simulated hours.</p>
@@ -2770,7 +2830,7 @@
 <ul>
 <li><strong>invest_operations_only</strong> (invest_demo): <code>invest_solve_branching_method</code> is not set, so it is <code>operations_only</code>: every period's investment is one decision for both forecasts. The y2035 fleet must serve the high demand, and building it in 2030 is cheaper, so the solve builds 160 MW in 2030: 160 x 500 000 = 80.0 M EUR.</li>
 <li><strong>invest_after_reveal_period</strong> (invest_demo, after_reveal_period): <code>investments_after_reveal_period</code>. The y2030 investment is still one decision for both forecasts, but the y2035 investment follows each forecast. The solve builds 120 MW in 2030 (the low demand) and, in the forecast <em>high</em>, 40 MW more in 2035: 120 x 500 000 + 0.5 x 40 x 750 000 = 75.0 M EUR. Building a 121st MW in 2030 would cost 500 000 EUR and save 750 000 EUR only in the forecast <em>high</em>, worth 375 000 EUR. Being able to adapt later is worth 80.0 − 75.0 = 5.0 M EUR here.</li>
-<li><strong>invest_then_dispatch</strong> (invest_demo, after_reveal_period, invest_then_dispatch): the structure that warning W-0640 points to, an investment solve followed by a dispatch solve. <code>model.solves</code> is <em>invest_first</em>, <em>dispatch_2030</em>. <em>invest_first</em> is <em>invest_plan</em> with <code>investments_after_reveal_period</code>, no <code>realized_periods</code> and no realized branch: it only decides and realizes the y2030 investment. <em>dispatch_2030</em> is a dispatch solve of y2030 (no <code>invest_periods</code>; <code>realized_periods</code> y2030) with its own <code>stochastic_branches</code> (the forecasts and <em>actual</em>) and <code>dispatch_realization_method</code> <em>separate_dispatch</em>. It starts from the 120 MW that <em>invest_first</em> realized. Its forecasts do not differ in 2030, and <em>new_plant</em> has no units online to commit, so the result equals the realization dispatch of <em>invest_after_reveal_period</em>; note W-0588 says that the realization keeps nothing of the stochastic solve. The structure pays off when the dispatch step differs from the investment solve, for example with a finer time resolution, a full year after representative periods, or forecasts made closer to the operation.</li>
+<li><strong>invest_then_dispatch</strong> (invest_demo, after_reveal_period, invest_then_dispatch): an investment solve followed by a dispatch solve. <code>model.solves</code> is <em>invest_first</em>, <em>dispatch_2030</em>. <em>invest_first</em> is <em>invest_plan</em> with <code>investments_after_reveal_period</code>, no <code>realized_periods</code> and no realized branch: it only decides and realizes the y2030 investment. <em>dispatch_2030</em> is a dispatch of y2030 (no <code>invest_periods</code>; <code>realized_periods</code> y2030), a market design whose stages <em>dispatch_2030_uc</em> (the forecasts, fixing the units online of <em>fix_in_uc</em>) and <em>dispatch_2030_dispatch</em> (the realization) are single solves with its settings: its own <code>stochastic_branches</code> (the forecasts and <em>actual</em>) and <code>dispatch_realization_method</code> <em>within_solve</em>. It starts from the 120 MW that <em>invest_first</em> realized. Its forecasts do not differ in 2030, and <em>new_plant</em> has no units online to commit, so the result equals the realization dispatch of <em>invest_after_reveal_period</em>. The structure pays off when the dispatch step differs from the investment solve, for example with a finer time resolution, a full year after representative periods, or forecasts made closer to the operation.</li>
 </ul>
 <table>
 <thead>

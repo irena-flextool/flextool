@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -456,6 +456,8 @@
       
         
       
+        
+      
     
     
     
@@ -678,6 +680,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1398,6 +1428,8 @@
       
         
       
+        
+      
     
     
     
@@ -1453,6 +1485,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2789,7 +2849,8 @@
 <h1 id="main-entities-to-define-a-powerenergy-system">Main entities to define a power/energy system</h1>
 <p>Elemental entities (one dimensional):</p>
 <ul>
-<li><a href="../nodes/"><code>node</code></a>: maintain a balance between generation, consumption, transfers and storage state changes (nodes can also represent storages)</li>
+<li><a href="../nodes/"><code>node</code></a>: maintain a balance between generation, consumption, transfers and storage state changes</li>
+<li><a href="../storages/"><code>storage</code></a>: stores energy on a balance node (<code>storage__node</code>); with <em>node_is_the_storage</em> the node holds the storage state</li>
 <li><a href="../units/"><code>unit</code></a>: power plants or other conversion devices that take one or more inputs and turn them into one or more outputs</li>
 <li><a href="../connections/"><code>connection</code></a>: transmission lines or other transfer connections between nodes</li>
 <li><a href="../commodities/"><code>commodity</code></a>: fuels or other commodities that are either purchased or sold at a price outside of the model scope</li>
@@ -2801,9 +2862,11 @@
 <li><code>unit__inputNode</code> and <code>unit__outputNode</code>: defines the inputs, outputs and their properties for the conversion units</li>
 <li><code>connection__node__node</code>: defines which nodes a connection will connect</li>
 <li><code>unit__node__profile</code> and <code>connection__profile</code>: defines a profile limit (upper, lower or fixed) for an energy flow</li>
-<li><code>node__profile</code>: defines a profile limit (upper, lower, or fixed) for the storage state of the node</li>
+<li><code>storage__node</code>: links a storage to its balance node (see <a href="../storages/">Storages</a>)</li>
+<li><code>storage__profile</code>: defines a profile limit (upper, lower, or fixed) for the state of a storage</li>
+<li><code>group__storage</code>: puts a storage in a group's investment, retirement and cumulative capacity limits</li>
 <li><code>commodity__node</code>: defines if a node is a source or sink for a commodity</li>
-<li><code>reserve__upDown__unit__node</code> and <code>reserve__upDown__connection__node</code>: reserve capacity from a source to the target node</li>
+<li><code>reserve__upDown__unit__node</code>, <code>reserve__upDown__connection__node</code> and <code>reserve__upDown__storage</code>: reserve capacity from a source to the target node (a storage's node is its <code>storage__node</code>)</li>
 </ul>
 <p>See the other pages of this section for more detailed explanations.</p>
 <p><img alt="Simple example grid" src="../../img/tutorial/simple_grid.png" /></p>
@@ -2831,6 +2894,8 @@
 <li><em>discount_offset_operations</em>: [years] Where in each year operating and fixed costs are weighed by <code>social_discount_rate</code>, between 0 (the start of the year) and 1 (the end): 0.5 (default) the middle of the year, standing for costs spread over the year.</li>
 <li><em>periods_available</em>: (Optional) Array of periods available for the model. Use this for periods that are in the data, but are not in period_timeset.</li>
 <li><em>max_flow_for_unconstrained_variables</em>: [MW] Upper bound for capacities and flows that have no other limit: how much capacity an entity with <code>invest_method</code> <code>invest_no_limit</code> or <code>invest_retire_no_limit</code> (or <code>cumulative_limits</code> without <code>cumulative_max_capacity</code>) can add on top of its <code>existing</code> capacity, and the flow on a unit's input or output whose <code>conversion_flow_coeff</code> is 0. The value is used as given; with several model entities the largest value is used. Keep it large enough not to limit the real solution and small enough to avoid numerical problems (see <a href="../../dev/scaling/">dev/scaling.md</a>). Default 1,000,000.</li>
+<li><em>start_year</em>: (extension <em>complex investments and retirements</em>) [year] Calendar year in which the first period of the model's first solve starts. <code>build_year</code> uses it: the age of existing capacity is <code>start_year</code> minus <code>build_year</code>.</li>
+<li><em>small_number_threshold</em>: [unit of each coefficient] Constraint coefficients and right-hand-side terms whose absolute value is below this are treated as 0 when the optimisation problem is built, which narrows its numerical range. Default 0.0001; with several model entities the largest value is used.</li>
 <li><em>debug</em>: Instruction set for performing model debugging and testing.</li>
 <li>
 <p><em>version</em>: Database schema version. Written by the migration chain — do not edit manually.</p>
@@ -2846,7 +2911,7 @@
 <p><strong>How the data is combined.</strong> Each time series gets one value per new time step, combined over the time steps of the timeline that form it by a rule that depends on what the value is:</p>
 <ul>
 <li><em>Summed</em>: <code>inflow</code> and <code>energy_margin_adder</code> (energy per time step). A constant counts once per time step it combines.</li>
-<li><em>Averaged, weighted by the durations of the time steps</em>: commodity <code>price</code>, <code>co2_price</code>, <code>other_operational_cost</code>, <code>availability</code> of units, connections and nodes, <code>min_load</code>, <code>penalty_up</code> / <code>penalty_down</code>, <code>reservation</code>, <code>self_discharge_loss</code>, <code>inertia_limit</code>, <code>non_synchronous_limit</code>, <code>max_instant_flow</code> / <code>min_instant_flow</code> (the limit applies to the step-average flow), <code>timeset_weights</code> and <code>profile</code>. <code>self_discharge_loss</code> compounds per hour, so its mean is a close approximation (0.01 and 0.03 give 0.02; the exact rate would be 0.019951).</li>
+<li><em>Averaged, weighted by the durations of the time steps</em>: commodity <code>price</code>, <code>co2_price</code>, <code>other_operational_cost</code>, <code>availability</code> of units, connections and storages, <code>min_load</code>, <code>penalty_up</code> / <code>penalty_down</code>, <code>reservation</code>, <code>self_discharge_loss</code>, <code>inertia_limit</code>, <code>non_synchronous_limit</code>, <code>max_instant_flow</code> / <code>min_instant_flow</code> (the limit applies to the step-average flow), <code>timeset_weights</code> and <code>profile</code>. <code>self_discharge_loss</code> compounds per hour, so its mean is a close approximation (0.01 and 0.03 give 0.02; the exact rate would be 0.019951).</li>
 <li><em>Harmonic mean</em>: <code>efficiency</code> and <code>efficiency_at_min_load</code> take the mean of 1/efficiency (the fuel per output), so the fuel use of a flow that is constant over the step is exact: 0.4 and 0.5 give 1/efficiency 2.25, not 1/0.45. With a <code>min_load</code> that varies within a new time step, the <code>min_load_efficiency</code> curve of that step is an approximation (a warning names the units).</li>
 <li><em>Last</em>: <code>storage_state_reference_value</code> takes the value of the new time step's last time step (the state at its end).</li>
 </ul>
@@ -2860,12 +2925,14 @@
 </li>
 <li><em>realized_invest_periods</em> Array of the periods that will realize the investment decisions. If this is not defined when the invest_periods exist, the realized_periods that are also invest_periods are used to realize the invests as well. Every realized investment period must be one of the solve's invest_periods: FlexTool stops with an error naming the solve and the periods otherwise (also for a solve that has realized_invest_periods but no invest_periods). When invest_periods is a 2D map, realized_invest_periods must be a 2D map with the same solve names.</li>
 <li><em>invest_periods</em>: array of periods in which investments can be decided in this solve (applies only to entities that can be invested in). With a construction lead time, the capacity comes online later.</li>
-<li><em>invest_periods</em>, <em>realized_invest_periods</em>, <em>realized_periods</em> and <em>fix_storage_periods</em> can also be a 2D map that splits the solve into one solve per row: the first column names the solve (it becomes <code>&lt;solve&gt;_&lt;name&gt;</code>), the second lists its periods. Each of these split solves has every other parameter of the solve (<code>stochastic_branches</code>, <code>new_stepduration</code>, <code>dispatch_realization_method</code>, the solver settings, ...), the timesets of its own periods, and of a 1D period list only its own periods; <code>years_represented</code> gives the years of its own periods, and like every solve it discounts from the start of the run. See <a href="../../how_to/solve_sequences/#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage">How to use Nested Rolling window solves</a>. Only a solve in <code>model.solves</code> can be split, a split solve's name must not be the name of another solve, and each period can be realized by one split solve only; FlexTool stops with an error otherwise. <code>period_timeset</code> cannot be a 2D map.</li>
+<li><em>invest_periods</em>, <em>realized_invest_periods</em>, <em>realized_periods</em> and <em>plans_to_lower_solve_periods</em> can also be a 2D map that splits the solve into one solve per row: the first column names the solve (it becomes <code>&lt;solve&gt;_&lt;name&gt;</code>), the second lists its periods. Each of these split solves has every other parameter of the solve (<code>stochastic_branches</code>, <code>new_stepduration</code>, <code>dispatch_realization_method</code>, the solver settings, ...), the timesets of its own periods, and of a 1D period list only its own periods; <code>years_represented</code> gives the years of its own periods, and like every solve it discounts from the start of the run. See <a href="../../how_to/solve_sequences/#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage">How to use Nested Rolling window solves</a>. Only a solve in <code>model.solves</code> can be split, a split solve's name must not be the name of another solve, and each period can be realized by one split solve only; FlexTool stops with an error otherwise. <code>period_timeset</code> cannot be a 2D map.</li>
 <li><em>years_represented</em>: Map to indicate how many years the period represents before the next period in the solve. Used for discounting: every solve discounts from the start of the run (the first period of the model's first solve), with the years of the earlier solves' periods before its own. Can be below one (multiple periods in one year). Index: period (or no index name), value: years. An index with another name is an error.</li>
 <li><em>solver</em>: choice of a solver. HiGHS is the default and only fully supported backend (called via the <code>highspy</code> Python bindings). Gurobi, CPLEX, Xpress and COPT can be used by licensed users, with their own options in <code>solver_arguments</code>; see <a href="../../solvers/">Solvers</a>.</li>
 <li><em>solver_arguments</em>: Map of solver option name → value, forwarded verbatim to the active solver. This is where the former <code>highs_*</code> shortcuts now live. For HiGHS, set <code>solver</code> to choose the method ('simplex' or 'ipm' which is interior point method; use 'choose' for MIP models, since 'simplex' and 'ipm' will not work), <code>parallel</code> ('on' or 'off') to control parallelisation of single solves (it can be better to turn it off when executing multiple scenarios in parallel), and <code>presolve</code> ('on' or 'off') to toggle presolve (which can have a large impact on solution time when solves are large). These only affect speed, not results.</li>
-<li><em>solve_mode</em>: a single solve or a set of rolling optimisation windows solved in a sequence</li>
-<li><em>timeline_hole_multiplier</em>: [-] default 1.0. Multiplier applied to the inverse-step-duration term in the <code>nodeBalance_eq</code> for variable-step timelines. Tunes how strongly an unrepresented gap between two timesteps is amortised into the storage state equation. Leave at the default unless investigating large-step / sparse-timeline numerical issues.</li>
+<li><em>solve_mode</em>: a single solve or a set of rolling optimisation windows solved in a sequence; with the extension <em>complex solves</em> also <code>market_design</code> (see market stages below)</li>
+<li><em>representative_period_storage_window</em>: (extension <em>complex solves</em>) [hours] Optional. With representative periods, the window over which a <code>*_blended_weights</code> storage's representative blocks are bounded (see <a href="../storages/#storage-state-methods">Storages</a>, how a blended storage stays within its capacity): empty takes each block whole; a value cuts each block into consecutive windows of this duration from its start (the last one may be shorter), lined up across the blocks of a blend by position. Shorter windows bound blends more exactly at the cost of a larger model. A value that is not a positive number stops the run; a base period that blends blocks of different lengths makes the solve take whole blocks (warning W-0595).</li>
+<li><em>scaling</em>: choice. Numerical scaling of the solve. <code>full</code> (default): FlexTool rescales variables, constraints and costs and sets the solver's scaling. <code>basic</code>: no per-quantity rescaling. <code>solver_only</code>: only the solver's own scaling. <code>off</code>: no scaling at all. Try <code>basic</code> or <code>solver_only</code> if a solve fails numerically. The run option <code>--scaling</code> (<code>FLEXTOOL_SCALING</code>) overrides it for every solve; see <a href="../../dev/scaling/">dev/scaling.md</a>.</li>
+<li><em>decomposition</em>, <em>benders_max_iter</em>, <em>benders_tolerance</em>, <em>benders_in_out_weight</em>: (extension <em>complex solves</em>) spatial Benders decomposition of the solve, see <a href="../groups/#decomposition-spatial-benders">Groups</a>.</li>
 <li>
 <p>Rolling window parameters:</p>
 <ul>
@@ -2878,19 +2945,29 @@
 <p>Nested solve sequence parameters:</p>
 <ul>
 <li><em>contains_solves</em>: Array of solves that are run with after this solve using the realized data of this solve. Read 'How to use Nested Rolling window solves (investments and long term storage)'</li>
-<li><em>fix_storage_periods</em>: Array of periods where this solve produces a storage-state handoff for the contained solve at the end of each listed period. The handoff carries any subset of three metrics — <code>fix_storage_quantity</code>, <code>fix_storage_price</code>, <code>fix_storage_usage</code> — selected per node by the node parameter <code>storage_nested_fix_method</code>.</li>
+<li><em>plans_to_lower_solve_periods</em>: Array of periods for which this solve hands its plans to the solves it contains (the planned storage levels; called <code>fix_storage_periods</code> before FlexTool 4.8.0). The same periods also hand the planned CO2 of the groups with <code>co2_max_nested_method</code> <em>cap_from_upper_level</em> (see <a href="../groups/">Groups</a>). In a stochastic solve its steps in these periods are shared by all forecasts. The storage handoff carries any subset of three metrics — <code>fix_storage_quantity</code>, <code>fix_storage_price</code>, <code>fix_storage_usage</code> — selected per storage by the storage parameter <code>storage_nested_method</code>.</li>
 </ul>
 </li>
 <li>
-<p>Stochastic parameters:</p>
+<p>Stochastic parameters (extension <em>stochastics</em>, see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>):</p>
 <ul>
 <li><em>stochastic_branches</em>: 4D-map defining the solve's <strong>forecast branches</strong> — the probability-weighted possible futures. Index columns: <em>period</em>, <em>branch</em>, <em>analysis_time</em> (the branch's start timestep), <em>realized</em> (yes/no), and the value is the branch's <strong>probability weight</strong>. The weights are normalized to sum to one across the forecast branches at each start time. The <em>realized</em> flag is an <strong>optional designation</strong> (at most one branch per start time) marking which branch's data are treated as the actuals for the committed / realized-dispatch results; a realized-flagged branch is <strong>not</strong> a weighted member of the forecast fan. A period-indexed value (a map keyed by period, e.g. efficiency, startup cost, commodity price, availability, variable cost or a per-period limit) also applies to that period's forecast branches; a value authored for a branch period itself takes precedence. A branch may have the name of another period, but FlexTool warns: the two are easy to confuse in the results; a branch named like the period where it fans out is an error (rename the branch). See 'How to use stochastics' for more information.</li>
-<li><em>dispatch_realization_method</em>: how a solve with <em>stochastic_branches</em> is solved. <code>deterministic</code> (default): the forecasts are ignored and the solve uses only the data of the <code>realized: yes</code> branch, with a warning (an error without that branch). <code>within_solve</code>: the forecasts are solved together; a rolling solve realizes each jump with the <code>realized: yes</code> branch and looks ahead with the forecasts made at the end of the jump, and a single solve with a <code>realized: yes</code> branch gets a realization dispatch. <code>separate_dispatch</code>: a first, stochastic solve decides the units online of the <em>_fix_in_uc</em> units; a realization solve keeps them and dispatches the <code>realized: yes</code> branch over the jump and, in a rolling solve, looks ahead with the forecasts made at the end of the jump (a single solve realizes its realized periods only; an error without that branch). Without <em>stochastic_branches</em>, <code>deterministic</code> and <code>within_solve</code> give the same model. An investment solve (not rolling, with <em>invest_periods</em> or <em>realized_invest_periods</em>) does not read it, <code>deterministic</code> included: its forecasts are solved (<em>invest_solve_branching_method</em>), and <code>separate_dispatch</code> there is ignored with a warning (W-0640). See 'How to use stochastics'.</li>
+<li><em>dispatch_realization_method</em>: how a solve with <em>stochastic_branches</em> is solved. <code>deterministic</code> (default): the forecasts are ignored and the solve uses only the data of the <code>realized: yes</code> branch, with a warning (an error without that branch). <code>within_solve</code>: the forecasts are solved together; a rolling solve realizes each jump with the <code>realized: yes</code> branch and looks ahead with the forecasts made at the end of the jump, and a single solve with a <code>realized: yes</code> branch gets a realization dispatch, which keeps the solve's investments and decides the operation again. Without <em>stochastic_branches</em>, <code>deterministic</code> and <code>within_solve</code> give the same model. An investment solve (not rolling, with <em>invest_periods</em> or <em>realized_invest_periods</em>) does not read it, <code>deterministic</code> included: its forecasts are solved (<em>invest_solve_branching_method</em>). To commit units against the forecasts and dispatch the realized data with that commitment, use a market design (below): a stochastic stage that fixes the units online of a group and a realization stage. (Before FlexTool 4.8.0 this was the method <code>separate_dispatch</code>; the database upgrade makes such a solve a market design, see 'How to use stochastics'.) See 'How to use stochastics'.</li>
 <li><em>invest_solve_branching_method</em>: choice, investment solves only (a solve that is not rolling and has <em>invest_periods</em> or <em>realized_invest_periods</em>, with <em>stochastic_branches</em>): which investments all the forecast branches share. The reveal period is the first period (in the solve's period order) with a forecast row in <em>stochastic_branches</em>. <code>operations_only</code> (default): the investments of every period are one plan for all the forecasts. <code>investments_after_reveal_period</code>: the investments up to and including the reveal period are shared; each forecast invests on its own in the later periods. <code>investments_at_reveal_period</code>: the investments before the reveal period are shared; each forecast invests on its own from the reveal period on (with the reveal at the solve's first period nothing is shared, a wait-and-see run whose per-forecast results are only in the <code>model.output_horizon</code> dump; warning W-0639). In every case each forecast operates on its own from the reveal period on. A period whose investments are per forecast cannot be in <em>realized_periods</em> or <em>realized_invest_periods</em> (an error). Set on a rolling solve, on a solve without investments or without <em>stochastic_branches</em>, it is an error. See 'How to use stochastics', Stochastic investment.</li>
 </ul>
 </li>
 <li>
-<p>Detail reduction parameters (see <a href="#leaving-out-detail-in-a-solve">Leaving out detail in a solve</a>):</p>
+<p>Market stage parameters (extension <em>complex solves</em>). A market design runs its stages on one clock: the time steps of the design solve's own <em>period_timeset</em>, counted in hours from its first step (a gap between periods is not counted). Each stage rolls on its own: it decides at <em>decision_offset</em>, <em>decision_offset</em> + jump, … and each roll looks <em>rolling_solve_horizon</em> hours ahead of its decision. The rolls of all stages run in the order of their decision times; stages that decide at the same time run in the order of <em>market_stages</em>. Every roll starts from the realized state (storage levels, units online, ramps, minimum up and down times as the realization left them), never from a stage's own earlier plan. The results are the realization's (the last stage); the other stages write what they fixed and their prices, and the realization its deviation from the fixes, to the market stage tables (see <a href="../../results/#market-stages">Market stages</a> in the results). After each roll of a stage other than the realization, what its <em>fixes</em> select holds for its fixing window (from the decision plus <em>lead_time</em> for <em>fixing_duration</em> hours) in every later roll of any stage, as an equality: <code>online</code> the units online of the units and connections of the group (by <code>group__unit</code> and <code>group__connection</code>), <code>flow</code> their flows into a node (a unit's outputs, a connection's flows; a unit without an output: its inputs), so a storage follows from its fixed charge and discharge. A stage with other step lengths takes the duration-weighted mean of the fixes over each of its steps (a unit with integer start-ups the nearest whole count); a step only partly inside a fixing window is not fixed. Where a later stage's own data allow less than a fix (a lower <em>availability</em> or profile, an outage that leaves fewer units able to run at <em>min_load</em>, a fix averaged onto a step of another length), the fix is lowered to what that stage allows, keeping its sign: a flow to the capacity times availability or the profile limit, the units online to the units available, and where a unit's fixed flow is below the <em>min_load</em> of its fixed units online, the units online to those the flow keeps running and the flow to what they produce. A flow fix below a <code>lower_limit</code> or <code>fixed</code> profile is released (the stage decides it). A lowered fix stays lowered for the later stages, and the run log lists each one (note W-0599). Ramp limits and minimum up and down times between two fixed time steps are not enforced (the fixing stage respected them; a lowered fix may not); they apply where a fixed time step meets a free one. A stage starts from the realized storage levels, so the level of a storage whose flows are fixed is followed forward: a fixed discharge that would take it below its minimum (a charge above its maximum) is lowered to what the level allows; where the storage also has flows the stage decides freely, or several fixed flows could be lowered, the flow and online fixes of the storage's units and connections are released for the rest of their fixing window (note W-0599). A fix that a stage still cannot hold (because of a user constraint, a flow group limit, a connection capacity shared with other flows or a storage's end level) is moved towards zero as far as needed (not below the minimum load of fixed units online), and the difference costs the <code>penalty_up</code> of the node the flow feeds (<code>penalty_down</code> of the node a unit without an output takes from); the run log lists each such fix (note W-0700). <code>reserve</code> (extension <em>reserves</em>) fixes the reserve each unit or connection of the group holds (per reserve, direction and node); a later stage holds the award whatever its own requirement (more than it needs is still held, a higher requirement is met by the other providers or left short), lowered to what the unit can hold there (<code>max_share</code> of its capacity times <code>availability</code>, note W-0599); an award the stage still cannot hold (because of the flow or units online it also holds, a ramp limit, a storage's energy) is lowered as far as needed at the reserve's <code>penalty_reserve</code> (note W-0701). A ramp limit between two fixed time steps still limits the reserve held on that flow, by the whole ramp room. The realization releases a reserve whose <code>realization_release_method</code> is <code>release</code> (see <a href="../reserves/">Reserves</a>). A stage roll that no realization roll could use is not solved (one whose delivery would start after the end of the design's time steps, or that would come after the last realization roll). A stage needs its own <em>period_timeset</em> (time steps of the design solve; a stage with its own <em>new_stepduration</em> needs a timeset of its own on the same timeline, as any solve does) and no <em>rolling_duration</em> (the design solve's <em>rolling_duration</em> ends the clock, as it ends the rolls of a rolling solve), its decision times must be starts of its time steps, and the realization needs its <em>realized_periods</em>; a market design runs from <code>model.solves</code> (not contained in another solve; inside an investment solve the error names both solves: an investment solve decides only investments, so the market design goes after it in <code>model.solves</code>) and its stages have no <code>decomposition</code> <code>benders</code> in this version. A stage may be stochastic (<em>stochastic_branches</em> and <em>dispatch_realization_method</em> <code>within_solve</code>; without a method it reads only its <code>realized: yes</code> branch, as any solve). Each roll of a stochastic stage other than the realization solves the forecasts made at its decision time, and what its <em>fixes</em> select is the same in all of them from the decision to the end of its jump or of its fixing window, whichever is later; only that is tied across the forecasts (storage use, and what the stage does not fix, may differ), and it is what the later stages hold. Not tied are a flow with a <code>lower_limit</code> or <code>fixed</code> profile (a later stage releases such a fix below its own profile) and a time step an earlier fix already holds (the fix holds it in every forecast, each lowered to that forecast's data; the earlier fix stays for the later stages). A stochastic realization stage realizes each jump with the <code>realized: yes</code> branch and looks ahead with the forecasts made at the end of the jump, as a rolling <code>within_solve</code> solve does (also with delayed units); the fixes of the earlier stages hold in each of its forecasts:</p>
+<ul>
+<li><em>market_stages</em>: Array of the stage solves of a <code>market_design</code> solve, in the order they run at one clock time; the last stage is the realization. A stage is a <code>rolling_window</code> solve (or one without <code>solve_mode</code>) that is not in <code>model.solves</code>, contains no solves, decides no investments and runs on no representative periods; its <code>rolling_solve_jump</code> is its decision interval and its <code>rolling_solve_horizon</code> its look-ahead from the decision time. A stage with <code>solve_mode</code> <code>single_solve</code> decides once, at the first start of its time steps at or after its <em>decision_offset</em>, with one roll over the rest of the design's time steps (its <code>rolling_solve_jump</code> and <code>rolling_solve_horizon</code> are not read): as in a single solve, its <em>realized_periods</em> are what it decides for good (its ties over the forecasts, and its fixes unless it has a <em>fixing_duration</em>, end with the last of them; without them, at the end) and the periods after them its look-ahead; it is left out of the nesting rule below.</li>
+<li><em>decision_offset</em>: Hours from the first step of the market design to the stage's first decision (no value: 0). An offset of 12 is 12:00 only if the timeline starts at midnight.</li>
+<li><em>lead_time</em>: Hours from a decision of the stage to the start of the delivery it fixes (no value: 0). The realization has none.</li>
+<li><em>fixing_duration</em>: Hours the fixes of the stage hold from the delivery start (no value: the <code>rolling_solve_jump</code>); at least the jump, so that the fixes leave no gap. The horizon must cover the lead time plus the fixing duration.</li>
+<li><em>fixes</em>: Map decision type (<code>online</code>, <code>reserve</code> with the extension <em>reserves</em>, <code>flow</code>) → group name or <code>all</code>: what the stage fixes for the later stages. No value means every decision type for <code>all</code>; an empty map fixes nothing. The realization fixes everything (no value, or every decision type <code>all</code>), and a group named <code>all</code> is refused. The decision intervals of the stages must nest: a slower stage's jump is a whole multiple of every faster stage's jump.</li>
+</ul>
+</li>
+<li>
+<p>Detail reduction parameters (extension <em>complex solves</em>; see <a href="#leaving-out-detail-in-a-solve">Leaving out detail in a solve</a>):</p>
 <ul>
 <li><em>reduce_unit_detail_method</em>: choice. Detail of units and connections this solve leaves out: integer units online, ramps, min limits or the online variables. Default <code>none</code>.</li>
 <li><em>reduce_system_detail_method</em>: choice. System detail this solve leaves out: reserves, inertia limits, non-synchronous limits or the angles of DC power flow. Default <code>none</code>.</li>
@@ -2907,9 +2984,10 @@
 <p><code>timeset</code>: timesets are sets of time with a start (from timeline) and a duration (number of time steps)</p>
 </li>
 <li>
-<p><em>timeset_duration</em> a map with index <em>timestep_name</em> that starts the timeset and value that defines the duration of the timeset (how many timesteps). A block must start at a time step of the timeset's timeline; otherwise the run stops with an error that names the timeset and the block. A block length that is not a whole number gets a warning (the whole part is used). A block longer than the rest of the timeline is cut at the end of the timeline, with a warning that says how many time steps are not used (for a timeset with <code>representative_period_weights</code> this is an error: a representative period cannot be cut). Only the timesets that the solves of the model use are checked. Blocks that touch (one starts right after the previous one ends) are treated as one block by the <em>bind_intraperiod_blocks</em> storage method; leave a gap of at least one time step between blocks that should stay apart. The stochastic forecast branches of a period use the period's timeset, its representative periods included (every branch has the same selection and weights).</p>
+<p><em>timeset_duration</em> a map with index <em>timestep_name</em> that starts the timeset and value that defines the duration of the timeset (how many timesteps). A block must start at a time step of the timeset's timeline; otherwise the run stops with an error that names the timeset and the block. A block length that is not a whole number gets a warning (the whole part is used). A block longer than the rest of the timeline is cut at the end of the timeline, with a warning that says how many time steps are not used (for a timeset with <code>representative_period_weights</code> this is an error: a representative period cannot be cut). Only the timesets that the solves of the model use are checked. The blocks set which time steps are in the solve and so its <code>hours_in_solve</code>; how much each step counts is set separately by <code>timeset_weights</code>. Blocks that touch (one starts right after the previous one ends) are treated as one block by the <em>bind_intraperiod_blocks</em> storage method; leave a gap of at least one time step between blocks that should stay apart. The stochastic forecast branches of a period use the period's timeset, its representative periods included (every branch has the same selection and weights).</p>
 </li>
 <li><em>timeline</em> The name of the timeline that the timeset uses. (String)</li>
+<li><em>representative_period_weights</em>: (extension <em>complex solves</em>) [-] How much each representative period stands in for each base period: a two-level map, base period start time step → representative period start time step → weight. The representative-periods tool (<a href="../../how_to/solve_sequences/">Solve sequences</a>) creates it. It enables the <code>*_blended_weights</code> storage binding methods; without it those methods fall back to their non-representative variants (see <a href="../storages/">Storages</a>). It cannot be set together with <code>timeset_weights</code> on the same timeset (error). The stochastic forecast branches of a period use the representative periods of their period.</li>
 <li>
 <p><em>timeset_weights</em>: Optional per-timestep weight map (index: timestep name, <code>index_name</code> <em>time</em> or left empty; value: float) applied to cost and slack terms in the objective. Use for non-RP models where timesteps represent unequal fractions of the year — e.g. a coarse OSeMOSYS-style timeslice structure where wet-season steps cover more year-hours than dry-season ones. Weights are normalized per period to sum to 1 and then scaled by the number of active timesteps, so uniform input reproduces weight = 1 per step (the default). Must not be combined with <code>representative_period_weights</code> on the same timeset — the runner errors out if both are set. The stochastic forecast branches of a period use the weights of the period's timeset. Any other shape (a scalar, a map indexed by <em>period</em>) is an error.</p>
 </li>
@@ -2919,11 +2997,12 @@
 <li>
 <p><em>timestep_duration</em>: a map with <em>timestep_name</em> as an index and <em>duration</em> as a value (hours, above 0). Only the timelines a solve uses (through the timesets of its <code>period_timeset</code>, or the timeset a solve without <code>period_timeset</code> takes by default) need durations; a spare timeline without them is ignored.</p>
 </li>
-<li><em>timeline_duration_in_years</em> Total duration of the timeline in years. Used to relate operational part of the model with the annualized part of the model.</li>
 </ul>
 <h3 id="leaving-out-detail-in-a-solve">Leaving out detail in a solve</h3>
 <p>Two <code>solve</code> parameters make one solve faster by leaving out detail: <code>reduce_unit_detail_method</code> for units and
-connections, <code>reduce_system_detail_method</code> for the system. The typical use is an investment solve that leaves out
+connections, <code>reduce_system_detail_method</code> for the system (both need the database extension <em>complex solves</em>,
+<code>complex_solves</code>; its <em>reserves</em>, <em>non_synchronous</em> and <em>dc_power_flow</em> values leave out nothing in a database without
+the extension of that part). The typical use is an investment solve that leaves out
 unit commitment and reserves, followed by a dispatch solve with all the detail (see
 <a href="../../how_to/solve_sequences/#how-to-make-an-lp-investment-and-a-detailed-dispatch-check">LP investment and a detailed dispatch check</a>).</p>
 <p><strong>Only reduces.</strong> Both default to <code>none</code>, which keeps everything: the solve is then the same as without the
@@ -2934,7 +3013,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 <thead>
 <tr>
 <th>value</th>
-<th>integer online, <code>exact</code></th>
+<th>integer online, <code>exclusive_mip</code></th>
 <th>ramps</th>
 <th>min limits</th>
 <th>online variables</th>
@@ -2995,7 +3074,7 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 <p>What each value removes:</p>
 <ul>
 <li><code>none</code> removes nothing.</li>
-<li><code>integers</code> removes: whole units online (they become continuous) and the <code>exact</code> connection method (those connections become <em>regular</em>).</li>
+<li><code>integers</code> removes: whole units online (they become continuous) and the <code>exclusive_mip</code> connection method (those connections become <em>regular</em>).</li>
 <li><code>integers_ramps</code> removes: what <code>integers</code> removes, and the ramp limits and ramp costs.</li>
 <li><code>integers_min_limits</code> removes: what <code>integers</code> removes, and min load, the <code>capacity_min_coeff</code> floors and the minimum up and down times. A <code>min_load_efficiency</code> unit more efficient at min load than at full load runs at its full-load efficiency.</li>
 <li><code>integers_ramps_min_limits</code> removes: what <code>integers</code> removes, the ramp limits and ramp costs, and the min limits.</li>
@@ -3007,9 +3086,9 @@ the feature is untouched. A level that finds nothing to leave out says so in the
 <p>The parts in detail:</p>
 <ul>
 <li>
-<p><strong>Integer units online.</strong> Units and connections with <code>startup_method</code> <em>integer</em> or <em>integer_fix_in_uc</em> get continuous units online.</p>
+<p><strong>Integer units online.</strong> Units and connections with <code>startup_method</code> <em>integer</em> get continuous units online.</p>
 <p>The rows stay the same, so units online, start-ups and shut-downs can be fractional. A connection with
-<code>transfer_method</code> <em>exact</em> behaves as <em>regular</em>: both directions keep their own flow and losses, only the binary
+<code>transfer_method</code> <em>exclusive_mip</em> behaves as <em>regular</em>: both directions keep their own flow and losses, only the binary
 that blocks simultaneous flow in both directions goes. Without other integer variables the solve is an LP: node
 and reserve prices are LP duals, and <code>solver_mip_gap</code> no longer applies.</p>
 </li>
@@ -3055,7 +3134,7 @@ floors, the minimum up and down times, the part-load curve of a <em>min_load_eff
 <em>piecewise_linear</em> unit whose efficiency rises from the first point of its curve to the second, a
 <code>constraint_online_coeff</code> term in a user constraint of the solve, a reserve that the unit or connection holds,
 inertia (an <code>inertia_constant</code> at a node of a group with <code>has_inertia</code>), ramp limits (their start-up and
-shut-down allowance) and, in a realization solve, the units online that it takes from its parent solve (<code>startup_method</code> <em>linear_fix_in_uc</em> or <em>integer_fix_in_uc</em>). A reserve or
+shut-down allowance) and, in a market stage, the units online that an earlier stage fixed. A reserve or
 an inertia limit that <code>reduce_system_detail_method</code> leaves out is no use. The ties that make the forecast branches
 of a stochastic solve have the same units online are no use either. For example, under <code>integers_min_limits</code> a
 unit with only a <code>min_load</code> loses its online variables, a unit with a start-up cost or a reserve keeps them; under
@@ -3179,7 +3258,7 @@ units more efficient at min load under <code>*min_limits</code>). A unit whose e
 towards full load uses less fuel at part load than with its curve, a unit that is more efficient at part load uses
 more; at full output the fuel is the same. CO2 limits read that fuel.</p>
 <p><strong>Across solves.</strong> Every roll of a rolling solve uses the solve's levels. A nested solve uses its own levels, not
-its parent's. A Benders decomposition can split connections whose reserves, online variables or <code>exact</code> method
+its parent's. A Benders decomposition can split connections whose reserves, online variables or <code>exclusive_mip</code> method
 the solve leaves out.</p>
 <p><strong>Realization and continuing solves.</strong> A realization solve (the dispatch of a stochastic solve's realized branch)
 uses its parent solve's levels, whatever is set on it, so that its online variables and reserve rows match those
@@ -3264,7 +3343,7 @@ result labels of that node follow it. Time steps are hours, so the node's <em>ra
 <td>CUR/kW_th</td>
 </tr>
 <tr>
-<td>the same of a storage node</td>
+<td><code>invest_cost_energy</code>, <code>fixed_cost_energy</code> of a storage on the node</td>
 <td>CUR/kWh</td>
 <td>CUR per 0.001 m3</td>
 <td>CUR/kWh_th</td>
@@ -3278,7 +3357,7 @@ like a rate).</p>
 <p><strong>Costs per kW and kWh.</strong> <code>invest_cost</code>, <code>fixed_cost</code> and <code>net_salvage_value</code> (and the group
 <code>penalty_capacity_margin</code>) are entered per kW or kWh, and FlexTool multiplies them by 1000. For a node in another
 unit they are per 0.001 of the rate or the amount. A desalination unit that costs 500 CUR per m3/h of capacity has
-<code>invest_cost</code> 0.5 (500 × 0.001); a water tank that costs 20 CUR per m3 has <code>invest_cost</code> 0.02. The capacities
+<code>invest_cost</code> 0.5 (500 × 0.001); a water tank that costs 20 CUR per m3 has <code>invest_cost_energy</code> 0.02. The capacities
 themselves are entered unchanged (2000 m3/h is 2000).</p>
 <p><strong>Efficiencies</strong> are output units per input unit: a desalination unit that makes 12 m3 of water per MWh of heat has
 <code>efficiency</code> 12 [m3/MWh].</p>
@@ -3289,7 +3368,7 @@ unit's capacity follows its output nodes (its input nodes when it has no output)
 different units, the label shows how the capacity is used: <code>MW + MW_th</code> when the outputs share the capacity (a unit
 with several outputs or inputs, which FlexTool models with a sum of its outputs), <code>MW; MW_th</code> when each output is
 only capped on its own. A connection's flow to each of its nodes takes that node's unit (<code>connection__leftward</code> /
-<code>__rightward</code>). A storage node's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
+<code>__rightward</code>). A connection's capacity takes the unit of its two nodes, and is labelled <code>Mixed units of measure!</code> when they differ. A storage's annuity and investment cost are per its amount unit (CUR/MWh, CUR/m3): its
 capacity is an amount, how much it holds. A unit's or connection's are per its rate unit (CUR/MW, CUR/(m3/h)): its
 capacity is a rate.</p>
 <p><strong>Mixed units of measure!</strong> One quantity summed over nodes whose units differ has no unit, and its label is

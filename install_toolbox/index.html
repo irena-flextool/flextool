@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -424,6 +424,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#windows-the-ready-made-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: the ready-made bundle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#requirements" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -719,6 +730,8 @@
       
         
       
+        
+      
     
     
     
@@ -811,6 +824,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1531,6 +1572,8 @@
       
         
       
+        
+      
     
     
     
@@ -1586,6 +1629,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2817,6 +2888,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#windows-the-ready-made-bundle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows: the ready-made bundle
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#requirements" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3055,6 +3137,18 @@
 <h1 id="install-flextool-with-spine-toolbox">Install FlexTool with Spine Toolbox</h1>
 <p>This page describes the <strong>Spine Toolbox</strong> installation path for IRENA FlexTool. Spine Toolbox is the heavier, multi-tool integration path: it wraps FlexTool as one node in a directed-acyclic-graph (DAG) workflow alongside other tools and data stores.</p>
 <p>Most users do not need this path. If your work is centred on FlexTool itself — building scenarios, running them, inspecting results — follow <a href="../install_gui/">Install with FlexTool GUI</a> instead. The Spine Toolbox path is intended for users who already use Spine Toolbox or who combine FlexTool with other Spine-based models. See <a href="../interface_overview/">Choosing an interface</a> for the side-by-side comparison.</p>
+<h2 id="windows-the-ready-made-bundle">Windows: the ready-made bundle</h2>
+<p>On 64-bit Windows you can skip the steps below. Every <a href="https://github.com/irena-flextool/flextool/releases">FlexTool release</a>
+has a zip with Spine Toolbox, FlexTool and their own Python under <em>Assets</em>:
+<code>FlexTool-&lt;version&gt;-SpineToolbox-&lt;toolbox version&gt;-win64.zip</code>.</p>
+<ol>
+<li>Download the zip from the latest release and unzip it anywhere, for example to <code>C:\FlexTool</code>.</li>
+<li>Start <code>Flextool.bat</code> in the unzipped <code>Spine Toolbox</code> folder. It opens Spine Toolbox with the FlexTool project.
+   <code>FlexTool GUI.bat</code> in the same folder opens the <a href="../flextool_gui_interface/">FlexTool GUI</a> instead; its projects
+   are in the <code>flextool\projects</code> folder of the bundle.</li>
+<li>To update FlexTool, download the zip of the newer release.</li>
+</ol>
+<p>The bundle needs neither Python nor Git.</p>
 <h2 id="requirements">Requirements</h2>
 <ul>
 <li><strong>Python ≥ 3.11</strong> (see <code>requires-python</code> in <code>pyproject.toml</code> for up-to-date requirement)</li>
@@ -3135,7 +3229,7 @@ python<span class="w"> </span>update_flextool.py
 <p><code>update_flextool.py</code> brings the databases to the current schema version without destroying data: each database is copied before it is migrated and put back if the migration fails (see <a href="../terminal_workflow/#migrate-database-schema">Migrate database schema</a>); a backup of your own is still good practice:</p>
 <ul>
 <li>it migrates the database selected as <strong>Input data</strong> in the project, <code>input_data.sqlite</code> and <code>templates/input_data_template.sqlite</code>;</li>
-<li>it rebuilds the example databases (<code>templates/examples.sqlite</code>, <code>templates/time_settings_only.sqlite</code> and the databases in <code>how to example databases/</code>) from the current templates.</li>
+<li>it rebuilds the example databases (<code>templates/examples.sqlite</code>, <code>templates/time_settings_only.sqlite</code> and the databases in <code>how to example databases/</code>) from the current templates when a file is at an older data version, at a newer one (upgraded by a newer FlexTool, which this FlexTool cannot run), or at the current one with parameters that differ from this FlexTool's (left by a test build). The old file, with any edits, is kept as <code>&lt;name&gt;.v&lt;version&gt;.bak</code>; a frozen database is never rebuilt.</li>
 </ul>
 <p>To migrate any other database separately:</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>migrate_database.py<span class="w"> </span>path/to/database.sqlite

@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1099,6 +1129,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-to-make-shifted-demand-come-back-within-a-few-hours" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to make shifted demand come back within a few hours
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-model-ev-smart-charging" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1370,6 +1411,8 @@
       
         
       
+        
+      
     
     
     
@@ -1425,6 +1468,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2700,6 +2771,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-to-make-shifted-demand-come-back-within-a-few-hours" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to make shifted demand come back within a few hours
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-model-ev-smart-charging" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2786,7 +2868,8 @@ The demand (MW) is:</p>
 </table>
 <p>So the price of <em>town</em> (<code>price_t</code> in the <code>node</code> results) is 40 €/MWh below 700 MW and 150 €/MWh between 700 and
 1000 MW. Above 1000 MW it is 3000 €/MWh. In <em>no_dr</em>, 80 MW is unserved at Friday 17–18 and 130 MW at 19–20
-(<em>Loss of load</em> in the node balance, and the <code>slack_up_t</code> of <em>town</em> per time step).</p>
+(<em>Loss of load</em> in the <code>balance_t</code> of <em>town</em>, and per time step in the table <code>slack__upward__node_state__dt</code>; the plot
+<em>Loss of load (upward slack)</em>).</p>
 <p>The scenarios <em>dr_decrease_demand</em>, <em>dr_increase_demand</em> and <em>dr_shift_demand</em> of <code>examples.sqlite</code> are
 smaller versions of the same ideas on the node <em>west</em>.</p>
 <h2 id="how-to-model-price-sensitive-demand-reduction">How to model price-sensitive demand reduction</h2>
@@ -2839,13 +2922,15 @@ can call 30 % of its 150 MW at night.</p>
 <p><strong>(demand_response.sqlite, scenario: dr_shift)</strong>
 <strong><em>base - dr_shift</em></strong></p>
 <p>Some consumption can be moved to another time, e.g. heating, cooling or industrial batches. Moving it means
-consuming less at one time and more at another, and that is a storage: a storage node connected to the demand node.
-Energy that flows from the storage node to <em>town</em> is consumption cut now. Energy that flows from <em>town</em> to the
-storage node is that consumption made up at another time. The alternative <em>dr_shift</em> adds:</p>
+consuming less at one time and more at another, and that is a storage: a node with a storage (<code>storage_method</code>
+<em>node_is_the_storage</em>) connected to the demand node. Energy that flows from the storage node to <em>town</em> is
+consumption cut now. Energy that flows from <em>town</em> to the storage node is that consumption made up at another time.
+The alternative <em>dr_shift</em> adds:</p>
 <ul>
-<li>node <em>town_shift</em>: <code>node_type</code> <em>storage</em>, <code>existing</code> 500 [MWh] (how much consumption can be moved),
-  <code>storage_binding_method</code> <em>bind_within_solve</em> (all the consumption that is moved is made up within the solve),
-  and <code>penalty_up</code> / <code>penalty_down</code> 3000;</li>
+<li>node <em>town_shift</em>: <code>node_type</code> <em>balance</em> and <code>penalty_up</code> / <code>penalty_down</code> 3000;</li>
+<li>storage <em>town_shift</em> on it (<code>storage__node</code>): <code>storage_method</code> <em>node_is_the_storage</em>, <code>unit_size_energy</code> 500
+  [MWh] with <code>number_of_existing_storages</code> 1 (how much consumption can be moved) and <code>storage_binding_method</code>
+  <em>bind_within_solve</em> (all the consumption that is moved is made up within the solve);</li>
 <li>connection <em>shift_link</em> between <em>town</em> and <em>town_shift</em>: <code>existing</code> 150 [MW] (how much consumption can be moved
   in an hour), <code>efficiency</code> 1, <code>transfer_method</code> <em>variable_cost_only</em> and <code>other_operational_cost</code> 60 [€/MWh]. The
   cost applies in both directions and stands for the lost comfort or wear of moving consumption: 120 €/MWh for each
@@ -2858,19 +2943,45 @@ the solve, so this energy also covers the start of Friday. Consumption is not mo
 of 150 €/MWh, since a 110 €/MWh price difference does not pay the 120 €/MWh of a round trip. With a lower
 <code>other_operational_cost</code>, consumption would also move from those hours to the 40 €/MWh hours. When several hours
 are equally cheap, the hours the solver picks are one choice of several equally good ones.</p>
-<p>Energy that is moved can also be lost (e.g. a building that cools down): give <em>town_shift</em> a
-<code>self_discharge_loss</code>. The storage does not require the moved consumption to be made up within the same day or
-within a given number of hours. That would need a storage balance every N hours, which is a possible future
-option.</p>
+<p>Energy that is moved can also be lost (e.g. a building that cools down): give the storage <em>town_shift</em> a
+<code>self_discharge_loss</code>. In <em>dr_shift</em> the moved consumption may be made up at any time of the solve; the next
+section limits how long it may wait.</p>
+<h2 id="how-to-make-shifted-demand-come-back-within-a-few-hours">How to make shifted demand come back within a few hours</h2>
+<p><strong>(demand_response.sqlite, scenario: dr_shift_holding)</strong>
+<strong><em>base - dr_shift - dr_shift_holding</em></strong></p>
+<p>Consumers accept a shift of a few hours, not of a day. The storage parameters <code>storage_max_advance_time</code> and
+<code>storage_max_delay_time</code> [hours] set how long consumption may be moved earlier or later. They act around a
+baseline: <code>storage_state_reference_value</code> times the storage capacity, the level at which nothing is moved. The
+storage starts and ends at the baseline; above it, consumption has been moved earlier (made up before it was due),
+below it, consumption has been moved later. The alternative <em>dr_shift_holding</em> adds to <em>town_shift</em>:</p>
+<ul>
+<li><code>storage_state_reference_value</code> 0.5: the baseline is 250 MWh of the 500 MWh;</li>
+<li><code>storage_max_advance_time</code> 4 and <code>storage_max_delay_time</code> 4: consumption moves at most 4 hours either way;</li>
+</ul>
+<p>and gives <em>shift_link</em> the <code>transfer_method</code> <em>exclusive_mip</em>, so the link flows in one direction in each hour (with
+a link that may flow both ways in one hour, consumption could be moved back and forth in the same hour and so wait
+longer than 4 hours: warning W-0667, see <a href="../../reference/storages/#max-holding-time">Storages, "Max holding time"</a>).</p>
+<p>In <em>dr_shift_holding</em> no demand goes unserved either: the storage again delivers 80 MW at Friday 17–18 and
+130 MW at 19–20 (420 MWh). The consumption cut at 20–21 may be made up until Saturday 00–01, and that hour has a
+price of 40 €/MWh: 130 MWh are made up there. The other 290 MWh must come back within 4 hours of 17:00–20:00, where
+every hour costs 150 €/MWh: consumption moved earlier to Friday 13–16 (the 50 MW left on <em>peak_plant</em> in each of
+those hours) and made up at Friday 21–23. The split between the two is one choice of several equally good ones (the
+storage ends 17:00 at 420 MWh, 170 MWh above the baseline, and reaches 0 MWh at 21:00, 250 MWh below it, in the
+solution the solver picks). The energy then costs 290 · 150 + 130 · 40 = 48 700 € instead of 420 · 40 = 16 800 €
+in <em>dr_shift</em>, where the consumption was made up on Friday night and on Saturday: the holding times cost 31 900 €
+over the two days. A storage balance every N hours (<code>storage_balance_window</code>, e.g. 24 for a daily balance) is the
+simpler alternative: it lets consumption move anywhere within each day, but never across midnight.</p>
 <h2 id="how-to-model-ev-smart-charging">How to model EV smart charging</h2>
 <p><strong>(demand_response.sqlite, scenario: ev_smart_charging)</strong>
 <strong><em>base - ev_charging</em></strong></p>
 <p>A fleet of electric vehicles is a storage that is connected to the grid only while the cars are plugged in. Its
 energy is used for driving whether the cars are plugged in or not. The alternative <em>ev_charging</em> adds:</p>
 <ul>
-<li>node <em>ev_battery</em>: <code>node_type</code> <em>storage</em>, <code>existing</code> 300 [MWh] (the fleet's battery energy),
-  <code>storage_binding_method</code> <em>bind_within_solve</em>, and <code>inflow</code> −40 [MW] at 07–08 and 16–17 each day (the driving,
+<li>node <em>ev_battery</em>: <code>node_type</code> <em>balance</em> and <code>inflow</code> −40 [MW] at 07–08 and 16–17 each day (the driving,
   160 MWh a day);</li>
+<li>storage <em>ev_battery</em> on it (<code>storage__node</code>): <code>storage_method</code> <em>node_is_the_storage</em>, <code>unit_size_energy</code> 300
+  [MWh] with <code>number_of_existing_storages</code> 1 (the fleet's battery energy) and <code>storage_binding_method</code>
+  <em>bind_within_solve</em>;</li>
 <li>unit <em>ev_charger</em> from <em>town</em> (<code>unit__inputNode</code>) to <em>ev_battery</em> (<code>unit__outputNode</code>): <code>existing</code> 60 [MW],
   <code>efficiency</code> 0.9, and <code>availability</code> 1 at 00–06 and 18–23, 0 at 07–17 while the cars are away.</li>
 </ul>

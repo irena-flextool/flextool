@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1348,6 +1378,8 @@
       
         
       
+        
+      
     
     
     
@@ -1403,6 +1435,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2688,16 +2748,13 @@
 
 <h1 id="performance-and-solvers">Performance and solvers</h1>
 <h2 id="how-to-use-cplex-as-the-solver">How to use CPLEX as the solver</h2>
-<p>CPLEX remains wireable as an advanced option for licensed users. Using CPLEX requires that you have installed the software, have a licence for it and have added it to PATH or to the environment where you are using the FlexTool, so that the tool can find the solver.</p>
-<p>CPLEX is invoked via the <strong>solve</strong> parameter <em>solver</em>. FlexTool builds the LP in memory through polars + polar-high. The CPLEX path passes the problem to the <a href="https://www.ibm.com/docs/en/icos/12.8.0.0?topic=cplex-interactive-optimizer">Interactive Optimizer</a> and produces two additional files in the work directory: a CPLEX log file and the solution file in CPLEX format.</p>
+<p>CPLEX is an option for users with a CPLEX licence. Using CPLEX requires that you have installed the software, have a licence for it and have added it to PATH or to the environment where you are using the FlexTool, so that the tool can find the solver (see <a href="../../solvers/cplex/">CPLEX</a>).</p>
+<p>Set the <strong>solve</strong> parameter <code>solver</code> to <em>cplex</em>. FlexTool builds the LP in memory through polars + polar-high, writes it to an MPS file and runs the CPLEX <a href="https://www.ibm.com/docs/en/icos/12.8.0.0?topic=cplex-interactive-optimizer">Interactive Optimizer</a> on it in a separate process. The files are in the <code>solve_data/subprocess/</code> folder of the work folder, named after the solve: the model (<code>.mps</code>), the commands given to CPLEX (<code>.script</code>), the CPLEX log (<code>.log</code>) and the solution (<code>.sol</code>).</p>
 <p>Additional parameters:</p>
 <ul>
-<li><code>solver_precommand</code> is not used. FlexTool 3 put it in front of the cplex call (for example to reserve a floating licence); FlexTool 4 never runs commands stored in a database, for safety, and warns when one is set (the parameter is kept only so that older databases still read). Use the solver's own licence server setup, or reserve the licence before starting FlexTool; see <a href="../../solvers/#solver-precommand-is-not-run">Solver precommand</a>.</li>
-<li><code>solver_arguments</code> is a map of CPLEX parameter names to values (for example <code>mip.tolerances.mipgap</code> → <code>0.001</code>), set on top of the option file; a file or folder parameter takes only a plain file name there (see <a href="../../solvers/#what-the-database-may-set">What the database may set</a>). See <a href="../../solvers/#authoring-solver_arguments-in-spine">Authoring <code>solver_arguments</code></a>.</li>
+<li><code>solver_precommand</code> is not used. FlexTool 3 put it in front of the cplex call (for example to reserve a floating licence); FlexTool 4 never runs commands stored in a database, for safety, and warns when one is set (the parameter is kept only so that older databases still read). Use the solver's own licence server setup, or set a solver wrapper on your computer (never in a database) for a program that must run in front of CPLEX; see <a href="../../solvers/#solver-precommand-is-not-run">Solver precommand</a> and <a href="../../solvers/#running-a-solver-through-a-wrapper">Running a solver through a wrapper</a>.</li>
+<li><code>solver_arguments</code> is a map of CPLEX parameter names to values (for example <code>mip tolerances mipgap</code> → <code>0.001</code>, the names of the interactive optimizer's <code>set</code> command), set on top of the option file; a file or folder parameter takes only a plain file name there (see <a href="../../solvers/#what-the-database-may-set">What the database may set</a>). See <a href="../../solvers/#authoring-solver_arguments-in-spine">Authoring <code>solver_arguments</code></a>.</li>
 </ul>
-<!-- TODO: expand in dev/engine.md — document the exact CPLEX command line under the polars-based LP build. -->
-
-<p><img alt="Cplex parameters" src="../../img/concept/cplex.png" /></p>
 <h2 id="how-to-make-the-flextool-run-faster">How to make the Flextool run faster</h2>
 <p>The list below contains potential ways to decrease the run-time of FlexTool models.</p>
 <p>External changes (results will remain the same):</p>
@@ -2710,18 +2767,18 @@
 <ul>
 <li>Disable outputs that you don't need. This will speed up the result processing. See: <a href="../outputs/#how-to-enabledisable-outputs">How to enable/disable outputs</a></li>
 <li>Switch off the scenario plots (png) when the result viewer is enough; it shows every plot from the results. To see where a run's time goes, phase by phase, use <code>flextool-time-runs</code>. See: <a href="../../terminal_workflow/#check-that-exercises-run-fast-enough">Check that exercises run fast enough</a></li>
-<li>When using HiGHS solver: in your solve's <code>solver_arguments</code> map, you can set <code>presolve = on</code> and <code>parallel = on</code> to speed up the optimisation. However, it can be better to turn HiGHS parallel off when executing multiple scnearios in parallel.</li>
-<li>Especially with MIP problems, considering using a commercial solver like CPLEX (license required). See: <a href="#how-to-use-cplex-as-the-solver">How to use CPLEX as the solver</a></li>
+<li>When using HiGHS solver: presolve is on by default and parallel mode is off. To try parallel mode, set <code>parallel = on</code> in your solve's <code>solver_arguments</code> map or give HiGHS more threads (<code>--highs-threads</code> in the terminal; more than 1 turns parallel mode on). Keep HiGHS parallel off when executing multiple scenarios in parallel. See <a href="../../solvers/highs/">HiGHS</a>.</li>
+<li>Especially with MIP problems, consider using a commercial solver like CPLEX (license required). See: <a href="#how-to-use-cplex-as-the-solver">How to use CPLEX as the solver</a></li>
 </ul>
 <p>Model changes (results will be affected):</p>
 <ul>
 <li>Get rid of integer variables. Mixed integer programming can increase the solving time manyfold compared to the linear version especially if commercial solver is not available. MIP parameters are:</li>
-<li><code>transfer_method</code>: <em>exact</em>, change to <em>reqular</em></li>
+<li><code>transfer_method</code>: <em>exclusive_mip</em>, change to <em>regular</em></li>
 <li>
-<p><code>startup_method</code>: <em>integer</em> or <em>integer_fix_in_uc</em>, change to <em>linear</em> or <em>linear_fix_in_uc</em></p>
+<p><code>startup_method</code>: <em>integer</em>, change to <em>linear</em></p>
 </li>
 <li>
-<p><strong>Set <code>virtual_unitsize</code> to the actual sub-unit size of the modeled plant when <code>startup_method</code> is <em>integer</em> or <em>integer_fix_in_uc</em>.</strong>  If you do not set it, FlexTool uses the full <code>existing</code> capacity as the commitment granularity — every on/off decision moves the entire plant at once.  For a large plant (say 1000 MW), that granularity is usually too coarse for the MIP to close to a useful tolerance in reasonable time: a realistic 3-day 3-representative-period UC problem with ~1 GW whole-unit commitment may run up against solver time limits at several percent MIP gap, while the same plant modelled with <code>virtual_unitsize</code> matching its real sub-units (e.g. five × 200 MW boilers → <code>existing = 5</code>, <code>virtual_unitsize = 200</code>) closes to &lt; 0.2 % in about a minute.  <strong><code>virtual_unitsize</code> is not a free tuning knob</strong> — picking an arbitrarily small value (say 50 MW for a plant with no 50 MW sub-units) would let the solver commit fractions that don't physically exist, mis-representing minimum load and startup behavior.  Choose the value that reflects the actual physical unit granularity of the modeled entity (e.g. individual boilers / turbines / strings).  The clustered unit-commitment approach (Palmintier &amp; Webster 2012) is just this: represent each real sub-unit as one unit in the integer count.  When the modeled entity is inherently a single indivisible plant, leave <code>virtual_unitsize</code> unset (or use <code>existing = 1</code> with <code>virtual_unitsize</code> = the plant size) — and you may have to accept that the MIP is slow, use <code>startup_method = linear</code>, or aggregate differently.</p>
+<p><strong>Set <code>virtual_unitsize</code> to the actual sub-unit size of the modeled plant when <code>startup_method</code> is <em>integer</em>.</strong>  If you do not set it, FlexTool uses the full <code>existing</code> capacity as the commitment granularity — every on/off decision moves the entire plant at once.  For a large plant (say 1000 MW), that granularity is usually too coarse for the MIP to close to a useful tolerance in reasonable time: a realistic 3-day 3-representative-period UC problem with ~1 GW whole-unit commitment may run up against solver time limits at several percent MIP gap, while the same plant modelled with <code>virtual_unitsize</code> matching its real sub-units (e.g. five × 200 MW boilers → <code>existing = 5</code>, <code>virtual_unitsize = 200</code>) closes to &lt; 0.2 % in about a minute.  <strong><code>virtual_unitsize</code> is not a free tuning knob</strong> — picking an arbitrarily small value (say 50 MW for a plant with no 50 MW sub-units) would let the solver commit fractions that don't physically exist, mis-representing minimum load and startup behavior.  Choose the value that reflects the actual physical unit granularity of the modeled entity (e.g. individual boilers / turbines / strings).  The clustered unit-commitment approach (Palmintier &amp; Webster 2012) is just this: represent each real sub-unit as one unit in the integer count.  When the modeled entity is inherently a single indivisible plant, leave <code>virtual_unitsize</code> unset (or use <code>existing = 1</code> with <code>virtual_unitsize</code> = the plant size) — and you may have to accept that the MIP is slow, use <code>startup_method = linear</code>, or aggregate differently.</p>
 </li>
 </ul>
 <p>Model changes (potentially large changes to the results --&gt; need to understand how the particular analysis will be affected):</p>
@@ -2734,6 +2791,7 @@
 </ul>
 <h2 id="how-to-use-benders-decomposition-spatial">How to use Benders decomposition (spatial)</h2>
 <p>Large systems that naturally split into regions (e.g. an interconnected pan-continental network where each country's internal grid is cheap but the joint solve is large) can be solved with a spatial Benders decomposition. A coordinating master holds the inter-regional trade flows and the trade-connection investment plus one recourse variable per region; each region is solved as an operational subproblem with the master's trade fixed, returning duals that become optimality cuts the master accumulates. The master objective is a valid lower bound and the loop converges on the optimality gap.</p>
+<p>Benders decomposition (<code>decomposition</code>, <code>benders_*</code> and the group's <code>decomposition_method</code>) needs the database extension <em>complex solves</em> (<code>complex_solves</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>Set up the regions in the database:</p>
 <ul>
 <li>create one <code>group</code> per region, list its <code>node</code> members via <code>group__node</code>; units and connections belong to the region of their nodes (listing them with <code>group__unit</code> / <code>group__connection</code> is optional). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a <code>piecewise_linear_efficiency</code> curve of two or more segments) with nodes in more than one region is solved in the master (see <a href="../../reference/groups/#decomposition-spatial-benders">Groups</a> for what it then cannot have); the run log line <code>Benders master: …</code> counts the connections and the <code>unit__inputNode</code> / <code>unit__outputNode</code> arcs in the master. A unit with one input and one output and a single efficiency (one direct flow) is cut between two regions like a connection, unless it has online variables (a <code>startup_method</code>) or reserves: then it is refused, as such a connection is. A one-variable connection (<code>no_losses_no_variable_cost</code>) between regions works in both directions; a DC power-flow line (<code>dc_power_flow_with_angles</code>) between regions is refused: put both its nodes in one region</li>
@@ -2782,13 +2840,18 @@ often the reason to use Benders — run with <code>--benders-final-solve off</co
 only its investments, retirements, their costs and its <code>summary_solve</code>
 row (no investment marginal values, note W-0571), and a later dispatch
 solve (for example a rolling one, which needs less memory) writes the
-dispatch. A Benders solve that is the last solve writes no result tables
-with the final solve off (warning W-0570), so add a dispatch solve after
-it.</p>
+dispatch. A run whose only solve is a Benders solve writes only those
+investment results with the final solve off (warning W-0570), so add a
+dispatch solve after it to get the dispatch.</p>
 <p>Connections between regions (or between a region and the master) are
 replaced by trade flows in the decomposition, so they cannot have a
-<code>startup_method</code>, the <em>exact</em> transfer method or reserve: the run stops with
-an error naming them. Integer online variables or <em>exact</em> connections inside a
+<code>startup_method</code>, the <em>exclusive_mip</em> transfer method or reserve: the run stops with
+an error naming them. Nor can such a connection (or a unit with one input and one
+output cut like one) have a CO2 term of its own: a flow drawn from a node of a group
+with a CO2 price or cap, or delivered into one, is an error naming the connection or
+unit and the CO2 group. The exception is a connection with both nodes in the same CO2
+group: what it draws at one end it delivers at the other, so the two terms cancel and
+the decomposition leaves out only the CO2 of the connection's losses. Integer online variables or <em>exclusive_mip</em> connections inside a
 region make the region subproblem a mixed-integer problem; the cuts are then
 not exact (a warning is printed), so prefer <code>startup_method</code> <em>linear</em> in
 decomposed solves.</p>

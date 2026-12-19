@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1268,6 +1298,8 @@
       
         
       
+        
+      
     
     
     
@@ -1323,6 +1355,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2707,7 +2767,7 @@
 
 <h1 id="how-to-recipes">How-to recipes</h1>
 <p>How-to section contains examples on how to include common energy system components in your model. The examples assume that you have sufficient understanding of FlexTool basics (e.g. by doing the tutorial).
-Each example will either include an example database file that is located in the 'how to examples databases' folder or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database by selecting the 'input' data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the 'Data store properties' widget. Navigate to the 'how to example databases' folder and choose the appropriate database.</p>
+Each example will either include an example database file that is located in the <code>how to example databases</code> folder (in the FlexTool folder) or the example is included in the examples.sqlite as a scenario. If the example is in its own database, you can switch to that database in Spine Toolbox by selecting the <em>Input data</em> data store in the workflow and then changing the database by clicking the folder icon next to the current database file path in the <em>Data Store Properties</em> dock. Navigate to the <code>how to example databases</code> folder and choose the appropriate database.</p>
 <h2 id="basics-time-vre-network-and-demand"><a href="basics/">Basics: time, VRE, network and demand</a></h2>
 <ul>
 <li><a href="basics/#how-to-create-basic-temporal-structures-for-your-model">How to create basic temporal structures for your model</a></li>
@@ -2721,6 +2781,8 @@ Each example will either include an example database file that is located in the
 <h2 id="storage-and-hydro"><a href="storage_hydro/">Storage and hydro</a></h2>
 <ul>
 <li><a href="storage_hydro/#how-to-add-a-storage-unit-battery">How to add a storage unit (battery)</a></li>
+<li><a href="storage_hydro/#how-to-add-a-built-in-battery-round_trip-and-size-it">How to add a built-in battery (round_trip) and size it</a></li>
+<li><a href="storage_hydro/#how-to-add-a-built-in-hydrogen-storage-in-its-own-unit-kg">How to add a built-in hydrogen storage in its own unit (kg)</a></li>
 <li><a href="storage_hydro/#how-to-create-a-hydro-reservoir">How to create a hydro reservoir</a></li>
 <li><a href="storage_hydro/#how-to-create-a-hydro-pump-storage">How to create a hydro pump storage</a></li>
 </ul>
@@ -2756,6 +2818,7 @@ Each example will either include an example database file that is located in the
 </ul>
 </li>
 <li><a href="solve_sequences/#how-to-use-a-rolling-window-for-a-dispatch-model">How to use a rolling window for a dispatch model</a></li>
+<li><a href="solve_sequences/#how-to-simulate-day-ahead-intraday-and-real-time-markets">How to simulate day-ahead, intraday and real-time markets</a></li>
 <li><a href="solve_sequences/#how-to-use-nested-rolling-window-solves-investments-and-long-term-storage">How to use Nested Rolling window solves (investments and long-term storage)</a><ul>
 <li><a href="solve_sequences/#how-to-force-include-adequacy-critical-weeks-in-representative-period-selection">How to force-include adequacy-critical weeks in representative-period selection</a></li>
 <li><a href="solve_sequences/#how-to-cluster-representative-periods-on-net-load">How to cluster representative periods on net load</a></li>

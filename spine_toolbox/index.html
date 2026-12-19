@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2999,9 +3059,11 @@ the workflow.</p>
   pulling a new FlexTool version.</li>
 <li><strong>Excel input</strong> (Data Connection) — points at a spreadsheet (<code>example_input.xlsx</code> by
   default) for the spreadsheet-fed flow.</li>
-<li><strong>Read input spreadsheet</strong> (Tool) — runs the <code>Read tabular data</code> specification to import
-  the contents of <strong>Excel input</strong> into <strong>Input data</strong>. See
-  <a href="../excel_interface/">Excel interface</a> for the file format.</li>
+<li><strong>Read input spreadsheet</strong> (Tool) — runs the <code>Read tabular data</code> specification: it replaces
+  the data of <strong>Input data</strong> by the workbook of <strong>Excel input</strong> (a FlexTool workbook of any
+  version, or a FlexTool 3.x specification workbook), migrated to the current FlexTool data
+  version as the FlexTool window does. See <a href="../excel_interface/">Excel interface</a> for the file
+  format.</li>
 <li><strong>FlexTool location</strong> (Data Connection) — small user-local text file
   (<code>templates/project_folder.txt</code>) recording the <strong>project folder</strong> the run
   roots its outputs at. See <a href="#choosing-the-project-folder">Choosing the project folder</a>

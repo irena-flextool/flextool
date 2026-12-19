@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2275,6 +2335,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#solver-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Solver noise
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#legacy-lp-row-scaling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2800,6 +2871,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#solver-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Solver noise
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#legacy-lp-row-scaling" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3105,6 +3187,80 @@ judged on the coefficient's own, unscaled value):</p>
   epsilons below the largest cost: below every real spread, above
   cancellation residue. Being relative, it also scales with
   <code>scale_the_objective</code>. It changes none of the snapshot LPs.</p>
+<h2 id="solver-noise">Solver noise</h2>
+<p>A solve meets its rows and bounds only to its primal feasibility tolerance, so a value that should be 0 comes back
+slightly off.  One rule decides when a value is noise; it is applied <strong>once</strong>, where the solution is read
+(<code>flextool/engine/output/_solution_noise.py::snap_solution</code>, called from
+<code>_orchestration._autoscale_hooks._autoscale_unscale_post_solve</code> right after the Layer-2 unscale, on every cascade
+solve, the Benders final solve included).  It replaces <code>Solution.col_value</code>, so the result writers, the handoffs
+to the next solve and the engine reports all read the same values.</p>
+<p><strong>Floor</strong> of column j, in its model units:</p>
+<pre><code>floor_j = tol_p · 2^(−ubs) / cf_j
+</code></pre>
+<p><code>tol_p</code> is the primal feasibility tolerance the solve used (<code>highs_tolerances(problem)</code>; a commercial solve's
+from its option list, <code>commercial_tolerances</code>, else <code>UNKNOWN_TOLERANCE</code> = 1e-6), <code>ubs</code> the Layer-3
+<code>user_bound_scale</code> (HiGHS multiplies the continuous columns by <code>2^ubs</code>; 0 for a commercial solve) and <code>cf_j</code> the
+Layer-2 column factor (<code>x_LP = cf · x</code>, <code>sol.layer2_col_factors</code>).  Moving the column by its floor is a move the
+solver itself accepts as feasible.</p>
+<table>
+<thead>
+<tr>
+<th>solution</th>
+<th>rule</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>vertex (simplex, interior point with crossover, MIP)</td>
+<td><code>\|x\| ≤ floor → 0</code> (k = 1)</td>
+</tr>
+<tr>
+<td>interior (IPX / HiPO / PDLP without crossover; a commercial barrier with crossover off)</td>
+<td>at its bound by its reduced cost → the bound; else <code>\|x\| ≤ 100 · floor → 0</code></td>
+</tr>
+<tr>
+<td>integer column</td>
+<td>the nearest integer within the integrality tolerance (<code>mip_feasibility_tolerance</code>, …)</td>
+</tr>
+</tbody>
+</table>
+<p>The method: in-process HiGHS from the solve facts (no valid basis = interior); <code>--save-memory</code> HiGHS from the basis
+section of the solution file; otherwise from the options (<code>solver</code>, <code>run_crossover</code>; Gurobi / COPT <code>Crossover 0</code>,
+CPLEX <code>barrier crossover -1</code> or <code>solutiontype 2</code>, Xpress <code>CROSSOVER 0</code>).  The at-bound test: z &gt; 0 points at the
+lower bound, z &lt; 0 at the upper (minimisation); the column is at it when <code>|x_LP − b_LP| &lt; |z_LP|</code>, in the LP the
+solver reports (Layer 2 applied, Layer 3 removed: <code>x_LP = cf · x</code>, <code>z_LP = z / cf</code>).  Commercial solves report no
+reduced costs, so the test does not fire there.</p>
+<p><strong>Margins</strong> (measured on 12 test fixtures and a larger 4-node investment model): vertex noise is at most 0.006 ×
+the tolerance; the smallest real value is at least 250 × its floor, so k = 1 has two decades on each side.  An
+interior solution has no such gap (noise up to 1e-2, real values from 2.5e-5); the reduced-cost test never moved a
+real value, and 100 × floor stays 2.5 × below the smallest real value measured.  Compared in HiGHS's internal space
+(<code>× 2^ubs</code>, <code>× 2^−ubs</code>) the test would also catch the last three ghost investments of that 4-node model but would
+move three real storage levels of <code>test_a_lot</code>; FlexTool compares in the LP space and keeps a value that may be
+real.</p>
+<p><strong>Capacity cascade</strong> (<code>_solution_noise.zero_capacity_operation</code>, right after <code>snap_solution</code> with the solve's
+<code>FlexData</code>): the flows, reserves, ramps, units online, start-ups and shut-downs of a process whose capacity in a
+period is 0 are 0 there (<code>flow ≤ capacity</code>), after every solve method.  It catches the dual-degenerate columns
+(reduced cost ≈ 0) an interior solution leaves.  The capacity is <code>process_outputs.read_parameters.
+entity_capacity_long</code> of the solve (existing + invested − retired + extended), 0 within |unit size| × the summed
+thresholds of the process's investment and retirement decisions over the solve's periods up to that period (as
+the results' <code>capacity_floor</code>).  It changes <code>Solution.col_value</code>, so the results, the values handed to the next
+solve or roll (units online, start-ups and shut-downs, the ramp's last flow, the realization pins) and the engine
+reports agree.</p>
+<p><strong>Derived results</strong> (<code>process_outputs/_solver_noise.py</code>): <code>r = Σ c_i · x_i</code> (a difference of real values) is 0
+where <code>|r| ≤ Σ |c_i| · floor_i</code>; a parameter operand has floor 0.  Each solve writes its per-family thresholds
+(<code>k · floor</code>) as <code>v_noise_floor</code> (per realized step) and <code>v_noise_floor_d</code> (per realized investment period); after
+the realizing-solve dedup each step carries the floors of the roll that realized it.  <code>calc_capacity_flows</code>
+builds <code>r.flow_floor_dt</code> beside <code>r.flow_dt</code> and <code>r.capacity_floor_d</code> beside <code>r.entity_all_capacity</code>; the
+differences (curtailment, connection net flows and losses, CO2 net flow, ramps, group net flows, storage losses,
+ramp-envelope rooms, retirements, cohort capacity, the capacity-margin binding step) snap with <code>snap_within</code>.  A
+Benders solve with <code>--benders-final-solve off</code> writes the floors of the solves its investments come from
+(<code>merge_floors</code>: per family the largest threshold of the master and the regions; <code>BendersResult.
+invest_noise_floors</code>) as <code>v_noise_floor_d</code> of its investment periods, and its cohort capacity snaps within them.</p>
+<p><strong>Not noise floors:</strong> the solve acceptance tolerances (<code>_acceptance.py</code>), the Benders convergence and pin bands
+(<code>_NONOWNER_NONZERO_ABS_TOL</code>, <code>_CUT_SLOPE_NOISE</code>, <code>PIN_BAND</code>), the nested-storage warning tolerances, the reserve
+report's consistency check (<code>REPORT_TOLERANCE</code>), the assistant's at-limit hint (<code>REL_TOL</code>) and its 1 % cost display
+cut, and <code>calc_piecewise.EXCESS_RTOL</code>: they compare two computations or decide what to show, not whether a value
+is 0.</p>
 <h2 id="legacy-lp-row-scaling">Legacy LP row-scaling</h2>
 <p>Separate from the autoscale package, FlexTool still ships an LP
 row-scaling family that multiplies node-balance / group-balance rows by

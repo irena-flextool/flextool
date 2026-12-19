@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1038,6 +1068,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-to-add-a-built-in-battery-round_trip-and-size-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to add a built-in battery (round_trip) and size it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-add-a-built-in-hydrogen-storage-in-its-own-unit-kg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to add a built-in hydrogen storage in its own unit (kg)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-create-a-hydro-reservoir" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1376,6 +1428,8 @@
       
         
       
+        
+      
     
     
     
@@ -1431,6 +1485,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2673,6 +2755,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#how-to-add-a-built-in-battery-round_trip-and-size-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to add a built-in battery (round_trip) and size it
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#how-to-add-a-built-in-hydrogen-storage-in-its-own-unit-kg" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to add a built-in hydrogen storage in its own unit (kg)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#how-to-create-a-hydro-reservoir" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2748,26 +2852,40 @@
 <strong><em>init - west - wind - battery</em></strong></p>
 <p>In the <strong><em>Init</em></strong> SQLite database, there is a <code>scenario</code> <em>wind_battery</em>.
 In the example, the <em>wind_plant</em> alone is not able to meet the load in all conditions, but the <em>battery</em> will help it to improve the situation.</p>
-<p>In FlexTool, only <code>nodes</code> can have storage. <code>Nodes</code> can therefore be demand nodes, storage nodes or both. </p>
-<p>The <code>node</code> needs to be added to an alternative in the <code>Entity Alternative</code> sheet. </p>
-<p>To make a storage node one the required parameters are:</p>
+<p>A storage is an entity of its own (class <code>storage</code>), linked to the node it serves with <code>storage__node</code>. This
+example uses the method <em>node_is_the_storage</em>: the node <em>battery</em> holds the storage state, and the connection
+<em>battery_inverter</em> (below) charges and discharges it from <em>west</em>. The two sections after this one show the built-in
+methods, where FlexTool makes the charging and discharging itself (scenarios <em>wind_battery_round_trip</em> and
+<em>wind_hydrogen_round_trip</em> in the same database). An older database with storage nodes like this one can be converted
+to the built-in methods with <code>flextool-flatten-storages</code> (see
+<a href="../../reference/storages/#converting-existing-storages">Storages</a>).</p>
+<p>The <code>node</code> <em>battery</em> and the <code>storage</code> <em>battery</em> both need to be added to an alternative in the <strong>Entity alternative</strong>
+table of the Spine database editor (in Excel input, the <em>Entity Alternative</em> column of their sheets); a storage is off
+where it has no entity alternative.</p>
+<p>The node <em>battery</em> keeps the balance parameters:</p>
 <ul>
-<li><code>node_type</code>: storage</li>
-<li><code>existing</code>: The maximum storage size of battery as the potential energy [MWh]</li>
+<li><code>node_type</code>: balance</li>
 <li><code>penalty_up</code>: a large number to prefer not creating energy from nowhere</li>
-<li><code>penalty_down</code>: a large number to prefer not creating energy from nowhere</li>
+<li><code>penalty_down</code>: a large number to prefer not losing energy to nowhere</li>
+</ul>
+<p>The storage <em>battery</em>, linked with <code>storage__node</code> (<em>battery</em>, <em>battery</em>), has the storage parameters (<code>storage_c</code> and
+<code>storage_t</code> sheets if using Excel input data):</p>
+<ul>
+<li><code>storage_method</code>: <em>node_is_the_storage</em></li>
+<li><code>unit_size_energy</code>: The storage size of one battery [MWh]</li>
+<li><code>number_of_existing_storages</code>: How many such batteries exist (the existing storage is the product of the two)</li>
 </ul>
 <p>Additional parameters:</p>
 <ul>
 <li><code>self_discharge_loss</code> The fraction of energy lost in each hour (0.01: the content shrinks by 1/1.01 per hour). It is applied continuously, so it is exact for time steps of any length; energy charged within a step is treated as spread evenly over the step.</li>
 </ul>
-<p>Storage states can be tied to a value. For this three methods are introduced:</p>
+<p>Storage states can be tied to a value. For this three storage parameters are introduced:</p>
 <ul>
 <li><code>storage_start_end_method</code>: Fixes start and/or end state of the storage to a chosen value. This is for the start and the end of the whole model timeline (not for individual solves in case the model is rolling forward): the end value applies to the model's last timestep in every solve whose horizon contains it. It is meant for simple models; with several solves or rolls <code>storage_state_reference_value</code> with <code>storage_solve_horizon_method</code> <em>use_reference_value</em> is usually the better choice. A later roll or a later solve of a solve sequence starts from the storage state realised at the end of the realised part of the previous roll or solve.<ul>
 <li><code>storage_state_start</code> and <code>storage_state_end</code> set these values.</li>
 </ul>
 </li>
-<li><code>storage_bind_method</code>: Forces the start and end values to be the same for the chosen  time interval (timeset, period or solve)</li>
+<li><code>storage_binding_method</code>: Forces the start and end values to be the same for the chosen  time interval (timeset, period or solve)</li>
 <li><code>storage_solve_horizon_method</code>: Fixes the state of the storage at the end of the solve horizon or sets a price for the stored energy at the end of the solve horizon<ul>
 <li><code>storage_state_reference_value</code> and <code>storage_state_reference_price</code> set these values</li>
 </ul>
@@ -2787,13 +2905,14 @@ priced at an average commodity price, opportunity cost, or simply
 book value) and is typically done as post-analysis rather than as
 part of the optimization cost breakdown.  If you need the credit
 as a reported line item, compute it yourself in post-processing
-from the <code>v_state</code> last-timestep values and the
+from the storage state of the last timestep (result table
+<code>storage_state__dt</code>, see <a href="../../results/">Results</a>) and the
 <code>storage_state_reference_price</code>.</p>
 </blockquote>
-<p>Having multiple storage methods can create infeasible problems. This is why some of the combinations shouldn't (and cannot) be used at the same time. If multiple methods are used, some of them might be ignored by the method hierarchy. More information can be found from <a href="https://irena-flextool.github.io/flextool/reference">Model Parameters: Using nodes as storages</a>. </p>
+<p>Having multiple storage methods can create infeasible problems. This is why some of the combinations shouldn't (and cannot) be used at the same time. If multiple methods are used, some of them might be ignored by the method hierarchy. More information can be found from <a href="../../reference/storages/#storage-state-methods">Model Parameters: Storage state methods</a>. </p>
 <p>Battery also needs charging and discharging capabilities. These could be presented either with a <code>connection</code> or by having a charging <code>unit</code> and a discharging <code>unit</code>. In here, we are using a <code>connection</code> called <em>battery_inverter</em>. Please note that the <code>efficiency</code> parameter of the <code>connection</code> applies to both directions, so the round-trip <code>efficiency</code> will be <code>efficiency</code> squared.</p>
-<p>The <code>transfer_method</code> can be used by all types of connections, but in this case it is best to choose <em>regular</em>, which tries to avoid simultaneous charging and discharing, but can still do it when the model needs to dissipate energy. <em>exact</em> method would prevent that, but it would require integer variables and make the storage computationally much more expensive.</p>
-<p>The <code>connection</code> needs to be added to an alternative in the <code>Entity Alternative</code> sheet. </p>
+<p>The <code>transfer_method</code> can be used by all types of connections, but in this case it is best to choose <em>regular</em>, which tries to avoid simultaneous charging and discharing, but can still do it when the model needs to dissipate energy. <em>exclusive_mip</em> would prevent that, but it would require integer variables and make the storage computationally much more expensive.</p>
+<p>The <code>connection</code> needs to be added to an alternative in the <strong>Entity alternative</strong> table.</p>
 <p>The required paremeters of the connection are:</p>
 <ul>
 <li><code>existing</code>: The capacity of energy transsmission [MW]</li>
@@ -2803,195 +2922,275 @@ from the <code>v_state</code> last-timestep values and the
 <ul>
 <li><code>efficiency</code>: by default 1</li>
 </ul>
-<p>Finally <code>connection_node_node</code> is needed between inverter, the battery and the demand node (west). </p>
+<p>Finally <code>connection__node__node</code> is needed between inverter, the battery and the demand node (west): in the example
+(<em>battery_inverter</em>, <em>west</em>, <em>battery</em>). The figure shows the parameter values of the alternative <em>battery</em>.</p>
 <p><img alt="Add a battery" src="../../img/concept/battery.png" /></p>
+<h2 id="how-to-add-a-built-in-battery-round_trip-and-size-it">How to add a built-in battery (round_trip) and size it</h2>
+<p><strong>(examples.sqlite, scenario: wind_battery_round_trip)</strong>
+<strong><em>init - west - wind - battery_round_trip</em></strong></p>
+<p>In the example, the storage is called <em>battery_built_in</em> and has the numbers used below.</p>
+<p>A <code>storage</code> with a built-in <code>storage_method</code> (<em>round_trip_combined_limit</em> is the default for a new storage) charges
+and discharges from its node by itself: no storage node, unit or connection of your own is needed.</p>
+<ol>
+<li>Add a <code>storage</code> <em>battery_built_in</em>, link it to its node with <code>storage__node</code> (<em>battery_built_in</em>, <em>west</em>) and add it to an
+   alternative in the <strong>Entity alternative</strong> table.</li>
+<li>Give its two sizes, both measured after the losses:<ul>
+<li><code>unit_size_energy</code> - how much energy one battery holds, e.g. 400 [MWh];</li>
+<li><code>unit_size_flow</code> - how much power one battery puts into the node when discharging, and into the storage
+  when charging, e.g. 100 [MW]. This is the power after the efficiency, as a unit's capacity is its output.</li>
+</ul>
+</li>
+<li>Give <code>efficiency</code>, the round trip, e.g. 0.9025: 0.95 is lost on the way in and 0.95 on the way out.</li>
+<li>Give <code>number_of_existing_storages</code> (e.g. 1) for a battery that exists, or an <code>invest_method</code> and the invest
+   costs for one the model may build.</li>
+</ol>
+<p>With these numbers, the battery discharging at full power delivers 100 MW to <em>west</em> and takes 100 / 0.95 ≈ 105.3 MW
+from the storage, so a full battery lasts about 3.8 hours (400 / 105.3), not 4. Charging at full power puts 100 MW
+into the storage and draws ≈ 105.3 MW from <em>west</em>; an empty battery is full after 4 hours. If you know the
+power the inverter takes from the battery instead, multiply it by √<code>efficiency</code> to get
+<code>unit_size_flow</code>. An <code>efficiency</code> that varies in time changes only the power drawn (the 105.3 MW), not
+the 100 MW.</p>
+<p><code>storage_method</code> says how charging and discharging share the flow capacity: <em>round_trip_combined_limit</em> (the
+default) keeps charge + discharge within the 100 MW in each step; <em>round_trip_simultaneous_allowed</em> lets each go up
+to 100 MW; <em>round_trip_exclusive_mip</em> never charges and discharges in one step (an integer variable per step).
+<em>charge_only</em> and <em>discharge_only</em> make a storage that only charges or only discharges; their <code>efficiency</code> is the
+one-way loss. <code>availability</code> (e.g. 0.5 while half of the inverters are out) limits the charge and the discharge to
+that share of the 100 MW; the 400 MWh stay usable.</p>
+<p>For investment, <code>invest_cost_energy</code> [CUR/kWh] prices the storage and <code>invest_cost_flow</code> [CUR/kW] the power.
+Give only one of them and the model invests in whole batteries (energy and power in the 400:100 ratio); give both
+and it sizes energy and power on their own. See <a href="../../reference/storages/#built-in-storages">Storages</a>.</p>
+<h2 id="how-to-add-a-built-in-hydrogen-storage-in-its-own-unit-kg">How to add a built-in hydrogen storage in its own unit (kg)</h2>
+<p><strong>(examples.sqlite, scenario: wind_hydrogen_round_trip)</strong>
+<strong><em>init - west - wind - hydrogen_round_trip</em></strong></p>
+<p>A built-in storage may be measured in another unit than its node. The example <em>hydrogen_tank</em> is a hydrogen storage
+on the electricity node <em>west</em>, measured in kg, that one reversible machine charges and discharges.</p>
+<ol>
+<li>Add a <code>storage</code> <em>hydrogen_tank</em>, link it to its node with <code>storage__node</code> (<em>hydrogen_tank</em>, <em>west</em>) and add it to
+   an alternative in the <strong>Entity alternative</strong> table (here <em>hydrogen_round_trip</em>). It keeps the default
+   <code>storage_method</code> <em>round_trip_combined_limit</em>.</li>
+<li>A storage in its own unit of measure gives <code>unit_of_measure</code> (<em>kg</em>) and <code>unit_conversion</code>, how many node units one
+   storage unit is: 0.0333 MWh per kg. Without them the storage is measured in its node's unit (here MWh).</li>
+<li>Give its two sizes in the storage's unit, measured after the losses:<ul>
+<li><code>unit_size_energy</code> - how much one tank holds, 300 000 [kg];</li>
+<li><code>unit_size_flow</code> - how much the machine puts into the tank when charging, and gives to the node when
+  discharging, 1500 [kg/h] (1500 × 0.0333 ≈ 50 MW at <em>west</em>).</li>
+</ul>
+</li>
+<li>Give <code>efficiency</code>, the round trip: 0.35 (√0.35 ≈ 0.59 lost each way).</li>
+<li>Give <code>number_of_existing_storages</code> for a storage that exists (1 in the example), or an <code>invest_method</code> and invest
+   costs for one the model may build.</li>
+</ol>
+<p>With these numbers, charging at full power puts 1500 kg/h into the tank and draws 1500 × 0.0333 / 0.59 ≈ 84.4 MW
+from <em>west</em>; discharging at full power gives ≈ 50 MW to <em>west</em> and takes 1500 / 0.59 ≈ 2535 kg/h from the tank, so a
+full tank lasts about 118 hours. A built-in storage has one flow capacity and one efficiency: an electrolyser and a
+fuel cell of different sizes or efficiencies are modelled as a <em>node_is_the_storage</em> storage with a unit for each
+machine (as the hydro reservoir below). See
+<a href="../../reference/storages/#unit-of-measure-of-a-built-in-storage">Unit of measure of a built-in storage</a>.</p>
 <h2 id="how-to-create-a-hydro-reservoir">How to create a hydro reservoir</h2>
-<p><strong>hydro_reservoir.sq</strong></p>
+<p><strong>(hydro_reservoir.sqlite)</strong></p>
 <h3 id="simple-hydro-reseroir">Simple hydro reseroir</h3>
 <p><strong><em>(scenario: hydro)</em></strong></p>
 <p>The objective is to create a hydro power plant with a reservoir and connect it to a demand node.</p>
 <p>Hydro reservoir power plant requires three components:</p>
 <ul>
-<li>Reservoir <code>node</code></li>
+<li>Reservoir <code>node</code> and its <code>storage</code></li>
 <li>Hydro <code>unit</code></li>
 <li>Output <code>node</code></li>
 </ul>
 <p>It can be useful to create a new alternative for these components to be able to include and exclude them from the scenarios.</p>
-<p>The reservoir is made with a node as only nodes can have storage in FlexTool. The incoming water can be represented by the inflow parameter. It can be a constant or a time variant. </p>
+<p>The reservoir is a node <em>reservoir</em> with a storage <em>reservoir</em> on it (<code>storage__node</code>, <code>storage_method</code> <em>node_is_the_storage</em>): the hydro unit draws from the node, which holds the storage state. The incoming water can be represented by the inflow parameter of the node. It can be a constant or a time variant. </p>
 <p>There are two ways to handle the water to electricity coefficient. In this example we store the water as volume and convert it to electricity in the unit. 
 This option is better when modelling river systems with multiple reservoirs. Note that in the results, the state of the reservoir is then as volume.
 For the other option of converting the volume to potential energy in the reservoir, look at the start of the 'How to create a hydro pump storage'.</p>
 <p>In this implementation of reservoir hydro power, there is an option to spill water from the storage so that it does not run through the plant. The simplest way of allowing spilling is setting the downward penalty of the node to 0. This way the energy can disappear from the storage without a cost. The quantity of spilled water can be seen from the results as the 'downward slack' of the node.</p>
-<p>Add the <em>reservoir</em> node to an alternative in the <code>Entity Alternative</code> sheet. </p>
+<p>Add the <em>reservoir</em> node to an alternative in the <strong>Entity alternative</strong> table.</p>
+<p>Add the <em>reservoir</em> storage to the same alternative and link it to its node with <code>storage__node</code> (<em>reservoir</em>, <em>reservoir</em>).</p>
 <p>The required parameters of the reservoir node are (node_c and node_t sheets if using Excel input data):</p>
 <ul>
-<li><code>node_type</code>: storage</li>
+<li><code>node_type</code>: balance</li>
 <li><code>inflow</code>: Mapping of the incoming water as volume [m^3/h]</li>
-<li><code>existing</code>: The maximum size of the reservoir [m^3]</li>
-<li><code>penalty_up</code>: a larger number than with the demand node to not allow creating extra water if not enough electricity is being created</li>
+<li><code>penalty_up</code>: a large number, so that the model does not create water when electricity is short. Compare it per MWh of electricity: the example's 6000 per m^3 is 6000 / 0.57 ≈ 10 500 per MWh, above the demand node's <code>penalty_up</code> of 6000</li>
 <li><code>penalty_down</code>: 0 or a large number (spilling or not)</li>
-<li>a <code>storage_method</code> to set the behaviour on how the storage levels should be managed - for short duration storages <em>bind_within_timeblock</em> may be best (a rolling solve uses it as <em>bind_within_period</em>) and for seasonal storages it could be best to use <em>bind_within_solve</em>. If historical storage level time series are available, it can be beneficial to use <em>fix_start</em> in the <code>storage_start_end_method</code> together with <code>storage_solve_horizon_method</code> <em>use_reference_value</em>, which will pick the storage level at the end of each solve from the time series provided as a reference (<em>storage_state_reference_value</em>). See <code>flextool/schemas/spinedb_schema.json</code> for the full enumeration of <code>storage_binding_method</code> values and the silent-degrade behaviour of the <code>*_blended_weights</code> variants; DB migration v55 renamed several legacy names (e.g. <code>bind_within_timeset</code> → <code>bind_within_timeblock</code>).</li>
+</ul>
+<p>The required parameters of the reservoir storage are (storage_c and storage_t sheets if using Excel input data):</p>
+<ul>
+<li><code>storage_method</code>: <em>node_is_the_storage</em></li>
+<li><code>unit_size_energy</code> and <code>number_of_existing_storages</code>: The size of the reservoir [m^3] is their product (e.g. the size and 1)</li>
+<li>a <code>storage_binding_method</code> to set the behaviour on how the storage levels should be managed - for short duration storages <em>bind_within_timeblock</em> may be best (a rolling solve uses it as <em>bind_within_period</em>) and for seasonal storages it could be best to use <em>bind_within_solve</em>. If historical storage level time series are available, it can be beneficial to use <em>fix_start</em> in the <code>storage_start_end_method</code> together with <code>storage_solve_horizon_method</code> <em>use_reference_value</em>, which will pick the storage level at the end of each solve from the time series provided as a reference (<em>storage_state_reference_value</em>). See <a href="../../reference/storages/#storage-state-methods">Storage state methods</a> for all the <code>storage_binding_method</code> values.</li>
+<li>the example fixes the start and the end instead: <code>storage_start_end_method</code> <em>fix_start_end</em> with <code>storage_state_start</code> and <code>storage_state_end</code> 0.5 (half full), and the size <code>unit_size_energy</code> 16800 with <code>number_of_existing_storages</code> 1.</li>
 </ul>
 <p>The <code>unit</code> is connected to the <em>reservoir</em> <code>node</code> and the output <code>node</code> <em>demand_node</em> (unit_c and unit_node_c in excel):</p>
 <ul>
-<li>Add the unit to an alternative in the <code>Entity Alternative</code> sheet.</li>
+<li>Add the unit to an alternative in the <strong>Entity alternative</strong> table.</li>
 <li>The <code>efficiency</code> of the plant is the coefficient of transfering an unit of volume to an unit of electricity (using piecewise linear efficiency is naturally possible), here we use 0.57. </li>
 <li>Set <code>existing</code> capacity [MW]</li>
 <li>Create entities <code>unit__inputNode</code>: <em>hydro_plant</em>|<em>reservoir</em> and <code>unit__outputNode</code>: <em>hydro_plant</em>|<em>demand_node</em>.</li>
 </ul>
+<p>The figure shows the parameter values of the alternatives <em>start</em> and <em>hydro_plant</em> (the scenario <em>hydro</em>).</p>
 <p><img alt="Hydro reservoir" src="../../img/concept/hydro_reservoir.png" /></p>
 <h3 id="river-system-with-multiple-reservoirs">River system with multiple reservoirs</h3>
 <p><strong>(scenario: hydro_with_downriver_spill_unit)</strong>
 <strong>(scenario: river_system)</strong></p>
 <p>In this example, we create a hydro system with multiple reseroirs and downriver water demand. Here the the reservoir content is represented as volume of water (m3) and the conversion factor to electricity (MWh) is expressed in the hydro power plant parameters. This could also be done the other way around where the reservoir content is expressed as energy (MWh). Especially in a cascading river system it is better to use the first approach.</p>
-<p>The reservoir and demand node are the same as above. The <code>penalty_down</code> of the reservoir now needs to be the other than 0 as the spilled water needs to flow to the downriver node</p>
+<p>The reservoir and demand node are the same as above. The <code>penalty_down</code> of the reservoir now needs to be other than 0 as the spilled water needs to flow to the downriver node (the alternative <em>downriver</em> sets it to 10000).</p>
 <p>Let's start with the downriver demand. </p>
 <p>The downriver node represents the requirement to pass a minimum amount of water through the plant to not dry out the river. The downriver node needs:</p>
 <ul>
-<li>To be added to an alternative in the <code>Entity Alternative</code> sheet.</li>
+<li>To be added to an alternative in the <strong>Entity alternative</strong> table.</li>
 <li><code>node_type</code>: balance</li>
-<li><code>inflow</code>: Minimum requirement of water flow as the potential power (Map or constant)[m^3/h]</li>
-<li><code>penalty_up</code>: a large number to prefer not creating energy from nowhere</li>
+<li><code>inflow</code>: the minimum requirement of water flow as a negative number (Map or constant) [m^3/h]; -90 in the example</li>
+<li><code>penalty_up</code>: a large number to prefer not creating water from nowhere (the example leaves the default, 10000)</li>
 <li><code>penalty_down</code>: 0, this makes the requirement to be at least the amount of water as the demand, not the equal to it</li>
 </ul>
-<p>The hydro plant unit now also needs the relation <code>unit_outputNode</code>: <em>hydro_plant</em>|<em>downriver</em> . </p>
+<p>The hydro plant unit now also needs the relation <code>unit__outputNode</code>: <em>hydro_plant</em>|<em>downriver</em>.</p>
 <p>The hydro plant now needs to both pass the water to downriver and the electricity to the demand node. Also, it needs to handle the water to electricity transformation as the reservoir now has volume not energy. The user needs to get the water to electricity coefficient ie. how much energy does one unit of volume create when passing the unit in this example the coefficient is 0.57. As the unit creates both the water and the electricity, the efficiency now is the sum of the two. </p>
 <ul>
-<li><code>efficiency</code>: 1 + coefficient</li>
+<li><code>efficiency</code>: 1 + coefficient, 1.57 in the example (alternative <em>downriver</em>)</li>
 </ul>
-<p>Now the unit creates enough stuff to output, but the model can still choose how it will distribute it between the two output nodes. We still need to fix the ratio of output flows. This is done with an user constraint. Here we call this constraint <em>hydro_split</em>. First, it needs to be added to an alternative in the <code>Entity Alternative</code> sheet.</p>
+<p>Now the unit creates enough stuff to output, but the model can still choose how it will distribute it between the two output nodes. We still need to fix the ratio of output flows. This is done with an user constraint. Here we call this constraint <em>hydro_split</em>. First, it needs to be added to an alternative in the <strong>Entity alternative</strong> table. User constraints need the database extension <em>user constraints</em> (<code>user_constraints</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>The constraint needs parameters:</p>
 <ul>
 <li><code>sense</code>: equal</li>
 <li><code>constant</code>: 0</li>
 </ul>
-<p>As we are fixing the output flows, the we need to add the flows with their coefficients to this constraint. This is done with the unit_outputNode parameter <code>constraint_flow_coeff</code>:</p>
+<p>As we are fixing the output flows, we need to add the flows with their coefficients to this constraint. This is done with the <code>unit__outputNode</code> parameter <code>constraint_flow_coeff</code>:</p>
 <ul>
-<li><code>unit_outputNode</code>(<em>hydro_plant</em>|<em>downriver</em>): <code>constraint_flow_coeff</code>: Map (hydro_split| 0.57)  </li>
-<li><code>unit_outputNode</code>(<em>hydro_plant</em>|<em>demand_node</em>): <code>constraint_flow_coeff</code>: Map (hydro_split| -1)</li>
+<li><code>unit__outputNode</code> (<em>hydro_plant</em>|<em>downriver</em>): <code>constraint_flow_coeff</code>: Map (hydro_split| 0.57)</li>
+<li><code>unit__outputNode</code> (<em>hydro_plant</em>|<em>demand_node</em>): <code>constraint_flow_coeff</code>: Map (hydro_split| -1)</li>
 </ul>
 <p>These create the constraint: 
 <div class="highlight"><pre><span></span><code>-flow_to_demand_node + 0.57 flow_to_downriver = 0
 </code></pre></div></p>
-<p>The capacity of an unit is the sum of outputs. With the electrical capacity of 500MW and water to elecricity coefficient of 0.57 the water flow capacity is 878 (m^3). Making the total unit capacity 1378 (m^3 / MW). Now at full power, 878 units of water flow to downriver and 500MW of electricity flow to the demand node.</p>
+<p>The capacity of a unit limits the sum of its outputs. The example keeps the <code>existing</code> capacity of the scenario <em>hydro</em>, 878, which now covers both outputs: at full power 878 / 1.57 ≈ 559 m^3/h of water flow to downriver and 0.57 × 559 ≈ 319 MW of electricity to the demand node. To keep an electrical capacity of 500 MW, the capacity would be 500 + 500 / 0.57 ≈ 1377 (m^3/h + MW).</p>
 <p>To add a spill option to the reservoir we need to create another unit. This is because just making extra water disappear with the <code>penalty_down</code>: 0, will not transfer this water to the downriver node to fulfil its needs. 
 This spill unit has to be in entities:</p>
 <ul>
-<li><code>unit_inputNode</code> (<em>spill_unit</em>|<em>reservoir</em>)</li>
-<li><code>unit_outputNode</code> (<em>spill_unit</em>|<em>downriver</em>)</li>
+<li><code>unit__inputNode</code> (<em>spill_unit</em>|<em>reservoir</em>)</li>
+<li><code>unit__outputNode</code> (<em>spill_unit</em>|<em>downriver</em>)</li>
 </ul>
-<p>It needs to be added to an alternative in the <code>Entity Alternative</code> sheet.</p>
+<p>It needs to be added to an alternative in the <strong>Entity alternative</strong> table.</p>
 <p>And parameters:</p>
 <ul>
 <li><code>efficiency</code>: 1</li>
-<li><code>existing</code>: The largest flow the spill may need to carry, e.g. the peak inflow into the reservoir. The spill is then not limited in practice. Do not use a very large number instead (such as 1e9): the capacity scales the spill unit's flow, and a number far above the system's other flows makes the solve numerically unstable.</li>
+<li><code>existing</code>: large enough that the spill is not limited in practice. The example uses 1 000 000 m^3/h, far above any inflow into the reservoir. Do not go much further (such as 1e9): a capacity many orders of magnitude above the system's other flows can make the solve numerically unstable. The peak inflow into the reservoir is a safe size.</li>
 </ul>
+<p>The figure shows the scenario <em>hydro_with_downriver_spill_unit</em> in the graph view of the Spine database editor. The node <em>reservoir</em> and the storage <em>reservoir</em> have the same name: the storage is the battery icon linked to the node by <code>storage__node</code>.</p>
 <p><img alt="Hydro reservoir with downriver" src="../../img/concept/hydro_reservoir_with_downriver.png" /></p>
-<p>The database also includes an example of a river system with two additional reservoirs and plants. Both of them flow to the reservoir already made in this how to. These two are created the exact same way as above, but with just different values and the relation <code>unit_outputNode</code>: (hydro_plant_2| reservoir) and <code>unit_outputNode</code>: (hydro_plant_3| reservoir).</p>
+<p>The database also includes an example of a river system with two additional reservoirs and plants. Both of them flow to the reservoir already made in this how to. These two are created the exact same way as above, but with just different values and the relations <code>unit__outputNode</code>: (hydro_plant_2| reservoir) and <code>unit__outputNode</code>: (hydro_plant_3| reservoir), and their spill units <code>unit__outputNode</code>: (spill_unit_2| reservoir) and (spill_unit_3| reservoir) (scenario <em>river_system</em>).</p>
 <p>In principle you can create as large river systems as you want, but each reservoir adds extra computational burden. Think about the possibility to combine the reservoirs and plants in the system and what information you lose with this approximation.</p>
+<p>The figure shows the scenario <em>river_system</em> in the graph view.</p>
 <p><img alt="River system" src="../../img/concept/hydro_river_system.png" /></p>
 <h2 id="how-to-create-a-hydro-pump-storage">How to create a hydro pump storage</h2>
-<p><strong>(hydro_with_pump.sqlite)</strong></p>
+<p><strong>(hydro_reservoir_with_pump.sqlite)</strong></p>
 <p>For a hydro pump storage one needs the following components:</p>
 <ul>
 <li>Demand <code>node</code> </li>
 <li>hydro_plant <code>unit</code> with </li>
-<li>storage <code>node</code>, </li>
+<li>reservoir <code>node</code> with its <code>storage</code>, </li>
 <li>hydro_pump <code>unit</code> with </li>
-<li>pump storage <code>node</code> </li>
+<li>pump storage <code>node</code> with its <code>storage</code> </li>
 <li>a source for external energy (pumped storage plant will lose energy due to charging losses). Wind power plant will be used as a source for external energy.</li>
 </ul>
 <p>There are two ways to handle the water to electricity coefficient. Here, we convert the reservoir capacity and inflow to potential energy. 
 The inflow should be the energy that can be created from the incoming water of each time step at maximum efficiency [MWh] per time step (on hourly steps, the potential power in MW). In the same way, the existing storage capacity should be the maximum amount of stored energy that the reservoir can hold [MWh].
 In this implementation of reservoir hydro power, there is an option to spill water (energy) from the storage so that it does not run through the plant. The simplest way of allowing spilling is setting the downward penalty of the node to 0. This way the energy can disappear from the storage without a cost. The quantity of spilled energy can be seen from the results as the 'downward slack' of the node.</p>
-<p>The <em>reservoir</em> <code>node</code> needs to be added to an alternative in the <code>Entity Alternative</code> sheet.</p>
+<p>The <em>reservoir</em> <code>node</code> needs to be added to an alternative in the <strong>Entity alternative</strong> table.</p>
 <p>The required parameters of the reservoir node are (node_c and node_t sheets if using Excel input data):</p>
 <ul>
-<li><code>node_type</code>: storage</li>
+<li><code>node_type</code>: balance</li>
 <li><code>inflow</code>: Mapping of the incoming water as the potential energy [MWh] per time step (on hourly steps, the potential power in MW)</li>
-<li><code>existing</code>: The maximum size of the reservoir as the potential energy [MWh]</li>
 <li><code>penalty_up</code>: a large number to prefer not creating energy from nowhere</li>
 <li><code>penalty_down</code>: 0 or a large number (spilling or not)</li>
-<li>a <code>storage_method</code> to set the behaviour on how the storage levels should be managed - for short duration storages <em>bind_within_timeblock</em> may be best (a rolling solve uses it as <em>bind_within_period</em>) and for seasonal storages it could be best to use <em>bind_within_solve</em>. If historical storage level time series are available, it can be beneficial to use <em>fix_start</em> in the <code>storage_start_end_method</code> together with <code>storage_solve_horizon_method</code> <em>use_reference_value</em>, which will pick the storage level at the end of each solve from the time series provided as a reference (<em>storage_state_reference_value</em>). See <code>flextool/schemas/spinedb_schema.json</code> for the full enumeration of <code>storage_binding_method</code> values and the silent-degrade behaviour of the <code>*_blended_weights</code> variants; DB migration v55 renamed several legacy names (e.g. <code>bind_within_timeset</code> → <code>bind_within_timeblock</code>).</li>
+</ul>
+<p>The storage <em>reservoir</em> on that node (<code>storage__node</code>, added to the same alternative; storage_c and storage_t sheets) has:</p>
+<ul>
+<li><code>storage_method</code>: <em>node_is_the_storage</em></li>
+<li><code>unit_size_energy</code> and <code>number_of_existing_storages</code>: The size of the reservoir as the potential energy [MWh] is their product</li>
+<li>a <code>storage_binding_method</code> to set the behaviour on how the storage levels should be managed - for short duration storages <em>bind_within_timeblock</em> may be best (a rolling solve uses it as <em>bind_within_period</em>) and for seasonal storages it could be best to use <em>bind_within_solve</em>. If historical storage level time series are available, it can be beneficial to use <em>fix_start</em> in the <code>storage_start_end_method</code> together with <code>storage_solve_horizon_method</code> <em>use_reference_value</em>, which will pick the storage level at the end of each solve from the time series provided as a reference (<em>storage_state_reference_value</em>). See <a href="../../reference/storages/#storage-state-methods">Storage state methods</a> for all the <code>storage_binding_method</code> values.</li>
 </ul>
 <p>The <code>unit</code> is connected to the <em>reservoir</em> <code>node</code> and the output <code>node</code> <em>nodeA</em> (unit_c and unit_node_c in excel):</p>
 <ul>
-<li>It needs to be added to an alternative in the <code>Entity Alternative</code> sheet.</li>
+<li>It needs to be added to an alternative in the <strong>Entity alternative</strong> table.</li>
 <li>The <code>efficiency</code> of the unit can be set to 1 as the inflow time series are directly expressed in MWh (using piecewise linear efficiency is naturally possible).</li>
 <li>Set <code>existing</code> capacity [MW]</li>
 <li>Create entities <code>unit__inputNode</code>: <em>hydro_plant</em>|<em>reservoir</em> and <code>unit__outputNode</code>: <em>hydro_plant</em>|<em>nodeA</em>.</li>
 </ul>
+<p>The figure shows the parameter values of the alternatives <em>start</em> and <em>hydro_plant</em> (the scenario <em>hydro</em>).</p>
 <p><img alt="Hydro reservoir for pump" src="../../img/concept/hydro_reservoir_for_pump.png" /></p>
-<p>Next create the pump_storage. This is the downstream storage from the hydro plant. Again it should be added to an alternative in the <code>Entity Alternative</code> sheet and have same the parameters as the reservoir:</p>
+<p>Next create the pump_storage. This is the downstream storage from the hydro plant. Again it is a node and a storage of the same name (<code>storage__node</code>), both added to an alternative in the <strong>Entity alternative</strong> table, with the same parameters as the reservoir:</p>
 <ul>
-<li><code>node_type</code>: storage</li>
-<li><code>existing</code>: The maximum size of the storage [MWh]. Note that this really represents the mass of the water and it should be converted as the potential of the energy of the reservoir-plant system. So that 1 liter of water has the same energy in both storages.</li>
-<li><code>penalty_up</code>: a large number to avoid creating energy from nowhere</li>
-<li><code>penalty_down</code>: 0</li>
+<li>node <code>node_type</code>: balance</li>
+<li>node <code>penalty_up</code>: a large number to avoid creating energy from nowhere</li>
+<li>node <code>penalty_down</code>: 0</li>
+<li>storage <code>storage_method</code>: <em>node_is_the_storage</em></li>
+<li>storage <code>unit_size_energy</code> and <code>number_of_existing_storages</code>: The size of the storage [MWh] is their product. Note that this really represents the mass of the water and it should be converted as the potential of the energy of the reservoir-plant system. So that 1 liter of water has the same energy in both storages.</li>
 </ul>
-<p>In this example database, we have both a closed system and a river system. The difference is that in the closed system the inflow is zero in both reservoir and pump_storage. In river system we have the incoming water for the reservoir as in the reservoir example. In the downstream pump storage, we implement an outflow as the negative inflow representing the minimum amount of water that has to flow out of the system at each timestep to not dry out the river. The <code>penalty_down</code> is set as 0 to allow it let more water go when it needs to, otherwise the storages will keep filling up if the incoming water is larger than the minimum outgoing water.</p>
-<p>The storage level fixes should be the same in both storages (reservoir and pump storage). Here:</p>
+<p>In this example database, we have both a closed system (scenario <em>hydro_with_pump_closed_system</em>) and a river system (scenario <em>hydro_with_pump</em>). The difference is that in the closed system the inflow is zero in both reservoir and pump_storage. In river system we have the incoming water for the reservoir as in the reservoir example. In the downstream pump storage, we implement an outflow as the negative inflow representing the minimum amount of water that has to flow out of the system at each timestep to not dry out the river. The <code>penalty_down</code> is set as 0 to allow it let more water go when it needs to, otherwise the storages will keep filling up if the incoming water is larger than the minimum outgoing water.</p>
+<p>The storage level fixes should be the same in both storages (reservoir and pump storage). Here, on the storages:</p>
 <ul>
-<li><code>fix_start_end_method</code>: <em>fix_start</em></li>
+<li><code>storage_start_end_method</code>: <em>fix_start</em></li>
 <li><code>storage_state_start</code>: 0.5</li>
-<li><code>bind_storage_method</code>: <em>bind_with_timeset</em></li>
+<li><code>storage_binding_method</code>: <em>bind_within_timeblock</em></li>
 </ul>
 <p>This sets the starting storage levels to be 50%. The binding will also constrain the state of the storage at the end of of each timeset to be the same as in the beginning of the timeset.</p>
-<p>Then create the pump unit and add it to an alternative in the <code>Entity Alternative</code> sheet. </p>
-<p>It only needs three parameters:</p>
+<p>Then create the pump unit and add it to an alternative in the <strong>Entity alternative</strong> table.</p>
+<p>It only needs two parameters:</p>
 <ul>
 <li><code>efficiency</code> = 1, The real efficiency of the pump is set elsewhere, so use 1.0 here. </li>
-<li><code>existing</code>: The wanted capacity</li>
+<li><code>existing</code>: The wanted capacity (1000 in the example)</li>
 </ul>
 <p>Set the entities as follows:</p>
 <ul>
-<li><code>unit_outputNode</code> for (hydro_plant | nodeA), (hydro_plant | pump_storage ), (hydro_pump | reservoir)</li>
-<li><code>unit_inputNode</code> for (hydro_plant | reservoir), (hydro_pump | pump_storage), (hydro_pump | nodeA)</li>
+<li><code>unit__outputNode</code> for (hydro_plant | nodeA), (hydro_plant | pump_storage ), (hydro_pump | reservoir)</li>
+<li><code>unit__inputNode</code> for (hydro_plant | reservoir), (hydro_pump | pump_storage), (hydro_pump | nodeA)</li>
 </ul>
-<p>Your system should look something like:</p>
+<p>Your system should look something like this (the scenario <em>hydro_with_pump</em> in the graph view; each storage is the battery icon linked to its node of the same name):</p>
 <p><img alt="Hydro pump" src="../../img/concept/hydro_pump.png" /></p>
 <p>Next comes the tricky part of preserving the water and energy as both are represented as generic energy in the model. This is done by setting extra coefficents and constraints to the flows. First the hydro_plant needs to both create the energy for the demand node and pass the mass to the pump_storage. This is done by doubling the efficiency in this example to 2 and setting a extra constraint to force the output flows to both the demand node and the storage to be the same. </p>
 <p>For the hydro plant:</p>
 <ul>
-<li><code>Efficiency</code>:  2 </li>
+<li><code>efficiency</code>: 2</li>
 </ul>
-<p>Create a new constraint (here <em>plant_storage_nodeA_split</em>), add it to an alternative in the <code>Entity Alternative</code> sheet and add the parameters:</p>
+<p>Create a new constraint (here <em>plant_storage_nodeA_split</em>), add it to an alternative in the <strong>Entity alternative</strong> table and add the parameters: User constraints need the database extension <em>user constraints</em> (<code>user_constraints</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <ul>
 <li><code>sense</code>: equal</li>
 <li><code>constant</code>: 0.0</li>
 </ul>
-<p>And for the <code>unit_outputNodes</code>:</p>
+<p>And for the <code>unit__outputNode</code> entities:</p>
 <ul>
-<li>(hydro_plant | nodeA) <code>constraint_flow_coeff</code> Map: plant_storage_nodeA_split , 1</li>
-<li>(hydro_plant | pump_storage) <code>constraint_flow_coeff</code> Map: plant_storage_nodeA_split , -1</li>
-<li>Meaning: 
-<div class="highlight"><pre><span></span><code>flow to nodeA - flow to pump_storage = 0
+<li>(hydro_plant | nodeA) <code>constraint_flow_coeff</code> Map: plant_storage_nodeA_split , -1</li>
+<li>(hydro_plant | pump_storage) <code>constraint_flow_coeff</code> Map: plant_storage_nodeA_split , 1</li>
+<li>Meaning:
+<div class="highlight"><pre><span></span><code>flow to pump_storage - flow to nodeA = 0
 </code></pre></div></li>
 </ul>
 <p>As for the pump storage, we will have to make sure that the same amount of water leaves the pump_storage and enters the reservoir. Also it still should use electricity from the demand node without increasing the amount of water that is moving from storage to another. 
 First to prevent the energy from the demand node from increasing the water flow, add a coefficient to the flow between the demand node and the pump.</p>
-<p><code>unit_inputNode</code> (hydro_pump|nodeA):</p>
+<p><code>unit__inputNode</code> (hydro_pump|nodeA):</p>
 <ul>
-<li><code>Coefficient</code>: 0 (Default is 1) </li>
+<li><code>conversion_flow_coeff</code>: 0 (default 1; the example also gives 1 explicitly on (hydro_pump|pump_storage))</li>
 </ul>
 <p>This prevents the water amount from increasing as:
-<div class="highlight"><pre><span></span><code>unit_output_flow = coeff1 * unit_input_flow1 + coeff2 * unit_input_flow2.
+<div class="highlight"><pre><span></span><code>unit_output_flow = efficiency * (conversion_flow_coeff1 * unit_input_flow1 + conversion_flow_coeff2 * unit_input_flow2)
 </code></pre></div>
-We still have to make the unit to consume electricity even though it does not affect the unit output directly. This is done by setting a new constraint to tie the flows to the pump unit from pump storage and the nodeA. Add a constraint (here <em>pump_storage_nodeA_fix</em>), add it to an alternative in the <code>Entity Alternative</code> sheet , and add the parameters:</p>
+A zero <code>conversion_flow_coeff</code> also takes the flow out of the unit's capacity limits, so the pump's electricity use is bounded only by the constraint below. The example also sets <code>input_share_max</code> 0.0 on (hydro_pump|nodeA); it has no effect, as <code>input_share_max</code> does not apply to an input with <code>conversion_flow_coeff</code> 0.
+We still have to make the unit to consume electricity even though it does not affect the unit output directly. This is done by setting a new constraint to tie the flows to the pump unit from pump storage and the nodeA. Add a constraint (here <em>pump_storage_nodeA_fix</em>), add it to an alternative in the <strong>Entity alternative</strong> table, and add the parameters:</p>
 <ul>
 <li><code>sense</code>: equal</li>
 <li><code>constant</code>: 0.0</li>
 </ul>
-<p>And setting parameters for <code>unit_inputNode</code>:</p>
+<p>And setting parameters for <code>unit__inputNode</code>:</p>
 <ul>
 <li>(hydro_pump | nodeA) <code>constraint_flow_coeff</code> Map: <em>pump_storage_nodeA_fix</em> , 2</li>
 <li>(hydro_pump | pump_storage) <code>constraint_flow_coeff</code> Map: <em>pump_storage_nodeA_fix</em> , -1</li>
 </ul>
 <p><div class="highlight"><pre><span></span><code>2 * flow_from_nodeA - flow_from_pump_storage = 0
 </code></pre></div>
-Note that here the (<code>constraint_flow_coeff</code> Map: plant_storage_nodeA_split , 2) actually sets the efficiency of the pump. 
+Note that here the (<code>constraint_flow_coeff</code> Map: pump_storage_nodeA_fix , 2) actually sets the efficiency of the pump.
 This means that here only half of the electricity used by the pump can be recovered when that amount of water is used by the hydro_plant. (Two units of energy are used to move 1 unit of water_energy)
 The <code>constraint_flow_coeff</code> for pump_input should therefore be (1/efficiency)</p>
+<p>The figures show the parameter values of the alternatives <em>hydro_pump</em> and <em>hydro_pump_closed_system</em>, and the
+<code>constraint_flow_coeff</code> map of (hydro_pump|nodeA).</p>
 <p><img alt="Hydro pump parameters" src="../../img/concept/hydro_pump_parameters.png" />
 <img alt="Hydro pump relation" src="../../img/concept/hydro_pump_relations.png" /></p>
 

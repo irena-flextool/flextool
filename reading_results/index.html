@@ -13,7 +13,7 @@
       
       
       
-        <link rel="prev" href="../results/">
+        <link rel="prev" href="../compliance_fees/">
       
       
         <link rel="next" href="../results_catalogue/">
@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1268,6 +1298,8 @@
       
         
       
+        
+      
     
     
     
@@ -1323,6 +1355,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2834,51 +2894,55 @@
 <p>A FlexTool run writes many result tables. This page says where to look first, in which order, and what the main tables and their units mean. <a href="../results/">Model outputs</a> describes every result, and the <a href="../results_catalogue/">Results catalogue</a> lists every table with its files, columns and units.</p>
 <h2 id="where-the-results-are">Where the results are</h2>
 <ul>
-<li><strong>Result viewer.</strong> In the FlexTool window, the Result viewer shows the plots of one scenario (key V) or compares several (key X); see <a href="../flextool_gui_interface/#result-viewer">Result viewer</a>.</li>
-<li><strong>Files.</strong> Each run writes its tables to <code>output_parquet/&lt;scenario&gt;/</code> (in the FlexTool window <code>&lt;scenario&gt;_&lt;source number&gt;</code>), and on request as CSV (<code>output_csv/</code>), Excel (<code>output_excel/</code>) and plots (<code>output_plots/</code>).</li>
+<li><strong>Results viewer.</strong> In the FlexTool window, <strong>Results viewer…</strong> in the side menu opens the viewer for the scenarios checked in <strong>Executed scenarios</strong>. Its <strong>Single</strong> button shows the plots of one scenario and <strong>Comparison</strong> compares several; see <a href="../flextool_gui_interface/#result-viewer">Result viewer</a>.</li>
+<li><strong>Files.</strong> Each run writes its tables as parquet files to <code>output_parquet/&lt;scenario&gt;_&lt;source number&gt;/</code> (the FlexTool window adds the number of the input source to the folder name; a run from the terminal uses the scenario name alone), and on request as CSV (<code>output_csv/&lt;scenario&gt;_&lt;source number&gt;/</code>), Excel (<code>output_excel/</code>) and plots (<code>output_plots/</code>).</li>
 <li><strong>Plot data.</strong> With <strong>Write plotted data (CSV)</strong>, each plot comes with a CSV file of the data drawn in it, which is often the easiest table to take into a report; see <a href="../results/#plotted-data-as-csv">Plotted data as CSV</a>.</li>
 </ul>
-<p><strong>Table names.</strong> The name says what a table holds: the entity classes first (<code>unit</code>, <code>node</code>, <code>connection</code>, <code>group</code>), then the resolution. <code>__dt</code> is per period and time step, <code>__d</code> per period. For example, <code>unit__outputNode__dt</code> is the output of each unit to each node in each time step, and <code>unit_capacity__d</code> the capacity of each unit in each period.</p>
+<p><strong>Table names.</strong> This page uses the names of the CSV files, which are also the sheet names of the Excel workbook. The name says what a table holds: the entity classes first (<code>unit</code>, <code>node</code>, <code>connection</code>, <code>group</code>), then the resolution. <code>__dt</code> is per period and time step, <code>__d</code> per period. For example, <code>unit__outputNode__dt</code> is the output of each unit to each node in each time step, and <code>unit_capacity__d</code> the capacity of each unit in each period. The parquet files keep FlexTool's internal names (<code>unit__outputNode__dt.csv</code> is <code>unit_outputNode_dt_ee.parquet</code>, <code>unit_capacity__d.csv</code> is <code>unit_capacity_ed_p.parquet</code>); the <a href="../results_catalogue/">Results catalogue</a> gives both names of every table.</p>
 <h2 id="check-the-results-in-this-order">Check the results in this order</h2>
 <h3 id="1-did-the-run-succeed">1. Did the run succeed?</h3>
-<p>A run that did not finish has no usable results. The FlexTool window shows the run's state in the execution jobs; <code>output_parquet/&lt;scenario&gt;/_run_status.json</code> holds it, and <code>_run.log</code> the messages of the run. Read the warnings in the log: they name data that the model did not use as you may have meant.</p>
+<p>A run that did not finish has no usable results. The FlexTool window shows the run's state in the execution jobs; <code>_run_status.json</code> in the scenario's <code>output_parquet</code> folder holds it, and <code>_run.log</code> the messages of the run. Read the warnings in the log: they name data that the model did not use as you may have meant.</p>
 <p><code>summary_solve.csv</code> (in the CSV output) gives an overview of each solve: the objective, the costs split into operations, investments, fixed costs and penalties, the discount factors of the periods, the CO2 total and every slack the model used.</p>
 <h3 id="2-are-there-slacks">2. Are there slacks?</h3>
 <p>A slack is a requirement the model could not meet, at a penalty cost: unserved demand, excess energy, a reserve, inertia or capacity margin shortfall. With a slack, the results show a system that does not work, so find the cause before reading on.</p>
 <ul>
 <li><code>summary_solve.csv</code> lists the slacks used and the <em>Penalty (slack) costs</em>. Its Created / Removed / Inertia / NonSync / Reserve lines are the period's slack summed over the time steps as Σ w·Δt·slack (time step duration Δt and timestep weight w, as the penalty in the objective): the amount over the time steps the model solves, not scaled to a year. With timeset weights or representative periods this is the represented sample (the weights have mean 1 by step count, so for equal step durations Σ w·Δt is the solved time). The CapMargin line is per period.</li>
-<li><code>slack__upward__node_state__dt</code> and <code>slack__downward__node_state__dt</code> [MW]: unserved demand (<em>loss of load</em>) and excess energy at each node; the <code>__d</code> tables give the period totals.</li>
-<li><code>slack__reserve__upDown__group__dt</code>, <code>slack__inertia_group__dt</code>, <code>slack__nonsync_group__dt</code> and <code>slack__capacity_margin__d</code>: the shortfalls of reserves, inertia, the non-synchronous limit and the capacity margin.</li>
+<li><code>slack__upward__node_state__dt</code> and <code>slack__downward__node_state__dt</code> [MW]: unserved demand (<em>loss of load</em>) and excess energy at each node. The <code>__d</code> tables give each period's slack summed over its time steps and scaled to a full year [MWh/a].</li>
+<li><code>slack__reserve__upDown__group__dt</code>, <code>slack__inertia_group__dt</code>, <code>slack__nonsync_group__dt</code> and <code>slack__capacity_margin__d</code>: the shortfalls of reserves, inertia, the non-synchronous limit and the capacity margin. The <code>__d</code> tables of reserves, inertia and the non-synchronous limit are, like those of the nodes, summed over the period and scaled to a full year; <code>slack__capacity_margin__d</code> is the shortfall in MW in each investment period, not scaled.</li>
 <li>For a reserve shortfall, <code>reserve__upDown__group__dt</code> has, per reserve, direction, group and time step, the requirement of each method the group has (timeseries, dynamic, large failure), the reserve provided and counted, and the shortfall; <code>reserve__upDown__group__d</code> has their period averages and maxima, and <code>reserve__group__provider__dt</code> what each unit and connection counts. A large-failure requirement does not count the failing unit's own reserve, so compare the shortfall with <em>requirement</em> − <em>counted</em>, not with <em>requirement</em> − <em>provided</em>.</li>
-<li>For an adequacy shortfall (the capacity margin of a group), the run log prints a line after each investment solve that leaves one (<code>capacity margin shortfall: solve ..., group ..., period ...: ... MW at ...</code>). <code>capacity_margin__d</code> has, per solve, group and investment period, the requirement at the binding time step, what each class of units and connections counts there and the shortfall; <code>capacity_margin_entity__d</code> has what each unit, connection and node counts. An investment solve keeps its rows under its own name, also when a dispatch solve realizes the period.</li>
+<li>For an adequacy shortfall (the capacity margin of a group), the run log has the warning W-0530 (<code>capacity margin not met in solve '&lt;solve&gt;'; penalty paid</code>), once per solve, naming each <code>group, period</code> with a shortfall. The debug log gives the shortfall in MW, the time step that binds and the penalty. <code>capacity_margin__d</code> has, per solve, group and investment period, the requirement at the binding time step, what each class of units and connections counts there and the shortfall; <code>capacity_margin_entity__d</code> has what each unit, connection and node counts. An investment solve keeps its rows under its own name, also when a dispatch solve realizes the period.</li>
 </ul>
 <p>Penalties are large on purpose, so a small slack can dominate the costs. See <a href="../results/#slack-and-penalty-values">Slack and penalty values</a>.</p>
 <h3 id="3-what-does-the-system-cost">3. What does the system cost?</h3>
 <ul>
 <li><code>annualized_costs__d</code> [M CUR per year]: the costs of one year of each period by category (investment annuities, fixed costs, fuel, CO2, other operating costs, start-ups, penalties). Use it to compare periods.</li>
 <li><code>costs_discounted__d</code> and <code>costs_discounted</code> [M CUR]: the same costs discounted with <code>social_discount_rate</code> and multiplied by the years each period represents, per period and in total. This is what the model minimises.</li>
-<li><code>cost_unit_annualized__d</code> and the tables for connections and nodes: the costs of each entity.</li>
+<li><code>cost_unit_annualized__d</code>, <code>cost_connection_annualized__d</code>, <code>cost_node_annualized__d</code> and <code>cost_storage_annualized__d</code>: the costs of each entity.</li>
 </ul>
 <p>See <a href="../results/#costs">Costs</a> and <a href="../advanced_concepts/#discounting-between-milestone-years">Discounting between milestone years</a>.</p>
 <h3 id="4-what-capacity-is-there">4. What capacity is there?</h3>
 <ul>
-<li><code>unit_capacity__d</code> and <code>connection_capacity__d</code> [MW], <code>node_capacity__d</code> [MWh, storages]: the <em>existing</em> capacity, the capacity <em>invested</em> (coming online in the period), <em>divested</em> and the <em>total</em> in service.</li>
-<li><code>invest_marginal</code>: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of <code>invest_cost</code>. Negative for a technology the model does not build: it does not pay off.</li>
+<li><code>unit_capacity__d</code> and <code>connection_capacity__d</code> [MW], <code>storage_capacity__d</code> [MWh, storage energy]: the <em>existing</em> capacity, the capacity <em>invested</em> (coming online in the period), <em>divested</em> and the <em>total</em> in service.</li>
+<li><code>unit_invest_marginal__d</code>, <code>connection_invest_marginal__d</code> and <code>storage_invest_marginal__d</code>: the value of one more kW of capacity (CUR/kW; CUR/kWh for a storage), in the units of <code>invest_cost</code>. Negative for a technology the model does not build: it does not pay off. In the results database the same value is the parameter <code>invest_marginal</code> of the unit, connection or storage.</li>
 </ul>
 <p>See <a href="../results/#capacity-and-investment-results">Capacity and investment results</a>.</p>
 <h3 id="5-how-is-it-operated">5. How is it operated?</h3>
 <ul>
 <li><code>unit__outputNode__dt</code> and <code>unit__inputNode__dt</code> [MW]: the output and input of each unit in each time step; <code>connection__dt</code> the flows on connections.</li>
-<li><code>node__dt</code> [MW] and <code>node__d</code> [MWh per year]: the energy balance of each node by category (units, connections, storage losses, inflow, loss of load).</li>
-<li><code>node_state__dt</code> [MWh]: the content of each storage.</li>
-<li><code>node_storage_usage__dt</code> [MWh]: the net use (outflows minus inflows) in each realised time step of each storage node with <code>storage_nested_fix_method</code> <em>fix_usage</em>, the quantity an upper-level solve caps.</li>
+<li><code>node__dt</code> [MW] and <code>node__d</code> [MWh per year]: the energy balance of each node by category (from and to units, from and to connections, from and to storages (in a run with storages), self discharge, inflow, loss of load and excess load).</li>
+<li><code>storage_state__dt</code> [MWh]: the content of each storage.</li>
+<li><code>storage_state_rp__dt</code> [MWh]: with representative periods, the content of each <code>*_blended_weights</code> storage on the
+  time steps of the base periods its blocks stand for (<code>storage_state__dt</code> holds each block's own level, from a
+  start the solve chooses for the block, not the level of the base periods it stands for).</li>
+<li><code>storage_usage__dt</code> [MWh]: the net use (outflows of its node minus inflows) in each realised time step of each storage with <code>storage_nested_method</code> <em>fix_usage</em>, the quantity an upper-level solve caps.</li>
 <li>The dispatch plots of a node group with <code>print_dispatch</code> <em>yes</em> stack all flows into and out of the group.</li>
 </ul>
 <p>See <a href="../results/#energy-flows">Energy flows</a> and <a href="../results/#energy-balance-in-nodes">Energy balance in nodes</a>.</p>
 <h3 id="6-prices-and-emissions">6. Prices and emissions</h3>
 <ul>
 <li><code>node_prices__dt</code> [CUR/MWh]: the price of energy at each node and time step, the cost of one more MWh of demand there. A price at the level of the penalty means there was a slack.</li>
-<li><code>group_CO2__d</code> [t per year]: the CO2 of each CO2 group; <code>co2.csv</code> [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in the table <code>co2_price_period_d_g</code> [CUR/t].</li>
+<li><code>node_prices__d</code> [CUR/MWh] (only with <code>balance_within_period</code> nodes): the price of energy at each such node per solve and period, the cost of one more MWh of demand in the period.</li>
+<li><code>group_CO2__d</code> [t per year]: the CO2 of each CO2 group; <code>co2.csv</code> [Mt]: the CO2 total over the years the periods represent. The CO2 price of a binding cap is in <code>group_CO2_price_period__d</code> [CUR/t] for a cap of each period, and in <code>group_CO2_price_total__d</code> [CUR/t, discounted] for a cumulative cap over all periods.</li>
 </ul>
 <p>See <a href="../results/#prices">Prices</a> and <a href="../results/#co2-emissions">CO2 emissions</a>.</p>
 <h2 id="units">Units</h2>

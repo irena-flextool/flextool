@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -456,6 +456,8 @@
       
         
       
+        
+      
     
     
     
@@ -548,6 +550,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1365,6 +1395,8 @@
       
         
       
+        
+      
     
     
     
@@ -1420,6 +1452,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2751,7 +2811,7 @@
 <td><code>retirement</code></td>
 <td>25</td>
 <td><code>ffb870</code></td>
-<td>Retirement/divestment bounds and salvage value.</td>
+<td>Retirement/divestment bounds and salvage value, and the age of existing capacity (all in the extension <em>complex investments and retirements</em>).</td>
 </tr>
 <tr>
 <td><code>storage</code></td>
@@ -2849,8 +2909,8 @@ travel with the database: copies, the Spine Toolbox editor and the Excel export 
 <p>The markers:</p>
 <ul>
 <li><code>storage_default_fix_nothing</code> — the default <code>storage_start_end_method</code> became <em>fix_nothing</em>. The notice names the
-  storage nodes without their own <code>storage_start_end_method</code> in models where some node has a <code>storage_state_start</code>
-  (before: fixed at the start; now: free). Setting <code>storage_start_end_method</code> on those nodes silences it.</li>
+  storages without their own <code>storage_start_end_method</code> in models where some storage has a <code>storage_state_start</code>
+  (before: fixed at the start; now: free). Setting <code>storage_start_end_method</code> on those storages silences it.</li>
 <li><code>storage_fix_method_rewritten</code> — the upgrade rewrote <code>storage_start_end_method</code> values that had no value to fix
   at, and wrote <em>fix_start</em> on the nodes that used the old default with their own <code>storage_state_start</code> (results
   unchanged); the notice lists node, alternative, old method and what was written. Its value also lists the stored
@@ -2867,7 +2927,7 @@ error stops the run; one message lists every offending value of the period-key, 
 rerun fixes them all. A warning is printed once per scenario read in the run log; the run goes on.</p>
 <p><strong>Errors</strong></p>
 <ul>
-<li>An <em>upper_limit</em> or <em>fixed</em> <code>unit__node__profile</code>, <code>node__profile</code> or <code>connection__profile</code> link whose <code>profile</code>
+<li>An <em>upper_limit</em> or <em>fixed</em> <code>unit__node__profile</code>, <code>storage__profile</code> or <code>connection__profile</code> link whose <code>profile</code>
   has no value in the scenario (it would hold the flow or the storage state at 0). The message names the link and
   the profile, and the alternatives that hold the profile's value when the scenario does not include them.
   A <em>lower_limit</em> link without a value is allowed (a floor of 0).</li>
@@ -2902,7 +2962,7 @@ rerun fixes them all. A warning is printed once per scenario read in the run log
 </ul>
 <p><strong>Warnings</strong></p>
 <ul>
-<li>A <code>node__profile</code> or <code>connection__profile</code> link without a <code>profile_method</code> (the default <em>none</em> does not apply the
+<li>A <code>storage__profile</code> or <code>connection__profile</code> link without a <code>profile_method</code> (the default <em>none</em> does not apply the
   profile).</li>
 <li><code>availability</code> above 1.5, and a profile above 1.5 on an <em>upper_limit</em> / <em>fixed</em> unit link: values above 1.5 look
   like percentages (95 for 0.95). A capacity factor slightly above 1 (rounding, measured data) is not reported. The

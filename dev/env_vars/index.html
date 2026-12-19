@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1266,6 +1296,8 @@
       
         
       
+        
+      
     
     
     
@@ -1321,6 +1353,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -3118,6 +3178,12 @@ the process that holds the run's output pipe, when there is one.</p>
 <td>unset</td>
 <td>a file path</td>
 <td>Set by the GUI in the environment of a calibration or representative-period job, and inherited by every <code>flextool-run</code> supervisor that job starts. When the file appears (the GUI writes the reason into it when the job is stopped), the supervisor kills its engine and records the run as <code>killed</code> with that reason; a supervisor that finds it before its engine starts runs nothing. The supervisor leaves it out of the engine's environment. Not for use by hand.</td>
+</tr>
+<tr>
+<td><code>FLEXTOOL_TEST_BUILD</code></td>
+<td>unset</td>
+<td><code>1</code></td>
+<td>Set by the FlexTool window of a test build (<code>TEST_BUILD_TAG</code> in <code>flextool/project_paths.py</code> not empty) and inherited by the runs it starts; a normal build never sets it and ignores it. Input sources are used through <code>&lt;name&gt;.&lt;tag&gt;</code> copies, project settings are <code>settings.&lt;tag&gt;.yaml</code> and results go to <code>output_*.&lt;tag&gt;</code> folders and <code>results.&lt;tag&gt;.sqlite</code>. Not for use by hand.</td>
 </tr>
 </tbody>
 </table>

@@ -10,14 +10,14 @@
 <link href="../spine_database/" rel="prev"/>
 <link href="../terminal_workflow/" rel="next"/>
 <link href="../img/irena_flextool_favicon.png" rel="icon"/>
-<meta content="mkdocs-1.6.1, mkdocs-material-9.8.2" name="generator"/>
+<meta content="mkdocs-1.6.1, mkdocs-material-9.8.3" name="generator"/>
 <title>Excel as input/output - IRENA FlexTool</title>
 <link href="../assets/stylesheets/main.57a0d79d.min.css" rel="stylesheet"/>
 <link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect"/>
 <link href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&amp;display=fallback" rel="stylesheet"/>
 <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
 <link href="../stylesheets/extra.css" rel="stylesheet"/>
-<script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+<script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
 </head>
 <body dir="ltr">
 <input autocomplete="off" class="md-toggle" data-md-toggle="drawer" id="__drawer" type="checkbox"/>
@@ -252,6 +252,18 @@
     
   
     Nodes
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="../reference/storages/">
+<span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -572,6 +584,18 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+</a>
+</li>
+<li class="md-nav__item">
+<a class="md-nav__link" href="../compliance_fees/">
+<span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -1444,7 +1468,7 @@ groups later — the underlying DB is unchanged.</p>
 </tr>
 <tr>
 <td><code>--units-row</code></td>
-<td>Show only each parameter's unit (MW, CUR/MWh, <code>-</code> for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled <code>unit</code>, instead of its description. The full description stays in the note on the parameter name. Not with <code>--old-format</code>.</td>
+<td>Show only each parameter's unit (MW, CUR/MWh, <code>-</code> for a share; empty for a choice or a name) in the first row of the parameter sheets, labelled <code>unit</code>, instead of the description bracket (<code>[MW]</code>, <code>[choice]</code>). The full description is in the notes as without it. Not with <code>--old-format</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -1476,9 +1500,30 @@ embeds its own header describing what it contains:</p>
 <li>The <code>index:</code> column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an <code>index name</code> row under the data types gives each
   column's own.</li>
+<li>A parameter that takes a ladder of tiers, each with a <code>price</code> and a <code>quantity</code> (the commodity price ladders, the
+  compliance fees <code>fee_above</code> / <code>fee_below</code> of a user constraint and of a profile, the four compliance fees of a
+  flow group and the two of a CO2 cap), has a ladder sheet of its own: an <code>index: tier</code>
+  column (with an <code>index: period</code> column before it when the ladder changes by period), the columns <code>price</code> and
+  <code>quantity</code>, and a <code>ladder</code> row above the column names that names the parameter. The sheet is named
+  <code>&lt;class&gt;_&lt;parameter&gt;</code> (<code>constraint_fee_above</code>, <code>unit_node_profile_fee_below</code>, <code>group_fee_above_co2_max_period</code>,
+  <code>group_fee_above_co2_max_total</code>), the commodity ladders after their parameter
+  (<code>price_ladder_annual</code>) and the flow-group fees, whose <code>&lt;class&gt;_&lt;parameter&gt;</code> is longer than Excel's 31
+  characters, <code>fg_fee_above_max_cumul</code>, <code>fg_fee_below_min_cumul</code>, <code>fg_fee_above_max_inst</code> and
+  <code>fg_fee_below_min_inst</code>. The import reads the parameter from the <code>ladder</code> row, so the sheet name may change. A fee
+  given as a number, a period map or a time series is on the class's own sheets (<code>constraint_sense_c</code>, <code>_p</code>, <code>_t</code>;
+  <code>group_c</code> / <code>group_p</code> for the CO2 fees),
+  a fee over period and time on a multi-index sheet (<code>constraint_sense_s_fee_above</code>), which an export makes when the
+  database holds such a fee.</li>
+<li>A map of several index levels is on a multi-index sheet with one <code>index:</code> column per level, <code>&lt;class&gt;_s</code> (with
+  <code>_&lt;parameter&gt;</code> added when the class has several such parameters, or for some parameters always, such as
+  <code>node_s_inflow</code>). One sheet holds maps of one number of levels: the
+  period + time maps of a parameter that also takes stochastic maps (branch, analysis time, time) are on
+  <code>&lt;class&gt;_pt</code> (<code>_pt_&lt;parameter&gt;</code>). For a class with several dimensions (such as <code>reserve__upDown__group</code>), the
+  entity takes one header row per dimension.</li>
 <li>
-<p>The description row shows the first four lines of each parameter's description. The full text is in the note
-  (comment) on the parameter name: hover over the name to read it.</p>
+<p>The description row shows the unit of each parameter, the bracket its description starts with (<code>[MW]</code>,
+  <code>[choice]</code>). The full description is in the note (comment) on that cell and on the parameter name: hover over
+  either to read it. The parameter reference right of the data shows each description in full, formatted.</p>
 </li>
 <li>
 <p>Sheets whose parameter group was not selected at export time are simply
@@ -1488,6 +1533,10 @@ embeds its own header describing what it contains:</p>
   <strong>default-value row</strong> is rendered above the data. <code>Map</code>- and <code>Array</code>-
   typed defaults are stringified for display; you should not normally need
   to edit this row.</li>
+<li>The <code>alternative</code> sheet lists every alternative of the database with its description, also one that holds no
+  data and is in no scenario, so the import gives them all back. Add a row to add an alternative; an alternative
+  that the data or the <code>scenario</code> sheet names is added also when it is not listed there. A workbook of an
+  earlier FlexTool has no such sheet and still imports.</li>
 <li>A <code>navigate</code> sheet acts as an index/table of contents and the schema
   version is recorded there as well. The importer skips <code>navigate</code> and
   <code>version</code> on read.</li>
@@ -1532,7 +1581,10 @@ keep editing the DB directly.</p>
 <p>This import first deletes the data of the target database (entities, alternatives, scenarios and parameter
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give <code>--no-purge</code>:
 see <a href="../how_to/outputs/#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative">How to replace a dataset and keep the old one as an alternative</a>.</p>
-<p>For v1 specification-driven workbooks — kept for backwards compatibility:</p>
+<p>For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x <code>.xlsm</code> —
+<code>cmd_read_tabular_input</code> does what the FlexTool window does: it builds the database from the matching template,
+migrates it to the current version and replaces the target database's data with it (Spine Toolbox's <strong>Read input
+spreadsheet</strong> step runs this):</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>flextool.cli.cmd_read_tabular_input<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>sqlite:///input_data.sqlite<span class="w"> </span><span class="se">\</span>
 <span class="w">    </span>--tabular-file-path<span class="w"> </span>edited.xlsx
@@ -1551,6 +1603,13 @@ modelling-content level: only the edits you actually make should show up
 as a meaningful diff. That makes Excel a reasonable medium for PR-based
 review of model data — reviewers can open the workbook, flip through the
 sheets, and compare two checked-in versions side by side.</p>
+<p>The workbook keeps the database's extensions (see
+<a href="../terminal_workflow/#database-extensions">Database extensions</a>): the export writes only the sheets of the
+parameters the database has, and lists its extensions on the navigate sheet below the version
+(<code>flextool_extension:&lt;name&gt;</code> rows). The import gives the new database exactly those extensions. A workbook that
+holds data of an extension it does not list (a sheet copied from another workbook) gets that extension too, and the
+import log says so: <code>Installed the extension User constraints (user_constraints): the workbook has data of ...</code>.
+Workbooks from before FlexTool 4.8.0 import with every extension.</p>
 <h2 id="limitations">Limitations</h2>
 <ul>
 <li>Very large time-series sheets (tens of thousands of rows) render slowly

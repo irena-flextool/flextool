@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -456,6 +456,8 @@
       
         
       
+        
+      
     
     
     
@@ -548,6 +550,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1278,6 +1308,8 @@
       
         
       
+        
+      
     
     
     
@@ -1333,6 +1365,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2578,13 +2638,13 @@
 <h1 id="commodities">Commodities</h1>
 <p>Some <code>nodes</code> can act as a source or a sink of commodities instead of forcing a balance between inputs and outputs. To make that happen, commodities must have a <code>price</code> and be connected to those <code>nodes</code> that serve (or buy) that particular <code>commodity</code> at the given <code>price</code>. In other words, <code>commodity</code> is separate from <code>node</code> so that the user can use the same <code>commodity</code> properties for multiple nodes. Commodities can also have a <code>co2_content</code>. The <code>commodity</code> and its <code>nodes</code> are connected by establishing a new entity between the <code>commodity</code> and each of its <code>nodes</code> (e.g. <em>coal--coal_market</em>).</p>
 <ul>
-<li><code>price</code> - [CUR/MWh or other unit] Price of the commodity. Constant, period or time.</li>
+<li><code>price</code> - [CUR/MWh or other unit] Price of the commodity. Constant, period, time or stochastic time. A stochastic-time price (a map over branch, analysis_time and time, see <a href="../../how_to/stochastics/">Stochastics</a>; extension <em>stochastics</em>) is read per forecast when a node of the commodity is in a group with <code>include_stochastics</code>; otherwise every forecast pays the price of the branch marked <code>realized: yes</code>. The price is per commodity: all the units that use the commodity's nodes pay the same price in a forecast.</li>
 <li><code>co2_content</code> - [tCO2/MWh] Constant.</li>
 <li><code>price_method</code> - How the commodity price enters the LP. <code>price</code> (default) treats <code>price</code> as the marginal cost of every traded MWh. <code>price_ladder_annual</code> / <code>price_ladder_cumulative</code> activate a stepped supply curve authored via the parameters below; the engine then represents commodity trade as a sum of tier variables, one per ladder step.</li>
 <li><code>price_ladder_annual</code> - Stepped supply curve for <code>price_method = price_ladder_annual</code>. 2d map of (tier, period) → price/volume entries. Each tier's <code>quantity</code> is a per-year amount; a solve covering less than a full year (a short solve, or one roll of a rolling solve) is only allowed its own share of that year's quantity, in proportion to the hours it covers. In a stochastic solve the forecast branches of a period use that period's ladder.</li>
-<li><code>price_ladder_cumulative</code> - Stepped supply curve for <code>price_method = price_ladder_cumulative</code>. 2d map with rolling cumulative breakpoints.</li>
-<li>Ladder tiers (both ladders): a tier label is a name, kept as written (<code>1</code>, <code>01</code> and <code>a</code> are three different tiers); the model buys the tiers by price, whatever their labels or order. Every tier needs a <code>price</code> (a tier without one is an error). A tier without a <code>quantity</code> is unlimited.</li>
-<li><code>unitsize</code> - [MWh] Numeric scaling for the <code>v_trade</code> variable (analogous to <code>virtual_unitsize</code> on units). Used with the price-ladder methods to keep tier-step variables well scaled; default 1.0.</li>
+<li><code>price_ladder_cumulative</code> - Stepped supply curve for <code>price_method = price_ladder_cumulative</code>. Map of tier → <code>price</code> and <code>quantity</code>, without a period: each tier's <code>quantity</code> is a single total over the whole model horizon. Rolling solves carry the quantity already bought on to the next roll.</li>
+<li>Ladder tiers (both ladders): a tier label is a name, kept as written (<code>1</code>, <code>01</code> and <code>a</code> are three different tiers); the model buys the tiers by price, whatever their labels or order. Every tier needs a <code>price</code> (a tier without one is an error). A tier without a <code>quantity</code>, or with <code>quantity</code> <code>inf</code>, is unlimited.</li>
+<li><code>unitsize</code> - [MWh] Numeric scaling for the <code>v_trade</code> variable (analogous to <code>virtual_unitsize</code> on units). Used with the price-ladder methods to keep tier-step variables well scaled: pick it so that the largest tier quantity is about 10 units. Without a value it is 1 (no scaling). Ignored when <code>price_method</code> is <code>price</code>.</li>
 </ul>
 <p><img alt="image-1.png" src="../../img/concept/commodities.png" /></p>
 

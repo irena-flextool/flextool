@@ -1,0 +1,3658 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="IRENA FlexTool is an energy and power systems model for understanding the role of variable power generation in future energy systems. It performs capacity expansion planning as well as operational planning.">
+      
+      
+        <meta name="author" content="Juha Kiviluoma, VTT Technical Centre of Finland">
+      
+      
+      
+        <link rel="prev" href="../nodes/">
+      
+      
+        <link rel="next" href="../units/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../img/irena_flextool_favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Storages - IRENA FlexTool</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#storages" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="IRENA FlexTool" class="md-header__button md-logo" aria-label="IRENA FlexTool" data-md-component="logo">
+      
+  <img src="../../img/irena_flextool_favicon.png" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            IRENA FlexTool
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Storages
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/irena-flextool/flextool" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="IRENA FlexTool" class="md-nav__button md-logo" aria-label="IRENA FlexTool" data-md-component="logo">
+      
+  <img src="../../img/irena_flextool_favicon.png" alt="logo">
+
+    </a>
+    IRENA FlexTool
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/irena-flextool/flextool" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Getting started
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Getting started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../interface_overview/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing an interface
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install_gui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install with FlexTool GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../install_toolbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install with Spine Toolbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorial
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model parameters
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Model parameters
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../entities_and_time/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Entities and time structure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../nodes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-changed-for-my-storages-in-480" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changed for my storages in 4.8.0
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#size-of-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Size of the storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#built-in-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Built-in storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-of-measure-of-a-built-in-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit of measure of a built-in storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#converting-existing-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Converting existing storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#investment-and-data-for-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Investment and data for storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#storage-state-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storage state methods
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#max-holding-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Max holding time
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../units/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Units
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../commodities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Commodities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../flow_groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flow groups
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reserves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reserves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../user_constraints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    User constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../parameter_groups/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter groups and conventions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../parameter_catalogue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parameter catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../warnings/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Warnings and notes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../how_to/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How-to recipes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    How-to recipes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/basics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Basics: time, VRE, network and demand
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/storage_hydro/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage and hydro
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/demand_response/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Demand response
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/thermal_chp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Thermal, CHP and reserves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/investment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Investment and multi-year models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/solve_sequences/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solve sequences, rolling and nested solves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/stochastics/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stochastics
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/stochastic_examples/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Stochastic examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/emissions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Emissions and system limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/outputs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Outputs, diagnostics and Excel templates
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../how_to/performance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Performance and solvers
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Concepts
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Concepts
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reading_results/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reading results
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../results_catalogue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Results catalogue
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../formulation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model formulation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../advanced_concepts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced concepts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../limitations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model limitations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Interfaces
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Interfaces
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../flextool_gui_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FlexTool GUI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../spine_toolbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spine Toolbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../spine_database/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Spine database editor
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../excel_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Excel as input/output
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../terminal_workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Terminal / CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../ai_assistant/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    AI assistant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../env_vars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment variables
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_8" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../solvers/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solvers
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_8" id="__nav_8_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_8_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_8">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Solvers
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/highs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HiGHS
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/gurobi/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gurobi
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/cplex/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CPLEX
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/xpress/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Xpress
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/copt/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    COPT
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../solvers/option_trust_internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver option trust (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_9" >
+        
+          
+          <label class="md-nav__link" for="__nav_9" id="__nav_9_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developer guide
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_9_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_9">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developer guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The engine pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/scaling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    LP scaling pipeline
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/slack_convention/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Slack convention
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/decomposition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/db_schema/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Database schema and migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/testing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Testing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/assistant/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    The AI assistant (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/assistant_evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluating the AI assistant
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/env_vars/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Environment variables (developer)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../dev/inject_between_solves/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Injecting parameters between solves
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../release/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_11" >
+        
+          
+          <label class="md-nav__link" for="__nav_11" id="__nav_11_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Archived
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_11_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_11">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Archived
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../archived/browser_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web interface (deprecated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../archived/install_web_interface/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Web interface install (deprecated)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#what-changed-for-my-storages-in-480" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What changed for my storages in 4.8.0
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#size-of-the-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Size of the storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#built-in-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Built-in storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#unit-of-measure-of-a-built-in-storage" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unit of measure of a built-in storage
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#converting-existing-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Converting existing storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#investment-and-data-for-storages" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Investment and data for storages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#storage-state-methods" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storage state methods
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#windows" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#max-holding-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Max holding time
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="storages">Storages</h1>
+<p>A storage (class <code>storage</code>) holds energy over time: a battery, a hydro reservoir, a heat tank. It is linked to
+exactly one balance node with <code>storage__node</code>, and <code>storage_method</code> says how it is modelled:</p>
+<ul>
+<li>
+<p>the <strong>built-in methods</strong> - FlexTool charges and discharges the storage from its node itself, through one flow
+  capacity (<code>unit_size_flow</code>), with one <code>efficiency</code>, its own flow costs and, if it needs one, its own <code>inflow</code> (see
+  <a href="#built-in-storages">Built-in storages</a>):</p>
+<ul>
+<li><em>round_trip_combined_limit</em> (default) - charge + discharge at most the flow capacity in each step;</li>
+<li><em>round_trip_simultaneous_allowed</em> - charge and discharge each up to the flow capacity;</li>
+<li><em>round_trip_exclusive_mip</em> - never charging and discharging in one step (an integer variable per step);</li>
+<li><em>charge_only</em> - the storage only charges (e.g. an EV fleet without vehicle-to-grid);</li>
+<li><em>discharge_only</em> - the storage only discharges (e.g. a reservoir with a natural <code>inflow</code> and no pump).</li>
+</ul>
+<p>The <em>round_trip_…</em> methods lose the square root of <code>efficiency</code> on the way in and the square root on the way out
+(0.81 gives 0.9 each way); <em>charge_only</em> and <em>discharge_only</em> lose <code>efficiency</code> in full on their one way.
+- <em>node_is_the_storage</em> - the node of <code>storage__node</code> holds the storage state. The units and connections
+  attached to that node charge and discharge it, and their efficiencies carry the losses. The node keeps its own
+  parameters (<code>inflow</code>, <code>penalty_up</code>, <code>penalty_down</code>, <code>penalty_method</code>, <code>unit_of_measure</code>); a storage's amounts
+  are in the node's <code>unit_of_measure</code>. Use it for a storage with several inputs or outputs, with charging and
+  discharging machines of their own sizes, efficiencies or costs (a pump and a turbine, an electrolyser and a fuel
+  cell), or with detail the built-in methods do not have (start-ups, ramps, separate lifetimes).
+  Databases of FlexTool 4.7 and older become <em>node_is_the_storage</em> storages.</p>
+</li>
+</ul>
+<p>The storage is active only where it has an <code>entity_alternative</code> (the class is off by default). A storage on a node
+of <code>node_type</code> <em>commodity</em> or <em>balance_within_period</em>, a storage linked to more than one node, and two
+<em>node_is_the_storage</em> storages on one node stop the run with an error; a storage without an active node is left
+out with a warning (W-0313). Databases of FlexTool 4.7 and older are converted when they are opened: each storage
+node becomes a storage of the same name on that node (see the CHANGELOG of 4.8.0).</p>
+<p><code>storage__profile</code> limits the state with a profile (or a built-in storage's charge or discharge, <code>profile_target</code>)
+and <code>group__storage</code> puts a storage in a group's investment,
+retirement and cumulative capacity limits (in MWh; see <a href="../groups/">Groups</a>). Other group roles come from the
+<code>group__node</code> of the storage's node: a <em>node_is_the_storage</em> storage is its node, and a built-in storage goes with
+its node where noted below ("Groups" under <a href="#built-in-storages">Built-in storages</a>).</p>
+<h2 id="what-changed-for-my-storages-in-480">What changed for my storages in 4.8.0</h2>
+<ul>
+<li><strong>Your database is upgraded when it is opened, and the original is kept.</strong> FlexTool keeps the file as it was as
+  <code>&lt;name&gt;.v84.bak</code> beside it (e.g. <code>input.sqlite.v84.bak</code>; an older database gets its own version number), which
+  FlexTool 4.7 can still open. An existing copy is never overwritten. An Excel workbook is kept as
+  <code>&lt;stem&gt;.v&lt;version&gt;.bak.xlsx</code>.</li>
+<li><strong>Each storage node becomes a storage of the same name</strong> with <code>storage_method</code> <em>node_is_the_storage</em>, on the
+  same node, and the model is the same. The storage parameters move from the node to the storage: <code>existing</code> and
+  <code>virtual_unitsize</code> become <code>number_of_existing_storages</code> and <code>unit_size_energy</code>, <code>invest_cost</code> and <code>fixed_cost</code>
+  become <code>invest_cost_energy</code> and <code>fixed_cost_energy</code>, the capacity coefficients of user constraints become
+  <code>constraint_energy_capacity_coeff</code> and its siblings, and state profiles become <code>storage__profile</code>. Where old
+  data give a storage sizes that no single pair can reproduce in every scenario, the upgrade prints the storage and
+  the scenarios.</li>
+<li><strong>The storage results are in the <code>storage_*</code> tables</strong> (<code>storage_state__dt</code>, <code>storage_capacity__d</code>, ...) and
+  under the <strong>Storages</strong> group of the result viewer (the capacities under <strong>Capacities</strong>), keyed by the storage's
+  name; the node tables keep the node's balance. Plot settings of your own that name a removed node table get warning W-0407.</li>
+<li><strong>Results of FlexTool 4.7 are not plotted.</strong> The result viewer, the comparison and the AI assistant refuse result
+  folders of an earlier FlexTool: run the scenarios again (the model is the same, so are the results).</li>
+<li><strong>A new storage is <em>round_trip_combined_limit</em> by default.</strong> A storage you add yourself and charge with your own
+  units or connections needs <code>storage_method</code> <em>node_is_the_storage</em>.</li>
+<li><strong>To try the built-in methods,</strong> accept the FlexTool window's offer after the upgrade, or run
+  <code>flextool-flatten-storages</code> on your database (it writes a converted copy and a report and never changes your file;
+  see <a href="#converting-existing-storages">Converting existing storages</a>), or add a new storage with a built-in method.
+  The example database has two scenarios with built-in storages: <em>wind_battery_round_trip</em> (a 400 MWh, 100 MW
+  battery, <code>efficiency</code> 0.9025) and <em>wind_hydrogen_round_trip</em> (a hydrogen tank in kg charged and discharged up to
+  1500 kg/h, <code>efficiency</code> 0.35); see <a href="../../how_to/storage_hydro/#how-to-add-a-built-in-battery-round_trip-and-size-it">How to add a built-in battery</a>.</li>
+</ul>
+<h2 id="size-of-the-storage">Size of the storage</h2>
+<ul>
+<li><code>unit_size_energy</code> - [MWh] Energy capacity of one unit of the storage (in the storage's unit of measure: see
+  <a href="#unit-of-measure-of-a-built-in-storage">Unit of measure of a built-in storage</a>). Required, above 0. Constant.</li>
+<li><code>number_of_existing_storages</code> - [count] Number of existing units: the existing capacity is
+  <code>number_of_existing_storages</code> × <code>unit_size_energy</code>. Default 0. Constant or period: a constant is aged and ends at its end of
+  life, a period map is the count of each period (a schedule that lifetime and age never end; it must give every period of
+  each solve; a built-in storage's flow capacity follows the same count), see <a href="../units/#lifetime-age-and-end-of-life">lifetime, age and end of life</a>. Investments and retirements are
+  continuous, in units of <code>unit_size_energy</code>; their limits and costs are per MWh (kWh).</li>
+<li><code>storage_method</code> - see above.</li>
+</ul>
+<h2 id="built-in-storages">Built-in storages</h2>
+<p>A built-in storage S on node X is modelled as an internal node <code>S|state</code> that holds the state and an internal
+connection <code>S|flow</code> between X and <code>S|state</code>. These names may appear in logs; the result tables show only the
+storage. A user node, unit or connection may not have one of these names.</p>
+<p><strong>Results.</strong> Besides the tables of every storage (state, energy capacity, costs), a built-in storage has its
+flows in <code>storage_flow__dt</code> / <code>storage_flow__d</code> (<em>charge</em> into the storage, <em>discharge</em> into its node, <em>charge_loss</em>
+and <em>discharge_loss</em>, <em>self_discharge</em>), its flow capacity in <code>storage_flow_capacity__d</code> and the
+slack of its <code>inflow</code> in <code>slack__upward__storage__dt</code> / <code>slack__downward__storage__dt</code>. Its flow-side costs are in its rows of
+<code>cost_storage_*</code>. Its node's balance shows it as <em>From storages</em> / <em>To storages</em>, a node group's dispatch as
+<em>from_storage</em> / <em>to_storage</em>. The result viewer plots its flows at its node in <em>Storage flows</em> (group Flows;
+discharge positive, charging negative) and its flow capacity in <em>Storage flow capacity</em> (group Capacities). See <a href="../../results/#storage-results">Storage results</a>.</p>
+<p><strong>Sizes.</strong> A built-in storage has two sizes, both required:</p>
+<ul>
+<li><code>unit_size_energy</code> - [MWh] energy capacity of one unit.</li>
+<li><code>unit_size_flow</code> - [MW] flow capacity of one unit, measured after the efficiency, at the output of each
+  direction (as a unit is measured at its output and a connection at its receiving end): the largest charge into
+  the storage and the largest discharge into the node, in the storage's unit of measure. The losses come on top:
+  charging at full power draws <code>unit_size_flow</code> / √<code>efficiency</code> from the node, and discharging at full
+  power takes as much more from the storage (<em>charge_only</em> and <em>discharge_only</em>: / <code>efficiency</code>). A time-varying
+  <code>efficiency</code> changes only these draws, not the flow capacity. Required for the built-in methods, above 0.</li>
+</ul>
+<p>For example, a battery with <code>unit_size_energy</code> 400 MWh, <code>unit_size_flow</code> 100 MW and <code>efficiency</code>
+0.9025 (0.95 each way):</p>
+<ul>
+<li>discharging at full power, 100 MW reaches the node and 100 / 0.95 ≈ 105.3 MW leaves the storage, so a full
+  battery is empty after 400 / 105.3 ≈ 3.8 hours, not 4;</li>
+<li>charging at full power puts 100 MW into the storage and draws ≈ 105.3 MW from the node, so an empty battery is
+  full after 4 hours.</li>
+</ul>
+<p>The time a full storage lasts at full power is <code>unit_size_energy</code> × √<code>efficiency</code> / <code>unit_size_flow</code> (a
+<em>discharge_only</em> storage: × <code>efficiency</code>). With an <code>efficiency</code> that varies in time, the 100 MW stays and only the
+105.3 MW drawn changes with it.</p>
+<p><code>number_of_existing_storages</code> counts units of both sizes.</p>
+<p><strong>Parameters of the built-in methods</strong> (also see the state methods below):</p>
+<ul>
+<li>
+<p><code>storage_method</code> - how charging and discharging share the flow capacity:</p>
+<ul>
+<li><em>round_trip_combined_limit</em> (default): charge + discharge ≤ the available flow capacity (<code>availability</code> × the
+  flow capacity) in each step, so the storage cannot burn energy by charging and discharging at full power at
+  once;</li>
+<li><em>round_trip_simultaneous_allowed</em>: each up to the available flow capacity (as a <em>regular</em> connection). When
+  surplus energy has a negative value, the model may charge and discharge at once to burn it through the losses;</li>
+<li><em>round_trip_exclusive_mip</em>: never both in one step (one integer variable per step, as a connection's
+  <em>exclusive_mip</em> method; <code>reduce_unit_detail_method</code> <em>integers</em> relaxes it);</li>
+<li><em>charge_only</em>: no discharge (e.g. an EV fleet without vehicle-to-grid);</li>
+<li><em>discharge_only</em>: no charge (e.g. a reservoir with natural <code>inflow</code> and no pump).</li>
+</ul>
+<p>A <em>round_trip_simultaneous_allowed</em> storage with <code>efficiency</code> 1 and no variable cost (<code>other_operational_cost</code>
+absent or 0, or <code>other_operational_cost_method</code> <em>none</em>) needs only one flow, positive when charging and
+negative when discharging: FlexTool then uses one signed flow variable internally (as a
+<em>no_losses_no_variable_cost</em> connection), a smaller model with the same results. <em>round_trip_combined_limit</em> and
+<em>round_trip_exclusive_mip</em> keep their two flows, since they limit charging and discharging together (a
+non-synchronous limit counts each direction).
+- <code>efficiency</code> - [-] the losses. For the <em>round_trip_…</em> methods the round-trip efficiency: the share of the energy
+  charged from the node that comes back to the node, the square root of it lost on the way in and the square root on
+  the way out. For <em>charge_only</em> and <em>discharge_only</em> the one-way efficiency, lost in full on that one direction
+  (<em>discharge_only</em> 0.9: 100 MWh taken from the storage give 90 MWh at the node). Above 0, at most 1. Default 1.
+  Constant, period, time or period+time.
+- <code>availability</code> - [-] availability of the flow (power) capacity in each step (e.g. the connected share of an EV
+  fleet, or a plant out of service): the limits of <code>storage_method</code> use <code>availability</code> × the flow capacity
+  (<em>round_trip_combined_limit</em>: charge + discharge together at most that; the other methods: each direction), and
+  the charge and discharge profiles are shares of it. It does not limit the energy capacity: stored energy stays
+  stored while the storage cannot charge or discharge. For example, with <code>availability</code> 0.5, <code>unit_size_flow</code> 50 MW
+  and <code>unit_size_energy</code> 100 MWh, the storage charges and discharges at most 25 MW in each step (together, with <em>round_trip_combined_limit</em>), and the whole
+  100 MWh can still be filled and used. <code>availability</code> also scales the state profiles (see <code>storage__profile</code>).
+  Default 1. Constant, period, time or period+time (a stochastic time map only on a <em>node_is_the_storage</em> storage,
+  where it scales only the state profiles: its flows are its units' and connections', with their own availability).
+- <code>invest_cost_flow</code> [CUR/kW], <code>fixed_cost_flow</code> [CUR/kW/a] - costs of the flow capacity, beside
+  <code>invest_cost_energy</code> and <code>fixed_cost_energy</code>. Constant or period.
+- <code>other_operational_cost</code> - [CUR/MWh] variable cost of the flows <code>other_operational_cost_method</code> names: charge
+  measured into the storage, discharge measured after the discharge losses. Constant, period, time or period+time.
+- <code>other_operational_cost_method</code> - <em>discharge_only</em> (default), <em>charge_only</em>, <em>both_directions</em> or <em>none</em>. A cost
+  on a direction the storage does not have (e.g. <em>discharge_only</em> with <code>storage_method</code> <em>charge_only</em>)
+  gives warning W-0315.
+- <code>inflow</code> - [MWh] per time step, energy flowing into the storage itself (a reservoir's natural inflow; negative is
+  outflow). Constant, time or stochastic time. The scaling methods of node inflow are not available.
+- <code>penalty_down</code> - [CUR/MWh] cost of spilling positive <code>inflow</code>. Default 0. <code>penalty_up</code> - [CUR/MWh] cost of
+  negative <code>inflow</code> left unserved. Default 10000. A storage without <code>inflow</code> has neither slack: its node keeps the
+  model feasible. A storage with only positive inflow can only spill, one with only negative inflow can only leave
+  it unserved.
+- <code>is_non_synchronous</code> - [yes/no] whether the discharge counts as non-synchronous in the non-synchronous limits of
+  the groups of the storage's node. Default no. Needs the <em>reserves</em> extension.</p>
+</li>
+</ul>
+<p><code>node_is_the_storage</code> takes none of these parameters except <code>availability</code> (an error names them).</p>
+<p><strong>Investment and retirement.</strong> The energy part is priced by <code>invest_cost_energy</code> and <code>fixed_cost_energy</code>, the flow
+part by <code>invest_cost_flow</code> and <code>fixed_cost_flow</code>. The invest costs decide whether the parts are invested together:</p>
+<ul>
+<li>without <code>invest_cost_energy</code>, the storage is one plant: energy and flow are invested and retired together (one
+  decision, in the ratio of the unit sizes), priced by the flow costs (and <code>fixed_cost_energy</code> if given);</li>
+<li>with <code>invest_cost_energy</code> and without <code>invest_cost_flow</code>, the flow follows the energy in the same way;</li>
+<li>with both invest costs, each part is invested on its own (e.g. a flow battery whose tanks and stacks are sized
+  on their own), and the model may then retire each on its own.</li>
+</ul>
+<p><code>tie_energy_power_ratio_method</code> overrides this rule: <em>tie_by_unit_size</em> invests and retires energy and flow
+together in the ratio of the unit sizes even when both parts have an invest cost (each cost then applies to its own
+part: a unit of 100 MWh and 25 MW costs 100 × <code>invest_cost_energy</code> + 25 × <code>invest_cost_flow</code>); <em>not_tied</em> invests
+each part on its own even without an invest cost on it (a part without one is then built at no investment cost,
+paying only its fixed cost). Fixed costs do not decide: each part pays its own fixed cost on its own capacity. Note
+W-0314 says which applies.
+The investment, retirement and cumulative limits count the energy capacity (MWh); the flow capacity has no limits
+of its own, but user constraints can bound it: <code>constraint_flow_capacity_coeff</code> (in service),
+<code>constraint_flow_invested_capacity_coeff</code> (coming online) and <code>constraint_flow_retired_capacity_coeff</code> (retired) put
+the flow capacity in a constraint, as <code>constraint_energy_capacity_coeff</code> and its siblings put the energy capacity
+there. For a duration between 2 and 8 hours of a storage invested part by part, give two constraints with
+<code>constant</code> 0, <em>dur_max</em> (<em>less_than</em>) and <em>dur_min</em> (<em>greater_than</em>), with <code>constraint_energy_capacity_coeff</code>
+{dur_max: 1, dur_min: 1} and <code>constraint_flow_capacity_coeff</code> {dur_max: -8, dur_min: -2}: energy − 8 × flow ≤ 0 and
+energy − 2 × flow ≥ 0. A <em>less_than</em> constraint with only <code>constraint_flow_capacity_coeff</code> 1 and <code>constant</code> 50 caps
+the flow capacity at 50 MW. In a storage with its own <code>unit_of_measure</code> the flow coefficients are per storage unit
+per hour, as <code>unit_size_flow</code>. One lifecycle (lifetime, discount rate, lead time, age) covers the whole storage;
+<code>life_extension_years</code> needs energy and flow invested together.</p>
+<p><strong>Groups.</strong> The storage counts in the non-synchronous limits of its node's groups (with <code>is_non_synchronous</code>).
+It provides reserves at its node with <code>reserve__upDown__storage</code> (see <a href="../reserves/#reserve-provision-by-storages">Reserves</a>). In the capacity margin of its node's groups it counts by its flows,
+as a storage node behind a unit or a connection does: its discharge into the node helps cover the demand and its
+charging draw adds to it; its capacity does not count (it can only discharge what it holds). <code>group__storage</code> puts
+it in investment limits. <code>flowGroup__storage</code> puts its net flow at its node in a flow group (discharge positive,
+charge negative), under the group's flow limits and fees and in its dispatch band (see <a href="../flow_groups/">Flow groups</a>). Where a group places its nodes in the model's structure, the storage goes with its node:
+in a group with <code>include_stochastics</code> its storage use is tied across the forecasts like that of a storage node in the
+group (and a stochastic <code>inflow</code> is read per forecast), in a group with <code>new_stepduration</code> its state and its charge
+and discharge take the group's coarse step, and in a decomposition region (<code>decomposition_method</code>) it is solved in
+its node's region (or in the Benders master with a master-hosted node). Every other role of the group (CO2,
+inertia, reserves, capacity margin, the group <code>transfer_method</code>, investment limits) sees only its node. In the
+representative-period selection the storage's <code>inflow</code> counts as the inflow of a storage node in its node's groups.</p>
+<h2 id="unit-of-measure-of-a-built-in-storage">Unit of measure of a built-in storage</h2>
+<p>A built-in storage may be measured in its own unit, for example a hydrogen tank in kg on an electricity node in
+MWh:</p>
+<ul>
+<li><code>unit_of_measure</code> - [text] the unit of the storage's amounts (default: its node's). A label, as on a node.</li>
+<li><code>unit_conversion</code> - [node unit per storage unit] how many node units one storage unit is, e.g. 0.0333 MWh/kg
+  (the lower heating value of hydrogen, 33.3 kWh/kg). Lossless: the efficiency stays a dimensionless loss. Needed
+  only when the units differ; default 1. Above 0, constant. A storage whose <code>unit_of_measure</code> differs from its
+  node's without a <code>unit_conversion</code> gets warning W-0317 (one storage unit is then one node unit); so does a
+  storage with a <code>unit_conversion</code> other than 1 but no <code>unit_of_measure</code> (its results would be labelled in its
+  node's unit).</li>
+</ul>
+<p>In the storage's unit are <code>unit_size_energy</code>, <code>inflow</code>, the investment, retirement and cumulative limits, the
+storage state and the per-kWh costs (per 0.001 of the storage's unit); <code>penalty_up</code>, <code>penalty_down</code>,
+<code>storage_state_reference_price</code> and <code>other_operational_cost</code> are per storage unit. <code>unit_size_flow</code> is in the
+storage's unit per hour, as the charge into the storage and as the discharge into the node (that is
+<code>unit_size_flow</code> × <code>unit_conversion</code> node units); <code>invest_cost_flow</code> and <code>fixed_cost_flow</code> are per kW (0.001) of
+the storage's unit per hour.</p>
+<p>For example, the hydrogen tank of the example database (<code>unit_conversion</code> 0.0333 MWh/kg, <code>unit_size_flow</code>
+1500 kg/h, <code>efficiency</code> 0.35, so √0.35 ≈ 0.592 each way): charging at full power puts 1500 kg/h into the tank and
+draws 1500 × 0.0333 / 0.592 ≈ 84.4 MW from the node; discharging at full power gives 1500 × 0.0333 ≈ 50 MW to the
+node and takes 1500 / 0.592 ≈ 2535 kg/h from the tank.</p>
+<p><strong>Results</strong> are in the unit where each quantity is measured: the state, the energy capacity, the slacks, the
+<em>charge</em>, the <em>self_discharge</em>, the flow capacity and the <em>discharge_loss</em> (taken from the storage) in the storage's
+unit; the <em>discharge</em> and the <em>charge_loss</em> (drawn from the node) in the node's unit. The column and row labels
+(and <code>units.csv</code>) say which; the node's <em>From storages</em> / <em>To storages</em> are in the node's unit.</p>
+<p>A group's investment, retirement and cumulative capacity limits (<code>group__storage</code>) count each storage in its own
+unit. A limit over members in different units adds them up as one number: warning W-0107. A <em>node_is_the_storage</em>
+storage is in its node's unit: a <code>unit_conversion</code>, or a <code>unit_of_measure</code> other than its node's, is an error.</p>
+<h2 id="converting-existing-storages">Converting existing storages</h2>
+<p>Databases of FlexTool 4.7 and older have only <em>node_is_the_storage</em> storages: a storage node X and the connection or
+units that charge and discharge it from a node Y. Many of them are exactly what a built-in storage builds
+internally. The command <code>flextool-flatten-storages &lt;database&gt;</code> converts them:</p>
+<div class="highlight"><pre><span></span><code>flextool-flatten-storages my_model.sqlite                       # every storage that qualifies
+flextool-flatten-storages my_model.sqlite --storages battery --dry-run
+flextool-flatten-storages my_model.sqlite --rename battery_node=battery
+</code></pre></div>
+<p><strong>From the FlexTool window.</strong> When the window upgrades a database from FlexTool 4.7 or older and some of its
+storages would convert, it asks once: "N storages can be converted to built-in storages", listing them with their
+method and node. <strong>Show report</strong> shows the report described below (and comes back to the question). <strong>Convert</strong>
+converts that database itself, by exactly these rules, in one step (one database transaction), so the database is
+either as it was or fully converted; when another program (a database editor, a run) saves to it at that moment,
+nothing is converted and the window says so. The report is written
+beside it (<code>&lt;name&gt;.flatten_storages.txt</code>), and the copy kept before the upgrade (<code>&lt;name&gt;.sqlite.v84.bak</code>) stays as
+it is, so you can go back to it. <strong>Not now</strong> leaves the database as it is; the window does not ask again (the
+database is current from then on), and the command below still converts it. Frozen databases are never offered.</p>
+<p><strong>From the command line.</strong> The database you give is never changed. The command writes a converted copy (<code>my_model_flattened.sqlite</code>, or
+<code>--output</code>; an existing file is never overwritten) only when a storage converts. It also writes a report beside the
+copy (<code>.flatten_storages.txt</code>; <code>.flatten_storages.json</code> for tools): each converted storage with every value it
+wrote, and why each other storage was not converted. It starts with a summary line per converted storage: the old
+storage node, the storage and the node it is on now. An older database is upgraded in the copy first.</p>
+<p>The upgrade from FlexTool 4.7 gives each storage the name of its storage node. <code>--rename OLD=NEW</code> (repeatable)
+gives a converted storage a new name in the copy, for example <code>battery_node</code> → <code>battery</code>; its internal parts then
+take the new name (<code>battery|state</code>). OLD must be a storage that converts in this run, and the new name must not be
+another storage's, must have no <code>|</code> and no surrounding spaces, and its internal names must not be a node, unit or
+connection of the copy; otherwise the command stops without writing anything.</p>
+<p>What converts (in every scenario where the storage is active):</p>
+<ul>
+<li>exactly one connection between X and Y; or</li>
+<li>a charging unit Y → X and / or a discharging unit X → Y, each with one input, one output and a constant
+  efficiency, that are one flow capacity: two units have the same efficiency e (the built-in storage loses √ of its
+  round trip each way, so its <code>efficiency</code> is e²), the same size (existing capacity per storage count) in every
+  scenario, the same costs on their outputs, and, where the storage invests or retires, both are tied to the energy
+  by tie constraints in one ratio (below; two units invested on their own are two capacities and are not
+  converted). With one unit, the storage is <em>charge_only</em> or <em>discharge_only</em> with the unit's efficiency.</li>
+<li>Nothing else uses X or the connection or units: no other unit or connection, no commodity, no flow group, no
+  reserve at X. Y is a balance node, and no other storage on X or Y is active in a scenario where this one is
+  (a chain of storages is not converted).</li>
+<li>The storage, node X and the connection or units are active in the same scenarios, and Y wherever the storage is.</li>
+</ul>
+<p>Node X and the connection or units are removed. The storage moves to Y with the values below, written in the same
+alternatives as the old values. Each scenario is then checked: the converted storage must give exactly the old
+model. One scenario that cannot be written this way keeps the storage as it is, and the report names it.</p>
+<table>
+<thead>
+<tr>
+<th>Old</th>
+<th>Built-in storage</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>connection <code>efficiency</code> e</td>
+<td><code>efficiency</code> e² (a one-way connection: e)</td>
+</tr>
+<tr>
+<td><code>transfer_method</code> <em>regular</em>, <em>variable_cost_only</em> / <em>exclusive_mip</em></td>
+<td><code>storage_method</code> <em>round_trip_simultaneous_allowed</em> / <em>round_trip_exclusive_mip</em></td>
+</tr>
+<tr>
+<td><em>unidirectional</em> from X / into X</td>
+<td><em>discharge_only</em> / <em>charge_only</em></td>
+</tr>
+<tr>
+<td><em>no_losses_no_variable_cost</em></td>
+<td><em>round_trip_simultaneous_allowed</em> with <code>efficiency</code> 1 (the same signed flow)</td>
+</tr>
+<tr>
+<td>a charging and a discharging unit of <code>efficiency</code> e / one unit of <code>efficiency</code> e</td>
+<td><em>round_trip_simultaneous_allowed</em> with <code>efficiency</code> e² / <em>charge_only</em> or <em>discharge_only</em> with <code>efficiency</code> e</td>
+</tr>
+<tr>
+<td><code>availability</code> of the connection or the units</td>
+<td>must equal the storage's <code>availability</code> (a built-in storage has one), which stays</td>
+</tr>
+<tr>
+<td><code>other_operational_cost</code></td>
+<td><code>other_operational_cost</code>, with <code>other_operational_cost_method</code> for the directions that paid it (two units: the same cost)</td>
+</tr>
+<tr>
+<td><code>is_DC</code>; the discharging unit's <code>is_non_synchronous</code></td>
+<td><code>is_non_synchronous</code></td>
+</tr>
+<tr>
+<td>unit size and existing capacity</td>
+<td><code>unit_size_flow</code>, so that <code>number_of_existing_storages</code> × size is the old existing capacity</td>
+</tr>
+<tr>
+<td><code>invest_cost</code>, <code>fixed_cost</code></td>
+<td><code>invest_cost_flow</code>, <code>fixed_cost_flow</code> (two units: their sum, as one flow capacity carries both).  A storage that may invest or retire gets an explicit invest cost on both parts (0 where none was given), so that its parts are still invested on their own (unless a tie constraint ties them, below)</td>
+</tr>
+<tr>
+<td>a user constraint invested power = h × invested energy</td>
+<td><code>tie_energy_power_ratio_method</code> <em>tie_by_unit_size</em> with <code>unit_size_flow</code> = h × <code>unit_size_energy</code>; the constraint is removed (below)</td>
+</tr>
+<tr>
+<td><code>constraint_flow_coeff</code></td>
+<td><code>constraint_charge_coeff</code> / <code>constraint_discharge_coeff</code></td>
+</tr>
+<tr>
+<td>the connection's or the units' <code>constraint_capacity_coeff</code>, <code>constraint_invested_capacity_coeff</code>, <code>constraint_retired_capacity_coeff</code></td>
+<td><code>constraint_flow_capacity_coeff</code>, <code>constraint_flow_invested_capacity_coeff</code>, <code>constraint_flow_retired_capacity_coeff</code> (two units: summed); a tie constraint's entry goes with the tie (below)</td>
+</tr>
+<tr>
+<td>a one-way connection's or a unit's output profile</td>
+<td><code>storage__profile</code> with <code>profile_target</code> <em>charge</em> / <em>discharge</em></td>
+</tr>
+<tr>
+<td>reserve of the connection at Y (a unit's reserve stops the conversion, below)</td>
+<td><code>reserve__upDown__storage</code></td>
+</tr>
+<tr>
+<td>the flows at Y of the connection, or of every unit, in a <code>flowGroup</code> (a flow at X, or only some of the units' flows, stops the conversion)</td>
+<td><code>flowGroup__storage</code></td>
+</tr>
+<tr>
+<td>X's <code>inflow</code>, <code>penalty_up</code>, <code>penalty_down</code></td>
+<td>the storage's (the node defaults 10 000 written where needed; no <code>inflow</code> under <code>inflow_method</code> <em>no_inflow</em>)</td>
+</tr>
+<tr>
+<td>X in a group</td>
+<td>the same structural group as Y (stochastics, <code>new_stepduration</code>, decomposition); <code>group__storage</code> for investment limits; output-only groups (their outputs change)</td>
+</tr>
+</tbody>
+</table>
+<p>These stop the conversion: any other parameter of X, the connection or the units, except at its default value.
+That includes start-ups, minimum load, ramps, delay, <code>life_extension_years</code> (on the storage or its parts), and a
+lifetime or other lifecycle value that differs from the storage's. These also stop it:</p>
+<ul>
+<li>
+<p>an investment, retirement or cumulative capacity limit of the connection or a unit (<code>invest_max_period</code>,
+  <code>invest_max_total</code>, <code>retire_max_period</code>, <code>cumulative_max_capacity</code> and their minimum counterparts) that its
+  <code>invest_method</code> reads, unless a tie constraint ties the part's investment to the energy's (below): the limit
+  counts the flow capacity [MW], while the storage's parameter of the same name counts the energy capacity [MWh],
+  and a built-in storage's flow capacity has no limits of its own. A limit the old model did not use (its
+  <code>invest_method</code> does not read it, for example <code>invest_max_period</code> without a <em>period</em> method, or a maximum of
+  <code>inf</code> or a minimum of 0) does not stop the conversion: it is left out, and the report names it;</p>
+</li>
+<li>
+<p>a profile on both directions of a connection;</p>
+</li>
+<li>a reserve of a unit (a built-in storage holds its reserve on its one flow capacity);</li>
+<li>different unit sizes in different scenarios, or two units of different sizes or efficiencies;</li>
+<li>X in another unit of measure than Y (the old efficiencies then carry a unit conversion: give the storage its
+  <code>unit_of_measure</code> and <code>unit_conversion</code> by hand);</li>
+<li>X in a group with any other role (a reserve requirement, capacity margin, non-synchronous or CO2 limits ...);</li>
+<li>an efficiency above 1 between nodes in the same unit (a unit conversion: give X its <code>unit_of_measure</code>);</li>
+<li>a node X with <code>penalty_method</code> <em>off</em> and an <code>inflow</code> (the built-in storage would get a slack the old model did not
+  have).</li>
+</ul>
+<p><strong>Tie constraints.</strong> FlexTool 2 databases (through the importer) and many 4.7 models tie the invested power to the
+invested energy with a user constraint: <em>equal</em>, <code>constant</code> 0, <code>constraint_invested_capacity_coeff</code> 1 on the
+connection (or the discharging unit) and −h on the storage (its <code>constraint_energy_invested_capacity_coeff</code> after
+the upgrade), so that the power is h × the energy. The importer also ties the charging unit to the discharging unit
+the same way. The command turns these into <code>tie_energy_power_ratio_method</code> <em>tie_by_unit_size</em>: the unit size of the
+flow becomes h × <code>unit_size_energy</code>, the constraints and the storage's coefficients for them are removed, and the
+invest costs go to the flow (two units: summed). It does
+so only when it is exactly the same model: each such constraint has these two terms and nothing else, every part is
+tied to the energy, h is the same in every scenario, the storage cannot retire (the old constraint tied only the
+investment), and a part with existing capacity already has that ratio to the existing energy. Otherwise the report
+says why and the storage is left as it is.</p>
+<p>With a tie, the part's investment is r × the energy's in every period, so an investment limit of the part
+(<code>invest_max_period</code>, <code>invest_min_period</code>, <code>invest_max_total</code>, <code>invest_min_total</code>) that its <code>invest_method</code> reads is
+the energy limit F / r. It is written as the storage's limit of the same name, combined with the storage's own value
+of the same alternative: the smaller maximum, the larger minimum, period by period for a period map. For example,
+with power = 0.5 × energy, a connection's <code>invest_max_period</code> 15 MW is 30 MWh, and a storage's own 20 MWh stays.
+The storage's <code>invest_method</code> must read that limit. A storage or a part whose <code>invest_method</code> reads a maximum it does not have is an input error of the old model and is not converted. When the two values are in different alternatives and no
+alternative can give their combination in every scenario, the report names the scenario and the storage is left as
+it is.</p>
+<p>Two things are reported but do not stop the conversion:</p>
+<ul>
+<li><em>Slack.</em> A storage node with <code>penalty_method</code> <em>regular</em> (the default) can add energy at <code>penalty_up</code> and dump it at
+  <code>penalty_down</code>. A built-in storage has no slack without <code>inflow</code>, and with <code>inflow</code> only the side the inflow needs
+  (the spill for a positive inflow). The report names the slack that is dropped: the results change only if the old
+  model used it.</li>
+<li><em>Penalties.</em> A storage with <code>inflow</code> gets its node's <code>penalty_up</code> and <code>penalty_down</code>, written where they differ
+  from the storage's defaults (a node's <code>penalty_down</code> defaults to 10 000, a storage's to 0). The report names each
+  penalty carried over that differs from the storage's default, so you can check that the spill should cost that.</li>
+</ul>
+<p>In the converted copy the storage reports like every built-in storage: charge, discharge, losses and the flow
+capacity are in the storage tables, and the connection or units and node X leave the connection, unit and node
+tables. Node Y shows the storage under <em>From / To storages</em>. Plot or colour settings that name the removed entities
+need editing by hand. Logs may name the internal parts, for example <code>battery|state</code> and <code>battery|flow</code>.</p>
+<h2 id="investment-and-data-for-storages">Investment and data for storages</h2>
+<p>The retirements, cumulative limits, <code>lifetime_method</code>, end of life, life extension, <code>net_salvage_value</code>, construction lead time, <code>payback_time</code> and the age of existing storage (<code>age_at_model_start</code>, <code>build_year</code> with the <code>model</code> parameter <code>start_year</code>) need the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>) (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>); plain investment is core, as for <a href="../units/#investment-parameters-for-capacity-expansion">units</a>.</p>
+<ul>
+<li><code>invest_method</code> - Whether the storage may invest and retire: either <em>not_allowed</em> or then a combination of <ul>
+<li><em>invest</em> and/or <em>retire</em> </li>
+<li>investment limits for each <em>period</em> and/or for all periods (<em>total</em>) or <em>no_limit</em>. A <em>period</em> method needs <code>invest_max_period</code> (and <code>retire_max_period</code> when it retires), a <em>total</em> method <code>invest_max_total</code> (and <code>retire_max_total</code>): 0 forbids, <code>inf</code> sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional</li>
+<li><em>cumulative_limits</em> considers investments, retirements and existing together, requires <code>cumulative_max_capacity</code> and/or <code>cumulative_min_capacity</code> (one is enough, the other side then has no limit; neither stops the run with an input error)</li>
+<li>the limits count the energy capacity (MWh). A built-in storage's flow capacity invests and retires under the same method and has no limits of its own (see <code>tie_energy_power_ratio_method</code>)</li>
+<li>any method other than <em>not_allowed</em> offers storage investment (retirement) in every investment period, also without <code>invest_cost_energy</code> (<code>net_salvage_value</code>) or where it is 0: that capacity has no annuity, its <code>fixed_cost_energy</code> still counts. To forbid investment in a period, use a <em>period</em> method (<em>invest_period</em>, <em>invest_period_total</em> and their <em>invest_retire_</em> forms) and set <code>invest_max_period</code> 0 for it: the other methods do not use <code>invest_max_period</code>. A 0 in an <code>invest_cost_energy</code> map does not forbid it.</li>
+</ul>
+</li>
+<li><code>invest_cost_energy</code> - [CUR/kWh] Overnight investment cost of new storage capacity. It is annualized over <code>payback_time</code> with <code>discount_rate</code>; with <code>lifetime_method</code> <em>reinvest_choice</em> or <em>no_reinvestment</em> that annuity is spread evenly over <code>lifetime_technical</code> and paid for each year the storage capacity is in service (with <em>reinvest_automatic</em>: each replacement at the <code>invest_cost_energy</code> of the period it comes online, for its years in service). Construction time costs with their interest must be included here. Constant or period: the value of the period when the storage capacity is built (comes online) is used. A built-in storage's flow capacity has its own invest cost (<code>invest_cost_flow</code>).</li>
+<li><code>tie_energy_power_ratio_method</code> - (built-in) <em>tie_by_unit_size</em> or <em>not_tied</em>: whether the energy and flow capacities are invested and retired together in the ratio of the unit sizes, or each on its own, whatever invest costs are given. No value: the invest costs decide (see <a href="#built-in-storages">Built-in storages</a>). Note W-0314 says which applies.</li>
+<li><code>net_salvage_value</code> - [CUR/kWh] Net salvage value of the storage: scrap value minus decommissioning cost. An income when positive. A retirement receives it in full at the start of the retirement period (the investment is sunk; not for a period map of <code>number_of_existing_storages</code>, which has no salvage value); the value at the end of life is a level yearly credit that lowers the yearly price of storage kept to its end of life (see <a href="../units/#retirements">retirements</a>). A period map can express a resale value that falls with time. Constant or period: the value of the period the salvage happens in.</li>
+<li><code>life_extension_cost</code> - [CUR/kWh] One-off cost of keeping storage capacity in service for <code>life_extension_years</code> beyond the end of its <code>lifetime_technical</code>, paid when the extension starts. Only with <code>lifetime_method</code> <em>reinvest_choice</em> or <em>no_reinvestment</em>. The model decides how much of the storage capacity still in service at its end of life to extend (see <a href="../units/#life-extension">life extension</a>). Needs <code>life_extension_years</code>; no <code>invest_method</code> is needed. Constant or period: the value of the period the extension starts in.</li>
+<li><code>life_extension_years</code> - [years] How long storage capacity can be kept in service beyond the end of its <code>lifetime_technical</code> for <code>life_extension_cost</code>; the extended end of life is rounded by <code>end_of_life_method</code>. Needs <code>life_extension_cost</code>. Must be above 0. Constant or period: the value of the period the extension starts in.</li>
+<li><code>lifetime_method</code> - What happens when storage capacity reaches the end of its <code>lifetime_technical</code>, as for units: <em>reinvest_automatic</em> replaces it, without a model choice, by a new plant at the values of the period the replacement comes online, to the end of the horizon; <em>reinvest_choice</em> (default) retires it and the model decides how much new storage to build; <em>no_reinvestment</em> retires it and allows investment only during the first technical lifetime from the model start. See <a href="../units/#lifetime-age-and-end-of-life">lifetime, age and end of life</a>.</li>
+<li><code>lifetime_technical</code> - [years] Technical lifetime: how long the storage capacity operates, from its start of operation (a constant <code>number_of_existing_storages</code>: from the model start minus its age; a period map is a schedule it never ends). Without it the storage capacity never reaches an end of life, whatever the <code>lifetime_method</code>. Its end is rounded to a period start by <code>end_of_life_method</code>. Without <code>payback_time</code>, <code>invest_cost_energy</code> (and a built-in storage's flow invest costs) is annualized over it. A built-in storage's flow capacity has the same lifetime. Constant or period: the value of the period the capacity comes online.</li>
+<li><code>payback_time</code> - [years] Years over which <code>invest_cost_energy</code> (and a built-in storage's flow invest costs) is annualized with <code>discount_rate</code>; it sets only the size of the level yearly price the storage pays over its <code>lifetime_technical</code> (see <a href="../units/#discount-calculations">discount calculations</a>). No value: <code>lifetime_technical</code>. Constant or period.</li>
+<li><code>age_at_model_start</code> - [years] or <code>build_year</code> - [year] (extension <em>complex investments and retirements</em>; with the <code>model</code> parameter <code>start_year</code>): the age of the existing storage at the model start, which shortens its remaining life. Only for a constant <code>number_of_existing_storages</code> (not used with a period map, warning W-0596). Give one, not both. Constant. Without the extension a constant <code>number_of_existing_storages</code> is new at the model start; a period map describes a fleet that declines during the model horizon.</li>
+<li><code>end_of_life_method</code> - How an end of life inside a period is rounded to a period start: <em>closest_seam</em> (default), <em>previous_seam</em> (for capacity-adequacy studies) or <em>next_seam</em>, as for units.</li>
+<li><code>construction_lead_time</code> - [years] Time from the investment decision until the storage capacity starts to operate. The start is rounded to the start of a period (see <code>construction_lead_time_method</code>). Investments whose rounded start is after the end of the solve or the model horizon are not offered, with a warning. Constant or period. Default 0. See <a href="../../how_to/investment/#how-to-make-investments-storageunit">construction lead time</a>.</li>
+<li><code>construction_lead_time_method</code> - How the start of operation (decision year plus <code>construction_lead_time</code>) is rounded to the start of a period: <em>immediate</em> (no lead time, the storage capacity operates from the decision period), <em>closest_seam</em> (the nearest period start; a tie goes to the later one), <em>previous_seam</em> (the period start before), <em>next_seam</em> (the period start after). Without a value: <em>immediate</em> when there is no lead time, else <em>closest_seam</em>.</li>
+<li><code>discount_rate</code> - [e.g. 0.05 equals 5%] Discount rate for investments (WACC). Reflects the financing cost and risk for this technology. In the same terms as the cost inputs: a real rate for inputs in real prices, a nominal rate for nominal inputs. Not the model's <code>social_discount_rate</code>, which weighs costs over time. Constant or period.</li>
+<li><code>invest_max_total</code> - [MWh] Largest allowed total storage investment over all solves. Every investment decision counts, also reinvestments and investments that are no longer in service; retirements and existing capacity do not reduce it (to limit the capacity in service, use <code>cumulative_max_capacity</code>). Constant.</li>
+<li><code>invest_max_period</code> - [MWh] Largest allowed storage capacity coming online in each period. Existing capacity and retirements do not change it. With a construction lead time, the investment is decided earlier. Constant or period. A period map must give a value for every period in which capacity of the solve comes online: its investment periods, or with a construction lead time the periods the investments start to operate in (a missing period is an error). <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period): the per-period row is left out and the investment there is bounded as with an <em>invest_no_limit</em> method (by the model's <code>max_flow_for_unconstrained_variables</code>). A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error.</li>
+<li><code>invest_min_total</code> - [MWh] Smallest required total storage investment over all solves, counted as for <code>invest_max_total</code>. Constant.</li>
+<li><code>invest_min_period</code> - [MWh] Smallest required storage capacity coming online in each period, counted as for <code>invest_max_period</code>. Constant or period. A period map must give a value for every period in which capacity of the solve comes online: its investment periods, or with a construction lead time the periods the investments start to operate in (a missing period is an error). 0 or <code>-inf</code> means no minimum in that period; <code>inf</code> is an error.</li>
+<li><code>retire_max_period</code> / <code>retire_min_period</code> - [MWh] Largest allowed / smallest required retirement of storage capacity in each period. Counts only what is retired in that period. The existing storage can be retired with an <code>invest_method</code> that allows retirement, and with <em>invest_retire_…</em> or <em>cumulative_limits</em> also the storage the model builds (see <a href="../units/#retirements">retirements</a>). Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). For a maximum, <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period) and its row is left out; for a minimum, 0 or <code>-inf</code> means no minimum. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. The opposite infinity (<code>-inf</code> for a maximum, <code>inf</code> for a minimum) is an error.</li>
+<li><code>retire_max_total</code> / <code>retire_min_total</code> - [MWh] Largest allowed / smallest required total retirement over all solves. Investments and existing capacity do not change it. Constant.</li>
+<li><code>cumulative_max_capacity</code> - [MWh] Maximum cumulative capacity (considers existing, invested and retired capacity). Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period): the row is left out and the capacity there is bounded as without a <code>cumulative_max_capacity</code> (by the model's <code>max_flow_for_unconstrained_variables</code>). A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error.</li>
+<li><code>cumulative_min_capacity</code> - [MWh] Minimum cumulative capacity (considers existing, invested and retired capacity). Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). 0 or <code>-inf</code> means no minimum in that period; <code>inf</code> is an error.</li>
+<li><code>fixed_cost_energy</code> - [CUR/kWh/a] Annual fixed cost of the storage capacity. New storage capacity pays it only while it operates. Constant or period.</li>
+<li><code>self_discharge_loss</code> - [-] e.g. 0.01 means the content shrinks by the factor 1/1.01 every hour. Loss of stored energy over time: the content decays continuously at ln(1 + loss) per hour, for every modelled time step whatever its length; energy charged or discharged within a step is treated as spread evenly over the step. Constant, period, time or period+time (a time-varying loss decays each step at its own rate; a coarse step or timeset block decays by the sum of its hours' losses; this is exact for stored energy, while energy charged within such a step is weighted as if the loss were constant over the step, which overstates what is kept when the loss changes a lot inside the step).</li>
+<li><code>availability</code> - [e.g. 0.9 means 90%] Availability of the flow (power) capacity in each step: the flow limits of a built-in storage use <code>availability</code> × the flow capacity (with <em>round_trip_combined_limit</em>, the default, charge + discharge together at most that; with the other methods each direction). It does not limit the energy capacity: stored energy stays stored while the storage cannot charge or discharge. It also scales the state profiles. A <em>node_is_the_storage</em> storage's flows are its units' and connections' (with their own availability). Constant, period, time or period+time; stochastic time only for <em>node_is_the_storage</em>. See <a href="#built-in-storages">Built-in storages</a>.</li>
+<li><code>invest_forced</code> - [MWh] Forces exactly this much new storage capacity to come online in the period, overriding the investment optimisation (as setting <code>invest_min_period</code> and <code>invest_max_period</code> equal). Constant or period.</li>
+<li><code>constraint_state_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient) placing the storage state variable on the left side of a user-defined <code>constraint</code>. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_energy_invested_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient) putting the storage capacity that comes online in each period on the left side of a user-defined <code>constraint</code>. Without a construction lead time, this is the storage capacity invested in that period. Coefficient per MWh. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_energy_cumulative_pre_built_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service at the start of each period on the left side of the user constraint. This is existing capacity plus capacity that came online in earlier periods, minus earlier retirements. Capacity coming online in the period itself is in the invested term. Coefficient per MWh. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_energy_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in service in each period on the left side of the user constraint (existing plus investments still in service minus retirements). Coefficient per MWh. Capacity in construction is not included. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_energy_retired_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity retired in each period on the left side of the user constraint. Coefficient per MWh. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_energy_in_construction_capacity_coeff</code> - A map of coefficients (Index: constraint name, value: coefficient). Puts the storage capacity in construction in each period on the left side of the user constraint. Capacity is in construction from the period of the investment decision until it comes online. It is zero without a construction lead time. Coefficient per MWh. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_charge_coeff</code> - (built-in) A map of coefficients (Index: constraint name, value: coefficient) placing the charge on the left side of a user-defined <code>constraint</code>: the charge measured into the storage, in the storage's unit of measure per hour. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_discharge_coeff</code> - (built-in) A map of coefficients (Index: constraint name, value: coefficient) placing the discharge on the left side of a user-defined <code>constraint</code>: the discharge measured at the node. Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>constraint_flow_capacity_coeff</code>, <code>constraint_flow_invested_capacity_coeff</code>, <code>constraint_flow_retired_capacity_coeff</code> - (built-in) Maps of coefficients (Index: constraint name, value: coefficient) putting the flow capacity in service, coming online or retired in each period on the left side of a user-defined <code>constraint</code>, as <code>constraint_energy_capacity_coeff</code>, <code>constraint_energy_invested_capacity_coeff</code> and <code>constraint_energy_retired_capacity_coeff</code> do for the energy capacity. Coefficient per MW (per storage unit per hour with its own <code>unit_of_measure</code>). Needs the <em>user constraints</em> extension. See <a href="../user_constraints/">User constraints</a>.</li>
+<li><code>storage__profile</code> with <code>profile_method</code> - limits the storage with a profile (<em>upper_limit</em>, <em>lower_limit</em>, <em>fixed</em>). The default is <em>none</em>: the profile is not applied, and FlexTool warns about a link without a <code>profile_method</code>. An <em>upper_limit</em> or <em>fixed</em> link to a profile without a value in the scenario stops the run with an error (it would hold the storage state or flow at 0). See <a href="../units/#units-constrained-by-profiles">units constrained by profiles</a>.</li>
+<li><code>storage__profile</code> with <code>profile_target</code> - what the profile limits: <em>state</em> (default; a share of the storage capacity, scaled by <code>availability</code>), <em>charge</em> (built-in; the charge measured into the storage, a share of the flow capacity × <code>availability</code>) or <em>discharge</em> (built-in; the discharge measured at the node, a share of the flow capacity × <code>availability</code>). One link has one target: to limit the charge and the discharge of a storage, link it to two profiles. A <em>charge</em> or <em>discharge</em> target on a <em>node_is_the_storage</em> storage (its node's units and connections carry the profiles), or on a direction the storage does not have (<em>charge_only</em>, <em>discharge_only</em>), stops the run with an error.</li>
+<li><code>storage__profile</code> with <code>fee_above</code>, <code>fee_below</code> - compliance fees for the target going above, or staying below, the profile: per MWh of storage level away from the profile for an hour [CUR/MWh per hour] on <em>state</em>, per MWh of charge or discharge [CUR/MWh] on <em>charge</em> / <em>discharge</em>. On a side the <code>profile_method</code> makes hard the profile becomes soft; on a free side the fee prices the deviation. A <em>none</em> profile with both fees is a soft target, such as a reservoir's rule curve. See <a href="../units/#compliance-fees-on-profiles">compliance fees on profiles</a>.</li>
+</ul>
+<h2 id="storage-state-methods">Storage state methods</h2>
+<p>Since FlexTool allows different temporal structures (multi-periods, rolling optimization, etc.) there needs to be ways to define how the storages behave when the model timeline is not fully consequtive. By default (<code>storage_binding_method</code> <em>bind_forward_only</em>), the storage state is carried forward from step to step and from roll to roll without a cycle; where the solve chooses the start level, the storage ends at least at it. A cyclic method such as <em>bind_within_timeblock</em> makes the end level match the start level within each timeblock, which suits small storages that do not carry meaningful amounts of energy between longer time periods in the model.</p>
+<p>There are three methods associated with storage start and end values: <code>storage_binding_method</code>, <code>storage_start_end_method</code> and <code>storage_solve_horizon_method</code>. The <code>*_blended_weights</code> binding methods (for representative periods) need the database extension <em>complex solves</em> (<code>complex_solves</code>) (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>). </p>
+<ul>
+<li>The most simple one of these is the <code>storage_start_end_method</code> and it overrides the other methods, since it forces the start and/or the end state of the storage to a predefined value based on the proportional parameters <code>storage_state_start</code> and <code>storage_state_end</code> (proportional means that the parameter needs to be set between 0-1 and will be scaled by the storage capacity in the model). The default is <em>fix_nothing</em> (the start and the end are not fixed). <em>fix_start</em> needs <code>storage_state_start</code> on the storage and <em>fix_end</em> needs <code>storage_state_end</code>; <em>fix_start_end</em> needs both. A storage that fixes a start or an end without its value stops the run with an error naming every such storage, the method and the missing parameter (set the value, or a method that does not fix that end). In older databases the default was <em>fix_start</em>, and a fix without its value was not applied, or pinned the storage at 0 when another storage had a value; the upgrade rewrites such stored methods to what they did (<em>fix_nothing</em>, or a value of 0) where every scenario of the database used them the same way, and lists them (results unchanged). A storage that used the old default with its own <code>storage_state_start</code> gets <em>fix_start</em> written in that value's alternative (results unchanged). Where scenarios differ, the method is left and the error names the scenarios. Storages that relied on the old default now start free; in a model where another storage had a <code>storage_state_start</code> they started at 0 (or at their own value) before, and runs of an upgraded database name them (see "Behaviour-change notices" below). These two parameters affect only the first and the last timesteps of the entire model (even when the model has more than one solve). A later solve or roll starts from the storage state realised before it: the end of the realised part of the previous roll or solve at the same nesting level or below (so a storage or investment solve continues from the dispatch solved below it). In nested solves the start applies to the first step of each nested level where the level first appears. A storage whose end an upper-level solve fixes (<code>storage_nested_method</code>) and that chains forward there (<em>bind_forward_only</em>, or <em>bind_within_solve</em> in a rolling solve under <em>fix_quantity</em> or <em>fix_usage</em>; also <em>bind_within_period</em>, and <em>bind_within_timeblock</em>, which a rolling solve uses as <em>bind_within_period</em>, when the first roll's horizon cuts the period, whose wrap would otherwise land on the upper target) starts instead from the level the upper solve planned for the same moment, unless <em>fix_start</em> applies (the lower level starts with the model): the lower solve then works with the energy of the upper plan and cannot start fuller than it. A storage the upper solve fixes with <em>fix_quantity</em>, <em>follow_quantity</em> or <em>fix_usage</em> also starts from the upper solve's planned level where that plan restarts, even when it carries a level from an earlier solve: at the start of each period for <em>bind_within_period</em> (also <em>bind_within_period_blended_weights</em> and, in a rolling solve, <em>bind_within_timeblock</em>) and at the start of the upper solve for <em>bind_within_solve</em> (also <em>bind_within_solve_blended_weights</em>) in a rolling solve. With one storage solve per period, the dispatch of a later period thus starts from its own storage solve's plan, not from the level the previous period's dispatch ended at, and closes its year on that plan (note W-0651 names a storage whose level steps there). A <em>bind_forward_only</em> storage keeps the carried level: its upper solve continued from the same level. <em>fix_price</em> hands a price, not a level, so the lower solve keeps the carried start. A cyclic binding method (<em>bind_within_timeblock</em>, <em>bind_within_period</em>, a looping <em>bind_intraperiod_blocks</em>, and <em>bind_within_solve</em> in a solve that is not rolling) cycles within each later solve without the start value; in a rolling solve <em>bind_within_solve</em> continues from roll to roll, and the per-period methods continue a period that a roll boundary cuts (see below). In a solve with representative periods the start and the end value of a <em>_blended_weights</em> storage set the stored level where its base-period chain starts and ends (the chronological level that the representative blocks add up to, not a state inside the first or the last block, whose offset is free); a later solve (or roll) with representative periods starts the base-period chain of a <em>bind_forward_only_blended_weights</em> storage from the level realised before it, and a solve with representative periods hands on the level of its chain at the end of its realised period (not a state inside a representative block). The end value (<em>fix_end</em>, <em>fix_start_end</em>) applies to the last timestep of the entire model, in every solve whose horizon contains that timestep: e.g. both an investment solve and the last dispatch solve (or roll) when both reach the end of the model, the solve of each nested level that contains it, and a roll whose look-ahead reaches it; a solve whose horizon ends earlier is not pinned. In a stochastic solve each terminal branch ends at it. Where an upper-level solve fixes the storage at that step with <code>storage_nested_method</code> <em>fix_quantity</em> or <em>fix_usage</em>, the upper solve's value takes precedence; <em>fix_price</em> only values that end, so the end value still applies. A storage that chains forward (<em>bind_forward_only</em>, <em>bind_forward_only_blended_weights</em>) and whose start the solve decides ends at least at that start (the matching end), so that the solve cannot use energy that was never produced: with a free start (<em>fix_nothing</em>, <em>fix_end</em>) the end is at least the level the chain started from (with <em>fix_end</em> or a reference value this bounds the start by the end); with <em>fix_start</em> on storage the solve can invest in during the period it starts in, the end holds at least the <code>storage_state_start</code> share of the capacity built in that period. Both are inequalities: a start of 0, or no investment, always meets them. Storage capacity that comes into service later in the model (built, or a larger <code>existing</code> in a later period) holds no energy of its own: the level continues from the previous step (or the carry, in MWh) and only <code>fix_start</code> at the start of the model fills a share of the capacity. This applies in a solve that holds both the start of the model and its last step (a single solve, an investment solve over the whole horizon), in every solve with representative periods (whose chain always starts in the solve) and, for a free start (<em>fix_nothing</em>), in a rolling solve without representative periods: its first roll ends its horizon at least at the level it starts from, and the rolls reaching the end of the model end at least at that level; likewise a later solve of a sequence (also a later rolling solve, or a later instance of a nested rolling solve) that continues the chain from a carry and reaches the end of the model ends it at least at the level the model started it from at that nesting level (a carried start is not a decision of that solve, so the end is not held to it); otherwise a solve without representative periods whose start is carried, or that does not reach the end of the model, does not apply it. A free start is therefore matched over a sequence, while an explicit start (<em>fix_start</em>, or the reference start of <em>use_reference_value</em>) on storage that an investment solve not reaching the end of the model can build or extend is not: a warning names such storages. Capacity the solve can extend (<code>life_extension_cost</code>) in the start period counts as capacity it can invest in. <em>fix_start</em> on capacity the solve cannot change, with a free end, is an explicit start energy that the run may use: a valid model of an initial stock (an endowment), named in a warning (one line per solve; the debug log, <code>--debug</code>, gives its size). <em>fix_start_end</em> with <code>storage_state_end</code> below <code>storage_state_start</code> is a planned drawdown of the existing storage. Storage the solve can invest in during the start period must still return its start energy (the matching end stays), which caps that investment at <code>storage_state_end</code> × existing / (<code>storage_state_start</code> − <code>storage_state_end</code>). The same holds for <em>use_reference_value</em> whose reference value at the end lies below the start (see <code>storage_solve_horizon_method</code>). <code>storage_start_end_method</code> is meant for simple models: in a model with several solves or rolls <code>storage_state_reference_value</code> with <code>storage_solve_horizon_method</code> <em>use_reference_value</em> is usually the better choice, since it guides the storage at the end of every solve horizon (from a time series when one is available), not only at the end of the model.</li>
+<li>
+<p><code>storage_binding_method</code> chooses the cycle-closure scope for the storage state over discontinuities in the model timeline. There are seven cycle-scope methods plus one orthogonal aggregation method. See the parameter description in <code>flextool/schemas/spinedb_schema.json</code> for the canonical enumeration; in short:</p>
+<ul>
+<li>
+<p><em>bind_within_timeblock</em> — state cycles within each timeblock (block start = block end + flows). With <code>fix_start</code> the start state is pinned at the last step of the first timeblock, the state the first step starts from. Timeblocks are meant for solves that are not rolling, e.g. investment or storage solves on sampled weeks or representative periods. A rolling solve runs over a continuous timeline, so each of its periods is one timeblock: it uses <em>bind_within_timeblock</em> as <em>bind_within_period</em> (see below) and prints one line naming how many storages and the first. A solve that is not rolling (e.g. an investment solve above the rolling dispatch) keeps <em>bind_within_timeblock</em>.</p>
+</li>
+<li>
+<p><em>bind_within_period</em> — state cycles within each FlexTool period; blocks chain inside the period. In a rolling solve a period that a roll begins cycles within its part in the roll; a roll that starts inside a period continues it (see below).</p>
+</li>
+<li>
+<p><em>bind_within_solve</em> — state cycles across the whole solve horizon. With <code>fix_start</code> the start state is pinned at the last step of the solve, the state the first step starts from (<em>bind_within_period</em>: at the last step of the first period). In a stochastic solve the cycle closes once per path: the last step of every forecast branch ends at the level the solve's first step starts from; when the forecasts open in the solve's first period, each forecast's first step continues from the last step of its own path, so they all start from the same level. With <code>storage_start_end_method</code> <em>fix_start</em> (or <em>fix_start_end</em>) the start of each forecast is pinned to the given share (<code>storage_state_start</code>) of that forecast's own storage capacity, so where the capacity differs by forecast (investment or divestment per forecast) the starting energy differs although the share is the same; without a fixed start all the forecasts start from the same level.</p>
+</li>
+<li>
+<p>In a rolling solve (<code>solve_mode</code> <em>rolling_window</em>, without representative periods; also <em>bind_within_solve_blended_weights</em>, which such a solve uses as <em>bind_within_solve</em>) the solve is the cycle: the first roll cycles on itself as above (its end is its start, pinned by <code>fix_start</code>), and every later roll continues from the storage level realised by the previous roll. A roll whose horizon does not reach the end of the solve ends at least at the level it started from (lower only by the storage's own <code>self_discharge_loss</code> and <code>inflow</code>, what doing nothing would leave), so that it does not empty the storage in its look-ahead. Each roll whose horizon reaches the last step of the solve (two rolls when the horizon is not a multiple of the jump) ends at the level the first roll started from, so the solve returns the energy it took. With several periods that level is kept in MWh: where the capacity changes between periods, the end is the start energy, not the same share of the new capacity, but never more than the storage capacity of the closing period. An upper-level <em>fix_quantity</em> or <em>fix_usage</em> at the end of a roll's horizon replaces these end conditions there (the upper solve's target carries its own cycle), <em>fix_price</em> replaces the end of a roll that does not reach the end of the solve but only values the end of the closing rolls, and <em>fix_end</em> wins at the last step of the model; with <em>fix_end</em> and without <em>fix_start</em> the first roll's cycle is pinned at <code>storage_state_end</code> when the solve reaches the end of the model. A roll that cannot reach the closing level (a long-duration store whose level drifted during the year) uses its node's penalty slack: such stores need a storage solve above the dispatch (<code>storage_nested_method</code>).</p>
+</li>
+<li>
+<p><em>bind_within_period</em> in a rolling solve (without representative periods; also <em>bind_within_period_blended_weights</em>, which such a solve uses as <em>bind_within_period</em>, and <em>bind_within_timeblock</em>, which it uses as <em>bind_within_period</em>) follows the same rule per period: a roll that starts inside a period that an earlier roll began continues it from the level realised by the previous roll, ends its part in the roll at least at that level, and the roll(s) that hold the period's last step end it at the level it started from in the roll that began it (in MWh, at most the capacity of the closing period). The periods that begin in a roll cycle within their part in the roll, as before. A <code>rolling_solve_jump</code> of whole periods never starts a roll inside one, so nothing changes then. The start of a period that begins in a roll's look-ahead is set by the next roll that begins it; the roll choosing it sees only its own horizon, so a later roll may need its node's penalty slack to return to it.</p>
+</li>
+<li>
+<p><em>bind_forward_only</em> (default) — state chains forward across the solve; no end-to-start closure. In a stochastic solve whose forecasts open in the solve's first period, all the forecasts start from the same level (the carried state, or without one a single free level). The exception is <code>fix_start</code> (or <code>fix_start_end</code>): each forecast's start is the <code>storage_state_start</code> share of its own storage capacity, so the starting energy differs between forecasts whose capacity differs (investment or divestment per forecast).</p>
+</li>
+<li>
+<p><em>bind_within_solve_blended_weights</em>, <em>bind_within_period_blended_weights</em>, <em>bind_forward_only_blended_weights</em> — representative-period variants of the three above. They apply RP weighting on top of the same cycle scope. With several periods each period uses its own representative periods and base periods (also when periods share a timeset); <em>bind_within_solve_blended_weights</em> and <em>bind_forward_only_blended_weights</em> chain the periods in solve order like <em>bind_within_solve</em> / <em>bind_forward_only</em>. With a blended variant every period of the solve needs a timeset with <code>representative_period_weights</code>. In a stochastic solve each forecast branch period uses the representative periods of the period it branches from, and each branch is independent: its first period continues from the last base period of the trunk period (the shared period before the split), a later period from the previous period of the same branch. <em>bind_within_solve_blended_weights</em> closes once per path: every branch's last period ends at the level the trunk period starts from. <em>bind_within_period_blended_weights</em> closes every branch period on itself. When the forecasts open in the solve's first period, all of them start from the same level (<em>bind_within_solve_blended_weights</em> through its closure, <em>bind_forward_only_blended_weights</em> through an equal chain start); with <code>fix_start</code> each forecast's chain starts at the <code>storage_state_start</code> share of its own storage capacity, as with <em>bind_forward_only</em>. The level a <em>bind_forward_only_blended_weights</em> chain starts from is within the storage capacity, as every base-period level. Inside the non-anticipativity window of a storage whose node is in an <code>include_stochastics</code> group the start levels of the representative blocks are the same in every forecast. A rolling solve (<code>solve_mode</code> <em>rolling_window</em>) on representative periods stops with a configuration error: rolling over representative periods is not supported (use a single solve on the representative periods, and roll a separate solve over a timeset without <code>representative_period_weights</code>).</p>
+</li>
+<li>
+<p><em>bind_intraperiod_blocks</em> — orthogonal aggregation method: state is held constant within each block and the energy balance of the storage's node is summed over each block (every flow stays at the solve's time step); the blocks of a period form a loop, and the state of a block is its state at the end of the block. A block runs over consecutive time steps of the period: timeset blocks that touch (the next one starts right after the previous one ends, with no gap) are one block here. With <code>fix_start</code> the start state is pinned at the end of the first period's last block, the state the first block starts from. In a rolling solve (<code>solve_mode</code> <em>rolling_window</em>) the blocks of each roll also end at the end of the roll's realized part. A period that the roll holds whole loops as above (so a single roll over the whole timeline gives the same result as a solve that is not rolling). In a period that the roll holds only in part, the blocks chain forward: the first block of the period continues from the previous step of the roll, and the storage level is carried from roll to roll, as for <em>bind_forward_only</em>. When the roll's first period is held in part, the roll starts from <code>fix_start</code> (first roll) or from the level carried from the previous roll. With neither (<code>fix_nothing</code>), the first block has no state change, so its flows must balance on their own. Without a loop, <code>storage_solve_horizon_method</code> sets the end of the roll; it also sets the end of a period held in part when the next period of the roll is held whole (that period loops, so nothing continues from the end of the part). A period held in part is still closed over the rolls: the roll(s) that hold its last step end it at the level it started from (its start level in the roll that began it), a later roll that does not reach its end ends its part at least at the level it started from, and so does the roll that begins the period at its first step (instead of the horizon method); a period that begins after the first step of a roll keeps the horizon method at the end of that roll. A <code>rolling_solve_jump</code> that is a whole number of periods keeps every realized period looping; otherwise a warning is given.</p>
+</li>
+</ul>
+</li>
+<li>
+<p>A rolling solve over a timeline with gaps (a period with several timeblocks, e.g. sampled weeks) stops with a configuration error: rolling solves need a continuous timeline; use a single solve for sampled timeblocks.</p>
+</li>
+<li>
+<p>In a solve on representative periods, <em>bind_forward_only</em> (also the default) stops the run with a configuration error naming how many storages and the first: the forward chain runs through the representative periods without their weights. Blended weights need to be provided: choose a <em>_blended_weights</em> method (or <em>bind_within_timeblock</em>). With <em>fix_start_end</em> the binding method is ignored: a <em>bind_within_timeblock</em>, <em>bind_within_period</em>, <em>bind_within_solve</em> or <em>bind_intraperiod_blocks</em> storage with <em>fix_start_end</em> chains forward on the base-period chain there (as <em>bind_forward_only_blended_weights</em>), so its start and end are pinned on the weighted chronological level. In a solve that mixes periods with and without representative periods (where no base-period chain spans the solve) such a storage cycles within each timeblock instead (<em>bind_within_timeblock</em>: no energy moves between the representative periods; <code>storage_state_start</code> pins the first timeblock's cycle and <code>storage_state_end</code> the last step of the model).</p>
+</li>
+<li>
+<p>In a solve on representative periods, <em>bind_within_solve</em>, <em>bind_within_period</em> and <em>bind_intraperiod_blocks</em> (without <em>fix_start_end</em>, see above) move the storage level from the end of one representative period into the start of the next without their weights, while the flows of each representative period count with its weight; the run prints a warning naming how many storages and the first. This is reasonable when the representative periods have equal weights, or when the timing of the storage's inflows does not matter (e.g. pumped hydro, a large heat storage). Otherwise energy stored in a period of low weight can serve a period of high weight: the <em>_blended_weights</em> variants weight the transfer, and <em>bind_within_timeblock</em> cycles the storage within each representative period (each representative period is one timeset block).</p>
+</li>
+<li>
+<p>How a <code>*_blended_weights</code> storage stays within its capacity: the level of each base period (an original period
+    of the full timeline) moves by the weighted net change of the representative blocks that stand for it, and the
+    level at each hour of the base period is that level plus the weighted deviation of its blocks' hourly paths.
+    FlexTool bounds it between empty and full with each block's highest and lowest level (Kotzur et al. 2018,
+    <em>Time series aggregation for energy system design: modeling seasonal storage</em>; Parolin et al. 2024; the same
+    bounds as the <code>inter_and_intra_rep_period</code> option of TulipaEnergyModel). A base period that one block stands for
+    (weight 1) gets its exact hourly path, so consecutive such blocks continue where the previous one ended. For a
+    base period blended from several blocks the bound is conservative: it adds the blocks' highest (lowest) levels
+    as if they came at the same hour, so a daily-cycling battery in a blend of days whose peaks come at different
+    hours can use less than its full swing. Seasonal storages, whose swing within a block is small next to their
+    capacity, are hardly affected. The deviation of a block with <code>self_discharge_loss</code> decays from the block's own
+    start, not from the base period's level, as in the net change the chain adds up (a small error for usual loss
+    rates). The solve's <code>representative_period_storage_window</code> (hours) tightens the bound for blends: each block
+    is cut into consecutive windows of that duration from its start (the last one may be shorter), the windows of
+    the blended blocks are lined up by position, and the highest and lowest levels are taken per window, so blocks
+    that peak in different windows no longer add up. A shorter window comes closer to the real level at the cost
+    of a larger model (two variables per window and block, two rows per window and base period); one time step per
+    window is exact. Without it each block is taken whole. <code>storage_state__dt</code> shows each representative block's
+    own level, from a start the solve chooses for the block (within the capacity), not the level of the base
+    periods it stands for; <code>storage_state_rp__dt</code> shows the level rebuilt on the time steps of each base period
+    (its level plus the weighted deviation of its blocks).</p>
+</li>
+<li>
+<p>Silent-degrade behaviour: any <code>*_blended_weights</code> method on a storage in a solve whose active timeset has no <code>representative_period_weights</code> is automatically downgraded to the corresponding non-RP variant for that solve. The same storage entity can therefore drive an RP investment solve and a chronological dispatch solve back-to-back without changing the parameter value.</p>
+</li>
+<li>
+<p>Older databases: the parameter used to take an array of methods, and three methods had other names (<em>bind_within_timeset</em> → <em>bind_within_timeblock</em>, <em>bind_using_blended_weights</em> → <em>bind_within_solve_blended_weights</em>, <em>bind_within_model</em> → <em>bind_within_solve</em>). Migration reduces an array to one method, by priority, and renames the old methods.</p>
+</li>
+<li><code>storage_solve_horizon_method</code> is meant for models that roll forward between solves and have an overlapping temporal window between those solves (e.g. a model with 36 hour horizon rolls forward 24 hours at each solve - those 12 last hours will be overwritten by the next solve). In these cases, the end state of the storage will be replaced by the next solve, but it can be valuable to have some guidance for the end level of storage, since it will affect storage behaviour. There are three methods: <em>free</em> is the default and will simply let the model choose where the storage state ends (usually the storage will be emptied, since it would have no monetary value). <em>use_reference_value</em> will use the value set by <code>storage_state_reference_value</code> (a share of the storage capacity in the period, invested storage included) to force the end state in each solve (the last step of its last period and of each stochastic branch of it) to match the reference value (not for a storage whose <code>storage_binding_method</code> ties its end to its start: <em>bind_within_timeblock</em>, <em>bind_within_period</em>, <em>bind_within_solve</em> and <em>bind_intraperiod_blocks</em> (in a rolling solve only when the roll holds its last period whole: otherwise its blocks chain forward and the pin applies, also at the end of a period held in part that a period held whole follows), including a <em>_blended_weights</em> storage in a solve without representative periods, which uses the method without <em>_blended_weights</em>). In a solve with representative periods a <em>bind_forward_only_blended_weights</em> storage takes the reference value at the end of its base-period chain (the level at the end of the last base period; the reference is read at the last step of the last representative block); a <em>bind_within_solve_blended_weights</em> or <em>bind_within_period_blended_weights</em> storage takes none (its chain closes on itself). Without <em>fix_start</em> the start comes from the reference value at the first step (the model's first step in the first solve), not free; with <em>fix_start</em> its <code>storage_state_start</code> wins, and a warning names the storages whose two values differ. A reference series that falls during the year (a historical drawdown) thus drains the existing storage by the drop, as the user stated. Where the reference at the end lies below the start on storage the solve can invest in during the period it starts in, the matching end (see <code>storage_start_end_method</code>) stays and caps that investment, so storage built must return its start energy, and a warning says so (one line per solve). <em>use_reference_price</em> assigns a monetary value (in CUR per energy unit, consistent with other commodity prices) to the storage content at the end of the solve horizon — only at the last <code>(d, t)</code> of the solve's last period (and of each stochastic branch of it), not at every roll boundary or at the end of an earlier period of a multi-period solve, also when the periods share a timeset — using the <code>storage_state_reference_price</code> parameter; the model is then free to choose how much it stores at the end of horizon based on this monetary value. In a nested lower-level solve, where the upper-level solve fixes the storage at the end of the horizon (<code>storage_nested_method</code> <em>fix_quantity</em>, <em>fix_usage</em> or <em>fix_price</em>), the upper solve's value overrides the <em>use_reference_value</em> end value at that step. The objective term is <strong>negative</strong> (<code>−Σ storage_state_reference_price × v_state_end × unitsize × weight_factors</code>), so a higher terminal state reduces the objective, offsetting the operational cost of leaving energy in storage.</li>
+</ul>
+<blockquote>
+<p><strong>Note: reference-price credit is in the solver objective but
+not in the calculated cost totals.</strong>  The credit above influences the
+solver's optimization but is <strong>omitted</strong> from the
+<code>costs_discounted_d_p</code> / <code>costs_discounted_p_</code> parquet files and
+the <code>summary_solve.csv</code> totals — it is an artificial endogenous
+valuation, not a real-world cost. End-of-horizon storage valuation
+has several valid interpretations and is typically computed as
+post-analysis rather than as part of the reported cost breakdown.
+If needed, compute the credit from last-timestep <code>v_state</code> values
+and the <code>storage_state_reference_price</code> parameter yourself.</p>
+</blockquote>
+<p>-Method hierarchy:</p>
+<ol>
+<li><code>storage_start_end_method</code></li>
+<li><code>storage_binding_method</code></li>
+<li><code>storage_solve_horizon_method</code></li>
+</ol>
+<p>-Meaning:</p>
+<ul>
+<li>The <code>storage_binding_method</code> is ignored (exeption <em>bind_forward_only</em>), if <code>storage_start_end_method</code> has the value <em>fix_start_end</em>: such a storage chains forward like <em>bind_forward_only</em> (a <em>_blended_weights</em> method like <em>bind_forward_only_blended_weights</em>), so that the start and the end can take different values. A <em>bind_intraperiod_blocks</em> storage keeps its timeset blocks, which then chain forward from period to period instead of looping within each period,</li>
+<li>The <code>storage_solve_horizon_method</code> <em>use_reference_value</em> is ignored, if other storage state methods are used. Only exeptions are <em>fix_start</em> or <em>bind_forward_only</em> (and <em>bind_forward_only_blended_weights</em>). Note W-0319 names each storage whose <code>storage_state_reference_value</code> has no effect and why: another <code>storage_solve_horizon_method</code>, <code>storage_start_end_method</code> <em>fix_end</em> or <em>fix_start_end</em>, or a <code>storage_binding_method</code> that ties the end to the start</li>
+</ul>
+<p>-Nested Parameters:</p>
+<ul>
+<li><code>storage_nested_method</code> (called <code>storage_nested_fix_method</code> before FlexTool 4.8.0): Sets this storage as a long-term storage whose end state at the period boundary is passed to the contained lower-level solve as a constraint. Available choices:<ul>
+<li><em>fix_nothing</em> (or <em>no</em>) — no handoff for this storage (default).</li>
+<li><em>fix_quantity</em> — pins the lower solve's storage state at the boundary to the parent-solved level (<code>v_state</code> equality at the last <code>(d, t)</code> of each <code>plans_to_lower_solve_periods</code> entry, via <code>node_balance_fix_quantity_eq_lower</code>): at the end of every period the lower solve holds, also in a lower solve that holds several periods and in a roll whose horizon crosses a period end, and at the end of its horizon.</li>
+<li><em>follow_quantity</em> — the lower solve's storage level at the end of each horizon is at least the level the upper solve planned for that moment (<code>storage_follow_quantity_ge</code>); each MWh below it costs <code>storage_nested_shortfall_penalty</code> (CUR/MWh, constant or period; empty: half the <code>penalty_up</code> of the storage's node, note W-0646; a value at or above <code>penalty_up</code> gives warning W-0647), and the level may end above the plan. Besides, a hard floor (<code>storage_follow_quantity_floor</code>): the level is never below the plan at the end of the model, and for a storage bound over periods in the lower solve (<em>bind_within_solve</em>, <em>bind_forward_only</em> and their <em>_blended_weights</em> forms) at the end of each period. Where the floor cannot be reached the storage's upward balance slack fills it at the node's <code>penalty_up</code> (a built-in storage gets that slack on its state node; a storage whose node has none is a configuration error). Your own <code>fix_end</code> / <code>fix_start_end</code> at the end of the model wins over the floor (warning W-0648 where it is below the plan). It works under any upper solve: from a solve with representative periods it follows the level plan (below), from another solve its level interpolated inside its step. The targets, floors, levels and shortfalls of each horizon end are in the result table <code>storage_plan__dt</code>.</li>
+<li><em>fix_price</em> — gives the lower solve a per-MWh price tier <code>p_fix_storage_price</code> (taken from the parent solve's node price <code>price_t</code> at the fix step, or from <code>storage_state_reference_price</code>); the lower solve then chooses its own boundary state, paying this price for the energy it holds. Uses the same <code>storage_state_reference_price</code>-driven objective term described in the <code>use_reference_price</code> paragraph. A price carries no level: the lower solve starts from the level realised before it (or <code>fix_start</code>), not from the upper solve's level.</li>
+<li><em>fix_usage</em> — passes the <em>change</em> in storage between the solve start and the boundary (i.e. net energy charged or discharged across the dispatch window) as a less-than-or-equal cap <code>p_fix_storage_usage</code>, enforced by <code>node_storage_usage_fix_le</code>. Useful when the parent solve cares about total throughput rather than the absolute level. The cap holds in every period of the lower solve: a lower solve that holds several periods (a single dispatch over several years) uses in each period at most what the upper solve planned for it. The cap is cumulative: a lower solve may use, over the last period of its horizon, the upper solve's usage from the start of that period (within the instance nested in the same upper solve) to the end of its horizon, less what its earlier rolls realised there; an upper step that lies only partly in that span counts pro rata to its hours inside it. A roll whose horizon reaches into the next period is capped in the earlier period the same way, up to that period's end.
+  A parent solve may set any subset of the three metrics per storage — the carriers are independent and each travels as its own <code>handoff/fix_storage_*</code> Provider key.
+  From a solve with representative periods, <em>fix_quantity</em> uses the solve's level plan instead of its states, which are relative to each representative period: for a storage with a <code>*_blended_weights</code> <code>storage_binding_method</code>, the level its chain of base periods starts each period of <code>plans_to_lower_solve_periods</code> from, and the rebuilt level at every timeline step of the base periods (the base period's chain level <code>v_state_inter</code> plus the weighted deviation of its representative periods from their own ends, as in <code>storage_state_rp__dt</code>). The lower solve's horizon end is fixed at the plan's level of that moment, found by position on the timeline (a step that no representative period covers lies on the line between the known levels around it), clipped to the storage capacity of the lower solve in that period (warning W-0645); a roll that begins a period of a <em>bind_within_period</em> storage (also the <em>_blended_weights</em> form) starts from the plan's start of the period. A stochastic upper solve hands the plan of its <code>realized: yes</code> branch; without one, a configuration error. Before the solve on representative periods runs, the hand-off stops with a configuration error for a storage the plan cannot carry: <em>fix_usage</em> or <em>fix_price</em> (put a full-year storage solve with <code>new_stepduration</code> and <code>plans_to_lower_solve_periods</code> between the solves for these), <em>fix_quantity</em> or <em>follow_quantity</em> without a <code>*_blended_weights</code> <code>storage_binding_method</code>; and for a contained solve on another timeline in a handed period.
+  The upper solve holds its flows constant within each of its steps, so its level changes linearly within a step: a lower horizon that ends inside an upper step is fixed (<em>fix_quantity</em>) at the upper level interpolated at that moment, and <em>fix_price</em> uses the price of the upper step that contains it.
+  A lower solve whose end is fixed this way and that has no storage state realised before it starts from the level the upper solve planned for its first step (interpolated when it starts inside an upper step) (a forward chain, or <em>bind_within_solve</em> — and <em>bind_within_period</em> / <em>bind_within_timeblock</em> whose first period or timeblock the first roll cuts — in a rolling solve under <em>fix_quantity</em> / <em>fix_usage</em>), unless <code>fix_start</code> applies at the start of the model: the start then comes from the same <code>storage_state_start</code> as the upper solve's, and a warning names a storage whose two starts differ (for example a different capacity).</li>
+</ul>
+</li>
+</ul>
+<h2 id="windows">Windows</h2>
+<p>A <em>window</em> is a span of hours inside a period. <code>storage_balance_window</code> [hours] makes the storage's state at the end
+of each window equal its state at the start of the window: one cycle per window, for a heat store or a
+demand-response storage that must return every day, or a storage that returns to its level every week. It comes on
+top of <code>storage_binding_method</code>, which keeps closing the timeblock, period or solve. Constant or period; not set: no
+window. A <code>group</code> with <code>storage_balance_window</code> does the same for the summed state of its storages
+(<code>group__storage</code>), see <a href="../groups/#storage-balance-window-of-a-group">Groups</a>.</p>
+<p>How the windows are placed (the same rules hold for every window parameter):</p>
+<ul>
+<li>Windows of W hours run from the first time step of the timeline, every W hours (hours counted with the
+  <code>timestep_duration</code> of the timeline), so every solve and every roll places them at the same hours. When every
+  step of the timeline is a date-time (for example <code>2030-01-01T06:00:00</code> or <code>2030-01-01 06:00</code>), a W that is a
+  multiple of 168 runs from Monday 00:00 and another multiple of 24 from midnight; the part before the first such
+  start is a shorter first window (a timeline that starts at 06:00 with W 24: the first window is 06:00-24:00, 18
+  hours). Any other W on a date-time timeline runs from the timeline's first step. The steps are placed by their
+  durations; names that jump (selected weeks named by their real dates) must jump by whole days (whole weeks for a
+  multiple of 168), or midnight would not fall where the names say: otherwise the run stops with an error that names
+  the step. A period's first window starts at
+  its first time step and its last window ends at its end, so they may be shorter than W. A window of one time step
+  (for example a period's last step after its last full window) has no balance row: the state may change in that
+  step.</li>
+<li>A window boundary must fall on a time-step boundary, also with the solve's <code>new_stepduration</code> and with the
+  <code>new_stepduration</code> of a group of the storage's node. Otherwise the run stops with an error that names the
+  storage, the window and the time step.</li>
+<li>A gap in the timeline (between timeblocks) ends a window. With representative periods each representative block
+  holds its own windows; a window longer than a block is the block.</li>
+<li>In a stochastic solve each forecast has its own windows along its path; a window that starts before the forecasts
+  branch holds the steps before the branching and the forecast's steps after it.</li>
+<li>A rolling solve ends each window in the rolls whose horizon reaches its end, and a roll that starts inside a
+  window ends it at the state the earlier rolls realised at the window's start. <strong>Every roll must see the end of each
+  window it realises a part of</strong>: a roll has no row for a window that ends beyond its horizon, so it could use the
+  window up (leave a storage where it cannot return in time, run a window limit to its limit early) and make a later
+  roll infeasible. Such a roll stops the run with an error that names the entity, the window and the roll. A
+  <code>rolling_solve_horizon</code> of at least <code>rolling_solve_jump</code> plus the longest window always does; windows that line up
+  with the rolls need less (daily windows and a 24-h jump from midnight: any horizon of at least 24 h). The length
+  that counts is the window as cut by the period's start and end (a <code>storage_balance_window</code> of 168 in a period of
+  48 hours is 48 hours long). The rolls that hold the end of the rolling solve are exempt: the next solve of a chain
+  continues their windows. A solve of a chain that starts inside a window
+  continues it in the same way, from the state that the solve realised before it (at its nesting level or below)
+  handed over. Without such a state (a solve that continues a solve with another window length, or the first solve
+  of a nested level) the window is ended at the state the solve starts from (warning W-0660).</li>
+</ul>
+<p>What the storage balance window compares:</p>
+<ul>
+<li>The state at the end of the window and the state before its first step, as the storage balance sees it: the
+  start state with <code>fix_start</code>, the state an earlier roll or solve handed over, and for a cyclic
+  <code>storage_binding_method</code> the state the cycle wraps to (the first window of a <em>bind_within_period</em> period starts
+  from the state at the end of the period).</li>
+<li>The state as it is: <code>self_discharge_loss</code> within a window is made up within the window.</li>
+<li><em>bind_intraperiod_blocks</em> (the state is constant within a block) with a window is an error. With a
+  <code>*_blended_weights</code> method the windows lie inside the representative blocks, and the first window of a block
+  starts from the block's start level.</li>
+</ul>
+<h2 id="max-holding-time">Max holding time</h2>
+<p>A load-shifting storage (demand response, a pre-heated building, a battery of electric vehicles that must be charged
+again before the next drive) moves energy in time, but each moved unit must come back within a few hours.
+<code>storage_max_advance_time</code> and <code>storage_max_delay_time</code> [hours] limit how long the storage may hold energy away
+from its <strong>baseline</strong> b = <code>storage_state_reference_value</code> × the energy capacity (invested capacity included):</p>
+<ul>
+<li><code>storage_max_advance_time</code> N_a: load moved earlier. The storage state above the baseline is at most what entered
+  the storage in the last N_a hours: every unit stored above b is taken out within N_a hours.</li>
+<li><code>storage_max_delay_time</code> N_d: load moved later. The state below the baseline is at most what left the storage in
+  the last N_d hours: every unit taken out below b is put back within N_d hours.</li>
+</ul>
+<p>Either may be given alone: the other direction is then limited only by the storage's capacity (with b at 0 the
+storage moves load only one way). With hourly steps and N = 1 a unit moved in one hour returns in the next. The
+rows of each step t (on the storage's state, MWh):</p>
+<pre><code>state(t) − b ≤ Σ a·(what entered the state in the steps of the last N_a hours)
+b − state(t) ≤ Σ a·(what left the state in the steps of the last N_d hours)
+</code></pre>
+<p>What enters the state is the charge after its loss and a positive <code>inflow</code> of the storage; what leaves it is the
+discharge before its loss and a negative <code>inflow</code> (for a <em>node_is_the_storage</em> storage: every flow into and out of
+its node). A step only partly in the last N hours counts with the share of its hours inside (a 3-h step with N = 4:
+the step itself and a third of the step before). The factor a is 1 without a loss; with <code>self_discharge_loss</code> it is
+the part of the step's energy still in the storage at the end of t. When charging and discharging never happen in
+the same step, the rows hold exactly when every moved unit returns within its time (first in, first out).</p>
+<ul>
+<li><strong>Start and end.</strong> The storage starts at its baseline (it starts as with <code>fix_start</code> at the reference value) and
+  ends at it wherever its state chain ends or jumps: at the end of each cycle of its <code>storage_binding_method</code>
+  (<em>bind_within_timeblock</em>: each timeblock; <em>bind_within_period</em>: each period; <em>bind_within_solve</em> and
+  <em>bind_forward_only</em>: the end of the solve), at a gap in the timeline and at the end of each period. A shift
+  cannot cross these points.</li>
+<li><strong>The seam between periods.</strong> With <em>bind_forward_only</em> or <em>bind_within_solve</em> in a model of several periods the
+  state runs from the end of one period (at its baseline) into the next, whose baseline may differ (a per-period
+  <code>storage_state_reference_value</code>, another existing capacity, storage invested or retired in between, also where
+  the solve decides that investment). At the first step of the next period the state moves with the baseline: it
+  starts from the end of the previous period plus (b of the next period − b of the previous one), the same change as
+  the baselines (a group: each of its storages by the change of its own baseline). Nothing is bought or sold for it,
+  since the baseline is the level at which nothing is shifted: a storage 40 MWh at its baseline in 2030 and with a
+  baseline of 60 MWh in 2035 starts 2035 at 60 MWh. The periods of a model are years apart, so this small change of
+  energy at the seam stands for how the consumers change in between; the holding times and the storage's capacity
+  still bound every shift. The same holds where the seam falls between two rolls or two solves of a chain (the
+  solve whose state is continued hands on its baseline; one without the holding time hands on none, and the carried
+  distance from the baseline then counts as just moved, warning W-0668) and where <em>bind_within_solve</em> wraps from the
+  last period to the first. A <code>storage_balance_window</code> that starts at the seam starts from the moved level. The
+  state results show the step; the start level and the self-discharge result count from the moved level. With
+  <em>bind_within_period</em> every period returns to its own baseline, so there is no seam.</li>
+<li><strong>Rolling solves.</strong> A rolling solve ends at b only in the roll that reaches the end, and the next roll
+  continues the shifts of the earlier one: each solve hands on what entered and left the storage in its last hours.
+  As with the windows, each roll must see the shifts of its realised steps paid back: its horizon must reach the
+  longest holding time of the storage (its own or a group's) beyond its last realised step, or a point where the
+  storage is back at b (the end of a timeblock or period); otherwise the run stops with an error naming the storage,
+  the holding time and the roll, since a later roll could not pay back in time what the realised steps shifted.
+  A <code>rolling_solve_horizon</code> of at least <code>rolling_solve_jump</code> plus the holding time does. A solve that continues a
+  storage without such a history (for example after a solve without the holding time) treats the carried distance
+  from the baseline as just moved (warning W-0668). Each forecast of a stochastic solve
+  holds its own windows along its path.</li>
+<li><strong>Charging and discharging in the same step</strong> renews the window: shifted energy can then stay longer than N. With
+  a built-in storage's <code>storage_method</code> <em>round_trip_combined_limit</em> (the default: charge + discharge ≤ the flow
+  capacity) a storage can hold at most N × the flow capacity / 2 this way (the rotation of a pool of consumers, a
+  fair model of aggregated demand response); <em>round_trip_exclusive_mip</em> (one direction per step, an integer variable
+  per step) removes it; <em>round_trip_simultaneous_allowed</em>, and a <em>node_is_the_storage</em> storage with more than one flow
+  in and out, allow up to N × the flow capacity (warning W-0667). A built-in storage with a holding time keeps a
+  charge and a discharge flow of its own (never the one signed flow of a lossless <em>round_trip_simultaneous_allowed</em>
+  storage).</li>
+<li><strong>Self-discharge with b &gt; 0</strong>: the loss acts on the whole state, so the leak of the baseline energy is a deficit
+  that nothing moved explains: the storage charges it back as it leaks.</li>
+<li><strong>A group</strong> (<code>group__storage</code>) with <code>storage_max_advance_time</code> / <code>storage_max_delay_time</code> limits the summed state of
+  its storages against their summed baselines by what entered or left any of them (one pool of shifted load, for
+  example a sector split into several storages). Its storages need the same <code>storage_binding_method</code> and timeline.
+  Each starts at its own baseline. Where the chain ends or jumps the summed state returns to the summed baselines.
+  A cyclic <code>storage_binding_method</code> (<em>bind_within_timeblock</em>, <em>bind_within_period</em>, <em>bind_within_solve</em>) also returns
+  each storage to the level it started its cycle from, which is its own baseline in the first cycle: one storage may
+  end higher and another lower only with <em>bind_forward_only</em> (or in a later cycle of <em>bind_within_timeblock</em> /
+  <em>bind_within_period</em>, which a storage may start away from its own baseline). Energy moved
+  from one storage of the group to another counts as leaving one and entering the other, which renews the windows
+  as charging and discharging in one step does (warning W-0667): connect the storages to other nodes, not to each
+  other.</li>
+<li>Errors: no <code>storage_state_reference_value</code>, one that changes within a period (constant or per period: a
+  baseline changing with time would act as a hidden flow; for its other use, <em>use_reference_value</em>, it may still be
+  a time series), a holding time shorter than the storage's time step, <code>storage_start_end_method</code> <em>fix_start</em>,
+  <em>fix_end</em> or <em>fix_start_end</em> (the holding time sets the start and the end), <em>bind_intraperiod_blocks</em> and the
+  <em>_blended_weights</em> methods (representative blocks are weighted, not consecutive time), a storage node balanced per
+  coarse step (<code>new_stepduration</code> of a group) and a storage that is the start-up input of a unit.</li>
+<li>Size: two rows per step with about N_steps + 1 terms each (8760 hourly steps, N = 24: 17 520 rows and about
+  440 000 nonzeros per storage).</li>
+<li><code>storage_balance_window</code> (above) is the simpler, conservative alternative: the storage returns to its level at
+  fixed hours (every midnight), so a shift cannot cross midnight even when it would return within N hours.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      IRENA
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.code.copy", "navigation.indexes"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/2.7.1/MathJax.js?config=TeX-AMS_HTML"></script>
+      
+        <script src="../../assets/mathjaxhelper.js"></script>
+      
+        <script src="../../assets/moved_doc_anchors.js"></script>
+      
+    
+  </body>
+</html>

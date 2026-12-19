@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -454,6 +454,8 @@
       
         
       
+        
+      
     
     
     
@@ -546,6 +548,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -1268,6 +1298,8 @@
       
         
       
+        
+      
     
     
     
@@ -1323,6 +1355,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -3015,6 +3075,7 @@
 </tbody>
 </table>
 <h3 id="capacity-margin-penalty">Capacity margin penalty</h3>
+<p>The capacity margin and its penalty need the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>) (see <a href="../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <p>The capacity margin penalty is different from the others: it represents the cost of not having sufficient installed capacity. It is analogous to an investment cost (CUR/kW) but is NOT annualized over a lifetime like actual investments. Instead, it applies as a lump cost per period. This means a <code>penalty_capacity_margin</code> of 1000 CUR/kW is much more expensive than an <code>invest_cost</code> of 1000 CUR/kW (which would be annualized to roughly 50-100 CUR/kW/year depending on lifetime and discount rate). Set the penalty to reflect the annual cost of capacity shortfall, not the total investment cost.</p>
 <h2 id="economic-modelling">Economic Modelling</h2>
 <h3 id="overview">Overview</h3>
@@ -3065,7 +3126,7 @@
 <p><strong>With <code>social_discount_rate</code> 0 there is no discounting.</strong> A cost in 2040 then weighs the same as the same cost in 2025: each period's yearly costs are only multiplied by its <code>years_represented</code>. This is right for a model that should not prefer earlier or later costs, but it is not what most planning studies want. Keep the per-technology <code>discount_rate</code> at the cost of capital of each technology in either case.</p>
 <p><strong>Where to see it.</strong> <code>summary_solve.csv</code> lists the <em>Operational discount factor</em> and the <em>Investment discount factor</em> of each period. The cost results come both annualized (one year of the period, not discounted) and discounted (present value over the years the periods represent); see <a href="../results/#costs">Costs</a>.</p>
 <h3 id="the-discount-rate-per-technology">The discount rate (per technology)</h3>
-<p>Each unit, connection, and storage node can have its own <code>discount_rate</code> parameter (default: 0.05, i.e., 5%). This represents the <strong>weighted average cost of capital (WACC)</strong> -- the return that investors require to finance the technology.</p>
+<p>Each unit, connection, and storage can have its own <code>discount_rate</code> parameter (default: 0.05, i.e., 5%). This represents the <strong>weighted average cost of capital (WACC)</strong> -- the return that investors require to finance the technology.</p>
 <p>The discount rate converts a lump-sum investment cost into annual payments over the technology's payback time (<code>payback_time</code>, else its <code>lifetime_technical</code>) using the standard annuity formula:</p>
 <div class="highlight"><pre><span></span><code>annual_payment = invest_cost * discount_rate / (1 - (1 / (1 + discount_rate))^payback_time)
                  * (1 + discount_rate)^(discount_offset_investment - 1)
@@ -3077,6 +3138,7 @@ so the payments are worth exactly <code>invest_cost</code> at the <code>discount
 1000, discount rate 5 % and payback time 10 years give 129.50 a year paid at year ends (offset 1) and 129.50 / 1.05 =
 123.34 a year paid at year starts (offset 0); both are worth 1000 when discounted at 5 % from the moment the capacity
 comes online. The same factor sizes the level salvage credit (below).</p>
+<p><code>lifetime_method</code>, <code>payback_time</code>, <code>end_of_life_method</code> and <code>net_salvage_value</code> need the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>) (see <a href="../terminal_workflow/#database-extensions">Database extensions</a>). Without it the plant behaves as with <em>reinvest_choice</em>, no <code>payback_time</code> (the annuity is over <code>lifetime_technical</code>) and no salvage value.</p>
 <p>With <code>lifetime_method</code> <em>reinvest_choice</em> or <em>no_reinvestment</em> the plant pays a level yearly cost over its real lifetime: the present value of the <code>payback_time</code> annual payments, discounted at the model <code>social_discount_rate</code>, spread evenly over the <code>lifetime_technical</code> years, <code>annual_payment · G(payback_time) / G(lifetime_technical)</code> with <code>G(x)</code> the discounted sum of x years (a fractional last year counts its fraction). It is paid for each year the capacity is in service, from the year it starts to operate to its end of life as <code>end_of_life_method</code> rounds it: a 12-year plant whose life is rounded to 10 years pays the yearly cost of the 12-year plant for 10 years, and one rounded to 15 years for 15. The price does not depend on when the plant is built or on the period lengths. <code>payback_time</code> and <code>discount_rate</code> set only its size: with <code>discount_rate</code> equal to <code>social_discount_rate</code> the yearly cost is the annuity over <code>lifetime_technical</code> whatever the payback time, with a <code>discount_rate</code> above it a shorter payback time is cheaper, and below it dearer (see <a href="#real-vs-nominal-values">real vs nominal values</a>). With <em>reinvest_automatic</em> the plant is replaced at its end of life by a new plant with the values of the period the replacement comes online, each plant paying its own level yearly cost (its salvage value netted in) for its years in service, to the end of the model horizon; with constant values, <code>payback_time</code> equal to <code>lifetime_technical</code> and no <code>net_salvage_value</code> this is the annual payment in every year. Years after the model horizon are not counted.</p>
 <p>The <code>net_salvage_value</code> at the end of the real lifetime lowers that yearly cost: its present value at <code>discount_rate</code> levelled over the <code>lifetime_technical</code> years, <code>net_salvage_value · (1 + discount_rate)^−lifetime_technical · annual factor</code>, the same annual factor as the investment (with <code>payback_time</code> equal to <code>lifetime_technical</code>, the textbook capital recovery with salvage). Existing capacity, whose investment is sunk, holds its salvage value as the same level credit over its service years from the model start. A retirement receives the whole <code>net_salvage_value</code> at the start of the retirement period and gives the credits back. Since years after the horizon are not counted, a retirement late in the horizon collects a salvage value whose credits a kept plant would earn mostly after the horizon, so it can pay; this is a consequence of the finite horizon, not a model error. In the cost results the <em>investment</em> and <em>salvage</em> of capacity that lives past the horizon are these horizon shares (see <a href="../results/#costs">Costs</a>).</p>
 <p>A <code>discount_rate</code> of 0 gives the straight-line annuity <code>invest_cost / payback_time</code> (no interest). Without a value the rate is 0.05; a negative rate is an input error. Neither lifetime has a default: an entity that invests or retires with a cost (<code>invest_cost</code>, <code>net_salvage_value</code>) needs a <code>payback_time</code> or a <code>lifetime_technical</code>, and one whose <code>lifetime_method</code> is <code>reinvest_choice</code> or <code>no_reinvestment</code> needs a <code>lifetime_technical</code> (also for existing capacity without investment), since the capacity then ends after it.</p>
@@ -3091,7 +3153,7 @@ comes online. The same factor sizes the level salvage credit (below).</p>
 <li>High risk (e.g., novel technology): 8-12%</li>
 </ul>
 <h3 id="fixed-costs">Fixed costs</h3>
-<p>Fixed costs (<code>fixed_cost</code> parameter on units, connections, and nodes) represent annual operation and maintenance costs that are incurred regardless of how much the asset is used. They are expressed in CUR/kW/year (or CUR/kWh/year for storage).</p>
+<p>Fixed costs (<code>fixed_cost</code> on units and connections; <code>fixed_cost_energy</code> on storages, and on a built-in storage also <code>fixed_cost_flow</code>) represent annual operation and maintenance costs that are incurred regardless of how much the asset is used. They are expressed in CUR/kW/year (or CUR/kWh/year for storage).</p>
 <p>For <strong>existing</strong> assets, fixed costs are applied each year, discounted like the operating costs.</p>
 <p>For <strong>invested</strong> assets, the fixed cost is paid in every period the new capacity operates within the model horizon: until its <code>lifetime_technical</code> ends, or in every later period with <code>lifetime_method</code> <em>reinvest_automatic</em> (the same years as the yearly investment cost, see above). It is the <code>fixed_cost</code> of each of those periods, as for existing capacity (a period map can let it rise with the age of the fleet), discounted like the other costs of that period. Years after the model horizon are not counted, the same as for the investment annuity, so the investment decision weighs the costs of the years the model covers. In the results, these costs are reported as a separate line item (<em>fixed cost invested</em>) from the investment annuity.</p>
 <h3 id="summary-of-economic-parameters">Summary of economic parameters</h3>
@@ -3133,7 +3195,7 @@ comes online. The same factor sizes the level salvage credit (below).</p>
 <td><code>invest_cost</code></td>
 <td>Entity</td>
 <td>-</td>
-<td>Overnight investment cost [CUR/kW]</td>
+<td>Overnight investment cost [CUR/kW] (a storage: <code>invest_cost_energy</code> [CUR/kWh], and on a built-in storage <code>invest_cost_flow</code> [CUR/kW])</td>
 </tr>
 <tr>
 <td><code>lifetime_technical</code></td>

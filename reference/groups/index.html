@@ -23,7 +23,7 @@
       
       
       <link rel="icon" href="../../img/irena_flextool_favicon.png">
-      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
     
     
       
@@ -52,7 +52,7 @@
     
       <link rel="stylesheet" href="../../stylesheets/extra.css">
     
-    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
     
       
 
@@ -456,6 +456,8 @@
       
         
       
+        
+      
     
     
     
@@ -548,6 +550,34 @@
     
   
     Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../storages/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storages
   
 
     
@@ -712,10 +742,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#capacity-limits-for-nodes-units-and-connections" class="md-nav__link">
+  <a href="#capacity-limits-for-storages-units-and-connections" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Capacity limits for nodes, units and connections
+        Capacity limits for storages, units and connections
       
     </span>
   </a>
@@ -766,6 +796,45 @@
     <span class="md-ellipsis">
       
         CO2 costs and limits
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CO2 costs and limits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#compliance-fees-on-the-co2-caps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compliance fees on the CO2 caps
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#storage-balance-window-of-a-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storage balance window of a group
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#max-holding-time-of-a-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Max holding time of a group
       
     </span>
   </a>
@@ -1420,6 +1489,8 @@
       
         
       
+        
+      
     
     
     
@@ -1475,6 +1546,34 @@
     
   
     Model outputs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../compliance_fees/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Compliance fees
   
 
     
@@ -2706,10 +2805,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#capacity-limits-for-nodes-units-and-connections" class="md-nav__link">
+  <a href="#capacity-limits-for-storages-units-and-connections" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Capacity limits for nodes, units and connections
+        Capacity limits for storages, units and connections
       
     </span>
   </a>
@@ -2760,6 +2859,45 @@
     <span class="md-ellipsis">
       
         CO2 costs and limits
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CO2 costs and limits">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#compliance-fees-on-the-co2-caps" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compliance fees on the CO2 caps
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#storage-balance-window-of-a-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Storage balance window of a group
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#max-holding-time-of-a-group" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Max holding time of a group
       
     </span>
   </a>
@@ -2831,40 +2969,42 @@
 
 
 <h1 id="groups">Groups</h1>
-<p>Groups are used to make constraints that apply to a group of nodes, units and/or connections. A group is defined by creating a group entity and then creating an entity between the group and its members. The membership entity classes are <code>group__node</code>, <code>group__unit</code>, <code>group__connection</code> and <code>reserve__upDown__group</code>. The choice of group members depends on what the group is trying to achieve. For instance a group that limits investments could have a set of <code>units</code> included in the group.</p>
-<p>Flow aggregation (flow limits and aggregated flow outputs) lives on a separate <a href="../flow_groups/"><code>flowGroup</code></a> class with its own 3-dim membership classes <code>flowGroup__unit__node</code> and <code>flowGroup__connection__node</code>; see that section below.</p>
-<h2 id="capacity-limits-for-nodes-units-and-connections">Capacity limits for nodes, units and connections</h2>
+<p>Groups are used to make constraints that apply to a group of nodes, units, connections and/or storages. A group is defined by creating a group entity and then creating an entity between the group and its members. The membership entity classes are <code>group__node</code>, <code>group__unit</code>, <code>group__connection</code>, <code>group__storage</code> and <code>reserve__upDown__group</code>. The choice of group members depends on what the group is trying to achieve. For instance a group that limits investments could have a set of <code>units</code> included in the group.</p>
+<p>Flow aggregation (flow limits and aggregated flow outputs) lives on a separate <a href="../flow_groups/"><code>flowGroup</code></a> class with its own membership classes <code>flowGroup__unit__node</code>, <code>flowGroup__connection__node</code> and <code>flowGroup__storage</code> (a built-in storage's net flow at its node); see that section below.</p>
+<h2 id="capacity-limits-for-storages-units-and-connections">Capacity limits for storages, units and connections</h2>
+<p>The group investment limits of this section and the capacity margin need the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <ul>
-<li><code>invest_method</code> - How the group limits investment and retirement of its members (a value list of its own, <code>group_invest_methods</code>). <em>not_active</em> (default): the group sets no limits. <em>invest</em> / <em>retire</em> / <em>invest_retire</em>: which decisions the limits apply to; <em>_period</em> uses the <code>…_period</code> limits, <em>_total</em> the <code>…_total</code> limits, <em>_period_total</em> both; <em>no_limit</em>: no limits even if values are set; <em>cumulative_limits</em> uses the cumulative capacity limits. Before database version 77 <em>not_active</em> was called <em>not_allowed</em>; the upgrade renames stored values, and a database that still holds <em>not_allowed</em> for a group stops the run with an error.</li>
-<li><code>invest_max_total</code> / <code>invest_min_total</code> - [MW or MWh] Largest allowed / smallest required total investment of the group over all solves, summed over its units and connections (MW) and storage nodes (MWh). Every investment decision counts; retirements do not reduce it. Constant.</li>
-<li><code>invest_max_period</code> / <code>invest_min_period</code> - [MW or MWh] Largest allowed / smallest required capacity coming online in each period, summed over the group's members. With a construction lead time, the investment is decided earlier. Constant or period. A period map must give a value for every period in which capacity of the solve comes online: its investment periods, or with a construction lead time the periods the investments start to operate in (a missing period is an error). For a maximum, <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period) and its row is left out; for a minimum, 0 or <code>-inf</code> means no minimum. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. The opposite infinity (<code>-inf</code> for a maximum, <code>inf</code> for a minimum) is an error.</li>
+<li><code>invest_method</code> - How the group limits investment and retirement of its members (a value list of its own, <code>group_invest_methods</code>). <em>not_active</em> (default): the group sets no limits. <em>invest</em> / <em>retire</em> / <em>invest_retire</em>: which decisions the limits apply to; <em>_period</em> uses the <code>…_period</code> limits, <em>_total</em> the <code>…_total</code> limits, <em>_period_total</em> both; <em>no_limit</em>: no limits even if values are set; <em>cumulative_limits</em> uses the cumulative capacity limits. A method that reads a maximum needs it: <code>invest_max_period</code> / <code>retire_max_period</code> for a <em>period</em> method, <code>invest_max_total</code> / <code>retire_max_total</code> for a <em>total</em> method, <code>cumulative_max_capacity</code> and / or <code>cumulative_min_capacity</code> for <em>cumulative_limits</em>; 0 forbids, <code>inf</code> sets no limit, and a missing one stops the run with an input error naming it. The minimums are optional. Before database version 77 <em>not_active</em> was called <em>not_allowed</em>; the upgrade renames stored values, and a database that still holds <em>not_allowed</em> for a group stops the run with an error.</li>
+<li><code>invest_max_total</code> / <code>invest_min_total</code> - [MW or MWh] Largest allowed / smallest required total investment of the group over all solves, summed over its units and connections (MW) and storages (MWh: <code>group__storage</code>, or <code>group__node</code> of a storage's node; a storage counts once). Every investment decision counts; retirements do not reduce it. Constant.</li>
+<li><code>invest_max_period</code> / <code>invest_min_period</code> - [MW or MWh] Largest allowed / smallest required capacity coming online in each period, summed over the group's members (units and connections in MW, storages in MWh). With a construction lead time, the investment is decided earlier. Constant or period. A period map must give a value for every period in which capacity of the solve comes online: its investment periods, or with a construction lead time the periods the investments start to operate in (a missing period is an error). For a maximum, <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period) and its row is left out; for a minimum, 0 or <code>-inf</code> means no minimum. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. The opposite infinity (<code>-inf</code> for a maximum, <code>inf</code> for a minimum) is an error.</li>
 <li><code>retire_max_period</code> / <code>retire_min_period</code> - [MW or MWh] Largest allowed / smallest required retirement in each period, summed over the group's members. Needs a <em>retire …_period</em> option in the group's <code>invest_method</code>. Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). For a maximum, <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period) and its row is left out; for a minimum, 0 or <code>-inf</code> means no minimum. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. The opposite infinity (<code>-inf</code> for a maximum, <code>inf</code> for a minimum) is an error.</li>
 <li><code>retire_max_total</code> / <code>retire_min_total</code> - [MW or MWh] Largest allowed / smallest required total retirement of the group over all solves. Needs a <em>retire …_total</em> option in the group's <code>invest_method</code>. Constant.</li>
 <li><code>cumulative_max_capacity</code> - [MW or MWh] Maximum cumulative capacity for a group of entities (considers existing, invested and retired capacity). Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). Only applies when <code>invest_method</code> is <code>cumulative_limits</code>. <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period); its row is left out. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error.</li>
 <li><code>cumulative_min_capacity</code> - [MW or MWh] Minimum cumulative capacity for a group of entities (considers existing, invested and retired capacity). Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). Only applies when <code>invest_method</code> is <code>cumulative_limits</code>. 0 or <code>-inf</code> means no minimum in that period; <code>inf</code> is an error.</li>
 </ul>
 <h2 id="transfer-method-override-for-connections-in-a-group">Transfer method override for connections in a group</h2>
+<p>The group's <code>transfer_method</code>, <code>base_MVA</code>, <code>reference_node</code> and <code>candidate_precapacity_to_avoid_big_m</code> need the database extension <em>transfer physics</em> (<code>transfer_physics</code>), which the example databases have (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <ul>
-<li><code>transfer_method</code> - Overrides the <code>transfer_method</code> chosen on each individual <code>connection</code> whose both endpoints belong to this group (<code>group__node</code>). Options: <em>use_connection_transfer_methods</em> (default, no override), <em>no_losses_no_variable_cost</em>, <em>regular</em>, <em>exact</em>, <em>variable_cost_only</em>, <em>unidirectional</em>, <em>dc_power_flow_with_angles</em>. The connection-level options work exactly as in the <a href="../connections/#defining-how-the-connection-functions">connection reference</a>; <em>dc_power_flow_with_angles</em> activates B-theta DC power flow on the subnet and requires each member connection to have <code>reactance</code>; <code>is_DC</code> connections are not overridden and need no <code>reactance</code>. A connection with both endpoints in several groups that set different overrides is an error.</li>
-<li><code>base_MVA</code> - [MVA] Base power for the per-unit system used in DC power flow. Default 100. Only relevant when this group's <code>transfer_method = dc_power_flow_with_angles</code>.</li>
-<li><code>reference_node</code> - Name of the reference bus node (angle fixed to zero) for DC power flow. Optional; if not set the engine picks one deterministically.</li>
-<li><code>candidate_precapacity_to_avoid_big_m</code> - [MW] Small pre-existing capacity assigned to investment-candidate connections in DC power-flow subnets to avoid big-M angle constraints. Tuning parameter for numerical stability of the angle formulation.</li>
+<li><code>transfer_method</code> - Overrides the <code>transfer_method</code> chosen on each individual <code>connection</code> whose both endpoints belong to this group (<code>group__node</code>). Options: <em>use_connection_transfer_methods</em> (default, no override), <em>no_losses_no_variable_cost</em>, <em>regular</em>, <em>exclusive_mip</em>, <em>variable_cost_only</em>, <em>unidirectional</em>, <em>dc_power_flow_with_angles</em>. The connection-level options work exactly as in the <a href="../connections/#defining-how-the-connection-functions">connection reference</a>; <em>dc_power_flow_with_angles</em> activates B-theta DC power flow on the subnet and requires each member connection to have <code>reactance</code>; <code>is_DC</code> connections are not overridden and need no <code>reactance</code>. A connection with both endpoints in several groups that set different overrides is an error.</li>
+<li><code>base_MVA</code> - [MVA] Base power for the per-unit system used in DC power flow. Default 100. The susceptance of a line is <code>base_MVA</code> divided by its <code>reactance</code>. Only relevant when this group's <code>transfer_method = dc_power_flow_with_angles</code>.</li>
+<li><code>reference_node</code> - Name of the reference bus node (angle fixed to zero) for DC power flow. Optional; if not set, each connected part of the group's network gets the node with the largest existing capacity as its reference (an info note names it). A node that is not a member of the group is ignored with a warning, and the reference is picked in the same way.</li>
+<li><code>candidate_precapacity_to_avoid_big_m</code> - [MW] Not applied by the model. A line of a DC power-flow group with no existing capacity carries no flow until it is invested in, so its row holds the angles of its two nodes equal. FlexTool warns about such a line (W-0405), and the debug log gives this value (no value means 0.1) as the small <code>existing</code> capacity to give the line yourself: small enough not to affect the results, and it keeps the angle row of the line without big-M or MIP constraints.</li>
 </ul>
 <h2 id="limits-for-nodes">Limits for nodes</h2>
 <ul>
 <li><code>has_inertia</code> - A flag whether the group of nodes has an inertia constraint active. Default <em>no</em>. Without <em>yes</em> the group has no inertia constraint, even if <code>inertia_limit</code> is given.</li>
 <li><code>inertia_limit</code> - [MWs] Minimum for synchronous inertia in the group of nodes. Used only when <code>has_inertia</code> is <em>yes</em>; no value (or 0) means no requirement. Constant, period, time or period+time. A time map (or the time level of a period+time map) of a group with <code>has_inertia</code> <em>yes</em> must give a value for every time step of the solve, look-ahead included (a missing time step is an error, reported before the first solve; give 0 for an hour without a requirement). A solve whose <code>reduce_system_detail_method</code> leaves inertia out is not checked. A period map (or the period level of a period+time map) must give a value for every period of the solve, look-ahead periods included (a missing period is an error). 0 or <code>-inf</code> means no requirement in that period or time step; <code>inf</code> is an error. With a solve's <code>new_stepduration</code>, a solve step that combines <code>-inf</code> time steps with finite ones takes their mean, which is <code>-inf</code>: the limit is dropped for the whole solve step, and FlexTool warns (naming the entity, the periods and the solve steps). To keep the limit, give <code>-inf</code> in all or none of the time steps of a solve step, or use a shorter <code>new_stepduration</code>.</li>
 <li><code>penalty_inertia</code> - [CUR/MWs per hour] Penalty for violating the inertia constraint. The cost scales with the duration of the violation. Default 5000, applied to every group without a value of its own (and to the periods a map leaves out); 0 makes the violation free. Constant or period.</li>
-<li><code>has_non_synchronous</code> - A flag whether the group of nodes has the non-synchronous share constraint active. Default <em>no</em>. Without <em>yes</em> the group has no non-synchronous constraint, even if <code>non_synchronous_limit</code> is given.</li>
-<li><code>non_synchronous_limit</code> - [share, e.g. 0.8 means 80%] The maximum share of non-synchronous generation in the node group, of the group's supply measured with the real demand (without an energy margin). Flows between the group's nodes are excluded. Used only when <code>has_non_synchronous</code> is <em>yes</em>; with the flag and no value (or 0), no non-synchronous infeed is allowed (violations are penalised). Constant, period, time or period+time. A time map (or the time level of a period+time map) of a group with <code>has_non_synchronous</code> <em>yes</em> must give a value for every time step of the solve, look-ahead included (a missing time step is an error, reported before the first solve; an authored 0 is a limit of 0, give 1 for an hour without a limit). A solve whose <code>reduce_system_detail_method</code> leaves the non-synchronous limit out is not checked. A period map (or the period level of a period+time map) must give a value for every period of the solve, look-ahead periods included (a missing period is an error). <code>inf</code> means no limit in that period or time step (a constant <code>inf</code>: nowhere); its row is left out. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error. With a solve's <code>new_stepduration</code>, a solve step that combines <code>inf</code> time steps with finite ones takes their mean, which is <code>inf</code>: the limit is dropped for the whole solve step, and FlexTool warns (naming the entity, the periods and the solve steps). To keep the limit, give <code>inf</code> in all or none of the time steps of a solve step, or use a shorter <code>new_stepduration</code>.</li>
+<li><code>has_non_synchronous</code> - (extension <em>reserves</em>, as are <code>non_synchronous_limit</code> and <code>penalty_non_synchronous</code>) A flag whether the group of nodes has the non-synchronous share constraint active. Default <em>no</em>. Without <em>yes</em> the group has no non-synchronous constraint, even if <code>non_synchronous_limit</code> is given.</li>
+<li><code>non_synchronous_limit</code> - [share, e.g. 0.8 means 80%] The maximum share of non-synchronous generation in the node group, of the group's supply measured with the real demand (without an energy margin). Flows between the group's nodes are excluded. Every unit input at the group's nodes counts as demand, whatever the kind of load (a synchronous load counts in the inertia limit through its unit--inputNode <code>inertia_constant</code>). Used only when <code>has_non_synchronous</code> is <em>yes</em>; with the flag and no value (or 0), no non-synchronous infeed is allowed (violations are penalised). Constant, period, time or period+time. A time map (or the time level of a period+time map) of a group with <code>has_non_synchronous</code> <em>yes</em> must give a value for every time step of the solve, look-ahead included (a missing time step is an error, reported before the first solve; an authored 0 is a limit of 0, give 1 for an hour without a limit). A solve whose <code>reduce_system_detail_method</code> leaves the non-synchronous limit out is not checked. A period map (or the period level of a period+time map) must give a value for every period of the solve, look-ahead periods included (a missing period is an error). <code>inf</code> means no limit in that period or time step (a constant <code>inf</code>: nowhere); its row is left out. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error. With a solve's <code>new_stepduration</code>, a solve step that combines <code>inf</code> time steps with finite ones takes their mean, which is <code>inf</code>: the limit is dropped for the whole solve step, and FlexTool warns (naming the entity, the periods and the solve steps). To keep the limit, give <code>inf</code> in all or none of the time steps of a solve step, or use a shorter <code>new_stepduration</code>.</li>
 <li><code>penalty_non_synchronous</code> - [CUR/MWh] Penalty for violating the non synchronous constraint. Default 5000, applied to every group without a value of its own (and to the periods a map leaves out); 0 makes the violation free. Constant or period.</li>
 <li><code>capacity_margin_method</code> - Whether the group of nodes has a capacity margin in investment solves, and how the margin is given. Options: <em>none</em> (default, no margin), <em>absolute</em> (the margin is <code>capacity_margin_absolute</code> MW) and <em>relative_of_peak_demand</em> (the margin is <code>capacity_margin_relative</code> times the group's peak demand). The margin applies in the investment periods of each solve (and their stochastic branch periods); a solve without <code>invest_periods</code> (dispatch) has none, and neither has a rolling solve, whose rolls build no investment even with <code>invest_periods</code> (invest in a solve before it). A single solve with <code>invest_periods</code> keeps its margin also when nothing in it can be invested, which checks the existing capacity. See <a href="#the-capacity-margin">The capacity margin</a> below for what counts and how.</li>
 <li><code>capacity_margin_absolute</code> - [MW] The margin of a group with <code>capacity_margin_method</code> <em>absolute</em>: the capacity the group needs above its demand at every time step of an investment period. Without that method the value is ignored (a warning says so). No value (or 0) means the capacity must still cover the demand. Constant or period. A period map must give a value for every investment period of the solve (a missing period is an error). <code>-inf</code> means no capacity-margin requirement in that period: the group's row and its shortfall are left out (with 0 the capacity must still cover the demand). <code>inf</code> is an error.</li>
 <li><code>capacity_margin_relative</code> - [share, e.g. 0.15 means 15%] The margin of a group with <code>capacity_margin_method</code> <em>relative_of_peak_demand</em>, as a share of the group's peak demand in the period. Without that method the value is ignored (a warning says so). No value (or 0) means no margin. Constant or period. A period map must give a value for every investment period of the solve. <code>-inf</code> means no capacity-margin requirement in that period: the group's row and its shortfall are left out (with 0 the capacity must still cover the demand). <code>inf</code> is an error.</li>
 <li><code>penalty_capacity_margin</code> - [CUR/kW/a] Penalty for violating the capacity margin constraint. Uses operational discounting (not annualized over lifetime like investment costs), so a penalty of e.g. 1000 CUR/kW is not comparable to an investment cost of 1000 CUR/kW which would be annualized to a much lower annual cost. Default 5000, applied to every group without a value of its own (and to the periods a map leaves out); 0 makes the violation free. In a stochastic fan each forecast branch period has its own shortfall, and its penalty is weighted by the forecast's probability. Constant or period.</li>
-<li><code>share_loss_of_load</code> - Force the upward slack of the nodes in this group to be equal or inflow (demand) weighted</li>
 </ul>
 <h3 id="the-capacity-margin">The capacity margin</h3>
+<p>The capacity margin (<code>capacity_margin_method</code>, <code>capacity_margin_absolute</code>, <code>capacity_margin_relative</code>, <code>penalty_capacity_margin</code>) needs the database extension <em>complex investments and retirements</em> (<code>complex_investments</code>).</p>
 <p>At every time step of an investment period of a solve that is not rolling, the capacity margin row of a group asks:</p>
 <p><em>firm capacity + VRE potential + what the group's other entities deliver or take at that step ≥ the group's demand + the margin.</em></p>
 <p>The demand is the real demand of the group's nodes (the negative inflow, without an energy margin). Storage nodes have no demand in the row: a storage node of the group with demand gets a warning (model that demand on a balance node of the group), a group of storage nodes only is an error, and so is a <code>balance_within_period</code> node in the group (its balance is per period, the margin per time step). The entities count as follows:</p>
@@ -2905,6 +3045,10 @@
 <td>its actual flow, into the group positive, out of it negative</td>
 </tr>
 <tr>
+<td><strong>Built-in storage</strong> (any <code>storage_method</code> but <em>node_is_the_storage</em>) on a node of the group</td>
+<td>its actual flows: the discharge into the node positive, the charging draw negative (as a storage node behind a connection)</td>
+</tr>
+<tr>
 <td><strong>Consumption</strong> by the units fed from the group's nodes that are not inside the group (electrolysers into a node outside the group, pumps, chargers)</td>
 <td>its actual flow, negative</td>
 </tr>
@@ -2925,29 +3069,69 @@
 <p>The margin of a <em>relative_of_peak_demand</em> group is <code>capacity_margin_relative</code> × the group's peak demand: the largest sum of the demand of the group's nodes over the period's full time series, on the period's original timeline (before representative periods and <code>new_stepduration</code>). If the representative periods leave the peak out, the margin still uses the real peak. When several investment periods of a solve use different parts of one timeline (a multi-year timeline, one block per period), each period's peak is over its own part: the time steps of its timeset blocks, or, with representative periods, of the base periods they stand for. A stochastic branch period has its own peak, from its own branch data.</p>
 <p><strong>Reading the result.</strong> After each investment solve that leaves a shortfall, the run log prints <code>capacity margin shortfall: solve …, group …, period …: … MW at … (penalty … M CUR)</code>. The table <a href="../../results/#slack-and-penalty-values"><code>capacity_margin__d</code></a> has, per solve, group and investment period, the binding time step, the requirement, what each class above counts there and the shortfall; <code>capacity_margin_entity__d</code> has what each unit, connection and node counts, which shows which rule applies to it. <code>slack__capacity_margin__d</code> and the <em>capacity margin penalty</em> of the costs are those of the solve that decided the investments.</p>
 <p>With representative periods, the row holds at the sampled time steps only, and the storage that counts is the storage of the sampled days: force-include the peak days. Over a coarse time step (<code>new_stepduration</code>) the row may be averaged (see below).</p>
-<p>Under spatial Benders decomposition (<code>decomposition_method</code> <em>benders_regional</em>), a capacity margin group (and an inertia or non-synchronous group) with nodes in more than one region is an error: each region would have to hold the whole margin. Use one group per region. The same holds for a group investment, retirement or cumulative-capacity limit with a value set (a method alone makes no limit): a minimum over entities of more than one region is an error, and so is a maximum (each region could use all of it), except a maximum of 0, which splits exactly. The Benders master counts as one more region here: its entities are the connections between regions (or at a master-hosted node), the units with nodes in more than one region and the master-hosted nodes; a unit that no region group lists is in the region of its nodes. A flow limit of a flowGroup, or a user constraint's <code>constraint_flow_coeff</code>, on a connection between two regions is an error too: the decomposition replaces that connection with import and export flows in each region, which neither sees. A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a <code>piecewise_linear_efficiency</code> curve of two or more segments) and whose nodes are in more than one region, or in a region and the master, is solved in the Benders master, whether a region group lists it or not: its flows, conversion, capacity, investment, costs and linear online variables are in the master, and each region sees its flows at the region's nodes as imports and exports fixed by the master. Such a unit cannot have a reserve, integer online variables (unless <code>reduce_unit_detail_method</code> relaxes integers), a start-up input at a region node, a node in a capacity margin, inertia or non-synchronous group, or a flowGroup flow limit; these are errors naming the unit. A unit listed in a region group that has none of its nodes is an error too. A unit with one input and one output and a single efficiency (one direct flow) between two regions is cut like a connection, except with online variables (a <code>startup_method</code>) or reserves, which are an error, as they are on a connection between regions. A DC power-flow line (a connection between two nodes of a <code>dc_power_flow_with_angles</code> group) between two regions, or between a region and the master, is an error: the decomposition cannot carry the voltage angles across the regions. Put both nodes of the line in one region, or take the nodes out of the <code>dc_power_flow_with_angles</code> group. A one-variable connection (<code>no_losses_no_variable_cost</code>) between regions works in both directions.</p>
+<p>Under spatial Benders decomposition (<code>decomposition_method</code> <em>benders_regional</em>), a capacity margin group (and an inertia or non-synchronous group) with nodes in more than one region is an error: each region would have to hold the whole margin. Use one group per region. The same holds for a group investment, retirement or cumulative-capacity limit with a value set (a method alone makes no limit): a minimum over entities of more than one region is an error, and so is a maximum (each region could use all of it), except a maximum of 0, which splits exactly. The Benders master counts as one more region here: its entities are the connections between regions (or at a master-hosted node), the units with nodes in more than one region and the master-hosted nodes; a unit that no region group lists is in the region of its nodes. A flow limit of a flowGroup, or a user constraint's <code>constraint_flow_coeff</code>, on a connection between two regions is an error too: the decomposition replaces that connection with import and export flows in each region, which neither sees. So is a CO2 term on such a connection or cut unit (or on one between a region and the master): a flow drawn from, or a removal flow delivered into, a node of a group with a CO2 price or a CO2 cap; the error names the connection or unit and the CO2 group. A connection with both nodes in the same CO2 group is allowed: its emission at one end and its credit at the other cancel, and only the CO2 of its losses is left out. A CO2-capped group whose emissions or removal flows are partly in the master and partly in a region is an error as well (the cap cannot be split). A unit that converts through the unit itself (several inputs or outputs, or one input and one output with a <code>piecewise_linear_efficiency</code> curve of two or more segments) and whose nodes are in more than one region, or in a region and the master, is solved in the Benders master, whether a region group lists it or not: its flows, conversion, capacity, investment, costs and linear online variables are in the master, and each region sees its flows at the region's nodes as imports and exports fixed by the master. Such a unit cannot have a reserve, integer online variables (unless <code>reduce_unit_detail_method</code> relaxes integers), a start-up input at a region node, a node in a capacity margin, inertia or non-synchronous group, or a flowGroup flow limit; these are errors naming the unit. A unit listed in a region group that has none of its nodes is an error too. A unit with one input and one output and a single efficiency (one direct flow) between two regions is cut like a connection, except with online variables (a <code>startup_method</code>) or reserves, which are an error, as they are on a connection between regions. A DC power-flow line (a connection between two nodes of a <code>dc_power_flow_with_angles</code> group) between two regions, or between a region and the master, is an error: the decomposition cannot carry the voltage angles across the regions. Put both nodes of the line in one region, or take the nodes out of the <code>dc_power_flow_with_angles</code> group. A one-variable connection (<code>no_losses_no_variable_cost</code>) between regions works in both directions.</p>
 <h2 id="co2-costs-and-limits">CO2 costs and limits</h2>
 <ul>
 <li><code>co2_method</code> - Choice of the CO2 method or a combination of methods: none, price, period, total, price_period, price_total, period_total, price_period_total. A method with <em>period</em> in it needs <code>co2_max_period</code> and a method with <em>total</em> in it needs <code>co2_max_total</code>; a group without that value is an error.</li>
-<li><code>co2_price</code> [CUR/tCO2] CO2 price for a group of nodes. Constant or period. A period-indexed Map may cover <em>more</em> periods than the current solve realises — extra entries are silently ignored, so the same shared CO2-price dataset can drive solves with different period subsets. If the active solve activates <code>co2_price</code> topology (a priced commodity is wired up) but no <code>co2_price</code> or <code>co2_content</code> value is supplied for a needed period, the engine logs a warning and skips the CO2 cost term for that period rather than raising an error.</li>
+<li><code>co2_price</code> [CUR/tCO2] CO2 price for a group of nodes. Used only with a <code>co2_method</code> that has <em>price</em> in it. Constant, period, time or period+time. A period-indexed Map may cover <em>more</em> periods than the current solve realises — extra entries are silently ignored, so the same shared CO2-price dataset can drive solves with different period subsets. If the active solve activates <code>co2_price</code> topology (a priced commodity is wired up) but no <code>co2_price</code> or <code>co2_content</code> value is supplied for a needed period, the engine logs a warning and skips the CO2 cost term for that period rather than raising an error.</li>
 <li><code>co2_max_period</code> [tCO2/a] Annualized maximum limit for emitted CO2 in each period (tonnes per year of the period). Constant or period. A period map must give a value for every period of the solve, look-ahead periods included (a missing period is an error). In a rolling solve each roll applies the limit to its own window (realized part and look-ahead): its emissions are annualised over the window's hours of each period. The limit is carried across the rolls: each roll may emit the share of the period's limit reached by the end of its horizon, minus the emissions earlier rolls already realized in the period, so the realized emissions of a period stay within the limit. In a rolling solve the reported CO2 price of a period is the shadow price of the last roll that covers the period. <code>inf</code> means no limit in that period (a constant <code>inf</code>: in no period); its row is left out. A very large finite number is used as a limit and makes the solve numerically unstable; FlexTool warns about a value of 1e15 or more. <code>-inf</code> is an error.</li>
-<li><code>co2_max_total</code> [tCO2] Cumulative limit for emitted CO2 over the whole model horizon: each period's annualized emissions times the years it represents (<code>years_represented</code>), summed over the periods, so the model chooses when to emit. In a rolling solve or a chain of solves the limit is carried: each roll or solve may emit the part of the limit allotted to the periods it reaches (the <code>years_represented</code>-weighted share of the model's periods reached by the end of the roll's horizon) minus what earlier rolls and solves already realized, counted the same way (annualized and times <code>years_represented</code>). When the solves of a chain each hold a part of one period, the period's budget is shared by the hours of each part: a solve, single or rolling, counts the hours the earlier parts realized plus its own as the period, and weighs the emissions of the earlier parts the same way. The realized emissions of the whole run therefore stay within the limit. In a stochastic solve each forecast path gets the whole remaining limit. Every solve that has the group must see all the periods of the model (its own, look-ahead included; a roll sees its rolling solve's): otherwise the run stops with an error, since such a solve cannot tell its share of the limit. Use <code>co2_max_period</code> for a chain of solves that each hold only some of the periods, for nested lower solves and for the solves of a 2-D period map.</li>
+<li><code>co2_max_total</code> [tCO2] Cumulative limit for emitted CO2 over the whole model horizon: each period's annualized emissions times the years it represents (<code>years_represented</code>), summed over the periods, so the model chooses when to emit. In a rolling solve or a chain of solves the limit is carried: each roll or solve may emit the part of the limit allotted to the periods it reaches (the <code>years_represented</code>-weighted share of the model's periods reached by the end of the roll's horizon) minus what earlier rolls and solves already realized, counted the same way (annualized and times <code>years_represented</code>). When the solves of a chain each realize a part of one period, the period is as long as the hours the run realizes of it: every solve, single or rolling, weighs its hours and the emissions of the earlier parts as hours of that period, so the period's budget is shared by the hours of each part. The realized emissions of the whole run therefore stay within the limit. In a stochastic solve each forecast path gets the whole remaining limit. Every solve that has the group must see all the periods of the model (its own, look-ahead included; a roll sees its rolling solve's): otherwise the run stops with an error, since such a solve cannot tell its share of the limit. Use <code>co2_max_period</code> for a chain of solves that each hold only some of the periods, for nested lower solves and for the solves of a 2-D period map. A nested solve whose groups with a <code>co2_max_total</code> all have <code>co2_max_nested_method</code> <em>cap_from_upper_level</em>, and whose containing solve hands its plans for every period the nested solve sees, need not see every period: the containing solve holds the whole limit (and must see every period).</li>
+<li><code>co2_max_nested_method</code> - How a rolling solve splits the group's <code>co2_max_period</code> and <code>co2_max_total</code> over its rolls. <em>evenly_over_time</em> (default): each roll may use the part of the limit its horizon reaches by hours, as described above; nothing is taken from an upper solve. <em>cap_from_upper_level</em>: in a rolling (or nested) solve contained in another solve that lists the period in its <code>plans_to_lower_solve_periods</code>, each roll may use the CO2 that the containing solve planned for the period up to the roll's horizon end (its emissions from the start of the period, linear by hours inside one of its steps), plus the containing solve's unused allowance (its limit minus its planned emissions, if positive) spread by hours, minus what earlier rolls realised. For <code>co2_max_total</code> the planned emissions of each period count times <code>years_represented</code> / period share, a period before the roll's periods with its whole plan and a later one with nothing. So a roll in a season of high emissions gets the budget the containing solve planned for it, not an even share of the year. The limit stays hard and is a ceiling: emissions a roll leaves unused stay available to the later rolls of the period. A rolling solve without a plan for a period (it is not contained in another solve, or the containing solve does not list the period or has no limit for the group) splits the limit evenly over time with warning W-0650. The containing solve must not use representative periods or be rolling, and it must cover the same hours of the period on the same timeline as the solve it contains (else a configuration error). The table <code>group__co2_plan__period__t</code> shows the plan, the realised emissions and the limits.</li>
 </ul>
 <p>The emissions that the CO2 price and the limits apply to are the fuel drawn from the group's nodes times the commodity's <code>co2_content</code>, including the extra fuel that <code>min_load_efficiency</code> and <code>piecewise_linear</code> units burn at part load.</p>
+<h3 id="compliance-fees-on-the-co2-caps">Compliance fees on the CO2 caps</h3>
+<p>A CO2 cap is hard. A compliance fee makes it soft: the group may emit above the cap at a price per tonne, as under an emission trading system with an excess-emission penalty. See <a href="../../compliance_fees/">Compliance fees</a> for what all fees share (the rule, ladders, settlement in rolling runs, duals).</p>
+<ul>
+<li><code>fee_above_co2_max_period</code> — [CUR/tCO2] Fee per tonne above <code>co2_max_period</code>. A constant, a period map or a fee ladder (a map over <code>tier</code> of <code>price</code> and <code>quantity</code>, optionally under <code>period</code>); a tier's <code>quantity</code> is in tCO2/a, as the cap. No time series.</li>
+<li><code>fee_above_co2_max_total</code> — [CUR/tCO2] Fee per tonne above <code>co2_max_total</code> over the model horizon. A constant or a fee ladder; a tier's <code>quantity</code> is in tCO2 over the horizon, as the cap.</li>
+</ul>
+<p>The model keeps to the cap where cutting a tonne costs less than the fee, and pays the fee where it costs more. Not set, or <code>inf</code> as a constant or a period value: the cap stays hard. 0: no cap (FlexTool warns, W-0656). A fee on a group without the matching cap does nothing. The two caps are separate limits: with fees on both, a tonne above both caps pays both fees; a fee on one leaves the other hard.</p>
+<p><strong>CO2 price.</strong> The reported CO2 price is the shadow price of the cap, so with a fee it is at most the fee: an excess-emission penalty caps the allowance price. <code>co2_price_period_d_g</code> then shows the fee where the group emits above the cap. <code>co2_price_total_d_g</code> is in discounted currency per horizon tonne, so its ceiling is the fee times the average discount factor of the represented years (the fee itself without discounting).</p>
+<p><strong>Total cap and discounting.</strong> The excess over <code>co2_max_total</code> is a number of tonnes over the horizon; its fee is spread over the periods by their <code>years_represented</code> and discounted like the operating costs of each period. In a stochastic solve each forecast path has its own row and excess, weighted by the path's probability.</p>
+<p><strong>Rolling solves, chains of solves, nested solves.</strong> The caps are carried across the rolls and solves (see <code>co2_max_period</code> and <code>co2_max_total</code> above), and so are the fees. Each roll prices the excess of the period (or horizon) so far: the realized emissions plus its own, against the share of the cap reached. An overshoot that earlier rolls realized is not forgiven: it stays in the carry, and it sets which tier of a ladder the next tonne falls on. The fee in the results is settled once from the realized emissions: for <code>co2_max_period</code> per period, when the last roll or solve that realizes steps of the period has run; for <code>co2_max_total</code> over the run. A run that ends partway through a period (or the horizon) settles against the cap times the share it realized. With <code>co2_max_nested_method</code> <em>cap_from_upper_level</em> the fee prices the lower roll's row whatever its limit: where the containing solve paid the fee, its plan is above the cap, so the lower rolls may emit that plan and pay only for emissions beyond it in their own objective; the reported fee is still settled against the group's own cap. A lower roll cannot become infeasible because the containing solve used the fee.</p>
+<p><strong>Results.</strong> <code>group_fee_d_glstp</code> gives, per period and year, each group's settled excess (t/a) and fee (CUR/a) per cap (<em>period</em> / <em>total</em>), side and tier; the cost tables have the line <code>CO2 fee</code>, only in a run with such a fee. See <a href="../../results/#compliance-fees">Results</a>.</p>
+<p><strong>Example: an emission trading system.</strong> Group <em>ets</em> holds the fuel nodes of the covered plants: <code>co2_method</code> <em>period</em>, <code>co2_max_period</code> 2 000 000 (tCO2/a), <code>fee_above_co2_max_period</code> 100. The plants cut emissions where that costs less than 100 CUR/t and pay 100 CUR/t on the rest; the CO2 price of the group is at most 100.</p>
+<h2 id="storage-balance-window-of-a-group">Storage balance window of a group</h2>
+<ul>
+<li><code>storage_balance_window</code> - [hours] The summed state of the group's storages (<code>group__storage</code>) at the end of each
+  window of this many hours equals the sum at the start of the window. The storages may carry energy for each other
+  (a hydro cascade, a pool of demand-response storages): one may end a window lower and another higher. A storage of
+  the group may also have its own <code>storage_balance_window</code>. Constant or period. The windows are placed as in
+  <a href="../storages/#windows">Storages, "Windows"</a>; a storage of the group with <em>bind_intraperiod_blocks</em> is an error. Not
+  set: no window.</li>
+</ul>
+<h2 id="max-holding-time-of-a-group">Max holding time of a group</h2>
+<ul>
+<li><code>storage_max_advance_time</code>, <code>storage_max_delay_time</code> - [hours] The summed state of the group's storages
+  (<code>group__storage</code>) above (advance) or below (delay) the sum of their baselines (<code>storage_state_reference_value</code>
+  × capacity of each) is at most what entered (advance) or left (delay) any of them in the last this many hours:
+  the storages are one pool of shifted load. Each storage needs a <code>storage_state_reference_value</code>, the storages need
+  the same <code>storage_binding_method</code>, and a storage may also have its own holding time. Each storage starts at its
+  baseline, and the summed state returns to the summed baselines at the end. A cyclic <code>storage_binding_method</code> also
+  returns each storage to the level it started its cycle from, which is its own baseline in the first cycle: one
+  storage may end higher and another lower only with <em>bind_forward_only</em> (or in a later cycle of
+  <em>bind_within_timeblock</em> / <em>bind_within_period</em>, which a storage may start away from its own baseline). Energy moved
+  between two storages of the group counts as leaving one and entering the other (warning W-0667). Not set: no limit
+  in that direction. The errors listed there for a storage's holding time (no or time-varying
+  <code>storage_state_reference_value</code>, a holding time shorter than a time step, a <code>storage_start_end_method</code> that fixes
+  the start or the end, <em>bind_intraperiod_blocks</em>, the <em>_blended_weights</em> methods) apply to the group's storages too.
+  Constant or period. See <a href="../storages/#max-holding-time">Storages, "Max holding time"</a>.</li>
+</ul>
 <h2 id="stochastics">Stochastics</h2>
 <ul>
-<li><code>include_stochastics</code> Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group </li>
+<li><code>include_stochastics</code> (extension <em>stochastics</em>, see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>) Flag to choose if stochastic timeseries are to be used for the units/nodes/connections of this group. A built-in storage on a node of the group is stochastic with it. A node of a commodity in the group makes the commodity's stochastic-time <code>price</code> per forecast for every unit that uses the commodity's nodes, and a unit, node or connection in the group does the same for a stochastic-time profile it uses.</li>
 </ul>
 <h2 id="decomposition-spatial-benders">Decomposition (spatial Benders)</h2>
+<p>The decomposition parameters need the database extension <em>complex solves</em> (<code>complex_solves</code>) (see <a href="../../terminal_workflow/#database-extensions">Database extensions</a>).</p>
 <ul>
-<li><code>decomposition_method</code> (on <code>group</code>) - Decomposition strategy to apply to this group. Currently supported: <code>none</code> (no decomposition; default) and <code>benders_regional</code> (the group becomes a spatial region when a solve sets <code>decomposition = benders</code> — the <code>_region</code> suffix emphasises that this is the <em>geographic</em> flavour, distinct from any future temporal variant). See <a href="../../dev/decomposition/">dev/decomposition.md</a> for the algorithm, gap tolerances, and the membership classes the decomposer expects.</li>
-<li><code>decomposition</code> (on <code>solve</code>) - Whether <em>this solve</em> decomposes. <code>none</code> (default) solves monolithically; <code>benders</code> routes the solve through the spatial Benders coordinator (master trade flows + trade invest + per-region recourse, optimality cuts) over the <code>benders_regional</code> groups. Chosen per solve, so one chain can mix schemes. The optional knobs <code>benders_max_iter</code> (default <code>50</code>) and <code>benders_tolerance</code> (default <code>1e-3</code>) cap the cut loop and set the relative optimality-gap threshold. A Benders solve ends by solving the whole model once with its investments fixed, which writes its results; see <a href="../../results/#results-of-a-benders-solve">Results of a Benders solve</a> (and <code>--benders-final-solve off</code> when the whole model does not fit in memory).</li>
+<li><code>decomposition_method</code> (on <code>group</code>) - Decomposition strategy to apply to this group. Currently supported: <code>none</code> (no decomposition; default) and <code>benders_regional</code> (the group becomes a spatial region when a solve sets <code>decomposition = benders</code> — the <code>_region</code> suffix emphasises that this is the <em>geographic</em> flavour, distinct from any future temporal variant). See <a href="../../dev/decomposition/">dev/decomposition.md</a> for the algorithm, gap tolerances, and the membership classes the decomposer expects. A built-in storage is in the region of its node.</li>
+<li><code>decomposition</code> (on <code>solve</code>) - Whether <em>this solve</em> decomposes. <code>none</code> (default) solves monolithically; <code>benders</code> routes the solve through the spatial Benders coordinator (master trade flows + trade invest + per-region recourse, optimality cuts) over the <code>benders_regional</code> groups. Chosen per solve, so one chain can mix schemes. It needs at least two <code>benders_regional</code> groups. The optional knobs <code>benders_max_iter</code> (default <code>50</code>) and <code>benders_tolerance</code> (default <code>1e-3</code>) cap the number of master and subproblem iterations and set the relative optimality gap, (best upper bound − lower bound) / |best upper bound|, at which the iterations stop. <code>benders_in_out_weight</code> (default <code>0</code>) stabilises the cuts by in-out separation: the subproblems are solved at <code>weight · centre + (1 − weight) · master solution</code>, where the centre is a stable interior point. <code>0</code> turns it off (exact Benders); a value above 0 and below 1 turns it on, and a larger value stabilises more. All three are read only when <code>decomposition</code> is <em>benders</em>. A Benders solve ends by solving the whole model once with its investments fixed, which writes its results; see <a href="../../results/#results-of-a-benders-solve">Results of a Benders solve</a> (and <code>--benders-final-solve off</code> when the whole model does not fit in memory).</li>
 </ul>
 <h2 id="flex-temporal-decomposition-per-group-step-duration">Flex-temporal decomposition (per-group step duration)</h2>
 <ul>
 <li>
 <p><code>new_stepduration</code> - Hours. Balances the nodes of this group once per coarse step of this length, while the rest of the model keeps the solve's time step.</p>
-<p><strong>What it does.</strong> The balance and storage nodes of this group are balanced once per coarse step when the step is longer than the solve's time step. An example is hourly electricity nodes next to daily hydrogen nodes. The energy over each coarse step balances, so the node may shift energy freely within the step. A storage node's state is constant within the step.</p>
+<p><strong>What it does.</strong> The balance and storage nodes of this group are balanced once per coarse step when the step is longer than the solve's time step. An example is hourly electricity nodes next to daily hydrogen nodes. The energy over each coarse step balances, so the node may shift energy freely within the step. A storage node's state is constant within the step, and so is that of a built-in storage on a node of the group.</p>
 <p><strong>Which units and connections go coarse.</strong> A unit or connection with a node outside the coarse groups keeps the solve's time step. A coarse node sums its flows over the step, so an arc between an hourly and a daily node conserves energy at both ends. A unit or connection whose balance nodes are all coarse uses the coarse step: it has one flow per coarse step, a rate that stays the same over the step. If its nodes have different coarse steps, it takes the shortest one when that step divides the others; otherwise it keeps the solve's step. Listing a unit or connection in the group has no effect (a warning names those that touch a node outside the group).</p>
 <p><strong>Nodes without a balance.</strong> Commodity and price nodes and <code>balance_within_period</code> nodes do not count. A unit that also buys fuel can therefore be coarse; it pays the average price of the step.</p>
 <p><strong>Averaged limits.</strong> The capacity, availability, profile, efficiency and input-share limits of a coarse unit or connection apply to the average over each coarse step. This gives the same result as hourly flows when each arc has at most one limit that varies within the step, and its cost, efficiency and prices do not vary within the step. Otherwise the result can differ. With a cost or efficiency that varies, hourly flows could use the cheapest or most efficient hours. With two or more varying limits, the averaged limits are looser.</p>
@@ -2955,7 +3139,7 @@
 <p><strong>Online units.</strong> A unit or connection with online variables uses the coarse step too. Its units online, start-ups and shut-downs are decided once per coarse step; it starts or stops at the start of the step. Its minimum load and online capacity apply to the average over the step. A minimum up or down time counts whole coarse steps: a start-up counts while the steps since its start last less than <code>min_uptime</code>. On daily steps a <code>min_uptime</code> of at most 24 h adds nothing.</p>
 <p><strong>Online units with ramp limits.</strong> The start-up and shut-down capacity reduction uses the coarse step. While the ramp does not reach full output within the step, a unit started at the start of a step reaches on average <code>min_load + ½ × ramp_speed_up × 60 × step duration</code> of its capacity over the step. When the ramp does reach full output (full output for the rest of the step), the average is <code>1 − (1 − min_load)² / (2 × ramp_speed_up × 60 × step duration)</code>. The same holds with <code>ramp_speed_down</code> before a shut-down. Its units online ramp between coarse steps.</p>
 <p><strong>Reserves.</strong> A unit or connection whose balance nodes are all coarse and that provides reserves holds one reserve per coarse step. Its reserve limits apply to the average over the step, with the average availability or profile. These limits are the reserve share of its capacity, a connection's net position, the floor of its flow, and the storage energy for the reserve duration when the storage node and every provider are coarse. The room its ramp limit leaves for reserve is the smallest of the step's time steps, each with its own capacity factor. The reserve requirement is still checked at every time step of the solve, and nodes of a coarse group may belong to reserve groups.</p>
-<p><strong>Exact connections and DC power flow.</strong> An <code>exact</code> connection whose nodes are all coarse chooses its direction once per coarse step; its direction limits apply to the average over the step. A DC power-flow line whose nodes are all coarse has one flow per coarse step. When every line of a DC network uses the coarse step (all its nodes with the same coarse step), its nodes have one voltage angle per coarse step. In a DC network with a line at the solve's step, every angle stays at the solve's step, so that line keeps its per-step physics.</p>
+<p><strong>exclusive_mip connections and DC power flow.</strong> An <code>exclusive_mip</code> connection whose nodes are all coarse chooses its direction once per coarse step; its direction limits apply to the average over the step. A DC power-flow line whose nodes are all coarse has one flow per coarse step. When every line of a DC network uses the coarse step (all its nodes with the same coarse step), its nodes have one voltage angle per coarse step. In a DC network with a line at the solve's step, every angle stays at the solve's step, so that line keeps its per-step physics.</p>
 <p><strong>Rows that combine several entities.</strong> These rows follow one rule: the capacity-margin, inertia and non-synchronous rows of a group, the instant flow limits of a flow group, a user <code>constraint</code> with flow, storage or online terms (<code>constraint_flow_coeff</code>, <code>constraint_state_coeff</code>, <code>constraint_online_coeff</code>), the DC power-flow row of a line, and the stochastic storage-use tie of a node. Such a row becomes one row per coarse step, the average of the row over the step, when every unit and connection in it uses the coarse step. In a user constraint, every storage node in it must also be coarse. In a capacity-margin row only the entities counted by their flow (storage-backed units, units inside the group, connections, consumption) are in it: firm and VRE units count by their capacity, and the units and connections left out are not in the row.</p>
 <p><strong>Averaged rows.</strong> An averaged row uses the step mean of the demand, inflow, profile, limit or constant in it. An averaged capacity margin therefore covers the mean net demand of the step, not its peak hour. A row given on only part of a coarse step (e.g. a <code>max_instant_flow</code> map without values for some hours) stays at the time steps it covers. An <code>inertia_limit</code> or <code>non_synchronous_limit</code> time map must give a value for every original time step (hour) of a coarse step; its row uses the step mean. The inertia and non-synchronous shortfalls are then one value per coarse step.</p>
 <p><strong>Mixed rows.</strong> A row that mixes units or connections on the coarse step with others on the solve's step is checked at every time step of the solve. It sees the coarse flows as constant through their step. A coarse DC line in a DC network with a line at the solve's step keeps the angle difference across it constant through the coarse step, while the angles stay per time step.</p>
@@ -2983,30 +3167,30 @@
 <td><code>group__node</code> rows</td>
 </tr>
 <tr>
-<td>A per-timestep in/out decomposition (<code>group_flow_t</code>) of a node collection, one column per contributing process/connection</td>
+<td>A per-timestep in/out decomposition (<code>group: sum_flow_t</code>, Excel sheet <em>group_flows__dt</em>) of a node collection, one column per contributing process/connection</td>
 <td><code>print_dispatch: yes</code> on <code>group</code></td>
 <td><code>group__node</code> rows</td>
 </tr>
 <tr>
 <td>Member flows shown as aggregated bands inside a node group's dispatch table</td>
 <td><code>flow_aggregator: dispatch_plots_only</code> on <code>flowGroup</code></td>
-<td><code>flowGroup__unit__node</code> or <code>flowGroup__connection__node</code> rows</td>
+<td><code>flowGroup__unit__node</code>, <code>flowGroup__connection__node</code> or <code>flowGroup__storage</code> rows</td>
 </tr>
 <tr>
 <td>The flowGroup's own aggregated outputs (per-period <code>cumulative_flow</code> in MWh/a and <code>average_flow</code> in MW, plus a signed net-flow timewise series)</td>
 <td><code>flow_aggregator: standalone_aggregator_only</code> on <code>flowGroup</code></td>
-<td><code>flowGroup__unit__node</code> or <code>flowGroup__connection__node</code> rows</td>
+<td><code>flowGroup__unit__node</code>, <code>flowGroup__connection__node</code> or <code>flowGroup__storage</code> rows</td>
 </tr>
 <tr>
 <td>Both of the above</td>
 <td><code>flow_aggregator: both</code> on <code>flowGroup</code></td>
-<td><code>flowGroup__unit__node</code> or <code>flowGroup__connection__node</code> rows</td>
+<td><code>flowGroup__unit__node</code>, <code>flowGroup__connection__node</code> or <code>flowGroup__storage</code> rows</td>
 </tr>
 </tbody>
 </table>
 <ul>
 <li><code>print_indicators</code> (on <code>group</code>) — emits aggregate indicator metrics (loss-of-load share, VRE share, curtailment share, excess-load share and annualised inflow) over the node members. Acts as a <em>summary</em> of the node group. Requires <code>group__node</code> members.</li>
-<li><code>print_dispatch</code> (on <code>group</code>) — emits the per-timestep in/out <em>decomposition</em> of the node group, with one column per contributing process or connection (units feeding the group, connections crossing its boundary, storage, slacks). Requires <code>group__node</code> members. If any of those contributing flows belong to a <code>flowGroup</code> whose <code>flow_aggregator</code> is <code>dispatch_plots_only</code> or <code>both</code>, their columns are replaced by a single aggregated band named after the flowGroup. The group also gets its ramp envelope (<code>ramp_envelope_t</code>, table <code>nodeGroup_ramp_envelope_dt_gp</code>) and the <em>Ramp envelope</em> and <em>Ramp frequency</em> plots: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp (see <a href="../../results/#ramp-envelope">Ramp envelope</a>).</li>
+<li><code>print_dispatch</code> (on <code>group</code>) — emits the per-timestep in/out <em>decomposition</em> of the node group, with one column per contributing process or connection (units feeding the group, connections crossing its boundary, storage, slacks). Requires <code>group__node</code> members. If any of those contributing flows belong to a <code>flowGroup</code> whose <code>flow_aggregator</code> is <code>dispatch_plots_only</code> or <code>both</code>, their columns are replaced by a single aggregated band named after the flowGroup (a built-in storage in such a flowGroup too; without one each storage keeps its own charge and discharge columns). The group also gets its ramp envelope (<code>ramp_envelope_t</code>, table <code>nodeGroup_ramp_envelope_dt_gp</code>) and the <em>Ramp envelope</em> and <em>Ramp frequency</em> plots: how much the flows at its member nodes could still change toward the next step, next to the net-load ramp (see <a href="../../results/#ramp-envelope">Ramp envelope</a>).</li>
 </ul>
 <p>See <a href="../flow_groups/">Flow groups (<code>flowGroup</code>)</a> for the <code>flow_aggregator</code> method values and the flow-limit parameters.</p>
 
