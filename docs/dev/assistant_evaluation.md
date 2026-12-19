@@ -9,7 +9,11 @@ Everything lives under `tools/`, which is not packaged:
 
 | file | what it holds |
 |---|---|
-| `tools/assistant_eval.py` | the command line: `build`, `run`, `grade-ai`, `review`, `summary`, `calibrate` |
+| `tools/assistant_eval.py` | the command line: `build`, `run`, `grade-ai`, `review`, `summary`, `calibrate`; `summary` itself |
+| `tools/assistant_eval_cells.py` | the shared constants and refusals, `build` and the project marker, the records of a results folder |
+| `tools/assistant_eval_run.py` | `run`: the level settings, one cell, its checkpoint, `--skip` / `--unskip` |
+| `tools/assistant_eval_grading.py` | `grade-ai`: the grading folder, the API route and the file route |
+| `tools/assistant_eval_review.py` | `review`: the owner's verdicts in the terminal or markdown files, the helpfulness review |
 | `tools/assistant_eval_scoring.py` | the question set and answer key formats, the automatic checks, the graded items and the grader material |
 | `tools/assistant_eval_analysis.py` | the calibration tables and the agreement figures |
 | `tools/assistant_eval_data/grounding_set.yaml` | the questions, each with a difficulty class |

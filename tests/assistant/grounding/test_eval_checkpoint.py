@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import functools
 import json
+import sys
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -367,7 +368,8 @@ def test_the_days_budget_stops_inside_a_cell_and_the_next_day_continues_it(evalu
     assert said[-1] == evaluator.DAILY_DONE_REMOTE and len(runs.bodies) == 2
     first_day = today()
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
-    monkeypatch.setattr(evaluator, "utc_now", lambda: tomorrow)
+    for module in ("assistant_eval_cells", "assistant_eval_run"):    # the modules of the run that read utc_now
+        monkeypatch.setattr(sys.modules[module], "utc_now", lambda: tomorrow)
     assert run(evaluator, grounding, out, runs.add(G01_SCRIPT[2:]), "--resume", "--max-requests-per-day", "2") == 0
     assert runs.bodies == reference.bodies
     record = evaluator.read_cells(out)["G01__medium__r1"]
@@ -606,7 +608,8 @@ def test_a_stop_is_written_into_the_checkpoint_before_spent(evaluator, grounding
             raise OSError("disk full")
         write(path, data)
 
-    monkeypatch.setattr(evaluator, "write_json", failing_spent)
+    for module in ("assistant_eval_cells", "assistant_eval_run"):    # the modules of the run that read write_json
+        monkeypatch.setattr(sys.modules[module], "write_json", failing_spent)
     with pytest.raises(OSError):
         run(evaluator, grounding, out, Runs([G01_SCRIPT[:2] + [failing("busy")] * 2]))
     partial = partial_of(evaluator, out, "G01__medium__r1")

@@ -8,6 +8,7 @@ the knobs sent, the level setting and the calibration tag, and the ledger lists 
 from __future__ import annotations
 
 import json
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -197,7 +198,8 @@ def test_daily_budget_stops_and_resumes_next_day(evaluator, grounding: Path, tmp
     assert go("--resume") == 0                              # the same day: nothing more is sent
     assert said[-1] == evaluator.DAILY_DONE_REMOTE and harness.requests == 2
     tomorrow = datetime.now(timezone.utc) + timedelta(days=1)
-    monkeypatch.setattr(evaluator, "utc_now", lambda: tomorrow)
+    for module in ("assistant_eval_cells", "assistant_eval_run"):    # the modules of the run that read utc_now
+        monkeypatch.setattr(sys.modules[module], "utc_now", lambda: tomorrow)
     assert go("--resume") == 0
     assert harness.requests == 3
     assert len(list((out / "cells").glob("*.json"))) == 3
