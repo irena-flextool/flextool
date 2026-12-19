@@ -2093,7 +2093,8 @@ solver_config/                     Workspace solver options (highs.opt and
 templates/                         Example databases and project assets.
 tests/                             Test suite (single root; "Test layout").
 execution_tests/                   Spine Toolbox subprocess execution tests.
-tools/                             Developer tools (lp_snapshot.py, ...).
+tools/                             Developer tools (lp_snapshot.py and its
+                                     lp_snapshot_fixtures/, ...).
 docs/                              MkDocs site: docs/dev/ developer reference,
                                      the rest user-facing.
 .spinetoolbox/                     Spine Toolbox project integration.
@@ -2146,7 +2147,8 @@ folder map and the import direction. Below are the engine contracts other
 packages rely on.</p>
 <h4 id="output-writers-read-only-memory-one-run-per-work-folder">Output writers read only memory; one run per work folder</h4>
 <p>The output cascade has the same contract as the loader: every writer —
-<code>flextool/process_outputs/{read_highs_solution,handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py</code>
+<code>flextool/process_outputs/read_highs_solution/</code>,
+<code>flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py</code>
 and <code>engine/output/_writer.py</code> — sources its values from the sub-solve's
 <code>FlexData</code>, <code>FlexDataProvider</code> or <code>OutputWriterState</code> (cross-solve writer
 scratch: <code>divested</code>, <code>existing</code> / <code>invested</code>, <code>mirrors_written</code>,
@@ -2199,7 +2201,7 @@ sub-solve provider holds the scale its LP was built with, so a provider snapshot
 carries it. <code>--scale</code> is an optional override (an MPS built at another scale); a missing or header-only file is an
 error, never a silent default.</p>
 <h4 id="parameter-shapes-dt-broadcasting">Parameter shapes &amp; <code>(d,t)</code> broadcasting</h4>
-<p><code>engine/input/_param_shapes.py</code> is the authoritative resolver for how a DB-authored parameter maps onto the model
+<p><code>engine/input/_param_shapes/</code> is the authoritative resolver for how a DB-authored parameter maps onto the model
 axes. <strong>Never detect a parameter's period / time axis by column name.</strong> Spine writes a Map's index column under the
 author's <code>index_name</code>, defaulting to the silent <code>"x"</code> when unset — so a column-name check like <code>("t","time","step")</code>
 misclassifies a time series as a scalar and broadcasts it with a <code>how="cross"</code> Cartesian product against the full
@@ -2301,7 +2303,7 @@ reaching the generic broadcast raises.</p>
 <p>Not every DB read goes through <code>resolve_param_shape</code>. The <strong>per-entity cascades</strong> in <code>params/_derived/</code> /
 <code>_existing.py</code> / <code>_lifetime_inputs.py</code> read raw entity params (<code>source.parameter(...)</code>) and must detect the period
 axis themselves. The failure mode is the resolver's: spinedb_api's default <code>index_name</code> is the literal string
-<code>"x"</code> (real 2-D maps carry <code>index_name='x'</code>, see <code>_spinedb_reader._discover_index_cols</code>), so an
+<code>"x"</code> (real 2-D maps carry <code>index_name='x'</code>, see <code>_spinedb_reader._unroll._ValueUnroll._discover_index_cols</code>), so an
 <code>if "period" in cols</code> gate misfires and the code drops the row or collapses it via a downstream
 <code>.unique(subset=["e"], keep="last")</code> — for a <em>retiring</em> <code>existing</code> map (nameplate → 0 at expiry) that keeps the
 last period's <code>0</code>, defaulting <code>unitsize</code> to <code>1000</code> and making <code>existing_count = capacity / unitsize</code> a spurious
@@ -2376,8 +2378,8 @@ Spine DB the engine consumes.</p>
 <td>Self-describing Excel → Spine DB.</td>
 </tr>
 <tr>
-<td><code>write_old_flextool_to_db.py</code></td>
-<td>Old FlexTool data → Spine DB.</td>
+<td><code>write_old_flextool_to_db/</code> (package)</td>
+<td>Old FlexTool data → Spine DB (<code>import_old_flextool_xlsm</code>, sensitivities, import report).</td>
 </tr>
 <tr>
 <td><code>import_old_excel_input.json</code> / <code>import_excel_input.json</code></td>
@@ -2388,7 +2390,7 @@ Spine DB the engine consumes.</p>
 <h3 id="flextoolprocess_outputs-solution-parquet-downstream"><code>flextool/process_outputs/</code> — solution → parquet → downstream</h3>
 <p>Three-layer architecture:</p>
 <div class="highlight"><pre><span></span><code>Solution extraction (in-memory, from highspy.Highs):
-  read_highs_solution.py         VARIABLE_SPECS — variables, row duals,
+  read_highs_solution/           VARIABLE_SPECS (_specs.py) — variables, row duals,
                                  column duals harvested directly from
                                  the live solver instance.
 
@@ -2440,8 +2442,8 @@ saves precomputed <em>plot plans</em> (one parquet per result key) so the GUI's
 <td><code>PlotConfig</code>, <code>DIMENSION_RULES</code>, <code>PLOT_FIELD_NAMES</code>.</td>
 </tr>
 <tr>
-<td><code>plan.py</code></td>
-<td><code>compute_plot_plans_for_result</code>, <code>save_plot_plan</code>, <code>load_plot_plan</code> (with <code>schema_version</code> invalidation).</td>
+<td><code>plan/</code></td>
+<td><code>compute_plot_plans_for_result</code>, <code>save_plot_plan</code>, <code>load_plot_plan</code> (with <code>schema_version</code> invalidation); <code>_model</code> (the <code>PlotPlan</code> dataclass, save / load), <code>_selectors</code>, <code>_render</code> (<code>build_figure_from_plan</code>), <code>_time_plan</code> / <code>_bar_plan</code> (the planners), <code>_compute</code> (per result).</td>
 </tr>
 <tr>
 <td><code>plot_lines.py</code></td>
@@ -2533,8 +2535,8 @@ renders comparison plots.</p>
 <td><code>SheetSpec</code>, <code>build_sheet_specs()</code>.</td>
 </tr>
 <tr>
-<td><code>excel_writer.py</code></td>
-<td>Sheet writers (periodic, time-series, ...).</td>
+<td><code>excel_writer/</code></td>
+<td>Sheet writers, one module per layout (<code>_constant</code>, <code>_periodic</code>, <code>_transposed</code>, <code>_ladder</code>, <code>_meta_sheets</code>), the v2 metadata (<code>_v2_metadata</code>) and shared value helpers (<code>_common</code>).</td>
 </tr>
 <tr>
 <td><code>formatting.py</code></td>
@@ -2549,13 +2551,19 @@ renders comparison plots.</p>
 <h3 id="flextoolgui-tkinter-desktop-application"><code>flextool/gui/</code> — Tkinter desktop application</h3>
 <p>Spawns CLI commands as subprocesses; never imports the engine directly.</p>
 <div class="highlight"><pre><span></span><code>__main__.py                      Entry point → MainWindow.
-main_window.py                   MainWindow (tkinter.Tk root).
+main_window/                     MainWindow (tkinter.Tk root): __init__ builds the widgets; one mixin
+                                 per topic (_startup, _project, _settings, _trees, _source_tree,
+                                 _source_actions, _conversion, _scenario_lists, _execution, _outputs);
+                                 _helpers holds the shared constants.
 project_utils.py                 Create / list / rename projects.
 settings_io.py                   Load / save GlobalSettings + ProjectSettings.
 data_models.py                   Settings + ScenarioInfo dataclasses.
 input_sources.py                 InputSourceManager (file selection).
 scenario_lists.py                Available / executed scenario managers.
-execution_manager.py             ExecutionManager (threaded subprocess pool).
+execution_manager/               ExecutionManager (threaded subprocess pool): __init__ holds the queue,
+                                 scheduler, workers and controls; _jobs the job model; _memory_guard the
+                                 subprocess wrap, warmed detection and MemoryWatchdog; _aux_stop stops an
+                                 auxiliary job; _commands (mixin) the run and comparison command lines.
 execution_window.py              ExecutionWindow (progress).
 output_actions.py                Plot / export action wiring.
 output_log_window.py             Log display.
@@ -2563,7 +2571,10 @@ db_editor_integration.py         Spine DB editor launcher.
 db_version_check.py              Input-DB version validation + auto-upgrade.
 error_handling.py                safe_callback decorator.
 platform_utils.py                Platform-specific file/app opening.
-result_viewer.py                 ResultViewer (parquet → plot canvas).
+result_viewer/                   ResultViewer (parquet → plot canvas): __init__ builds the window and keeps
+                                 the scenario list, refresh and close; one mixin per topic (_layout,
+                                 _plot_tree, _variants, _navigation, _render, _view_state, _plot_load,
+                                 _comparison, _dispatch); _helpers holds the shared helpers.
 plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
 plot_config_reader.py            Plot-config YAML parser.
@@ -2573,6 +2584,8 @@ hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / scenario_
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
 dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
+dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml); _discovery
+                                 (mixin) seeds entities on open; _color_picker the colour dialog.
 dialogs/message_list_window.py   Non-modal message list window + MessageListController (indicator, auto-show).
 messages.py                      Tk-free message list core: specs, per-user store, MessageCenter.
 message_sources.py               The list's sources (W-0490, upgraded, unreadable, solver settings, update).
@@ -2658,7 +2671,7 @@ group and prepare sub-problems for the Benders solve mode (the filter-only
 <code>--region</code> CLI entry point that materialises one region's standalone input
 directory). The in-engine slicer used by the live Benders driver lives at
 <code>engine/solve/_region_filter/</code> (map in its <code>__init__.py</code>); the master + cut loop is in
-<code>engine/solve/_benders.py</code>.</p>
+<code>engine/solve/_benders/</code> (map in its <code>__init__.py</code>).</p>
 <h3 id="flextoolmodel_builder-and-flextoolrepresentative_periods"><code>flextool/model_builder/</code> and <code>flextool/representative_periods/</code></h3>
 <ul>
 <li><strong><code>model_builder</code></strong> — synthetic scenario generator used for benchmarking
@@ -2902,7 +2915,7 @@ sequential predecessor's), the realized timeline (running totals, end states, wi
 unit-commitment continuity rule and the recipe for a new handoff carrier are in
 <a href="../engine/#solve-to-solve-handoff">engine.md Solve-to-solve handoff</a>.</p>
 <h2 id="solution-extraction">Solution extraction</h2>
-<p><code>process_outputs.read_highs_solution.VARIABLE_SPECS</code> declares every
+<p><code>process_outputs.read_highs_solution._specs.VARIABLE_SPECS</code> declares every
 variable and dual to harvest from the live <code>highspy.Highs</code> instance:
 <code>v_flow</code>, <code>v_state</code>, <code>v_invest</code>, <code>v_divest</code>, <code>vq_*</code>, period / total /
 cumulative invest-cap duals, <code>co2_max_*</code> duals, the discount-factor-adjusted
@@ -2968,7 +2981,7 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
    <code>engine/solve/_acceptance.py</code> from the solver's diagnostics ("Solve acceptance"), not by the range report.
 6. <strong>Manual override.</strong> <code>--user-bound-scale N</code> (or <code>FLEXTOOL_USER_BOUND_SCALE</code>) pins Layer 3's bound-scale
    exponent and disables the auto-pick.
-7. <strong>Output un-scaling</strong> (<code>process_outputs/read_highs_solution.py</code>). Every <code>VariableSpec</code> carries an <code>unscale_by</code>
+7. <strong>Output un-scaling</strong> (<code>process_outputs/read_highs_solution/_extract.py</code>). Every <code>VariableSpec</code> carries an <code>unscale_by</code>
    field; the Layer 2 + Layer 3 reverse maps are applied in the writer so downstream consumers see absolute units
    regardless of which layers fired.</p>
 </li>

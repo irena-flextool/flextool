@@ -2132,7 +2132,7 @@ solving — useful for inspecting how the rewriter sees a given region.</p>
 <tbody>
 <tr>
 <td><code>solve_benders(data, *, ...)</code> — top-level entry</td>
-<td><code>flextool/engine/solve/_benders.py</code></td>
+<td><code>flextool/engine/solve/_benders/_loop.py</code> (the package <code>_benders/</code> re-exports it)</td>
 </tr>
 <tr>
 <td><code>BendersResult</code> — return type</td>
@@ -2147,8 +2147,24 @@ solving — useful for inspecting how the rewriter sees a given region.</p>
 <td><code>flextool/engine/output/_benders_slice.py</code></td>
 </tr>
 <tr>
-<td><code>Coupling</code>, <code>_build_arcs</code>, the master + cut loop</td>
-<td><code>flextool/engine/solve/_benders.py</code></td>
+<td><code>Coupling</code>, <code>_build_arcs</code></td>
+<td><code>flextool/engine/solve/_benders/_coupling.py</code></td>
+</tr>
+<tr>
+<td><code>_BendersMaster</code>, the cut row scale, the capacity clamp</td>
+<td><code>flextool/engine/solve/_benders/_master.py</code></td>
+</tr>
+<tr>
+<td>the cut loop around the coordinator (<code>_solve_benders_inner</code>)</td>
+<td><code>flextool/engine/solve/_benders/_loop.py</code></td>
+</tr>
+<tr>
+<td>region autoscale, <code>_Region</code>, the invest assembly</td>
+<td><code>flextool/engine/solve/_benders/_regions.py</code></td>
+</tr>
+<tr>
+<td>run options / env knobs; self-checks and failure messages</td>
+<td><code>flextool/engine/solve/_benders/_options.py</code>; <code>_diagnostics.py</code></td>
 </tr>
 <tr>
 <td><code>master_network_data</code> (network-only reduced FlexData for the master)</td>
@@ -2338,7 +2354,7 @@ others, so totals and costs are the LP's); a grep gate in the tests keeps
 direct reads out.  A coarse storage state is constant within its coarse
 step.  Coarse-node prices are the <code>nodeBalanceCoarse_eq</code> duals broadcast
 to the fine steps of each coarse step
-(<code>read_highs_solution._broadcast_block_node_duals</code>).</p>
+(<code>engine/output/_prices.node_prices</code>).</p>
 <h3 id="38-caveats">3.8 Caveats</h3>
 <ul>
 <li>A process with a delay keeps the solve's steps (its flow is shifted by

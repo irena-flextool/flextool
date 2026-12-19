@@ -2833,7 +2833,10 @@ nor the chat (<code>tests/assistant/test_import_hygiene.py</code>).</p>
 <li><strong>Session</strong> (<code>session.py</code>): the agent loop — rounds of tool calls per question capped by level, tool calls under
   the process-wide tool lock, the history kept valid for every provider after a cut-off, refusal, stop or error;
   compaction points (every <code>compaction_every</code> questions, a context overflow, a rejected signature, a resume with
-  changed instructions) drop all provider data. <code>TurnWorker</code> runs turns in a daemon thread; a stop returns at once.</li>
+  changed instructions) drop all provider data. <code>TurnWorker</code> runs turns in a daemon thread; a stop returns at once.
+  Beside it: <code>_session_data.py</code> (the session's messages, limits and turn data types), <code>_session_history.py</code>
+  (the continuation note and <code>Keep:</code> line, earlier answers, <code>/new carry</code>, <code>repair_history</code>, asking again),
+  <code>_session_checkpoint.py</code> (the checkpoint as plain JSON and back).</li>
 <li><strong>Prompt</strong> (<code>prompt.py</code>): five byte-stable layers (core rules, orientation, documentation map, level text,
   front-end note) and the context block (project, input source, scenario) at the start of a user message; the
   agent connection's instructions reuse the same rules.</li>
@@ -2868,7 +2871,8 @@ nor the chat (<code>tests/assistant/test_import_hygiene.py</code>).</p>
 <li><strong>Data notice</strong> (<code>endpoint.py</code>): the route (loopback, local network, remote; the proxy; the forwarded host), the
   indicator line, and the notice a remote route needs before the first question. An acceptance is kept per
   preset, normalised address, proxy host, forwarded host and notice wording.</li>
-<li><strong>Terminal</strong> (<code>chat_cli.py</code>): the REPL (a terminal only) and <code>-q</code> (only the answer on stdout; exit codes 0 / 1 /
+<li><strong>Terminal</strong> (<code>chat_cli.py</code>; its texts, streams and renderer in <code>_chat_terminal.py</code>, the provider choice and
+  interactive setup in <code>_chat_setup.py</code>): the REPL (a terminal only) and <code>-q</code> (only the answer on stdout; exit codes 0 / 1 /
   2 / 3 / 130). The question and the probe run in daemon threads, so Ctrl-C stops them at once. The banner gives the
   level and why (<code>level_lines</code>); <code>/context</code> the window, the result cap and the compaction rhythm of the session's
   budget; <code>--free-tier on|off|auto</code> overrides <code>settings.free_tier</code> for the session.</li>

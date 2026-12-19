@@ -3038,7 +3038,23 @@ release time or when the levels change. It never runs in CI, and pytest never co
 <tbody>
 <tr>
 <td><code>tools/assistant_eval.py</code></td>
-<td>the command line: <code>build</code>, <code>run</code>, <code>grade-ai</code>, <code>review</code>, <code>summary</code>, <code>calibrate</code></td>
+<td>the command line: <code>build</code>, <code>run</code>, <code>grade-ai</code>, <code>review</code>, <code>summary</code>, <code>calibrate</code>; <code>summary</code> itself</td>
+</tr>
+<tr>
+<td><code>tools/assistant_eval_cells.py</code></td>
+<td>the shared constants and refusals, <code>build</code> and the project marker, the records of a results folder</td>
+</tr>
+<tr>
+<td><code>tools/assistant_eval_run.py</code></td>
+<td><code>run</code>: the level settings, one cell, its checkpoint, <code>--skip</code> / <code>--unskip</code></td>
+</tr>
+<tr>
+<td><code>tools/assistant_eval_grading.py</code></td>
+<td><code>grade-ai</code>: the grading folder, the API route and the file route</td>
+</tr>
+<tr>
+<td><code>tools/assistant_eval_review.py</code></td>
+<td><code>review</code>: the owner's verdicts in the terminal or markdown files, the helpfulness review</td>
 </tr>
 <tr>
 <td><code>tools/assistant_eval_scoring.py</code></td>
@@ -3484,7 +3500,7 @@ and refuses a file with older lines.</p>
 round each class has only a few cells, so these tables are evidence for the owner's review, not decisions.</p>
 <h2 id="the-answer-key">The answer key</h2>
 <p>The oracle writes the key from <code>tests/fixtures/tests.json</code>, <code>tests/assistant/grounding_projects.py</code>, the user
-docs, <code>flextool/process_outputs/_output_meta.py</code> and the model's equation headers. It never runs FlexTool, the
+docs, <code>flextool/process_outputs/_output_meta/</code> and the model's equation headers. It never runs FlexTool, the
 tools or the runner. Every value has a <code>derivation</code>.</p>
 <p>The format is in the docstring of <code>tools/assistant_eval_scoring.py</code>. A number taken from a result table carries
 that table's unit, and <code>tests/assistant/grounding/test_grounding_set_consistency.py</code> checks this. A disputed value

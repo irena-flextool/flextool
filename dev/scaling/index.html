@@ -3272,7 +3272,7 @@ parameter was <strong>removed</strong>; row scaling is now controlled by the
 the autoscaler. Every solve emits <code>p_use_row_scaling=0</code> by default, so
 the legacy family is off unless forced via the
 <code>FLEXTOOL_FORCE_ROW_SCALING</code> test hook. Output un-scaling is wired into
-<code>process_outputs/read_highs_solution.py</code> either way.</p>
+<code>process_outputs/read_highs_solution/_extract.py</code> either way.</p>
 <h2 id="input-values-are-not-rounded">Input values are not rounded</h2>
 <p>FlexTool passes every input value to the model at full double
 precision; nothing rounds parameter values before the LP is built.

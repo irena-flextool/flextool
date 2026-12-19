@@ -3620,39 +3620,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#eq-connection_reserve_up-connection_reserve_down" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_up / connection_reserve_down
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#eq-connection_reserve_updown_online_linearinteger" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_{up,down}_online_{linear,integer}
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#eq-connection_reserve_updown_exact" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_{up,down}_exact
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#eq-reserve_storage_up_floor" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -4155,6 +4122,56 @@
     <span class="md-ellipsis">
       
         VAR. vq_constraint_above_period_total, vq_constraint_below_period_total
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connection-reserve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection reserve
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connection reserve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_up-connection_reserve_down" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_up / connection_reserve_down
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_updown_online_linearinteger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_{up,down}_online_{linear,integer}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_updown_exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_{up,down}_exact
       
     </span>
   </a>
@@ -7532,39 +7549,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#eq-connection_reserve_up-connection_reserve_down" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_up / connection_reserve_down
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#eq-connection_reserve_updown_online_linearinteger" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_{up,down}_online_{linear,integer}
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
-  <a href="#eq-connection_reserve_updown_exact" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        EQ. connection_reserve_{up,down}_exact
-      
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#eq-reserve_storage_up_floor" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -8067,6 +8051,56 @@
     <span class="md-ellipsis">
       
         VAR. vq_constraint_above_period_total, vq_constraint_below_period_total
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connection-reserve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connection reserve
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connection reserve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_up-connection_reserve_down" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_up / connection_reserve_down
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_updown_online_linearinteger" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_{up,down}_online_{linear,integer}
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#eq-connection_reserve_updown_exact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        EQ. connection_reserve_{up,down}_exact
       
     </span>
   </a>
@@ -8939,7 +8973,7 @@ retired[n,d] · state_unitsize[n]  ≤  pre_existing[n,d] − retired_carried[n,
   its period's realized history (the realization solve's carry)
 </code></pre></div>
 <p>Caps the annualised CO2 emissions of a group in each period (tonnes per year): dividing by period_share, the LHS is the emissions of the solve's own steps of d annualised over their hours. The RHS (_co2_period_cap_with_carry) is this period's remaining budget as of this roll: f_d_k[d] (1 outside rolling / chained solves) is the cumulative share of d's hours reached by the end of this roll's horizon, and the realized carrier (0 on the first solve of a chain) is what earlier rolls / solves already emitted for this exact period, net of removal credits (#19) — never negative by construction for a hard cap (#38, Q22; see the helper's own docstring; with a compliance fee a realized overshoot can make it negative, and the priced deviation keeps the row feasible).  Emissions come from the fuel that processes draw from the group's nodes when it carries a CO2-emitting commodity c, measured as in co2_price_eff (_eff_fuel_input): on eff processes the output flow times slope plus, for min_load_efficiency units (linear and integer v_online), the section fuel of the units online. noEff processes take neither slope nor section (applying them would over-count).  The removal term (#19, Q14) subtracts flows into the same group's node(s) — e.g. DAC/BECCS — unsplit, no slope, same measure as flow_to_co2_priced; it only loosens the cap, never tightens it. Path rows (split realization roll, d_period_path): the row of a branch period p_f sums the cells of its base period p (the jump) and of p_f (the tail), each at its own w; p has no row.  f_d_k[p_f] counts the jump hours, so the RHS is the path's budget. A compliance fee makes the cap's above side priced (model/_priced_limits): the deviation is in tonnes per year of the part of the period reached (the cap's unit, scaled by f_d_k like the cap), so a ladder's tiers are the same rate in every roll; with the carry it is the projected excess of the period so far.</p>
-<p>Source: <code>flextool/engine/model/core/_co2.py:89</code> (<code>_eq_co2_max_period</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_co2.py:90</code> (<code>_eq_co2_max_period</code>)</p>
 <h3 id="eq-co2_max_total_path">EQ. <code>co2_max_total[_path]</code></h3>
 <p>Names: <code>co2_max_total</code>, <code>co2_max_total_path</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{(p,s,k,c,g) ∈ flow_from_co2_capped_total, d∈D(leaf),t}
@@ -8967,21 +9001,21 @@ retired[n,d] · state_unitsize[n]  ≤  pre_existing[n,d] − retired_carried[n,
   every solve that realizes a part of it (no H_before there)
 </code></pre></div>
 <p>Caps the CO2 emissions of a group over the horizon the solve represents (tonnes): each period's annualised emissions (as in co2_max_period, section fuel included) times the years the period represents, summed over the periods — the measure of the model CO2 output.  years_represented is not discounted.  The RHS (_co2_total_cap_with_carry) is the remaining budget as of this roll: without it, each solve of a chain and each roll of a rolling solve got the FULL cap again for only its own periods / window, over-allowing roughly by the number of rolls / chained solves (#38) — fixed the same way the commodity ladder's cumulative tier cap was (#89/#143): horizon_fraction_reached scales the fixed whole-horizon budget down to what's allocated so far, and the realized carrier (0 on the first solve of a chain) — net of removal credits (#19), weighted like the LHS (R_rep, not physical tonnes: a realized step counts years_represented / period_share times its tonnes, as it did in the row of the solve that realized it) — is subtracted; never negative by construction for a hard cap (with a compliance fee a realized overshoot can make it negative, and the priced deviation keeps the row feasible). The removal term (#19, Q14) mirrors co2_max_period's: flows into the same group's node(s), unsplit, no slope; it only loosens the cap. A compliance fee makes the above side priced: the deviation in tonnes over the horizon (the cap's unit), scaled by horizon_fraction_reached like the cap, one per row (per leaf under recourse). _path (Q16, #52): under recourse every forecast branch got its own copy of the whole-horizon budget summed into ONE row, letting N branches spend N× the cap between them (the stochastic fan is parallel futures, not N consecutive years).  One row per (g, leaf) fixes it: the LHS sums only the leaf's own periods (shared pre-reveal trunk periods belong to every leaf, same as the invest/divest _path families); the RHS is the SAME remaining whole-horizon budget repeated per leaf (horizon_fraction_reached and the realized carry are chain-wide, not per-branch quantities — the carry is kept exactly as _co2_total_cap_with_carry computes it, same as the entity/group total-cap _path families reuse their own bare cap per leaf).</p>
-<p>Source: <code>flextool/engine/model/core/_co2.py:300</code> (<code>_eq_co2_max_total</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_co2.py:301</code> (<code>_eq_co2_max_total</code>)</p>
 <h3 id="var-vq_co2_max_period">VAR. <code>vq_co2_max_period</code></h3>
 <div class="highlight"><pre><span></span><code>vq_co2_max_period[g,tier,d] ∈ [0, quantity[g,d,tier]]
   ∀ (g,d) a row of co2_max_period with fee_above_co2_max_period in d, tier its fee's tiers (a constant or period
   fee: one unlimited tier "1"; quantity inf: no upper bound)
 </code></pre></div>
 <p>The annual CO2 emissions of the group above its cap, tCO2/a of the part of the period reached (f_d_k[d] of it counts in the row), split into the tiers of the fee ladder.</p>
-<p>Source: <code>flextool/engine/model/core/_co2.py:432</code> (<code>_co2_fee_term</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_co2.py:433</code> (<code>_co2_fee_term</code>)</p>
 <h3 id="var-vq_co2_max_total-vq_co2_max_total_path">VAR. <code>vq_co2_max_total, vq_co2_max_total_path</code></h3>
 <p>Names: <code>vq_co2_max_total</code>, <code>vq_co2_max_total_path</code></p>
 <div class="highlight"><pre><span></span><code>vq_co2_max_total[g,tier], vq_co2_max_total_path[g,leaf,tier] ∈ [0, quantity[g,tier]]
   ∀ g (g, leaf) a row of co2_max_total[_path] with fee_above_co2_max_total
 </code></pre></div>
 <p>The CO2 emissions over the horizon above the cap, tCO2 of the whole horizon (horizon_fraction_reached of it counts in the row).</p>
-<p>Source: <code>flextool/engine/model/core/_co2.py:439</code> (<code>_co2_fee_term</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_co2.py:440</code> (<code>_co2_fee_term</code>)</p>
 <h3 id="obj-co2_fee">OBJ. <code>co2_fee</code></h3>
 <div class="highlight"><pre><span></span><code>+ Σ_{(g,tier,d)} vq_co2_max_period[g,tier,d] · fee_above_co2_max_period[g,d,tier] · f_d_k[d] · inflation_op[d]
                                                                                  · bw[d]
@@ -8992,7 +9026,7 @@ retired[n,d] · state_unitsize[n]  ≤  pre_existing[n,d] − retired_carried[n,
   P_row = min_{d∈D} bw[d] (the leaf's probability);  bw = pd_branch_weight[d], 1 where it has no row
 </code></pre></div>
 <p>The compliance fee [CUR/tCO2] of each tier of the excess.  A period row's excess [tCO2/a of the part reached] times f_d_k is the annual excess so far, priced as a year's cost of the period discounted like operations (a rolling solve's roll prices the excess projected for the period so far; the cost tables report the settled one).  A total row's excess [tCO2 over the horizon] is spread over its periods by their represented years.</p>
-<p>Source: <code>flextool/engine/model/core/_co2.py:525</code> (<code>objective_terms</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_co2.py:522</code> (<code>objective_terms</code>)</p>
 <h3 id="eq-process_constraint_equalless_thangreater_than_period-process_constraint_less_than_period_with_fee_below-process_constraint_greater_than_period_with_fee_above">EQ. <code>process_constraint_{equal,less_than,greater_than}[_period], process_constraint_less_than[_period]_with_fee_below, process_constraint_greater_than[_period]_with_fee_above</code></h3>
 <p>Names: <code>process_constraint_equal</code>, <code>process_constraint_equal_period</code>, <code>process_constraint_less_than</code>, <code>process_constraint_less_than_period</code>, <code>process_constraint_greater_than</code>, <code>process_constraint_greater_than_period</code>, <code>process_constraint_less_than_with_fee_below</code>, <code>process_constraint_less_than_period_with_fee_below</code>, <code>process_constraint_greater_than_with_fee_above</code>, <code>process_constraint_greater_than_period_with_fee_above</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{(p,s,k) ∈ flow_constraint[cn]} v_flow[p,s,k,d,t]·unitsize[p]·flow_coef[p,s,k,cn]
@@ -9029,7 +9063,7 @@ where, for e a process p (us = unitsize, existing = capacity = existing_count·u
     end of life, _extend: capacity, never in inv or con)
 </code></pre></div>
 <p>A linear constraint authored by the user over flows (MW), storage states (MWh) and capacities.  The invested term is the capacity that comes online in d (an investment decided in o with a construction lead time comes online in c(o); without one c(o) = o and inv[e,d] = v_invest[e,d]·us[e]); the in-construction term is the capacity decided but not yet online (zero without a lead time); the retired term counts the retirements of d; pre is the capacity in service at the start of d (existing plus earlier investments still alive, minus earlier retirements, also those of the same solve: a single solve and a chain of solves give the same row); cap is the capacity in service in d, the measure of maxFlow and the cumulative-capacity rows.  cap = pre + inv − retired, with or without a lead time.  carried_* are the investments earlier solves of a chain decided with a lead time (constants; existing holds them from their start of operation, so pre subtracts the part coming online in d). flow_coef[p,s,k,cn] is the sum of the constraint_flow_coeff of (p, s) and (p, k): a connection's coefficient at either end lands on both its arcs, so a two-variable connection counts by coef·(forward + reverse).  A one-variable two-way arc (no_losses_no_variable_cost, DC power flow; signed flow = v_flow − v_flow_back) gives its reverse flow v_flow_back the same coefficient: the same row for every transfer method (_user_constraint_flow_terms).  A built-in storage's connection (connection__coeff_sink) takes only the coefficient of (p, k): its charge (into S|state) and its discharge (into its node) are counted apart. The online term counts the units online (of unitsize) in each step; whole units with startup_method integer, continuous with linear.  v_online is the variable of the process's UC class (v_online_linear / v_online_integer). Terms without data are absent.  The existing-capacity terms are constants and enter as Param terms. A constraint without flow, state and online terms is the same in every step of a period, so it gets one row per period (the _period family) instead of one per step.  The constraint axis is cn (c is the commodity axis).  Dims: flow, state and online terms (cn, d, t); every capacity term (cn, d), broadcast over t on the per-step rows.  A row whose terms all vanish in the solve (its entities have no flow, state, investment or retirement there) is left out: a configuration error when the remaining existing-capacity constant sense constant cannot hold, else a warning naming the constraint. Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic). Row rule (coarse steps): a per-step constraint whose flow and online terms are all on coarse processes and whose state terms are on coarse nodes gets one row per coarse step, process_constraint_*_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr); its coefficients are constant, so it is the per-step row itself on one flow per step (the units online of a coarse process are one level per coarse step).  A constraint with a fine flow, online or state term keeps its rows per solve step and reads the coarse flows and units online at their constant value.</p>
-<p>Source: <code>flextool/engine/model/core/_user_constraints.py:62</code> (<code>_eq_user_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_user_constraints.py:63</code> (<code>_eq_user_constraints</code>)</p>
 <h3 id="eq-process_constraint_equalless_thangreater_than_period_total-process_constraint_less_than_period_total_with_fee_below-process_constraint_greater_than_period_total_with_fee_above">EQ. <code>process_constraint_{equal,less_than,greater_than}_period_total, process_constraint_less_than_period_total_with_fee_below, process_constraint_greater_than_period_total_with_fee_above</code></h3>
 <p>Names: <code>process_constraint_equal_period_total</code>, <code>process_constraint_less_than_period_total</code>, <code>process_constraint_greater_than_period_total</code>, <code>process_constraint_less_than_period_total_with_fee_below</code>, <code>process_constraint_greater_than_period_total_with_fee_above</code></p>
 <div class="highlight"><pre><span></span><code>Σ_t w[d,t]·( Σ_{(p,s,k) ∈ flow_constraint[cn]} v_flow[p,s,k,d,t]·unitsize[p]·flow_coef[p,s,k,cn]
@@ -9057,7 +9091,7 @@ inv, con, pre, cap, us, the v_flow_back term and the existing / carried constant
 (_eq_user_constraints).
 </code></pre></div>
 <p>One row per period over the period's time-integrated, annualised terms (per year: flows in MWh, units online in unit-hours, the constant in the constraint's unit per year), the weighting of co2_max_period.  H is the number of hours the period's modelled steps stand for in a year (8760 for a full year, also with representative periods, whose weights are normalised); computed, not 8760, so a roll window or a varying step duration gets its own.  Every capacity term, and the existing / carried capacity constants, are multiplied by H: each term is its per-step quantity integrated over the period, so a coefficient keeps its per-step meaning (flow − 0.3·capacity ≤ 0 caps the annual capacity factor at 0.3).  State terms are rejected by the reader (a state summed over steps is not an energy).  A solve that holds a period in part (a roll, its look-ahead part, a solve of a chain that splits the period) writes the row for the part reached by the end of its horizon, less what earlier rolls and solves realized (the co2_max_period / cumulative-flow carry): the constant pro rata to the hours reached (f), the realized terms R a constant, the capacity terms over the hours of its own steps and of the realized ones; a priced deviation is per year of the part reached (× f, as co2_max_period).  A whole period without history (f = 1, R = Hr = 0) is the plain row; f, R and Hr enter only where they differ from that, so such a row is unchanged.  Stochastic branch periods are their own d (no probability weight: each forecast meets the limit).  Coarse flows and units online enter through their alias on the fine steps (exact: Σ_t v·Δt).  Dims: flow and online terms (cn, d, t) summed over t; capacity terms and constants (cn, d).</p>
-<p>Source: <code>flextool/engine/model/core/_user_constraints.py:465</code> (<code>_eq_user_constraints_period_total</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_user_constraints.py:466</code> (<code>_eq_user_constraints_period_total</code>)</p>
 <h3 id="obj-user_constraint_fee">OBJ. <code>user_constraint_fee</code></h3>
 <div class="highlight"><pre><span></span><code>+ Σ_{(cn,tier,d,t)} vq_constraint_{above,below}[cn,tier,d,t] · fee_{above,below}[cn,d,(t),tier] · w_op[d,t]
 + Σ_{(cn,tier,d)} vq_constraint_{above,below}_period[_total][cn,tier,d] · fee_{above,below}[cn,d,tier]
@@ -9069,7 +9103,7 @@ inv, con, pre, cap, us, the v_flow_back term and the existing / carried constant
     that part, as co2_max_period's)
 </code></pre></div>
 <p>The compliance fee [CUR per unit of the constraint] of each tier of the deviation: per hour on a row per time step (weighted like an operating cost), per year on a per-period row (an annualised period_total row, or a row of capacity terms only), discounted like operations; a stochastic branch period pays it with its probability.  A coarse row's deviation is a level over its coarse step, priced on every fine step.</p>
-<p>Source: <code>flextool/engine/model/core/_user_constraints.py:747</code> (<code>_obj_user_constraint_fees</code>)</p>
+<p>Source: <code>flextool/engine/model/core/_user_constraints.py:748</code> (<code>_obj_user_constraint_fees</code>)</p>
 <h3 id="eq-maxstate">EQ. <code>maxState</code></h3>
 <div class="highlight"><pre><span></span><code>v_state[n,d,t] + retired[n,d]
   − invested[n,d]  ≤  state_upper[n,d]
@@ -10073,31 +10107,31 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   a roll of a rolling solve: a roll builds no investment, so it has no capacity margin
 </code></pre></div>
 <p>Capacity margin shortfall of group g in period d, as a fraction of group_capacity_for_scaling: MW = vq_capacity_margin · group_capacity_for_scaling[g,d].</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:279</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:269</code> (<code>add_variables</code>)</p>
 <h3 id="var-v_capacity_margin_slack_energy">VAR. <code>v_capacity_margin_slack_energy</code></h3>
 <div class="highlight"><pre><span></span><code>v_capacity_margin_slack_energy[s,d] ≥ 0   ∀ s ∈ ∪_g S(g), d ∈ D_inv
   S(g) = the storage nodes with an upward balance slack that feed N(g) (capacity_margin_storage_slack_nodes)
 </code></pre></div>
 <p>The energy the upward balance slack of storage node s makes in period d, MWh (capacityMargin_slack_energy). The capacity margin takes it back, so slack energy cannot pose as storage delivery.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:291</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:281</code> (<code>add_variables</code>)</p>
 <h3 id="var-vq_inertia">VAR. <code>vq_inertia</code></h3>
 <div class="highlight"><pre><span></span><code>vq_inertia[g,d,t] ≥ 0   ∀ g ∈ groupInertia, (d,t) ∈ dt
 </code></pre></div>
 <p>Inertia shortfall of group g, as a fraction of its inertia limit: MWs = vq_inertia · inertia_limit[g,d,t].</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:303</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:293</code> (<code>add_variables</code>)</p>
 <h3 id="var-vq_inertia-vq_non_synchronous-coarse-rows">VAR. <code>vq_inertia, vq_non_synchronous (coarse rows)</code></h3>
 <p>Names: <code>vq_inertia</code>, <code>vq_non_synchronous</code></p>
 <div class="highlight"><pre><span></span><code>vq[g,d,b] ≥ 0   ∀ g whose inertia / non-synchronous row is averaged over coarse steps (the row rule), (d,b)
   the coarse steps of its row (b = the step's first fine step)
 </code></pre></div>
 <p>One shortfall per coarse step, held over its fine steps (a level, _coarse_flows.alias), as the row it relaxes.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:308</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:298</code> (<code>add_variables</code>)</p>
 <h3 id="var-vq_non_synchronous">VAR. <code>vq_non_synchronous</code></h3>
 <div class="highlight"><pre><span></span><code>vq_non_synchronous[g,d,t] ≥ 0   ∀ (g,d,t) ∈ non_sync_rows = groupNonSync × dt, without the steps whose
   non_synchronous_limit is inf (no limit there)
 </code></pre></div>
 <p>Non-synchronous infeed of group g above its allowed share, as a fraction of group_capacity_for_scaling: MW = vq_non_synchronous · group_capacity_for_scaling[g,d].</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:318</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:308</code> (<code>add_variables</code>)</p>
 <h3 id="eq-capacitymargin">EQ. <code>capacityMargin</code></h3>
 <div class="highlight"><pre><span></span><code>Σ_{(p,s,k) ∈ K(g)} (Σ_{d′} v_invest_p[p,d′] − Σ_{d′} v_divest_p[p,d′]) · unitsize[p] · κ[g,p,s,k,d,t] · icap[g,d]
   + Σ_{n ∈ N(g)} B¬FV[g,n,d,t] · icap[g,d]
@@ -10141,13 +10175,13 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
 <div class="highlight"><pre><span></span><code>  Σ_{K} (counted capacity − flow into N(g)) + vq ≥ M + Σ_n q_up − (slack energy of S(g)) / Δt:
 </code></pre></div>
 <p>only firm and VRE headroom holds the margin.  Each counted capacity bounds the unit's dispatch into N(g) (maxFlow, profile_flow_*, maxOutputSum), so the headroom is never negative.  Storage-backed units, imports, exports and the group's own consumption count by their flow: imports and storage help by displacing firm output, exports add to the requirement.  Energy dumped with vq_state_down does not count, and neither does energy that a storage node's balance slack makes (it could be stored and sent at the binding step).  Lines and lossy converters inside g are left out, so their losses are not part of the requirement and shedding the demand behind them cannot lower it: unserved energy (q_up) leaves the row unchanged where counted capacity served it, and is priced once, by penalty_up.  Units fed from fuel or commodity nodes count at capacity: the fuel is assumed to last through the peak.  Existing capacity is a constant and moves to the right-hand side. The row is scaled by icap, which makes the slack a fraction of group_capacity_for_scaling. Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic). Row rule (coarse steps): a group whose flow members (the processes of B¬FV) are all coarse processes gets one row per coarse step, capacityMargin_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr): availability, the profile, the inflow and the slope act through their step means, so the margin covers the step-mean demand, not its peak (named in the coarse-flow behaviour notice). Otherwise the rows stay per solve step.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:731</code> (<code>_eq_capacity_margin</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:721</code> (<code>_eq_capacity_margin</code>)</p>
 <h3 id="eq-capacitymargin_slack_energy">EQ. <code>capacityMargin_slack_energy</code></h3>
 <div class="highlight"><pre><span></span><code>v_capacity_margin_slack_energy[s,d] = Σ_{t : (d,t) ∈ dt} vq_state_up[s,d,t] · Δt[d,t]
   ∀ (s,d) of v_capacity_margin_slack_energy
 </code></pre></div>
 <p>The energy made by storage node s's upward balance slack over the period's steps.  Energy made at any step can be stored and sent into the group at the binding step, so the capacityMargin row takes back the whole period's slack energy, in MW at its own step (÷ Δt): one variable per (s,d) keeps the rows sparse.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:925</code> (<code>_eq_slack_energy</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:915</code> (<code>_eq_slack_energy</code>)</p>
 <h3 id="eq-inertia_constraint">EQ. <code>inertia_constraint</code></h3>
 <div class="highlight"><pre><span></span><code>Σ_{side ∈ {source, sink}} Σ_{(p,s,k) ∈ arcs_side(g)} x[p,·,d,t] · inertia_constant[p,side] · unitsize[p]
   + vq_inertia[g,d,t] · inertia_limit[g,d,t]
@@ -10161,7 +10195,7 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   x = v_online[p,d,t] for p ∈ process_online (linear or integer), else v_flow[p,s,k,d,t]
 </code></pre></div>
 <p>Synchronous machines connected to the group's nodes supply inertia (MWs) in proportion to the units online, or to their flow when they have no online variable; the shortfall is penalised.  The slack is a fraction of the limit. Row rule (coarse steps): a group whose inertia providers are all coarse processes gets one row per coarse step, inertia_constraint_coarse = the row's mean over the step (_coarse_flows.add_cstr), on one slack per step; the limit enters as its Δt-weighted step mean, and a limit that varies within a coarse step is named in the coarse-flow behaviour notice.  Otherwise per solve step.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:1350</code> (<code>_eq_inertia</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:1027</code> (<code>_eq_inertia</code>)</p>
 <h3 id="eq-non_sync_constraint">EQ. <code>non_sync_constraint</code></h3>
 <div class="highlight"><pre><span></span><code>Σ_{(p,s,k) ∈ in_ns(g)} v_flow[p,s,k,d,t] · unitsize[p] · Δt[d,t] · icap[g,d]
   + Σ_{(p,s,k) ∈ back_in_ns(g)} v_flow_back[p,s,k,d,t] · unitsize[p] · σ[p,d,t] · Δt[d,t] · icap[g,d]
@@ -10191,7 +10225,7 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   inflow before the invest-solve energy margin
 </code></pre></div>
 <p>Non-synchronous infeed into the group (flagged unit arcs, DC connections, positive exogenous inflow) is at most ns_limit times the group's supply, measured as the energy its nodes deliver to processes, exports and the real demand (an energy margin does not count); the excess is penalised. Flows between nodes of the group are neither (inside).  The reverse flow of a one-variable / DC arc arrives at the arc's source (× slope on an arc of process_source_sink_eff) and leaves its sink, as in nodeBalance_eq.  The slack has no icap, which makes it a fraction of group_capacity_for_scaling.  slope already holds the sink/source coefficient ratio of multi-arc processes. Row rule (coarse steps): a group whose processes are all coarse gets one row per coarse step, non_sync_constraint_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr), on one slack per step: the non-synchronous share then holds for the step's energy, with the inflow, the slope and the limit through their step means (named in the coarse-flow behaviour notice).  Otherwise per solve step.</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:1421</code> (<code>_eq_non_sync</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:1098</code> (<code>_eq_non_sync</code>)</p>
 <h3 id="obj-inertia-non-synchronous-capacity-margin-slack">OBJ. <code>inertia / non-synchronous / capacity margin slack</code></h3>
 <p>Names: <code>inertia_penalty</code>, <code>non_synchronous_penalty</code>, <code>capacity_margin_penalty</code></p>
 <div class="highlight"><pre><span></span><code>+ Σ_{(g,d,t)} vq_inertia[g,d,t] · inertia_limit[g,d,t] · penalty_inertia[g,d] · w_op[d,t]
@@ -10202,32 +10236,32 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   bw = pd_branch_weight[d], 1 where it has no row (deterministic and pre-reveal periods)
 </code></pre></div>
 <p>Each slack is scaled back to physical units (MWs, MW) and priced per hour of operation.  The capacity margin is a planning quantity: it is priced once per period, weighted by pd_branch_weight, without step weights, and its penalty is authored in CUR/kW (× 1000 to CUR/MW).  In a stochastic fan each forecast branch period keeps its own slack and pays it with its probability.  The output layer (calc_slacks) reports the same costs for the realized periods (weight 1).</p>
-<p>Source: <code>flextool/engine/model/_group_slack.py:1567</code> (<code>objective_terms</code>)</p>
+<p>Source: <code>flextool/engine/model/_group_slack.py:1244</code> (<code>objective_terms</code>)</p>
 <h2 id="reserves">Reserves</h2>
 <p>Reserves: capacity held back from the energy market to cover a reserve requirement of a node group.</p>
 <h3 id="var-v_reserve">VAR. <code>v_reserve</code></h3>
 <div class="highlight"><pre><span></span><code>v_reserve[p,r,ud,n,d,t] ≥ 0   ∀ (p,r,ud,n,d,t) ∈ prundt
 </code></pre></div>
 <p>Reserve r in direction ud (up / down) that process p holds for node n, in units of unitsize like v_flow: MW = v_reserve · unitsize[p].</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:533</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:526</code> (<code>add_variables</code>)</p>
 <h3 id="var-v_reserve-coarse-processes">VAR. <code>v_reserve (coarse processes)</code></h3>
 <p>Names: <code>v_reserve</code></p>
 <div class="highlight"><pre><span></span><code>v_reserve[p,r,ud,n,d,b] ≥ 0   ∀ p ∈ processCoarse, (p,r,ud,n) of prundt, (d,b) the coarse steps of p
   (b = its first fine step b_first)
 </code></pre></div>
 <p>One reserve per coarse step, held over its fine steps (a level: b.v_reserve is indexed on every fine step, _coarse_flows.alias); the requirement rows still read it at every solve step.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:538</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:531</code> (<code>add_variables</code>)</p>
 <h3 id="var-vq_reserve">VAR. <code>vq_reserve</code></h3>
 <div class="highlight"><pre><span></span><code>0 ≤ vq_reserve[r,ud,g,d,t] ≤ 1   ∀ (r,ud,g) ∈ reserve_upDown_group, (d,t) ∈ dt
 </code></pre></div>
 <p>Shortfall of the reserve requirement of group g, as a fraction of the largest requirement: MW = vq_reserve · scale[r,ud,g,d,t] (reserve_shortfall_scale).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:547</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:540</code> (<code>add_variables</code>)</p>
 <h3 id="var-v_reserve_total">VAR. <code>v_reserve_total</code></h3>
 <div class="highlight"><pre><span></span><code>v_reserve_total[r,ud,g,d,t] ≥ 0   ∀ (r,ud,g) ∈ rug_total, (d,t) ∈ dt
   rug_total = (r,ud,g) with an n-1 row (in fail_g) and at least one provider in pruna_g
 </code></pre></div>
 <p>Reserve held for group g by all its providers, MW: at most reserve_sum (reserve_total_upper).  Lets each n-1 row subtract the failing process's own reserve instead of repeating every other provider, and replaces reserve_sum in the timeseries / dynamic rows of the same group.  No cost.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:556</code> (<code>add_variables</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:549</code> (<code>add_variables</code>)</p>
 <h3 id="eq-reservebalance_timeseries_eq">EQ. <code>reserveBalance_timeseries_eq</code></h3>
 <div class="highlight"><pre><span></span><code>reserve_sum[r,ud,g,d,t] + vq_term[r,ud,g,d,t]  ≥ reservation[r,ud,g,d,t]
   ∀ (r,ud,g) ∈ reserve_upDown_group_method_timeseries, (d,t) ∈ dt
@@ -10235,7 +10269,7 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
 </code></pre></div>
 <p>Reserve held for a group covers its authored reservation timeseries, or the shortfall is penalised.  RHS 0 when no reservation is authored. Reserve of every provider counts at full MW (no efficiency slope). A group that also has n-1 rows uses its total v_reserve_total: it is at most reserve_sum, enters only ≥ rows and has no cost, so the rows are equivalent (same optimal value for every right-hand side).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:707</code> (<code>add_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:685</code> (<code>add_constraints</code>)</p>
 <h3 id="eq-reservebalance_dynamic_eq">EQ. <code>reserveBalance_dynamic_eq</code></h3>
 <div class="highlight"><pre><span></span><code>reserve_sum[r,ud,g,d,t] + vq_term[r,ud,g,d,t]
   ≥ Σ_{(p,s,n) ∈ process_source_sink, (p,r,ud,n) ∈ irr_g} v_flow[p,s,n,d,t] · unitsize[p] · ratio[p,r,ud,n]
@@ -10260,7 +10294,7 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
 </code></pre></div>
 <p>The requirement grows with the flows into and out of the group's nodes (e.g. variable generation and consumption), in the upward and the downward rows alike: the ratio stands for the flow's variability, which can go either way (unlike large_failure, which is directional).  A flow out of a node counts as drawn from it, as in nodeBalance_eq: on an efficiency arc the input is v_flow · slope plus the min-load section (_drawn_terms).  The reverse flow of a one-variable (and DC) arc arrives at the arc's source and leaves its sink, as in nodeBalance_eq (lossless, no slope).  The group term adds the demand of the group's nodes (negative inflow only; a node with positive inflow does not count) times the group's ratio (group_demand_requirement).  RHS 0 when nothing drives it.  A group that also has n-1 rows uses v_reserve_total, as in the timeseries rows.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:732</code> (<code>add_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:710</code> (<code>add_constraints</code>)</p>
 <h3 id="eq-reservebalance_up_n_1_eq-reservebalance_down_n_1_eq">EQ. <code>reserveBalance_up_n_1_eq / reserveBalance_down_n_1_eq</code></h3>
 <p>Names: <code>reserveBalance_up_n_1_eq</code>, <code>reserveBalance_down_n_1_eq</code></p>
 <div class="highlight"><pre><span></span><code>v_reserve_total[r,ud,g,d,t]
@@ -10284,7 +10318,7 @@ v_flow[p,b,a,d,t] + Ū[p,b,a,d,t] · v_exact_forward[p,d,t]  ≤  Ū[p,b,a,d,t] 
   no row at the cells a market realization releases ((r,d,t) ∈ reserve_released_dt, _reserve_market)
 </code></pre></div>
 <p>Reserve covers the loss of each large process f separately (the largest failure binds): upward reserve the loss of its output into the group, downward reserve the loss of its consumption from the group.  The failing process's own reserve, at every node of the group, does not count: it is subtracted from the group total.  All rows of a group share vq_term, so the priced shortfall is the largest deficit.  The lost consumption is the flow the process draws from the node, as in nodeBalance_eq (output · slope plus the min-load section on an efficiency arc); a lost output counts at unitsize.  A one-variable (or DC) connection also fails while flowing backwards: its v_flow_back arrives at the arc's source and leaves its sink (lossless).  No row for a group without a failing process; a group without providers (or without reliability data) has no v_reserve_total term.  Nonzeros grow with providers + failing processes per group.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:816</code> (<code>add_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:794</code> (<code>add_constraints</code>)</p>
 <h3 id="eq-reserve_total_upper">EQ. <code>reserve_total_upper</code></h3>
 <div class="highlight"><pre><span></span><code>v_reserve_total[r,ud,g,d,t] − reserve_sum[r,ud,g,d,t]  ≤  0   ∀ (r,ud,g) ∈ rug_total, (d,t) ∈ dt
 v_reserve_total enters only ≥ requirement rows, with a positive sign,
@@ -10294,7 +10328,7 @@ reserve not counted) with v_reserve_total = reserve_sum, and the
 timeseries / dynamic rows of the group are those with reserve_sum.
 </code></pre></div>
 <p>This needs reserve_sum ≥ 0, which holds because providers have reliability &gt; 0 (process_reserve_upDown_node_active) and unitsize &gt; 0; otherwise v_reserve_total ≥ 0 would add a constraint.  When v_reserve_total &gt; 0, the magnitude of this row's dual is the sum of the duals of the group-step's rows that use v_reserve_total (opposite sign convention: ≤ row against ≥ rows).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:896</code> (<code>add_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:874</code> (<code>add_constraints</code>)</p>
 <h3 id="eq-reserve_process_upward-reserve_process_downward">EQ. <code>reserve_process_upward / reserve_process_downward</code></h3>
 <p>Names: <code>reserve_process_upward</code>, <code>reserve_process_downward</code></p>
 <div class="highlight"><pre><span></span><code>v_reserve[p,r,ud,n,d,t] − max_share[p,r,ud,n] · c[p,n,d,t] · invested[p,d]
@@ -10312,42 +10346,7 @@ timeseries / dynamic rows of the group are those with reserve_sum.
                                        conversion_flow_coeff = 0 inputs
 </code></pre></div>
 <p>A process holds at most max_share of the built capacity of its flow at that node as reserve (units of unitsize; built = existing + invested − retired, also for units with online variables).  At an input node the capacity is the input's (_input_capacity_factor).  max_share not authored → no reserve (RHS 0). Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:915</code> (<code>add_constraints</code>)</p>
-<h3 id="eq-connection_reserve_up-connection_reserve_down">EQ. <code>connection_reserve_up / connection_reserve_down</code></h3>
-<p>Names: <code>connection_reserve_up</code>, <code>connection_reserve_down</code></p>
-<div class="highlight"><pre><span></span><code>x_in[p,n,d,t] − s_out[p,n,d,t] · x_out[p,n,d,t] + Σ_r v_reserve[p,r,up,n,d,t]
-  − M_in · invested[p,d]
-  + M_in · retired[p,d]  ≤  C_in[p,n,d,t]   (up)
-x_out[p,n,d,t] − x_in[p,n,d,t] / s_out[p,n,d,t] + Σ_r v_reserve[p,r,down,n,d,t] / s_out[p,n,d,t]
-  − M_out · Σ v_invest_p[p,d′] + M_out · Σ v_divest_p[p,d′]  ≤  C_out[p,n,d,t]                         (down)
-  ∀ connection p (process_source_sink \ process_unit) with (p,r,ud,n,d,t) ∈ prundt, ud = up (down)
-  x_in  = flow of p arriving at n:  v_flow[p,m,n,d,t], or v_flow_back[p,n,m,d,t] of a one-variable / DC arc
-  x_out = flow of p leaving n (measured where it arrives):  v_flow[p,n,m,d,t], or v_flow_back[p,m,n,d,t]
-  s_out = slope[p,d,t] when x_out is v_flow on an arc of process_source_sink_eff, else 1 (power drawn at n per
-          unit of x_out)
-  C, M  = the channel arc's maxFlow (maxFlow_back) RHS and invest multiplier (b.flow_upper_rhs,
-          b.flow_cap_mult: capacity_max_coeff · availability · existing_count and coef · availability)
-  a channel p does not have contributes nothing (x = 0, C = 0, M = 0, s_out = 1)
-</code></pre></div>
-<p>Source: <code>flextool/engine/model/_reserve.py:1097</code> (<code>_add_connection_reserve_constraints</code>)</p>
-<h3 id="eq-connection_reserve_updown_online_linearinteger">EQ. <code>connection_reserve_{up,down}_online_{linear,integer}</code></h3>
-<p>Names: <code>connection_reserve_up_online_linear</code>, <code>connection_reserve_up_online_integer</code>, <code>connection_reserve_down_online_linear</code>, <code>connection_reserve_down_online_integer</code></p>
-<div class="highlight"><pre><span></span><code>  same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = capacity_max_coeff of the up row's
-  in-channel arc / the down row's out-channel arc; availability derates the built capacity, the row above)
-  ∀ rows above with p online and that channel present
-</code></pre></div>
-<p>Source: <code>flextool/engine/model/_reserve.py:1112</code> (<code>_add_connection_reserve_constraints</code>)</p>
-<h3 id="eq-connection_reserve_updown_exact">EQ. <code>connection_reserve_{up,down}_exact</code></h3>
-<p>Names: <code>connection_reserve_up_exact</code>, <code>connection_reserve_down_exact</code></p>
-<div class="highlight"><pre><span></span><code>  same LHS − Ū · v_exact_forward[p,d,t]  ≤  0     when that channel is the exact connection's forward arc
-  same LHS + Ū · v_exact_forward[p,d,t]  ≤  Ū     when it is the reverse arc
-  ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · capacity_max_coeff · availability of the arc
-</code></pre></div>
-<p>A coarse connection: each family as \&lt;family&gt;_coarse, the row's mean over each coarse step</p>
-<div class="highlight"><pre><span></span><code>  (_coarse_flows.add_cstr): one reserve and one flow per step under the step-mean capacity and availability.
-</code></pre></div>
-<p>A connection's reserve at a node is limited by its net position there: upward reserve by the free capacity into n plus the flow out of n it can stop, downward reserve by the flow into n it can stop plus the free capacity out of n (converted to power at n by the efficiency).  One row per capacity bound (built, online, exact direction) of the channel whose capacity the reserve uses, so each row holds one channel's capacity.  A one-way connection gets a floor at its sending node (upward reserve ≤ what it draws there) and its old capacity row at the receiving node; a one-variable connection's rows bound the reserve by its signed flow (C ∓ f).  Reserve at a node the connection does not link is 0.  maxFlow / maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units); the profile cap profile_flow_upper_limit keeps the connection's in-arc term (conservative: it does not count stopping the out-flow), except for a built-in storage's connection, whose net reserve within its charge or discharge profile has rows of its own (profile_flow_{upper,lower}_limit_reserve, core/_profiles.py). Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:1116</code> (<code>_add_connection_reserve_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:893</code> (<code>add_constraints</code>)</p>
 <h3 id="eq-reserve_storage_up_floor">EQ. <code>reserve_storage_up_floor</code></h3>
 <div class="highlight"><pre><span></span><code>v_state[n,d,t] · state_unitsize[n]
   − Σ_{(p,r,ud,nb,g) ∈ providers_up(n)} v_reserve[p,r,ud,nb,d,t] · unitsize[p] · duration[r,ud,g] · slope[p,d,t]
@@ -10357,7 +10356,7 @@ x_out[p,n,d,t] − x_in[p,n,d,t] / s_out[p,n,d,t] + Σ_r v_reserve[p,r,down,n,d,
     one-variable / DC connection whose arc runs nb → n (its reverse flow v_flow_back runs n → nb; slope 1)
 </code></pre></div>
 <p>Upward reserve from storage is backed by stored energy (MWh) for the reserve duration (hours); slope = 1/η converts output to energy drawn. Reliability is not applied: the energy matches the full committed MW. No slack: with v_reserve = 0 the row is v_state ≥ 0, so a provider that cannot sustain the duration commits less and the group pays the shortfall penalty.  Couples to the intra-period state v_state only, not to the representative-period state v_state_inter. Row rule: a storage node n whose state is coarse (constant within its coarse step, stateConstantCoarse_eq) and whose providers are all coarse processes gets one row per coarse step, reserve_storage_up_floor_coarse (the row's mean over the step of the providers' partition, _coarse_flows.add_cstr): the reserve, the state and the step-mean slope are then all one value per step.  Otherwise the row stays per solve step and reads a coarse provider's reserve at its constant value.  The same for reserve_storage_down_headroom.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:1490</code> (<code>_add_storage_energy_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:1195</code> (<code>_add_storage_energy_constraints</code>)</p>
 <h3 id="eq-reserve_storage_down_headroom">EQ. <code>reserve_storage_down_headroom</code></h3>
 <div class="highlight"><pre><span></span><code>v_state[n,d,t] · state_unitsize[n]
   + Σ_{(p,r,ud,nb,g) ∈ providers_down(n)} v_reserve[p,r,ud,nb,d,t] · unitsize[p] · duration[r,ud,g] / slope[p,d,t]
@@ -10369,13 +10368,13 @@ x_out[p,n,d,t] − x_in[p,n,d,t] / s_out[p,n,d,t] + Σ_r v_reserve[p,r,down,n,d,
     one-variable / DC connection whose arc runs n → nb (its reverse flow runs nb → n; slope 1)
 </code></pre></div>
 <p>Downward reserve into storage needs free storage capacity (MWh) for the reserve duration; 1/slope = η converts input to energy stored.  The capacity terms are those of maxState, in MWh.  Same notes as the floor. Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:1523</code> (<code>_add_storage_energy_constraints</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:1228</code> (<code>_add_storage_energy_constraints</code>)</p>
 <h3 id="obj-reserve-shortfall">OBJ. <code>reserve shortfall</code></h3>
 <p>Names: <code>reserve_shortfall_penalty</code></p>
 <div class="highlight"><pre><span></span><code>+ Σ_{(r,ud,g,d,t)} vq_reserve[r,ud,g,d,t] · scale[r,ud,g,d,t] · penalty_reserve[r,ud,g] · w_op[d,t]
 </code></pre></div>
 <p>Prices the shortfall in MW (vq_reserve · scale, the multiplier of the reserveBalance rows) per hour of operation.  penalty_reserve is the authored value, else the default (reserve_penalty).  w_op = b.op_factor.</p>
-<p>Source: <code>flextool/engine/model/_reserve.py:1583</code> (<code>objective_terms</code>)</p>
+<p>Source: <code>flextool/engine/model/_reserve.py:1288</code> (<code>objective_terms</code>)</p>
 <h2 id="reserves-in-the-stages-of-a-market-design-specsmarket_simulationdesignmd-4-reserve-m3specmd">Reserves in the stages of a market design (specs/market_simulation/design.md §4 "Reserve", m3/spec.md)</h2>
 <p>Reserves in the stages of a market design (specs/market_simulation/design.md §4 "Reserve", m3/spec.md).</p>
 <h3 id="eq-reserve_fix_eq">EQ. <code>reserve_fix_eq</code></h3>
@@ -10413,7 +10412,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   B = the (e,d) of cd_divest_built (_retire_built)
 </code></pre></div>
 <p>Forces a minimum capacity to come online or be retired in a period; the floor twin of max{Invest,Divest}_entity_period in model/core/_invest.py.  Capacity in MW (MWh for storage nodes).  Without a construction lead time c(o) = o: v_invest_p[p,d] · unitsize[p] ≥ invest_min_period[p,d] over ed_invest_period_set ∩ pd_invest_set.  With one, a period of an entity with a lead time where nothing can come online (no decision early enough in the solve) and the carried capacity is below the floor is a configuration error.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:263</code> (<code>_eq_min_entity_period</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:264</code> (<code>_eq_min_entity_period</code>)</p>
 <h3 id="eq-mininvest_entity_total_path_pn">EQ. <code>minInvest_entity_total_path_{p,n}</code></h3>
 <p>Names: <code>minInvest_entity_total_path_p</code>, <code>minInvest_entity_total_path_n</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{d ∈ D(leaf)} v_invest_p[p,d] · unitsize[p]  ≥  max(0, invest_min_total[p] − prior_inv[p])
@@ -10422,7 +10421,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   _n: the node analogue with v_invest_n and state_unitsize[n]
 </code></pre></div>
 <p>The part of the minimum not met by earlier solves of the chain must be met in this solve (Q3).  One row per entity over the chain horizon, replacing the old per-period "invested and still alive" row; the capacity in service is not read.  Always named _path, even with one scenario leaf: a single row summed over alternative branches would let one branch meet the minimum for all, so the per-leaf row shape is load-bearing, not cosmetic.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:322</code> (<code>_eq_min_invest_total</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:323</code> (<code>_eq_min_invest_total</code>)</p>
 <h3 id="eq-mindivest_entity_total_path_pn">EQ. <code>minDivest_entity_total_path_{p,n}</code></h3>
 <p>Names: <code>minDivest_entity_total_path_p</code>, <code>minDivest_entity_total_path_n</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{d ∈ D(leaf)} R_p[p,d] · unitsize[p]  ≥  max(0, divest_min_total[p] − prior_div[p])
@@ -10433,7 +10432,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   _n: the node analogue with v_divest_n and state_unitsize[n]
 </code></pre></div>
 <p>Forces the part of the minimum not retired by earlier solves of the chain to be retired in this solve (Q3).  Always named _path, for the same reason as minInvest.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:365</code> (<code>_eq_min_divest_total</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:366</code> (<code>_eq_min_divest_total</code>)</p>
 <h3 id="eq-maxmincumulative_capacity_pn">EQ. <code>{max,min}Cumulative_capacity_{p,n}</code></h3>
 <p>Names: <code>maxCumulative_capacity_p</code>, <code>maxCumulative_capacity_n</code>, <code>minCumulative_capacity_p</code>, <code>minCumulative_capacity_n</code></p>
 <div class="highlight"><pre><span></span><code>invested[p,d] · unitsize[p]
@@ -10448,7 +10447,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   _n: the node analogue with v_invest_n / v_divest_n and state_unitsize[n].
 </code></pre></div>
 <p>Keeps the capacity of an entity in a period (existing + invested and still alive − every retirement up to and including d, #29, processes and storage nodes) within its cumulative limits, MW (MWh for storage nodes).  Existing capacity is a constant on the right-hand side. Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:411</code> (<code>_eq_cumulative_capacity</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:412</code> (<code>_eq_cumulative_capacity</code>)</p>
 <h3 id="eq-maxmininvestdivestgroup_entity_period_pn">EQ. <code>{max,min}{Invest,Divest}Group_entity_period_{p,n}</code></h3>
 <p>Names: <code>maxInvestGroup_entity_period_p</code>, <code>maxInvestGroup_entity_period_n</code>, <code>maxDivestGroup_entity_period_p</code>, <code>maxDivestGroup_entity_period_n</code>, <code>minInvestGroup_entity_period_p</code>, <code>minInvestGroup_entity_period_n</code>, <code>minDivestGroup_entity_period_p</code>, <code>minDivestGroup_entity_period_n</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{p : (g,p) ∈ group_entity} v_invest_p[p,d] · unitsize[p]  ≤ group_invest_max_period[g,d]   (max…_p)
@@ -10466,7 +10465,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   time: the form above).
 </code></pre></div>
 <p>Bounds the capacity a group of entities builds or retires in one period, MW (MWh for storage nodes); processes and storage nodes of a group get separate rows.  Group retire_{max,min}_period is not a schema parameter, so the divest rows are reachable only with off-schema data.  Under recourse ``gd_invest_period`` / ``gd_divest_period`` list a group's own invest/divest period's branch periods too (#67); a branch period with no member actually invest/divest-eligible there (e.g. a branch's own 0 beating the anchor's cost, #82) gets no row, not a vacuous 0 ≥ a positive floor.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:509</code> (<code>_eq_group_entity_period</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:510</code> (<code>_eq_group_entity_period</code>)</p>
 <h3 id="eq-maxinvestgroup_entity_total_path_pn-mininvestgroup_entity_total_path_pn">EQ. <code>maxInvestGroup_entity_total[_path]_{p,n} / minInvestGroup_entity_total_path_{p,n}</code></h3>
 <p>Names: <code>maxInvestGroup_entity_total_p</code>, <code>maxInvestGroup_entity_total_n</code>, <code>maxInvestGroup_entity_total_path_p</code>, <code>maxInvestGroup_entity_total_path_n</code>, <code>minInvestGroup_entity_total_path_p</code>, <code>minInvestGroup_entity_total_path_n</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{p:(g,p)∈group_entity} Σ_{d∈D(leaf)} v_invest_p[p,d]·unitsize[p]
@@ -10482,7 +10481,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
     one branch meet the floor for every branch (Q3, same reason as the entity min side)
 </code></pre></div>
 <p>Changed from per-(g,d) "invested and still alive" rows to one row per group (per leaf); processes and storage nodes of a group get separate rows.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:640</code> (<code>_eq_group_invest_total</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:641</code> (<code>_eq_group_invest_total</code>)</p>
 <h3 id="eq-maxdivestgroup_entity_total_path_pn-mindivestgroup_entity_total_path_pn">EQ. <code>maxDivestGroup_entity_total[_path]_{p,n} / minDivestGroup_entity_total_path_{p,n}</code></h3>
 <p>Names: <code>maxDivestGroup_entity_total_p</code>, <code>maxDivestGroup_entity_total_n</code>, <code>maxDivestGroup_entity_total_path_p</code>, <code>maxDivestGroup_entity_total_path_n</code>, <code>minDivestGroup_entity_total_path_p</code>, <code>minDivestGroup_entity_total_path_n</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{p:(g,p)∈group_entity} Σ_{d∈D(leaf)} R_p[p,d]·unitsize[p]
@@ -10500,7 +10499,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
     for every branch)
 </code></pre></div>
 <p>Bounds the capacity a group retires over the chain; processes and storage nodes of a group get separate rows.  Group retire_{max,min}_total is not a schema parameter, so these rows are reachable only with off-schema data.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:697</code> (<code>_eq_group_divest_total</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:698</code> (<code>_eq_group_divest_total</code>)</p>
 <h3 id="eq-maxmininvestgroup_entity_cumulative">EQ. <code>{max,min}InvestGroup_entity_cumulative</code></h3>
 <p>Names: <code>maxInvestGroup_entity_cumulative</code>, <code>minInvestGroup_entity_cumulative</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{p : (g,p) ∈ group_entity} invested[p,d] · unitsize[p]
@@ -10518,7 +10517,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   cumulative_max_capacity is inf (no limit in that period)
 </code></pre></div>
 <p>Keeps the capacity of a group in a period (existing + invested and still alive − every retirement up to and including d, #30b) within its cumulative limits (schema "[MW or MWh]"); processes and storage nodes share one row.  Max rows: groups that author the cap at all (any period), restricted to periods the group actually has a candidate (g, d) row for; FA-12 (check_max_cap) then catches a period that same group's own map leaves out — mirrors the entity-level cumulative row (previously this family had no FA-12 check at all, unlike the entity-level row).  Min rows: the periods with a value other than 0 (a min of 0 is no floor).  A period map that leaves out an investment period of the solve cannot reach here: pass 1b refuses it (``require_period_coverage``).  Capacity invested by earlier solves of a chain is not counted (pre-existing, separate item). Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:766</code> (<code>_eq_group_invest_cumulative</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:767</code> (<code>_eq_group_invest_cumulative</code>)</p>
 <h3 id="var-vq_cumulative_flow_above-vq_cumulative_flow_below">VAR. <code>vq_cumulative_flow_above, vq_cumulative_flow_below</code></h3>
 <p>Names: <code>vq_cumulative_flow_above</code>, <code>vq_cumulative_flow_below</code></p>
 <div class="highlight"><pre><span></span><code>vq_cumulative_flow_{above,below}[g,tier,d] ∈ [0, quantity[g,d,tier]]
@@ -10526,14 +10525,14 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   tier its fee's tiers (a constant or period fee: one unlimited tier "1"; quantity inf: no upper bound)
 </code></pre></div>
 <p>The average flow into the group over the row's hours above its max (below its min), MW, split into the tiers of the fee ladder.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:948</code> (<code>_fee_deviation</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:949</code> (<code>_fee_deviation</code>)</p>
 <h3 id="var-vq_instant_flow_above-vq_instant_flow_below">VAR. <code>vq_instant_flow_above, vq_instant_flow_below</code></h3>
 <p>Names: <code>vq_instant_flow_above</code>, <code>vq_instant_flow_below</code></p>
 <div class="highlight"><pre><span></span><code>vq_instant_flow_{above,below}[g,tier,d,t] ∈ [0, quantity[g,d,tier]]
   ∀ (g,d,t) a row of {max,min}Instant_flow with fee_above_max / fee_below_min_instant_flow in d
 </code></pre></div>
 <p>The net flow into the group above its max (below its min) in the step, MW.  Coarse rows ({max,min}Instant_flow_coarse): one column per coarse step, held over its fine steps (_coarse_flows.alias).</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:955</code> (<code>_fee_deviation</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:956</code> (<code>_fee_deviation</code>)</p>
 <h3 id="eq-maxmincumulative_flow_solve_path">EQ. <code>{max,min}Cumulative_flow_solve[_path]</code></h3>
 <p>Names: <code>maxCumulative_flow_solve</code>, <code>maxCumulative_flow_solve_path</code>, <code>minCumulative_flow_solve</code>, <code>minCumulative_flow_solve_path</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{d,t} F[g,d,t]·w_y[d,t]  ≤ max_cumulative_flow[g] · Σ_{d,t} w_y[d,t] + carry_max[g]   (max…)
@@ -10551,7 +10550,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   realized d (flowgroup_realized: weight): one weight per period, so the row is Σ_d w[d]·(period row d)
 </code></pre></div>
 <p>Limits the energy flowing into a flow group over the solve to an average power times the weighted hours of the solve — the same weighting every operational cost term already carries (op_factor), so a representative period or an unequal roll window does not under/over-count its hours.  Under recourse each scenario path gets its own row (_path, one per (g, leaf), leaf_rows): a plain per-group row, summed across branches, would let one branch's surplus cover another's deficit.  Constraints carry no stochastic branch weight — each branch must respect the limit on its own, unlike the objective (owner decision). The carry (D19) makes the limit one over the run: limit × (the hours realized so far + this solve's own) − the flow realized so far, in the raw years_represented/period_share weight, so the realized flow stays within the limit across rolls and solves.  Every path of a stochastic solve continues from the same realized history. A compliance fee prices each period's row; the solve row, the weighted sum of the period rows, is left out on that side for the group: priced as well it would charge one violation twice, kept hard it would undo the fee.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1039</code> (<code>_eq_cumulative_flow_solve</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1040</code> (<code>_eq_cumulative_flow_solve</code>)</p>
 <h3 id="eq-maxmincumulative_flow_period">EQ. <code>{max,min}Cumulative_flow_period</code></h3>
 <p>Names: <code>maxCumulative_flow_period</code>, <code>minCumulative_flow_period</code></p>
 <div class="highlight"><pre><span></span><code>Σ_t F[g,d,t]·sd[d,t]·tw[d,t] − H_row[g,d]·Σ_tier vq_cumulative_flow_above[g,tier,d]
@@ -10570,7 +10569,7 @@ R_n[n,d] · state_unitsize[n]  ≥ divest_min_period[n,d]   ∀ (n,d) ∈ ed_div
   sd = step_duration, tw = timestep_weight
 </code></pre></div>
 <p>Limits the energy flowing into a flow group in each period to an average power times the weighted hours of the period — the same timestep_weight every operational cost term already carries (op_factor), so a representative-period step does not count as a full unweighted hour.  A branch period that authors no value of its own reads its anchor's value (broadcast_to_period's branch-period inheritance); it still gets its own (g,d) row here.  A split realization roll is the one solve that splits a period: its base period p holds the jump and each branch period p_f the tail, so the row of p_f sums the path p + p_f (flow and hours, d_period_path) and p has no row.  In every other solve a fan starts at the solve's first step: each period is its own path. The carry (D19): a roll may use the limit times the hours of d realized so far plus its own, minus the flow realized so far in d, so the realized flow of a period stays within the limit across the rolls and solves that split it; every forecast continues from its period's realized history.  It assumes that the realized steps of one period come from solves with the same time weighting (a rolling solve, a sequence, or the dispatch of a nested chain: an investment solve realizes no dispatch). A compliance fee makes the hard side priced (model/_priced_limits): the deviation is the average flow over the row's hours above the max / below the min [MW], so a ladder's tiers are average MW in every roll; with the carry it is the projected violation of the period so far, the realized part a sunk constant that sets the tier.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1114</code> (<code>_eq_cumulative_flow_period</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1115</code> (<code>_eq_cumulative_flow_period</code>)</p>
 <h3 id="eq-maxmininstant_flow">EQ. <code>{max,min}Instant_flow</code></h3>
 <p>Names: <code>maxInstant_flow</code>, <code>minInstant_flow</code></p>
 <div class="highlight"><pre><span></span><code>F[g,d,t] − Σ_tier vq_instant_flow_above[g,tier,d,t]  ≤ max_instant_flow[g,d,t]   (maxInstant_flow)
@@ -10580,7 +10579,7 @@ F[g,d,t] + Σ_tier vq_instant_flow_below[g,tier,d,t]  ≥ min_instant_flow[g,d,t
   the vq term only on the (g,d) with fee_above_max_instant_flow / fee_below_min_instant_flow in d
 </code></pre></div>
 <p>Limits the net power flowing into a flow group in every step.  The cap may be authored as a scalar, period map, time map or period-time map; the rows cover every active step of its shape. Row rule (coarse steps): a flow group whose processes are all coarse gets one row per coarse step, {max,min}Instant_flow_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr): the step's constant net flow against the step-mean cap (named in the coarse-flow behaviour notice when the cap varies within a step).  A group with a fine process keeps its rows per solve step.  A compliance fee makes the hard side priced (model/_priced_limits): the deviation in MW per step (a coarse row's: one level per coarse step).</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1197</code> (<code>_eq_instant_flow</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1198</code> (<code>_eq_instant_flow</code>)</p>
 <h3 id="obj-flow_group_fee">OBJ. <code>flow_group_fee</code></h3>
 <div class="highlight"><pre><span></span><code>+ Σ_{(g,tier,d)} vq_cumulative_flow_{above,below}[g,tier,d] · fee_{above_max,below_min}_cumulative_flow[g,d,tier]
                                         · H_row[g,d] · inflation_op[d] / period_share[d] · bw[d]
@@ -10590,7 +10589,7 @@ F[g,d,t] + Σ_tier vq_instant_flow_below[g,tier,d,t]  ≥ min_instant_flow[g,d,t
   bw = pd_branch_weight[d], 1 where it has no row
 </code></pre></div>
 <p>The compliance fee [CUR/MWh] of each tier of the deviation.  A cumulative row's deviation [MW of average flow] times its hours is the violation in MWh, weighted as an operating cost of the period (a rolling solve's roll prices the violation projected for the period so far; the cost tables report the settled one).  An instant row's deviation [MW] is priced in each step like an operating cost; a coarse row's level on every fine step.</p>
-<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1248</code> (<code>objective_terms</code>)</p>
+<p>Source: <code>flextool/engine/model/_cumulative_invest.py:1249</code> (<code>objective_terms</code>)</p>
 <h2 id="commodity-price-ladder">Commodity price ladder</h2>
 <p>Commodity price ladder: a commodity bought in tiers, each with its own price and quantity.</p>
 <h3 id="var-v_trade">VAR. <code>v_trade</code></h3>
@@ -10769,6 +10768,43 @@ construction instead of approximately-compliant). Unlimited tiers (quantity ≥ 
 </code></pre></div>
 <p>The deviation of an annualised row: in the constraint's unit per year. (The deviation variables of every priced-limit family are declared here; their rows are the families'.)</p>
 <p>Source: <code>flextool/engine/model/_priced_limits.py:139</code> (<code>add_deviation</code>)</p>
+<h2 id="connection-reserve">Connection reserve</h2>
+<p>Connection reserve: the net-position rows of a connection's reserve at a reserve node.</p>
+<h3 id="eq-connection_reserve_up-connection_reserve_down">EQ. <code>connection_reserve_up / connection_reserve_down</code></h3>
+<p>Names: <code>connection_reserve_up</code>, <code>connection_reserve_down</code></p>
+<div class="highlight"><pre><span></span><code>x_in[p,n,d,t] − s_out[p,n,d,t] · x_out[p,n,d,t] + Σ_r v_reserve[p,r,up,n,d,t]
+  − M_in · invested[p,d]
+  + M_in · retired[p,d]  ≤  C_in[p,n,d,t]   (up)
+x_out[p,n,d,t] − x_in[p,n,d,t] / s_out[p,n,d,t] + Σ_r v_reserve[p,r,down,n,d,t] / s_out[p,n,d,t]
+  − M_out · Σ v_invest_p[p,d′] + M_out · Σ v_divest_p[p,d′]  ≤  C_out[p,n,d,t]                         (down)
+  ∀ connection p (process_source_sink \ process_unit) with (p,r,ud,n,d,t) ∈ prundt, ud = up (down)
+  x_in  = flow of p arriving at n:  v_flow[p,m,n,d,t], or v_flow_back[p,n,m,d,t] of a one-variable / DC arc
+  x_out = flow of p leaving n (measured where it arrives):  v_flow[p,n,m,d,t], or v_flow_back[p,m,n,d,t]
+  s_out = slope[p,d,t] when x_out is v_flow on an arc of process_source_sink_eff, else 1 (power drawn at n per
+          unit of x_out)
+  C, M  = the channel arc's maxFlow (maxFlow_back) RHS and invest multiplier (b.flow_upper_rhs,
+          b.flow_cap_mult: capacity_max_coeff · availability · existing_count and coef · availability)
+  a channel p does not have contributes nothing (x = 0, C = 0, M = 0, s_out = 1)
+</code></pre></div>
+<p>Source: <code>flextool/engine/model/_reserve_connection.py:136</code> (<code>_add_connection_reserve_constraints</code>)</p>
+<h3 id="eq-connection_reserve_updown_online_linearinteger">EQ. <code>connection_reserve_{up,down}_online_{linear,integer}</code></h3>
+<p>Names: <code>connection_reserve_up_online_linear</code>, <code>connection_reserve_up_online_integer</code>, <code>connection_reserve_down_online_linear</code>, <code>connection_reserve_down_online_integer</code></p>
+<div class="highlight"><pre><span></span><code>  same LHS without invest terms  ≤  κ · v_online[p,d,t]   (κ = capacity_max_coeff of the up row's
+  in-channel arc / the down row's out-channel arc; availability derates the built capacity, the row above)
+  ∀ rows above with p online and that channel present
+</code></pre></div>
+<p>Source: <code>flextool/engine/model/_reserve_connection.py:151</code> (<code>_add_connection_reserve_constraints</code>)</p>
+<h3 id="eq-connection_reserve_updown_exact">EQ. <code>connection_reserve_{up,down}_exact</code></h3>
+<p>Names: <code>connection_reserve_up_exact</code>, <code>connection_reserve_down_exact</code></p>
+<div class="highlight"><pre><span></span><code>  same LHS − Ū · v_exact_forward[p,d,t]  ≤  0     when that channel is the exact connection's forward arc
+  same LHS + Ū · v_exact_forward[p,d,t]  ≤  Ū     when it is the reverse arc
+  ∀ rows above with p ∈ process_exact;  Ū = p_flow_upper · capacity_max_coeff · availability of the arc
+</code></pre></div>
+<p>A coarse connection: each family as \&lt;family&gt;_coarse, the row's mean over each coarse step</p>
+<div class="highlight"><pre><span></span><code>  (_coarse_flows.add_cstr): one reserve and one flow per step under the step-mean capacity and availability.
+</code></pre></div>
+<p>A connection's reserve at a node is limited by its net position there: upward reserve by the free capacity into n plus the flow out of n it can stop, downward reserve by the flow into n it can stop plus the free capacity out of n (converted to power at n by the efficiency).  One row per capacity bound (built, online, exact direction) of the channel whose capacity the reserve uses, so each row holds one channel's capacity.  A one-way connection gets a floor at its sending node (upward reserve ≤ what it draws there) and its old capacity row at the receiving node; a one-variable connection's rows bound the reserve by its signed flow (C ∓ f).  Reserve at a node the connection does not link is 0.  maxFlow / maxFlow_online carry the upward reserve of units only (b.reserve_up_to_sink_units); the profile cap profile_flow_upper_limit keeps the connection's in-arc term (conservative: it does not count stopping the out-flow), except for a built-in storage's connection, whose net reserve within its charge or discharge profile has rows of its own (profile_flow_{upper,lower}_limit_reserve, core/_profiles.py). Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of existing capacity counting until its end of life (none for reinvest_automatic).</p>
+<p>Source: <code>flextool/engine/model/_reserve_connection.py:155</code> (<code>_add_connection_reserve_constraints</code>)</p>
 <h2 id="window-limits">Window limits</h2>
 <p>Window limits: the window flow limits of a flow group (max_window_flow / min_window_flow with</p>
 <h3 id="eq-maxwindow_flow-minwindow_flow">EQ. <code>maxWindow_flow, minWindow_flow</code></h3>
@@ -10785,7 +10821,7 @@ construction instead of approximately-compliant). Unlimited tiers (quantity ≥ 
   (window_realized; 0 / 0 / none when w starts in the solve)
 </code></pre></div>
 <p>The average net flow into the group over each window of flow_window hours stays within the limit (e.g. a weekly minimum release).  Windows: model/_windows.py (from the timeline's first step, or midnight / Monday 00:00 on a date-time timeline; a gap or a representative block's start ends a window; each forecast's path its own window). A window that an earlier roll or solve began counts its realised part through the carry, so the realised flow of every window stays within the limit; a window the solve does not see to its end gets no row there.  Works with the period limits {max,min}Cumulative_flow_* (their own rows).  No compliance fee (one sense per family).</p>
-<p>Source: <code>flextool/engine/model/_window_rows.py:237</code> (<code>add_window_flow</code>)</p>
+<p>Source: <code>flextool/engine/model/_window_rows.py:233</code> (<code>add_window_flow</code>)</p>
 <h3 id="eq-process_constraint_equalless_thangreater_than_window_total">EQ. <code>process_constraint_{equal,less_than,greater_than}_window_total</code></h3>
 <p>Names: <code>process_constraint_equal_window_total</code>, <code>process_constraint_less_than_window_total</code>, <code>process_constraint_greater_than_window_total</code></p>
 <div class="highlight"><pre><span></span><code>Σ_{(d′,t′) ∈ w} Δ[d′,t′]·( Σ_{(p,s,k) ∈ flow_constraint[cn]} v_flow[p,s,k,d′,t′]·unitsize[p]·flow_coef[p,s,k,cn]
@@ -10808,34 +10844,34 @@ construction instead of approximately-compliant). Unlimited tiers (quantity ≥ 
 inv, con, pre, cap, us and the constants as in process_constraint_* (_user_constraints._eq_user_constraints).
 </code></pre></div>
 <p>One row per window over the window's total: flows in MWh, units online in unit-hours, capacity terms times the window's hours, so a coefficient keeps its per-step meaning (flow − (16/24)·capacity ≤ 0 per 24-h window: at most 16 full-load hours a day); constant per window.  State terms are rejected (a state summed over steps is not an energy), and so are compliance fees.  Each forecast's path is its own window (no probability weight). A row whose terms all vanish in the solve is left out: an error where the constants break it, else W-0004.</p>
-<p>Source: <code>flextool/engine/model/_window_rows.py:356</code> (<code>add_window_total</code>)</p>
+<p>Source: <code>flextool/engine/model/_window_rows.py:352</code> (<code>add_window_total</code>)</p>
 <h2 id="benders-decomposition-master">Benders decomposition master</h2>
 <p>Benders (Option C) regional decomposition — master + multi-cut loop.</p>
 <h3 id="var-c">VAR. <code>C</code></h3>
 <div class="highlight"><pre><span></span><code>C[conn] ≥ 0   ∀ conn ∈ the connections of the cross-region arcs
 </code></pre></div>
 <p>Capacity invested in a trade connection, in units of its unitsize (as v_invest_p): one column per connection, summed over the periods it may invest in (the hand master, master="hand").</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1223</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:337</code> (<code>_build</code>)</p>
 <h3 id="var-f">VAR. <code>f</code></h3>
 <div class="highlight"><pre><span></span><code>f[p,source,sink,d,t] ≥ 0   ∀ cross-region arcs (p,source,sink), (d,t) on the arc's grid
 </code></pre></div>
 <p>Trade flow on a cross-region arc, in units of the connection's unitsize, keyed by the same (p,source,sink) triple the region half-flows carry so the pin values map 1:1.</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1231</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:345</code> (<code>_build</code>)</p>
 <h3 id="var-eta">VAR. <code>eta</code></h3>
 <div class="highlight"><pre><span></span><code>eta[r] ≥ eta_floor   ∀ regions r
 </code></pre></div>
 <p>The recourse cost of region r that the optimality cuts bound from below (scaled objective units). The large-negative finite floor (_ETA_FLOOR_MULT) keeps the cut-less iter-0 master optimal without cutting off the optimum; the f̄ = 0 bootstrap then seeds the real cuts.</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1243</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:357</code> (<code>_build</code>)</p>
 <h3 id="eq-trade_capacity">EQ. <code>trade_capacity</code></h3>
 <div class="highlight"><pre><span></span><code>C[conn] − f[p,source,sink,d,t] ≥ 0   ∀ arcs (p,source,sink) of conn, (d,t) on the arc's grid
 </code></pre></div>
 <p>A trade flow stays within the capacity invested in its connection.  Both sides are in units of the connection's unitsize, so it cancels.  One row per (arc, d, t); the connection key is a join column so Where aligns f with its connection's C.  Existing capacity of the connection is not in the row: the hand master treats every trade connection as greenfield (the flextool master path counts it).</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1252</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:366</code> (<code>_build</code>)</p>
 <h3 id="eq-maxinvest">EQ. <code>maxInvest</code></h3>
 <div class="highlight"><pre><span></span><code>C[conn] ≤ Σ_{d ∈ invest periods of conn} max_units[conn,d]   ∀ conn
 </code></pre></div>
 <p>Caps the invested capacity (max_units = p_entity_max_units, units of unitsize), mirroring the monolith's maxInvest_var_bound; it also bounds the master before enough cuts accumulate.</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1275</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:389</code> (<code>_build</code>)</p>
 <h3 id="obj-master_objective">OBJ. <code>master_objective</code></h3>
 <div class="highlight"><pre><span></span><code>Σ_conn C_cost[conn] · C[conn] + Σ_r eta[r]
   C_cost[conn] = s · unitsize[conn] · Σ_{d ∈ invest periods of conn} (annual_discounted[conn,d]
@@ -10843,7 +10879,7 @@ inv, con, pre, cap, us and the constants as in process_constraint_* (_user_const
   s = obj_scale (scale_the_objective), so the master lives in the scaled space of the regions
 </code></pre></div>
 <p>The invest cost of the trade capacity, as OBJ. invest_cost_p of the monolith, plus the regions' recourse costs.</p>
-<p>Source: <code>flextool/engine/solve/_benders.py:1294</code> (<code>_build</code>)</p>
+<p>Source: <code>flextool/engine/solve/_benders/_master.py:408</code> (<code>_build</code>)</p>
 
 
 

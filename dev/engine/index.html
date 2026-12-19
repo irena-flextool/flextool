@@ -2070,7 +2070,7 @@ signals "this feature class is enabled, but no rows in this partition"
 (e.g. <code>process_source_sink_noEff</code> empty because every process is in the
 eff partition). <code>None</code> always means "loader didn't touch this field".</p>
 <p>How a DB-authored parameter is mapped onto the Param's axes
-(<code>_param_shapes.py</code>, <code>PARAM_ALLOWED_SHAPES</code>, <code>resolve_param_shape</code>) is in
+(<code>_param_shapes/</code>, <code>PARAM_ALLOWED_SHAPES</code>, <code>resolve_param_shape</code>) is in
 architecture.md <a href="../architecture/#parameter-shapes-dt-broadcasting">Parameter shapes &amp; <code>(d,t)</code> broadcasting</a>.
 The resolver reads each Map level's <code>index_name</code> from the DB because a
 <code>Map[time, period]</code> and a <code>Map[period, time]</code> have the same polars column
@@ -2093,7 +2093,7 @@ names but opposite axis semantics.</p>
 </tr>
 <tr>
 <td><code>SpineDbReader</code></td>
-<td><code>_spinedb_reader.py</code></td>
+<td><code>_spinedb_reader/</code></td>
 <td>The DB-direct reader — returns one polars frame per <code>(entity_class, parameter_name)</code> pair. Consumed by the override chain in <code>_apply_db_overrides</code> and by <code>run_chain_from_db</code>.</td>
 </tr>
 <tr>
@@ -2161,7 +2161,7 @@ divide the state side back (<code>out_storage.state_conversions</code>, <code>to
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
 parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
 to one arc: <code>connection__profile_sink</code> (connection, node, profile; read on the emit route by <code>emit/_arc_unions</code> and in
-the projection by <code>params/_projection._profile_method_arc</code>) and <code>connection__coeff_sink</code> (connection; read by
+the projection by <code>params/_projection/_process._profile_method_arc</code>) and <code>connection__coeff_sink</code> (connection; read by
 <code>p_flow_constraint_coef_from_source</code>, which drops the source leg, and by <code>apply_derived_b</code>, which trims
 <code>flow_constraint_idx</code>).  <code>StorageView.reserve_links</code> writes each <code>reserve__upDown__storage</code> on the
 connection at the storage's node, and <code>StorageView.flow_group_links</code> each <code>flowGroup__storage</code> as the connection's
@@ -2587,7 +2587,7 @@ grammar; <code>tests/docs/test_header_grammar.py</code> checks it):</p>
    (<code>_eq_max_state</code>), not a variable bound.</li>
 <li>Constraints: the state change enters <code>nodeBalance_eq</code> through
    <code>_state_change_terms</code>, one term per <code>storage_binding_method</code>, using
-   the predecessor lookup <code>dtttdt</code> from <code>_timeline.py</code>. Start binding,
+   the predecessor lookup <code>dtttdt</code> from <code>_active_time.py</code> (<code>make_step_jump</code>). Start binding,
    cyclic period binding, state profiles and the solve-horizon reference
    value are <code>_eq_storage_start_binding</code>,
    <code>_eq_storage_start_binding_cyclic</code>, <code>_eq_state_profiles</code> and
@@ -2733,12 +2733,12 @@ adds:</p>
 <p>In a stochastic solve every forecast branch period is an rp period with the timeset of the period it branches from (<code>_solve_writers._with_branch_period_timesets</code>); <code>rp_period_previous</code> is then a tree (a branch's first period ← the trunk period, later periods ← the same branch). A rolling_window solve on representative periods is a configuration error (<code>_run_model._rp_methods._reject_rolling_rp</code>), and so is a plain bind_forward_only node in a solve on representative periods (<code>_run_model._rp_methods._reject_plain_forward_in_rp_solve</code>). A plain bind_within_solve / bind_within_period / bind_intraperiod_blocks node there is a warning (<code>_run_model._rp_methods._warn_plain_cyclic_in_rp_solve</code>: the plain cycle moves the level between the representative periods unweighted while their flows are weighted, which is reasonable with equal weights or storage whose inflow timing does not matter; the weights are the user's to use).</p>
 <p>The three blended-weights methods that activate the block —
 <code>bind_within_solve_blended_weights</code>, <code>bind_within_period_blended_weights</code>,
-and <code>bind_forward_only_blended_weights</code> — are projected from the user-side
-<code>storage_binding_method</code> value list by
-<code>storage_bind_within_solve_blended_weights</code> /
+and <code>bind_forward_only_blended_weights</code> — are read from the per-solve
+<code>solve_data/node__storage_binding_method</code> frame (after the downgrades of
+<code>_run_model._rp_methods</code>) by <code>flex_data._load_storage._load_storage</code>,
+which populates the <code>storage_bind_within_solve_blended_weights</code> /
 <code>storage_bind_within_period_blended_weights</code> /
-<code>storage_bind_forward_only_blended_weights</code> in <code>_projection.py</code>,
-which populate the corresponding <code>FlexData</code> fields. <code>nodeState_rp</code> is
+<code>storage_bind_forward_only_blended_weights</code> <code>FlexData</code> fields. <code>nodeState_rp</code> is
 the union (the inter-period constraints all share it); the cyclic
 constraint further filters back to the within-solve / within-period
 subset because the forward-only variant deliberately leaves the chain
@@ -2792,8 +2792,8 @@ functions writing into the Provider, with a common shape:</p>
 <td><code>BlockLayout</code> fan-out — per-entity blocks, overlap sets, block step durations.</td>
 </tr>
 <tr>
-<td><code>_branch.py</code></td>
-<td><code>period_branch</code>, <code>pdt_branch_weight</code>, <code>pd_branch_weight</code> — stochastic branch weighting.</td>
+<td><code>_branch/</code></td>
+<td>Stochastic branches: <code>_readers</code> (the solve's branch inputs, <code>fan_period_labels</code>), <code>_weights</code> (<code>pdt_branch_weight</code>, <code>pd_branch_weight</code>, <code>dt_non_anticipativity</code>, <code>period_branch_full</code>), <code>_anchors</code> (branch periods inherit their anchor period's values), <code>_lineage</code> (scenario-lineage frames, <code>pd_non_anticipativity</code>), <code>_recourse</code> (recourse NPV preconditions), <code>_apply</code>.</td>
 </tr>
 <tr>
 <td><code>_cohorts.py</code></td>
@@ -2856,8 +2856,8 @@ functions writing into the Provider, with a common shape:</p>
 <td>Backward / forward step lookups (<code>dtttdt</code>, <code>dtttdt_forward_only</code>, the block-interior variant).</td>
 </tr>
 <tr>
-<td><code>_arc_unions.py</code></td>
-<td>Arc set algebra: <code>flow_to_n</code>, <code>flow_from_n</code>, the commodity-flow joins, the reverse-arc additions for connections.</td>
+<td><code>emit/_arc_unions/</code></td>
+<td>The process-arc sets and parameters (<code>_arcs</code>), the param-in-use sets (<code>_param_in_use</code>) and the <code>nodeGroupDispatch</code> sets (<code>_node_group_dispatch</code>).</td>
 </tr>
 <tr>
 <td><code>_calc_params.py</code></td>
@@ -2881,11 +2881,11 @@ functions writing into the Provider, with a common shape:</p>
 </tr>
 <tr>
 <td><code>_provider_io.py</code> (in <code>preprocess/</code>)</td>
-<td>The shared Provider helpers every emitter routes through: <code>_emit</code> (register a frame), <code>_provider_key</code> (path → key), <code>_provider_lookup_positional</code> (provider-only read with positional column rename).</td>
+<td>The shared Provider helpers every emitter routes through: <code>_emit</code> (register a frame), <code>_provider_key</code> (path → key), <code>_provider_get</code> / <code>_provider_has_key</code> / <code>_provider_read</code> (provider-only frame reads), <code>_provider_lookup_positional</code> (provider-only read with positional column rename), the frame-cell helper <code>_cell_str</code>, <code>_read_csv</code> (positional frame, empty all-Utf8 on a miss), <code>_drop_blank_rows</code>, the readers that keep the frame's cells as they are (<code>_read_raw_singles</code>, <code>_read_raw_pairs</code>) and the native-frame row readers (<code>_read_singles</code>, <code>_read_pairs</code>, <code>_read_triples</code>, <code>_read_n_col</code>, <code>_read_pairs_to_dict</code>, <code>_read_keyed_float</code> … <code>_read_keyed5_float</code>).  An emitter imports these; it does not keep a private copy.</td>
 </tr>
 <tr>
 <td><code>_vectorize.py</code></td>
-<td>Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying <code>__eo</code> / <code>__to</code> / <code>__po</code> order keys), the dict→lookup lift, the stochastic / parent-period fold, and the <code>repr()</code>-based value rendering.</td>
+<td>Shared per-roll vectorize helpers: the entity × dt and entity × period grids (carrying <code>__eo</code> / <code>__to</code> / <code>__po</code> order keys), the dict→lookup lift, the stochastic / parent-period fold, the <code>repr()</code>-based value rendering and the all-Utf8 output frames (<code>_to_utf8_frame</code>, <code>_rows_to_frame</code>, <code>_empty_value_frame</code>, <code>_ordered_value_frame</code>).</td>
 </tr>
 </tbody>
 </table>
@@ -3061,7 +3061,7 @@ family among its fixtures; nightly, non-gating CI job <code>enum-mode</code>), a
   load with <code>axis_enums=True</code> cover it.</li>
 <li>Intended narrowing casts null labels outside the scenario's
   vocabulary: <code>d</code> casts of periods outside the solve (<code>_retire_settlement.py</code>,
-  <code>params/_derived/</code>) and the <code>constraint</code> cast in <code>_spinedb_reader.py</code>. No
+  <code>params/_derived/</code>) and the <code>constraint</code> cast in <code>_spinedb_reader/_unroll.py</code>. No
   LP effect in the fixtures; a site that needs such a label must not
   read it through the cast.</li>
 </ul>
@@ -3117,7 +3117,7 @@ join / <code>is_in</code>.
 The rule: never <code>.join</code>, <code>.is_in</code> or <code>pl.concat</code> axis columns that may
 hold different vocabularies without <code>join_aligned</code> / <code>filter_isin</code> or
 first casting both to one target dtype.</p>
-<p>The parameter shapes in <code>_param_shapes.py</code> and the <code>dims=</code> tuple each
+<p>The parameter shapes in <code>_param_shapes/</code> and the <code>dims=</code> tuple each
 loader passes to <code>polar_high.Param</code> are together the schema contract that
 the emitters obey and the meta-tests verify.</p>
 <h2 id="per-solve-sets-and-pdt-lookup">Per-solve sets and PDT lookup</h2>
@@ -3149,8 +3149,8 @@ through <code>polar_high</code>.</p>
 Spine shape — <code>SCALAR</code> → <code>(entity,)</code>, <code>MAP_PERIOD</code> → <code>(entity, d)</code>,
 <code>MAP_PERIOD_TIME</code> → <code>(entity, d, t)</code>. <code>polar_high</code> broadcasts lower-dim
 Params lazily in the LP, but a parquet writer that pivots a Param must not
-assume <code>(entity, d, t)</code>: every writer in
-<code>flextool/process_outputs/read_parameters.py</code> checks <code>param.dims</code> for <code>"d"</code>
+assume <code>(entity, d, t)</code>: every pivot of
+<code>read_parameters</code> (<code>flextool/process_outputs/_param_pivots.py</code>) checks <code>param.dims</code> for <code>"d"</code>
 and <code>"t"</code> and, when either is missing, promotes the Param against
 <code>flex_data.dt</code> with <code>_param_shapes.promote_param_to_dt</code> before the pivot.
 Empty Params take the empty-frame fallback.</p>
@@ -3527,7 +3527,7 @@ does not end at the carried step (history and step handed over from
 different solves). Time-keyed carries (ramp, online, min up / down) reach
 forecast branches through the <code>dt_*_carry</code> roots
 (<code>_ramp_links._with_fan_members</code>); the period-keyed
-<code>branch_periods_inherit_carry</code> (<code>params/_branch.py</code>) is deliberately not
+<code>branch_periods_inherit_carry</code> (<code>params/_branch/_anchors.py</code>) is deliberately not
 applied to them — <code>hours_to_end</code> plus the roots is its timeline
 counterpart, and a copy per branch would count twice. A solve whose first
 step continues a step of another time resolution (a 6 h storage roll
@@ -4102,8 +4102,8 @@ API of the other packages is in architecture.md
 </tr>
 <tr>
 <td>Add a new input parameter</td>
-<td><code>_param_shapes.py</code> <code>PARAM_ALLOWED_SHAPES</code></td>
-<td>Add the parameter's entry, then populate it in <code>_direct.py</code> (trivial DB read) or a new module in <code>preprocess/params/</code> (computed). Add the field to <code>FlexData</code> and to the relevant feature's required-field tuple in <code>model/core/</code>. Register it in autoscale <code>PARAMETER_TYPES</code>; a time series also needs its <code>TIME_AGGREGATION</code> kind (architecture.md <a href="../architecture/#solve-step-aggregation-new_stepduration-of-a-solve">Solve-step aggregation</a>). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests").</td>
+<td><code>_param_shapes/_table.py</code> <code>PARAM_ALLOWED_SHAPES</code></td>
+<td>Add the parameter's entry, then populate it in the <code>_direct/</code> submodule of its topic (trivial DB read) or a new module in <code>preprocess/params/</code> (computed). Add the field to <code>FlexData</code> and to the relevant feature's required-field tuple in <code>model/core/</code>. Register it in autoscale <code>PARAMETER_TYPES</code>; a time series also needs its <code>TIME_AGGREGATION</code> kind (architecture.md <a href="../architecture/#solve-step-aggregation-new_stepduration-of-a-solve">Solve-step aggregation</a>). A parameter that takes several shapes needs a constant-vs-equivalent-map test (CONTRIBUTING.md "Shape-equivalence tests").</td>
 </tr>
 <tr>
 <td>Add a new pre-solve set / index</td>
@@ -4127,7 +4127,7 @@ API of the other packages is in architecture.md
 </tr>
 <tr>
 <td>Add a new decomposition mode</td>
-<td><code>_benders.py</code> (+ <code>_region_filter/</code>) for spatial, <code>_warm.py</code> + <code>_orchestration/_cascade.py</code> <code>_drive_cascade</code> for temporal</td>
+<td><code>_benders/</code> (+ <code>_region_filter/</code>) for spatial, <code>_warm.py</code> + <code>_orchestration/_cascade.py</code> <code>_drive_cascade</code> for temporal</td>
 <td>Each carries the FlexTool-side glue around a <code>polar_high</code> driver. Read <a href="../decomposition/">decomposition.md</a> first.</td>
 </tr>
 <tr>
@@ -4142,7 +4142,7 @@ API of the other packages is in architecture.md
 </tr>
 <tr>
 <td>Add a new variable / dual to the parquet output</td>
-<td><code>flextool/process_outputs/read_highs_solution.VARIABLE_SPECS</code></td>
+<td><code>flextool/process_outputs/read_highs_solution/_specs.py</code> <code>VARIABLE_SPECS</code></td>
 <td>Append one <code>VariableSpec</code> (architecture.md <a href="../architecture/#solution-extraction">Solution extraction</a>).</td>
 </tr>
 </tbody>

@@ -2812,7 +2812,7 @@ Benders investment solve followed by a monolithic dispatch solve — the
 Benders invest solve's realised trade + in-region capacity threads into
 the downstream dispatch). The per-solve routing is in
 <code>flextool/engine/solve/_orchestration/_cascade.py</code> and the coordinator (master +
-cut loop) in <code>flextool/engine/solve/_benders.py</code>. <code>benders_max_iter</code>
+cut loop) in <code>flextool/engine/solve/_benders/</code>. <code>benders_max_iter</code>
 caps the cut loop and <code>benders_tolerance</code> is the relative
 optimality-gap threshold for declaring convergence. Use Benders when the
 per-region solve is cheap but the monolithic solve is expensive; if the

@@ -3144,7 +3144,7 @@ of the <code>reserve_total_upper</code> dual is the sum of the duals of the grou
 rows that use the total (HiGHS reports the <code>≤</code> row with the opposite sign to
 the <code>≥</code> rows). The total is not written to the outputs.</p>
 <h2 id="connections-and-reserve">Connections and reserve</h2>
-<p><code>_reserve._add_connection_reserve_constraints</code>.  Connections are the processes of <code>process_source_sink</code>
+<p><code>_reserve_connection._add_connection_reserve_constraints</code>.  Connections are the processes of <code>process_source_sink</code>
 that are not in <code>process_unit</code> (<code>_common._connection_procs</code>; <code>process_unit</code> None — hand-built data — keeps
 the old process-generic coupling; an empty <code>process_unit</code> makes every process a connection, so the DB
 projection keeps it empty instead of None).  <code>maxFlow</code>, <code>maxFlow_negCap</code> and <code>maxFlow_online_*</code> carry the
@@ -3191,7 +3191,7 @@ with the orientation of <code>nodeBalance_eq</code> (into the arc's source, out 
    reads <code>unit.delay</code> only (<code>input_derivation/_specs.py</code> delay tables,
    <code>input_derivation/_process_method.py</code>, <code>_derived</code>
    <code>_process_method._classify_process_method</code> / <code>_delay._delay_distributions_from_source</code>,
-   <code>_projection.process_delayed</code>), so a connection is modelled as
+   <code>_projection._topology.process_delayed</code>), so a connection is modelled as
    if no delay were set, and <code>_validators.validate_connection_delay</code> warns
    once per connection with a non-zero delay
    (<code>tests/engine/test_connection_delay_ignored.py</code>). Applying a
