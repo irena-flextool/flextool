@@ -1118,7 +1118,7 @@ a hard fail on anything but `kOptimal` (a MIP kept at a limit included). A solve
 ceiling prints the `acceptance_ceiling_follows_tolerance` behaviour-change notice. The subprocess / commercial path
 exposes no queryable handle, so `solve_diagnostics()` returns `None`; the result file's parsed status
 (`Solution.shim_status`) decides, except for a `--save-memory` HiGHS child that ends `kUnknown`: the child writes the
-`SolveDiagnostics` fields of its live handle and its `primal_feasibility_tolerance` (`cmd_solve_mps --diagnostics`,
+`SolveDiagnostics` fields of its live handle (not the user-scaled dual counters: with user scaling the accept message then omits "the dual solution is also feasible"; the verdict is the same) and its `primal_feasibility_tolerance` (`cmd_solve_mps --diagnostics`,
 the user-scaled primal counters from `solved_space_primal_infeasibilities`), and the parent judges them as the
 in-process check does (`Solution.shim_diagnostics`), so the same LP gets the same verdict on both paths (the Benders
 final solve always runs there).
