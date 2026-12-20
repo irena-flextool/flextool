@@ -100,13 +100,14 @@ def derive_dc_power_flow(
         node_name = entity["entity_byname"][1]
         group_nodes.setdefault(group_name, set()).add(node_name)
 
-    # --- Build connection -> (node1, node2) mapping from connection__node__node ---
-    connection_endpoints: dict[str, tuple[str, str]] = {}
+    # --- connection -> its (node1, node2) pairs from connection__node__node (every row: a group matches a
+    # connection when one of its pairs has both nodes in the group) ---
+    connection_endpoints: dict[str, list[tuple[str, str]]] = {}
     for entity in backend.find_entities(entity_class_name="connection__node__node"):
         conn_name = entity["entity_byname"][0]
         node1 = entity["entity_byname"][1]
         node2 = entity["entity_byname"][2]
-        connection_endpoints[conn_name] = (node1, node2)
+        connection_endpoints.setdefault(conn_name, []).append((node1, node2))
 
     # --- Read is_DC parameter for connections ---
     is_dc_connections: set[str] = set()
@@ -134,8 +135,8 @@ def derive_dc_power_flow(
             dc_pf_groups.append(group_name)
 
         # Find connections where BOTH endpoints are in the group's node set
-        for conn_name, (n1, n2) in connection_endpoints.items():
-            if n1 in nodes_in_group and n2 in nodes_in_group:
+        for conn_name, pairs in connection_endpoints.items():
+            if any(n1 in nodes_in_group and n2 in nodes_in_group for n1, n2 in pairs):
                 # For dc_power_flow_with_angles: exclude is_DC=yes connections
                 if is_dc_pf and conn_name in is_dc_connections:
                     continue
@@ -173,8 +174,8 @@ def derive_dc_power_flow(
 
         # Collect DC PF connections for this group
         group_dc_connections: set[str] = set()
-        for conn_name, (n1, n2) in connection_endpoints.items():
-            if n1 in nodes_in_group and n2 in nodes_in_group:
+        for conn_name, pairs in connection_endpoints.items():
+            if any(n1 in nodes_in_group and n2 in nodes_in_group for n1, n2 in pairs):
                 if conn_name not in is_dc_connections:
                     group_dc_connections.add(conn_name)
         dc_pf_connections.update(group_dc_connections)
@@ -352,7 +353,7 @@ def _node_capacities(backend, nodes: set[str]) -> dict[str, float]:
 
 
 def _network_references(backend, nodes: set[str], lines: set[str],
-                        connection_endpoints: dict[str, tuple[str, str]], group_nodes: dict[str, set[str]],
+                        connection_endpoints: dict[str, list[tuple[str, str]]], group_nodes: dict[str, set[str]],
                         dc_pf_groups: list[str], explicit_refs: dict[str, str]) -> list[str]:
     """One reference node (voltage angle 0) per connected network of the DC power-flow ``nodes`` and ``lines``:
     groups that share a node are one network (a second reference would fix the angle difference of two nodes of
@@ -362,9 +363,10 @@ def _network_references(backend, nodes: set[str], lines: set[str],
     of each network's first node by name."""
     adjacency: dict[str, set[str]] = {n: set() for n in nodes}
     for conn_name in lines:
-        n1, n2 = connection_endpoints[conn_name]
-        adjacency[n1].add(n2)
-        adjacency[n2].add(n1)
+        for n1, n2 in connection_endpoints[conn_name]:
+            if n1 in adjacency and n2 in adjacency:
+                adjacency[n1].add(n2)
+                adjacency[n2].add(n1)
     capacities: dict[str, float] | None = None
     references: list[str] = []
     conflicts: list[str] = []

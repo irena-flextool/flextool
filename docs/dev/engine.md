@@ -582,8 +582,8 @@ User docs: units.md "Part-load efficiency curve". A unit with `conversion_method
 fuel use per unit of capacity is `F(ℓ) = ℓ/η(ℓ)`, linear between the points; convexity (non-falling incremental
 heat rate) is checked before the solve, so the curve is the upper envelope of its segment lines.
 
-- **Curve → lines** (`engine/input/_piecewise_curve.py`, no FlexData dependency, shared by both classifiers and the
-  load boundary so they cannot drift): segment `k` has intercept `β_k = ℓ_{k−1}ℓ_k(1/η_{k−1} − 1/η_k)/(ℓ_k −
+- **Curve → lines** (`engine/input/_piecewise_curve.py`, no FlexData dependency, shared by the input derivation's
+  classifier, the engine's piecewise flags and the load boundary so they cannot drift): segment `k` has intercept `β_k = ℓ_{k−1}ℓ_k(1/η_{k−1} − 1/η_k)/(ℓ_k −
   ℓ_{k−1})` (input per unit of capacity at zero output) and slope `α_k = 1/η_k − β_k/ℓ_k`; collinear points
   merge. *Online form* (the unit has online variables): the segments, plus an origin line `(1/η₀, 0)` when the
   efficiency falls from the first point. *Capacity form* (no online variables): the origin line through the best
@@ -592,7 +592,8 @@ heat rate) is checked before the solve, so the curve is the upper envelope of it
 - **Classes** (whole authored curve): one flat line → constant efficiency (`p_slope = 1/η`); one rising line →
   a `process_min_load_eff` member (`p_slope = α`, `p_section = β`; byte-identical to *min_load_efficiency*);
   two or more lines in some period → `process_piecewise` (fork forced, so the input has its own `v_flow`).
-  A rising first segment gives automatic *linear* start-ups in both classifiers.
+  A rising first segment gives automatic *linear* start-ups (in the input derivation's classification, which the
+  engine reads from `input/process_method`).
 - **Load boundary** (`preprocess/params/_piecewise.apply_piecewise_curves`, in `load_flextool` after the DB
   overrides, on every path: single, rolling, synthetic, nested, stochastic): reads the points through
   `_param_shapes` (`MAP_LOAD` / `MAP_PERIOD_LOAD`; branch periods inherit the anchor's curve; a solve period without

@@ -57,9 +57,10 @@ class _RunProcessMethods:
         if self._dc_lines is None:
             provider = self._provider
             key = "input/connection_dc_power_flow"
-            frame = provider.get(key) if provider is not None and provider.has(key) else None
-            self._dc_lines = frozenset() if frame is None else frozenset(
-                str(p) for p in frame.get_column("process").to_list())
+            if provider is None or not provider.has(key):
+                raise RuntimeError(f"{key} is missing from the load's provider: the input derivation "
+                                   "(derive_dc_power_flow) did not run for it.")
+            self._dc_lines = frozenset(str(p) for p in provider.get(key).get_column("process").to_list())
         return self._dc_lines
 
 

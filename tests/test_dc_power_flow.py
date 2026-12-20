@@ -564,6 +564,31 @@ class TestGroupTransferMethodOverride:
         assert _column(provider, "input/node_dc_power_flow", "node") == []
         assert _column(provider, "input/connection_dc_power_flow", "process") == []
 
+    @pytest.mark.parametrize("order", ["inside_first", "inside_last"])
+    def test_override_matches_any_node_pair(self, tmp_path: Path, order: str) -> None:
+        """A connection with two connection__node__node rows, one inside the group (n1, n2) and one leaving it
+        (n2, x): the group's override applies whatever the row order (groups.md: a connection with both
+        endpoints in the group).  Two pairs make it fork_yes, so regular + fork_yes is not_applicable."""
+        url = _create_test_db(str(tmp_path / f"pairs_{order}.sqlite"))
+        pairs = [("connection__node__node", ("c", "n1", "n2")), ("connection__node__node", ("c", "n2", "x"))]
+        if order == "inside_last":
+            pairs.reverse()
+        _add_data(
+            url,
+            entities=[("node", "n1"), ("node", "n2"), ("node", "x"), ("connection", "c"), ("group", "g"),
+                      ("group__node", ("g", "n1")), ("group__node", ("g", "n2")), *pairs],
+            parameter_values=[
+                ("connection", "c", "transfer_method", "variable_cost_only"),
+                ("group", "g", "transfer_method", "regular"),
+            ],
+        )
+        with open_database_mapping(url) as db:
+            db.fetch_all("entity")
+            db.fetch_all("parameter_value")
+            _provider, overrides = _run_dc_pf(db)
+            assert overrides == {"c": "regular"}
+            assert _run_process_method(db, overrides) == {"c": "not_applicable"}
+
     def test_use_connection_transfer_methods_no_override(self, tmp_path: Path) -> None:
         """Group with use_connection_transfer_methods does not override anything."""
         db_path = str(tmp_path / "no_override.sqlite")

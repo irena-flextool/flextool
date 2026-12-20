@@ -58,7 +58,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 #: ``not_applicable`` included, W-0228), the user-facing ``conversion_method`` / ``transfer_method`` after the group
 #: ``transfer_method`` overrides (``ct``), the startup class after the ``minimum_time_method`` and piecewise
 #: promotions (``startup``), ``fork_yes`` / ``fork_no`` (``fork``) and the entity class, ``unit`` or ``connection``
-#: (``klass``).
+#: (``klass``).  ``process`` and ``method`` stay the first two: the emits read the frame's first two columns.
 PROCESS_METHOD_COLUMNS: tuple[str, ...] = ("process", "method", "ct", "startup", "fork", "klass")
 
 
