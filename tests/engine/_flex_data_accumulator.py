@@ -205,24 +205,16 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_sink.csv",
     "process_source_sink_alwaysProcess.csv",
     "process__source__sink__profile__profile_method_direct.csv",
-    # _inflow_scaling — only the 6 CONSUMED outputs are emitted; the 9
+    # _inflow_scaling — only the 5 CONSUMED outputs are emitted; the 9
     # internal middle parameters (orig_flow_sum, period_share_of_annual_flow,
     # new_peak_sign, old_peak_max, old_peak_min, old_peak_sign,
     # new_peak_divided_by_old_peak, new_peak_inflow_sum, new_old_multiplier)
     # have no external consumer and are no longer written.
     "ptNode_inflow.csv",
-    "_node_cap_inflow_fallback.csv",
     "period_flow_annual_multiplier.csv",
     "period_flow_proportional_multiplier.csv",
     "new_old_slope.csv",
     "new_old_section.csv",
-    # _lp_scaling — only the 3 CONSUMED outputs are emitted; the 6
-    # stage-to-stage middle-products (_node_cap_unitsize_sum, _node_cap_raw,
-    # _node_cap_pow10, inv_node_cap, _group_cap_raw, _group_cap_pow10) have
-    # no functional reader and are no longer written.
-    "node_capacity_for_scaling.csv",
-    "group_capacity_for_scaling.csv",
-    "inv_group_cap.csv",
     # _solve_writers — Phase E-b7 (34 small per-solve CSVs)
     "steps_in_timeline.csv",
     "steps_in_use.csv",
@@ -270,7 +262,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "period_capacity.csv",
     "timesets_in_use.csv",
     "timesets__timeline.csv",
-    "p_use_row_scaling.csv",
     "scale_the_objective.csv",
     "rp_weights.csv",
     "rp_base_chain.csv",

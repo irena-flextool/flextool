@@ -139,6 +139,11 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.
   Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
 
+### Improvements
+- The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)
+  its node and group factors were 1 in every solve, so the model, the results and the solve times do not change.
+  The development variable `FLEXTOOL_FORCE_ROW_SCALING`, which had no effect, is removed with it.
+
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
   of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended

@@ -369,7 +369,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         # --- dev: checks and modes ------------------------------------------------------------------------
         _dev("FLEXTOOL_AUTOSCALE_STRICT", "a missing autoscale registry entry raises instead of solving unscaled"),
         _dev("FLEXTOOL_AXIS_ENUMS", "experimental axis-Enum mode for a whole run"),
-        _dev("FLEXTOOL_FORCE_ROW_SCALING", "turn on the legacy node / group balance row scaling"),
         _dev("FLEXTOOL_SKIP_SOLVER_PROBE", "skip the start-up probe of commercial solver licences"),
         _dev("FLEXTOOL_NATIVE_SCENARIO", "scenario name for run_chain when the work folder name does not give it"),
         _dev("FLEXTOOL_AUDIT_SOURCES", "log every externally injected Provider entry to audit_sources.log"),

@@ -1011,20 +1011,8 @@ def native_run_model(state, solver) -> int:
             _mem_cp("prep_period_writers_done",
                     "prep: period writers done")
 
-        # ---- LP scaling: emit user-set row-scaling state.  The objective
-        # scale (``solve_data/scale_the_objective``) is emitted by the
-        # orchestrator when it resolves the value the LP is built with
-        # (``_orchestration._steps._emit_provider_obj_scale``).
-        solve_writers.emit_p_use_row_scaling(
-            solve,
-            state.solve.use_row_scaling,
-            str(wf / "solve_data/p_use_row_scaling.csv"),
-            provider=sub_solve_provider,
-        )
-
-        if _mem_cp is not None:
-            _mem_cp("prep_scaling_done", "prep: scaling done")
-
+        # The objective scale (``solve_data/scale_the_objective``) is emitted by the orchestrator when it
+        # resolves the value the LP is built with (``_orchestration._steps._emit_provider_obj_scale``).
         solve_writers.emit_first_steps(
             active_time_lists[solve],
             str(wf / "solve_data/first_timesteps.csv"),

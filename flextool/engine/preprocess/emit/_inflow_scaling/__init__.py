@@ -2,19 +2,18 @@
 
 Called per-solve from ``_solve_time.run`` (batch 17).
 
-Output CSVs (6 emitted — the 6 with a downstream consumer):
+Output CSVs (5 emitted — the 5 with a downstream consumer):
 
 * ``ptNode_inflow.csv``                            — (n, t) merged inflow
-* ``_node_cap_inflow_fallback.csv``                — (n, d) abs(max)
 * ``period_flow_annual_multiplier.csv``            — (n, d) cpsoy / psaf
 * ``period_flow_proportional_multiplier.csv``      — (n, d) af / (abs(sum_t)/tdy)
 * ``new_old_slope.csv``                            — (n, d) npop * (1 + nom)
 * ``new_old_section.csv``                          — (n, d) peak * nom
 
-These feed ``derive_pdtNodeInflow`` (5) and the lp-scaling emitter (1).
+These feed ``derive_pdtNodeInflow``.
 
 One further standalone diagnostic CSV is emitted alongside (NOT part of
-the parity-gated 6, no LP consumer):
+the parity-gated 5, no LP consumer):
 
 * ``inflow_scaling_diagnostics.csv`` — (node, period, inflow_method,
   annual_flow, f, level_shift_pct), the Part-B annualisation-divergence
@@ -25,10 +24,10 @@ The 9 internal middle parameters that used to be emitted as scratch CSVs
 ``old_peak_max``, ``old_peak_min``, ``old_peak_sign``,
 ``new_peak_divided_by_old_peak``, ``new_peak_inflow_sum``,
 ``new_old_multiplier`` — have NO external consumer (all internal middle
-parameters); they are computed in-memory where still needed to feed the 6
+parameters); they are computed in-memory where still needed to feed the 5
 consumed outputs, but no longer written.  The legacy oracle
-``_compute_inflow_scaling_frames`` still materialises all 15 as the
-independent parity reference for the 6 consumed outputs.
+``_compute_inflow_scaling_frames`` still materialises all 14 as the
+independent parity reference for the 5 consumed outputs.
 
 Reuse note (Phase 2 sub-dispatch 4 brief)
 -----------------------------------------

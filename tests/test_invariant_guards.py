@@ -109,7 +109,7 @@ LARGE_MODULES: dict[str, int] = {
     # One function (the cascade's per-roll loop, _run_one); a phased refactor is planned separately (item 1048).
     "flextool/engine/solve/_orchestration/_cascade.py": 3012,
     # One function (native_run_model, the ordered per-roll emits); a phased refactor is planned separately (item 1048).
-    "flextool/engine/solve/_run_model/_native_run_model.py": 1659,
+    "flextool/engine/solve/_run_model/_native_run_model.py": 1652,
     # One topic (bar figures); its bulk is one 780-line function, _build_bar_figure, so a split would not help.
     "flextool/plot_outputs/plot_bars.py": 1543,
     # One coherent class (the specification-driven tabular reader), two lines over the limit.

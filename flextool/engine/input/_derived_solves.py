@@ -55,7 +55,6 @@ PER_SOLVE_FIELDS: tuple[str, ...] = (
     "lead_time",
     "fixing_duration",
     "fixes",
-    "use_row_scaling",
     "scale_the_objective",
     "solver_configs",
     "solver_settings.solvers",

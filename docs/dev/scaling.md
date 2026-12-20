@@ -312,20 +312,6 @@ report's consistency check (`REPORT_TOLERANCE`), the assistant's at-limit hint (
 cut, and `calc_piecewise.EXCESS_RTOL`: they compare two computations or decide what to show, not whether a value
 is 0.
 
-## Legacy LP row-scaling
-
-Separate from the autoscale package, FlexTool still ships an LP
-row-scaling family that multiplies node-balance / group-balance rows by
-`node_capacity_for_scaling` / `group_capacity_for_scaling` derived from
-connected-entity unitsizes (rounded to powers of 10 to preserve HiGHS
-symmetry detection). The former per-solve `solve.use_row_scaling` DB
-parameter was **removed**; row scaling is now controlled by the
-`--scaling` CLI flag (env var `FLEXTOOL_SCALING`) alongside the rest of
-the autoscaler. Every solve emits `p_use_row_scaling=0` by default, so
-the legacy family is off unless forced via the
-`FLEXTOOL_FORCE_ROW_SCALING` test hook. Output un-scaling is wired into
-`process_outputs/read_highs_solution/_extract.py` either way.
-
 ## Input values are not rounded
 
 FlexTool passes every input value to the model at full double
@@ -354,8 +340,3 @@ significant figures, but it never reached a normal run; it was removed.)
   the composite case. The autoscaler will record the wide
   cross-group ratio but cannot fix it numerically — aggregate the
   small-side units or stage the subsystems sequentially.
-- **"I want the legacy row-scaling on top of autoscale."** The
-  `solve.use_row_scaling` DB knob no longer exists; the legacy family is
-  off by default and only reachable via the `FLEXTOOL_FORCE_ROW_SCALING`
-  test hook. For production scaling use the `--scaling` CLI flag; the
-  output writer un-scales whatever was applied.

@@ -609,7 +609,6 @@
  "tests/engine/test_v82_discount_names_end_to_end.py": 62.7,
  "tests/engine/test_varcost_index_sets.py": 0.1,
  "tests/engine/test_vectorize_inflow_scaling_parity.py": 11.3,
- "tests/engine/test_vectorize_lp_scaling_parity.py": 4.6,
  "tests/engine/test_vectorize_pdGroup_parity.py": 0.6,
  "tests/engine/test_vectorize_pdtCommodity_parity.py": 4.3,
  "tests/engine/test_vectorize_pdtGroup_parity.py": 8.5,

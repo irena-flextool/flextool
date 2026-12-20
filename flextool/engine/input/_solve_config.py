@@ -190,7 +190,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         periods_available: dict,
         delay_durations: dict,
         logger: logging.Logger,
-        use_row_scaling: dict | None = None,
         scale_the_objective: dict | None = None,
         solver_configs: dict[str, "SolverConfig"] | None = None,
         decomposition: dict | None = None,
@@ -217,10 +216,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         self.periods_available = periods_available
         self.delay_durations = delay_durations
         self.logger = logger
-        # solve-name → "yes"/"no" string from the DB (default off everywhere).
-        self.use_row_scaling: dict = (
-            use_row_scaling if use_row_scaling is not None else {}
-        )
         self.scale_the_objective: dict = (
             scale_the_objective if scale_the_objective is not None else {}
         )
@@ -479,22 +474,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         periods_available: dict = params_to_dict(
             db=db, cl="model", par="periods_available", mode=DictMode.DICT
         )
-        # Per-solve opt-in for automatic LP-row scaling.  Default
-        # absent / "no" leaves AMPL behaviour as pre-Agent-5; the
-        # native engine consumes this flag during preprocessing the
-        # same way.
-        # Batch C.10 — DB-level ``use_row_scaling`` removed; use the
-        # --scaling CLI flag (autoscale; off/solver_only/basic/full).
-        # The per-solve dict is hard-wired to {} so every solve
-        # emits p_use_row_scaling=0 (the
-        # ``use_row_scaling.get(solve, "no")`` default branch in
-        # _solve_writers.derive_p_use_row_scaling), preserving
-        # the Mode A pre-scaling behaviour for the row-scaling
-        # capacity-proxy emitter.  The autoscaler's Layer 2 + Layer
-        # 3 (driven by --scaling) are unaffected.
-        use_row_scaling: dict = {}
         # ``scale_the_objective`` is not a schema parameter (the objective scale is fixed); the per-solve dict
-        # stays empty, like ``use_row_scaling``.
+        # stays empty.
         scale_the_objective: dict = {}
 
         # v60/v62 per-solve decomposition scheme + Benders knobs.  Only
@@ -630,7 +611,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             periods_available=periods_available,
             delay_durations=delay_durations,
             logger=logger,
-            use_row_scaling=use_row_scaling,
             scale_the_objective=scale_the_objective,
             solver_configs=solver_configs,
             decomposition=decomposition,

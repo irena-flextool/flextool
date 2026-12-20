@@ -2,24 +2,23 @@
 
 The inflow-scaling family (``_compute_inflow_scaling_frames``) is the
 HARDEST in the vectorize-per-roll effort: 12 stateful stages, Tier B.
-Only the 6 CONSUMED outputs are emitted by
+Only the 5 CONSUMED outputs are emitted by
 ``_compute_inflow_scaling_frames_vectorized`` (the 9 internal middle
 parameters have no external consumer and are no longer written).  This
-test gates the 6 emitted outputs against the legacy
+test gates the 5 emitted outputs against the legacy
 ``_compute_inflow_scaling_frames`` ORACLE, key-by-key, and asserts the 9
 dropped outputs are ABSENT from the vectorized dict.
 
-The legacy oracle is UNCHANGED — it still materialises all 15 internally,
-so it remains a faithful reference for both the 6 emitted values AND the 9
+The legacy oracle is UNCHANGED — it still materialises all 14 internally,
+so it remains a faithful reference for both the 5 emitted values AND the 9
 dropped intermediates (used below to re-express the branch-coverage
 asserts as observable consequences on the kept consumed outputs).
 
 Tier policy (design §1):
 
 * **Tier A — byte-exact** (``df_vec.equals(df_legacy)``): the sum-free
-  consumed outputs (``ptNode_inflow``, ``_node_cap_inflow_fallback``).
-  They feed the already-vectorized pdtNodeInflow and the lp-scaling
-  emitter; drift there propagates.
+  consumed output (``ptNode_inflow``).  It feeds the already-vectorized
+  pdtNodeInflow; drift there propagates.
 * **Tier B — last-ULP tolerance** (parse both ``value`` cols to float,
   ``rtol/atol ≤ 1e-12``): the sum-bearing consumed outputs
   (``period_flow_annual_multiplier``,
@@ -41,10 +40,9 @@ from flextool.engine.preprocess.emit._inflow_scaling import (
     _compute_inflow_scaling_frames_vectorized,
 )
 
-# The 6 outputs with a downstream consumer — emitted + parity-gated.
+# The 5 outputs with a downstream consumer — emitted + parity-gated.
 _LIVE_KEYS = [
     "ptNode_inflow.csv",
-    "_node_cap_inflow_fallback.csv",
     "period_flow_annual_multiplier.csv",
     "period_flow_proportional_multiplier.csv",
     "new_old_slope.csv",
@@ -74,7 +72,6 @@ _ABSENT_KEYS = _DROPPED_KEYS + _DEAD_KEYS
 # Consumed outputs that MUST be byte-exact (sum-free coalesce / max-abs).
 _TIER_A_KEYS = {
     "ptNode_inflow.csv",
-    "_node_cap_inflow_fallback.csv",
 }
 
 
@@ -141,20 +138,20 @@ def _assert_parity(df_legacy: pl.DataFrame, df_vec: pl.DataFrame,
 
 
 def _gate_dicts(legacy: dict, vec: dict, fixture: str) -> dict[str, str]:
-    """Gate the 6 CONSUMED outputs vec-vs-oracle, and assert the vectorized
-    dict emits EXACTLY those 6 (the 9 dropped + 2 dead keys are absent).
+    """Gate the 5 CONSUMED outputs vec-vs-oracle, and assert the vectorized
+    dict emits EXACTLY those 5 (the 9 dropped + 2 dead keys are absent).
 
-    The legacy oracle is unchanged: it still materialises all 15 outputs,
-    so it must contain the 6 consumed keys AND the 9 dropped keys (the
+    The legacy oracle is unchanged: it still materialises all 14 outputs,
+    so it must contain the 5 consumed keys AND the 9 dropped keys (the
     latter are the faithful reference the branch-coverage asserts read).
     Returns per-consumed-key tier."""
-    # Oracle still produces all 15 (6 consumed + 9 dropped); no dead keys.
+    # Oracle still produces all 14 (5 consumed + 9 dropped); no dead keys.
     assert set(legacy.keys()) == set(_LIVE_KEYS) | set(_DROPPED_KEYS), (
-        f"{fixture}: legacy oracle key set != 15 (6 consumed + 9 dropped); "
+        f"{fixture}: legacy oracle key set != 14 (5 consumed + 9 dropped); "
         f"got {sorted(legacy.keys())}")
-    # Vectorized path emits EXACTLY the 6 consumed outputs.
+    # Vectorized path emits EXACTLY the 5 consumed outputs.
     assert set(vec.keys()) == set(_LIVE_KEYS), (
-        f"{fixture}: vectorized key set != 6 CONSUMED keys; "
+        f"{fixture}: vectorized key set != 5 CONSUMED keys; "
         f"got {sorted(vec.keys())}")
     # The 9 dropped + 2 historical-dead keys must NOT be emitted.
     for absent in _ABSENT_KEYS:

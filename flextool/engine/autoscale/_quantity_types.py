@@ -630,8 +630,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Wall-clock time limit in seconds. DURATION carries time semantics; autoscaler treats it like other durations.
     ('solver_precommand', 'solve'): QuantityType.DIMENSIONLESS,
     # Not used: FlexTool never runs solver_precommand (kept so older databases still read).
-    ('use_row_scaling', 'solve'): QuantityType.DIMENSIONLESS,
-    # Boolean-style toggle ('yes'/'no') enabling experimental automatic row scaling. Flag, no physical unit.
     ('solves', 'model'): QuantityType.DIMENSIONLESS,
     # Sequence of solves in the model. Array.
     ('small_number_threshold', 'model'): QuantityType.DIMENSIONLESS,
@@ -708,7 +706,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # Override transfer_method for all connections within this nodeGroup. Options: use_connection_transfer_methods (default, no override), no_loss...
     ('unitsize', 'commodity'): QuantityType.DIMENSIONLESS,
     # Numeric scaling for the v_trade variable column (analogous to virtual_unitsize on process/node entities).  The variable is in user-MWh divid...
-    # Enable automatic row scaling (experimental): derive node_capacity_for_scaling / group_capacity_for_scaling from connected-unit unitsizes (ro...
     ('unit_of_measure', 'node'): QuantityType.DIMENSIONLESS,
     # [text] Unit of measure of the node's amounts (m3, t, MWh_th; default MWh). A label only: not read by the LP.
     ('use_for_representative_periods', 'group'): QuantityType.DIMENSIONLESS,

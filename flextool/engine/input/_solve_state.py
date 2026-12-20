@@ -158,12 +158,8 @@ class RunnerState:
     # importing :class:`RunnerState` doesn't pull a non-existent module
     # into the import graph.
     timeline: object | None = None
-    # Agent 8 (LP-scaling): opt-in flag — when True the Python
-    # ScaleAnalyzer's recommendations are auto-applied.  Batch C.10
-    # removed the DB-stored ``use_row_scaling`` knob; the per-solve
-    # row-scaling toggle is now driven entirely by --scaling CLI +
-    # this auto_scale flag (or FLEXTOOL_FORCE_ROW_SCALING test hook).
-    # Always-False in the default path preserves pre-Agent-8 behaviour.
+    # Opt-in flag of the run state (always False in the default path); scaling itself is driven by the
+    # ``--scaling`` CLI flag.
     auto_scale: bool = False
     # Roll-loop scratch — set by the orchestration loop just before
     # ``solver.run`` so per-roll diagnostics / handoff capture can find

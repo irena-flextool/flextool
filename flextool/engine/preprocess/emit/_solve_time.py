@@ -65,7 +65,6 @@ def run(
     from flextool.engine.preprocess.emit import _dispatchers as _disp
     from flextool.engine.preprocess.emit import _inflow_scaling
     from flextool.engine.preprocess.emit import _leaf_sets as _leaf
-    from flextool.engine.preprocess.emit import _lp_scaling
     from flextool.engine.preprocess.emit import _mid_sets as _mid
     from flextool.engine.preprocess.emit import _per_solve
     from flextool.engine.preprocess.emit import _period_calc
@@ -164,9 +163,6 @@ def run(
     # ── L1 batch 17: node-inflow scaling family ───────────────────────
     _inflow_scaling.emit_node_inflow_scaling_params(input_dir, solve_data_dir, provider=provider)
     _ck("node_inflow_scaling_params")
-    # ── L1 batch 18: LP-scaling row scalers ───────────────────────────
-    _lp_scaling.emit_lp_scaling_params(input_dir, solve_data_dir, provider=provider)
-    _ck("lp_scaling_params")
     # ── the existing capacity from the cohorts (the retirement options of the investment sets below read it) ──
     from flextool.engine.preprocess.emit import _chain_params as _chain
     _chain.emit_existing_capacity(input_dir, solve_data_dir, provider=provider)

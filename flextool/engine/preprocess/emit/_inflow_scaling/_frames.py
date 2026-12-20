@@ -1,4 +1,4 @@
-"""The six consumed inflow-scaling frames: the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized
+"""The five consumed inflow-scaling frames: the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized
 twin and ``emit_node_inflow_scaling_params``.
 """
 from __future__ import annotations
@@ -164,22 +164,6 @@ def _compute_inflow_scaling_frames(
     rows_pt = [(n, t, pti[(n, t)]) for n in nodes for t in time_set]
     out["ptNode_inflow.csv"] = _rows_to_frame(
         ("node", "time", "value"), rows_pt,
-    )
-
-    # ── _node_cap_inflow_fallback{n in node, d in period_in_use} ──────
-    # value = max_{t in time} abs(ptNode_inflow[n, t]); 0 if no time.
-    fallback_rows: list[tuple[str, str, float]] = []
-    if not time_set:
-        for n in nodes:
-            for d in period_in_use:
-                fallback_rows.append((n, d, 0.0))
-    else:
-        for n in nodes:
-            max_abs = max(abs(pti[(n, t)]) for t in time_set)
-            for d in period_in_use:
-                fallback_rows.append((n, d, max_abs))
-    out["_node_cap_inflow_fallback.csv"] = _rows_to_frame(
-        ("node", "period", "value"), fallback_rows,
     )
 
     # Helper: does node n have inflow method m?
@@ -464,15 +448,14 @@ def _compute_inflow_scaling_frames(
 # Vectorized twin of _compute_inflow_scaling_frames (vectorize-per-roll).
 #
 # Built as a FULL COPY of the legacy body, with each stage's COMPUTE
-# replaced by vectorized polars.  Only the 6 CONSUMED outputs are emitted;
+# replaced by vectorized polars.  Only the 5 CONSUMED outputs are emitted;
 # the 9 internal middle parameters are computed in-memory where still needed
 # (orig_flow_sum / psaf dicts, inline fused912 npop/npis/nom) but never
 # written.  The legacy _compute_inflow_scaling_frames is KEPT as the parity
-# oracle (it still materialises all 15; the test compares the 6).
+# oracle (it still materialises all 14; the test compares the 5).
 #
-# Tier policy: ptNode_inflow + _node_cap_inflow_fallback are sum-free
-# (coalesce / max-abs) and MUST stay byte-identical (Tier A — read by the
-# already-vectorized pdtNodeInflow and by lp-scaling).  The sum-bearing
+# Tier policy: ptNode_inflow is sum-free (coalesce) and MUST stay
+# byte-identical (Tier A — read by the already-vectorized pdtNodeInflow).  The sum-bearing
 # consumed stages (period_flow_annual_multiplier,
 # period_flow_proportional_multiplier, new_old_slope, new_old_section) are
 # Tier B (last-ULP drift tolerated).
@@ -486,8 +469,8 @@ def _compute_inflow_scaling_frames_vectorized(
     """Vectorized twin of :func:`_compute_inflow_scaling_frames`.
 
     Same reader block, same in-memory dicts, same stage order.  Only the
-    6 CONSUMED outputs are assigned to ``out`` (``ptNode_inflow``,
-    ``_node_cap_inflow_fallback``, ``period_flow_annual_multiplier``,
+    5 CONSUMED outputs are assigned to ``out`` (``ptNode_inflow``,
+    ``period_flow_annual_multiplier``,
     ``period_flow_proportional_multiplier``, ``new_old_slope``,
     ``new_old_section``).  The 9 internal middle parameters
     (``orig_flow_sum``, ``period_share_of_annual_flow``, ``new_peak_sign``,
@@ -497,7 +480,7 @@ def _compute_inflow_scaling_frames_vectorized(
     emitted; the values still needed downstream live in-memory only
     (``orig_flow_sum`` dict, ``psaf`` dict, and the inline fused912
     ``v_npop`` / ``v_npis`` / ``v_nom``).  The legacy oracle
-    materialises all 15 and gates the 6 consumed.
+    materialises all 14 and gates the 5 consumed.
     """
     out: dict[str, pl.DataFrame] = {}
 
@@ -646,31 +629,6 @@ def _compute_inflow_scaling_frames_vectorized(
     # NOTE: every downstream consumer of the per-(n, t) inflow series is now
     # vectorized (it reads ``pti_df`` / ``pti_series`` directly), so the
     # scalar ``pti`` dict is no longer reconstructed here.
-
-    # ── Stage 2: _node_cap_inflow_fallback{n, d} (Tier A) ──────────────
-    # value = max_t abs(pti[(n, t)]); 0.0 if no time.
-    if not time_set:
-        nd_grid = node_eo.join(period_po, how="cross").with_columns(
-            pl.lit(0.0, dtype=pl.Float64).alias("value_f"),
-        )
-        out["_node_cap_inflow_fallback.csv"] = _ordered_value_frame(
-            nd_grid, ("node", "period", "value"), ["__eo", "__po"],
-        )
-    else:
-        max_abs_df = (
-            pti_df.group_by("node")
-            .agg(pl.col("value_f").abs().max().alias("v_maxabs"))
-        )
-        nd_grid = (
-            node_eo.join(period_po, how="cross")
-            .join(max_abs_df, on="node", how="left")
-            .with_columns(
-                pl.col("v_maxabs").fill_null(0.0).alias("value_f"),
-            )
-        )
-        out["_node_cap_inflow_fallback.csv"] = _ordered_value_frame(
-            nd_grid, ("node", "period", "value"), ["__eo", "__po"],
-        )
 
     # Helper: does node n have inflow method m? (legacy parity)
     def _has_method(n: str, m: str) -> bool:
@@ -1141,7 +1099,7 @@ def emit_node_inflow_scaling_params(
 ) -> None:
     """Emit ``node_inflow_scaling_params`` to the Provider.
 
-    Emits the 6 consumed frames under ``solve_data/<basename>`` keys via
+    Emits the 5 consumed frames under ``solve_data/<basename>`` keys via
     :func:`_emit` (dual-key registration).  Uses the vectorized compute
     (:func:`_compute_inflow_scaling_frames_vectorized`); the legacy
     :func:`_compute_inflow_scaling_frames` is retained as the parity

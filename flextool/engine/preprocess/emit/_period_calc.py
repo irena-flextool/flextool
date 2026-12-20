@@ -55,8 +55,7 @@ from flextool.engine.preprocess.emit._vectorize import _to_utf8_frame
 
 
 # ---------------------------------------------------------------------------
-# CSV I/O helpers — same conventions as ``_per_solve`` /
-# ``_lp_scaling``.
+# CSV I/O helpers — same conventions as ``_per_solve``.
 # ---------------------------------------------------------------------------
 
 

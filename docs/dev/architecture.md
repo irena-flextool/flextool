@@ -991,11 +991,8 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
 1. **Unitsize column normalisation.** Every variable is written in units of `p_entity_unitsize` per entity, so the
    raw values stay near `O(1)`.
 2. **Single-variable slack convention.** Every `vq_*` is a single non-negative variable, relative to its
-   row-scaler where one applies.
-3. **Row scaling** of node- and group-balance rows by `node_capacity_for_scaling` / `group_capacity_for_scaling`
-   (powers of 10, to keep HiGHS symmetry detection). Off by default (`p_use_row_scaling=0`); only the
-   `FLEXTOOL_FORCE_ROW_SCALING` test hook turns it on (scaling.md "Legacy LP row-scaling").
-4. **Autoscale package** (`engine/autoscale/`, on top of `polar_high.autoscale`), on by default; `--scaling` /
+   row's requirement where one applies (`slack_convention.md`).
+3. **Autoscale package** (`engine/autoscale/`, on top of `polar_high.autoscale`), on by default; `--scaling` /
    `FLEXTOOL_SCALING` = `off` | `solver_only` | `basic` | `full` (default):
    - **Layer 1 — detect** (`polar_high.autoscale.detect_ranges`). Matrix / cost / bound / RHS log10 ranges plus a
      cross-group max-ratio; always written to the YAML audit; its `trigger` tells the orchestrator whether Layers
@@ -1029,17 +1026,16 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
      the small end aims at 100 × tol, else at 10 × tol, and the large end takes the excess — so the exponent
      depends on `primal_feasibility_tolerance`. When no exponent fits, the tag is `unscalable+smallest-side` and the
      scaling guard decides. When Layer 2 did not run, Layer 3 reuses the Layer 1 readout.
-5. **YAML audit** (`engine/autoscale/_report.py`): `solve_data/autoscale_<solve>.yaml`, written before the solve (so
+4. **YAML audit** (`engine/autoscale/_report.py`): `solve_data/autoscale_<solve>.yaml`, written before the solve (so
    it exists when the guard stops a solve and on the `--save-memory` path) and again after it. A one-line console
    summary (`format_console_summary`) ends with `guard=ok|warn|error` (`off` when not checked); the non-optimal hint
    (`format_nonoptimal_hint`) fires only when a *rejected* solve's **post-autoscale** LP is still wide-ranged, and
    is framed as a possibility, never as the certified cause. Accept / reject is decided by
    `engine/solve/_acceptance.py` from the solver's diagnostics ("Solve acceptance"), not by the range report.
-6. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) is an operator HiGHS option
+5. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) is an operator HiGHS option
    (clamped to `[-10, 0]`); Layer 3 keeps it (an external option) and picks no bound scale of its own.
-7. **Output un-scaling** (`process_outputs/read_highs_solution/_extract.py`). Every `VariableSpec` carries an `unscale_by`
-   field; the Layer 2 + Layer 3 reverse maps are applied in the writer so downstream consumers see absolute units
-   regardless of which layers fired.
+6. **Output un-scaling.** The Layer 2 factors are undone (`autoscale.unscale_solution`) before the writers read the
+   solution, and HiGHS undoes Layer 3, so downstream consumers see absolute units regardless of which layers fired.
 
 ### Scaling range guard
 

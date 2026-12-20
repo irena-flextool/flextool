@@ -19,8 +19,7 @@ This module owns the ~36 ``emit_*`` functions that build the
   rolling-accumulator seeds, the four fix-storage seeds.
 * Headers / timesets: header-only seeds, ``timesets_in_use``,
   ``timesets__timeline``.
-* Scaling / RP: ``p_use_row_scaling``,
-  ``scale_the_objective``, and the two representative-period CSVs
+* Scaling / RP: ``scale_the_objective``, and the two representative-period CSVs
   (``rp_weights``, ``rp_base_chain``, ``rp_base_first``,
   ``rp_base_last``, ``rp_block_first``, ``rp_block_last``,
   ``rp_block_start_last``, ``timestep_weight``).
@@ -925,43 +924,6 @@ def emit_timesets(
 # ---------------------------------------------------------------------------
 # Sub-dispatch 7 — scaling writers
 # ---------------------------------------------------------------------------
-
-
-def derive_p_use_row_scaling(
-    solve: str,
-    use_row_scaling: dict[str, str],
-) -> pl.DataFrame:
-    """Build the ``p_use_row_scaling`` frame (solve, p_use_row_scaling).
-
-    Honours the ``FLEXTOOL_FORCE_ROW_SCALING`` env-var test hook (Agent 9
-    Mode B un-scaling benchmark harness).
-    """
-    import os as _os
-
-    value_str = (
-        use_row_scaling.get(solve, "no")
-        if isinstance(use_row_scaling, dict)
-        else "no"
-    )
-    flag = 1 if str(value_str).strip().lower() == "yes" else 0
-    if _os.environ.get("FLEXTOOL_FORCE_ROW_SCALING", "").strip().lower() in (
-        "1", "yes", "true", "on",
-    ):
-        flag = 1
-    return _to_utf8_frame(
-        ("solve", "p_use_row_scaling"), [(solve, str(flag))],
-    )
-
-
-def emit_p_use_row_scaling(
-    solve: str,
-    use_row_scaling: dict[str, str],
-    filename: str,
-    *, provider,
-) -> None:
-    """Emit ``p_use_row_scaling`` to the Provider."""
-    _emit_path(provider, filename,
-               derive_p_use_row_scaling(solve, use_row_scaling))
 
 
 def derive_scale_the_objective(value: float) -> pl.DataFrame:
