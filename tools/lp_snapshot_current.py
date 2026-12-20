@@ -28,10 +28,14 @@ CURRENT_ENV = "FLEXTOOL_LPSNAP_CURRENT"
 
 PROVENANCE_FILE = "provenance.json"
 
-#: Repository paths (POSIX, relative to the repo root) whose commits may change a fixture's LP: the engine, the
-#: migration that every fixture DB goes through, the fixture patches and ``json_to_db``.  ``tools/lp_snapshot.py``
-#: itself is not listed: most of its commits change the CLI; a change to its MPS writer re-seeds the corpus.
-LP_PATHS = ("flextool/engine", "flextool/update_flextool", "tools/lp_snapshot_fixtures", "tests/db_utils.py")
+#: Repository paths (POSIX, relative to the repo root) whose commits may change a fixture's LP: the engine and the
+#: packages and modules outside it that shape its input or its solves (input derivation, timeline pieces, run and
+#: solver options, decomposition, the Spine DB reader), the schema templates and migration that every fixture DB
+#: goes through, the fixture patches and ``json_to_db``.  ``tools/lp_snapshot.py`` itself is not listed: most of
+#: its commits change the CLI; a change to its MPS writer re-seeds the corpus.
+LP_PATHS = ("flextool/engine", "flextool/input_derivation", "flextool/timeline_pieces.py", "flextool/run_options.py",
+            "flextool/_solver_option_rules.py", "flextool/decomposition", "flextool/spinedb_backend",
+            "flextool/schemas", "flextool/update_flextool", "tools/lp_snapshot_fixtures", "tests/db_utils.py")
 
 #: Libraries whose version may change an LP (a later solve of a chain is built from an earlier solution).
 LIBRARIES = ("polar-high", "highspy")
@@ -108,12 +112,24 @@ def read_provenance(fixture_dir: Path) -> dict | None:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def recover(current: Path) -> None:
+    """Put back every entry an install moved aside (``.old-<name>``) and then stopped before moving the new copy
+    in: the old entry is still the entry."""
+    if not current.is_dir():
+        return
+    for old in current.glob(".old-*"):
+        dst = current / old.name[len(".old-"):]
+        if old.is_dir() and not dst.exists():
+            os.replace(old, dst)
+
+
 def install(fixture_dir: Path, current: Path) -> None:
     """Replace ``current/<name>`` with a copy of *fixture_dir*.  The copy is made beside it first, so the entry is
     never a half-written folder: old -> ``.old-<name>``, copy -> ``<name>`` (``os.replace``), old deleted."""
     name = fixture_dir.name
     current.mkdir(parents=True, exist_ok=True)
     tmp, old, dst = current / f".tmp-{name}", current / f".old-{name}", current / name
+    recover(current)
     for leftover in (tmp, old):
         if leftover.exists():
             shutil.rmtree(leftover)
@@ -138,10 +154,18 @@ def installable(fixture_dir: Path) -> str:
     return ""
 
 
+def is_older(fixture_dir: Path, entry_dir: Path) -> bool:
+    """Whether the snapshot in *fixture_dir* was taken before the corpus entry *entry_dir* (installing it would put
+    an older LP back)."""
+    new, have = read_provenance(fixture_dir), read_provenance(entry_dir)
+    return bool(new and have and new["snapshot_utc"] < have["snapshot_utc"])
+
+
 def corpus_fixtures(current: Path) -> list[str]:
     """Fixture folders of the corpus (those with a ``manifest.json``), sorted."""
     if not current.is_dir():
         return []
+    recover(current)
     return sorted(p.name for p in current.iterdir()
                   if p.is_dir() and not p.name.startswith(".") and (p / "manifest.json").is_file())
 

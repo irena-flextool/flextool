@@ -858,18 +858,20 @@ def _print_staleness(current: Path, names: list[str]) -> None:
 
 def cmd_compare(args: argparse.Namespace) -> int:
     if args.against_current:
-        if len(args.dirs) != 1:
+        if args.new_dir:
             print("compare --against-current NEW takes one snapshot folder", file=sys.stderr)
             return 2
         base = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
-        new = Path(args.dirs[0])
+        new = Path(args.base_dir)
         if not args.fixtures and new.is_dir():
             # a partial NEW is compared with its own fixtures only
-            args.fixtures = ",".join(sorted(p.parent.name for p in new.glob("*/manifest.json")))
+            # (by its _run.log: a fixture that failed has no manifest.json and is reported MISSING)
+            args.fixtures = ",".join(sorted(p.parent.name for p in new.glob("*/_run.log")))
+        current_corpus.recover(base)
         if base.is_dir():
             _print_staleness(base, [n.strip() for n in args.fixtures.split(",") if n.strip()])
-    elif len(args.dirs) == 2:
-        base, new = Path(args.dirs[0]), Path(args.dirs[1])
+    elif args.new_dir:
+        base, new = Path(args.base_dir), Path(args.new_dir)
     else:
         print("compare takes BASE NEW (or --against-current NEW)", file=sys.stderr)
         return 2
@@ -1161,7 +1163,11 @@ def cmd_current(args: argparse.Namespace) -> int:
         src = Path(args.install)
         dirs = sorted(p.parent for p in src.glob("*/provenance.json"))
         refused = [(d.name, why) for d in dirs if (why := current_corpus.installable(d))]
-        if refused or not dirs:
+        older = [d for d in dirs if current_corpus.is_older(d, current / d.name)]
+        for d in older:
+            print(f"kept the corpus entry of {d.name}: {src} holds an older snapshot of it")
+        dirs = [d for d in dirs if d not in older]
+        if refused or not (dirs or older):
             for name, why in refused:
                 print(f"not installable: {name}: {why}", file=sys.stderr)
             if not dirs:
@@ -1240,7 +1246,8 @@ def main(argv: list[str] | None = None) -> int:
     sp.set_defaults(func=cmd_snapshot)
 
     sp = sub.add_parser("compare", help="compare two snapshots")
-    sp.add_argument("dirs", nargs="+", metavar="DIR", help="BASE NEW, or NEW with --against-current")
+    sp.add_argument("base_dir", metavar="BASE", help="BASE snapshot (NEW with --against-current)")
+    sp.add_argument("new_dir", metavar="NEW", nargs="?", default="", help="NEW snapshot")
     sp.add_argument("--against-current", action="store_true",
                     help="BASE is the current corpus; compare NEW's fixtures (or --fixtures) and "
                          "warn per fixture whose stored entry may be stale")
@@ -1294,7 +1301,13 @@ def main(argv: list[str] | None = None) -> int:
         axis_enums=a.axis_enums, autoscale_plan=a.autoscale_plan,
         flatten=a.flatten))
 
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    if args.cmd == "compare" and not args.new_dir and len(extra) == 1 and not extra[0].startswith("-"):
+        # NEW after an option (``compare BASE --canonical NEW``): argparse gives the optional second positional
+        # nothing once an option splits the positionals
+        args.new_dir = extra[0]
+    elif extra:
+        ap.error(f"unrecognized arguments: {' '.join(extra)}")
     return int(args.func(args) or 0)
 
 

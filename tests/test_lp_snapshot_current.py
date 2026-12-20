@@ -165,3 +165,34 @@ def test_only_a_complete_plain_snapshot_with_provenance_is_installable(tmp_path:
     assert tool.installable(fx) == "no manifest.json (the run failed)"
     (fx / "manifest.json").write_text("[]\n", encoding="utf-8")
     assert tool.installable(fx) == ""
+
+
+def test_an_install_stopped_between_its_moves_keeps_the_old_entry(tmp_path: Path) -> None:
+    """The old entry was moved aside to .old-fx and the new copy never moved in: reading the corpus puts the old
+    entry back, so the corpus never loses a fixture; an .old-fx beside a complete fx is a leftover, deleted by the
+    next install of fx."""
+    tool = _tool()
+    current = tmp_path / "current"
+    (current / ".old-fx").mkdir(parents=True)
+    (current / ".old-fx" / "manifest.json").write_text("[0]\n", encoding="utf-8")
+    assert tool.corpus_fixtures(current) == ["fx"]
+    assert (current / "fx" / "manifest.json").read_text(encoding="utf-8") == "[0]\n"
+
+    (current / ".old-fx").mkdir()
+    fx = tmp_path / "out" / "fx"
+    fx.mkdir(parents=True)
+    (fx / "manifest.json").write_text("[1]\n", encoding="utf-8")
+    tool.install(fx, current)
+    assert sorted(p.name for p in current.iterdir()) == ["fx"]
+    assert (current / "fx" / "manifest.json").read_text(encoding="utf-8") == "[1]\n"
+
+
+def test_an_older_snapshot_does_not_replace_a_newer_entry(tmp_path: Path) -> None:
+    tool = _tool()
+    entry, older, newer = (tmp_path / d / "fx" for d in ("cur", "a", "b"))
+    for d, utc in ((entry, "2026-12-20T10:00:00Z"), (older, "2026-12-19T10:00:00Z"), (newer, "2026-12-21T10:00:00Z")):
+        d.mkdir(parents=True)
+        tool.write_provenance(d, {"snapshot_utc": utc})
+    assert tool.is_older(older, entry)
+    assert not tool.is_older(newer, entry)
+    assert not tool.is_older(newer, tmp_path / "cur" / "absent")
