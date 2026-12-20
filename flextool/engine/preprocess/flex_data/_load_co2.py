@@ -356,8 +356,10 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # Read the cap value from pdGroup.csv (param='co2_max_total').  Legacy
     # preprocessing writes one row per (group, period) by broadcasting the
     # Spine scalar; we collapse via max() per group (all per-period rows
-    # share the same value when authored as a scalar).  Filter zero rows
-    # so the constraint set is naturally pruned to the active caps.
+    # share the same value when authored as a scalar).  pdGroup writes 0 for
+    # a group without a value, but only the gate set g_max is kept, and a
+    # total-method group must have a value (require_co2_cap_values), so a 0
+    # here is a cap of 0, a limit like any other.
     p_cap = None
     pdg = sd / "pdGroup.csv"
     if _provider_has(provider, "solve_data/pdGroup", pdg):
@@ -368,15 +370,14 @@ def _load_co2_cap_total(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                         .with_columns(pl.col("value").cast(pl.Float64,
                                                             strict=False))
                         .filter(pl.col("value").is_not_null())
-                        .filter(pl.col("value") != 0.0)
                         .group_by("g", maintain_order=True)
                         .agg(pl.col("value").max())
                         .join(g_max, on="g", how="inner"))
             if sliced.height > 0:
                 p_cap = Param(("g",), sliced.select("g", "value"))
     if p_cap is None:
-        # Without a non-zero cap there's nothing to bind — bail out so
-        # the consumer leaves ``has_co2_cap_total`` false.
+        # Without a cap there's nothing to bind — bail out so the
+        # consumer leaves ``has_co2_cap_total`` false.
         return (None, None, None, None, None)
     # Restrict the gate set to groups that actually carry a cap value.
     cap_groups = p_cap.frame.select("g")

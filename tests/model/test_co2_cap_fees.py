@@ -355,6 +355,32 @@ def test_fee_zero_warns(tmp_path, coded_log):
     assert log.count("[W-0656]") == 1 and "co2g" in log
 
 
+
+# ---------------------------------------------------------------------------
+# 7. A zero total cap
+
+
+@pytest.mark.parametrize("kind", ["single", "rolling", "nested"])
+def test_zero_total_cap_is_a_cap(tmp_path, kind):
+    """``co2_max_total`` 0 (groups.md: only inf means no limit) allows no tonne: coal (10 CUR/MWh, 1 t/MWh) never
+    runs, clean (40) carries the 1 MW demand, and every solve has its ``co2_max_total`` row at 0 — the single
+    solve, each roll of a rolling one (0 · f_d_k − 0 realized), and the upper solve of a nested pair whose rolling
+    lower solve takes the plan (``cap_from_upper_level``).  Before, 0 read as "no cap": no row, coal 1 MW."""
+    from tests.model.test_user_constraint_fees import _lp
+
+    steps = _run(_spec(caps=[("co2_max_total", scalar(0.0))], rolling=kind == "rolling", nested=kind == "nested"),
+                 tmp_path)
+    assert len(steps) == {"single": 1, "rolling": 4, "nested": 5}[kind]
+    for step in steps:
+        assert step.solution.optimal
+        assert all(v == pytest.approx(0.0, abs=1e-9) for v in _coal(step)), _coal(step)
+    for step in steps if kind != "nested" else steps[:1]:
+        rows = {nm: (lo, hi) for nm, (lo, hi, _t) in _lp(step.flex_data)["rows"].items()
+                if nm.startswith("co2_max_total[")}
+        assert rows == {"co2_max_total[co2g]": (-float("inf"), pytest.approx(0.0, abs=1e-12))}, rows
+    if kind == "single":
+        assert _costs(steps) == pytest.approx([160.0], rel=1e-9)
+
 def _chain_two_periods(spec: dict) -> dict:
     """*spec* as a chain: periods p1 (t01-t02) and p2 (t03-t04), 1 year each; ``s1`` and ``s2`` both hold p1 and p2
     (a co2_max_total solve sees every period), ``s1`` realizes p1, ``s2`` p2 (whole periods per solve)."""

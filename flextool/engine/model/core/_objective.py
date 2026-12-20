@@ -11,6 +11,7 @@ from flextool.engine.model._common import _has_rows
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
+from flextool.engine.model.core import _rp_storage
 from flextool.engine.model.core._storage_state import _horizon_end_steps
 
 
@@ -350,28 +351,39 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
             .join(d.p_storage_state_reference_price.frame.select("n", "d"),
                   on=["n", "d"], how="inner")
             .select("n", "d", "t").unique())
-    if over.height == 0:
-        return None
+    if _has_rows(d.nodeState_rp):
+        # A representative-period node is valued on the end of its base-period chain (rp_chain_end_value), not on a
+        # state inside the last representative block, whose offset is free.
+        over = over.join(d.nodeState_rp.select(pl.col("n").cast(over.schema["n"], strict=False)), on="n", how="anti")
 
     # ─── OBJ. ─── storage_reference_price ────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # − Σ_{(n,d,t) ∈ horizon_end, (n,d) ∈ reference_price}
+    # − Σ_{(n,d,t) ∈ horizon_end, (n,d) ∈ reference_price, n ∉ nodeState_rp}
     #     v_state[n,d,t]·state_unitsize[n] · reference_price[n,d] · w_ev[d,t]
+    # − Σ_{n ∈ bind_forward_only_blended_weights ∩ nodeState_rp, (n,d) ∈ reference_price, (d,b) ∈ chain leaves}
+    #     v_state_inter[n,d,b]·state_unitsize[n] · reference_price[n,d] · w_ev[d,t_last]
     #   horizon_end = nodeState_last_dt ∩ period_last  ∪  block_tail_end   (as storage_state_solve_horizon_
     #                 reference_value: the solve's last period and its branch siblings, and in a rolling solve the
     #                 end of a chained bind_intraperiod_blocks tail that a looping period follows)
+    #   chain leaves = the last base period of each last rp period (each terminal branch); t_last = the node's
+    #                  last step in d (nodeState_last_dt)
     #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
     # Values the energy left in storage at the end of the solve horizon (revenue, hence the minus),
     # reference_price in currency/MWh.  The price comes from use_reference_price nodes or from the
     # storage-price handoff of a previous solve.  An end-of-horizon valuation is a point event, so the
-    # weight has no step_duration.  Rows with a zero price are kept.
-    ref_price_factor = (d.p_timestep_weight * d.p_inflation_op
-                        / d.p_period_share)
-    if d.pdt_branch_weight is not None:
-        ref_price_factor = ref_price_factor * d.pdt_branch_weight
-    return -Sum(
-        Where(b.v_state, over) * d.p_state_unitsize
-        * d.p_storage_state_reference_price * ref_price_factor)
+    # weight has no step_duration.  Rows with a zero price are kept.  A representative-period node holds at the
+    # horizon end the level at the end of its base-period chain (v_state_inter), not a state inside the last block,
+    # whose offset is free; a cyclic blended node (bind_within_solve / bind_within_period_blended_weights) takes no
+    # term, its chain closes on itself.
+    price = d.p_storage_state_reference_price
+    terms = []
+    if over.height > 0:
+        terms.append(Sum(Where(b.v_state, over) * d.p_state_unitsize * price * b.ev_factor))
+    rp_end = _rp_storage.rp_chain_end_value(b, price, b.ev_factor)
+    if rp_end is not None:
+        terms.append(rp_end)
+    total = _sum_terms(terms)
+    return None if total is None else -total
 
 
 def _obj_storage_follow_shortfall(b: _Build) -> Expr | None:

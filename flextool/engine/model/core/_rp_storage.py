@@ -775,6 +775,38 @@ def _eq_rp_chain_ends(b: _Build) -> None:
             )
 
 
+def rp_chain_end_value(b: _Build, price: Param, factor: Param):
+    """``Σ v_state_inter[n,d,b]·su[n]·price[n,d]·factor[d,t_last]`` over the representative-period nodes that chain
+    forward (bind_forward_only_blended_weights ∩ nodeState_rp) with a ``price`` row, (d,b) the chain leaves, t_last
+    the node's last step in d (nodeState_last_dt): the stored energy at the end of the horizon, valued as the
+    storage_reference_price term values it (the term is in _objective).  A cyclic blended node is left out: its chain
+    closes on itself, so its end is no energy the horizon leaves.  None when no row."""
+    d = b.d
+    if not (b.has_storage and b.has_rp and b.v_state_inter is not None and _has_rows(d.nodeState_last_dt)
+            and d.p_state_unitsize is not None):
+        return None
+    forward = _rp_node_set(b, d.storage_bind_forward_only_blended_weights)
+    shape = _rp_chain_paths(b)
+    if forward is None or shape is None:
+        return None
+    _roots, leaves, _paths = shape
+    utf8 = [pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")]
+    coef = (price.frame.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("value").alias("_p"))
+            .filter(pl.col("n").is_in(forward["n"].cast(pl.Utf8).implode()))
+            .join(leaves.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8)), on="d", how="inner")
+            .join(d.nodeState_last_dt.select(*utf8), on=["n", "d"], how="inner")
+            .join(factor.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
+                                      pl.col("value").alias("_w")), on=["d", "t"], how="inner")
+            .join(d.p_state_unitsize.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("_su")),
+                  on="n", how="inner")
+            .select("n", "d", "b", value=pl.col("_su") * pl.col("_p") * pl.col("_w")))
+    if coef.height == 0:
+        return None
+    v_inter = b.v_state_inter
+    coef = _rp_typed(b, coef.with_columns(pl.col("n").cast(v_inter.frame.schema["n"], strict=False)))
+    return Sum(Where(v_inter, coef.select("n", "d", "b")) * Param(("n", "d", "b"), coef))
+
+
 def _rp_cohort(b: _Build) -> "pl.DataFrame | None":
     """``(d, b, r, last_step, value)``: the blocks r of each base period b with their weight (rp_base__rep) and last
     step, typed onto v_state_inter (b), rp_block_first (d, r) and v_state (last_step); the periods of ``dt`` only.

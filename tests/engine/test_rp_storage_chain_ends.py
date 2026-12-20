@@ -459,3 +459,75 @@ def test_later_representative_period_solve_returns_the_free_start(tmp_path_facto
     assert lo == pytest.approx(min(start, 2.0)) and hi == float("inf")
     _no_slack(last)
     assert _values(last, "v_state_inter")[("s", "p2", "t0003")] >= min(start, 2.0) - TOL
+
+
+# ---------------------------------------------------------------------------
+# use_reference_price on the chain end.  Price 100 CUR/MWh on 2 MWh that starts empty (fix_start 0): the end
+# credit per MWh (100 · w_ev) exceeds the production cost (10 · Δt · w_ev, Δt = 1), so the solve ends the store
+# full and src produces that energy: 4 + 2 MWh.
+
+PRICE = {"storage_solve_horizon_method": "use_reference_price", "storage_state_reference_price": 100.0,
+         "number_of_existing_storages": 2.0, "storage_start_end_method": "fix_start", "storage_state_start": 0.0}
+STATE_COLUMNS = ("v_state[", "v_state_inter[", "v_state_rp_start[")
+
+
+def _objective(step) -> dict[str, float]:
+    m = build(step.flex_data).canonicalise()
+    return {nm: float(m.col_obj[i]) for i, nm in enumerate(m.col_names) if float(m.col_obj[i]) != 0.0}
+
+
+def _priced_state(obj: dict[str, float]) -> dict[str, float]:
+    return {nm: c for nm, c in obj.items() if nm.startswith(STATE_COLUMNS)}
+
+
+def _flow_cost(obj: dict[str, float], period: str) -> float:
+    (cost,) = {c for nm, c in obj.items() if nm.startswith("v_flow[src,") and f",{period}," in nm}
+    return cost
+
+
+def test_reference_price_values_the_forward_chain_end(tmp_path_factory):
+    """bind_forward_only_blended_weights: the price is on the chain end v_state_inter[s,p1,t0003] (the level at the
+    end of the last base period), −100/10 times a production step's cost; the store ends full (2 MWh) and src
+    produces it.  Before, the price sat on the block-internal v_state[s,p1,t0004], whose free offset filled the
+    block end for nothing: production 4."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_binding_method": FO_B})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p1,t0003]"], priced
+    assert priced["v_state_inter[s,p1,t0003]"] == pytest.approx(-10.0 * _flow_cost(obj, "p1"), rel=1e-9)
+    assert _chain(step)[1] == pytest.approx(2.0, abs=TOL)
+    assert _production(step) == pytest.approx(6.0, abs=TOL)
+    _no_slack(step)
+
+
+def test_reference_price_takes_no_cyclic_chain(tmp_path_factory):
+    """bind_within_solve_blended_weights: the chain closes on itself (at the fix_start level 0), so its end is no
+    stored energy the horizon leaves: no price term on any state column, production is the demand.  Before: a
+    credit on v_state[s,p1,t0004]."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_binding_method": WS_B})
+    assert not _priced_state(_objective(step))
+    assert _production(step) == pytest.approx(4.0, abs=TOL)
+
+
+def test_reference_price_without_representative_periods_values_the_last_step(tmp_path_factory):
+    """The same storage on the hourly timeset (bind_forward_only there): the price stays on the last step's state;
+    the store ends full and src produces it, as on the chain."""
+    step = _run(tmp_path_factory, rp=False, s={**PRICE, "storage_binding_method": FO_B})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state[s,p1,t0004]"], priced
+    assert priced["v_state[s,p1,t0004]"] == pytest.approx(-10.0 * _flow_cost(obj, "p1"), rel=1e-9)
+    assert _production(step) == pytest.approx(6.0, abs=TOL)
+
+
+def test_reference_price_on_a_later_representative_period_solve(tmp_path_factory):
+    """sol (p1, no representative periods) then sol2 (p2 on them), forward blended: sol2 prices its chain end
+    v_state_inter[s,p2,t0003] and ends the store full."""
+    steps = _run(tmp_path_factory, sequence=True, s={**PRICE, "storage_binding_method": FO_B})
+    last = steps["sol2"]
+    obj = _objective(last)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p2,t0003]"], priced
+    assert priced["v_state_inter[s,p2,t0003]"] == pytest.approx(-10.0 * _flow_cost(obj, "p2"), rel=1e-9)
+    assert _values(last, "v_state_inter")[("s", "p2", "t0003")] == pytest.approx(2.0, abs=TOL)
+    _no_slack(last)

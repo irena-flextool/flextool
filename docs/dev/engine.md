@@ -1349,6 +1349,12 @@ on the child solve:
   operating costs) = Σ over the years of `d` of the years' length ·
   `(1 + social_discount_rate)^−(years from the run start + discount_offset_operations)`.
 
+  A representative-period node is valued on the end of its base-period
+  chain instead (`_rp_storage.rp_chain_end_value`): `v_state_inter[n, d, b]`
+  at each chain leaf `(d, b)`, weighted as the node's last step of `d`, for
+  a `bind_forward_only_blended_weights` node; a cyclic blended node takes
+  no term (its chain closes on itself).
+
   The same parameter is also populated for any node whose
   `storage_binding_method` is `use_reference_price`, so the routing is
   unified and the dual carrier merely supplies values for the existing
