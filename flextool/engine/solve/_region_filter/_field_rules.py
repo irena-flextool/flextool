@@ -8,6 +8,9 @@ set of that kind.  The kinds:
   connections of its half-flows;
 * ``entity`` — node ∪ process (the ``e`` axis);
 * ``group`` — the groups with a member in the region (:func:`region_groups`);
+* ``node_group`` — the groups with a member node in the region (``group_node``, ``group_storage_member``): the
+  features that act on the group's nodes (reserve requirements, capacity margin, inertia, non-synchronous share,
+  storage windows), whatever units or connections the group also lists;
 * ``constraint`` — the user constraints with a term in the region (:func:`region_constraints`);
 * ``any`` — entity ∪ group ∪ constraint (a carried window state keyed by node, group or constraint);
 * ``arc`` (column ``p``) — the region's processes, without the arcs the split cuts (they become half-flows).
@@ -29,6 +32,7 @@ from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.solve._region_filter._frames import STORAGE_VIEW_FIELDS, _is_in_keep
 
 NODE, PROCESS, ENTITY, GROUP, CONSTRAINT, ANY, ARC = "node", "process", "entity", "group", "constraint", "any", "arc"
+NODE_GROUP = "node_group"
 
 #: The fields ``_build_region_data`` sets itself: the built-in storage view (by where the storage's state node is)
 #: and the coarse processes (a cut arc keeps the solve's step).
@@ -48,6 +52,8 @@ _WHOLE: tuple[str, ...] = (
     "pdt_branch_weight", "pd_branch_weight", "period_branch_full", "dt_non_anticipativity", "period_in_use_set",
     "label_steps", "period_invest", "dd_same_scenario", "pd_non_anticipativity", "d_leaf", "recourse_invest",
     "realized_dispatch", "plan_timesteps", "realized_invest_periods",
+    # the decision types a market stage ties, p null for every process (a process filter would drop those rows)
+    "na_market_ties",
     # CO2 carry shares of the solve's periods
     "p_co2_f_d_k", "co2_horizon_fraction_reached", "p_co2_hours_before_solve",
     # lookup tables: commodity, profile, storage, reserve
@@ -86,7 +92,7 @@ _BY_PROCESS: tuple[str, ...] = (
     "p_process_sink_conversion_flow_coeff", "p_process_existing_count", "p_process_availability", "pd_invest_set",
     "pd_divest_set", "p_ramp_speed_up_sink", "p_ramp_speed_down_sink", "p_ramp_speed_up_source",
     "p_ramp_speed_down_source", "process_online", "process_online_linear", "process_online_integer",
-    "na_market_ties", "process_exact", "process_minload", "process_min_load_eff", "process_piecewise",
+    "process_exact", "process_minload", "process_min_load_eff", "process_piecewise",
     "process_piecewise_needs_online", "process_piecewise_remap", "p_piecewise_slope", "p_piecewise_intercept",
     "p_piecewise_points", "p_online_dt", "pdt_online_linear", "pdt_online_integer", "p_min_load",
     "p_process_sink_min_capacity_coef", "p_startup_cost", "p_section", "pdt_uptime_set", "pdt_downtime_set",
@@ -141,15 +147,6 @@ _BY_GROUP: tuple[str, ...] = (
     "p_co2_max_total", "p_co2_cum_realized_tonnes", "p_co2_cum_realized_represented", "p_co2_plan_quota_period",
     "p_co2_plan_quota_total", "p_co2_fee_above_max_period", "p_co2_fee_above_max_period_quantity",
     "p_co2_fee_above_max_total", "p_co2_fee_above_max_total_quantity",
-    # capacity margin, inertia, non-synchronous
-    "groupCapacityMargin", "groupInertia", "groupNonSync", "p_inv_group_cap", "p_group_capacity_for_scaling",
-    "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_peak_demand",
-    "pdGroup_penalty_capacity_margin", "pdtGroup_inertia_limit", "pdGroup_penalty_inertia",
-    "pdtGroup_non_synchronous_limit", "pdGroup_penalty_non_synchronous",
-    # reserve requirements (the providers are process / node rows below)
-    "reserve_upDown_group", "reserve_upDown_group_method_timeseries", "reserve_upDown_group_method_dynamic",
-    "reserve_upDown_group_method_n_1", "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
-    "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",
     # group investment / retirement / cumulative-capacity limits
     "g_invest_total", "g_divest_total", "g_invest_cumulative", "g_invest_period", "g_divest_period",
     "p_group_invest_max_period", "p_group_invest_min_period", "p_group_retire_max_period",
@@ -163,9 +160,21 @@ _BY_GROUP: tuple[str, ...] = (
     "p_flowgroup_fee_above_max_instant_flow", "p_flowgroup_fee_above_max_instant_flow_quantity",
     "p_flowgroup_fee_below_min_instant_flow", "p_flowgroup_fee_below_min_instant_flow_quantity",
     "flowgroup_cumulative_fee_groups", "pg_flow_window", "pdt_max_window_flow", "pdt_min_window_flow",
+    "groupStochastic",
+)
+
+_BY_NODE_GROUP: tuple[str, ...] = (
+    # capacity margin, inertia, non-synchronous
+    "groupCapacityMargin", "groupInertia", "groupNonSync", "p_inv_group_cap", "p_group_capacity_for_scaling",
+    "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_peak_demand",
+    "pdGroup_penalty_capacity_margin", "pdtGroup_inertia_limit", "pdGroup_penalty_inertia",
+    "pdtGroup_non_synchronous_limit", "pdGroup_penalty_non_synchronous",
+    # reserve requirements (the providers are process / node rows below)
+    "reserve_upDown_group", "reserve_upDown_group_method_timeseries", "reserve_upDown_group_method_dynamic",
+    "reserve_upDown_group_method_n_1", "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
+    "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",
     # storage window / holding time groups
     "pg_storage_balance_window", "pg_storage_max_advance_time", "pg_storage_max_delay_time",
-    "groupStochastic",
 )
 
 _BY_CONSTRAINT: tuple[str, ...] = (
@@ -215,6 +224,7 @@ def _rules() -> dict[str, Rule]:
     add(_BY_ARC, (("p", ARC),))
     add(_BY_ENTITY, (("e", ENTITY),))
     add(_BY_GROUP, (("g", GROUP),))
+    add(_BY_NODE_GROUP, (("g", NODE_GROUP),))
     add(_BY_CONSTRAINT, (("cn", CONSTRAINT),))
     add(CONSTRAINT_NODE_TERMS, (("n", NODE), ("cn", CONSTRAINT)))
     add(CONSTRAINT_PROCESS_TERMS, (("p", PROCESS), ("cn", CONSTRAINT)))
@@ -230,7 +240,7 @@ def _rules() -> dict[str, Rule]:
          "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve"),
         (("p", PROCESS), ("n", NODE)))
     add(("group_process_node",), (("p", PROCESS), ("n", NODE)))
-    add(("process_group_inside_nonSync",), (("p", PROCESS), ("g", GROUP)))
+    add(("process_group_inside_nonSync",), (("p", PROCESS), ("g", NODE_GROUP)))
     # carried history keyed by the node under its own column name, and window states keyed by node, group or
     # constraint (kind, entity, …)
     add(("holding_history", "node__storage_nested_method"), (("node", NODE),))
@@ -280,10 +290,13 @@ def _rows(data: FlexData, name: str, rule: Rule, keep: dict[str, set[str]],
     return frame if frame is not None and frame.height > 0 else None
 
 
-def region_groups(data: FlexData, keep: dict[str, set[str]]) -> set[str]:
-    """The groups with a member in the region: a row of a :data:`GROUP_MEMBERSHIP` frame whose entities are kept."""
+def region_groups(data: FlexData, keep: dict[str, set[str]], *, nodes_only: bool = False) -> set[str]:
+    """The groups with a member in the region: a row of a :data:`GROUP_MEMBERSHIP` frame whose entities are kept
+    (*nodes_only*: of ``group_node`` / ``group_storage_member``, a member node)."""
     out: set[str] = set()
     for name, rule in GROUP_MEMBERSHIP:
+        if nodes_only and name not in ("group_node", "group_storage_member"):
+            continue
         frame = _rows(data, name, rule, keep, None)
         if frame is not None:
             out |= {str(g) for g in frame.get_column("g").cast(pl.Utf8).to_list()}

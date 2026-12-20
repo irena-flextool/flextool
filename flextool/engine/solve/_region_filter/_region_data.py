@@ -24,6 +24,7 @@ from flextool.engine.solve._region_filter._field_rules import (
     ENTITY,
     GROUP,
     NODE,
+    NODE_GROUP,
     PROCESS,
     REGION_FIELD_RULES,
     apply_rule,
@@ -50,8 +51,9 @@ def _build_region_data(
     ``keep_nodes`` / ``keep_procs`` are the region's nodes and processes with the shared ones (the master-hosted
     nodes and the master-local processes are in neither).  ``cross_arcs_by_pss`` are the ``(p, source, sink)`` arcs
     the split cuts or gives the master: no region keeps their rows (a cut arc becomes half-flows).  The region keeps
-    the groups with a member in it and the user constraints with a term in it, except the groups and constraints
-    the master holds whole (``master_groups`` / ``master_cns``, master-hosted mode).
+    the groups with a member in it (a member node for the features that act on the group's nodes: reserves, capacity
+    margin, inertia, non-synchronous share, storage windows) and the user constraints with a term in it, except the
+    groups and constraints the master holds whole (``master_groups`` / ``master_cns``, master-hosted mode).
     """
     new = dataclasses.replace(src)
     _enums = getattr(src, "_axis_enums", None)
@@ -64,6 +66,7 @@ def _build_region_data(
     keep: dict[str, set[str]] = {NODE: set(keep_nodes), PROCESS: set(keep_procs),
                                  ENTITY: set(keep_nodes) | set(keep_procs)}
     keep[GROUP] = region_groups(src, keep) - set(master_groups)
+    keep[NODE_GROUP] = region_groups(src, keep, nodes_only=True) - set(master_groups)
     keep[CONSTRAINT] = region_constraints(src, keep, cut_arcs) - set(master_cns)
     keep[ANY] = keep[ENTITY] | keep[GROUP] | keep[CONSTRAINT]
     for name, rule in REGION_FIELD_RULES.items():

@@ -355,8 +355,8 @@ def test_t9_region_filter_pass_through(tmp_path):
     from flextool.engine.preprocess.flex_data import FlexData
 
     dd, pd_na = _build(tmp_path, pb=PB_41, piu=PIU_41, sbtb=SBTB_41)
-    keep = {kind: {"city"} for kind in (rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.CONSTRAINT,
-                                       rules.ANY)}
+    keep = {kind: {"city"} for kind in (rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.NODE_GROUP,
+                                       rules.CONSTRAINT, rules.ANY)}
     for name, frame in (("dd_same_scenario", dd), ("pd_non_anticipativity", pd_na)):
         assert rules.REGION_FIELD_RULES[name] == (), name
         assert rules.apply_rule(name, frame.clone(), rules.REGION_FIELD_RULES[name], keep, None).equals(frame)

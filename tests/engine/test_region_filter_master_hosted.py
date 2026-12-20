@@ -604,7 +604,8 @@ def test_every_flexdata_field_has_a_region_rule() -> None:
     assert not rules.unruled_fields(), (
         f"FlexData fields without a region rule: {sorted(rules.unruled_fields())} "
         "(add each to a tuple of flextool/engine/solve/_region_filter/_field_rules.py)")
-    kinds = {rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.CONSTRAINT, rules.ANY, rules.ARC}
+    kinds = {rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.NODE_GROUP, rules.CONSTRAINT, rules.ANY,
+             rules.ARC}
     for name, rule in rules.REGION_FIELD_RULES.items():
         if rule is None:
             assert name in rules.SET_BY_SPLIT, name

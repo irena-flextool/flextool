@@ -20,7 +20,8 @@ Toy: :mod:`tests.engine._benders_two_region` (units unlisted, regions list nodes
 * **reserve** — reserve ``primary`` up for group res_A {rA}: ``timeseries_only``, reservation 5 MW, penalty 10 per
   MWh, provided by genA (max_share 1, reliability 1).  Holding 5 MW of genA costs 5 MW more genB (genA <= 95 in
   both halves): 5 A = 38 210.76 < the shortfall 5 x 48 x 10 x 182.5 = 438 000.  genB = 105 MW, objective 105 A =
-  802 425.872.
+  802 425.872.  **reserve_listing**: the same, with res_A also listing the connection ``link`` and region_B's
+  unit genB (``group__connection`` / ``group__unit``): the requirement is still on rA only, in region_A only.
 * **constraint** — ``genA_floor``: greater_than 5, ``period_total``, on the flow (genA, rA), genA listed in
   region_A; genA runs at 100 MW, the row does not bind: objective 100 A = 764 215.116.  (A ``period_total`` row:
   a row per time step would bind wherever the master's trade leaves rA no use for 5 MW, and the loop then needs
@@ -47,6 +48,7 @@ YEAR = 8760 / 48
 HAND = {
     "forced": 150 * A + 50 * 48 * 10 * YEAR,
     "reserve": 105 * A,
+    "reserve_listing": 105 * A,
     "constraint": 100 * A,
 }
 
@@ -57,7 +59,7 @@ def _case(case: str) -> tuple[list, list]:
         vals = [["profile", "genA_fix", "profile", b64(0.5, "float")],
                 ["unit__node__profile", ["genA", "rA", "genA_fix"], "profile_method", b64("fixed", "str")],
                 ["unit__outputNode", ["genA", "rA"], "other_operational_cost", b64(10.0, "float")]]
-    elif case == "reserve":
+    elif case in ("reserve", "reserve_listing"):
         rug, run = ["primary", "up", "res_A"], ["primary", "up", "genA", "rA"]
         ents = [["group", "res_A", None], ["group__node", ["res_A", "rA"], None],
                 ["reserve__upDown__group", rug, None], ["reserve__upDown__unit__node", run, None]]
@@ -66,6 +68,8 @@ def _case(case: str) -> tuple[list, list]:
                 ["reserve__upDown__group", rug, "penalty_reserve", b64(10.0, "float")],
                 ["reserve__upDown__unit__node", run, "max_share", b64(1.0, "float")],
                 ["reserve__upDown__unit__node", run, "reliability", b64(1.0, "float")]]
+        if case == "reserve_listing":
+            ents += [["group__connection", ["res_A", "link"], None], ["group__unit", ["res_A", "genB"], None]]
     else:
         coeff = b64({"type": "map", "index_type": "str", "index_name": "constraint", "data": [["genA_floor", 1.0]]},
                     "map")
@@ -148,8 +152,9 @@ def test_unlisted_unit_is_only_in_the_region_of_its_node(runs):
     assert "genB" not in _names(splits["region_A"].process_source_sink, "p")
 
 
-def test_reserve_requirement_is_only_in_the_region_of_its_group(runs):
-    splits = {s.region: s.data for s in runs[("reserve", "benders")][1]["splits"]}
+@pytest.mark.parametrize("case", ["reserve", "reserve_listing"])
+def test_reserve_requirement_is_only_in_the_region_of_its_group(runs, case):
+    splits = {s.region: s.data for s in runs[(case, "benders")][1]["splits"]}
     assert _names(splits["region_A"].reserve_upDown_group, "g") == {"res_A"}
     assert _names(splits["region_A"].process_reserve_upDown_node_active, "p") == {"genA"}
     for field in ("reserve_upDown_group", "pdtReserve_upDown_group_reservation", "process_reserve_upDown_node_active",
