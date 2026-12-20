@@ -31,7 +31,7 @@ from flextool.engine.preprocess.params._cohorts import invest_alive, invest_coho
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
 
 PERIODS = ["p1", "p2", "p3", "p4"]
-REPRESENTED = [5.0, 3.0, 12.0, 1.0]   # years_represented: period starts 0, 5, 8, 20; horizon 21
+YEARS = [0.0, 5.0, 8.0, 20.0]
 REVEAL = "p3"
 WINDOW = {"p1", "p2"}  # pre-reveal (shared investment periods)
 
@@ -61,9 +61,9 @@ def _source(entity, lead, method="closest_seam"):
     return _StubSource(
         {"unit": pl.DataFrame({"name": [entity]})},
         {
-            ("solve", "years_represented"): pl.DataFrame({
+            ("solve", "years_from_start"): pl.DataFrame({
                 "name": ["s"] * len(PERIODS),
-                "period": PERIODS, "value": REPRESENTED,
+                "period": PERIODS, "value": YEARS,
             }),
             ("unit", "lifetime_method"): pl.DataFrame(
                 {"name": [entity], "value": ["reinvest_automatic"]}),

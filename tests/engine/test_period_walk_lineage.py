@@ -84,16 +84,15 @@ class _StubSource:
         raise KeyError((entity_class, name))
 
 
-# The solve's year of each period, h2020 → 0, the two p2035 siblings → 15, the two p2040 siblings → 20, given
-# as the canonical ``solve_data/p_years_d`` frame (the ``_p_years_d_lf`` provider arm, which carries a branch
-# period's label year: siblings share a year, which ``years_represented``'s running sum cannot express).
-_YEARS_WORKDIR = Path("walk_lineage_workdir")
-
-
-def _years_provider() -> FlexDataProvider:
-    prov = FlexDataProvider()
-    prov.put("solve_data/p_years_d", pl.DataFrame({"period": VOCAB, "value": [0.0, 15.0, 15.0, 20.0, 20.0]}))
-    return prov
+def _years_from_start_df() -> pl.DataFrame:
+    # Hits arm ``_p_years_d_lf`` step 2 (``solve.years_from_start``) —
+    # deterministic, no cumulative-sum mechanics.  h2020 → 0, the two
+    # p2035 siblings → 15, the two p2040 siblings → 20.
+    return pl.DataFrame({
+        "name": ["s"] * 5,
+        "period": VOCAB,
+        "value": [0.0, 15.0, 15.0, 20.0, 20.0],
+    })
 
 
 def _years_represented_df() -> pl.DataFrame:
@@ -109,11 +108,12 @@ def _years_represented_df() -> pl.DataFrame:
 
 
 def _stub_set() -> _StubSource:
-    return _StubSource({})
+    return _StubSource({("solve", "years_from_start"): _years_from_start_df()})
 
 
 def _stub_factor() -> _StubSource:
     return _StubSource({
+        ("solve", "years_from_start"): _years_from_start_df(),
         ("solve", "years_represented"): _years_represented_df(),
     })
 
@@ -162,7 +162,6 @@ def _lineage(d_dtype: pl.DataType | None = None,
 def _walk_set(source, lineage=None):
     return (period_walk_iterator(
                 source, "s", _ed_lf(), PIU, VOCAB,
-                workdir=_YEARS_WORKDIR, provider=_years_provider(),
                 window_method=WindowMethod.BOUNDED,
                 life_lf=_life_lf(), factor_side=None, lineage=lineage)
             .collect().sort("e", "d", "d_all"))
@@ -171,7 +170,6 @@ def _walk_set(source, lineage=None):
 def _walk_factor(source, lineage=None):
     return (period_walk_iterator(
                 source, "s", _ed_lf(), PIU, VOCAB,
-                workdir=_YEARS_WORKDIR, provider=_years_provider(),
                 window_method=WindowMethod.BOUNDED,
                 life_lf=_life_lf(), factor_side="inv", lineage=lineage)
             .collect().sort("e", "d"))
@@ -333,7 +331,6 @@ def test_w5b_uncastable_token_raises() -> None:
     with pytest.raises(ValueError, match="p9999"):
         period_walk_iterator(
             _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
-            workdir=_YEARS_WORKDIR, provider=_years_provider(),
             window_method=WindowMethod.BOUNDED,
             life_lf=_life_lf(enum_d), factor_side=None,
             lineage=bad).collect()
@@ -357,7 +354,6 @@ def test_w5c_enum_x_enum_missing_token_raises() -> None:
     with pytest.raises(ValueError, match="zzz"):
         period_walk_iterator(
             _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
-            workdir=_YEARS_WORKDIR, provider=_years_provider(),
             window_method=WindowMethod.BOUNDED,
             life_lf=_life_lf(enum_d), factor_side=None,
             lineage=bad).collect()
@@ -371,7 +367,6 @@ def test_w5c_enum_x_enum_all_present_identical() -> None:
     lin_enum = pl.Enum(["p2035", "p2035_low", "p2040", "p2040_low"])
     out = (period_walk_iterator(
                 _stub_set(), "s", _ed_lf(enum_d), PIU, VOCAB,
-                workdir=_YEARS_WORKDIR, provider=_years_provider(),
                 window_method=WindowMethod.BOUNDED,
                 life_lf=_life_lf(enum_d), factor_side=None,
                 lineage=_lineage(lin_enum))
