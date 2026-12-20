@@ -613,72 +613,6 @@ def p_timestep_weight_from_source(
 
 
 # ---------------------------------------------------------------------------
-# §3.18.1 — pdt_branch_weight / pd_branch_weight
-# ---------------------------------------------------------------------------
-
-
-def pd_branch_weight_from_source(
-    source: "InputSource",
-    dt: pl.DataFrame,
-) -> Param | None:
-    """Per-period branch weight — dense 1.0 baseline (superseded later).
-
-    Returns the trivial 1.0 default per realized period.  This is the
-    baseline assigned in ``apply_derived_a``; it is the final value only
-    for deterministic / non-stochastic fixtures (where it matches the
-    .mod's ``param pd_branch_weight`` default).
-
-    For stochastic fixtures it is SUPERSEDED downstream: ``apply_derived_g``
-    calls ``_branch.apply_branch_cluster``, whose
-    ``pd_branch_weight_lf`` reads ``solve_branch_weight`` /
-    ``period__branch`` and writes the real sibling-normalised weights
-    (each branch's input weight divided by the sum across siblings that
-    share the same first-step).  That later pass overwrites the dense 1.0
-    set here whenever stochastic branches are active.
-    """
-    if dt is None:
-        return None
-    # Defensive re-cast: ensure d is canonical Enum on the Param.
-    out = (dt.lazy()
-             .select(alias_to_axis("d", "d")).unique()
-             .with_columns(value=pl.lit(1.0))
-             .sort("d")
-             .collect())
-    if out.height == 0:
-        return None
-    return Param(("d",), out)
-
-
-def pdt_branch_weight_from_source(
-    source: "InputSource",
-    dt: pl.DataFrame,
-    pd_bw: Param | None = None,
-) -> Param | None:
-    """Per-(d, t) branch weight — dense 1.0 baseline (superseded later).
-
-    Returns the trivial 1.0 default per (d, t).  Like
-    :func:`pd_branch_weight_from_source`, this is the ``apply_derived_a``
-    baseline; it is the final value only for deterministic / non-stochastic
-    fixtures.  For stochastic fixtures it is SUPERSEDED by the real
-    sibling-normalised weights computed in ``apply_derived_g``
-    (``_branch.apply_branch_cluster`` → ``pdt_branch_weight_lf``).
-    """
-    if dt is None:
-        return None
-    # Defensive re-cast: ensure d/t are canonical Enum on the Param.
-    out = (dt.lazy()
-             .with_columns(value=pl.lit(1.0))
-             .select(alias_to_axis("d", "d"),
-                     alias_to_axis("t", "t"),
-                     "value")
-             .sort("d", "t")
-             .collect())
-    if out.height == 0:
-        return None
-    return Param(("d", "t"), out)
-
-
-# ---------------------------------------------------------------------------
 # Integration entrypoint
 # ---------------------------------------------------------------------------
 
@@ -695,8 +629,7 @@ def apply_derived_a(
     in place.
 
     Δ.12b — assignment is unconditional for the helpers that are
-    authoritative producers (``p_timestep_weight``,
-    ``pd_branch_weight``, ``pdt_branch_weight``, ``p_penalty_up``,
+    authoritative producers (``p_timestep_weight``, ``p_penalty_up``,
     ``p_penalty_down``).  ``p_inflow`` and ``p_process_existing_count``
     retain a conditional assignment because the helpers have known
     incomplete coverage (``inflow_method=scale_to_*`` is deferred to
@@ -706,7 +639,7 @@ def apply_derived_a(
 
     Dependency order:
         dt / p_step_duration → p_period_share,
-        p_timestep_weight, pd_branch_weight, pdt_branch_weight, p_inflow
+        p_timestep_weight, p_inflow
         → p_process_existing_count, p_profile_value (high-risk, last).
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
@@ -798,13 +731,7 @@ def apply_derived_a(
     if tsw_new is not None and not solve_has_rp_timeset(source, active_solve):
         flex_data.p_timestep_weight = tsw_new
 
-    # 5. pd_branch_weight + pdt_branch_weight — Δ.12b: unconditional.
-    # Γ.3.A's simple-1.0 helpers; Γ.3.G's full multi-branch cascade
-    # overlays them later via apply_branch_cluster.
-    pd_bw = pd_branch_weight_from_source(source, usable_dt)
-    flex_data.pd_branch_weight = pd_bw
-    flex_data.pdt_branch_weight = pdt_branch_weight_from_source(
-        source, usable_dt, pd_bw)
+    # 5. pd_branch_weight / pdt_branch_weight: apply_derived_g (``_branch.apply_branch_weights``).
 
     # 6. p_inflow -------------------------------------------------------
     # Native derivation pathways are DISABLED.  ``apply_p_inflow_with_scaling``

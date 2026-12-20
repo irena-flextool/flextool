@@ -530,7 +530,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         )
 
         # ─── Multi-branch stochastic data (A6) ───────────────────────────────
-        stoch_data = _load_stochastics(inp=inp, sd=sd, dt=dt, provider=provider)
+        stoch_data = _load_stochastics(inp=inp, sd=sd, provider=provider)
         _load_mem("load_stochastics_end",
                   "load_flextool: stochastics + remaining CSV loaders done")
 

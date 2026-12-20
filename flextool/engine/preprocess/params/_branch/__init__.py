@@ -71,7 +71,7 @@ Modules
 * ``_lineage``: the scenario-lineage frames (``dd_same_scenario``, annuity window, ``d_leaf``,
   ``pd_non_anticipativity``).
 * ``_recourse``: the recourse NPV precondition checks.
-* ``_apply``: :func:`apply_lineage_frames` and :func:`apply_branch_cluster`.
+* ``_apply``: :func:`apply_lineage_frames`, :func:`apply_branch_weights` and :func:`apply_branch_cluster`.
 
 This package re-exports the names read from outside it.  A test that patches a reader patches the module whose code
 reads it: ``check_recourse_npv_preconditions`` on ``_recourse`` (read there by ``assert_recourse_npv_preconditions``).
@@ -126,6 +126,7 @@ from flextool.engine.preprocess.params._branch._recourse import (
 )
 from flextool.engine.preprocess.params._branch._apply import (
     apply_branch_cluster,
+    apply_branch_weights as apply_branch_weights,
     apply_lineage_frames as apply_lineage_frames,
 )
 

@@ -1,11 +1,12 @@
-"""Unit tests for ``write_branch_weights`` (period_calculated_params.py:364).
+"""Unit tests for the branch-weight producer ``params._branch._weights`` (``pd_branch_weight_param`` /
+``pdt_branch_weight_param``; GMPL ``write_branch_weights``, period_calculated_params.py:364).
 
 The function normalises ``p_branch_weight_input`` so that sibling
 branches sharing a parent period sum to 1.0 — once at the period level
 (``pd_branch_weight``) and once at the (period, time) level
 (``pdt_branch_weight``).
 
-These tests handcraft the five input CSVs the writer reads
+These tests handcraft the five input frames the producer reads
 (``period__branch``, ``solve_branch_weight``, ``first_timesteps``,
 ``steps_in_use``, ``period_in_use_set``) and assert the normalisation
 arithmetic on three shapes:
@@ -27,9 +28,8 @@ themselves.  The genuine 2-forecast fans keep the proportional-split
 coverage that a single-forecast fan (which would collapse to {phantom:0,
 forecast:1.0}) would lose.
 
-The writer reads the CSVs positionally with header skip, so a column
-order regression in any of the upstream writers would surface here as
-either a numeric mismatch or an empty output file.
+A column regression in any of the upstream writers surfaces here as either a numeric mismatch or an empty
+output.
 """
 from __future__ import annotations
 
@@ -37,10 +37,10 @@ from pathlib import Path
 
 import pytest
 
-from flextool.engine.preprocess.emit._period_calc import (
-    emit_branch_weights,
-)
+import polars as pl
+
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+from flextool.engine.preprocess.params._branch import pd_branch_weight_param, pdt_branch_weight_param
 
 
 # ---------------------------------------------------------------------------
@@ -57,7 +57,7 @@ def _write_solve_data(
     steps_in_use: list[tuple[str, str, float]],
     period_in_use: list[str],
 ) -> None:
-    """Write the five CSVs ``write_branch_weights`` consumes."""
+    """Write the five CSVs the branch-weight producer reads."""
     solve_data_dir.mkdir(parents=True, exist_ok=True)
     (solve_data_dir / "period__branch.csv").write_text(
         "period,branch\n" + "".join(f"{d},{b}\n" for d, b in period__branch)
@@ -78,64 +78,25 @@ def _write_solve_data(
     )
 
 
-def _read_pd_weights(provider: FlexDataProvider) -> dict[str, float]:
-    df = provider.get("solve_data/pd_branch_weight.csv")
-    if df is None or df.height == 0:
-        return {}
-    return {
-        str(p): float(v)
-        for p, v in zip(df["period"].to_list(), df["value"].to_list())
-    }
-
-
-def _read_pdt_weights(
-    provider: FlexDataProvider,
-) -> dict[tuple[str, str], float]:
-    df = provider.get("solve_data/pdt_branch_weight.csv")
-    if df is None or df.height == 0:
-        return {}
-    return {
-        (str(p), str(t)): float(v)
-        for p, t, v in zip(
-            df["period"].to_list(),
-            df["time"].to_list(),
-            df["value"].to_list(),
-        )
-    }
-
-
-def _run_branch_weights(
-    tmp_path: Path,
-    solve_data: Path,
-) -> FlexDataProvider:
-    """Seed the Provider with the five solve_data/*.csv inputs the
-    emitter consumes, then invoke ``emit_branch_weights``.
-
-    The cascade's Provider-only reader contract (``_read_csv`` has no
-    disk-fallback arm; see :mod:`._period_calc`) means the test
-    has to surface the on-disk CSVs in the Provider before the emitter
-    can find them.
-    """
-    import polars as pl
-
+def _weights(tmp_path: Path, solve_data: Path) -> tuple[dict[str, float], dict[tuple[str, str], float]]:
+    """Seed a Provider with the five ``solve_data`` frames (the producer reads the Provider only) and return the
+    ``pd_branch_weight`` / ``pdt_branch_weight`` the producer gives, over the ``dt`` of ``steps_in_use``."""
     provider = FlexDataProvider()
-    for fname in (
-        "period__branch.csv",
-        "solve_branch_weight.csv",
-        "first_timesteps.csv",
-        "steps_in_use.csv",
-        "period_in_use_set.csv",
-    ):
+    for fname in ("period__branch.csv", "solve_branch_weight.csv", "first_timesteps.csv", "steps_in_use.csv",
+                  "period_in_use_set.csv"):
         path = solve_data / fname
-        if not path.exists():
-            continue
-        df = pl.read_csv(path, infer_schema_length=0)
-        provider.put(f"solve_data/{fname}", df)
-        provider.put(fname, df)
-    emit_branch_weights(
-        input_dir=tmp_path, solve_data_dir=solve_data, provider=provider,
-    )
-    return provider
+        if path.exists():
+            df = pl.read_csv(path, infer_schema_length=0)
+            provider.put(f"solve_data/{fname}", df)
+            provider.put(fname, df)
+    steps = pl.read_csv(solve_data / "steps_in_use.csv", infer_schema_length=0)
+    dt = steps.select(pl.col("period").alias("d"), pl.col("step").alias("t"))
+    pd_w = pd_branch_weight_param(tmp_path, provider=provider)
+    pdt_w = pdt_branch_weight_param(tmp_path, dt=dt, provider=provider)
+    pd_out = {} if pd_w is None else {str(d): float(v) for d, v in pd_w.frame.select("d", "value").iter_rows()}
+    pdt_out = {} if pdt_w is None else {(str(d), str(t)): float(v)
+                                        for d, t, v in pdt_w.frame.select("d", "t", "value").iter_rows()}
+    return pd_out, pdt_out
 
 
 # ---------------------------------------------------------------------------
@@ -163,12 +124,9 @@ def test_single_branch_self_loop_weight_is_1(tmp_path: Path) -> None:
         period_in_use=["p2020"],
     )
 
-    provider = _run_branch_weights(tmp_path, solve_data)
-
-    pd_w = _read_pd_weights(provider)
+    pd_w, pdt_w = _weights(tmp_path, solve_data)
     assert pd_w == {"p2020": pytest.approx(1.0)}
 
-    pdt_w = _read_pdt_weights(provider)
     assert pdt_w == {
         ("p2020", "t01"): pytest.approx(1.0),
         ("p2020", "t02"): pytest.approx(1.0),
@@ -215,16 +173,13 @@ def test_two_equal_weight_branches_normalise_to_half(tmp_path: Path) -> None:
         period_in_use=["p2020", "p2020_a", "p2020_b"],
     )
 
-    provider = _run_branch_weights(tmp_path, solve_data)
-
-    pd_w = _read_pd_weights(provider)
+    pd_w, pdt_w = _weights(tmp_path, solve_data)
     assert pd_w == {
         "p2020": pytest.approx(0.0),       # weight-0 phantom trunk
         "p2020_a": pytest.approx(0.5),
         "p2020_b": pytest.approx(0.5),
     }
 
-    pdt_w = _read_pdt_weights(provider)
     assert pdt_w == {
         ("p2020", "t01"): pytest.approx(0.0),
         ("p2020", "t02"): pytest.approx(0.0),
@@ -270,16 +225,13 @@ def test_two_unequal_weight_branches_normalise_proportionally(
         period_in_use=["p2020", "p2020_a", "p2020_b"],
     )
 
-    provider = _run_branch_weights(tmp_path, solve_data)
-
-    pd_w = _read_pd_weights(provider)
+    pd_w, pdt_w = _weights(tmp_path, solve_data)
     assert pd_w == {
         "p2020": pytest.approx(0.0),       # weight-0 phantom trunk
         "p2020_a": pytest.approx(0.25),
         "p2020_b": pytest.approx(0.75),
     }
 
-    pdt_w = _read_pdt_weights(provider)
     assert pdt_w == {
         ("p2020", "t01"): pytest.approx(0.0),
         ("p2020_a", "t01"): pytest.approx(0.25),

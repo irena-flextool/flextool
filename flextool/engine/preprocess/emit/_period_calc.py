@@ -1,7 +1,7 @@
 """Per-period calculated params.
 
-Called per-solve via ``write_period_calculated_params`` and
-``write_branch_weights``.
+Called per-solve via ``write_period_calculated_params`` (the branch weights come from
+``params._branch.apply_branch_weights``).
 
 Output CSVs:
 
@@ -16,11 +16,6 @@ Output CSVs:
   - ``p_inflation_factor_investment_yearly.csv``— inflation discount factor
   - ``p_inflation_factor_operations_yearly.csv``— inflation discount factor
   - ``f_d_k.csv``                               — ladder fraction
-
-* ``write_branch_weights`` (2 CSVs):
-
-  - ``pd_branch_weight.csv``  — per-(period) sibling-normalised weight
-  - ``pdt_branch_weight.csv`` — per-(period, time) sibling-normalised weight
 
 Reuse note (Phase 2 sub-dispatch 3 brief):
 
@@ -79,22 +74,9 @@ def _keyed_frame(header: tuple[str, str],
     )
 
 
-def _keyed_frame_2(header: tuple[str, str, str],
-                   rows: list[tuple[str, str, float]]) -> pl.DataFrame:
-    """Build a 3-col Utf8 frame with ``repr(v)`` on the value cell."""
-    return _to_utf8_frame(
-        header, [(a, b, repr(v)) for a, b, v in rows],
-    )
-
-
 def _emit_keyed(provider, key: str, header: tuple[str, str],
                 rows: list[tuple[str, float]]) -> None:
     _emit(provider, key, _keyed_frame(header, rows))
-
-
-def _emit_keyed_2(provider, key: str, header: tuple[str, str, str],
-                  rows: list[tuple[str, str, float]]) -> None:
-    _emit(provider, key, _keyed_frame_2(header, rows))
 
 
 def _read_step_duration(
@@ -436,129 +418,3 @@ def emit_period_calculated_params(
     _emit_keyed(provider, "solve_data/hours_realized_by_earlier_solves.csv", ("period", "value"),
                 _hours_realized_by_earlier_solves(period_in_use, p_ladder_cum, step_duration,
                                                   complete_step_duration, split))
-
-
-# ---------------------------------------------------------------------------
-# Family B — write_branch_weights
-# ---------------------------------------------------------------------------
-
-
-def emit_branch_weights(input_dir: Path, solve_data_dir: Path,
-                         *, provider) -> None:
-    """Emit ``branch_weights`` to the Provider.
-    Emits ``pd_branch_weight.csv`` and ``pdt_branch_weight.csv`` under
-    ``solve_data/<basename>`` keys via :func:`_emit`.
-    """
-    del input_dir  # legacy signature parity; no input/ reads here.
-
-    pb_rows = _read_pb_pairs(solve_data_dir / "period__branch.csv",
-                             provider=provider)
-    pb_set = frozenset(pb_rows)
-
-    sbw_df = _read_csv(
-        solve_data_dir / "solve_branch_weight.csv",
-        ["branch", "value"],
-        provider=provider,
-    )
-    branch_weight: dict[str, float] = {}
-    for b, v in zip(sbw_df["branch"].to_list(), sbw_df["value"].to_list()):
-        if not b:
-            continue
-        try:
-            branch_weight[b] = float(v)
-        except (ValueError, TypeError):
-            continue
-
-    def w(b: str) -> float:
-        return branch_weight.get(b, 1.0)
-
-    ft_df = _read_csv(
-        solve_data_dir / "first_timesteps.csv",
-        ["period", "step"],
-        provider=provider,
-    )
-    times_with_first_set: dict[str, set[str]] = {}
-    first_time_for_d: dict[str, str] = {}
-    for d, t in zip(ft_df["period"].to_list(), ft_df["step"].to_list()):
-        if not d or not t:
-            continue
-        first_time_for_d[d] = t
-        times_with_first_set.setdefault(t, set()).add(d)
-
-    su_df = _read_csv(
-        solve_data_dir / "steps_in_use.csv",
-        ["period", "step"],
-        provider=provider,
-    )
-    dt_pairs: list[tuple[str, str]] = []
-    branches_for_t: dict[str, set[str]] = {}
-    for d, t in zip(su_df["period"].to_list(), su_df["step"].to_list()):
-        if not d or not t:
-            continue
-        dt_pairs.append((d, t))
-        branches_for_t.setdefault(t, set()).add(d)
-
-    period_in_use = _read_raw_singles(solve_data_dir / "period_in_use_set.csv",
-                                   provider=provider)
-
-    # Forecasts-only cohort rule (unconditional) — a period label is a
-    # self-row ``(d, d) ∈ pb`` that ALSO fans out to a forecast member;
-    # it carries no probability mass → weight 0, excluded from every forecast
-    # denominator, and has no steps (so it is tested before the first-step
-    # lookup).  A pre-reveal / deterministic period is not a label and
-    # keeps 1.0.  Kept in lock-step with
-    # ``_branch.pdt_branch_weight_lf`` (the authoritative LP weight) via
-    # the shared :func:`_branch.fan_period_labels` helper, so this emitted
-    # CSV stays byte-parity with the LP Param.  Applied to the pd (invest)
-    # loop as well as pdt.
-    from flextool.engine.preprocess.params._branch import fan_period_labels
-    phantom = fan_period_labels(pb_set)
-
-    pd_rows: list[tuple[str, float]] = []
-    for d in period_in_use:
-        if d in phantom:
-            pd_rows.append((d, 0.0))
-            continue
-        ts = first_time_for_d.get(d)
-        if ts is None:
-            continue
-        branches_at_ts = times_with_first_set.get(ts, set())
-        denom = 0.0
-        for d2, b in pb_rows:
-            if b not in branches_at_ts:
-                continue
-            if (d2, d) not in pb_set:
-                continue
-            if b in phantom:
-                continue
-            denom += w(b)
-        if denom == 0.0:
-            continue
-        pd_rows.append((d, w(d) / denom))
-    _emit_keyed(provider, "solve_data/pd_branch_weight.csv",
-                ("period", "value"), pd_rows)
-
-    pdt_rows: list[tuple[str, str, float]] = []
-    for d, t in dt_pairs:
-        if d in phantom:
-            # A label's step that none of its forecasts has (a split realization roll: the label dispatches its
-            # jump on the realized data) is a cohort of one: weight 1; else the forecasts carry the mass: 0.
-            shared = any((d, b) in pb_set for b in branches_for_t.get(t, ()) if b != d)
-            pdt_rows.append((d, t, 0.0 if shared else 1.0))
-            continue
-        branches_with_t = branches_for_t.get(t, set())
-        denom = 0.0
-        for d2, b in pb_rows:
-            if b not in branches_with_t:
-                continue
-            if (d2, d) not in pb_set:
-                continue
-            if b in phantom:
-                # Exclude the period label from the forecast denominator.
-                continue
-            denom += w(b)
-        if denom == 0.0:
-            continue
-        pdt_rows.append((d, t, w(d) / denom))
-    _emit_keyed_2(provider, "solve_data/pdt_branch_weight.csv",
-                  ("period", "time", "value"), pdt_rows)

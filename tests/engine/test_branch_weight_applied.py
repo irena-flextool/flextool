@@ -26,9 +26,9 @@ test injects non-unit weights and asserts:
    ``apply_derived_g`` →
    ``_branch.apply_branch_cluster`` (``pd_branch_weight_lf`` /
    ``pdt_branch_weight_lf``), which divides each branch's input weight
-   by the sum across siblings sharing the same first-step; the
-   per-(d, t) value is emitted to ``solve_data/pdt_branch_weight.csv``
-   by ``_period_calc.emit_branch_weights``.
+   by the sum across siblings sharing the same first-step; the CSV dump
+   writes ``solve_data/pd_branch_weight.csv`` / ``pdt_branch_weight.csv``
+   from those fields.
 
 2. **Objective-sensitivity (liveness).**  Two solves whose branch
    weights are a pure REDISTRIBUTION with the sum preserved

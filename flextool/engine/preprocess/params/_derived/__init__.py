@@ -15,8 +15,8 @@ once per public function.
 
 Per-solve scope
 ---------------
-Several Params (``dt``, ``p_step_duration``, ``p_timestep_weight``,
-``pdt_branch_weight``, ``pd_branch_weight``) are per-active-solve.  The
+Several Params (``dt``, ``p_step_duration``, ``p_timestep_weight``)
+are per-active-solve.  The
 helpers accept an explicit ``active_solve`` argument; the
 :func:`apply_derived_a` integration entrypoint reads
 ``solve_data/solve_current.csv`` from the workdir to pick the active
@@ -82,8 +82,6 @@ from flextool.engine.preprocess.params._derived._time import (
     p_years_represented_d_from_source,
     solve_has_rp_timeset,
     p_timestep_weight_from_source,
-    pd_branch_weight_from_source,
-    pdt_branch_weight_from_source,
     apply_derived_a,
 )
 from flextool.engine.preprocess.params._derived._process_flows import (
@@ -185,8 +183,6 @@ __all__ = [
     "p_years_represented_d_from_source",
     "solve_has_rp_timeset",
     "p_timestep_weight_from_source",
-    "pd_branch_weight_from_source",
-    "pdt_branch_weight_from_source",
     "apply_derived_a",
     "p_flow_constraint_coef_from_source",
     "p_slope_from_source",

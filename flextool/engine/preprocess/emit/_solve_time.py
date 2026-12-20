@@ -270,9 +270,7 @@ def run(
     # ── L9/L10 batch 60: capacity max chain ───────────────────────────
     _chain.emit_p_entity_capacity_max_chain(input_dir, solve_data_dir, provider=provider)
     _ck("p_entity_capacity_max_chain")
-    # ── L0/L1 batch 63: branch weights + delay weight ─────────────────
-    _period_calc.emit_branch_weights(input_dir, solve_data_dir, provider=provider)
-    _ck("branch_weights")
+    # ── L0/L1 batch 63: delay weight ──────────────────────────────────
     _arc.emit_p_process_delay_weight(input_dir, solve_data_dir, provider=provider)
     _ck("p_process_delay_weight")
     # ── L0/L1 batch 65: small set derivations ─────────────────────────

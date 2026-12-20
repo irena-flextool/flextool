@@ -120,7 +120,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
     # solve-agnostic and remain authoritative, and the solve-agnostic
     # producers re-wired below (RESERVE-1, SECTION-1, MINLOAD-1, PROFILE-1 —
     # profiles are read DB-direct —, PENALTY-1, DELAY-1, CAPCOEF-1, INFLOW-1,
-    # NA-1 with the scenario-lineage frames, MINTIME-1) replace their CSV seeds.
+    # NA-1 with the scenario-lineage frames and the branch weights, MINTIME-1) replace their CSV seeds.
     #
     # Δ.19 — for the synthetic ``<base>_<anchor>`` shape we additionally
     # produce the 8 invest-set frames from ``<base>``'s Spine entries
@@ -322,7 +322,8 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # (``period__branch.csv`` / ``dt_non_anticipativity_set.csv``) already
         # written correctly by the per-roll emit — returning None for a
         # non-stochastic roll.  We replicate ONLY ``apply_branch_cluster``'s two
-        # frame assignments (seed-preserving overlay) and deliberately do NOT
+        # frame assignments (seed-preserving overlay), its lineage frames and its
+        # branch weights (``apply_branch_weights``), and deliberately do NOT
         # call the full helper, which would overwrite the already-seeded
         # ``period_in_use_set`` via an unsorted ``.unique()``.  Safe for
         # non-stochastic synthetic solves: no d≠b fan rows → ``db_pairs`` empty
@@ -341,6 +342,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # activate (parity with the single-solve path), not yet fixture-covered.
         def _wire_non_anticipativity_for_synthetic_solve():
             from flextool.engine.preprocess.params._branch import (
+                apply_branch_weights,
                 apply_lineage_frames,
                 dt_non_anticipativity_df,
                 period_branch_full_df,
@@ -356,6 +358,8 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
                 flex_data.dt_non_anticipativity = _new_dtn
             apply_lineage_frames(flex_data, workdir_path, db_reader,
                                  active_solve, ctx=ctx, provider=provider)
+            # The branch weights: the producer database solves use (apply_branch_cluster), over this roll's frames.
+            apply_branch_weights(flex_data, workdir_path, db_reader, active_solve, ctx=ctx, provider=provider)
         _loadflex_prof(
             "apply_db_overrides:pass_synthetic_non_anticipativity")
         _timed("c.synth non_anticipativity",

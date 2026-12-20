@@ -1,5 +1,5 @@
-"""The passes that assign the branch frames to ``flex_data``: :func:`apply_lineage_frames` and
-:func:`apply_branch_cluster`.
+"""The passes that assign the branch frames to ``flex_data``: :func:`apply_lineage_frames`,
+:func:`apply_branch_weights` and :func:`apply_branch_cluster`.
 
 Part of :mod:`flextool.engine.preprocess.params._branch` (see the package docstring).
 """
@@ -104,8 +104,6 @@ def apply_branch_cluster(
     descriptive bookkeeping only; branches do not enter
     ``invest_periods`` in this slice.
     """
-    dt = getattr(flex_data, "dt", None)
-
     # 1-2. Set frames — None == "no branches / no realized periods" is
     # the legitimate inactive-feature signal.  Seed-preserving overlay:
     # when this lazy override yields nothing (no provider + no workdir
@@ -127,39 +125,55 @@ def apply_branch_cluster(
     apply_lineage_frames(flex_data, workdir, source, active_solve,
                          ctx=ctx, provider=provider)
 
-    # 3-4. Branch-weight Params (lazy ports of the previous eager
-    # helpers in ``_derived/_time.py``).
-    _new_pd_bw = pd_branch_weight_param(
-        workdir, source, active_solve, ctx=ctx, provider=provider)
-    if _new_pd_bw is not None or getattr(flex_data, "pd_branch_weight", None) is None:
-        flex_data.pd_branch_weight = _new_pd_bw
+    # 4-5. Branch-weight Params.
+    apply_branch_weights(flex_data, workdir, source, active_solve, ctx=ctx, provider=provider)
 
-    pdt_bw = pdt_branch_weight_param(workdir, source, active_solve, dt,
-                                          ctx=ctx, provider=provider)
-    if pdt_bw is not None and dt is not None and dt.height > 0:
-        # Match the flex_data loaders' dense-dt semantics: when dt is supplied,
-        # build a (d, t)-dense Param via left-join + coalesce default
-        # of 1.0.  This mirrors the previous CSV-cascade behaviour at
-        # the flex_data loaders (preserves exact frame shape).
-        # Defensive re-cast: cast d/t to canonical Enum so the left-join
-        # against ``pdt_bw.lazy`` (Enum d/t) composes cleanly even when
-        # ``dt`` arrives with Utf8 columns.
-        base = (dt.lazy()
-                  .with_columns(value=pl.lit(1.0))
-                  .select(alias_to_axis("d", "d"),
-                          alias_to_axis("t", "t"),
-                          "value"))
-        joined = (base
-                    .join(pdt_bw.lazy,
-                          on=["d", "t"], how="left", suffix="__r")
-                    .with_columns(value=pl.coalesce(
-                        pl.col("value__r"), pl.col("value")))
-                    .select("d", "t", "value")
-                    .collect())
-        pdt_bw = Param(("d", "t"), joined)
-    # Seed-preserving overlay (same rationale as the set frames above):
-    # only overwrite the seed when this cascade-side path produces a
-    # value.  Fixture-only loads (no provider, no workdir scaffolding)
-    # rely on ``_load_branch_artefacts``' disk-fallback seed.
-    if pdt_bw is not None or getattr(flex_data, "pdt_branch_weight", None) is None:
-        flex_data.pdt_branch_weight = pdt_bw
+
+def apply_branch_weights(
+    flex_data: object,
+    workdir: Path,
+    source: "InputSource | None",
+    active_solve: str | None,
+    *,
+    ctx: "object | None" = None,
+    provider: "object | None" = None,
+) -> None:
+    """Assign ``pd_branch_weight`` / ``pdt_branch_weight`` to ``flex_data``: the one producer for every solve kind
+    (database solves through :func:`apply_branch_cluster`, rolls and nested sub-solves from the synthetic path of
+    ``_apply_db_overrides``).
+
+        pd_branch_weight[d]     = pd_branch_weight_lf[d]  when the solve has one, else 1 ∀ d of dt
+        pdt_branch_weight[d, t] = pdt_branch_weight_lf[d, t], 1 where it has no row   ∀ (d, t) ∈ dt
+
+    (the ``.mod`` declaration ``param pdt_branch_weight {(d, t) in dt} default 1``).  The weights read the solve's
+    own workdir frames (``period__branch``, ``solve_branch_weight``, ``first_timesteps``, ``steps_in_use``,
+    ``period_in_use_set``), so they are solve-agnostic.  Without ``dt`` the baseline is None.
+    """
+    dt = getattr(flex_data, "dt", None)
+    has_dt = dt is not None and dt.height > 0
+    base_pd = base_pdt = None
+    if has_dt:
+        # In dt's order (the cascade's rows are joined onto it); the baseline Params are sorted.
+        base_pdt = (dt.lazy()
+                      .with_columns(value=pl.lit(1.0))
+                      .select(alias_to_axis("d", "d"), alias_to_axis("t", "t"), "value"))
+        base_pd = base_pdt.select("d").unique().with_columns(value=pl.lit(1.0)).sort("d").collect()
+
+    pd_bw = pd_branch_weight_param(workdir, source, active_solve, ctx=ctx, provider=provider)
+    if pd_bw is None and base_pd is not None:
+        pd_bw = Param(("d",), base_pd)
+    flex_data.pd_branch_weight = pd_bw
+
+    pdt_bw = pdt_branch_weight_param(workdir, source, active_solve, dt, ctx=ctx, provider=provider)
+    if has_dt:
+        # Dense over dt: the cascade's value where it has a row, 1.0 elsewhere.  (``dt`` may arrive with Utf8
+        # columns; the baseline is cast to the canonical Enum axes, as the cascade's frame is.)
+        if pdt_bw is None:
+            pdt_bw = Param(("d", "t"), base_pdt.sort("d", "t").collect())
+        else:
+            pdt_bw = Param(("d", "t"), base_pdt
+                           .join(pdt_bw.lazy, on=["d", "t"], how="left", suffix="__r")
+                           .with_columns(value=pl.coalesce(pl.col("value__r"), pl.col("value")))
+                           .select("d", "t", "value")
+                           .collect())
+    flex_data.pdt_branch_weight = pdt_bw

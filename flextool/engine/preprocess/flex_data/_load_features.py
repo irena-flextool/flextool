@@ -609,75 +609,24 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     return out
 
 
-def _load_stochastics(inp: Path, sd: Path, dt: pl.DataFrame,
+def _load_stochastics(inp: Path, sd: Path,
                        *,
                        provider: "object | None" = None) -> dict:
     """Load multi-branch stochastic operational data.
 
     Mirrors flextool.mod's stochastic feature (mod:38-41, :562-588,
-    :873-895, :988, :1978-2142, :4173-4233).  Reads four CSVs:
+    :873-895, :988, :1978-2142, :4173-4233).  Reads
+    ``input/groupIncludeStochastics.csv`` (group,) → ``pl.DataFrame``:
+    groups whose ``group_node`` membership unlocks the storage
+    non-anticipativity coupling (``non_anticipativity_storage_use``).
 
-    * ``solve_data/pdt_branch_weight.csv`` (period, time, value) →
-      :class:`Param` keyed (d, t).  Per-branch operational probability
-      that multiplies every dispatch-class objective term.  Defaults to
-      1.0 per (d, t) when CSV is empty / missing.
-    * ``solve_data/pd_branch_weight.csv`` (period, value) →
-      :class:`Param` keyed (d,).  Per-branch period-level probability
-      for investment-fixed-cost terms.  Defaults to 1.0.
-    * ``solve_data/dt_non_anticipativity_set.csv`` (period, time) →
-      ``pl.DataFrame``.  Realised-dispatch + fix-storage timesteps where
-      the four ``non_anticipativity_*`` constraints fire.  Empty when
-      stochastics inactive.
-    * ``input/groupIncludeStochastics.csv`` (group,) → ``pl.DataFrame``.
-      Groups whose ``group_node`` membership unlocks the storage
-      non-anticipativity coupling (``non_anticipativity_storage_use``).
-
-    Also loads the unfiltered ``period__branch.csv`` (anchor → sibling)
-    distinct from the existing ``period_branch`` rolling-handoff field
-    (which renames columns to ``d_upper``/``d``).  And the active
-    ``period_in_use_set`` from ``solve_data/period_in_use_set.csv`` —
+    Also loads the active ``period_in_use_set`` from ``solve_data/period_in_use_set.csv`` —
     used by the model layer to filter branch periods that exist in the
     metadata-only ``period_branch`` map but aren't part of the actual
     LP (e.g. ``period1_realized`` in the 2_day_stochastic_dispatch
-    fixture).
+    fixture), and ``label_steps``.
     """
-    # Δ.18 — CSV-fallback seeds for ``pdt_branch_weight`` /
-    # ``pd_branch_weight`` / ``period_in_use_set``.  Override chain
-    # (``apply_branch_cluster`` in ``apply_derived_g``) overlays these
-    # when active; for synthetic per-sub-solve fixtures the snapshot
-    # CSV is the only source.  pdt_branch_weight defaults to dense-dt
-    # × 1.0 when CSV missing / empty (mirrors mod's
-    # ``param pdt_branch_weight {(d,t) in dt}`` declaration).
-    pdt_branch_weight = None
-    pdt_bw_path = sd / "pdt_branch_weight.csv"
-    if _provider_has(provider, "solve_data/pdt_branch_weight", pdt_bw_path):
-        df = _provider_read(provider, "solve_data/pdt_branch_weight", pdt_bw_path)
-        if df.height > 0:
-            df = (df.pipe(rename_to_axis, {"period": "d", "time": "t"})
-                    .with_columns(value=pl.col("value")
-                                            .cast(pl.Float64, strict=False)
-                                            .fill_null(1.0))
-                    .select("d", "t", "value"))
-            base = dt.with_columns(value=pl.lit(1.0)).select("d", "t", "value")
-            base = (base
-                    .join(df, on=["d", "t"], how="left", suffix="__r")
-                    .with_columns(value=pl.coalesce(
-                        pl.col("value__r"), pl.col("value")))
-                    .select("d", "t", "value"))
-            pdt_branch_weight = Param(("d", "t"), base)
-
-    pd_branch_weight = None
-    pd_bw_path = sd / "pd_branch_weight.csv"
-    if _provider_has(provider, "solve_data/pd_branch_weight", pd_bw_path):
-        df = _provider_read(provider, "solve_data/pd_branch_weight", pd_bw_path)
-        if df.height > 0:
-            df = (df.pipe(rename_to_axis, {"period": "d"})
-                    .with_columns(value=pl.col("value")
-                                            .cast(pl.Float64, strict=False)
-                                            .fill_null(1.0))
-                    .select("d", "value"))
-            pd_branch_weight = Param(("d",), df)
-
+    # ``pd_branch_weight`` / ``pdt_branch_weight`` come from ``_branch.apply_branch_weights``.
     # ``dt_non_anticipativity`` / ``period_branch_full`` come from ``apply_branch_cluster`` (``apply_derived_g``).
 
     # Δ.18 — CSV-fallback seed for ``period_in_use_set``.
@@ -707,8 +656,6 @@ def _load_stochastics(inp: Path, sd: Path, dt: pl.DataFrame,
             groupStochastic = df.select("g").unique()
 
     return dict(
-        pdt_branch_weight=pdt_branch_weight,
-        pd_branch_weight=pd_branch_weight,
         groupStochastic=groupStochastic,
         period_in_use_set=period_in_use_set,
         label_steps=label_steps,
