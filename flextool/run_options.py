@@ -392,8 +392,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_BUILD_PROFILE", "RSS line per model-build step on stderr"),
         _dev("FLEXTOOL_LOADFLEX_PROFILE", "RSS line per data-load step on stderr"),
         _dev("POLAR_HIGH_LAYER2_PROFILE", "profile line per term of the autoscale Layer 2 walk"),
-        _dev("POLAR_HIGH_RANGES_MAX_FAMILY_ROWS",
-             "row cap per constraint family of Layer 2 bucketing with an old polar-high (1000000)"),
         # --- dev: run record ------------------------------------------------------------------------------
         _dev("FLEXTOOL_RUN_LOG_OWNER", "set by the GUI / flextool-run for the engine it starts: they write _run.log "
              "from its output pipe; the engine removes it"),

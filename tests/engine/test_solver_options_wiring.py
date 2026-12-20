@@ -473,8 +473,7 @@ def test_benders_converges_with_threads_and_parallel_regions(tmp_path, monkeypat
                               work_folder=tmp_path / "w", solver_config_dir=cfg, keep_solutions=True)
     step = next(reversed(list(steps.values())))
     assert step.is_benders and step.optimal is True and step.obj is not None
-    if _benders._WARM_REPINS_SCHEDULER:
-        assert any(_norm(o.get("threads")) == 2.0 for o in seen), "the master did not get the thread count"
+    assert any(_norm(o.get("threads")) == 2.0 for o in seen), "the master did not get the thread count"
 
 
 # ---------------------------------------------------------------------------

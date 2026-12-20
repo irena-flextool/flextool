@@ -71,8 +71,8 @@ def write_v_obj(
     (item 163: no work-folder CSV fallback); ``None``/non-positive falls
     back to the legacy ``1e-6`` scalar.  ``obj_offset`` is the objective
     constant (``Problem.add_obj_constant``, scaled) that the handle's
-    objective leaves out (``Solution.obj_offset``: polar-high >= 3.14.0
-    keeps it out of HiGHS, and an MPS file never carries it); it is added
+    objective leaves out (``Solution.obj_offset``: polar-high keeps it
+    out of HiGHS, and an MPS file never carries it); it is added
     back.  The autoscale-stashed objective already includes it.
     """
     output_dir = Path(output_dir)

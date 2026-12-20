@@ -860,8 +860,8 @@ def test_highs_mip_with_an_objective_bound_warns_that_optimal_may_not_be_optimal
 # --- user scaling: count and absolute check in the space HiGHS solved ----------------------------------------
 #
 # HiGHS reports its counters after removing ``user_bound_scale = N`` without rescaling its tolerance; polar-high
-# >= 3.15.0 adds the solved-space counters (``user_scaled_*``).  Built as a namespace so the tests run against an
-# older polar-high whose SolveDiagnostics lacks those fields.  Synthetic numbers.
+# adds the solved-space counters (``user_scaled_*``).  Built as a namespace so a test can leave a field out.
+# Synthetic numbers.
 
 
 def _user_scaled_diag(status_name: str = "kUnknown", **fields) -> types.SimpleNamespace:

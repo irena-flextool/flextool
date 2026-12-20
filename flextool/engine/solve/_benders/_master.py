@@ -11,7 +11,7 @@ import numpy as np
 import polars as pl
 
 from polar_high import Problem, WarmProblem
-import polar_high.benders as _ph_benders
+from polar_high.benders import PinnedMasterNotOptimal
 
 from flextool.engine.solve import _region_filter
 from flextool.engine import build_flextool as _build_flextool
@@ -20,12 +20,6 @@ from flextool.engine.solve._benders._options import _logger, _silence_if_quiet
 from flextool.engine.solve._benders._coupling import _ArcMaster
 from flextool.engine.solve._benders._diagnostics import _benders_failure_message
 from flextool.engine.solve._benders._regions import _INVEST_VAR_NAMES
-
-
-# The in-out upper bound skips an iteration whose separation point the pinned master cannot reach when
-# native_cost_at raises polar-high's PinnedMasterNotOptimal (polar-high >= 3.10.0); with an older polar-high the
-# plain RuntimeError keeps the previous behaviour (the error propagates).
-_PinnedMasterNotOptimal = getattr(_ph_benders, "PinnedMasterNotOptimal", RuntimeError)
 
 
 # ---------------------------------------------------------------------------
@@ -527,7 +521,7 @@ class _BendersMaster:
             sol = wp.solve(retry_on_unknown=True)
             if not sol.optimal:
                 status = wp._h.getModelStatus()
-                raise _PinnedMasterNotOptimal(
+                raise PinnedMasterNotOptimal(
                     "Benders: the master problem did not solve to "
                     "optimality with every node-group coupling flow pinned "
                     f"at the query point (solver status {status})."

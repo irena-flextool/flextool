@@ -83,6 +83,7 @@ from typing import Any
 
 import numpy as np
 import polars as pl
+from polar_high.autoscale._coef_walk import ArrayClassifier as _ArrayClassifier
 
 from ._config import ScalingConfig
 from ._layer2_types import (
@@ -94,30 +95,6 @@ from ._quantity_types import QuantityType
 
 
 _logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# Capability gate for the bounded coefficient-walk (Phase D-5 step 3).
-#
-# ``bucket_coefficients`` prefers ``polar_high.autoscale._coef_walk`` to walk
-# the block-COO ``(rid/col_id, coef)`` stream in bounded slices instead of
-# materialising the full ``Var ⋈ P1 ⋈ P2 …`` product (see its docstring).
-# The walk ships in polar-high>=2.4.0 (pinned in pyproject), so the import
-# is guaranteed.  The capability detect below is retained as a defensive
-# no-op: if a user force-downgrades polar-high, ``bucket_coefficients``
-# falls back to the materialising ``_collect_term_agg`` collect for every
-# term (correct, just unbounded) rather than raising ``ImportError``.
-try:  # pragma: no cover - exercised by both-polar_high verification runs
-    from polar_high.autoscale._coef_walk import (  # noqa: F401
-        ArrayClassifier as _ArrayClassifier,
-        CoefWalkRecipe as _CoefWalkRecipe,
-        Log2HistogramReducer as _Log2HistogramReducer,
-        bounded_coefficient_walk as _bounded_coefficient_walk,
-    )
-
-    _HAVE_COEF_WALK = True
-except ImportError:
-    _HAVE_COEF_WALK = False
 
 
 # Clamp on the chosen per-type exponents.  ±20 keeps the scale factors
@@ -672,19 +649,11 @@ def bucket_coefficients(
     at all.  Terms with no recoverable recipe (fully-collapsed
     ``Sum(over=ALL)`` ⇒ ``over is None`` / ``dims == ()``) keep the bounded
     ``_collect_term_agg`` per-term collect as a backstop.
-
-    Capability gate: the bounded walk requires ``polar_high.autoscale.
-    _coef_walk`` (block-COO).  When that module is absent (older polar_high,
-    detected once at import as ``_HAVE_COEF_WALK``) this falls back to the
-    pre-step-3 behaviour — the materialising ``_collect_term_agg`` collect for
-    every term, including the >1M per-family size skip — so the solve still
-    autoscales correctly (just unbounded) instead of raising ``ImportError``.
     """
     classification = _build_col_id_classification(problem)
     classification_lazy = classification.lazy()
 
-    # ── col_id → column type as numpy arrays.  Built before the capability
-    # branch so both paths return it.
+    # ── col_id → column type as numpy arrays.
     type_idx, has_mp, col_types = _col_type_table(problem)
 
     matrix_acc: dict[QuantityType, _AccVal] = {}
@@ -695,8 +664,7 @@ def bucket_coefficients(
     # Python but match the (sum_log2, count, min, max) accumulator shape.
     # Per-element (array) bounds (polar_high ``add_var(upper=Param)``)
     # contribute every finite, non-zero entry — the same filter applied
-    # per value.  Bounds never went through the walk, so this is identical
-    # on both paths.
+    # per value.  Bounds never go through the walk.
     for name, var in problem._vars.items():
         fam = lookup_var(name)
         for b in (var.lower, var.upper):
@@ -727,58 +695,7 @@ def bucket_coefficients(
                 ps + lv, pn + 1, min(pmin, av), max(pmax, av),
             )
 
-    if not _HAVE_COEF_WALK:
-        # ── Capability fallback: this polar_high has no block-COO
-        # ``_coef_walk`` (e.g. released ``main``).  Reproduce the pre-step-3
-        # ``bucket_coefficients`` exactly — the materialising
-        # ``_collect_term_agg`` collect for every objective and matrix term,
-        # including the >1M per-family size skip (driven by the same
-        # ``POLAR_HIGH_RANGES_MAX_FAMILY_ROWS`` env var as Layer 1's skip).
-        _logger.debug(
-            "Layer 2: polar_high lacks _coef_walk; bucketing via the "
-            "pre-step-3 per-term collect (unbounded peak, but correct)."
-        )
-        for term in problem._obj_terms:
-            agg = _collect_term_agg(
-                term.lazy,
-                classification_lazy=classification_lazy,
-                rhs_t_id=None,
-            )
-            if agg is not None:
-                _merge_into_accumulator(cost_acc, agg)
-
-        try:
-            _max_family_rows = int(
-                os.environ.get("POLAR_HIGH_RANGES_MAX_FAMILY_ROWS", "1000000")
-            )
-        except (ValueError, TypeError):
-            _max_family_rows = 1_000_000
-
-        for cname, proto, over in problem._cstrs:
-            row_count = 0 if over is None else int(over.height)
-            if _max_family_rows > 0 and row_count > _max_family_rows:
-                continue
-            try:
-                rhs_t = resolve_cstr_rhs_type(cname)
-            except KeyError as exc:
-                raise KeyError(
-                    f"Layer 2: constraint {cname!r} not in CONSTRAINT_FAMILIES "
-                    "— register it in _layer2_types.py before solving."
-                ) from exc
-            rhs_t_id = _qty_to_id(rhs_t)
-            for term in proto.expr.terms:
-                agg = _collect_term_agg(
-                    term.lazy,
-                    classification_lazy=classification_lazy,
-                    rhs_t_id=rhs_t_id,
-                )
-                if agg is not None:
-                    _merge_into_accumulator(matrix_acc, agg)
-
-        return matrix_acc, cost_acc, bound_acc, (type_idx, col_types)
-
-    # ── Bounded coefficient-walk path (Phase D-5 step 3).  Reached only when
-    # this polar_high ships ``_coef_walk`` (gated above at import).
+    # ── Bounded coefficient-walk path (Phase D-5 step 3).
     dense_axes = getattr(problem, "_dense_axes", None)
     profile = _layer2_bucket_profiler()
 
@@ -1343,9 +1260,8 @@ def _push_unscaled_to_highs(
     # ``unscale_solution``).  Read straight off the handle so the
     # rescue path captures whatever the live HiGHS just reported,
     # including HiGHS's own user_bound_scale unscale.
-    # Plus the objective constant the handle leaves out (polar-high
-    # >= 3.14.0 keeps it out of HiGHS; ``Solution.obj_offset``, absent
-    # on an older polar-high whose handle includes it).
+    # Plus the objective constant the handle leaves out (polar-high keeps
+    # it out of HiGHS; ``Solution.obj_offset``).
     pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
     # ``setSolution`` also resets the model status to ``kNotset`` and the
     # info counters (infeasibilities, primal-dual objective error) to "not

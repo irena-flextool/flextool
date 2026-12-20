@@ -149,6 +149,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   capacity-margin slack table (`slack__capacity_margin__d`) of a chain of solves now has the empty row of an
   investment solve's look-ahead period that a single solve already had.  The development variable
   `FLEXTOOL_FORCE_ROW_SCALING`, which had no effect, is removed with it.
+- The code paths for polar-high releases older than the required 3.16.1 are removed (objective-option, Benders
+  and autoscale fallbacks), with the development variable `POLAR_HIGH_RANGES_MAX_FAMILY_ROWS` that only such a
+  release used.
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

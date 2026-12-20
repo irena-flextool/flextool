@@ -22,7 +22,6 @@ from polar_high.benders import (
     evaluate_at_point,
     solve_benders_loop,
 )
-import polar_high.decomposition as _ph_decomposition
 
 if TYPE_CHECKING:
     from flextool.engine.output._solution_noise import NoiseFloors
@@ -64,14 +63,6 @@ from flextool.engine.solve._benders._diagnostics import (
 )
 from flextool.engine.solve._benders._regions import _Region, _apply_region_autoscale, _assemble_benders_invest_vars
 from flextool.engine.solve._benders._master import _BendersMaster, _master_autarky_cost
-
-
-# polar-high >= 3.10.0 re-pins HiGHS' process-global scheduler before a warm re-solve with a thread count, so
-# the Benders master can keep the user's threads while the region pass runs single-threaded in parallel.
-_WARM_REPINS_SCHEDULER = hasattr(WarmProblem, "_repin_scheduler")
-# polar-high >= 3.10.0 scores the in-out upper bound at one consistent point; older versions can report an
-# upper bound below the optimum with in-out stabilisation (FlexTool item 114).
-_IN_OUT_UB_FIXED = hasattr(_ph_decomposition, "consistent_separation_points")
 
 
 # Relative band that separates benign numerical noise from a GENUINE invalid-
@@ -562,17 +553,8 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     region_options = dict(solver_options) if solver_options else {}
     master_options = dict(solver_options) if solver_options else {}
     thread_keys = {"threads", "parallel"} & set(region_options)
-    if eff_workers > 1 and thread_keys and not _WARM_REPINS_SCHEDULER:
-        # The region pass re-pins HiGHS' process-global scheduler to one thread; a polar-high without the
-        # warm re-solve re-pin (< 3.10.0) then rejects the master's thread count on its next solve.
-        _logger.info(
-            "Benders: the region subproblems run on %d workers; this polar-high cannot re-pin HiGHS' thread "
-            "scheduler between solves, so the HiGHS threads / parallel options (%s) are not used (polar-high "
-            ">= 3.10.0 applies them to the master)",
-            eff_workers, ", ".join(f"{k}={region_options[k]}" for k in sorted(thread_keys)),
-        )
-        master_options.pop("threads", None)
-        master_options.pop("parallel", None)
+    # polar-high re-pins HiGHS' process-global scheduler before a warm re-solve with a thread count, so the
+    # master keeps the user's threads while the region pass runs single-threaded in parallel.
     if eff_workers > 1 and thread_keys:
         _logger.info(
             "Benders: the region subproblems run on %d workers and stay single-threaded; the HiGHS threads / "
@@ -883,15 +865,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
             "Benders: in-out separation ON (weight λ=%.3f) over %d region(s)",
             in_out_weight, len(regions_meta),
         )
-        if not _IN_OUT_UB_FIXED:
-            msg = (
-                f"Benders: in-out separation (benders_in_out_weight={in_out_weight:g}) with this polar-high "
-                "version can report an upper bound below the optimum (the run may stop early on it); use "
-                "polar-high >= 3.10.0, or benders_in_out_weight 0."
-            )
-            _logger.warning(msg)
-            # Per-solve loggers are pinned to ERROR inside the cascade: also print the warning.
-            print(f"Warning: {msg}", flush=True)
 
     # --- Trust-region stabilization (machine-local env; RANK 3, theory §C).
     # ``trust_region_radius`` is an ABSOLUTE box half-width: Δ₀ = radius·1.0 =
@@ -934,24 +907,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     # whole compaction block at 0).
     compact_at = _resolve_benders_cut_compact_at()
     cut_policy = _resolve_benders_cut_policy()  # 'slack' (default) | 'dominance'
-    # Capability guard: master cut compaction needs
-    # ``polar_high.WarmProblem.compact_cuts`` (polar-high >= 3.5.0).  The
-    # pyproject pin now guarantees it for pip installs, but an editable / dev
-    # environment can still lag the pin — keep the belt so a stale install
-    # degrades with a clear one-time message instead of crashing mid-solve
-    # with an ``AttributeError``; the run then proceeds exactly like the
-    # default (OFF) path.
-    if compact_at > 0 and not hasattr(
-        getattr(master, "_wp", None), "compact_cuts"
-    ):
-        _logger.warning(
-            "benders: master cut compaction was requested "
-            "(FLEXTOOL_BENDERS_CUT_COMPACT_AT=%d) but the installed "
-            "polar-high has no WarmProblem.compact_cuts (needs >= 3.5.0); "
-            "continuing without compaction.",
-            compact_at,
-        )
-        compact_at = 0
     # The dominance compaction compares the cuts of one η directly: they share one divisor (add_cut).
     master.common_cut_scale = compact_at > 0 and cut_policy == "dominance"
 

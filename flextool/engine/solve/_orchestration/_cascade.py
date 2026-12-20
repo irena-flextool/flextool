@@ -1760,7 +1760,7 @@ def _drive_cascade(
                 _sa_line = _format_solver_args_line(
                     _eff_touched, prefer_first=list(_solver_args_map or {}),
                     translated=_highs_echo_translations(
-                        self._warm_problem.problem, _eff_touched, complete_solve_name,
+                        self._warm_problem.problem, _eff_touched,
                     ),
                 )
                 _print_solver_args(_sa_line)
@@ -2137,7 +2137,6 @@ def _drive_cascade(
                         # (``solve_via_subprocess``); the echo shows both.
                         _, _commercial_translated = _objective_options.translate_for_solver(
                             pb, _active_solver_cfg.name, "mps", _commercial_opts,
-                            solve_name=complete_solve_name,
                         )
                         _sa_line = _format_solver_args_line(
                             {o.name: o.value for o in _commercial_opts},
@@ -2150,7 +2149,7 @@ def _drive_cascade(
                     _eff_touched = _solve_highs_options(state, complete_solve_name, baseline=None)
                     _sa_line = _format_solver_args_line(
                         _eff_touched, prefer_first=list(_solver_args_map or {}),
-                        translated=_highs_echo_translations(pb, _eff_touched, complete_solve_name),
+                        translated=_highs_echo_translations(pb, _eff_touched),
                     )
                 # Scaling guard (before any solver runs; the raise is outside
                 # every ``except``).  First solve of a shape: judged from the

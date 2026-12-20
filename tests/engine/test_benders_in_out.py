@@ -20,8 +20,6 @@ from __future__ import annotations
 import logging
 
 import numpy as np
-import polar_high.benders
-import polar_high.decomposition
 from polar_high.benders import _cut_separates
 import polars as pl
 import pytest
@@ -38,16 +36,6 @@ from flextool.run_options import RunOptions
 from tests._support.load import load_scenario
 
 _REGIONS = ["region_A", "region_B", "region_C"]
-
-# The in-out upper-bound fix (#114) lives in polar-high (one value per shared coupling column, UB scored at that
-# point).  CI installs polar-high from PyPI; until the release carrying it is pinned in pyproject.toml these tests
-# run only against a polar-high that has it.  Feature detection, not a version check: an editable install keeps
-# the old version metadata until it is reinstalled.
-_needs_in_out_ub_fix = pytest.mark.skipif(
-    not hasattr(polar_high.decomposition, "consistent_separation_points"),
-    reason="needs polar-high >= 3.10.0 (#114)",
-)
-
 
 # ---------------------------------------------------------------------------
 # Env resolver — default + reject paths (mirrors _resolve_benders_max_stall).
@@ -293,7 +281,6 @@ def retuned_monolith(retuned_data):
     return float(sol.obj)
 
 
-@_needs_in_out_ub_fix
 @pytest.mark.parametrize("weight", ["0.3", "0.5", "0.7"])
 def test_in_out_on_converges_to_same_optimum(
     retuned_data, retuned_monolith, monkeypatch, weight
@@ -326,7 +313,6 @@ def test_in_out_on_converges_to_same_optimum(
     )
 
 
-@_needs_in_out_ub_fix
 @pytest.mark.parametrize("weight", [0.3, 0.5, 0.7])
 def test_in_out_upper_bound_is_valid(retuned_data, retuned_monolith, monkeypatch, weight):
     """The in-out upper bound is the cost of one feasible point, so it is never
@@ -347,9 +333,6 @@ def test_in_out_upper_bound_is_valid(retuned_data, retuned_monolith, monkeypatch
     assert res.upper_bound - m <= 1e-6 * m
 
 
-@_needs_in_out_ub_fix
-@pytest.mark.skipif(not hasattr(polar_high.benders.BendersMaster, "pinned_solve_at"),
-                    reason="needs polar-high >= 3.10.0 (#114)")
 def test_in_out_handed_plan_costs_the_best_upper_bound(retuned_data, monkeypatch):
     """Every incumbent the dispatch hand-off would receive is the plan its upper bound priced: the master's own
     cost with the handed coupling investments fixed and the flows at the incumbent point, plus the region costs,
@@ -397,24 +380,3 @@ def test_in_out_handed_plan_costs_the_best_upper_bound(retuned_data, monkeypatch
             wp.set_col_bounds(cols, lo, hi)
         plan_cost = plan_native + sum(info["sub_costs"].values())
         assert plan_cost == pytest.approx(info["upper_bound"], rel=1e-7)
-
-
-def test_in_out_warns_when_polar_high_lacks_the_upper_bound_fix(ti_data, monkeypatch, capsys):
-    """With a polar-high older than 3.10.0 (feature detection) an in-out run warns that its UB may be invalid;
-    with the fix, or with λ = 0, it does not."""
-    from flextool.engine.solve import _benders
-
-    class _Stop(Exception):
-        pass
-
-    def stop(*a, **k):
-        raise _Stop
-
-    monkeypatch.delenv(_BENDERS_IN_OUT_WEIGHT_ENV, raising=False)
-    monkeypatch.setattr(_benders._loop, "solve_benders_loop", stop)
-    for fixed, weight, expect in ((False, 0.5, True), (True, 0.5, False), (False, 0.0, False)):
-        monkeypatch.setattr(_benders._loop, "_IN_OUT_UB_FIXED", fixed)
-        with pytest.raises(_Stop):
-            solve_benders(ti_data, _REGIONS, in_out_weight=weight)
-        out = capsys.readouterr().out
-        assert ("upper bound below the optimum" in out) is expect, (fixed, weight, out[-500:])

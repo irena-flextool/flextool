@@ -82,7 +82,6 @@ All off by default, with no overhead when unset.
 | `FLEXTOOL_BUILD_PROFILE` | unset (off) | `1` | One RSS line per model-build step on stderr. |
 | `FLEXTOOL_LOADFLEX_PROFILE` | unset (off) | `1` | One RSS line per data-load step on stderr. |
 | `POLAR_HIGH_LAYER2_PROFILE` | unset (off) | `1` | One `[layer2-bucket profile]` line per term of the autoscale Layer 2 coefficient walk. Read by FlexTool's `engine/autoscale/_layer2.py`, not by polar-high. |
-| `POLAR_HIGH_RANGES_MAX_FAMILY_ROWS` | `1000000` | integer | Only with a polar-high that has no bounded coefficient walk: constraint families with more rows are skipped in Layer 2 bucketing. Read by FlexTool's `_layer2.py`. |
 
 Example — find a transient RSS peak the per-phase recorder misses:
 

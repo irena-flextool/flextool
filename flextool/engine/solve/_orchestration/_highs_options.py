@@ -108,13 +108,13 @@ def _log_cold_rebuild(logger: logging.Logger, logged: set, solve: str, reason: s
 
 
 def _highs_echo_translations(
-    problem: "Problem", echoed: "Mapping[str, Any] | None", solve_name: str,
+    problem: "Problem", echoed: "Mapping[str, Any] | None",
 ) -> dict[str, str]:
     """The ``Solver args`` text of the objective-valued HiGHS options in *echoed* (the user's layers): the value
     HiGHS compares (``scale_the_objective`` × ``2**user_objective_scale`` of the options applied to *problem*,
     autoscale Layer 3 included) and the value written.  polar-high itself translates them for the solve."""
     _, records = _objective_options.translate_for_solver(
-        problem, "highs", "direct", echoed, solve_name=solve_name, factor_from_problem=True,
+        problem, "highs", "direct", echoed, factor_from_problem=True,
     )
     return _objective_options.echo_values(records)
 
@@ -340,9 +340,6 @@ def _solve_highs_options(
         # A highs.opt found outside a workspace this computer set up gets the database's rules (item 240 B3).
         highs_opt_untrusted=files.untrusted_note("highs") if files is not None and highs_opt_text is not None else None,
     )
-    # Every HiGHS path (in-process cold and warm, --save-memory, Benders) takes its options from here: refuse an
-    # objective-valued option the installed polar-high cannot scale here, not in a later echo or option-file write.
-    _objective_options.require_supported("highs", options, solve_name=complete_solve_name)
     return options
 
 

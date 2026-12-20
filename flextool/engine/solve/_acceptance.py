@@ -55,9 +55,8 @@ judges feasibility there, and then reports its counters after removing that
 scaling, without rescaling its tolerance: with ``N = -26`` a residual of
 ``1e-7`` in the solved problem reads ``6.7`` afterwards, and is counted as
 an infeasibility.  So when user scaling was applied the count and the
-absolute maximum come from ``SolveDiagnostics.user_scaled_*`` (polar-high
->= 3.15.0; an older polar-high gives only the unscaled counters, which are
-then used as before), and the solver's own feasible / infeasible verdict --
+absolute maximum come from ``SolveDiagnostics.user_scaled_*`` (when the
+solved-space count is not available, the unscaled counters are used), and the solver's own feasible / infeasible verdict --
 after unscaling it is just "count is zero" -- is replaced by the same
 verdict on the solved-space count.  The absolute check then mirrors
 HiGHS's own tolerance; the relative check, which is scale-invariant and
@@ -550,8 +549,8 @@ class _PrimalCounters:
     feasible: bool
     # The HiGHS ``user_bound_scale`` exponent when the numbers are in the
     # user-scaled problem HiGHS solved; ``None`` when HiGHS applied no user
-    # scaling (or the installed polar-high cannot tell): then they are its
-    # own counters, in the problem passed to it.
+    # scaling (or the solved-space count is not available): then they are
+    # its own counters, in the problem passed to it.
     bound_scale: int | None
 
 
@@ -667,10 +666,8 @@ def classify_acceptance(
             model_status="kOptimal",
         )
 
-    # ``solve_diagnostics`` landed in polar-high 3.7.0 (pyproject pins it).
-    # Guard the call so an environment that somehow has an older polar-high
-    # degrades to the honest "cannot diagnose → reject" path below instead of
-    # crashing the whole cascade with an AttributeError.
+    # A result object without ``solve_diagnostics`` (a solver shim's or a
+    # test's stand-in) takes the "cannot diagnose → reject" path below.
     #
     # The autoscale Layer-2 unscale pushes the unscaled solution back into
     # HiGHS with ``setSolution``, which resets the live model status to
@@ -685,9 +682,8 @@ def classify_acceptance(
         diag = diag_fn() if callable(diag_fn) else None
 
     # No queryable solver handle (synthesised Solution, or the read-only
-    # subprocess/commercial shim), or a polar-high too old to diagnose: we
-    # cannot verify the solution, so we must NOT accept it.  Reject with an
-    # honest "cannot diagnose" message.
+    # subprocess/commercial shim): we cannot verify the solution, so we must
+    # NOT accept it.  Reject with an honest "cannot diagnose" message.
     if diag is None:
         shim_status = getattr(sol, "shim_status", None)
         if shim_status in LIMIT_SHIM_STATUSES:
