@@ -253,32 +253,6 @@ def emit_per_solve_sets(
     _emit_singles(provider, "solve_data/periodAll_set.csv", "period",
                   list(seen_pa.keys()))
 
-    seen_b: dict[str, None] = {}
-
-    df = _read_csv(solve_data_dir / "entity_block.csv", ["entity", "block"], provider=provider)
-    for v in df["block"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    df = _read_csv(solve_data_dir / "block_step_duration.csv",
-                   ["block", "period", "step", "duration"], provider=provider)
-    for v in df["block"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    df = _read_csv(solve_data_dir / "overlap_set.csv",
-                   ["period", "b_coarse", "t_coarse",
-                    "b_fine", "t_fine", "fraction"], provider=provider)
-    for v in df["b_coarse"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-    for v in df["b_fine"].to_list():
-        if v and v not in seen_b:
-            seen_b[v] = None
-
-    _emit_singles(provider, "solve_data/block_set.csv", "block",
-                  list(seen_b.keys()))
-
     spt = _read_csv(input_dir / "timesets_in_use.csv",
                     ["solve", "period", "timeset"], provider=provider)
     cur_solve = _read_csv(solve_data_dir / "solve_current.csv", ["solve"], provider=provider)

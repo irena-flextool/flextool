@@ -514,17 +514,19 @@ ignored with a warning.
 
 ### 3.3 Block layout and coarse steps
 
-`emit/_blocks.py` (production) and its port `BlockLayout.build` (in
-`_block_layout.py`) emit the per-solve block frames:
+`emit/_blocks.py` emits the per-solve block frames, and
+`params/_block_layout.BlockLayout.load_from_solve_data` loads them:
 
 - `entity_block` — `(entity, block)`: each node's group, else `default`
-- `block_step_duration` — `(block, period, step, step_duration)`
-- `overlap_set`, `block_step_previous`, `block_period_time_first/_last`
+- `block_duration` — `(block, step_duration)`: each block's nominal step
+- `block_step_duration` — `(block, period, step, step_duration)`: the
+  default block's steps (the solve's own)
+- `block_period_time_last` — the default block's last step of each period
 
 The model reads the node → group map and the group step durations from
 these frames and the default block's period boundaries
-(`nodeState_last_dt`).  The per-block aggregated timelines of the coarse
-blocks are a plain chunking of each period and do not feed the model.
+(`nodeState_last_dt`).  No per-group timeline is written: a coarse node's
+steps are cut from the solve's own steps (below).
 
 The coarse steps come from one place, `params._coarse.coarse_node_frames`,
 called at the end of `load_flextool` for every solve, roll, nested and

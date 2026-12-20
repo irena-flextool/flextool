@@ -10,26 +10,17 @@ blocks.py — Per-node temporal block derivation (group ``new_stepduration``).
   * ``entity_block.csv``            — one row per node.
   * ``block_duration.csv``          — (block, step_duration): each block's
                                        nominal step (default = the solve's step).
-  * ``block_step_duration.csv``     — per (block, period, step) step
-                                       duration, analogous to
-                                       ``steps_in_use.csv``.
-  * ``overlap_set.csv``             — (period, block_coarse, step_coarse,
-                                       block_fine, step_fine, fraction).
-  * ``block_step_previous.csv``     — per-block predecessor relations
-                                       analogous to ``step_previous.csv``.
-  * ``block_period_time_first.csv`` / ``block_period_time_last.csv`` —
-                                       per-block first / last step of each
-                                       period.
+  * ``block_step_duration.csv``     — per (period, step) step duration
+                                       of the default block (the solve's
+                                       own steps, as ``steps_in_use.csv``).
+  * ``block_period_time_last.csv``  — the default block's last step of
+                                       each period.
 
 The model reads the node -> group map and the group step durations from
-these frames (``entity_block``, ``block_step_duration``) and the
-default block's period boundaries; the coarse steps of a coarse node are
+these frames (``entity_block``, ``block_duration``) and the default
+block's last step of each period; the coarse steps of a coarse node are
 cut from the solve's own steps by
-``flextool.engine.preprocess.params._coarse.coarse_node_frames``.  The
-per-block aggregated timelines of the non-default blocks (and their
-overlap / predecessor rows) are a plain chunking of each period's steps
-(a chunk closes once it holds the group's step; a period that is not a
-multiple ends with a shorter chunk) and do not feed the model.
+``flextool.engine.preprocess.params._coarse.coarse_node_frames``.
 
 Units and connections have no block: their flows and online status stay
 at the solve's step whatever groups they are listed in.
@@ -49,11 +40,7 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
 )
-from flextool.engine.preprocess.params._block_layout import (
-    validate_group_membership,
-    _aggregate_timeline,
-    _cyclic_block_predecessors,
-)
+from flextool.engine.preprocess.params._block_layout import validate_group_membership
 
 
 # ---------------------------------------------------------------------------
@@ -90,54 +77,21 @@ class BlockAssignments:
 
 
 @dataclass
-class OverlapSet:
-    """Cross-resolution overlap rows.
-
-    Each row is ``(period, block_coarse, step_coarse, block_fine,
-    step_fine, fraction)``.  Fractions follow the aligned-subsets
-    convention: always 1.0 when present, non-matching tuples omitted.
-    """
-    rows: list[tuple[str, str, str, str, str, float]] = field(default_factory=list)
-
-
-@dataclass
 class BlockTimelines:
-    """Per-block (period → [(step, duration_hours)]) timelines.
+    """Per-block (period → [(step, duration_hours)]) timelines: the default block's steps.
 
-    Used internally to emit ``block_step_duration.csv`` and to build
-    the overlap set.
+    Used internally to emit ``block_step_duration.csv`` and the period boundaries.
     """
     per_block: dict[str, dict[str, list[tuple[str, float]]]] = field(default_factory=dict)
 
 
 @dataclass
-class BlockPredecessors:
-    """Per-block predecessor relations (Agent 1.4).
-
-    One row per ``(block, period, step)`` in each block's timeline,
-    carrying the successor→predecessor mapping analogous to
-    ``dtttdt`` / ``step_previous.csv``.  In the degenerate case (only
-    the ``"default"`` block) the row set equals the solve's existing
-    ``dtttdt`` with the ``"default"`` tag prepended.
-
-    Row schema: ``(block, period, step, step_previous,
-    step_previous_within_timeset, period_previous,
-    step_previous_within_solve)``.
-    """
-    rows: list[tuple[str, str, str, str, str, str, str]] = field(default_factory=list)
-
-
-@dataclass
 class BlockBoundaries:
-    """Per-block first / last step of each period (Agent 1.4).
+    """Per-block last step of each period.
 
-    ``first`` and ``last`` are lists of ``(block, period, step)`` rows,
-    covering every block in ``BlockAssignments.block_step_duration``.
-    In the degenerate case ``first`` and ``last`` for the ``"default"``
-    block equal the solve's ``period__time_first`` / ``period__time_last``
-    with the ``"default"`` tag prepended.
+    ``last`` is a list of ``(block, period, step)`` rows over the blocks of the timelines; the ``"default"``
+    block's rows equal the solve's ``period__time_last`` with the ``"default"`` tag prepended.
     """
-    first: list[tuple[str, str, str]] = field(default_factory=list)
     last: list[tuple[str, str, str]] = field(default_factory=list)
 
 
@@ -202,10 +156,8 @@ def _build_membership_index(
     """Pre-build {entity -> first resolution_group} so per-entity lookups
     in `derive_blocks` go from O(M) linear scan to O(1) dict lookup.
 
-    Preserves :func:`_assign_entity_to_group`'s "first match wins"
-    semantics: when an entity appears in multiple resolution-groups, the
-    first occurrence in *memberships* iteration order wins, matching the
-    behaviour of the linear-scan helper.
+    "First match wins": when an entity appears in multiple resolution-groups, the first occurrence in
+    *memberships* iteration order wins (``validate_group_membership`` rejects that case beforehand).
     """
     idx: dict[str, str] = {}
     for g, e in memberships:
@@ -275,21 +227,11 @@ def _build_block_timelines(
     solve: str,
     solve_config: "SolveConfig | None",
     timeline_config: "TimelineConfig | None",
-    block_assignments: BlockAssignments,
     active_time_list: dict[str, list] | None = None,
 ) -> BlockTimelines:
-    """Build per-block timelines for *solve*.
-
-    Each block's timeline is a dict of ``period → [(step, duration)]``
-    at that block's stepduration.  For the default block this is the
-    same list of (timestep, duration) rows the rest of the solve data
-    already uses (``steps_in_use.csv``).  For a resolution-group block,
-    the timeline is aggregated to that block's step count.
-
-    Aggregation rule
-    ----------------
-    See :func:`_aggregate_timeline`.  These timelines are diagnostic: the
-    model's coarse steps come from ``params._coarse.coarse_node_frames``.
+    """Build the default block's timeline for *solve*: ``period → [(step, duration)]``, the same
+    (timestep, duration) rows the rest of the solve data uses (``steps_in_use.csv``).  A coarse group's steps
+    are not built here: the model cuts them from the solve's own steps (``params._coarse.coarse_node_frames``).
     """
     per_block: dict[str, dict[str, list[tuple[str, float]]]] = {}
 
@@ -297,7 +239,6 @@ def _build_block_timelines(
     # Priority: active_time_list from the orchestration loop (has the
     # trimmed per-solve windowing); otherwise reconstruct from the
     # timeline_config.
-    block_assignments.block_step_duration[DEFAULT_BLOCK]
     default_periods: dict[str, list[tuple[str, float]]] = {}
 
     if active_time_list is not None:
@@ -314,321 +255,24 @@ def _build_block_timelines(
             default_periods.setdefault(period, [])
             for step, dur in tl_rows:
                 default_periods[period].append((step, float(dur)))
-    else:
-        # Unit-test mode: no timelines known.  Caller must set them.
-        pass
-
     per_block[DEFAULT_BLOCK] = default_periods
-
-    # --- Aggregate per-resolution-group block ----------------------------
-    for block, dur in block_assignments.block_step_duration.items():
-        if block == DEFAULT_BLOCK:
-            continue
-        # Skip blocks that no entity is assigned to (would produce
-        # empty rows); consumers still get the duration via
-        # block_step_duration.
-        if block not in block_assignments.node_block.values():
-            continue
-        block_rows: dict[str, list[tuple[str, float]]] = {}
-        for period, rows in default_periods.items():
-            aggregated = _aggregate_timeline(rows, coarse_duration=float(dur))
-            block_rows[period] = aggregated
-        per_block[block] = block_rows
-
     return BlockTimelines(per_block=per_block)
-
-
-# ---------------------------------------------------------------------------
-# Overlap set
-# ---------------------------------------------------------------------------
-
-
-def derive_overlap_set(
-    solve: str,
-    block_assignments: BlockAssignments,
-    block_timelines: BlockTimelines | None = None,
-    solve_config: "SolveConfig | None" = None,
-    timeline_config: "TimelineConfig | None" = None,
-    active_time_list: dict[str, list] | None = None,
-) -> OverlapSet:
-    """Compute the overlap rows between every pair of blocks in the solve.
-
-    Row schema: ``(period, block_coarse, step_coarse, block_fine,
-    step_fine, fraction)``.
-
-    The aligned-subsets case emits fraction = 1.0 for every fine step
-    that falls within a coarse step (same calendar moment), and omits
-    non-matching rows.  The degenerate case — only the default block
-    exists — emits identity rows ``(d, "default", t, "default", t,
-    1.0)``.
-
-    Args:
-        solve: Solve name.
-        block_assignments: From :func:`derive_blocks`.
-        block_timelines: Optional precomputed timelines; when ``None``
-            this function calls :func:`_build_block_timelines`.
-        solve_config / timeline_config: Passed through to the timeline
-            builder when *block_timelines* is ``None``.
-        active_time_list: Passed through to the timeline builder;
-            typically the ``active_time_lists[solve]`` value from the
-            orchestration loop.
-    """
-    if block_timelines is None:
-        block_timelines = _build_block_timelines(
-            solve=solve,
-            solve_config=solve_config,
-            timeline_config=timeline_config,
-            block_assignments=block_assignments,
-            active_time_list=active_time_list,
-        )
-    per_block = block_timelines.per_block
-    default_rows = per_block.get(DEFAULT_BLOCK, {})
-
-    rows: list[tuple[str, str, str, str, str, float]] = []
-
-    # Degenerate case: only the default block exists → identity rows.
-    non_default = [b for b in per_block if b != DEFAULT_BLOCK]
-    if not non_default:
-        for period, pr in default_rows.items():
-            for step, _dur in pr:
-                rows.append((period, DEFAULT_BLOCK, step, DEFAULT_BLOCK, step, 1.0))
-        return OverlapSet(rows=rows)
-
-    # Default-against-default identity rows are always emitted too so
-    # that constraints indexed on ``(b_coarse, b_fine) = (default,
-    # default)`` have the right coverage.
-    for period, pr in default_rows.items():
-        for step, _dur in pr:
-            rows.append((period, DEFAULT_BLOCK, step, DEFAULT_BLOCK, step, 1.0))
-
-    # For every resolution-group block, emit coarse↔fine rows.  We
-    # consider "fine" = default (and any block strictly finer than
-    # coarse); "coarse" = the resolution-group block itself.  Every
-    # fine step that falls inside a coarse step becomes an overlap row.
-    #
-    # Agent 1.9 fix: also emit *self-identity* rows for every
-    # non-default block (e.g. ``(d, daily, t, daily, t, 1.0)``).  The
-    # generalised node-balance constraints in ``flextool.mod`` look up
-    # ``(d, b_c, tc, b_f, t_f) in overlap`` with ``b_c = b_n`` (node
-    # block) and ``b_f`` = the process-side block.  When both the node
-    # AND the process side live on the same coarse block (e.g. an H2
-    # node and a liquefier flow both at ``daily``) the self-identity
-    # row is what carries the contribution.  Agent 1.1 only emitted
-    # ``(default, default)`` self-identity which is fine for the
-    # degenerate case but silently zeroes out coarse-coarse couplings.
-    for coarse in non_default:
-        coarse_rows = per_block.get(coarse, {})
-        # Self-identity: every (period, step) on the coarse block maps
-        # onto itself with fraction 1.0.  Without this row, a
-        # daily→daily flow would produce no contribution to the daily
-        # node balance.
-        for period, c_rows in coarse_rows.items():
-            for coarse_step, _coarse_dur in c_rows:
-                rows.append(
-                    (period, coarse, coarse_step, coarse, coarse_step, 1.0)
-                )
-        fine_rows_per_period = default_rows
-        for period, c_rows in coarse_rows.items():
-            # Walk the fine timeline in parallel, packing fine rows
-            # into the coarse row until its duration is met.
-            fine = fine_rows_per_period.get(period, [])
-            f_idx = 0
-            for coarse_step, coarse_dur in c_rows:
-                remaining = float(coarse_dur)
-                eps = 1e-9
-                # The same chunking as _aggregate_timeline: fine rows join
-                # the coarse row until it holds coarse_dur (the last coarse
-                # row of a period may be shorter).
-                while remaining > eps and f_idx < len(fine):
-                    fine_step, fine_dur = fine[f_idx]
-                    rows.append(
-                        (period, coarse, coarse_step, DEFAULT_BLOCK, fine_step, 1.0)
-                    )
-                    # Symmetric row: default↔coarse mapping for callers
-                    # that query by fine block.
-                    rows.append(
-                        (period, DEFAULT_BLOCK, fine_step, coarse, coarse_step, 1.0)
-                    )
-                    remaining -= float(fine_dur)
-                    f_idx += 1
-
-    # Pairs of resolution-group blocks (coarse vs finer-coarse): emit
-    # an overlap row for every shared fine step.  Handles e.g. a 24h
-    # block coexisting with a 6h block.  Implemented by intersecting
-    # each block's coverage against the default-block steps.
-    if len(non_default) >= 2:
-        # Build (period, step) → block coverage for each non-default
-        # block so we can cross-reference.
-        coverage: dict[str, dict[str, dict[str, str]]] = {}
-        # coverage[block][period][fine_step] = coarse_step_that_covers_it
-        for block in non_default:
-            coverage[block] = {}
-            b_rows = per_block.get(block, {})
-            for period, c_rows in b_rows.items():
-                coverage[block][period] = {}
-                fine = default_rows.get(period, [])
-                f_idx = 0
-                for coarse_step, coarse_dur in c_rows:
-                    remaining = float(coarse_dur)
-                    eps = 1e-9
-                    while remaining > eps and f_idx < len(fine):
-                        fine_step, fine_dur = fine[f_idx]
-                        coverage[block][period][fine_step] = coarse_step
-                        remaining -= float(fine_dur)
-                        f_idx += 1
-        for a in non_default:
-            for b in non_default:
-                if a == b:
-                    continue
-                for period, a_cov in coverage[a].items():
-                    b_cov = coverage[b].get(period, {})
-                    for fine_step, a_step in a_cov.items():
-                        b_step = b_cov.get(fine_step)
-                        if b_step is None:
-                            continue
-                        # Identify which is coarser by step-duration.
-                        a_dur = block_assignments.block_step_duration.get(a, 0.0)
-                        b_dur = block_assignments.block_step_duration.get(b, 0.0)
-                        # Only emit coarse→fine pairs to avoid duplication.
-                        if a_dur > b_dur:
-                            rows.append((period, a, a_step, b, b_step, 1.0))
-                        elif a_dur == b_dur and a < b:
-                            # Same duration, both cover the same fine
-                            # steps — emit the canonical direction.
-                            rows.append((period, a, a_step, b, b_step, 1.0))
-    # Deduplicate while preserving order: two different fine steps
-    # contained in the same coarse pair yields the same (a_step,
-    # b_step) pair every iteration.
-    seen: set[tuple] = set()
-    deduped: list[tuple[str, str, str, str, str, float]] = []
-    for row in rows:
-        if row in seen:
-            continue
-        seen.add(row)
-        deduped.append(row)
-    return OverlapSet(rows=deduped)
-
-
-# ---------------------------------------------------------------------------
-# Per-block predecessors + boundaries (Agent 1.4)
-# ---------------------------------------------------------------------------
-
-
-def derive_block_predecessors(
-    solve: str,
-    block_assignments: BlockAssignments,
-    block_timelines: BlockTimelines,
-    default_jump_list: Iterable[tuple] | None = None,
-) -> BlockPredecessors:
-    """Compute per-block predecessor relations analogous to ``dtttdt``.
-
-    For the ``"default"`` block the predecessor rows are taken straight
-    from *default_jump_list* — the orchestration-level
-    ``jump_list[solve]`` produced by :func:`make_step_jump` — and
-    tagged with the ``"default"`` block label.  This guarantees the
-    degenerate case is bit-identical to pre-v51 behaviour: every row
-    carries exactly the same ``(step_previous,
-    step_previous_within_timeset, period_previous,
-    step_previous_within_solve)`` values consumed from
-    ``step_previous.csv``.
-
-    For every non-default block we derive the predecessor relations
-    from that block's own aggregated timeline (``block_timelines``).
-    The block's timeline is a per-period ordered list of
-    ``(step, duration)`` rows; the predecessor of step ``i`` in
-    period ``p`` is step ``i - 1`` in the same period (``jump = 1``),
-    except the first step of the first period which wraps cyclically
-    to the last step of the last period (``jump = -N + 1``), and the
-    first step of any subsequent period which points at the last step
-    of the previous period.  This mirrors the ``make_step_jump``
-    behaviour — block aggregation preserves the simple cyclic pattern
-    because the aligned-subsets assumption collapses every block
-    internally to one monotone timestep sequence per period.
-
-    Args:
-        solve: Solve name (unused for now — kept for symmetry with
-            sibling functions).
-        block_assignments: From :func:`derive_blocks`.
-        block_timelines: From :func:`_build_block_timelines`.
-        default_jump_list: Iterable of 7-tuples as produced by
-            :func:`flextool.engine.input._timeline.make_step_jump`.
-            When ``None`` the default-block rows fall back to the
-            simple cyclic pattern used for non-default blocks — this
-            only matters for unit tests; the orchestration loop always
-            passes the real list.
-
-    Returns:
-        BlockPredecessors.  ``rows`` preserves iteration order:
-        default block first, then resolution-group blocks in insertion
-        order.
-    """
-    rows: list[tuple[str, str, str, str, str, str, str]] = []
-
-    # --- Default block ------------------------------------------------------
-    if default_jump_list is not None:
-        for entry in default_jump_list:
-            # jump_list entries are 7-tuples (period, step, previous,
-            # previous_within_timeset, previous_period,
-            # previous_within_solve, jump).  Re-project onto the block-
-            # tagged 7-tuple (block, period, step, previous,
-            # previous_within_timeset, previous_period,
-            # previous_within_solve).
-            period = entry[0]
-            step = entry[1]
-            previous = entry[2]
-            previous_within_timeset = entry[3]
-            previous_period = entry[4]
-            previous_within_solve = entry[5]
-            rows.append(
-                (
-                    DEFAULT_BLOCK,
-                    period,
-                    step,
-                    previous,
-                    previous_within_timeset,
-                    previous_period,
-                    previous_within_solve,
-                )
-            )
-    else:
-        default_rows = block_timelines.per_block.get(DEFAULT_BLOCK, {})
-        rows.extend(_cyclic_block_predecessors(DEFAULT_BLOCK, default_rows))
-
-    # --- Non-default blocks -------------------------------------------------
-    for block in block_assignments.block_step_duration:
-        if block == DEFAULT_BLOCK:
-            continue
-        block_rows_per_period = block_timelines.per_block.get(block, {})
-        if not block_rows_per_period:
-            # Block declared in block_step_duration but no entity is on
-            # it — skip to avoid empty period rows.
-            continue
-        rows.extend(_cyclic_block_predecessors(block, block_rows_per_period))
-
-    return BlockPredecessors(rows=rows)
 
 
 def derive_block_boundaries(
     block_assignments: BlockAssignments,
     block_timelines: BlockTimelines,
 ) -> BlockBoundaries:
-    """Compute per-block first and last step of each period.
-
-    Mirrors the solve-level ``period__time_first`` /
-    ``period__time_last`` sets, but keyed at the block level.  In the
-    degenerate (default-block-only) case ``first`` / ``last`` for
-    ``"default"`` equal the pre-v51 sets with the block tag prepended.
-    """
-    first: list[tuple[str, str, str]] = []
+    """Compute per-block last step of each period (the solve-level ``period__time_last`` keyed at the block
+    level)."""
     last: list[tuple[str, str, str]] = []
     for block in block_assignments.block_step_duration:
         rows_per_period = block_timelines.per_block.get(block, {})
         for period, rows in rows_per_period.items():
             if not rows:
                 continue
-            first.append((block, period, rows[0][0]))
             last.append((block, period, rows[-1][0]))
-    return BlockBoundaries(first=first, last=last)
+    return BlockBoundaries(last=last)
 
 
 # ---------------------------------------------------------------------------
@@ -685,49 +329,6 @@ def _block_step_duration_frame(
     )
 
 
-def _overlap_set_frame(overlap_set: OverlapSet) -> pl.DataFrame:
-    rows = overlap_set.rows
-    return pl.DataFrame(
-        {
-            "period": [r[0] for r in rows],
-            "block_coarse": [r[1] for r in rows],
-            "step_coarse": [r[2] for r in rows],
-            "block_fine": [r[3] for r in rows],
-            "step_fine": [r[4] for r in rows],
-            "fraction": [r[5] for r in rows],
-        },
-        schema={
-            "period": pl.Utf8, "block_coarse": pl.Utf8,
-            "step_coarse": pl.Utf8, "block_fine": pl.Utf8,
-            "step_fine": pl.Utf8, "fraction": pl.Float64,
-        },
-    )
-
-
-def _block_step_previous_frame(
-    block_predecessors: BlockPredecessors | None,
-) -> pl.DataFrame:
-    rows = block_predecessors.rows if block_predecessors is not None else []
-    return pl.DataFrame(
-        {
-            "block": [r[0] for r in rows],
-            "period": [r[1] for r in rows],
-            "step": [r[2] for r in rows],
-            "step_previous": [r[3] for r in rows],
-            "step_previous_within_timeset": [r[4] for r in rows],
-            "period_previous": [r[5] for r in rows],
-            "step_previous_within_solve": [r[6] for r in rows],
-        },
-        schema={
-            "block": pl.Utf8, "period": pl.Utf8, "step": pl.Utf8,
-            "step_previous": pl.Utf8,
-            "step_previous_within_timeset": pl.Utf8,
-            "period_previous": pl.Utf8,
-            "step_previous_within_solve": pl.Utf8,
-        },
-    )
-
-
 def _block_period_time_frame(
     rows: list[tuple[str, str, str]],
 ) -> pl.DataFrame:
@@ -743,39 +344,21 @@ def _block_period_time_frame(
 
 def emit_block_data(
     block_assignments: BlockAssignments,
-    overlap_set: OverlapSet,
     block_timelines: BlockTimelines | None,
-    solve_data_dir: Path,
-    block_predecessors: BlockPredecessors | None = None,
     block_boundaries: BlockBoundaries | None = None,
     *, provider,
 ) -> None:
-    """Provider-emitting twin of :func:`write_block_data`.
-
-    Emits the seven block frames under ``solve_data/<basename>`` keys
-    via :func:`_emit` (dual-key registration: basename and
-    parent/basename).  *solve_data_dir* is retained for signature parity
-    with :func:`write_block_data`; the Provider is the only sink.
-    """
-    del solve_data_dir
+    """Emit the four block frames under ``solve_data/<basename>`` keys via :func:`_emit` (dual-key
+    registration: basename and parent/basename); the Provider is the only sink."""
     _emit(provider, "solve_data/entity_block.csv",
           _entity_block_frame(block_assignments))
     _emit(provider, "solve_data/block_duration.csv",
           _block_duration_frame(block_assignments))
     _emit(provider, "solve_data/block_step_duration.csv",
           _block_step_duration_frame(block_timelines))
-    _emit(provider, "solve_data/overlap_set.csv",
-          _overlap_set_frame(overlap_set))
-    _emit(provider, "solve_data/block_step_previous.csv",
-          _block_step_previous_frame(block_predecessors))
-    first_rows = (
-        block_boundaries.first if block_boundaries is not None else []
-    )
     last_rows = (
         block_boundaries.last if block_boundaries is not None else []
     )
-    _emit(provider, "solve_data/block_period_time_first.csv",
-          _block_period_time_frame(first_rows))
     _emit(provider, "solve_data/block_period_time_last.csv",
           _block_period_time_frame(last_rows))
 
@@ -816,20 +399,15 @@ def emit_block_data_for_solve(
     timeline_config: "TimelineConfig",
     work_folder: Path,
     active_time_list: dict[str, list] | None = None,
-    default_jump_list: Iterable[tuple] | None = None,
     provider: "object | None" = None,
     *, emit_provider,
 ) -> BlockAssignments:
-    """Provider-emitting twin of :func:`write_block_data_for_solve`.
-
-    Mirrors the orchestration hook end-to-end but routes the final
-    seven CSV emissions through :func:`emit_block_data` (Provider) rather
-    than :func:`write_block_data` (disk).
+    """Derive the solve's node blocks and emit the block frames through :func:`emit_block_data`.
 
     ``provider`` is the *input* Provider (required): :func:`_read_input_rows`
     reads the ``input/*`` frames from it; the work folder is never read.
     The keyword-only ``emit_provider`` is the *output* Provider into
-    which the seven block frames are emitted.
+    which the block frames are emitted.
     """
     wf = Path(work_folder)
     inp = wf / "input"
@@ -942,22 +520,9 @@ def emit_block_data_for_solve(
         solve=solve,
         solve_config=solve_config,
         timeline_config=timeline_config,
-        block_assignments=block_assignments,
         active_time_list=active_time_list,
     )
 
-    overlap = derive_overlap_set(
-        solve=solve,
-        block_assignments=block_assignments,
-        block_timelines=block_timelines,
-    )
-
-    block_predecessors = derive_block_predecessors(
-        solve=solve,
-        block_assignments=block_assignments,
-        block_timelines=block_timelines,
-        default_jump_list=default_jump_list,
-    )
     block_boundaries = derive_block_boundaries(
         block_assignments=block_assignments,
         block_timelines=block_timelines,
@@ -965,10 +530,7 @@ def emit_block_data_for_solve(
 
     emit_block_data(
         block_assignments=block_assignments,
-        overlap_set=overlap,
         block_timelines=block_timelines,
-        solve_data_dir=wf / "solve_data",
-        block_predecessors=block_predecessors,
         block_boundaries=block_boundaries,
         provider=emit_provider,
     )

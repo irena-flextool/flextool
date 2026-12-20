@@ -298,7 +298,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "dtt_set.csv",
     "period_set.csv",
     "periodAll_set.csv",
-    "block_set.csv",
     "period__timeline_set.csv",
     "dt_realize_dispatch_set.csv",
     "d_realized_period_set.csv",
@@ -338,9 +337,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "entity_block.csv",
     "block_duration.csv",
     "block_step_duration.csv",
-    "overlap_set.csv",
-    "block_step_previous.csv",
-    "block_period_time_first.csv",
     "block_period_time_last.csv",
 )
 

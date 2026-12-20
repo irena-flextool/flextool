@@ -2,7 +2,7 @@
 
 Replaces the legacy disk-discovery functions in
 ``test_arithmetic_cluster.py``, ``test_block_cluster.py``,
-``test_block_layout.py``, ``test_npv_cluster.py``,
+``test_npv_cluster.py``,
 ``test_profile_cluster.py``, and the opt-in sweep in
 ``test_orchestration.py``.  Each entry is
 ``(legacy_workdir_dirname, scenario_name, db_fixture)``:

@@ -8,7 +8,8 @@ Per-fixture parity check against flextool's canonical preprocessed CSVs in
   ``new_stepduration`` group sums its fine flows, ``nodeBalanceCoarse_eq``).
 * ``nodeState_last_dt`` — the default block's last step of each period for
   every storage node.
-* ``dtttdt_block_interior`` — interior-of-block dtttdt rows.
+* ``dtttdt_block_interior`` — interior-of-block dtttdt rows
+  (``params._derived._dtttdt.dtttdt_block_interior_from_dtttdt``).
 """
 from __future__ import annotations
 
@@ -19,13 +20,13 @@ import pytest
 
 from flextool.engine.preprocess.params._block_layout import _BLOCK_CSV_STEMS, DEFAULT_BLOCK
 from flextool.engine.preprocess.params._block import (
-    dtttdt_block_interior_lf,
     flow_from_n_frame,
     flow_to_n_frame,
     load_block_bundle,
     nodeState_last_dt_lf,
 )
 from flextool.engine.input._input_source import _read_csv_file
+from flextool.engine.preprocess.params._derived import dtttdt_block_interior_from_dtttdt
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from tests._support.provider import provider_from_csv_dirs
 
@@ -220,7 +221,7 @@ def test_dtttdt_block_interior_default_branch() -> None:
         "d_previous": ["d1"] * 4,
         "t_previous_within_solve": ["t0", "t1", "t2", "t3"],
     })
-    out = dtttdt_block_interior_lf(df, period_block_time=None).collect()
+    out = dtttdt_block_interior_from_dtttdt(df, df.select("d", "t"), period_block_time=None)
     assert out.height == 4
     assert set(out.columns) == {"d", "t", "t_previous"}
 
@@ -241,7 +242,7 @@ def test_dtttdt_block_interior_synthesised_branch() -> None:
         "d_previous": ["d1"] * 6,
         "t_previous_within_solve": ["t0", "t1", "t2", "t3", "t4", "t5"],
     })
-    out = dtttdt_block_interior_lf(dtttdt, pbt).collect()
+    out = dtttdt_block_interior_from_dtttdt(dtttdt, dtttdt.select("d", "t"), pbt)
     # Two blocks of 3 steps each → 2 interior pairs per block = 4 rows.
     assert out.height == 4
     # Boundaries between blocks are NOT included (t4 follows t3 across

@@ -5,7 +5,6 @@
   each coarse step (``nodeBalanceCoarse_eq``, frames from ``params._coarse``), so no arc is filtered by block.
 * ``flow_from_nodeBalance_eff`` / ``flow_from_nodeBalance_noEff`` — source-side arcs of balance nodes.
 * ``nodeState_last_dt`` — ``(n, d, t)`` the last step of each period for every storage node.
-* ``dtttdt_block_interior`` — interior-of-block dtttdt rows (bind_intraperiod_blocks).
 
 The single ``BlockLayout`` of a solve is built once via ``BlockLayout.load_from_solve_data``; ``BlockBundle``
 wraps it with renamed lazy join frames.
@@ -58,8 +57,8 @@ class BlockBundle:
         The underlying per-solve block layout.
     entity_block_lf : pl.LazyFrame
         Renamed ``(n, bk)`` lazy frame for node-side block lookups.
-    block_period_time_first_lf / block_period_time_last_lf : pl.LazyFrame
-        Renamed ``(bk, d, t)`` lazy frames of the first / last step of each period per block.
+    block_period_time_last_lf : pl.LazyFrame
+        Renamed ``(bk, d, t)`` lazy frame of the last step of each period per block.
     """
 
     layout: BlockLayout
@@ -81,17 +80,6 @@ class BlockBundle:
         return f.lazy().pipe(rename_to_axis, {"entity": "n", "block": "bk"})
 
     @property
-    def block_period_time_first_lf(self) -> pl.LazyFrame:
-        f = self.layout.block_period_time_first_frame
-        if f.height == 0:
-            return pl.LazyFrame(schema={
-                "bk": schema_dtype(_enums, "bk"),
-                "d": schema_dtype(_enums, "d"),
-                "t": schema_dtype(_enums, "t"),
-            })
-        return f.lazy().pipe(rename_to_axis, {"block": "bk", "period": "d", "step": "t"})
-
-    @property
     def block_period_time_last_lf(self) -> pl.LazyFrame:
         f = self.layout.block_period_time_last_frame
         if f.height == 0:
@@ -101,13 +89,6 @@ class BlockBundle:
                 "t": schema_dtype(_enums, "t"),
             })
         return f.lazy().pipe(rename_to_axis, {"block": "bk", "period": "d", "step": "t"})
-
-    def has_block_data(self) -> bool:
-        """Return ``True`` when any block frame has data."""
-        return (
-            self.layout.entity_block_frame.height > 0
-            or self.layout.block_step_duration_frame.height > 0
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -255,82 +236,6 @@ def nodeState_last_dt_lf(
 
 
 # ---------------------------------------------------------------------------
-# §3.9 — dtttdt_block_interior
-# ---------------------------------------------------------------------------
-
-
-def dtttdt_block_interior_lf(
-    dtttdt: pl.DataFrame | None,
-    period_block_time: pl.DataFrame | None,
-) -> pl.LazyFrame:
-    """Interior-of-block dtttdt rows of the ``bind_intraperiod_blocks`` timeset blocks.
-
-    1. **One block per period** (or no *period_block_time*): keep dtttdt rows
-       where ``t_previous_within_timeset == t_previous`` (jump=1 interior).
-    2. **Several timeset blocks per period**: per (d, b_first) of
-       *period_block_time*, consecutive sorted steps give the interior
-       predecessor pairs (the same set as branch 1, built from the blocks).
-
-    The caller passes *period_block_time*; this helper picks the branch.
-    """
-    empty = pl.LazyFrame(schema={
-        "d": schema_dtype(_enums, "d"),
-        "t": schema_dtype(_enums, "t"),
-        "t_previous": schema_dtype(_enums, "t_previous"),
-    })
-    if dtttdt is None or dtttdt.height == 0:
-        return empty
-    multi_res = False
-    if period_block_time is not None and period_block_time.height > 0:
-        nb = (
-            period_block_time
-            .group_by("d")
-            .agg(pl.col("b_first").n_unique().alias("nb"))
-            ["nb"].max()
-        )
-        if nb is not None and nb > 1:
-            multi_res = True
-    if multi_res and period_block_time is not None:
-        rows: list[tuple[str, str, str]] = []
-        pbt_sorted = period_block_time.sort("d", "b_first", "t")
-        for (dval, _bf), grp in pbt_sorted.group_by(
-            ["d", "b_first"], maintain_order=True
-        ):
-            ts = grp["t"].to_list()
-            for i in range(1, len(ts)):
-                rows.append((dval, ts[i], ts[i - 1]))
-        if not rows:
-            return empty
-        return (
-            pl.DataFrame(
-                rows,
-                schema=["d", "t", "t_previous"],
-                orient="row",
-            )
-            .with_columns(
-                alias_to_axis("d", "d"),
-                alias_to_axis("t", "t"),
-                alias_to_axis("t_previous", "t_previous"),
-            )
-            .unique()
-            .lazy()
-        )
-    if "t_previous_within_timeset" not in dtttdt.columns:
-        return empty
-    # Defensive re-cast: align d / t / t_previous to canonical Enum so
-    # the returned schema matches the empty-fallback and multi_res
-    # branches above even when ``dtttdt`` arrives with Utf8 axis columns.
-    return (
-        dtttdt.lazy()
-        .filter(pl.col("t_previous_within_timeset")
-                == pl.col("t_previous"))
-        .select(alias_to_axis("d", "d"),
-                alias_to_axis("t", "t"),
-                alias_to_axis("t_previous", "t_previous"))
-    )
-
-
-# ---------------------------------------------------------------------------
 # Public
 # ---------------------------------------------------------------------------
 
@@ -342,5 +247,4 @@ __all__ = [
     "flow_from_n_frame",
     "flow_from_nodeBalance_seed",
     "nodeState_last_dt_lf",
-    "dtttdt_block_interior_lf",
 ]

@@ -1163,7 +1163,6 @@ def native_run_model(state, solver) -> int:
             timeline_config=state.timeline,
             work_folder=wf,
             active_time_list=active_time_lists[solve],
-            default_jump_list=jump_lists[solve],
             provider=sub_solve_provider,
             emit_provider=sub_solve_provider,
         )

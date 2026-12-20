@@ -131,17 +131,14 @@ _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
     # writers running outside the accumulator surface).  These are
     # block / pbt / pdt / pt families plus the timeline_matching_map
     # carrier — none of them are seed-fed.
-    "block_period_time_first.csv",
     "block_period_time_last.csv",
     "block_duration.csv",
     "block_step_duration.csv",
-    "block_step_previous.csv",
     "commodity_with_ladder.csv",
     "commodity_with_ladder_annual.csv",
     "commodity_with_ladder_cumulative.csv",
     "downtime_lookback.csv",
     "entity_block.csv",
-    "overlap_set.csv",
     "pbt_node.csv",
     "pbt_node_inflow.csv",
     "pbt_process.csv",

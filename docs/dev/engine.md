@@ -222,7 +222,7 @@ and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_co
 puts a built-in storage's state node in every group of its node; only the structural group roles read it, through
 `flex_data.structural_group_node` (stochastic nodes: `_non_anticipativity`, `coarse_tie_straddles`; region nodes:
 `_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
-in `emit/_blocks` / `params/_block_layout`, the stochastic members of `_pdt_lookup.stochastic_members`, the
+in `emit/_blocks`, the stochastic members of `_pdt_lookup.stochastic_members`, the
 directory region filter).  Every other role reads `group_node` and sees only the storage's node.
 A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
 (`to_state_unit`, `ROUND_TRIP_CONVERTED`), and its state node takes
@@ -701,7 +701,7 @@ Representative entries:
 
 | Module | Produces |
 |---|---|
-| `_block.py` | `BlockLayout` fan-out — per-entity blocks, overlap sets, block step durations. |
+| `_block.py` | `BlockBundle` over the loaded `BlockLayout` (`_block_layout.py`): the node → block frame, the arc frames, `nodeState_last_dt`. |
 | `_branch/` | Stochastic branches: `_readers` (the solve's branch inputs, `fan_period_labels`), `_weights` (`pdt_branch_weight`, `pd_branch_weight`, `dt_non_anticipativity`, `period_branch_full`), `_anchors` (branch periods inherit their anchor period's values), `_lineage` (scenario-lineage frames, `pd_non_anticipativity`), `_recourse` (recourse NPV preconditions), `_apply`. |
 | `_cohorts.py` | The cohort table (`cohort`, `cohort_alive`, `dd_forward`): the start of operation and end of life of the existing capacity and of each investment, the periods each is in service, the reach of a retirement; the `generation` rows of a `reinvest_automatic` chain (`chain_rows`: each plant that holds the root's capacity in turn, from its start of operation to its rounded end of life, at least one period each, to the end of the horizon; no capacity of their own); its views are the only lifetime gate (end of life, expired periods, investment alive / pre-built, retirement reach); `in_service` gives the model (`model/_capacity.py`) and the output readers the periods each investment and retirement counts in. |
 | `_cohort_handoff.py` | The cohorts carried between the solves of a run: `realized_cohorts` writes the handoff `realized_cohort` / `realized_retire` (the realized investments, their chains and life extensions, and the retirements per cohort, chain-cumulative); `existing_capacity` sums the existing and the carried cohorts into the capacity a solve starts from. |
