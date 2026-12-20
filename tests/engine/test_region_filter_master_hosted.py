@@ -812,7 +812,9 @@ class TestMasterNetworkDataValidation:
         )
         with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
             _master(data2, MASTER_BIG)
-        with pytest.raises(RuntimeError, match=r"daily_group.*straddles"):
+        # split names the members per side (its group check runs first).
+        with pytest.raises(FlexToolConfigError, match=r"CO2 cap group 'daily_group' caps flows of processes in "
+                                                      r"regions region_C and the Benders master"):
             split(data2, regions=REGIONS,
                   region_membership=_membership_without(data2, MASTER_BIG),
                   master_hosted_nodes=MASTER_BIG)

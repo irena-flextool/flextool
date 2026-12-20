@@ -128,9 +128,6 @@ def split(
     all_region_nodes: set[str] = set()
     for ns in region_nodes.values():
         all_region_nodes |= ns
-    all_region_procs: set[str] = set()
-    for ps in region_procs.values():
-        all_region_procs |= ps
 
     # Whole-set of nodes and processes.
     if data.nodeBalance is not None:
@@ -144,11 +141,11 @@ def split(
 
     shared_nodes = all_nodes - all_region_nodes
     # A process at a region node is in that region (load_region_membership) or, with nodes in two regions, cut into
-    # half-flows or held by the master: only a process without a region node is copied into every region.
-    shared_procs = all_procs - all_region_procs - set(process_regions(data.process_source_sink, region_nodes))
+    # half-flows or held by the master: a process without a region node (listed in a region group or not) is refused
+    # unless the master holds it.
+    shared_procs = all_procs - set(process_regions(data.process_source_sink, region_nodes))
     in_master = master_units(data, region_nodes, master_hosted_nodes)
     _validate_listed_units(data.process_source_sink, region_nodes, region_procs, in_master, _unit_names(data))
-    _validate_master_units(data, in_master, region_nodes)
     _validate_startup_nodes(data, region_nodes, region_procs, master_hosted_nodes, in_master)
     # The master's side of the arc classification: its hosted nodes and the units it holds whole (an arc of such a
     # unit at a region node is a region↔master coupling, any other of its arcs master-local).
@@ -195,6 +192,15 @@ def split(
     # constraints are kept by ``master_network_data`` and dropped from every region.
     _validate_user_constraints(data, region_nodes, master_hosted_nodes, master_local_procs)
     master_cns = _master_side_constraint_ids(data, region_nodes, master_hosted_nodes, master_local_procs)
+    _validate_master_units(data, in_master, region_nodes)
+    # The master's processes: the arcs between regions and at the master (their investment is the master's); the
+    # cut ones are the processes it does not hold whole (half-flows on both sides).
+    cut_procs = {str(p) for frame in (severed_cross, severed_rm) for p in frame.get_column("p").to_list()}
+    master_procs = cut_procs | {str(p) for frame in (cross, region_master) for p in frame.get_column("p").to_list()} \
+        | master_local_procs
+    _validate_processes_have_a_side(data, shared_procs - master_local_procs)
+    _validate_feature_groups_in_one_region(data, region_nodes, region_procs, master_hosted_nodes, master_procs,
+                                           cut_procs)
     if master_side:
         # All-master feature groups / CO2-cap groups live whole in the master (kept there by
         # ``master_network_data``): regions must drop their rows (a feature group with an empty membership would
@@ -208,15 +214,6 @@ def split(
                 data, all_region_nodes, master_hosted_nodes)
             | _co2_master_partition(data, _ml_triples, master_local_procs)
         )
-        # Master-local procs live wholly in the master (F3): regions
-        # carry neither their arcs nor their entity rows.
-        shared_procs -= master_local_procs
-    _validate_processes_have_a_side(data, shared_procs)
-
-    # The master's processes: the arcs between regions and at the master (their investment is the master's).
-    master_procs = ({str(p) for frame in (cross, region_master) for p in frame.get_column("p").to_list()}
-                    | master_local_procs)
-    _validate_feature_groups_in_one_region(data, region_nodes, region_procs, master_hosted_nodes, master_procs)
     _validate_cross_region_connections(data, cross, region_master, in_master)
 
     _two_way = data.process_source_sink_2way_1var

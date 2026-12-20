@@ -174,6 +174,7 @@ def _validate_feature_groups_in_one_region(
     region_procs: "dict[str, set[str]] | None" = None,
     master_hosted_nodes: "frozenset[str] | set[str]" = frozenset(),
     master_procs: "frozenset[str] | set[str]" = frozenset(),
+    cut_procs: "frozenset[str] | set[str]" = frozenset(),
 ) -> None:
     """Raise on a group feature whose members are on more than one side (two regions, or a region and the Benders
     master): each region subproblem would hold the whole requirement or limit over its own members only.
@@ -193,7 +194,10 @@ def _validate_feature_groups_in_one_region(
     (*master_hosted_nodes*); a process's side is the master for *master_procs* (connections between regions or at
     master-hosted nodes, the units and connections the master holds whole, the master-local processes: their flows
     and investments are the master's), else its region (*region_procs*: the units and connections a region lists
-    and those of its nodes only, :func:`~._regions.load_region_membership`).
+    and those of its nodes only, :func:`~._regions.load_region_membership`).  The cut processes (*cut_procs*: half-flows
+    on both sides) do not count for a CO2 cap or a flow limit: their CO2 rows and flow-limit memberships are checked
+    by :func:`_validate_co2_on_severed_arcs` and :func:`_cross_connection_flow_references` (a connection with both
+    nodes in the group cancels there).
     """
     from flextool.engine.model import _group_slack
 
@@ -254,12 +258,12 @@ def _validate_feature_groups_in_one_region(
             for g, p in frame.select(pl.col("g").cast(pl.Utf8), pl.col("p").cast(pl.Utf8)).iter_rows():
                 capped.setdefault(g, set()).add(p)
     for g in sorted(capped):
-        by_side = _sides(capped[g])
+        by_side = _sides(capped[g] - set(cut_procs))
         if len(by_side) > 1:
             errors.append(f"CO2 cap group {g!r} caps flows of processes {_where(by_side)}")
     # flowGroup flow limits: the processes of the member flows.
     for g, procs in sorted(_flow_limit_members(data).items()):
-        by_side = _sides(procs)
+        by_side = _sides(procs - set(cut_procs))
         if len(by_side) > 1:
             errors.append(f"flow limit group {g!r} has flows of processes {_where(by_side)}")
     # Commodity price ladders: the processes buying from (or selling into) the ladder's node.
@@ -334,11 +338,17 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     its online status and direction switch would be free columns without flow rows, and its reserve (limited by
     its flows, connection_reserve_*) would have no channel left.  None of them can be split between two region
     subproblems.  Nor can a DC power-flow line: its dc_flow_eq joins the voltage angles of both end nodes.
-    The units the master holds whole (*in_master*, :func:`master_units`) keep their online variables there and
-    are checked by :func:`_validate_master_units`.
+    The units with an arc through the unit itself that the master holds whole (*in_master*, :func:`master_units`)
+    keep their online variables there (their min-load section is in their conversion row) and are checked by
+    :func:`_validate_master_units`.  A unit with one direct flow or a connection that the master holds for a user
+    constraint is checked here like a cut one (its min-load section, direction switch and voltage angles enter the
+    region's balance or rows through its own arc, which the region no longer has); its flow may be in the user
+    constraint the master keeps.
     """
-    procs = {str(p) for frame in (cross, region_master) if frame is not None and frame.height > 0
-             for p in frame.get_column("p").to_list()} - set(in_master)
+    arcs = [frame for frame in (cross, region_master) if frame is not None and frame.height > 0]
+    through = {str(p) for frame in arcs
+               for p, s, k in frame.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows() if p in (s, k)}
+    procs = {str(p) for frame in arcs for p in frame.get_column("p").to_list()} - (set(in_master) & through)
     if not procs:
         return
     # DC power-flow lines: dc_flow_eq joins the voltage angles of both end nodes, which half-flows cannot carry.
@@ -346,7 +356,8 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     dc_hit = sorted(procs & ({str(p) for p in dc_arcs.get_column("p").to_list()} if dc_arcs is not None else set()))
     if dc_hit:
         raise FlexToolConfigError(
-            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master): "
+            "Benders decomposition: DC power-flow line(s) between regions (or between a region and the master, or held "
+            "by the master for a user constraint over regions): "
             + ", ".join(dc_hit) + ".  The split cannot carry the voltage angles across the cut.  Put both nodes "
             "of the line in one region, or take the nodes out of the dc_power_flow_with_angles group.")
     checks = (("a startup_method (online variables)",
@@ -362,12 +373,13 @@ def _validate_cross_region_connections(data: FlexData, cross: pl.DataFrame,
     if problems:
         raise FlexToolConfigError(
             "Benders decomposition: connection(s), or unit(s) with one input and one output, between regions (or "
-            "between a region and the master) cannot have online variables, the exclusive_mip transfer method or reserve, "
+            "between a region and the master, or held by the master for a user constraint over regions) cannot have "
+            "online variables, the exclusive_mip transfer method or reserve, "
             "because the split replaces them with half-flows in each region: " + "; ".join(problems) + ".  Remove "
             "these from the connections or units, put both of their nodes in one region, or leave them out of the "
             "solve (reduce_system_detail_method "
             "reserves, reduce_unit_detail_method integers for exact, online for online variables).")
-    flow_refs = _cross_connection_flow_references(data, procs)
+    flow_refs = _cross_connection_flow_references(data, procs - set(in_master))
     if flow_refs:
         raise FlexToolConfigError(
             "Benders decomposition: the flow of a connection between regions (or between a region and the "

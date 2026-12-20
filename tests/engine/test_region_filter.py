@@ -430,3 +430,33 @@ class TestUserConstraintsOverRegions:
         with pytest.raises(FlexToolConfigError, match=r"user constraint\(s\) with terms in more than one region.*"
                                                       r"'cap' \(battery_A \(region_A\), battery_B \(region_B\)\)"):
             split(_with_fields(lh2_data, p_node_constraint_state_coeff=coeff), regions=_REGIONS)
+
+
+class TestReviewCases:
+    """The split's side of a process: a listed process without a region node, a cut connection in a CO2 cap with
+    both its nodes, and a unit with one direct flow that the master holds for a user constraint."""
+
+    def test_listed_process_without_a_region_node_raises(self, lh2_data) -> None:
+        data = _with_fields(lh2_data, process_source_sink=_utf8_pss(lh2_data, ("spare", "coal_market", "spare")),
+                            group_entity=pl.concat([lh2_data.group_entity.select(pl.col("g", "e").cast(pl.Utf8)),
+                                                    pl.DataFrame({"g": ["region_A"], "e": ["spare"]})]))
+        with pytest.raises(FlexToolConfigError, match=r"connection spare has no node in a region"):
+            split(data, regions=_REGIONS)
+
+    def test_cut_connection_with_both_nodes_in_a_co2_cap_is_left_out_of_its_sides(self, lh2_data) -> None:
+        """pipe_AB (lh2_A → lh2_B) emits at lh2_A and is credited at lh2_B, both in the cap: the pair cancels and
+        the cap's other flows are coal_A's, in region_A only."""
+        arc = {"p": ["pipe_AB"], "source": ["lh2_A"], "sink": ["lh2_B"], "c": ["co2"], "g": ["cap"]}
+        capped = pl.concat([pl.DataFrame(arc), pl.DataFrame({"p": ["coal_A"], "source": ["coal_market"],
+                                                             "sink": ["elec_A"], "c": ["co2"], "g": ["cap"]})])
+        data = _with_fields(lh2_data, flow_from_co2_capped=capped, flow_to_co2_capped=pl.DataFrame(arc))
+        assert len(split(data, regions=_REGIONS)) == 3
+
+    def test_held_direct_unit_with_online_variables_raises(self, lh2_data) -> None:
+        terms = pl.DataFrame({"p": ["coal_A", "coal_B"], "source": ["coal_market"] * 2, "sink": ["elec_A", "elec_B"],
+                              "cn": ["cap"] * 2})
+        data = _with_fields(lh2_data, flow_constraint_idx=terms,
+                            process_online_linear=pl.DataFrame({"p": ["coal_A"]}))
+        with pytest.raises(FlexToolConfigError, match=r"held by the master for a user constraint.*coal_A "
+                                                      r"\(a startup_method"):
+            split(data, regions=_REGIONS)
