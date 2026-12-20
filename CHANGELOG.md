@@ -124,11 +124,16 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   and user-constraint totals carried to the later solves, and in the results.  A later solve that realizes only a
   part of an earlier solve's step is an error before any solve: that step's results cannot be split by hour.
 - A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a period)
-  is reported as the sum of what each roll realized: each roll counts its tier purchase in proportion to the hours it
-  realizes of its hours of the period, as the purchase carried to the next roll does.  Before, the results kept the
-  purchase of the last roll of the period only, so the system `commodity_cost` and its split over the units were too
-  low (for a period of four hourly rolls, a quarter of the cost), and an upper solve that only planned the period
-  could replace what the rolls below it bought.
+  is reported as the sum of what each roll realized: each roll counts the part of its tier purchase that its realized
+  time steps draw (their net purchase from the node over the roll's whole purchase, every tier in that proportion).
+  Before, the results kept the purchase of the last roll of the period only, so the system `commodity_cost` and its
+  split over the units were too low (for a period of four hourly rolls, a quarter of the cost), and an upper solve
+  that only planned the period could replace what the rolls below it bought.
+- The ladder purchase a roll carries to the next roll (what the next roll's tier caps subtract) is the part its
+  realized time steps draw, as above.  Before, it was the part in proportion to the hours realized, whatever was drawn
+  in them: with uneven demand inside a roll's horizon the carried purchase was too low or too high, so a later roll
+  could buy more of a cheap tier than its cap, or less (demand only in the last of four hours: 3 MWh of tiers bought
+  for 2 MWh drawn).  Rolling and nested solves with a finite ladder tier can get a different result.
 - A solve run by the `--save-memory` HiGHS child (and the final solve of a Benders solve, which always runs there)
   that the interior point method without crossover leaves "Unknown" is accepted as near-optimal on the same
   conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.

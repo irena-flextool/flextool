@@ -118,9 +118,9 @@ class VariableSpec(NamedTuple):
     # ``has_time`` and ``has_period=False`` variables.
     period_source: str = "dispatch"
     # A purchase over the solve's steps of each period (``v_trade``: one per period, no time axis) of which the
-    # solve realizes the part of its realized hours: the extracted value of each period is multiplied by
-    # ``realized_hours / horizon_hours`` of the solve (``_handoff_commodity.realized_shares``, the measure of the
-    # run's realized ladder total), so the rolls that each realize a part of a period add up.
+    # solve realizes the part its realized steps draw: the extracted value of each (commodity, node, period) is
+    # multiplied by that share (``_handoff_commodity.ladder_realized_shares``, the measure of the run's realized
+    # ladder total, passed in by the writer), so the rolls that each realize a part of a period add up.
     realized_part: bool = False
 
 

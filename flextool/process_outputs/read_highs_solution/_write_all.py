@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Collection, Sequence, TYPE_CHECKING
+from typing import Collection, Mapping, Sequence, TYPE_CHECKING
 
 if TYPE_CHECKING:
     import highspy
@@ -51,6 +51,7 @@ def write_all_variables(
     custom_writers: Collection[str] | None = None,
     col_value: "object | None" = None,
     noise_floors: "object | None" = None,
+    realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
@@ -65,6 +66,8 @@ def write_all_variables(
     ``engine.output._solution_noise.snap_solution``), in place of the handle's; ``noise_floors``: that snap's
     :class:`~flextool.engine.output._solution_noise.NoiseFloors`, written as ``v_noise_floor`` /
     ``v_noise_floor_d`` (:func:`.noise_floor_writer.write_v_noise_floor`) for the derived results.
+    ``realized_shares``: the solve's realized part of each ladder purchase (``_handoff_commodity.ladder_realized_shares``)
+    for the ``realized_part`` specs; None writes them whole.
     """
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
@@ -108,6 +111,7 @@ def write_all_variables(
             col_value=col_value,
             col_dual=col_dual,
             row_dual=row_dual,
+            realized_shares=realized_shares,
         )
         written.append(path)
 

@@ -327,7 +327,7 @@ def _co2_period_price_weighted(
 def _trade_realized(v_trade: pd.DataFrame) -> pd.DataFrame:
     """The ladder purchase the run realized per period: the solves' realized parts of it added up.  Each solve's
     ``v_trade`` rows are already its realized part (``VariableSpec.realized_part``: the purchase over its steps of
-    the period × the part of those hours it realizes), so the rolls that each realize a part of a period add up and a
+    the period × the part of it that its realized steps draw), so the rolls that each realize a part of a period add up and a
     solve that realizes none of the period (a look-ahead, the upper solve of a nested one) adds 0."""
     if 'solve' not in v_trade.index.names:
         return v_trade

@@ -342,10 +342,10 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
     hours for real right after it and writes them; adding the parent's own (degenerate, weight-0) part on top would
     count those hours twice.
 
-    Hand-computed oracle (not copied from the function under test): with step_duration 10h at each of
-    two steps and only the first realized, ``this_roll = v * unitsize * (realized_hours / horizon_hours)
-    = 5.0 * 1.0 * (10 / 20) = 2.5``; on top of 7.0 MWh realized earlier that is ``7.0 + 2.5 = 9.5``, and
-    the hours ``3 + 10 = 13``.
+    Hand-computed oracle (not copied from the function under test): step_duration 10 h at each of two steps, only
+    the first realized; ``u`` draws 0.4 MW from ``coal_n`` in t1 and 0.1 MW in t2 (4 + 1 = 5 MWh, the purchase
+    ``v_trade`` 5.0).  The realized part is what the realized step draws: ``this_roll = 5.0 · 4 / 5 = 4.0``; on top
+    of 7.0 MWh realized earlier that is ``7.0 + 4.0 = 11.0``, and the hours ``3 + 10 = 13``.
     """
     from flextool.engine.preprocess.flex_data._realized_totals import write_realized_totals
     from flextool.engine.solve._realized_timeline import Cell, RealizedTimeline
@@ -358,19 +358,23 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
             raise AssertionError(f"unexpected provider.get({name!r})")
 
     class _FakeSol:
-        def __init__(self, v_trade: pl.DataFrame) -> None:
-            self._vars = {"v_trade": True}
-            self._v_trade = v_trade
+        def __init__(self, v_trade: pl.DataFrame, v_flow: pl.DataFrame) -> None:
+            self._frames = {"v_trade": v_trade, "v_flow": v_flow}
+            self._vars = dict.fromkeys(self._frames, True)
 
         def value(self, name: str):
-            return self._v_trade if name == "v_trade" else None
+            return self._frames.get(name)
 
     from types import SimpleNamespace
 
     from polar_high import Param
 
-    v_trade = pl.DataFrame({"c": ["coal"], "i": [1], "d": ["period1"], "value": [5.0]})
+    v_trade = pl.DataFrame({"c": ["coal"], "n": ["coal_n"], "i": [1], "d": ["period1"], "value": [5.0]})
+    v_flow = pl.DataFrame({"p": ["u", "u"], "source": ["coal_n", "coal_n"], "sink": ["elec", "elec"],
+                           "d": ["period1", "period1"], "t": ["t1", "t2"], "value": [0.4, 0.1]})
     flex_data = SimpleNamespace(
+        cnd_ladder=pl.DataFrame({"c": ["coal"], "n": ["coal_n"], "d": ["period1"]}),
+        process_source_sink_noEff=pl.DataFrame({"p": ["u"], "source": ["coal_n"], "sink": ["elec"]}),
         ci_ladder_cumulative=pl.DataFrame({"c": ["coal"], "i": [1]}),
         commodity__tier_ann=pl.DataFrame(schema={"c": pl.Utf8, "i": pl.Int64}),
         p_step_duration=Param(("d", "t"), pl.DataFrame(
@@ -389,13 +393,13 @@ def test_dispatch_sibling_parent_carries_no_realized_mwh_of_its_own() -> None:
         for quantity, frame in earlier.items():
             timeline.write_total(quantity, frame)
         timeline.start("roll")
-        write_realized_totals(timeline, sol=_FakeSol(v_trade), flex_data=flex_data, provider=_NoProvider(),
+        write_realized_totals(timeline, sol=_FakeSol(v_trade, v_flow), flex_data=flex_data, provider=_NoProvider(),
                               work_folder=Path("/nonexistent"), sibling_parent=sibling_parent)
         mwh = timeline.total("commodity").filter(pl.col("period") == "period1")["p_ladder_cum_realized_mwh"][0]
         hours = timeline.total("sim_hours").filter(pl.col("period") == "period1")["p_ladder_cum_sim_hours"][0]
         return float(mwh), float(hours)
 
-    assert _totals(False) == (pytest.approx(9.5, abs=0.0), pytest.approx(13.0, abs=0.0))
+    assert _totals(False) == (pytest.approx(11.0, abs=0.0), pytest.approx(13.0, abs=0.0))
     # The realization sibling's parent adds nothing of its own: the totals stay exactly the earlier ones.
     assert _totals(True) == (pytest.approx(7.0, abs=0.0), pytest.approx(3.0, abs=0.0))
 

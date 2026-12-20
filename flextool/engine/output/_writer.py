@@ -436,6 +436,8 @@ def write_outputs_for_solve(
     # data pathway; the on-disk CSVs are debug dumps, never an input.
     def _provider_has_frame(name: str) -> bool:
         return provider is not None and provider.has(name)
+    from flextool.engine.preprocess.flex_data._handoff_commodity import ladder_realized_shares
+
     write_all_variables(
         h,
         solve_name=roll_name,
@@ -466,6 +468,8 @@ def write_outputs_for_solve(
         # The values with the solver noise snapped (_solution_noise.snap_solution) and their floors.
         col_value=sol.col_value,
         noise_floors=getattr(sol, "flextool_noise_floors", None),
+        # The part of each ladder purchase the solve realizes (the measure of the run's realized ladder total).
+        realized_shares=ladder_realized_shares(sol, flex_data),
     )
 
     # The capacity margin of a solve with investment periods: its per-solve tables (kept under this solve's

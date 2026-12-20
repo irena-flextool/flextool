@@ -17,6 +17,18 @@ coal runs in every hour.  Every hour weighs 8760 / 4 = 2190.
   period is a plan, not realized; the result is the rolling one, 0.1533 M CUR.
 
 The per-entity split (``coal_u`` is the only buyer) equals the system line.
+
+A roll realizes the part of its purchase that its realized steps draw (realized energy / the roll's purchase, every
+tier in that proportion).  With uneven demand (``inflow`` per hour):
+
+* 0, 0, 0, 2 MWh.  Single: tier 1 1, tier 2 1: 30 per 4 h, 0.0657 M.  Rolling: R0, R1 buy nothing.  R2 (t03-t04,
+  f 1, tier 1 cap 1) buys tier 1 1, tier 2 1; t03 draws nothing: realizes 0.  R3 (t04, cap 1 − 0) buys tier 1 1,
+  tier 2 1, all realized: 30, the single solve's 0.0657 M.  (By hours: R2 realized 0.5 / 0.5, R3 cap 0.5 → 0.5 /
+  1.5: 3 MWh for 2, 50 per 4 h, 0.1095 M.)  Nested: the rolling one.
+* 2, 0, 0, 0 MWh.  Single: 30, 0.0657 M.  Rolling: R0 (f 2/4, cap 0.5) buys tier 1 0.5, tier 2 1.5 and t01 draws all
+  of it: 35 per 4 h, 0.07665 M; R1 (cap 0.75 − 0.5) and the later rolls draw nothing.  (By hours: 0.25 / 0.75, 1 MWh
+  for 2, 17.5.)  The realized dispatch is the single solve's, the cost is not: the rolling tier cap is paced by the
+  hours reached (R0 may use half of tier 1), as the ladder documents.  Nested: the rolling one.
 """
 from __future__ import annotations
 
@@ -43,7 +55,8 @@ def _tier(price: float, quantity: float) -> dict:
     return {"type": "map", "index_type": "str", "data": [["price", price], ["quantity", quantity]]}
 
 
-def _ladder_spec(*, rolling: bool = False, nested: bool = False) -> dict:
+def _ladder_spec(*, rolling: bool = False, nested: bool = False, demand: tuple | None = None) -> dict:
+    """The model above; *demand*: the MWh of each hour t01-t04 (1 each without)."""
     spec = _spec(caps=[("co2_max_period", pack(1.0, "float"))], rolling=rolling, nested=nested)
     spec["entities"] = [e for e in spec["entities"] if not e[0].startswith("group")]
     values = [v for v in spec["parameter_values"] if v[0] != "group"
@@ -51,6 +64,10 @@ def _ladder_spec(*, rolling: bool = False, nested: bool = False) -> dict:
     ladder = {"index_type": "str", "index_name": "period", "data": [["p1", {
         "type": "map", "index_type": "str", "index_name": "tier",
         "data": [["1", _tier(10.0, 2190.0)], ["2", _tier(20.0, math.inf)]]}]]}
+    if demand is not None:
+        values = [v for v in values if not (v[0] == "node" and v[2] == "inflow")]
+        values.append(["node", "elec", "inflow",
+                       pack(pmap([(t, -q) for t, q in zip(scm.STEPS, demand)], index_name="time"), "map"), "init"])
     values += [["commodity", "coal", "price_method", pack("price_ladder_annual", "str"), "init"],
                ["commodity", "coal", "price_ladder_annual", pack(ladder, "map"), "init"]]
     if nested:
@@ -81,3 +98,20 @@ def test_ladder_commodity_cost_counts_every_roll(tmp_path, shape):
     assert len(steps) == {"single": 1, "rolling": 4, "nested": 5}[shape]
     assert _annual_line(pq, "commodity_cost") == pytest.approx([EXPECTED], rel=1e-9)
     assert _unit_commodity_cost(pq) == pytest.approx([EXPECTED], rel=1e-9)
+
+
+UNEVEN = {
+    ((0.0, 0.0, 0.0, 2.0), "single"): 30.0, ((0.0, 0.0, 0.0, 2.0), "rolling"): 30.0,
+    ((0.0, 0.0, 0.0, 2.0), "nested"): 30.0,
+    ((2.0, 0.0, 0.0, 0.0), "single"): 30.0, ((2.0, 0.0, 0.0, 0.0), "rolling"): 35.0,
+    ((2.0, 0.0, 0.0, 0.0), "nested"): 35.0,
+}
+
+
+@pytest.mark.parametrize("demand, shape", list(UNEVEN))
+def test_ladder_purchase_realized_by_energy(tmp_path, demand, shape):
+    """A roll's realized ladder purchase is the part its realized steps draw (module docstring)."""
+    _steps, pq = _results(_ladder_spec(rolling=shape == "rolling", nested=shape == "nested", demand=demand), tmp_path)
+    expected = UNEVEN[demand, shape] * 2190.0 / 1e6
+    assert _annual_line(pq, "commodity_cost") == pytest.approx([expected], rel=1e-9)
+    assert _unit_commodity_cost(pq) == pytest.approx([expected], rel=1e-9)

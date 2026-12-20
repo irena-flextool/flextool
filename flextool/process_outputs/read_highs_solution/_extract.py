@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Sequence, TYPE_CHECKING
+from typing import Mapping, Sequence, TYPE_CHECKING
 
+import numpy as np
 import pandas as pd
 
 from flextool.lean_parquet import write_lean_parquet
@@ -366,7 +367,6 @@ def extract_variable(
                 canonical_rows.append(row_key)
                 seen_rows_set.add(row_key)
 
-    import numpy as np
     row_pos = {r: i for i, r in enumerate(canonical_rows)}
     col_pos = {c: j for j, c in enumerate(seen_cols)}
     matrix = np.zeros((len(canonical_rows), len(seen_cols)), dtype=float)
@@ -421,6 +421,7 @@ def write_variable_parquet(
     col_value: "object | None" = None,
     col_dual: "object | None" = None,
     row_dual: "object | None" = None,
+    realized_shares: "Mapping[tuple[str, str, str], float] | None" = None,
 ) -> Path:
     """Extract the quantity described by *spec* and write a per-solve parquet.
 
@@ -495,8 +496,8 @@ def write_variable_parquet(
     # Item 163: the scaler comes from ``flex_data`` only (no work-folder CSV).
     if spec.unscale_by is not None:
         df = _apply_unscale(df, spec.unscale_by, solve_name, flex_data=flex_data)
-    if spec.realized_part and flex_data is not None and not df.empty:
-        df = _realized_part(df, flex_data)
+    if spec.realized_part and realized_shares is not None and not df.empty:
+        df = _realized_part(df, realized_shares)
     if file_name is None:
         file_name = f"{spec.output_name or spec.name}__{solve_name}.parquet"
     path = output_dir / file_name
@@ -508,14 +509,15 @@ def write_variable_parquet(
     return path
 
 
-def _realized_part(df: pd.DataFrame, flex_data: "FlexData") -> pd.DataFrame:
-    """The ``(solve, period)`` rows of *df* times the part of its hours of the period the solve realizes
-    (``VariableSpec.realized_part``); 0 for a period it realizes none of."""
-    from flextool.engine.preprocess.flex_data._handoff_commodity import realized_shares
-
-    shares = realized_shares(None, flex_data=flex_data)
-    factor = pd.Series([shares.get(str(d), 0.0) for d in df.index.get_level_values("period")], index=df.index)
-    return df.mul(factor, axis=0)
+def _realized_part(df: pd.DataFrame, shares: "Mapping[tuple[str, str, str], float]") -> pd.DataFrame:
+    """The ``(solve, period)`` × ``(commodity, node, ...)`` cells of *df* times the solve's realized part of that
+    purchase (``VariableSpec.realized_part``, ``shares`` keyed ``(commodity, node, period)``); 0 for one it realizes
+    none of."""
+    periods = [str(d) for d in df.index.get_level_values("period")]
+    commodities = [str(c) for c in df.columns.get_level_values("commodity")]
+    nodes = [str(n) for n in df.columns.get_level_values("node")]
+    factor = np.array([[shares.get((c, n, d), 0.0) for c, n in zip(commodities, nodes)] for d in periods])
+    return df * factor
 
 
 # ---------------------------------------------------------------------------
