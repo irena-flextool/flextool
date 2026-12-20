@@ -535,7 +535,7 @@ def test_operator_highs_layer_comes_from_run_options(monkeypatch) -> None:
     from_env = _operator_highs_overrides(None)
     assert from_env == _operator_highs_overrides(_env_options(_READER_ENV))
     assert from_env == {"threads": 4, "parallel": "on", "presolve": "off", "time_limit": 7.0,
-                        "mip_rel_gap": 0.3, "output_flag": False}
+                        "mip_rel_gap": 0.3, "output_flag": False, "user_bound_scale": -4}
 
 
 def test_warm_start_and_basis_cache_come_from_run_options(tmp_path, monkeypatch) -> None:
@@ -561,7 +561,9 @@ def test_scaling_config_comes_from_run_options(monkeypatch) -> None:
     monkeypatch.setenv("FLEXTOOL_SCALING", "off")
     monkeypatch.setenv("FLEXTOOL_USER_BOUND_SCALE", "-4")
     assert resolve_scaling_config(None).mode is ScalingMode.OFF
-    assert resolve_scaling_config(None).user_bound_scale == -4
+    # --user-bound-scale is an operator HiGHS option (test_user_bound_scale_is_one_clamped_operator_option), not a
+    # Layer 3 setting.
+    assert resolve_scaling_config(None).user_bound_scale is None
     clean = resolve_scaling_config(None, run_options=_env_options({}))
     assert clean.mode is ScalingMode.FULL and clean.user_bound_scale is None
     assert resolve_scaling_config(None, run_options=_env_options({}), db_scaling="basic").mode is ScalingMode.BASIC
@@ -791,3 +793,28 @@ def test_the_cli_resolves_the_option_folder_from_its_own_arguments(gurobi_db, tm
     assert source.trusted is False
     header = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("Solver config:")]
     assert header == [f"Solver config: {expected[0]} ({expected[1]}; {UNTRUSTED_SHORT})"], header
+
+
+@pytest.mark.parametrize(("value", "expected", "warned"), [
+    ("-3", -3, False), ("0", 0, False), ("-10", -10, False), ("-12", -10, True), ("6", 0, True)])
+def test_user_bound_scale_is_one_clamped_operator_option(value, expected, warned, caplog) -> None:
+    """``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` reaches HiGHS once, as an operator option (above
+    ``highs.opt`` and ``solver_arguments``, in every scaling mode), clamped to [-10, 0] (``env_vars.md``) with a
+    warning naming both values.  Before: a second path put the raw value on ``ScalingConfig``, ``6`` was dropped
+    from the options and ``-12`` reached HiGHS as -10 by one path and -12 by the other."""
+    from flextool.engine.solve._orchestration import _highs_options as ho
+
+    ho._THREAD_WARNINGS_SHOWN.clear()
+    options = _env_options({"FLEXTOOL_USER_BOUND_SCALE": value})
+    with caplog.at_level("WARNING"):
+        assert ho._operator_highs_overrides(options) == {"user_bound_scale": expected}
+    effective = _resolve_effective_highs_options(
+        highs_opt_text="user_bound_scale = -2\n", solver_arguments_map={"user_bound_scale": -1},
+        highs_opt_path=None, cli_overrides=ho._operator_highs_overrides(options),
+        baseline=ho._baseline_highs_options(), solver_config=SolverConfig())
+    assert effective["user_bound_scale"] == expected
+    text = caplog.text
+    assert (f"FLEXTOOL_USER_BOUND_SCALE {value} is outside [-10, 0]; HiGHS gets user_bound_scale {expected}"
+            in text) is warned, text
+    assert "user_bound_scale" not in ho._baseline_highs_options()
+    assert ho._operator_highs_overrides(_env_options({})) == {}

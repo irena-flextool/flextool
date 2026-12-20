@@ -43,7 +43,7 @@ from ._config import (
     USER_BOUND_SCALE_MAX,
     USER_BOUND_SCALE_MIN,
     resolve_scaling_config,
-    resolve_user_bound_scale_override,
+    clamp_user_bound_scale,
 )
 from ._layer2 import (
     Layer2Plan,
@@ -114,7 +114,7 @@ __all__ = [
     "resolve_group_capacity_type",
     "resolve_guard_mode",
     "resolve_scaling_config",
-    "resolve_user_bound_scale_override",
+    "clamp_user_bound_scale",
     "run_guard",
     "unscale_solution",
     "warn_guard_could_not_run",

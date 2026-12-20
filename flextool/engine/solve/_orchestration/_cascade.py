@@ -35,7 +35,6 @@ from flextool.engine.autoscale import (
     enforce_scaling_guard as _autoscale_enforce_guard,
     resolve_guard_mode as _autoscale_resolve_guard_mode,
     resolve_scaling_config as _autoscale_resolve_config,
-    resolve_user_bound_scale_override as _resolve_user_bound_scale_override,
 )
 
 if TYPE_CHECKING:
@@ -1049,22 +1048,10 @@ def _drive_cascade(
             if _roll_idx is None:
                 _roll_idx = ""
             _t_build_start = time.perf_counter() if _phase_timing else 0.0
-            # Δ.12 — wire ``handoff=`` through ``load_flextool`` so the
-            # in-memory carriers from the prior solve flow into this
-            # solve's FlexData directly.  Replaces the previous
-            # implicit dependency on flextool's per-solve preprocessing
-            # rewriting ``solve_data/p_entity_*.csv`` between solves.
-            # After Δ.12 the cascade reads these four carrier-derived
-            # fields from the in-memory ``SolveHandoff`` rather than the
-            # workdir CSVs:
-            #
-            #   * ``p_entity_invested``
-            #   * ``p_entity_divested``
-            #   * ``p_entity_previously_invested_capacity``
-            #   * ``p_fix_storage_quantity``
-            #
-            # (``p_roll_continue_state`` comes from the carried
-            # ``handoff/roll_end_state`` key, ``RealizedTimeline.state_at``.)
+            # ``handoff=`` tells ``load_flextool`` that this sub-solve continues a handoff: it then reads the
+            # investment-chain carriers (``p_entity_invested`` / ``_divested`` / ``_previously_invested_capacity``)
+            # from the ``handoff/`` Provider keys the run model put for it (an ``override/`` value first), and
+            # applies the chain-carried constants of the handoff (``apply_existing_chain``).
             prior_for_load = (
                 self.state.handoffs.get(self.state.last_captured_solve)
                 if self.state.last_captured_solve is not None else None
@@ -1330,17 +1317,9 @@ def _drive_cascade(
             user_obj_scale = state.solve.scale_the_objective.get(complete_solve_name)
             effective_obj_scale = _resolve_effective_obj_scale(user_obj_scale)
             _emit_provider_obj_scale(self.state, effective_obj_scale)
-            # ``user_bound_scale`` resolution priority:
-            # ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (the
-            # run's options) > autoscale Layer 3's automatic recommendation
-            # > HiGHS' own internal scaling.  The database has no
-            # ``user_bound_scale`` parameter.  HiGHS' "Consider setting the
-            # user_bound_scale option to <N>" warning still prints a
-            # value if any case slips through Layer 3; pass it via
-            # ``--user-bound-scale``.
-            user_bound_scale_override = _resolve_user_bound_scale_override(
-                run_options.value("user_bound_scale")
-            )
+            # ``user_bound_scale``: ``--user-bound-scale`` / ``FLEXTOOL_USER_BOUND_SCALE`` (an operator HiGHS
+            # option, ``_operator_highs_overrides``) > ``user_bound_scale`` in the solver options > autoscale
+            # Layer 3's automatic recommendation > HiGHS' default 0.
             _scaling_mode = _scaling_cfg.mode
 
             # Per-solve ``solver_arguments`` 1d-map (Batch C.1), listed first
@@ -1435,15 +1414,11 @@ def _drive_cascade(
                 # also what the fresh-build branch below applies.
                 highs_options = _solve_highs_options(
                     state, complete_solve_name,
-                    baseline=_baseline_highs_options(
-                        user_bound_scale_override=user_bound_scale_override,
-                        scaling_mode=_scaling_mode,
-                    ),
+                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
                 )
                 solver_key = (
                     repr(effective_obj_scale),
                     repr(_scaling_mode),
-                    repr(user_bound_scale_override),
                     tuple(sorted((str(k), repr(v)) for k, v in highs_options.items())),
                 )
                 # Phase 4 Step 4b bookkeeping — ``did_fresh_build`` gates
@@ -1962,10 +1937,7 @@ def _drive_cascade(
                     )
                 highs_options = _solve_highs_options(
                     state, complete_solve_name,
-                    baseline=_baseline_highs_options(
-                        user_bound_scale_override=user_bound_scale_override,
-                        scaling_mode=_scaling_mode,
-                    ),
+                    baseline=_baseline_highs_options(scaling_mode=_scaling_mode),
                 )
                 pb.set_solver_options(highs_options)
                 # ── DIAGNOSTIC: per-substep RSS in the pre-write_mps gap ──

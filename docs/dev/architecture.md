@@ -1035,8 +1035,8 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
    (`format_nonoptimal_hint`) fires only when a *rejected* solve's **post-autoscale** LP is still wide-ranged, and
    is framed as a possibility, never as the certified cause. Accept / reject is decided by
    `engine/solve/_acceptance.py` from the solver's diagnostics ("Solve acceptance"), not by the range report.
-6. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) pins Layer 3's bound-scale
-   exponent and disables the auto-pick.
+6. **Manual override.** `--user-bound-scale N` (or `FLEXTOOL_USER_BOUND_SCALE`) is an operator HiGHS option
+   (clamped to `[-10, 0]`); Layer 3 keeps it (an external option) and picks no bound scale of its own.
 7. **Output un-scaling** (`process_outputs/read_highs_solution/_extract.py`). Every `VariableSpec` carries an `unscale_by`
    field; the Layer 2 + Layer 3 reverse maps are applied in the writer so downstream consumers see absolute units
    regardless of which layers fired.

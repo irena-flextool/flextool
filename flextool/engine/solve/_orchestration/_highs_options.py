@@ -18,8 +18,7 @@ from flextool.engine.solve._determinism import (
 )
 from flextool.engine.autoscale import (
     ScalingMode as _AutoscaleScalingMode,
-    USER_BOUND_SCALE_MAX as _USER_BOUND_SCALE_MAX,
-    USER_BOUND_SCALE_MIN as _USER_BOUND_SCALE_MIN,
+    clamp_user_bound_scale,
 )
 
 if TYPE_CHECKING:
@@ -165,7 +164,6 @@ def _resolve_effective_obj_scale(user_value: object | None) -> float:
 
 def _baseline_highs_options(
     *,
-    user_bound_scale_override: int | None = None,
     scaling_mode: "_AutoscaleScalingMode | None" = None,
 ) -> dict[str, object]:
     """Build the base HiGHS solver-option dict (determinism + matrix scale).
@@ -183,12 +181,9 @@ def _baseline_highs_options(
       set here is the authoritative one.
     * :data:`DETERMINISM_OPTIONS` — ``random_seed`` / ``parallel`` /
       ``solver`` / ``presolve`` pins for byte-deterministic LP solutions.
-    * ``user_bound_scale`` — only when ``user_bound_scale_override`` is
-      a non-zero integer (``--user-bound-scale N`` /
-      ``FLEXTOOL_USER_BOUND_SCALE``).  Clamped to the HiGHS-safe range
-      ``[USER_BOUND_SCALE_MIN, USER_BOUND_SCALE_MAX]``.  When unset, the
-      autoscaler's Layer 3 may still emit its own value based on the
-      coefficient ranges.
+
+    ``user_bound_scale`` is not set here: ``--user-bound-scale`` is an operator option
+    (:func:`_operator_highs_overrides`), else autoscale Layer 3 picks it.
 
     ``user_cost_scale`` is intentionally NOT set — costs are already
     multiplied by ``scale_the_objective`` inside ``build_flextool``, and
@@ -207,13 +202,6 @@ def _baseline_highs_options(
         "simplex_scale_strategy": simplex_scale,
         **DETERMINISM_OPTIONS,
     }
-    if user_bound_scale_override is not None and user_bound_scale_override != 0:
-        n = int(user_bound_scale_override)
-        if n > _USER_BOUND_SCALE_MAX:
-            n = _USER_BOUND_SCALE_MAX
-        if n < _USER_BOUND_SCALE_MIN:
-            n = _USER_BOUND_SCALE_MIN
-        options["user_bound_scale"] = n
     return options
 
 
@@ -222,7 +210,8 @@ def _run_options_or_env(run_options: "RunOptions | None") -> RunOptions:
     return run_options if run_options is not None else RunOptions.from_env()
 
 
-# A --highs-threads above --threads is reported once per process, not once per solve.
+# A --highs-threads above --threads, or a --user-bound-scale out of its range, is reported once per process, not once
+# per solve.
 _THREAD_WARNINGS_SHOWN: set[str] = set()
 
 
@@ -250,6 +239,9 @@ def _operator_highs_overrides(run_options: "RunOptions | None" = None) -> dict[s
       (``FLEXTOOL_SOLVER_LOG_LEVEL``): ``silent`` → ``output_flag=False``,
       ``verbose`` → ``output_flag=True`` + ``log_dev_level=2``, ``normal`` →
       ``output_flag=True``.
+    * ``--user-bound-scale N`` (``FLEXTOOL_USER_BOUND_SCALE``) → ``user_bound_scale``, clamped to ``[-10, 0]``
+      with one warning (:func:`flextool.engine.autoscale.clamp_user_bound_scale`); autoscale Layer 3 then keeps it
+      (it does not pick a bound scale of its own).
 
     A malformed environment value is ignored with one warning (:func:`flextool.run_options.resolve`).
     """
@@ -278,6 +270,12 @@ def _operator_highs_overrides(run_options: "RunOptions | None" = None) -> dict[s
     if thread_warning is not None and thread_warning not in _THREAD_WARNINGS_SHOWN:
         _THREAD_WARNINGS_SHOWN.add(thread_warning)
         logging.getLogger(__name__).warning(thread_warning)
+    bound_scale = given("user_bound_scale")
+    if bound_scale is not None:
+        cli["user_bound_scale"], scale_warning = clamp_user_bound_scale(bound_scale)
+        if scale_warning is not None and scale_warning not in _THREAD_WARNINGS_SHOWN:
+            _THREAD_WARNINGS_SHOWN.add(scale_warning)
+            logging.getLogger(__name__).warning(scale_warning)
     log_level = given("solver_log_level")
     if log_level == "silent":
         cli["output_flag"] = False

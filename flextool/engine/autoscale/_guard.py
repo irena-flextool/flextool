@@ -451,7 +451,8 @@ def _format_bound_rhs(
     elif f.level == "error":
         n_used = int(n.get("n_used", 0))
         source = {"manual": "--user-bound-scale / FLEXTOOL_USER_BOUND_SCALE",
-                  "external": "user_bound_scale in the solver options",
+                  "external": "--user-bound-scale / FLEXTOOL_USER_BOUND_SCALE or user_bound_scale in the solver "
+                              "options",
                   "unscaled": f"{solver} gets no FlexTool scaling"}.get(plan.bound_source if not commercial
                                                                         else "unscaled", "")
         lines = [f"{who}: user_bound_scale {n_used} ({source}) puts the limits at "

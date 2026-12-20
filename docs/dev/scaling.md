@@ -86,12 +86,13 @@ When the auto-pick for Layer 3 misses a value you know works better
 `user_bound_scale` option to N*"), pin it explicitly:
 
 ```bash
-python run_flextool.py ... --user-bound-scale 6
+python run_flextool.py ... --user-bound-scale -6
 ```
 
-Or per-solve in the DB via `solve.user_bound_scale`. A non-zero
-integer disables the auto-pick and the value is clamped to the
-HiGHS-safe range.
+The value is an operator HiGHS option (`_highs_options._operator_highs_overrides`, above `highs.opt` and the solve's
+`solver_arguments`), clamped to `[-10, 0]` with a warning (`autoscale.clamp_user_bound_scale`).  Layer 3 keeps an
+option already set (`bound_source: external`) and picks no bound scale of its own.  The database has no
+`user_bound_scale` parameter.
 
 ## The scaling guard
 
