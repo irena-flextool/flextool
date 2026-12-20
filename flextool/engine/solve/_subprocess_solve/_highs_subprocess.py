@@ -378,9 +378,10 @@ def _parse_highs_sol(
     return col_value, col_dual, row_dual
 
 
-#: The model-status line of a HiGHS style=0 solution file (HiGHS 1.15) for a solve stopped by a limit or at an
-#: objective target or bound, as FlexTool's status names.  ``Solution limit reached`` is HiGHS's one status for
-#: its node, leaf, stall-node and improving-solution limits.
+#: The model-status line of a HiGHS style=0 solution file (HiGHS 1.15, ``Highs.modelStatusToString``) of a solve that
+#: did not end optimal, as FlexTool's status names (``_acceptance._SHIM_MODEL_STATUS`` maps each to its HiGHS model
+#: status).  ``Solution limit reached`` is HiGHS's one status for its node, leaf, stall-node and improving-solution
+#: limits.
 _HIGHS_SOL_STATUSES = {
     "Time limit reached": "TIME_LIMIT",
     "Solution limit reached": "SOLUTION_LIMIT",
@@ -388,6 +389,19 @@ _HIGHS_SOL_STATUSES = {
     "Target for objective reached": "OBJECTIVE_TARGET",
     "Bound on objective reached": "OBJECTIVE_BOUND",
     "Memory limit reached": "MEM_LIMIT",
+    "Infeasible": "INFEASIBLE",
+    "Unbounded": "UNBOUNDED",
+    "Primal infeasible or unbounded": "INF_OR_UNBD",
+    "Interrupted by user": "INTERRUPTED",
+    "Interrupted by HiGHS": "INTERRUPTED",
+    "Unknown": "UNKNOWN",
+    "Not Set": "NOT_SET",
+    "Load error": "LOAD_ERROR",
+    "Model error": "MODEL_ERROR",
+    "Presolve error": "PRESOLVE_ERROR",
+    "Solve error": "SOLVE_ERROR",
+    "Postsolve error": "POSTSOLVE_ERROR",
+    "Empty": "MODEL_EMPTY",
 }
 
 

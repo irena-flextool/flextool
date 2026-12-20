@@ -285,6 +285,14 @@ _SHIM_MODEL_STATUS = {
     "CUTOFF": "kObjectiveBound",           # Gurobi Cutoff: no solution better than the cutoff
     "MEM_LIMIT": "kMemoryLimit",
     "INTERRUPTED": "kInterrupt",
+    "UNKNOWN": "kUnknown",
+    "NOT_SET": "kNotset",
+    "LOAD_ERROR": "kLoadError",
+    "MODEL_ERROR": "kModelError",
+    "PRESOLVE_ERROR": "kPresolveError",
+    "SOLVE_ERROR": "kSolveError",
+    "POSTSOLVE_ERROR": "kPostsolveError",
+    "MODEL_EMPTY": "kModelEmpty",
 }
 
 #: Statuses of a solver run as a program that have no HiGHS twin, and why each is not a usable optimum
