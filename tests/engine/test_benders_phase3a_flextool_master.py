@@ -16,9 +16,6 @@ GATE (spec ``benders_option_c.md`` §5 sub-stage 3a):
 * a VALID lower bound ``LB ≤ M·(1+1e-9)`` (the whole point vs the Lagrangian
   bug);
 * recovered invest ``C`` and trade ``f̄`` match the monolith;
-* near-PARITY with the Phase-2 hand-master result (the prototype's pipe flow
-  cost is 0, so the FlexTool master's invest+flow objective equals the hand
-  master's invest-only objective);
 * the master ``build_flextool(reduced)`` SOLVE SUCCEEDS with the trade
   terminals OMITTED from balance (the §1.2 unbalanced-terminal claim, executed
   here for the first time).
@@ -135,7 +132,7 @@ def test_flextool_master_converges_to_monolith(ti_data, monolith) -> None:
 
     res = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
 
     assert res.converged, (
@@ -176,7 +173,7 @@ def test_flextool_master_recovers_invest_and_trade(ti_data, monolith) -> None:
 
     res = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=monolith.obj, master="flextool",
+        monolith_objective=monolith.obj,
     )
     assert res.converged
 
@@ -205,44 +202,6 @@ def test_flextool_master_recovers_invest_and_trade(ti_data, monolith) -> None:
     assert abs(f_ba) < 1e-3 and abs(f_cb) < 1e-3, (
         f"reverse trade not ~0: B→A={f_ba}, C→B={f_cb}"
     )
-
-
-# ---------------------------------------------------------------------------
-# (4) FlexTool master ≈ Phase-2 hand master (near-parity; prototype flow cost 0
-#     ⇒ the invest+flow FlexTool objective equals the hand invest-only one).
-# ---------------------------------------------------------------------------
-
-
-def test_flextool_master_matches_hand_master(ti_data, monolith) -> None:
-    M = monolith.obj
-    # Both masters at the objective scale a FlexTool solve uses (1e-6); scale 1
-    # is test_cut_rows_are_well_scaled_at_objective_scale_one.
-    hand = solve_benders(
-        ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="hand",
-        scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE,
-    )
-    flex = solve_benders(
-        ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="flextool",
-        scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE,
-    )
-    assert hand.converged and flex.converged
-
-    # Both reconcile to M; LB / UB within a tight relative tolerance.
-    assert np.isclose(hand.lower_bound, flex.lower_bound, rtol=1e-6), (
-        f"LB mismatch: hand={hand.lower_bound:.10e} flex={flex.lower_bound:.10e}"
-    )
-    assert np.isclose(hand.upper_bound, flex.upper_bound, rtol=1e-6), (
-        f"UB mismatch: hand={hand.upper_bound:.10e} flex={flex.upper_bound:.10e}"
-    )
-    for conn in ("pipe_AB", "pipe_BC"):
-        assert np.isclose(
-            hand.invest[conn], flex.invest[conn], rtol=1e-6, atol=1e-6
-        ), (
-            f"invest[{conn}] mismatch: hand={hand.invest[conn]} "
-            f"flex={flex.invest[conn]}"
-        )
 
 
 def _cut_rows(*cuts, common=False):
@@ -302,9 +261,8 @@ def test_dominance_compaction_keeps_one_scale_per_region() -> None:
     assert rows[1] == ([7, 3], [7.62939453125e-06, -30.517578125], 7568.359375)
 
 
-@pytest.mark.parametrize("master", ["hand", "flextool"])
 def test_cut_rows_are_well_scaled_at_objective_scale_one(
-    ti_data, monolith, master, monkeypatch
+    ti_data, monolith, monkeypatch
 ) -> None:
     """At ``scale_the_objective = 1`` the raw cut rows of this model reach
     right-hand sides near 1e10, where HiGHS's absolute primal tolerance (1e-7)
@@ -326,11 +284,11 @@ def test_cut_rows_are_well_scaled_at_objective_scale_one(
     M = monolith.obj
     at_one = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master=master, scale_the_objective=1.0,
+        monolith_objective=M, scale_the_objective=1.0,
     )
     production = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master=master,
+        monolith_objective=M,
         scale_the_objective=_LEGACY_DEFAULT_OBJECTIVE_SCALE,
     )
     assert at_one.converged
@@ -389,7 +347,7 @@ def test_region_layer2_fires_and_matches_unscaled(
     low_trigger = dataclasses.replace(resolve_scaling_config(None), threshold_decades=1.0)
     scaled = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="flextool", scaling_config=low_trigger,
+        monolith_objective=M, scaling_config=low_trigger,
     )
 
     assert seen["regions"] == len(_REGIONS)
@@ -416,7 +374,7 @@ def test_region_layer2_fires_and_matches_unscaled(
     monkeypatch.setenv("FLEXTOOL_SCALING", "off")
     unscaled = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
     assert unscaled.converged
     assert np.isclose(scaled.total_objective, unscaled.total_objective, rtol=1e-4), (

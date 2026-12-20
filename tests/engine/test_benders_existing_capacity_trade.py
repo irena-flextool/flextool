@@ -149,7 +149,7 @@ def test_benders_existing_only_converges_to_monolith(base_data, base_monolith):
     M = float(base_monolith.obj)
     res = solve_benders(
         base_data, REGIONS, max_iters=40, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
     assert res.converged, f"Benders did not converge (gap={res.gap:.3e})"
 
@@ -282,7 +282,7 @@ def test_benders_invest_over_existing_pipes_matches_monolith(invest_solve_data):
 
     res = solve_benders(
         data, REGIONS, max_iters=40, tol=1e-4,
-        monolith_objective=M, master="flextool",
+        monolith_objective=M,
     )
     assert res.converged, f"Benders did not converge (gap={res.gap:.3e})"
     assert res.lower_bound <= M * (1 + 1e-6), (

@@ -5,8 +5,8 @@ the ``FLEXTOOL_BENDERS_IN_OUT_WEIGHT`` env knob (default ``0.0`` = OFF):
 
 * the env resolver ``_resolve_benders_in_out_weight`` (default + reject paths,
   mirroring ``_resolve_benders_max_stall``);
-* the pure per-region separation predicate ``_cut_separates`` (the load-bearing
-  row-scale tolerance);
+* the pure per-region separation predicate (polar-high's ``_cut_separates``, the
+  load-bearing row-scale tolerance);
 * BYTE-PARITY: with ``weight=0.0`` (the default) a Benders solve produces the
   IDENTICAL objective/bound/iteration-count as with the env explicitly ``"0.0"``
   and reconciles to the monolith optimum — i.e. the ``if weight > 0.0`` guard
@@ -22,6 +22,7 @@ import logging
 import numpy as np
 import polar_high.benders
 import polar_high.decomposition
+from polar_high.benders import _cut_separates
 import polars as pl
 import pytest
 
@@ -30,7 +31,6 @@ from polar_high import Problem
 from flextool.engine import build_flextool
 from flextool.engine.solve._benders import (
     _BENDERS_IN_OUT_WEIGHT_ENV,
-    _cut_separates,
     _resolve_benders_in_out_weight,
     solve_benders,
 )
@@ -156,7 +156,7 @@ def test_cut_separates_true_when_master_underestimates():
     f_out = {0: 10.0}
     f_sep = {0: 5.0}
     # cut_val = 3.0 + 2.0*(10 - 5) = 13.0; η = 4.0 ⇒ separates.
-    assert _cut_separates(3.0, slopes, f_out, f_sep, eta_r=4.0)
+    assert _cut_separates(3.0, slopes, f_out, f_sep, recourse_value=4.0)
 
 
 def test_cut_separates_false_when_master_meets_cut():
@@ -166,8 +166,8 @@ def test_cut_separates_false_when_master_meets_cut():
     f_out = {0: 10.0}
     f_sep = {0: 5.0}
     cut_val = 3.0 + 2.0 * (10.0 - 5.0)  # 13.0
-    assert not _cut_separates(3.0, slopes, f_out, f_sep, eta_r=cut_val)
-    assert not _cut_separates(3.0, slopes, f_out, f_sep, eta_r=cut_val + 1.0)
+    assert not _cut_separates(3.0, slopes, f_out, f_sep, recourse_value=cut_val)
+    assert not _cut_separates(3.0, slopes, f_out, f_sep, recourse_value=cut_val + 1.0)
 
 
 def test_cut_separates_tolerance_absorbs_roundoff():
@@ -182,11 +182,11 @@ def test_cut_separates_tolerance_absorbs_roundoff():
     tol_sep = 1e-6 * max(1.0, abs(cut_val), abs(cut_val), row_scale)
     # η just below the cut value by LESS than tol_sep ⇒ NOT separated.
     assert not _cut_separates(
-        cost_r, slopes, f_out, f_sep, eta_r=cut_val - 0.5 * tol_sep
+        cost_r, slopes, f_out, f_sep, recourse_value=cut_val - 0.5 * tol_sep
     )
     # η below by MORE than tol_sep ⇒ separated.
     assert _cut_separates(
-        cost_r, slopes, f_out, f_sep, eta_r=cut_val - 2.0 * tol_sep
+        cost_r, slopes, f_out, f_sep, recourse_value=cut_val - 2.0 * tol_sep
     )
 
 
@@ -197,8 +197,8 @@ def test_cut_separates_verbatim_out_step_never_separates_at_zero_gap():
     slopes = {0: 2.0}
     f = {0: 7.0}
     # f_sep == f_out ⇒ cut_val = cost_r = 5.0.
-    assert _cut_separates(5.0, slopes, f, f, eta_r=1.0)     # η well below
-    assert not _cut_separates(5.0, slopes, f, f, eta_r=5.0)  # η meets it
+    assert _cut_separates(5.0, slopes, f, f, recourse_value=1.0)     # η well below
+    assert not _cut_separates(5.0, slopes, f, f, recourse_value=5.0)  # η meets it
 
 
 # ---------------------------------------------------------------------------

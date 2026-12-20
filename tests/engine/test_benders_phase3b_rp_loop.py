@@ -218,7 +218,7 @@ def test_rp_loop_converges_to_monolith(rp_data, monolith) -> None:
 
     res = solve_benders(
         rp_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=M, master="flextool", scale_the_objective=_OBJ_SCALE,
+        monolith_objective=M, scale_the_objective=_OBJ_SCALE,
     )
 
     assert res.converged, (
@@ -263,7 +263,7 @@ def test_rp_loop_recovers_per_period_invest_and_trade(rp_data, monolith) -> None
 
     res = solve_benders(
         rp_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=monolith.obj, master="flextool",
+        monolith_objective=monolith.obj,
         scale_the_objective=_OBJ_SCALE,
     )
     assert res.converged
@@ -344,7 +344,7 @@ def _capture_loop_slopes(rp_data, region):
     _BendersMaster.add_cut = spy
     try:
         res = solve_benders(
-            rp_data, _REGIONS, max_iters=20, tol=1e-4, master="flextool",
+            rp_data, _REGIONS, max_iters=20, tol=1e-4,
             scale_the_objective=_OBJ_SCALE,
         )
     finally:

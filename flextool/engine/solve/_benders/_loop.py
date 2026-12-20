@@ -163,7 +163,6 @@ def solve_benders(
     tol: float = 1e-4,
     monolith_objective: float | None = None,
     build_problem=None,
-    master: str = "flextool",
     scale_the_objective: float = 1.0,
     in_out_weight: float = 0.0,
     progress_callback: Callable[[dict], None] | None = None,
@@ -200,11 +199,6 @@ def solve_benders(
         Region builder.  Defaults to :func:`build_flextool` with the loop's
         ``scale_the_objective`` applied (so the regions build at the SAME
         scale as the master).  A custom builder is used as-is.
-    master
-        Master construction path: ``"flextool"`` (default, Phase 3a) builds
-        the trade layer via ``build_flextool`` over the network-only reduced
-        FlexData; ``"hand"`` (Phase 2) hand-builds it.  See
-        :class:`_BendersMaster`.
     scale_the_objective
         Objective scale ``s`` applied to BOTH the master and the region
         subproblems (the solve's ``scale_the_objective``; ``s=1e-6`` for the
@@ -304,7 +298,7 @@ def solve_benders(
         return _solve_benders_inner(
             data, regions, max_iters=max_iters, tol=tol,
             monolith_objective=monolith_objective, build_problem=build_problem,
-            master=master, obj_scale=scale_the_objective,
+            obj_scale=scale_the_objective,
             in_out_weight=in_out_weight,
             progress_callback=progress_callback,
             subsolve_callback=subsolve_callback, workers=workers,
@@ -505,7 +499,7 @@ def _maybe_run_pin_diagnostic(
 
 
 def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
-                         build_problem, master="flextool",
+                         build_problem,
                          obj_scale: float = 1.0,
                          in_out_weight: float = 0.0,
                          progress_callback=None, subsolve_callback=None,
@@ -811,7 +805,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     # bootstrap once we know the real cost scale).  The master assigns the live
     # f column ids (rewriting each arc's ``f_col_ids``), which the cut keying
     # below depends on, so it must be built BEFORE the bootstrap region solve.
-    master_kind = master
     # Provisional floor in SCALED space (×obj_scale): just keeps the cut-less
     # initial build bounded; replaced post-bootstrap by the tight
     # -1.1·max|cost^autarky| floor below.  No cuts exist yet, so no warm-append
@@ -819,7 +812,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
     master = _BendersMaster(
         data, arcs, [s.region for s in splits],
         eta_floor=-_ETA_FLOOR_MULT * 1e9 * obj_scale,
-        master=master_kind, obj_scale=obj_scale,
+        obj_scale=obj_scale,
         master_hosted_nodes=master_hosted, master_units=in_master,
         region_membership=region_membership,
         solver_options=master_options, solve_name=solve_name,

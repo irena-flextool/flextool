@@ -1,5 +1,5 @@
-"""Benders self-checks and plain-English failure diagnostics: the failure message format, the cut checks,
-the rendering of the coordinator's structured exceptions and the boundary-penalty precondition.
+"""Benders plain-English failure diagnostics: the failure message format, the rendering of the coordinator's
+structured exceptions (its cut checks among them) and the boundary-penalty precondition.
 
 Part of :mod:`flextool.engine.solve._benders` (see the package docstring)."""
 from __future__ import annotations
@@ -10,8 +10,6 @@ import numpy as np
 import polars as pl
 
 from polar_high.benders import BendersBoundInvalid, BendersStalled
-from polar_high.benders import _check_cuts_satisfied as _ph_check_cuts_satisfied
-from polar_high.benders import _cut_separates as _ph_cut_separates
 
 from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.solve._benders._coupling import _ArcMaster
@@ -34,7 +32,7 @@ def _stall_worst_offenders(
     """Pick the ROOT and SYMPTOM node groups for the stall diagnostic.
 
     Both are derived purely from two ``{region: cost}`` maps — no solver state —
-    so this is unit-testable in isolation (à la ``_check_cuts_satisfied``).
+    so this is unit-testable in isolation.
 
     * **Root** = ``argmax_r |autarky_r|``: the node group whose STAND-ALONE cost
       dominates — the one that cannot meet its own demand without imports.  Its
@@ -71,54 +69,6 @@ def _stall_worst_offenders(
     )
     symptom_ratio = _ratio(symptom)
     return root, autarky_ratio, symptom, symptom_ratio
-
-
-def _cut_separates(
-    cost_r: float,
-    slopes: dict[int, float],
-    f_out: dict[int, float],
-    f_sep: dict[int, float],
-    eta_r: float,
-) -> bool:
-    """In-out separation test: does the cut GENERATED at the interior
-    ``f_sep`` strictly separate the master vertex ``(f_out, eta_r)``?
-
-    Delegated verbatim to the coordinator's
-    :func:`polar_high.benders._cut_separates` — the arithmetic (row-scale
-    ``tol_sep``, load-bearing against livelock on a degenerate vertex) moved
-    there with the loop.  This wrapper keeps the FlexTool-side unit-test
-    surface (and its ``eta_r`` vocabulary) stable."""
-    return _ph_cut_separates(cost_r, slopes, f_out, f_sep, eta_r)
-
-
-def _check_cuts_satisfied(cuts, f_bar, new_f_bar, eta_by_region, *,
-                          iterations, inv_s) -> None:
-    """Post-master cut self-check: at the NEW master point each just-appended
-    cut must be SATISFIED, i.e.
-
-        eta_r  >=  cost_r(f̄) + Σ_cell slope[cell]·(f_master[cell] − f̄[cell])
-
-    The arithmetic — row-scale tolerance (keyed off the cut ROW's coefficient
-    magnitude, not the possibly heavily-cancelled rhs), warn-and-continue
-    below the gross band, hard-fail beyond it — moved verbatim into the
-    coordinator (:func:`polar_high.benders._check_cuts_satisfied`), which the
-    loop now runs internally.  This wrapper is the DOMAIN-RENDERING surface
-    kept in FlexTool: it normalises the historical 3-tuple cut shape
-    (``(region, cost_r, slopes)``, generation point = the shared ``f_bar``)
-    to the coordinator's 4-tuple, delegates, and renders the structured
-    ``BendersBoundInvalid`` into this driver's exact plain-English
-    diagnostics — the same render sites the loop's exception handling uses.
-    """
-    norm = [
-        cut if len(cut) == 4 else (cut[0], f_bar, cut[1], cut[2])
-        for cut in cuts
-    ]
-    try:
-        _ph_check_cuts_satisfied(
-            norm, new_f_bar, eta_by_region, iteration=iterations
-        )
-    except BendersBoundInvalid as exc:
-        _raise_cut_check_failure(exc, inv_s=inv_s)
 
 
 # ---------------------------------------------------------------------------

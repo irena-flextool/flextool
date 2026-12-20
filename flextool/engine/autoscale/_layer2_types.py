@@ -229,23 +229,6 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # The last-resort slack of a market stage's reserve award (flextool/engine/model/_reserve_market.py), in units of
     # unitsize as v_reserve.
     "vq_reserve_fix": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-
-    # ── Benders (Option C) hand-built master families.  The hand master
-    # (``master="hand"``) is built AUTOSCALE-OFF, so Layer 2 never scales
-    # these columns; registering them keeps the registry-coverage invariant
-    # complete (CLAUDE.md #1).
-    # ``f`` = cross-region trade flow, in the SAME unitsize-normalised units
-    # as the region half-flow ``v_flow`` ⇒ same family as v_flow.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "f": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-    # ``C`` = invested trade-connection capacity (normalised) ⇒ same family
-    # as v_invest_p.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "C": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="p_unitsize"),
-    # ``eta`` = per-region recourse cost (enters the objective at coef 1.0
-    # carrying the region's currency cost) ⇒ CURRENCY column.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build
-    "eta": VarFamily(QuantityType.CURRENCY),
 }
 
 
@@ -814,19 +797,6 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     **{f"profile_state_fee_{side}{soft}": CstrFamily(QuantityType.ENERGY)
        for side in ("above", "below") for soft in ("", "_soft")},
 
-    # ── Benders (Option C) hand-built master constraints.  The hand master
-    # is built AUTOSCALE-OFF, so Layer 2 never scales these rows; registering
-    # them keeps the registry-coverage invariant complete (CLAUDE.md #1).
-    # ``maxInvest``: C[conn] <= max_units — a count of units (C is in units
-    # of unitsize), mirrors the entity-scope ``maxInvest_var_bound``
-    # (DIMENSIONLESS RHS).
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. maxInvest)
-    "maxInvest": CstrFamily(QuantityType.DIMENSIONLESS),
-    # ``trade_capacity``: C[conn] - f[arc,d,t] >= 0 — the RHS is identically
-    # zero (no per-row scaling), so CstrFamily(None) like the other zero-RHS
-    # structural rows; the column scalers on C / f still propagate.
-    # flextool/engine/solve/_benders/_master.py _BendersMaster._build (EQ. trade_capacity)
-    "trade_capacity": CstrFamily(None),
 }
 
 

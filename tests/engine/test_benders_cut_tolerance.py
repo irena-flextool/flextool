@@ -1,6 +1,7 @@
-"""Regression: the post-master cut self-check (``_check_cuts_satisfied``) must
-key its tolerance off the cut ROW's coefficient magnitude, not the (possibly
-heavily cancelled) rhs.
+"""Regression: the post-master cut self-check (polar-high's
+``_check_cuts_satisfied``, run by the coordinator, its failures rendered by
+``_raise_cut_check_failure``) must key its tolerance off the cut ROW's
+coefficient magnitude, not the (possibly heavily cancelled) rhs.
 
 Real failure (7-region H2-trade ``lt_rp_only_lagrangian``, obj_scale=1e-6):
 early-iteration recourse overshoot spiked one node group's cost to ~2.66e6
@@ -21,7 +22,20 @@ import logging
 
 import pytest
 
-from flextool.engine.solve._benders import _check_cuts_satisfied
+from polar_high.benders import BendersBoundInvalid
+from polar_high.benders import _check_cuts_satisfied as _ph_check_cuts_satisfied
+
+from flextool.engine.solve._benders._diagnostics import _raise_cut_check_failure
+
+
+def _check_cuts_satisfied(cuts, f_bar, new_f_bar, eta_by_region, *, iterations, inv_s) -> None:
+    """The coordinator's check of the cuts ``(region, cost_r, slopes)`` generated at ``f_bar``, its failures
+    rendered as the loop renders them."""
+    try:
+        _ph_check_cuts_satisfied([(r, f_bar, cost, slopes) for r, cost, slopes in cuts], new_f_bar, eta_by_region,
+                                 iteration=iterations)
+    except BendersBoundInvalid as exc:
+        _raise_cut_check_failure(exc, inv_s=inv_s)
 
 
 # The exact failing cell from the N=7 run, reconstructed as a single-cell cut

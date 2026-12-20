@@ -64,7 +64,7 @@ def monolith(ti_data):
 def benders_result(ti_data, monolith):
     res = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=monolith.obj, master="flextool",
+        monolith_objective=monolith.obj,
     )
     assert res.converged, f"Benders did not converge (gap={res.gap:.3e})"
     return res
@@ -180,7 +180,7 @@ def test_progress_callback_streams_per_iteration(ti_data, monolith) -> None:
     seen: list[dict] = []
     res = solve_benders(
         ti_data, _REGIONS, max_iters=20, tol=1e-4,
-        monolith_objective=monolith.obj, master="flextool",
+        monolith_objective=monolith.obj,
         progress_callback=seen.append,
     )
     assert res.converged
@@ -219,7 +219,7 @@ def test_region_subproblems_carry_no_trade_pipe_invest_total_cap(ti_data, tmp_pa
         rows = lines[lines.index("ROWS") + 1:lines.index("COLUMNS")]
         built.append(({r.split()[1] for r in rows}, d))
 
-    solve_benders(ti_data, _REGIONS, max_iters=1, tol=1e-4, master="flextool",
+    solve_benders(ti_data, _REGIONS, max_iters=1, tol=1e-4,
                   build_problem=build_problem)
     assert len(built) == len(_REGIONS)
     for row_names, d in built:

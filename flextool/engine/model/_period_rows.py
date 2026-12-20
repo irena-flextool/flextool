@@ -76,7 +76,7 @@ PERIOD_ROW_KINDS: dict[str, str] = {
 }
 
 # Every other constraint family name of the LP (rp_inter_period_* aside), reviewed: its over has a step column
-# (t, b_first) or no d (solve totals, leaf paths, the Benders master), and its left-hand side sums no period.  A new
+# (t, b_first) or no d (solve totals, leaf paths), and its left-hand side sums no period.  A new
 # name fails the pins (tests/engine/realization_roll/test_period_row_registry.py, registry_gaps) until it is added
 # here or to PERIOD_ROW_KINDS.
 REVIEWED_STEP_LEVEL = frozenset({
@@ -106,7 +106,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "maxInputFlow_online_shutdown_branch_integer_coarse", "maxInputFlow_online_shutdown_branch_linear",
     "maxInputFlow_online_shutdown_branch_linear_coarse", "maxInputFlow_online_shutdown_integer",
     "maxInputFlow_online_shutdown_integer_coarse", "maxInputFlow_online_shutdown_linear",
-    "maxInputFlow_online_shutdown_linear_coarse", "maxInstant_flow", "maxInstant_flow_coarse", "maxInvest",
+    "maxInputFlow_online_shutdown_linear_coarse", "maxInstant_flow", "maxInstant_flow_coarse",
     "maxInvestGroup_entity_total_n", "maxInvestGroup_entity_total_p", "maxInvestGroup_entity_total_path_n",
     "maxInvestGroup_entity_total_path_p", "maxInvest_entity_total", "maxInvest_entity_total_n",
     "maxInvest_entity_total_path", "maxInvest_entity_total_path_n", "maxOnline_integer", "maxOnline_linear",
@@ -159,7 +159,7 @@ REVIEWED_STEP_LEVEL = frozenset({
     "storage_state_end_match", "storage_state_end_match_share", "storage_state_fan_start",
     "storage_state_roll_anchor", "storage_state_roll_anchor_share", "storage_state_roll_close",
     "storage_state_roll_close_share", "storage_state_roll_match", "storage_state_solve_horizon_reference_value",
-    "storage_state_start_binding_cyclic_period", "storage_within_solve_path_end", "trade_capacity",
+    "storage_state_start_binding_cyclic_period", "storage_within_solve_path_end",
 })
 
 

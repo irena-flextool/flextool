@@ -283,8 +283,7 @@ def ti_data(scenario_run):
 
 
 @needs_mapping
-@pytest.mark.parametrize("master", ["flextool", "hand"])
-def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, master, monkeypatch) -> None:
+def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, monkeypatch) -> None:
     """Every Benders Problem (three regions, then the master) is in the scaled space s = 1e-3, so
     mip_abs_gap 1e5 € reaches each as 1e5 × 1e-3 = 100 times its own HiGHS factor."""
     seen: list[tuple[float, float, float]] = []
@@ -302,7 +301,7 @@ def test_benders_master_and_regions_scale_an_absolute_gap(ti_data, master, monke
     monkeypatch.setattr(_benders._loop, "WarmProblem", record)
     monkeypatch.setattr(_benders._master, "WarmProblem", record)
     with pytest.raises(_Stop):
-        _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], master=master, workers=1,
+        _benders.solve_benders(ti_data, ["region_A", "region_B", "region_C"], workers=1,
                                scale_the_objective=1e-3, solver_options={"mip_abs_gap": 1e5})
     assert len(seen) == 4
     for scale, q, expected in seen:

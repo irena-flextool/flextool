@@ -105,8 +105,6 @@ from flextool.engine.solve._benders._coupling import (
 from flextool.engine.solve._benders._diagnostics import (
     _assert_finite_boundary_penalties as _assert_finite_boundary_penalties,
     _benders_failure_message as _benders_failure_message,
-    _check_cuts_satisfied as _check_cuts_satisfied,
-    _cut_separates as _cut_separates,
     _raise_stalled as _raise_stalled,
     _stall_worst_offenders as _stall_worst_offenders,
 )
