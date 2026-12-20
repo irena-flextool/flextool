@@ -1022,11 +1022,8 @@ def apply_deterministic_realization(cfg) -> None:
 
 
 __all__ = [
-    "DictMode",
     "SolverConfig",
     "SolverSettings",
     "SolveConfig",
-    "get_single_entities",
-    "params_to_dict",
     "register_solve_copies",
 ]

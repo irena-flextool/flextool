@@ -83,9 +83,11 @@ def _per_entity_param_lf(source: "InputSource",
                             ) -> pl.LazyFrame:
     """Lazy ``(e, d, value)`` frame from ``unit/node/connection.<param>``.
 
-    The per-(entity, period) cascade in lazy form (used for ``fixed_cost``;
-    lifetime, investment cost, salvage value and interest rate are read
-    through :func:`._period_values.ed_values_on`):
+    The per-(entity, period) cascade in lazy form (used for ``fixed_cost``,
+    ``existing``, ``construction_lead_time`` and ``virtual_unitsize``, and
+    for which entities give a ``lifetime_technical``; lifetime, investment
+    cost, salvage value and interest rate are read through
+    :func:`._period_values.ed_values_on`):
 
     * Per-period (Map) rows produce ``(e, d, value)`` rows directly.
     * Scalar rows produce ``(e, value)`` rows with ``d`` null;
@@ -95,8 +97,11 @@ def _per_entity_param_lf(source: "InputSource",
     rows that need broadcasting.  ``d`` is null on scalar rows.
 
     A stochastic branch period inherits its anchor's explicit row here
-    (unconditionally, not only under recourse — #63): see the matching
-    comment in :func:`._existing._per_entity_param_lf`.
+    (unconditionally, not only under recourse — #63): a branch period is
+    never itself authored, so without this every per-period ``existing``
+    / ``construction_lead_time`` / ``virtual_unitsize`` row would be
+    invisible in every branch and fall back to the ``fill`` of
+    :func:`_resolve_per_period_lf`.
     """
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
@@ -107,8 +112,8 @@ def _per_entity_param_lf(source: "InputSource",
         if df.height == 0:
             continue
         cols = df.columns
-        # Period-dim detection — see the matching helper in
-        # ``_existing._per_entity_param_lf``.  When the source
+        # Period-dim detection: any column beyond name / value is the
+        # period index (``period``, or the first other one).  When the source
         # exposes the period axis under a user-renamed ``Map.index_name``
         # (e.g. ``x``), checking only ``"period" in cols`` misses it and
         # the scalar-broadcast branch explodes per-period rows through
@@ -168,8 +173,17 @@ def _resolve_per_period_lf(per_param: pl.LazyFrame,
 
     ``per_param`` already carries its stochastic-branch rows (#63 —
     :func:`_per_entity_param_lf` inherits them unconditionally), so no
-    further branch expansion happens here.
+    further branch expansion happens here.  ``per_param``'s ``e`` / ``d`` are cast to ``ed_lf``'s dtypes first
+    (``ed_lf`` may carry Enum axes).
     """
+    ed_schema = ed_lf.collect_schema()
+    e_dt = ed_schema.get("e", pl.Utf8)
+    d_dt = ed_schema.get("d", pl.Utf8)
+    if e_dt != pl.Utf8 or d_dt != pl.Utf8:
+        per_param = per_param.with_columns(
+            pl.col("e").cast(e_dt, strict=False),
+            pl.col("d").cast(d_dt, strict=False),
+        )
     explicit = (per_param
           .filter(~pl.col("is_scalar"))
           .select("e", "d", pl.col("value").alias("v_explicit")))

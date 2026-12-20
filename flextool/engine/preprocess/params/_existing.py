@@ -59,9 +59,14 @@ from flextool.engine.input._axis_enums import (
     rename_to_axis,
     schema_dtype,
 )
-from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.params._walks import period_walk_iterator, WindowMethod
-from flextool.engine.preprocess.params._lifetime_inputs import _entity_class_lf, _entity_method_lf, _all_entities_lf
+from flextool.engine.preprocess.params._lifetime_inputs import (
+    _all_entities_lf,
+    _entity_class_lf,
+    _entity_method_lf,
+    _per_entity_param_lf,
+    _resolve_per_period_lf,
+)
 
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -146,81 +151,6 @@ REQUIRED_MAXIMA: tuple[str, ...] = ("invest_max_period", "invest_max_total", "re
 # ---------------------------------------------------------------------------
 
 
-def _per_entity_param_lf(source: "InputSource",
-                            parameter_name: str,
-                            ) -> pl.LazyFrame:
-    """Lazy ``[e, d, value, is_scalar]``.
-
-    Mirror of :func:`._lifetime_inputs._per_entity_param_lf`.
-
-    Period-dim detection: a per-period parameter exposes exactly one
-    index column alongside ``name`` / ``value``.  The canonical name is
-    ``period``, but the source may surface the column under the user's
-    ``Map.index_name`` (e.g. ``x``) when the spinedb default is
-    overridden.  Treat any single non-``name``/``value`` column as the
-    period dim — checking only ``"period" in cols`` mis-classifies
-    user-renamed indices as scalars, which then explode through
-    :func:`_resolve_per_period_lf`'s ``scalar.join(on="e")``.
-
-    A stochastic branch period inherits its anchor's explicit row here
-    (unconditionally, not only under recourse — #63): a branch period is
-    never itself authored, so without this every per-period ``existing``
-    / ``construction_lead_time`` / ``virtual_unitsize`` row is invisible in every
-    branch and falls back to ``fill=0.0`` in :func:`_resolve_per_period_lf`.
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(ec, parameter_name)
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        cols = df.columns
-        # Any extra column beyond name / value is the per-period index.
-        # ``existing`` / ``lifetime`` / ``virtual_unitsize`` have at
-        # most one such extra column; fall back to ``period`` when
-        # present (typical), otherwise pick the first non-name/value
-        # column (covers ``x`` / other user-renamed Map indices).
-        extra = [c for c in cols if c not in ("name", "value")]
-        period_col = "period" if "period" in extra else (extra[0] if extra else None)
-        if period_col is not None:
-            # Branch periods never carry their own row; inherit the
-            # anchor's (no-op outside a stochastic load, and a no-op on
-            # the null-index / scalar rows — ``inherit_anchor_period``
-            # never joins a null period).
-            df = inherit_active_branch_periods(
-                df, group_keys=("name",), period_col=period_col)
-            # Per-ROW scalar detection — see the matching helper in
-            # ``_lifetime_inputs._per_entity_param_lf`` for the full rationale.
-            # A constant ``existing`` (etc.) stored in an entity class
-            # that ALSO carries period-Map values for sibling entities
-            # surfaces with a NULL index (``x = null``).  That row must
-            # broadcast across the period universe (``is_scalar=True``),
-            # not be emitted as an explicit ``(e, d=null)`` row that
-            # never joins the period grid and silently zeroes out.
-            parts.append(df.lazy().select(
-                alias_to_axis("name", "e"),
-                alias_to_axis(period_col, "d"),
-                pl.col("value").cast(pl.Float64, strict=False),
-                pl.col(period_col).is_null().alias("is_scalar"),
-            ))
-        else:
-            parts.append(df.lazy().select(
-                alias_to_axis("name", "e"),
-                pl.lit(None, dtype=schema_dtype(_enums, "d")).alias("d"),
-                pl.col("value").cast(pl.Float64, strict=False),
-                pl.lit(True).alias("is_scalar"),
-            ))
-    if not parts:
-        return pl.LazyFrame(schema={
-            "e": schema_dtype(_enums, "e"),
-            "d": schema_dtype(_enums, "d"),
-            "value": pl.Float64, "is_scalar": pl.Boolean,
-        })
-    return pl.concat(parts, how="vertical")
-
-
 def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | None") -> None:
     """Raise :class:`FlexToolConfigError` when a per-period ``existing`` (unit, connection) or
     ``number_of_existing_storages`` (storage: the map the storage view copies to its node or internal parts) leaves
@@ -269,44 +199,6 @@ def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | No
     for (entity_class, parameter_name), found in sorted(problems.items()):
         _raise_period_coverage([(name, missing, []) for name, missing in sorted(found.items())],
                                entity_class=entity_class, parameter_name=parameter_name, need=need)
-
-
-def _resolve_per_period_lf(per_param: pl.LazyFrame,
-                              ed_lf: pl.LazyFrame,
-                              fill: float = 0.0,
-                              ) -> pl.LazyFrame:
-    """Resolve ``pdX[e, param, d]`` cascade in lazy form.
-
-    Mirror of :func:`._lifetime_inputs._resolve_per_period_lf`.
-    """
-    # Align ``per_param``'s ``e`` / ``d`` dtypes to ``ed_lf``'s before
-    # joining — ``per_param`` was built from a String-typed CSV read
-    # while ``ed_lf`` may now carry Enum-cast columns.
-    ed_schema = ed_lf.collect_schema()
-    e_dt = ed_schema.get("e", pl.Utf8)
-    d_dt = ed_schema.get("d", pl.Utf8)
-    if e_dt != pl.Utf8 or d_dt != pl.Utf8:
-        per_param = per_param.with_columns(
-            pl.col("e").cast(e_dt, strict=False),
-            pl.col("d").cast(d_dt, strict=False),
-        )
-    explicit = (per_param
-                  .filter(~pl.col("is_scalar"))
-                  .select("e", "d", pl.col("value").alias("v_explicit")))
-    scalar = (per_param
-                .filter(pl.col("is_scalar"))
-                .select("e", pl.col("value").alias("v_scalar")))
-    return (ed_lf
-              .join(explicit, on=["e", "d"], how="left")
-              .join(scalar, on="e", how="left")
-              .with_columns(
-                  value=pl.coalesce(
-                      pl.col("v_explicit"),
-                      pl.col("v_scalar"),
-                      pl.lit(fill, dtype=pl.Float64),
-                  ),
-              )
-              .drop("v_explicit", "v_scalar"))
 
 
 # ---------------------------------------------------------------------------

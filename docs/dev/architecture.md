@@ -494,8 +494,7 @@ fraction (caps continuous online below 1; forbids integer online entirely).
   (`_ed_explicit_period_param`, `_per_solve_sets`);
 - per-row scalar detection — treat any single non-`name`/`value` column as the period dim and classify
   scalar-vs-map by that column's *per-row* null-ness, so a constant value sharing a class with period-Map siblings
-  (surfaces as `x = null`) broadcasts instead of zeroing (`_per_entity_param_lf` in both the `existing` and `npv`
-  mirrors).
+  (surfaces as `x = null`) broadcasts instead of zeroing (`params/_lifetime_inputs._per_entity_param_lf`).
 
 **Coverage** (`tests/engine/test_silent_default_index_pdt.py`):
 

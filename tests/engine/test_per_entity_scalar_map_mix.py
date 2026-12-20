@@ -20,8 +20,6 @@ explicit ``(e, d=null)`` row that never joined the period grid and was
 silently filled with 0 — surfacing downstream as a zeroed-out existing
 capacity (e.g. negative VRE curtailment = ``potential - flow`` with
 ``potential`` computed from a 0 capacity).
-
-Both mirror implementations of the helper are covered.
 """
 from __future__ import annotations
 
@@ -48,12 +46,11 @@ def _mixed_existing_source():
     return InMemoryReader(entities, {("unit", "existing"): frame})
 
 
-@pytest.mark.parametrize("module", [de, dn], ids=["derived_existing", "lifetime_inputs"])
-def test_null_index_row_is_scalar(module):
+def test_null_index_row_is_scalar():
     """A null-index row must be flagged ``is_scalar=True``; the Map rows
     must stay ``is_scalar=False`` with their explicit period."""
     src = _mixed_existing_source()
-    out = module._per_entity_param_lf(src, "existing").collect()
+    out = dn._per_entity_param_lf(src, "existing").collect()
 
     scalar_row = out.filter(pl.col("e") == "wind_scalar")
     assert scalar_row.height == 1
@@ -67,13 +64,12 @@ def test_null_index_row_is_scalar(module):
     assert set(map_rows["d"].to_list()) == {"p2024", "p2025", "p2026"}
 
 
-@pytest.mark.parametrize("module", [de, dn], ids=["derived_existing", "lifetime_inputs"])
-def test_scalar_broadcasts_across_period_grid(module):
+def test_scalar_broadcasts_across_period_grid():
     """The scalar must resolve to its constant value at EVERY period in
     the grid, not be zero-filled.  This is the load-bearing assertion:
     the bug zeroed ``wind_scalar`` at every period."""
     src = _mixed_existing_source()
-    per = module._per_entity_param_lf(src, "existing")
+    per = dn._per_entity_param_lf(src, "existing")
 
     grid = pl.LazyFrame(
         {
@@ -81,7 +77,7 @@ def test_scalar_broadcasts_across_period_grid(module):
             "d": ["p2025", "p2026", "p2025", "p2026"],
         }
     )
-    resolved = module._resolve_per_period_lf(per, grid, fill=0.0).collect()
+    resolved = dn._resolve_per_period_lf(per, grid, fill=0.0).collect()
 
     scalar_res = resolved.filter(pl.col("e") == "wind_scalar").sort("d")
     assert scalar_res["value"].to_list() == pytest.approx([31.5, 31.5])
