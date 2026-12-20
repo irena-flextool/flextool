@@ -73,90 +73,14 @@ from flextool.engine.preprocess.emit._vectorize import (
 # ---------------------------------------------------------------------------
 
 def derive_pdtProcess(input_dir: Path, solve_data_dir: Path,
-                       *,
-                       provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdtProcess`` frame.
-
-    Columns: ``process, param, period, time, value`` — all ``Utf8``
-    (value cells are ``repr(v)`` so int/float distinction round-trips
-    byte-identically to the legacy ``f",{repr(v)}\\n"`` emit).
-
-    Domain: ``process_TimeParam_in_use × steps_in_use`` (dense; the
-    sparse-emit optimisation from
-    ``specs/sparse_writer_lessons_for_engine_polars.md`` §1 is NOT
-    applied — preserving byte-parity with the legacy writer is the
-    Phase E-b gate).
-
-    Consumer besides the seeds: the DB-direct readers take the values of entities authoring a
-    stochastic-time map from this frame (``_param_shapes.STOCHASTIC_TIME_PARAMS``), so it stays emitted
-    while that registry names it, even once the seeds are retired.
-    """
-    lookup = PdtLookup(
-        pbt_csv=solve_data_dir / "pbt_process.csv",
-        pd_csv=input_dir / "pd_process.csv",
-        pt_csv=solve_data_dir / "pt_process.csv",
-        p_csv=input_dir / "p_process.csv",
-        period_time_first_csv=solve_data_dir / "first_timesteps.csv",
-        solve_branch_csv=solve_data_dir / "solve_branch__time_branch.csv",
-        period_branch_csv=solve_data_dir / "period__branch.csv",
-        group_entity_csv=input_dir / "group__process.csv",
-        group_stochastic_csv=input_dir / "groupIncludeStochastics.csv",
-        param_def1=PROCESS_PARAM_DEF1,
-        pdt_csv=solve_data_dir / "pdt_process.csv",
-        provider=provider,
-    )
-    domain = _read_pairs(
-        solve_data_dir / "process_TimeParam_in_use.csv", provider=provider,
-    )
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    n = len(domain) * len(dt)
-    processes: list[str] = [""] * n
-    params: list[str] = [""] * n
-    periods: list[str] = [""] * n
-    times: list[str] = [""] * n
-    values: list[str] = [""] * n
-    i = 0
-    for (p, param) in domain:
-        for (d, t) in dt:
-            v = lookup.get(p, param, d, t)
-            processes[i] = p
-            params[i] = param
-            periods[i] = d
-            times[i] = t
-            values[i] = repr(v)
-            i += 1
-    return pl.DataFrame(
-        {
-            "process": processes,
-            "param": params,
-            "period": periods,
-            "time": times,
-            "value": values,
-        },
-        schema={
-            "process": pl.Utf8,
-            "param": pl.Utf8,
-            "period": pl.Utf8,
-            "time": pl.Utf8,
-            "value": pl.Utf8,
-        },
-    )
-
-
-def derive_pdtProcess_vectorized(input_dir: Path, solve_data_dir: Path,
                                   *,
                                   provider: "object | None" = None,
                                   engine: str = "eager") -> pl.DataFrame:
-    """Vectorized ``pdtProcess`` derive — byte-parity with the legacy.
+    """Materialise the ``pdtProcess`` frame.
 
-    Replaces the per-cell ``PdtLookup.get`` loop in
-    :func:`derive_pdtProcess` with vectorized polars (left-joins +
-    ``coalesce`` in cascade-priority order + the group-by-sum folds),
-    still per roll over the roll's own window.  Output is byte-identical
-    to :func:`derive_pdtProcess`: columns ``process, param, period,
-    time, value`` all ``Utf8``, entity-major row order, ``repr(v)``
-    value cells.
+    The ``PdtLookup`` cascade as vectorized polars (left-joins + ``coalesce`` in cascade-priority order + the
+    group-by-sum folds), per roll over the roll's own window.  Columns ``process, param, period, time, value``, all
+    ``Utf8``; entity-major row order; ``repr(v)`` value cells.
 
     Cascade (``PdtLookup`` 7-branch, period-first):
     fold(branch1 stoch + branch2 parent) → ``pd`` → ``pt`` → ``p`` →
@@ -242,7 +166,7 @@ def emit_pdtProcess(input_dir: Path, solve_data_dir: Path,
                      *, provider) -> None:
     """Emit ``pdtProcess`` to the Provider."""
     _emit(provider, "solve_data/pdtProcess.csv",
-          derive_pdtProcess_vectorized(
+          derive_pdtProcess(
               input_dir, solve_data_dir, provider=provider))
 
 
@@ -251,87 +175,14 @@ def emit_pdtProcess(input_dir: Path, solve_data_dir: Path,
 # ---------------------------------------------------------------------------
 
 def derive_pdtNode(input_dir: Path, solve_data_dir: Path,
-                    *,
-                    provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdtNode`` frame.
-
-    Columns: ``node, param, period, time, value`` — all ``Utf8``.
-    Domain: ``node__TimeParam_in_use × steps_in_use``.
-
-    Consumer besides the seeds: the DB-direct readers take the values of entities authoring a
-    stochastic-time map from this frame (``_param_shapes.STOCHASTIC_TIME_PARAMS``), so it stays emitted
-    while that registry names it, even once the seeds are retired.
-    """
-    lookup = PdtLookup(
-        pbt_csv=solve_data_dir / "pbt_node.csv",
-        pd_csv=input_dir / "pd_node.csv",
-        pt_csv=solve_data_dir / "pt_node.csv",
-        p_csv=input_dir / "p_node.csv",
-        period_time_first_csv=solve_data_dir / "first_timesteps.csv",
-        solve_branch_csv=solve_data_dir / "solve_branch__time_branch.csv",
-        period_branch_csv=solve_data_dir / "period__branch.csv",
-        group_entity_csv=input_dir / "group__node.csv",
-        group_stochastic_csv=input_dir / "groupIncludeStochastics.csv",
-        param_def1=NODE_PARAM_DEF1,
-        pdt_csv=solve_data_dir / "pdt_node.csv",
-        time_first_priority=True,
-        class_default_values=read_class_defaults(
-            input_dir / "default_values.csv", "node", provider=provider,
-        ),
-        provider=provider,
-    )
-    domain = _read_pairs(
-        solve_data_dir / "node__TimeParam_in_use.csv", provider=provider,
-    )
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    n = len(domain) * len(dt)
-    nodes: list[str] = [""] * n
-    params: list[str] = [""] * n
-    periods: list[str] = [""] * n
-    times: list[str] = [""] * n
-    values: list[str] = [""] * n
-    i = 0
-    for (nd, param) in domain:
-        for (d, t) in dt:
-            v = lookup.get(nd, param, d, t)
-            nodes[i] = nd
-            params[i] = param
-            periods[i] = d
-            times[i] = t
-            values[i] = repr(v)
-            i += 1
-    return pl.DataFrame(
-        {
-            "node": nodes,
-            "param": params,
-            "period": periods,
-            "time": times,
-            "value": values,
-        },
-        schema={
-            "node": pl.Utf8,
-            "param": pl.Utf8,
-            "period": pl.Utf8,
-            "time": pl.Utf8,
-            "value": pl.Utf8,
-        },
-    )
-
-
-def derive_pdtNode_vectorized(input_dir: Path, solve_data_dir: Path,
                               *,
                               provider: "object | None" = None,
                               engine: str = "eager") -> pl.DataFrame:
-    """Vectorized ``pdtNode`` derive — byte-parity with the legacy.
+    """Materialise the ``pdtNode`` frame.
 
-    Replaces the per-cell ``PdtLookup.get`` loop in
-    :func:`derive_pdtNode` with vectorized polars (left-joins +
-    ``coalesce`` in cascade-priority order + the group-by-sum folds),
-    still per roll over the roll's own window.  Output is byte-identical
-    to :func:`derive_pdtNode`: columns ``node, param, period, time,
-    value`` all ``Utf8``, entity-major row order, ``repr(v)`` value
-    cells.
+    The ``PdtLookup`` cascade as vectorized polars (left-joins + ``coalesce`` in cascade-priority order + the
+    group-by-sum folds), per roll over the roll's own window.  Columns ``node, param, period, time, value``, all
+    ``Utf8``; entity-major row order; ``repr(v)`` value cells.
 
     Cascade (``PdtLookup`` 9-branch, **time-first** —
     ``time_first_priority=True`` ⇒ ``pt`` BEFORE ``pd``):
@@ -450,7 +301,7 @@ def emit_pdtNode(input_dir: Path, solve_data_dir: Path,
                   *, provider) -> None:
     """Emit ``pdtNode`` to the Provider."""
     _emit(provider, "solve_data/pdtNode.csv",
-          derive_pdtNode_vectorized(
+          derive_pdtNode(
               input_dir, solve_data_dir, provider=provider))
 
 
@@ -473,85 +324,13 @@ def _derive_pdtProcess_side(
     dt_csv: Path,
     side_col: str,
     provider: "object | None" = None,
-) -> pl.DataFrame:
-    lookup = PdtLookupPerSide(
-        pbt_csv=pbt_csv,
-        pd_csv=pd_csv,
-        pt_csv=pt_csv,
-        p_csv=p_csv,
-        period_time_first_csv=period_time_first_csv,
-        solve_branch_csv=solve_branch_csv,
-        period_branch_csv=period_branch_csv,
-        group_process_csv=group_process_csv,
-        group_stochastic_csv=group_stochastic_csv,
-        provider=provider,
-    )
-    domain = _read_triples(domain_csv, provider=provider)
-    dt = _read_pairs(dt_csv, provider=provider)
-
-    n = len(domain) * len(dt)
-    processes: list[str] = [""] * n
-    sides: list[str] = [""] * n
-    params: list[str] = [""] * n
-    periods: list[str] = [""] * n
-    times: list[str] = [""] * n
-    values: list[str] = [""] * n
-    i = 0
-    for (p, side, param) in domain:
-        for (d, t) in dt:
-            v = lookup.get(p, side, param, d, t)
-            processes[i] = p
-            sides[i] = side
-            params[i] = param
-            periods[i] = d
-            times[i] = t
-            values[i] = repr(v)
-            i += 1
-    return pl.DataFrame(
-        {
-            "process": processes,
-            side_col: sides,
-            "param": params,
-            "period": periods,
-            "time": times,
-            "value": values,
-        },
-        schema={
-            "process": pl.Utf8,
-            side_col: pl.Utf8,
-            "param": pl.Utf8,
-            "period": pl.Utf8,
-            "time": pl.Utf8,
-            "value": pl.Utf8,
-        },
-    )
-
-
-def _derive_pdtProcess_side_vectorized(
-    *,
-    pbt_csv: Path,
-    pd_csv: Path,
-    pt_csv: Path,
-    p_csv: Path,
-    period_time_first_csv: Path,
-    solve_branch_csv: Path,
-    period_branch_csv: Path,
-    group_process_csv: Path,
-    group_stochastic_csv: Path,
-    domain_csv: Path,
-    dt_csv: Path,
-    side_col: str,
-    provider: "object | None" = None,
     engine: str = "eager",
 ) -> pl.DataFrame:
-    """Vectorized per-side derive — byte-parity with ``_derive_pdtProcess_side``.
+    """The per-side frame of :func:`derive_pdtProcess_source` / :func:`derive_pdtProcess_sink`.
 
-    Replaces the per-cell ``PdtLookupPerSide.get`` loop with vectorized
-    polars (left-joins + ``coalesce`` in cascade-priority order + the
-    group-by-sum folds), still per roll over the roll's own window.
-    Output is byte-identical to :func:`_derive_pdtProcess_side`: columns
-    ``process, <side_col>, param, period, time, value`` all ``Utf8``,
-    entity-major row order, ``repr(v)`` value cells.
+    The ``PdtLookupPerSide`` cascade as vectorized polars (left-joins + ``coalesce`` in cascade-priority order + the
+    group-by-sum folds), per roll over the roll's own window.  Columns ``process, <side_col>, param, period, time,
+    value``, all ``Utf8``; entity-major row order; ``repr(v)`` value cells.
 
     Cascade (``PdtLookupPerSide`` 6-branch, period-first; NO def1 / NO
     class-default):
@@ -668,28 +447,11 @@ def derive_pdtProcess_source(
 
 
 def emit_pdtProcess_source(input_dir: Path, solve_data_dir: Path,
-                            *, provider) -> None:
+                          *, provider) -> None:
     """Emit ``pdtProcess_source`` to the Provider."""
-    _emit(
-        provider, "solve_data/pdtProcess_source.csv",
-        _derive_pdtProcess_side_vectorized(
-            pbt_csv=solve_data_dir / "pbt_process_source.csv",
-            pd_csv=input_dir / "pd_process_source.csv",
-            pt_csv=solve_data_dir / "pt_process_source.csv",
-            p_csv=input_dir / "p_process_source.csv",
-            period_time_first_csv=solve_data_dir / "first_timesteps.csv",
-            solve_branch_csv=solve_data_dir / "solve_branch__time_branch.csv",
-            period_branch_csv=solve_data_dir / "period__branch.csv",
-            group_process_csv=input_dir / "group__process.csv",
-            group_stochastic_csv=input_dir / "groupIncludeStochastics.csv",
-            domain_csv=(
-                solve_data_dir
-                / "process_source_sourceSinkTimeParam_in_use.csv"),
-            dt_csv=solve_data_dir / "steps_in_use.csv",
-            side_col="source",
-            provider=provider,
-        ),
-    )
+    _emit(provider, "solve_data/pdtProcess_source.csv",
+          derive_pdtProcess_source(input_dir, solve_data_dir, provider=provider))
+
 
 
 def derive_pdtProcess_sink(
@@ -726,23 +488,5 @@ def derive_pdtProcess_sink(
 def emit_pdtProcess_sink(input_dir: Path, solve_data_dir: Path,
                           *, provider) -> None:
     """Emit ``pdtProcess_sink`` to the Provider."""
-    _emit(
-        provider, "solve_data/pdtProcess_sink.csv",
-        _derive_pdtProcess_side_vectorized(
-            pbt_csv=solve_data_dir / "pbt_process_sink.csv",
-            pd_csv=input_dir / "pd_process_sink.csv",
-            pt_csv=solve_data_dir / "pt_process_sink.csv",
-            p_csv=input_dir / "p_process_sink.csv",
-            period_time_first_csv=solve_data_dir / "first_timesteps.csv",
-            solve_branch_csv=solve_data_dir / "solve_branch__time_branch.csv",
-            period_branch_csv=solve_data_dir / "period__branch.csv",
-            group_process_csv=input_dir / "group__process.csv",
-            group_stochastic_csv=input_dir / "groupIncludeStochastics.csv",
-            domain_csv=(
-                solve_data_dir
-                / "process_sink_sourceSinkTimeParam_in_use.csv"),
-            dt_csv=solve_data_dir / "steps_in_use.csv",
-            side_col="sink",
-            provider=provider,
-        ),
-    )
+    _emit(provider, "solve_data/pdtProcess_sink.csv",
+          derive_pdtProcess_sink(input_dir, solve_data_dir, provider=provider))

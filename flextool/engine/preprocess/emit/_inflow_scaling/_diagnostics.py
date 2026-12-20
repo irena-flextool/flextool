@@ -39,8 +39,7 @@ _SCALING_METHODS = (
 #
 # ``f == 1.0`` exactly when the weights are uniform/absent (``w ≡ 1.0``).
 # This is a PURE diagnostic: it never enters the LP and is NOT added to the
-# scaling frames returned by ``_compute_inflow_scaling_frames*`` (the parity
-# gate asserts those return EXACTLY the 5 consumed keys).  It is emitted as a
+# scaling frames returned by ``_compute_inflow_scaling_frames`` (EXACTLY the 5 consumed keys).  It is emitted as a
 # standalone ``solve_data/inflow_scaling_diagnostics.csv`` frame on the
 # Provider (surfaced by ``--csv-dump`` like the other solve_data artifacts),
 # and a WARNING is logged for any (n, d) whose timeset carries non-uniform

@@ -966,7 +966,7 @@ def _record_lp_values(provider: "object | None", values: "Param | None") -> None
     """Put the cascade's values ``values`` (f, d, t) into the Provider's emitted ``solve_data/pdtProfile`` frame
     (profile, period, time, value; Utf8), so the frame — what ``--csv-dump`` writes — shows the values the LP uses.
 
-    The emitted frame (``emit._period_params.derive_pdtProfile_vectorized``) folds only the stochastic, time and
+    The emitted frame (``emit._period_params.derive_pdtProfile``) folds only the stochastic, time and
     scalar tiers: a period map, a map without an index name keyed by periods and a period x time map are 0 there.
     Its rows (every profile × the solve's steps) and order are kept; a row the cascade does not resolve keeps its
     value (the zero tier)."""

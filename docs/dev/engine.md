@@ -751,7 +751,7 @@ the result in as one more candidate column. Then `coalesce_value`
 picks the first non-null candidate across the cascade branches in
 priority order, and `collect_value_frame` collects the graph to a
 single Float64 value column, sorts by the order keys, and renders each
-value to a string. `derive_pdtProcess_vectorized` in
+value to a string. `derive_pdtProcess` in
 `_pdt_params.py` is a representative example, and `emit_pdtProcess`
 simply publishes its output to the Provider.
 
@@ -769,10 +769,11 @@ Rules that keep the rendered output exact:
   many lookup rows). Always lift from the dict.
 - **Preserve order.** Keep the domain / period order of the source lists
   (don't `.unique()` them) and sort on the `__eo` / `__to` keys.
-- **Parity gate.** Every heavy derive has a
-  `tests/engine/test_vectorize_<family>_parity.py` against a reference
-  implementation: Tier A `.equals` for pure lookup / coalesce families,
-  Tier B `rtol≈1e-12` (both sides parsed back to float) for many-term sums.
+- **Guards.** Each derive has one implementation.  A refactor proves a
+  byte-identical LP with `tools/lp_snapshot.py`; behaviour is pinned by
+  the scenario goldens (`tests/expected/`) and by the hand-derived tests
+  of each family (`tests/engine/test_emit_<family>.py`: small in-memory
+  Providers, expected values written in the test).
 
 The time-series sources of the folds (`pt_*`, `pbt_*`, `pdt_process`,
 `pdt_node`, `pdt_energy_margin_adder`, and `pd_energy_margin_adder`, passed
@@ -780,8 +781,7 @@ through verbatim) are read from `solve_data/`, never from `input/`:
 `create_averaged_timeseries` writes them there, combined to the solve's
 steps when the solve has `new_stepduration` (architecture.md
 [Solve-step aggregation](architecture.md#solve-step-aggregation-new_stepduration-of-a-solve))
-and verbatim otherwise. A derive and its `_vectorized` twin switch a
-source in the same commit, and their parity fixtures seed the
+and verbatim otherwise; the hand-derived tests of a family seed the
 `solve_data/` key. The `input/pt_node_inflow` reads of the peak scaling
 stay on `input/`: `peak_inflow` is per original step; so does the
 `input/pbt_node_inflow` read of the inflow-scaling checks, which takes

@@ -846,7 +846,7 @@ def inherit_pd_branch_periods(pd: dict, pe_for_d: "dict[str, list[str]]", *,
 
     Returns ``pd`` itself when nothing is added (deterministic solves: every pair is a self row; no
     polars frame is built then).  Otherwise a new dict: the authored entries first, the inherited
-    ones after.  Both the legacy loops and their vectorized twins read the result.
+    ones after.
     """
     periods = set(periods)
     candidates = sorted({(a, br) for br, anchors in pe_for_d.items() if br in periods

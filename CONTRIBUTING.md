@@ -341,7 +341,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 
 - **Focused changes** — one feature, one bug fix, or one refactoring per PR. Don't mix unrelated changes.
 - **Tests** — add or update tests for any new or changed functionality. If you're fixing a bug, add a test that would have caught it.
-- **Vectorized derive parity** — a changed heavy derive in `flextool/engine/preprocess/emit/` keeps its `tests/engine/test_vectorize_<family>_parity.py` gate green (Tier A / Tier B, [engine.md "Vectorized per-roll emit"](docs/dev/engine.md#vectorized-per-roll-emit)); run it in the inner loop.
+- **Emit changes** — a changed derive in `flextool/engine/preprocess/emit/` keeps its hand-derived tests (`tests/engine/test_emit_<family>.py`) green and, for a refactor, a byte-identical `tools/lp_snapshot.py` ([engine.md "Vectorized per-roll emit"](docs/dev/engine.md#vectorized-per-roll-emit)).
 - **Updated golden files** — if your change affects solver outputs, regenerate the affected golden files and include them in the PR.
 - **Updated master template** — if your change modifies the database schema, include the regenerated `schemas/spinedb_schema.json`.
 - **Clear description** — explain what the PR does and why. Reference any related issues.
@@ -358,7 +358,7 @@ The user docs live in `docs/` and are built with MkDocs Material (`mkdocs build 
 - [ ] Any parameter broadcast over `(d,t)` goes through `_param_shapes` (`resolve_param_shape` / `broadcast_to_period_time` / `promote_param_to_dt`), never column-name axis detection — see [architecture.md "Parameter shapes & (d,t) broadcasting"](docs/dev/architecture.md#parameter-shapes-dt-broadcasting).
 - [ ] New / changed tests build their DB from JSON or schema under `tmp_path` (no checked-in `.sqlite` dependency).
 - [ ] The CSV dump writers (`dump_csvs`, `snapshot_processed_inputs`) are supported; `flextool/engine/_csv_reload/` (CSV reload, offline outputs) is not kept in sync — do not update it or its `tests/csv_reload/` unless you need the reload, and never import it from outside the package.
-- [ ] A changed heavy `preprocess/emit/` derive is gated by its `tests/engine/test_vectorize_<family>_parity.py` test (see "What a PR Should Contain").
+- [ ] A changed `preprocess/emit/` derive has a hand-derived test of the changed branch; a refactor shows a byte-identical `tools/lp_snapshot.py` (see "What a PR Should Contain").
 
 ### Review Process
 

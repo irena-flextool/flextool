@@ -13,7 +13,7 @@ Output CSVs (5 emitted — the 5 with a downstream consumer):
 These feed ``derive_pdtNodeInflow``.
 
 One further standalone diagnostic CSV is emitted alongside (NOT part of
-the parity-gated 5, no LP consumer):
+the consumed 5, no LP consumer):
 
 * ``inflow_scaling_diagnostics.csv`` — (node, period, inflow_method,
   annual_flow, f, level_shift_pct), the Part-B annualisation-divergence
@@ -25,9 +25,7 @@ The 9 internal middle parameters that used to be emitted as scratch CSVs
 ``new_peak_divided_by_old_peak``, ``new_peak_inflow_sum``,
 ``new_old_multiplier`` — have NO external consumer (all internal middle
 parameters); they are computed in-memory where still needed to feed the 5
-consumed outputs, but no longer written.  The legacy oracle
-``_compute_inflow_scaling_frames`` still materialises all 14 as the
-independent parity reference for the 5 consumed outputs.
+consumed outputs, but no longer written.
 
 Reuse note (Phase 2 sub-dispatch 4 brief)
 -----------------------------------------
@@ -50,8 +48,7 @@ parity with the legacy emitter.
 
 Modules:
 
-* ``_frames`` — the row-wise oracle ``_compute_inflow_scaling_frames``, its vectorized twin and
-  ``emit_node_inflow_scaling_params``.
+* ``_frames`` — ``_compute_inflow_scaling_frames`` and ``emit_node_inflow_scaling_params``.
 * ``_diagnostics`` — the ``f`` annualisation-divergence diagnostic.
 """
 from __future__ import annotations
@@ -59,13 +56,11 @@ from __future__ import annotations
 from flextool.engine.preprocess.emit._inflow_scaling._diagnostics import _compute_inflow_scaling_diagnostics
 from flextool.engine.preprocess.emit._inflow_scaling._frames import (
     _compute_inflow_scaling_frames,
-    _compute_inflow_scaling_frames_vectorized,
     emit_node_inflow_scaling_params,
 )
 
 __all__ = [
     "_compute_inflow_scaling_diagnostics",
     "_compute_inflow_scaling_frames",
-    "_compute_inflow_scaling_frames_vectorized",
     "emit_node_inflow_scaling_params",
 ]

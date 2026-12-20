@@ -24,7 +24,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import _emit, _provider_key
-from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow_vectorized
+from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow
 
 PEAK_DEMAND = "solve_data/pdGroup_peak_demand.csv"
 
@@ -180,7 +180,7 @@ def derive_capacity_margin_peak(input_dir: Path, solve_data_dir: Path, *, provid
     times = sorted({t for _d, t in steps})
     pt_inflow = {(n, t): explicit.get((n, t), constant.get(n, 0.0)) for n in nodes for t in times}
 
-    inflow = derive_pdtNodeInflow_vectorized(
+    inflow = derive_pdtNodeInflow(
         input_dir, solve_data_dir, provider=provider, steps=steps, pt_inflow=pt_inflow,
         pbt_path=input_dir / "pbt_node_inflow.csv", per_original_step=True)
     if inflow is None or inflow.height == 0:

@@ -33,10 +33,7 @@ import spinedb_api as api
 import flextool
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-from flextool.engine.preprocess.emit._period_params import (
-    derive_pdtNodeInflow,
-    derive_pdtNodeInflow_vectorized,
-)
+from flextool.engine.preprocess.emit._period_params import derive_pdtNodeInflow
 from flextool.engine.preprocess.emit._pdt_lookup import FanStarts, ts_tiers
 from flextool.engine.preprocess.emit._reserve_sets import derive_pdtReserve_upDown_group
 from flextool.engine.preprocess.emit._solve_writers import (
@@ -624,7 +621,7 @@ def _fan_provider(pbt_name: str, pbt: pl.DataFrame, extra: "dict[str, pl.DataFra
 
 
 def test_inflow_partial_branch_coverage_is_an_error(tmp_path) -> None:
-    """A stochastic inflow authoring only branch high of the fan is an input error, in both inflow twins."""
+    """A stochastic inflow authoring only branch high of the fan is an input error."""
     pbt = pl.DataFrame({"node": ["s", "s"], "branch": ["high", "high"], "time_start": ["t1", "t1"],
                         "time": ["t1", "t5"], "value": [-1.0, -2.0]})
     provider = _fan_provider("pbt_node_inflow", pbt, {
@@ -633,13 +630,12 @@ def test_inflow_partial_branch_coverage_is_an_error(tmp_path) -> None:
         "input/groupIncludeStochastics": pl.DataFrame({"group": ["g"]}),
         "solve_data/node__inflow_method": pl.DataFrame({"node": ["s"], "method": ["use_original"]}),
     })
-    for derive in (derive_pdtNodeInflow, derive_pdtNodeInflow_vectorized):
-        with pytest.raises(FlexToolConfigError, match=r"node 's', parameter 'inflow'.*missing \['low'\]"):
-            derive(tmp_path / "input", tmp_path / "solve_data", provider=provider)
+    with pytest.raises(FlexToolConfigError, match=r"node 's', parameter 'inflow'.*missing \['low'\]"):
+        derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
 
 
-def test_inflow_fan_start_fold_in_both_twins(tmp_path) -> None:
-    """The fan-start fallback of the inflow fold, both twins: p2_high reads high's t1 forecast at t5 (-2.0),
+def test_inflow_fan_start_fold(tmp_path) -> None:
+    """The fan-start fallback of the inflow fold: p2_high reads high's t1 forecast at t5 (-2.0),
     p2_low low's (-1.0)."""
     pbt = pl.DataFrame({"node": ["s"] * 4, "branch": ["high", "high", "low", "low"],
                         "time_start": ["t1"] * 4, "time": ["t1", "t5", "t1", "t5"],
@@ -650,10 +646,8 @@ def test_inflow_fan_start_fold_in_both_twins(tmp_path) -> None:
         "input/groupIncludeStochastics": pl.DataFrame({"group": ["g"]}),
         "solve_data/node__inflow_method": pl.DataFrame({"node": ["s"], "method": ["use_original"]}),
     })
-    legacy = derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
-    vec = derive_pdtNodeInflow_vectorized(tmp_path / "input", tmp_path / "solve_data", provider=provider)
-    assert vec.equals(legacy)
-    got = {(d, t): float(v) for _n, d, t, v in legacy.iter_rows()}
+    df = derive_pdtNodeInflow(tmp_path / "input", tmp_path / "solve_data", provider=provider)
+    got = {(d, t): float(v) for _n, d, t, v in df.iter_rows()}
     assert got == {("p1_high", "t1"): -1.0, ("p1_low", "t1"): -0.5, ("p2_high", "t5"): -2.0,
                    ("p2_low", "t5"): -1.0}
 

@@ -1,4 +1,4 @@
-"""The entity-period parameters: the ``varCost`` pair and the ``pssdt_varCost`` filters (row-wise and vectorized),
+"""The entity-period parameters: the ``varCost`` pair and the ``pssdt_varCost`` filters,
 and the ``ed_*_period`` / ``ed_cumulative_*`` limits.
 """
 from __future__ import annotations
@@ -58,84 +58,9 @@ def _read_pdt_at_param(path: Path, param_col: int, param_value: str,
 
 def _derive_varCost_pair(
     input_dir: Path, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Build both ``pdtProcess__source__sink__dt_varCost`` frames in one
-    pass — the basic and ``_alwaysProcess`` variants share the same
-    OOC dictionaries / proc_src / proc_snk lookups.
-    """
-    pdt = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess.csv",
-        param_col=1, param_value="other_operational_cost",
-        key_cols=(0, 2, 3), val_col=4,
-        provider=provider,
-    )  # (process, period, time) → value
-    pdt_src = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess_source.csv",
-        param_col=2, param_value="other_operational_cost",
-        key_cols=(0, 1, 3, 4), val_col=5,
-        provider=provider,
-    )  # (process, source, period, time) → value
-    pdt_snk = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess_sink.csv",
-        param_col=2, param_value="other_operational_cost",
-        key_cols=(0, 1, 3, 4), val_col=5,
-        provider=provider,
-    )  # (process, sink, period, time) → value
-    proc_src = frozenset(
-        _read_pairs(input_dir / "process__source.csv", provider=provider)
-    )
-    proc_snk = frozenset(
-        _read_pairs(input_dir / "process__sink.csv", provider=provider)
-    )
-    pss = _read_triples(
-        solve_data_dir / "process_source_sink.csv", provider=provider,
-    )
-    pss_always = _read_triples(
-        solve_data_dir / "process_source_sink_alwaysProcess.csv",
-        provider=provider,
-    )
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    def _build(rows_iter: list[tuple[str, str, str]],
-               always: bool) -> pl.DataFrame:
-        p_col: list[str] = []
-        s_col: list[str] = []
-        k_col: list[str] = []
-        d_col: list[str] = []
-        t_col: list[str] = []
-        v_col: list[str] = []
-        for (p, src, snk) in rows_iter:
-            for (d, t) in dt:
-                v = 0.0
-                if (p, src) in proc_src:
-                    v += pdt_src.get((p, src, d, t), 0.0)
-                if (p, snk) in proc_snk:
-                    v += pdt_snk.get((p, snk, d, t), 0.0)
-                if always:
-                    if (p, snk) in proc_snk or (p, snk) in proc_src:
-                        v += pdt.get((p, d, t), 0.0)
-                else:
-                    v += pdt.get((p, d, t), 0.0)
-                p_col.append(p)
-                s_col.append(src)
-                k_col.append(snk)
-                d_col.append(d)
-                t_col.append(t)
-                v_col.append(repr(v))
-        return _utf8_frame({
-            "process": p_col, "source": s_col, "sink": k_col,
-            "period": d_col, "time": t_col, "value": v_col,
-        })
-
-    return _build(pss, always=False), _build(pss_always, always=True)
-
-
-def _derive_varCost_pair_vectorized(
-    input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None, engine: str = "eager",
 ) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Vectorized twin of :func:`_derive_varCost_pair` (design §5 / S7).
+    """The ``pdtProcess__source__sink__dt_varCost`` pair (basic and ``_alwaysProcess``).
 
     Both the ``basic`` and ``_alwaysProcess`` variants are a
     membership-GATED SUM of three terms — NOT a coalesce cascade:
@@ -149,16 +74,13 @@ def _derive_varCost_pair_vectorized(
 
     Reproduced per cell as ``build_entity_dt_grid`` ⨯ membership/value
     left-joins ⨯ ``fill_null(0.0)`` ⨯ a fixed-order ``src + snk + pdt``
-    add, then a SIGNED-ZERO normalization (critique D1): the legacy
-    accumulator seeds ``v = 0.0`` so ``0.0 + (-0.0)`` already kills the
-    sign on the first add → legacy never emits ``"-0.0"``; ``pl.lit(0.0)
-    + sum`` does NOT reproduce this (polars leaves ``-0.0`` as ``-0.0``
-    across rows), so the value is wrapped
+    add, then a signed-zero normalization: the sum starts from ``v = 0.0``, so ``0.0 + (-0.0)`` loses the sign and
+    ``"-0.0"`` is never emitted; ``pl.lit(0.0) + sum`` keeps ``-0.0``, so the value is wrapped
     ``when(value_f == 0.0).then(0.0)`` to canonicalize ``±0.0 → +0.0``.
 
     The two variants have DIFFERENT domains (``pss`` vs ``pss_always``)
     and a DIFFERENT pdt gate, so they are assembled separately and
-    returned as a pair (mirroring the legacy shared producer).
+    returned as a pair.
     """
     pdt = _read_pdt_at_param(
         solve_data_dir / "pdtProcess.csv",
@@ -298,7 +220,7 @@ def emit_pdtProcess__source__sink__dt_varCost_pair(
     ``_direct._process.drop_one_variable_connection_cost``), so a CSV reload does not charge it again.
     """
     from flextool.engine.preprocess.emit._calc_params import _METHOD_2WAY_1VAR, _read_csv
-    basic, _always = _derive_varCost_pair_vectorized(
+    basic, _always = _derive_varCost_pair(
         input_dir, solve_data_dir, provider=provider,
     )
     pm = _read_csv(input_dir / "process_method.csv", ["process", "method"], provider=provider)
@@ -311,114 +233,17 @@ def emit_pdtProcess__source__sink__dt_varCost_pair(
 
 # ---- write_pssdt_varCost_filters (mod L1498-1501) -------------------------
 
-def _filter_rows_to_frame(
-    rows: list[tuple[str, str, str, str, str]],
-) -> pl.DataFrame:
-    """5-column key-only Utf8 frame for the pssdt_varCost filter outputs."""
-    return _utf8_frame({
-        "process": [r[0] for r in rows],
-        "source":  [r[1] for r in rows],
-        "sink":    [r[2] for r in rows],
-        "period":  [r[3] for r in rows],
-        "time":    [r[4] for r in rows],
-    })
-
-
 def _derive_pssdt_varCost_filters(
-    input_dir: Path, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
-    """Build all four ``pssdt_varCost_*`` filter frames in one pass."""
-    pdt = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess.csv",
-        param_col=1, param_value="other_operational_cost",
-        key_cols=(0, 2, 3), val_col=4,
-        provider=provider,
-    )
-    pdt_src = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess_source.csv",
-        param_col=2, param_value="other_operational_cost",
-        key_cols=(0, 1, 3, 4), val_col=5,
-        provider=provider,
-    )
-    pdt_snk = _read_pdt_at_param(
-        solve_data_dir / "pdtProcess_sink.csv",
-        param_col=2, param_value="other_operational_cost",
-        key_cols=(0, 1, 3, 4), val_col=5,
-        provider=provider,
-    )
-    varcost: dict[tuple[str, str, str, str, str], float] = {}
-    vp = solve_data_dir / "pdtProcess__source__sink__dt_varCost.csv"
-    vp_df = provider.get(_provider_key(vp))
-    if vp_df is not None:
-        for row in vp_df.iter_rows():
-            if len(row) < 6:
-                continue
-            c = [_cell_str(row[i]) for i in range(5)]
-            if all(c):
-                try:
-                    varcost[(c[0], c[1], c[2], c[3], c[4])] = float(row[5])
-                except (ValueError, TypeError):
-                    continue
-
-    proc_src = frozenset(
-        _read_pairs(input_dir / "process__source.csv", provider=provider)
-    )
-    proc_snk = frozenset(
-        _read_pairs(input_dir / "process__sink.csv", provider=provider)
-    )
-    pss_noEff = _read_triples(
-        solve_data_dir / "process_source_sink_noEff.csv", provider=provider,
-    )
-    pss_eff = _read_triples(
-        solve_data_dir / "process_source_sink_eff.csv", provider=provider,
-    )
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    no_eff: list[tuple[str, str, str, str, str]] = []
-    for (p, src, snk) in pss_noEff:
-        for (d, t) in dt:
-            if varcost.get((p, src, snk, d, t), 0.0):
-                no_eff.append((p, src, snk, d, t))
-
-    eff_src: list[tuple[str, str, str, str, str]] = []
-    for (p, src, snk) in pss_eff:
-        for (d, t) in dt:
-            if (p, src) in proc_src and pdt_src.get((p, src, d, t), 0.0):
-                eff_src.append((p, src, snk, d, t))
-
-    eff_snk: list[tuple[str, str, str, str, str]] = []
-    for (p, src, snk) in pss_eff:
-        for (d, t) in dt:
-            if (p, snk) in proc_snk and pdt_snk.get((p, snk, d, t), 0.0):
-                eff_snk.append((p, src, snk, d, t))
-
-    eff_conn: list[tuple[str, str, str, str, str]] = []
-    for (p, src, snk) in pss_eff:
-        for (d, t) in dt:
-            if pdt.get((p, d, t), 0.0):
-                eff_conn.append((p, src, snk, d, t))
-
-    return (
-        _filter_rows_to_frame(no_eff),
-        _filter_rows_to_frame(eff_src),
-        _filter_rows_to_frame(eff_snk),
-        _filter_rows_to_frame(eff_conn),
-    )
-
-
-def _derive_pssdt_varCost_filters_vectorized(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None, engine: str = "eager",
 ) -> tuple[pl.DataFrame, pl.DataFrame, pl.DataFrame, pl.DataFrame]:
-    """Vectorized twin of :func:`_derive_pssdt_varCost_filters`.
+    """The four ``pssdt_varCost_*`` filters.
 
     Each of the four outputs is a KEY-only coordinate predicate (no value
     column): for a ``(p, src, snk) × (d, t)`` grid keep the cell iff a
     membership-gated ``value ≠ 0`` predicate holds.  The ``≠ 0`` test
     runs on the PARSED-FLOAT lifted value (NOT the rendered Utf8) so it
-    matches the legacy truthiness exactly (``-0.0`` excluded, ``NaN``
-    kept).  Output: ``process, source, sink, period, time`` — all Utf8,
+    is Python truthiness (``-0.0`` excluded, ``NaN`` kept).  Output: ``process, source, sink, period, time`` — all Utf8,
     entity-major order (``__eo, __to``), the order keys dropped.
     """
     pdt = _read_pdt_at_param(
@@ -558,7 +383,7 @@ def emit_pssdt_varCost_filters(
 ) -> None:
     """Emit ``pssdt_varCost_filters`` to the Provider."""
     no_eff, eff_src, eff_snk, eff_conn = (
-        _derive_pssdt_varCost_filters_vectorized(
+        _derive_pssdt_varCost_filters(
             input_dir, solve_data_dir, provider=provider,
         )
     )

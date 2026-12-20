@@ -1,128 +1,36 @@
-"""Byte-parity gate for the vectorized ``pdtProcess`` derive.
+"""The ``pdtProcess`` derive on synthetic providers.
 
-Tier A (design §1): the vectorized
-``derive_pdtProcess_vectorized`` must produce a frame BYTE-IDENTICAL to
-the legacy per-cell-loop ``derive_pdtProcess`` on BOTH fixtures:
-
-* ``fullYear``                     — rolling, non-stochastic.
-* ``2_day_stochastic_dispatch``    — stochastic (exercises the
-  branch-1 stochastic fold + branch-2 parent-period fold, and must
-  produce branch-period rows so the gate is non-vacuous).
-
-The Provider is reconstructed by globbing EVERY CSV in ``work/input``
-and ``work/solve_data`` and dual-registering each under both the
-parent-qualified key (``solve_data/<stem>``) and the bare ``<stem>``
-key (design §6 / S6 — the 7-item helper in ``test_pbt_node_inflow.py``
-under-registers; glob instead).
+The tests pin the stochastic fold and the parent-period fold of
+``pbt_process`` (multi-parent multiplicity, the fall-through of a stochastic
+process without a branch), the branch-period inheritance of the anchor's
+``pd`` / ``pdt`` rows, and the fan-start fallback of the fold.
 """
 from __future__ import annotations
-
-from pathlib import Path
 
 import polars as pl
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.preprocess.emit._pdt_params import (
-    derive_pdtProcess,
-    derive_pdtProcess_vectorized,
-)
+from flextool.engine.preprocess.emit._pdt_params import derive_pdtProcess
 from tests.engine._fan_fold_fixture import FAN_CASES, SPLIT_CASES
 
 
-def _provider_from_workdir(workdir: Path):
-    """Reconstruct a Provider from every CSV in input/ + solve_data/.
+def test_pdtProcess_exercises_pbt_fold(tmp_path):
+    """The branch-1 / branch-2 fold of a synthetic ``pbt_process``.
 
-    Dual-registers each frame under ``"<parent>/<stem>"`` AND the bare
-    ``"<stem>"`` key so both ``_provider_key``-qualified lookups and any
-    bare lookup resolve.
-    """
-    from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
+    The shipped fixtures have an empty ``pbt_process.csv``, so the fold is
+    covered here:
 
-    provider = FlexDataProvider()
-    for parent in ("input", "solve_data"):
-        d = workdir / parent
-        if not d.is_dir():
-            continue
-        for csv_path in sorted(d.glob("*.csv")):
-            try:
-                df = pl.read_csv(csv_path)
-            except Exception:
-                continue
-            stem = csv_path.stem
-            provider.put(f"{parent}/{stem}", df)
-            provider.put(stem, df)
-    return provider
-
-
-_CASES = [
-    ("fullYear", "main", False),
-    ("2_day_stochastic_dispatch", "stochastic", True),
-]
-
-
-@pytest.mark.parametrize("scenario,db_fixture,expect_branch", _CASES)
-def test_vectorized_pdtProcess_matches_legacy(
-    scenario, db_fixture, expect_branch, scenario_workdir,
-):
-    work = scenario_workdir(scenario, db_fixture=db_fixture)
-    p = _provider_from_workdir(work)
-    inp = work / "input"
-    sdd = work / "solve_data"
-
-    df_legacy = derive_pdtProcess(inp, sdd, provider=p)
-    df_vec = derive_pdtProcess_vectorized(inp, sdd, provider=p)
-
-    if expect_branch:
-        # Non-vacuous: the stochastic fixture must produce rows AND
-        # branch-period rows (period names carrying a ``_`` branch
-        # suffix), so the fold branches are actually exercised.  The
-        # non-stochastic ``fullYear`` fixture legitimately has an empty
-        # ``process_TimeParam_in_use`` domain (no time-varying process
-        # params) → 0 rows; parity at 0 rows is still valid parity, so
-        # no height assertion there.
-        assert df_legacy.height > 0, (
-            f"{scenario}: legacy pdtProcess produced 0 rows — stochastic "
-            f"fold gate is vacuous (check the reconstructed Provider)"
-        )
-        saw_branch = any(
-            "_" in d for d in df_legacy["period"].unique().to_list()
-        )
-        assert saw_branch, (
-            f"{scenario}: no branch-period rows — fold gate is vacuous"
-        )
-
-    # Tier A — strict byte-parity.
-    assert df_vec.equals(df_legacy), (
-        f"{scenario}: vectorized pdtProcess != legacy (Tier-A byte "
-        f"parity). legacy {df_legacy.shape}, vec {df_vec.shape}"
-    )
-
-
-def test_vectorized_pdtProcess_exercises_pbt_fold(tmp_path):
-    """Drive the actual branch-1/branch-2 fold join with a synthetic
-    ``pbt_process`` and gate byte-parity vs the legacy scalar cascade.
-
-    Both shipped fixtures (``fullYear`` and
-    ``2_day_stochastic_dispatch``) have an EMPTY ``pbt_process.csv`` —
-    their process-param values resolve through ``p``/def1, so the fold
-    join (``build_fold_frame``) never fires on them.  This synthetic
-    fixture has process-level pbt rows that exercise BOTH critique
-    corrections from ``specs/vectorize_per_roll.md`` §4:
-
-    * **Multi-parent multiplicity (S2):** ``solar`` has a single
+    * **Multi-parent multiplicity:** ``solar`` has a single
       ``(b1, s1, t1)`` pbt value shared by two parents ``pA``/``pB`` of
       child period ``dchild`` → must be summed ONCE PER PARENT (= 20.0),
       not single-counted.
-    * **Stoch fall-through (S2/§12.6):** ``wind`` is a stochastic entity
+    * **Stoch fall-through:** ``wind`` is a stochastic entity
       but has no branch (``tb_for_d``) under ``dchild`` (branch-1 miss)
       → must FALL THROUGH to the branch-2 parent fold (= 2.0), not be
       dropped because it is stochastic.
     * **Stoch fold (branch 1):** ``wind`` under ``d1`` sums two branches
       ``b1``+``b2`` (= 3.0).
-
-    The legacy ``derive_pdtProcess`` (scalar ``PdtLookup.get`` loop) is
-    the oracle; ``derive_pdtProcess_vectorized`` must be byte-identical.
     """
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 
@@ -179,23 +87,17 @@ def test_vectorized_pdtProcess_exercises_pbt_fold(tmp_path):
     inp = tmp_path / "input"
     sdd = tmp_path / "solve_data"
 
-    df_legacy = derive_pdtProcess(inp, sdd, provider=provider)
-    df_vec = derive_pdtProcess_vectorized(inp, sdd, provider=provider)
+    df = derive_pdtProcess(inp, sdd, provider=provider)
 
-    # Non-vacuous: the fold must actually have produced the corrected
-    # values (so the join path, not just the 0-default, is exercised).
-    legacy_map = {
-        (r[0], r[2]): r[4] for r in df_legacy.iter_rows()
+    # The fold produced the hand values (the join path, not just the
+    # 0-default, is exercised).
+    got = {
+        (r[0], r[2]): r[4] for r in df.iter_rows()
     }  # (process, period) -> value-string (time is constant "t1")
-    assert legacy_map[("wind", "d1")] == repr(3.0), legacy_map
-    assert legacy_map[("wind", "dchild")] == repr(2.0), legacy_map
-    assert legacy_map[("solar", "dchild")] == repr(20.0), legacy_map
-    assert legacy_map[("solar", "d1")] == repr(0.0), legacy_map
-
-    assert df_vec.equals(df_legacy), (
-        f"synthetic pbt fold: vectorized != legacy.\n"
-        f"legacy:\n{df_legacy}\nvec:\n{df_vec}"
-    )
+    assert got[("wind", "d1")] == repr(3.0), got
+    assert got[("wind", "dchild")] == repr(2.0), got
+    assert got[("solar", "dchild")] == repr(20.0), got
+    assert got[("solar", "d1")] == repr(0.0), got
 
 
 def _branch_provider(pd_rows: dict, p_rows: dict, pbt_rows: list, pt_rows: "dict | None" = None,
@@ -255,9 +157,9 @@ def _branch_provider(pd_rows: dict, p_rows: dict, pbt_rows: list, pt_rows: "dict
     return provider
 
 
-def test_vectorized_pdtProcess_branch_period_inherits_anchor_pd(tmp_path):
+def test_pdtProcess_branch_period_inherits_anchor_pd(tmp_path):
     """A stochastic branch period without a ``pd`` row of its own takes its
-    anchor period's ``pd`` row (#55), in both twins, and the rest of the
+    anchor period's ``pd`` row (#55), and the rest of the
     cascade order holds:
 
     * ``u``: ``pd`` only for the anchor ``d1`` → ``d1_b`` gets 3.0, not the
@@ -280,10 +182,9 @@ def test_vectorized_pdtProcess_branch_period_inherits_anchor_pd(tmp_path):
         pdt_rows={("x", "oc", "d1", "t1"): 30.0})
     inp = tmp_path / "input"
     sdd = tmp_path / "solve_data"
-    df_legacy = derive_pdtProcess(inp, sdd, provider=provider)
-    df_vec = derive_pdtProcess_vectorized(inp, sdd, provider=provider)
+    df = derive_pdtProcess(inp, sdd, provider=provider)
 
-    leg = {(r[0], r[2]): r[4] for r in df_legacy.iter_rows()}
+    leg = {(r[0], r[2]): r[4] for r in df.iter_rows()}
     assert leg[("u", "d1")] == leg[("u", "d1_b")] == repr(3.0), leg
     assert leg[("u", "d1_b")] != repr(1.0), "branch period still on the p scalar"
     assert leg[("v", "d1")] == repr(4.0), leg
@@ -291,18 +192,14 @@ def test_vectorized_pdtProcess_branch_period_inherits_anchor_pd(tmp_path):
     assert leg[("w", "d1_b")] == repr(7.0), leg
     assert leg[("x", "d1")] == repr(30.0), "pdt must outrank pd and pt on the anchor"
     assert leg[("x", "d1_b")] == repr(30.0), "d1_b must inherit the anchor's pdt row, not fall through to pd"
-    assert df_vec.equals(df_legacy), (
-        f"branch-period pd: vectorized != legacy.\n"
-        f"legacy:\n{df_legacy}\nvec:\n{df_vec}")
 
 
 @pytest.mark.parametrize("case", FAN_CASES + SPLIT_CASES)
-def test_vectorized_pdtProcess_fan_start_fallback(case, tmp_path):
+def test_pdtProcess_fan_start_fallback(case, tmp_path):
     """Items 228 / 255: a non-empty ``fan_for_d`` (``branch_time_start``) -- each fold cell reads the forecast at
     the fan start (``read_first`` = ``fan``, as every solve writes it; a cell it does not cover that a later
-    forecast does is an input error in both twins), or at its period's own first step first in a frame that says
-    ``own`` -- byte-identical in both twins,
-    values hand-derived in
+    forecast does is an input error), or at its period's own first step first in a frame that says
+    ``own`` -- values hand-derived in
     :mod:`tests.engine._fan_fold_fixture`."""
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from tests.engine._fan_fold_fixture import (
@@ -332,16 +229,13 @@ def test_vectorized_pdtProcess_fan_start_fallback(case, tmp_path):
 
     inp, sdd = tmp_path / "input", tmp_path / "solve_data"
     if case in ("uncovered", "split_uncovered"):
-        for derive in (derive_pdtProcess, derive_pdtProcess_vectorized):
-            with pytest.raises(FlexToolConfigError, match=(split_uncovered_error("unit or connection 'X'", "cap") if split
-                                                    else uncovered_error("unit or connection 'Y'", "cap"))):
-                derive(inp, sdd, provider=provider)
+        with pytest.raises(FlexToolConfigError, match=(split_uncovered_error("unit or connection 'X'", "cap") if split
+                                                else uncovered_error("unit or connection 'Y'", "cap"))):
+            derive_pdtProcess(inp, sdd, provider=provider)
         return
-    df_legacy = derive_pdtProcess(inp, sdd, provider=provider)
-    df_vec = derive_pdtProcess_vectorized(inp, sdd, provider=provider)
-    leg = {(r[0], r[2], r[3]): r[4] for r in df_legacy.iter_rows()}
+    df = derive_pdtProcess(inp, sdd, provider=provider)
+    leg = {(r[0], r[2], r[3]): r[4] for r in df.iter_rows()}
     for e in ("X", "Y"):
         for d, t in (SPLIT_STEPS if split else STEPS):
             want = EXPECTED_SPLIT if split else expected_fold(rolling)
             assert leg[(e, d, t)] == repr(want.get((e, d, t), 0.0)), (e, d, t, leg)
-    assert df_vec.equals(df_legacy), f"fan fallback: vectorized != legacy.\nlegacy:\n{df_legacy}\nvec:\n{df_vec}"

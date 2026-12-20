@@ -1,4 +1,4 @@
-"""``pdtProfile`` (row-wise and vectorized) and the conversion trio (``pdtProcess_section`` / ``_slope``)."""
+"""``pdtProfile`` and the conversion trio (``pdtProcess_section`` / ``_slope``)."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -17,9 +17,7 @@ from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
     _check_pre_reveal_reads_have_forecast,
     _check_forecast_covers_horizon,
-    fold_over_tiers,
     read_fan_for_d,
-    ts_tiers,
 )
 from flextool.engine.preprocess.emit._vectorize import (
     build_entity_dt_grid,
@@ -45,8 +43,7 @@ def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], fl
                                  *, provider: "object | None" = None) -> None:
     """Before the reveal, a period reads the forecast of a profile made when the solve or roll starts, which must
     cover it (:func:`_check_pre_reveal_reads_have_forecast`); the forecast made at the fan start must cover every
-    step from the fan on (:func:`_check_forecast_covers_horizon`).  Shared by
-    :func:`derive_pdtProfile` and :func:`derive_pdtProfile_vectorized`."""
+    step from the fan on (:func:`_check_forecast_covers_horizon`).  Called by :func:`derive_pdtProfile`."""
     if not pbt_profile:
         return
     read = set(profiles)
@@ -63,184 +60,14 @@ def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], fl
 
 
 def derive_pdtProfile(input_dir: Path, solve_data_dir: Path,
-                      *, provider: "object | None" = None) -> pl.DataFrame:
-    """Materialise the ``pdtProfile`` frame.
-
-    Branches:
-      1. Stochastic fold-in (any of process / node / process_node refs
-         the profile under a stochastic group).
-      2. Parent-period fold-in.
-      3. ``pt_profile[p, t]``.
-      4. ``p_profile[p]``.
-      5. 0.
-
-    Domain: every profile in ``input/profile.csv`` × ``dt``.
-    """
-    profiles = _read_singles(input_dir / "profile.csv", provider=provider)
-    dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
-
-    # pbt / pt / p loaders.
-    pbt_profile: dict[tuple[str, str, str, str], float] = {}
-    pbt_path = solve_data_dir / "pbt_profile.csv"
-    pbt_df = provider.get(_provider_key(pbt_path))
-    if pbt_df is not None:
-        for row in pbt_df.iter_rows():
-            if len(row) < 5:
-                continue
-            c0, c1, c2, c3 = (_cell_str(row[0]), _cell_str(row[1]),
-                              _cell_str(row[2]), _cell_str(row[3]))
-            if c0 and c1 and c2 and c3:
-                try:
-                    pbt_profile[(c0, c1, c2, c3)] = float(row[4])
-                except (ValueError, TypeError):
-                    continue
-    pt_profile: dict[tuple[str, str], float] = {}
-    pt_path = solve_data_dir / "pt_profile.csv"
-    pt_df = provider.get(_provider_key(pt_path))
-    if pt_df is not None:
-        for row in pt_df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                try:
-                    pt_profile[(c0, c1)] = float(row[2])
-                except (ValueError, TypeError):
-                    continue
-    p_profile: dict[str, float] = {}
-    p_path = input_dir / "p_profile.csv"
-    p_df = provider.get(_provider_key(p_path))
-    if p_df is not None:
-        for row in p_df.iter_rows():
-            if len(row) < 2:
-                continue
-            c0 = _cell_str(row[0])
-            if c0:
-                try:
-                    p_profile[c0] = float(row[1])
-                except (ValueError, TypeError):
-                    continue
-
-    # Branch indices.
-    ts_for_d = _read_pairs_to_dict(
-        solve_data_dir / "first_timesteps.csv", key_col=0,
-        provider=provider,
-    )
-    tb_for_d = _read_pairs_to_dict(
-        solve_data_dir / "solve_branch__time_branch.csv", key_col=0,
-        provider=provider,
-    )
-    pe_for_d = _read_pairs_to_dict(
-        solve_data_dir / "period__branch.csv", key_col=1,
-        provider=provider,
-    )
-    fan_for_d = read_fan_for_d(solve_data_dir, provider=provider)
-
-    # Stochastic profile UNION: any profile referenced via a stochastic
-    # process / node / process_node binding.
-    stoch_processes = stochastic_members(
-        input_dir / "group__process.csv",
-        input_dir / "groupIncludeStochastics.csv",
-        provider=provider,
-    )
-    stoch_nodes = stochastic_members(
-        input_dir / "group__node.csv",
-        input_dir / "groupIncludeStochastics.csv",
-        provider=provider,
-    )
-    stoch_profile: set[str] = set()
-    pp_path = input_dir / "process__profile__profile_method.csv"
-    pp_df = provider.get(_provider_key(pp_path))
-    if pp_df is not None:
-        for row in pp_df.iter_rows():
-            if len(row) < 2:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 in stoch_processes and c1:
-                stoch_profile.add(c1)
-    np_path = input_dir / "node__profile__profile_method.csv"
-    np_df = provider.get(_provider_key(np_path))
-    if np_df is not None:
-        for row in np_df.iter_rows():
-            if len(row) < 2:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 in stoch_nodes and c1:
-                stoch_profile.add(c1)
-    pnp_path = input_dir / "process__node__profile__profile_method.csv"
-    pnp_df = provider.get(_provider_key(pnp_path))
-    if pnp_df is not None:
-        for row in pnp_df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c2 = _cell_str(row[0]), _cell_str(row[2])
-            if c0 in stoch_processes and c2:
-                stoch_profile.add(c2)
-
-    _check_profile_roll_coverage(pbt_profile, profiles, stoch_profile, tb_for_d, ts_for_d, pe_for_d, fan_for_d,
-                                 solve_data_dir, provider=provider)
-
-    # ts tiers per period: d's own first step and the fan start, in ts_tiers order (per value cell).
-    tiers_by_d = {d: ts_tiers(d, ts_for_d, fan_for_d) for d in dict.fromkeys(d for d, _t in dt)}
-    profiles_col: list[str] = []
-    periods_col: list[str] = []
-    times_col: list[str] = []
-    values_col: list[str] = []
-    for p in profiles:
-        is_stoch = p in stoch_profile
-        for (d, t) in dt:
-            cell: str | None = None
-            tiers = tiers_by_d[d]
-            # Branch 1: stochastic fold-in.
-            if is_stoch:
-                v = fold_over_tiers(pbt_profile, (p,), [tb_for_d.get(d, ())], tiers, t)
-                if v is not None:
-                    cell = repr(v)
-            # Branch 2: parent-period fold-in.
-            if cell is None:
-                pe_list = pe_for_d.get(d, ())
-                if pe_list:
-                    v = fold_over_tiers(pbt_profile, (p,), [tb_for_d.get(pe, ()) for pe in pe_list], tiers, t)
-                    if v is not None:
-                        cell = repr(v)
-            # Branch 3: time axis.
-            if cell is None:
-                v = pt_profile.get((p, t))
-                if v is not None:
-                    cell = repr(v)
-            # Branch 4: scalar.
-            if cell is None:
-                v = p_profile.get(p)
-                if v is not None:
-                    cell = repr(v)
-            # Branch 5: 0.
-            if cell is None:
-                cell = "0.0"
-            profiles_col.append(p)
-            periods_col.append(d)
-            times_col.append(t)
-            values_col.append(cell)
-    return _utf8_frame({
-        "profile": profiles_col,
-        "period": periods_col,
-        "time": times_col,
-        "value": values_col,
-    })
-
-
-def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
                                  *,
                                  provider: "object | None" = None,
                                  engine: str = "eager") -> pl.DataFrame:
-    """Vectorized ``pdtProfile`` derive — parity with the legacy.
+    """Materialise the ``pdtProfile`` frame.
 
-    Replaces the per-cell 5-branch scalar cascade in
-    :func:`derive_pdtProfile` with vectorized polars (left-joins +
-    ``coalesce`` in cascade-priority order + the group-by-sum folds),
-    still per roll over the roll's own window.  Output is byte-identical
-    to :func:`derive_pdtProfile`: columns ``profile, period, time,
-    value`` all ``Utf8``, entity-major row order, ``repr(v)`` value
-    cells.
+    The 5-branch cascade as vectorized polars (left-joins + ``coalesce`` in cascade-priority order + the
+    group-by-sum folds), per roll over the roll's own window.  Columns ``profile, period, time, value``, all
+    ``Utf8``; entity-major row order; ``repr(v)`` value cells.
 
     Entity key = ``profile`` (single Utf8 col), NO param axis.  Branches
     (priority): (1) stochastic fold, (2) parent-period fold, (3)
@@ -249,11 +76,8 @@ def derive_pdtProfile_vectorized(input_dir: Path, solve_data_dir: Path,
     ``(profile, tb, ts, t)`` (NO param), so the fold key cols are the
     single ``["profile"]`` column.
 
-    The reader blocks (``pbt`` / ``pt`` / ``p`` loaders, the three fold-
-    index dicts, and the stochastic-profile UNION over process / node /
-    process_node bindings) are copied verbatim from
-    :func:`derive_pdtProfile` so the deduped dicts / stoch set match
-    byte-for-byte.
+    The vectorized lookups are lifted from the de-duplicated reader dicts (``pbt`` / ``pt`` / ``p``, the three
+    fold-index dicts and the stochastic-profile union over process / node / process_node bindings).
     """
     profiles = _read_singles(input_dir / "profile.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
@@ -413,7 +237,7 @@ def emit_pdtProfile(input_dir: Path, solve_data_dir: Path,
     With a database the profile cascade (``params._profiles.apply_profile_cascade``) gives the LP's values and
     writes them back into this frame, so a ``--csv-dump`` shows what the LP used."""
     _emit(provider, "solve_data/pdtProfile.csv",
-          derive_pdtProfile_vectorized(
+          derive_pdtProfile(
               input_dir, solve_data_dir, provider=provider))
 
 
