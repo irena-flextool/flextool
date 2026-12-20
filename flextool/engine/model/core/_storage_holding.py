@@ -199,8 +199,7 @@ def reference(d, h: Holding) -> pl.DataFrame:
     if rv is None:
         _fail(d, h.held, "storage_max_advance_time / storage_max_delay_time need storage_state_reference_value "
                          "(the baseline, a share of the energy capacity).")
-    values = promote_param_to_dt(rv, d.dt)
-    values = values.collect() if isinstance(values, pl.LazyFrame) else values
+    values = promote_param_to_dt(rv, d.dt).collect()
     values = values.filter(pl.col("n").cast(pl.Utf8).is_in(h.held))
     per = (values.group_by("n", "d").agg(pl.col("value").cast(pl.Float64).first(),
                                          pl.col("value").cast(pl.Float64).n_unique().alias("_k"))

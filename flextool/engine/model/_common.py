@@ -19,9 +19,6 @@ def _has_rows(frame) -> bool:
     return frame is not None and frame.height > 0
 
 
-def _collected(frame) -> pl.DataFrame:
-    """``frame`` collected when it is a LazyFrame, else as it is."""
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
 
 
 def dispatch_periods(d) -> pl.DataFrame:

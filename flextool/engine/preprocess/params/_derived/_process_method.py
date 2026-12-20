@@ -604,7 +604,7 @@ def apply_one_variable_efficiency(flex_data: object, source: "InputSource", prov
     if not ignored:
         return
     _one_variable_slope_in_provider(provider, ignored)
-    frame = slope.frame.collect() if isinstance(slope.frame, pl.LazyFrame) else slope.frame
+    frame = slope.frame
     hit = pl.col("p").cast(pl.Utf8).is_in(sorted(ignored))
     changed = frame.filter(hit & (pl.col("value") != 1.0))
     if changed.height == 0:

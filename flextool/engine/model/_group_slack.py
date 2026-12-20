@@ -443,7 +443,6 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
     shares = inputs.with_columns(share=pl.lit(1.0))
     if share is not None:
         values = getattr(d, "p_process_source_input_share_max").frame
-        values = values.collect() if isinstance(values, pl.LazyFrame) else values
         shares = (inputs.join(values.select(pl.col("p").cast(pl.Utf8), pl.col("source").cast(pl.Utf8),
                                             pl.col("value").cast(pl.Float64).alias("share")),
                               on=["p", "source"], how="left")
@@ -605,10 +604,7 @@ def capacity_margin_storage_slack_nodes(d) -> pl.DataFrame | None:
 
 
 def _param_frame(param) -> "pl.DataFrame | None":
-    if param is None:
-        return None
-    frame = param.frame
-    return frame.collect() if isinstance(frame, pl.LazyFrame) else frame
+    return None if param is None else param.frame
 
 
 def resolve_capacity_margin(d) -> None:

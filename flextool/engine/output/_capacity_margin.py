@@ -63,11 +63,10 @@ CAPACITY_MARGIN_CLASSES: dict[str, str] = {
 }
 
 
-def _as_utf8(frame: "pl.DataFrame | pl.LazyFrame | None") -> "pl.DataFrame | None":
-    """``frame`` collected, its key columns (all but ``value``) cast to Utf8; None when absent."""
+def _as_utf8(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``frame`` with its key columns (all but ``value``) cast to Utf8; None when absent."""
     if frame is None:
         return None
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"))
 
 

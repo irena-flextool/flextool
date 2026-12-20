@@ -13,7 +13,6 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     with_share_reached,
-    _collected,
 )
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._conversion import _eff_fuel_input, _startup_draw
@@ -460,7 +459,7 @@ def _co2_period_fee_weight(b: _Build, rows: pl.DataFrame) -> Param:
     """``(g, d)`` weight of a period row's fee: f_d_k[d] · inflation_op[d] · bw[d] (``rows``: g, d, fdk)."""
     from flextool.engine.model import _priced_limits
 
-    per = _collected(_priced_limits.period_weight(b, rows.select("d")).frame)
+    per = _priced_limits.period_weight(b, rows.select("d")).frame
     frame = join_aligned(rows, per.select("d", w="value"), on="d", how="left")
     return Param(("g", "d"), frame.select("g", "d", value=pl.col("fdk") * pl.col("w")))
 
@@ -474,7 +473,7 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
     d = b.d
     lead = list(rows.columns)
     # The periods with time steps in the solve (a stochastic fan's period label has none: no emissions, weight 0).
-    stepped = _collected(d.p_step_duration.frame).select("d").unique()
+    stepped = d.p_step_duration.frame.select("d").unique()
     if mask is not None:
         periods = join_aligned(rows, mask.select(*lead, "d").unique(), on=lead, how="inner")
         periods = join_aligned(periods, stepped, on="d", how="semi")
@@ -482,20 +481,20 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
         periods = rows.join(stepped, how="cross")
     if d.p_inflation_op is None:
         raise ValueError("priced limits: a CO2 total cap fee needs p_inflation_op")
-    frame = join_aligned(periods, _collected(d.p_inflation_op.frame).select("d", infl="value"), on="d", how="left")
+    frame = join_aligned(periods, d.p_inflation_op.frame.select("d", infl="value"), on="d", how="left")
     missing = frame.filter(pl.col("infl").is_null())
     if missing.height > 0:
         raise ValueError("priced limits: no inflation_op for period(s) "
                          f"{sorted(missing.get_column('d').cast(pl.Utf8).unique().to_list())} of a CO2 total cap fee")
     bw = getattr(d, "pd_branch_weight", None)
     if bw is not None:
-        frame = join_aligned(frame, _collected(bw.frame).select("d", bw="value"), on="d", how="left")
+        frame = join_aligned(frame, bw.frame.select("d", bw="value"), on="d", how="left")
         frame = frame.with_columns(pl.col("bw").fill_null(1.0))
     else:
         frame = frame.with_columns(bw=pl.lit(1.0))
     years = getattr(d, "p_years_represented_d", None)
     if years is not None:
-        frame = join_aligned(frame, _collected(years.frame).select("d", y="value"), on="d", how="left")
+        frame = join_aligned(frame, years.frame.select("d", y="value"), on="d", how="left")
         frame = frame.with_columns(pl.col("y").fill_null(1.0))
     else:
         frame = frame.with_columns(y=pl.lit(1.0))

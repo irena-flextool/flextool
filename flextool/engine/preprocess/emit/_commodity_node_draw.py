@@ -259,7 +259,7 @@ def _startup_draw(flex_data, sol, dt: "pl.DataFrame | None", cn: pl.DataFrame, c
     content = coef.select(pl.col("c").cast(pl.Utf8), pl.col("content").cast(pl.Float64))
     rpw = p_rp_weight.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8), pl.col("rpw").cast(pl.Float64))
     us = unitsize.select(pl.col("p_us").cast(pl.Utf8).alias("p"), pl.col("us").cast(pl.Float64))
-    se_f = se.frame.collect() if isinstance(se.frame, pl.LazyFrame) else se.frame
+    se_f = se.frame
     se_f = se_f.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                        pl.col("value").cast(pl.Float64).alias("se"))
     out = pl.concat(starts)

@@ -203,7 +203,7 @@ def _ramp_cost_by_period(flex_data: "FlexData") -> "object | None":
     param = getattr(flex_data, "p_ramp_cost_arc", None)
     if param is None or flex_data.dt is None or flex_data.dt.height == 0:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     if frame.height == 0:
         return None
     periods = flex_data.dt.select("d").unique(maintain_order=True)

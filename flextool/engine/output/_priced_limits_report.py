@@ -70,7 +70,6 @@ def _frame(param) -> "pl.DataFrame | None":
     if param is None:
         return None
     frame = param.frame
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
 
 
@@ -151,7 +150,7 @@ def _share_reached(flex_data) -> pl.DataFrame:
     fdk = getattr(flex_data, "p_co2_f_d_k", None)
     if fdk is None:
         return pl.DataFrame(schema={"d": pl.Utf8, "__f": pl.Float64})
-    frame = fdk.frame.collect() if isinstance(fdk.frame, pl.LazyFrame) else fdk.frame
+    frame = fdk.frame
     return (branch_periods_inherit(flex_data, frame.select("d", "value"), ())
             .select(pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("__f")))
 

@@ -58,7 +58,6 @@ from flextool.engine.model.core._storage_links import _nested_nodes, _start_deci
 from flextool.engine.model.core._rp_storage import rp_block_steps
 from flextool.engine.model.core._flows import _max_flow_rhs
 from flextool.engine.model.core._conversion import _validate_startup_inputs
-from flextool.engine.model.core._user_constraints import _collected
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +309,7 @@ def _validate_online_constraint_coeff(d) -> None:
     coef = d.p_process_constraint_online_coeff
     if coef is None or not _has_rows(d.process_source_sink):
         return
-    rows = _collected(coef.frame).select(pl.col("p").cast(pl.Utf8), pl.col("cn").cast(pl.Utf8))
+    rows = coef.frame.select(pl.col("p").cast(pl.Utf8), pl.col("cn").cast(pl.Utf8))
     in_solve = {str(x) for x in d.process_source_sink.get_column("p").to_list()}
     online = {str(x) for f in (d.process_online_linear, d.process_online_integer) if _has_rows(f)
               for x in f.get_column("p").to_list()}
@@ -595,7 +594,6 @@ def _warn_one_variable_efficiency(b: _Build) -> None:
     if arcs.height == 0:
         return
     slope = d.p_slope.frame
-    slope = slope.collect() if isinstance(slope, pl.LazyFrame) else slope
     if _has_rows(getattr(d, "dt", None)):
         slope = join_aligned(slope, d.dt.select("d", "t").unique(), on=["d", "t"], how="semi")
     names = sorted({str(p) for p in arcs.get_column("p").to_list()})

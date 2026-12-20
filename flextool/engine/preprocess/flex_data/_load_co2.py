@@ -51,7 +51,7 @@ def _load_startup_inputs(inp: Path, sd: Path, dt: pl.DataFrame, pss: "pl.DataFra
             return blank
         pn = (arcs.select(pl.col("unit").cast(pl.Utf8).alias("p"), pl.col("node").cast(pl.Utf8).alias("n"))
               .join(in_solve, on="p", how="semi").unique().sort("p", "n"))
-        se_frame = se.frame.collect() if isinstance(se.frame, pl.LazyFrame) else se.frame
+        se_frame = se.frame
         se_frame = se_frame.select(pl.col("p").cast(pl.Utf8), pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                                    pl.col("value").cast(pl.Float64))
     elif source is None and _provider_has(provider, "solve_data/process_node_startup_energy",

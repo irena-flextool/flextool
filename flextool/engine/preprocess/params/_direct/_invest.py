@@ -309,9 +309,7 @@ def _e_period_param_union(source: "InputSource",
                 f"{part.dims}.  Pass a non-empty period_filter when "
                 "calling the ed_* helpers."
             )
-        lf = part.frame
-        if not isinstance(lf, pl.LazyFrame):
-            lf = lf.lazy()
+        lf = part.frame.lazy()
         parts.append(lf.select("e", "d", "value"))
     if not parts:
         return None

@@ -418,7 +418,7 @@ def _reserve_caps(fd: "FlexData", awards: pl.DataFrame, log: _Lowering) -> pl.Da
         cells = cells.with_columns(__share=pl.lit(None, pl.Float64))
     c = _input_capacity_factor(fd, idx)
     if c is not None:
-        c_frame = c.frame.collect() if isinstance(c.frame, pl.LazyFrame) else c.frame
+        c_frame = c.frame
         cells = cells.join(_utf8(c_frame.select("p", "n", "d", "t", pl.col("value").cast(pl.Float64).alias("__c"))),
                            on=["p", "n", "d", "t"], how="left")
     else:

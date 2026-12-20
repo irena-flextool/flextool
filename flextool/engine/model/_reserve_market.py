@@ -165,7 +165,7 @@ def reserve_fix_penalty(d, cells: pl.DataFrame) -> pl.DataFrame:
     awards = cells.filter(pl.col("value") > 1e-12)
     if pen is None or awards.height == 0 or getattr(d, "group_node", None) is None:
         return awards.head(0).with_columns(__price=pl.lit(None, pl.Float64))
-    pen_frame = pen.frame.collect() if isinstance(pen.frame, pl.LazyFrame) else pen.frame
+    pen_frame = pen.frame
     by_node = (pen_frame.select(*(pl.col(k).cast(pl.Utf8) for k in ("r", "ud", "g")), pl.col("value").cast(pl.Float64))
                .join(d.group_node.select(pl.col("g").cast(pl.Utf8), pl.col("n").cast(pl.Utf8)), on="g", how="inner")
                .group_by("r", "ud", "n").agg(pl.col("value").max().alias("__pen"))

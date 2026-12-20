@@ -94,8 +94,6 @@ def is_step_column(name: str) -> bool:
 def _columns(value) -> list[str]:
     if isinstance(value, pl.DataFrame):
         return value.columns
-    if isinstance(value, pl.LazyFrame):
-        return value.collect_schema().names()
     dims = getattr(value, "dims", None)  # a Param
     return list(dims) if isinstance(dims, tuple) else []
 

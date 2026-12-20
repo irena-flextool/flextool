@@ -490,8 +490,7 @@ _ARC = ("p", "source", "sink")
 def _frame_of(x) -> "pl.DataFrame | None":
     if x is None:
         return None
-    f = x.frame if isinstance(x, Param) else x
-    return f.collect() if isinstance(f, pl.LazyFrame) else f
+    return x.frame if isinstance(x, Param) else x
 
 
 def _arc_map(remap: pl.DataFrame) -> pl.DataFrame:

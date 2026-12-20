@@ -301,8 +301,6 @@ def _frame_of(value: Any) -> pl.DataFrame | None:
         f = value.frame
     elif isinstance(value, pl.DataFrame):
         f = value
-    elif isinstance(value, pl.LazyFrame):
-        f = value.collect()
     else:
         return None
     if f.height == 0:
@@ -326,8 +324,6 @@ def _frame_of_pdt(value: Any, dt: pl.DataFrame | None) -> pl.DataFrame | None:
         f = promote_param_to_dt(value, dt).collect()
     elif isinstance(value, pl.DataFrame):
         f = value
-    elif isinstance(value, pl.LazyFrame):
-        f = value.collect()
     else:
         return None
     if f.height == 0:

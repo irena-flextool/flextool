@@ -960,8 +960,7 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
     if not names:
         return {}
     steps = first.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")).filter(pl.col("n").is_in(sorted(names)))
-    values = promote_param_to_dt(rv, flex_data.dt)
-    values = values.collect() if isinstance(values, pl.LazyFrame) else values
+    values = promote_param_to_dt(rv, flex_data.dt).collect()
     values = values.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")).with_columns(
         value=values["value"].cast(pl.Float64))
     from flextool.engine.preprocess._step_relations import first_steps

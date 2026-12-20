@@ -46,7 +46,6 @@ from flextool.engine.model._common import (
     on_paths,
     path_rows,
     path_values,
-    _collected,
 )
 
 if TYPE_CHECKING:
@@ -1273,7 +1272,7 @@ def objective_terms(b: _Build) -> "Expr | None":
     for family, var in b.flowgroup_fee_slacks.items():
         fee = _fee_of(b, family)[0]
         if family in b.flowgroup_fee_hours:
-            cells = _collected(var.frame).select("g", "d").unique(maintain_order=True)
+            cells = var.frame.select("g", "d").unique(maintain_order=True)
             pieces.append(_priced_limits.fee_cost(var, fee, _cumulative_fee_weight(b, cells,
                                                                                    b.flowgroup_fee_hours[family])))
         else:
@@ -1290,9 +1289,9 @@ def _cumulative_fee_weight(b: _Build, cells: pl.DataFrame, h_row: Param) -> Para
     from flextool.engine.model.core._context import _check_covers_dt
 
     _check_covers_dt(b.d, "p_period_share", "flow-group compliance fees", positive=True)
-    per = _collected(_priced_limits.period_weight(b, cells.select("d")).frame)
-    share = _collected(b.d.p_period_share.frame)
-    frame = join_aligned(cells, _collected(h_row.frame).select("g", "d", H="value"), on=["g", "d"], how="left")
+    per = _priced_limits.period_weight(b, cells.select("d")).frame
+    share = b.d.p_period_share.frame
+    frame = join_aligned(cells, h_row.frame.select("g", "d", H="value"), on=["g", "d"], how="left")
     frame = join_aligned(frame, per.select("d", w="value"), on="d", how="left")
     frame = join_aligned(frame, share.select("d", ps="value"), on="d", how="left")
     return Param(("g", "d"), frame.select("g", "d", value=pl.col("H") * pl.col("w") / pl.col("ps")))

@@ -25,7 +25,7 @@ from polar_high import Param, Sum, Where
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _windows
-from flextool.engine.model._common import _has_rows, _collected
+from flextool.engine.model._common import _has_rows
 from flextool.engine.preprocess._step_relations import in_solve_order
 
 FLOW_WHAT, CONSTRAINT_WHAT = "flow_window", "constraint_window"
@@ -40,7 +40,7 @@ def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -
     solve; None without one."""
     if param is None or d.dt is None:
         return None
-    frame = (_utf8(_collected(param.frame), (key, "d"))
+    frame = (_utf8(param.frame, (key, "d"))
              .join(_utf8(d.dt.select("d").unique(), ("d",)), on="d", how="semi"))
     if entities is not None:
         frame = frame.filter(pl.col(key).is_in(entities))
@@ -51,7 +51,7 @@ def _entities(param: "Param | None", key: str) -> list[str]:
     """The entities with a value of ``param`` (sorted, Utf8)."""
     if param is None:
         return []
-    return sorted(set(_collected(param.frame).get_column(key).cast(pl.Utf8).to_list()))
+    return sorted(set(param.frame.get_column(key).cast(pl.Utf8).to_list()))
 
 
 def flow_lengths(d, kind: "str | None" = None) -> "pl.DataFrame | None":
@@ -68,7 +68,7 @@ def constraint_lengths(d) -> "pl.DataFrame | None":
     cns = getattr(d, "constraint_window_total", None)
     if not _has_rows(cns):
         return None
-    written = set().union(*(set(_collected(f).get_column("cn").cast(pl.Utf8).to_list())
+    written = set().union(*(set(f.get_column("cn").cast(pl.Utf8).to_list())
                             for f in (getattr(d, k, None) for k in ("cdt_eq", "cdt_le", "cdt_ge")) if _has_rows(f)))
     kept = sorted(set(cns.get_column("cn").cast(pl.Utf8).to_list()) & written)
     return _lengths(d, getattr(d, "pc_constraint_window", None), "cn", kept) if kept else None
@@ -287,7 +287,7 @@ def _check_constraints(d, cns: list[str]) -> None:
     """A state coefficient or a compliance fee on a window_total constraint: error naming the constraints."""
     state = getattr(d, "p_node_constraint_state_coeff", None)
     if state is not None:
-        bad = sorted(set(_collected(state.frame).get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
+        bad = sorted(set(state.frame.get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
         if bad:
             raise FlexToolConfigError(
                 f"User constraints with constraint_period_method window_total cannot have a constraint_state_coeff: "
@@ -296,7 +296,7 @@ def _check_constraints(d, cns: list[str]) -> None:
         fee = getattr(d, f"p_constraint_fee_{side}", None)
         if fee is None:
             continue
-        bad = sorted(set(_collected(fee.frame).get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
+        bad = sorted(set(fee.frame.get_column("cn").cast(pl.Utf8).to_list()) & set(cns))
         if bad:
             raise FlexToolConfigError(
                 f"User constraints {', '.join(bad)}: fee_{side} is not available with constraint_period_method "
@@ -319,7 +319,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
     nodes = (pl.concat([idx.select("cn", pl.col(end).cast(pl.Utf8).alias("n")) for end in ("source", "sink")])
              if _has_rows(idx) else None)
     online = getattr(d, "p_process_constraint_online_coeff", None)
-    processes = (_utf8(_collected(online.frame).select(pl.col("cn"), pl.col("p")), ("cn", "p"))
+    processes = (_utf8(online.frame.select(pl.col("cn"), pl.col("p")), ("cn", "p"))
                  if online is not None else None)
     windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name,
                           nodes=nodes, processes=processes)
@@ -343,7 +343,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
                   .sort("cn", "d_end", "t_end", "d"))
     consts = pl.DataFrame(schema={"cn": pl.Utf8, "d_end": pl.Utf8, "t_end": pl.Utf8, "const": pl.Float64})
     for const in const_terms:
-        frame = _utf8(_collected(const.frame), ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
+        frame = _utf8(const.frame, ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
         consts = pl.concat([consts, per_period.join(frame, on=["cn", "d"], how="inner")
                             .select("cn", "d_end", "t_end", const=pl.col("weight") * pl.col("value"))])
     consts = consts.group_by("cn", "d_end", "t_end").agg(pl.col("const").sum())

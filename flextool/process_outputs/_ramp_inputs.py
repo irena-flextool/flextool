@@ -87,7 +87,7 @@ def _on_arcs_dt(param, arcs: pl.DataFrame, dt: pl.DataFrame, *, default: float) 
     time-invariant ``param`` lacks (never the whole arcs × steps)."""
     if param is None:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     on = [k for k in (*_KEYS, "d", "t") if k in frame.columns]
     frame = _utf8(frame.select(*on, pl.col("value").cast(pl.Float64)), on).filter(pl.col("value") != default)
     arc_on = [k for k in _KEYS if k in on]

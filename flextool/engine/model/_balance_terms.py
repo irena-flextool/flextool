@@ -188,7 +188,6 @@ def balance_flow_values(d, sol, *, group_nodes: pl.DataFrame,
     def utf8(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
         if frame is None:
             return None
-        frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
         return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"))
 
     def values(name: str) -> "pl.DataFrame | None":

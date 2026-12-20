@@ -54,7 +54,7 @@ def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
 def _period_values(param) -> dict[str, float]:
     if param is None:
         return {}
-    frame = _utf8(param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame)
+    frame = _utf8(param.frame)
     return {str(d): float(v) for d, v in zip(frame["d"].to_list(), frame["value"].to_list()) if v is not None}
 
 

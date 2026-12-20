@@ -28,7 +28,7 @@ CARRIER_COLUMNS = ("constraint", "period", "value", "hours")
 def _utf8(param) -> "pl.DataFrame | None":
     if param is None:
         return None
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c, t in frame.schema.items() if c != "value")
 
 

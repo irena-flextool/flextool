@@ -161,7 +161,7 @@ def p_startup_cost_from_source(source: "InputSource",
             parts.append(param)
     if len(parts) <= 1:
         return parts[0] if parts else None
-    frames = [p.frame.lazy() if isinstance(p.frame, pl.DataFrame) else p.frame for p in parts]
+    frames = [p.frame.lazy() for p in parts]
     schema = frames[0].collect_schema()
     frames = [frames[0]] + [f.with_columns(pl.col(c).cast(schema[c]) for c in ("p", "d")) for f in frames[1:]]
     return Param(("p", "d"), pl.concat(frames).select("p", "d", "value"))
@@ -251,9 +251,7 @@ def p_pdt_varCost_process_from_source(
             resolved, {"name": "p"}, period_filter, filter_zero=True)
         if part is None:
             continue
-        lf = part.frame
-        if not isinstance(lf, pl.LazyFrame):
-            lf = lf.lazy()
+        lf = part.frame.lazy()
         if part.dims == ("p", "d", "t"):
             parts.append(lf.select("p", "d", "t", "value"))
             continue
@@ -351,7 +349,7 @@ def drop_one_variable_connection_cost(flex_data: object) -> list[str]:
     if cost is None or one_var is None or one_var.height == 0:
         return []
     names = {str(p) for p in one_var.get_column("p").to_list()}
-    frame = cost.frame.collect() if isinstance(cost.frame, pl.LazyFrame) else cost.frame
+    frame = cost.frame
     hit = pl.col("p").cast(pl.Utf8).is_in(sorted(names))
     dropped = sorted({str(p) for p in frame.filter(hit).get_column("p").to_list()})
     if dropped:

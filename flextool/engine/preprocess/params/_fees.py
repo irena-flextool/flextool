@@ -90,7 +90,7 @@ def fee_from_source(source: "InputSource", entity_class: str, parameter_name: st
 def free_tier_keys(fee: "tuple[Param, Param]", keys: "list[str] | tuple[str, ...]") -> pl.DataFrame:
     """The distinct ``keys`` (Utf8) whose fee (:func:`fee_from_source` ``(fee, quantity)``) is 0 on an unlimited tier
     in some period: the side is free there (a hard side no longer limits anything; the fee-0 warnings)."""
-    price, cap = (p.frame.collect() if isinstance(p.frame, pl.LazyFrame) else p.frame for p in fee)
+    price, cap = (p.frame for p in fee)
     on = [*keys, "d", TIER]
     zero = (price.filter(pl.col("value") == 0.0).select(on).unique()
             .join(cap.filter(pl.col("value").is_infinite()).select(on), on=on, how="semi"))
@@ -117,7 +117,7 @@ def _number_tiers(resolved, entity_axis: "str | dict[str, str]", keys: list[str]
     if param is None:
         return pl.DataFrame(), False
     timed = "t" in param.dims
-    frame = param.frame.collect() if isinstance(param.frame, pl.LazyFrame) else param.frame
+    frame = param.frame
     frame = frame.with_columns(pl.col(c).cast(pl.Utf8) for c in param.dims)
     if timed:
         if not allow_time:

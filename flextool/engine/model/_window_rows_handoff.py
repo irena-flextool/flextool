@@ -28,7 +28,6 @@ from flextool.engine.model._window_rows import (
     MAX_KIND,
     MIN_KIND,
     TOTAL_KIND,
-    _collected,
     _utf8,
     constraint_lengths,
     first_step_values,
@@ -133,8 +132,8 @@ def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFra
 
     coef = getattr(d, "p_flow_constraint_coef", None)
     if coef is not None and _has_rows(getattr(d, "flow_constraint_idx", None)):
-        coef = _utf8(_collected(coef.frame), (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
-        us = _utf8(_collected(d.p_unitsize.frame), ("p",)).select("p", us=pl.col("value").cast(pl.Float64))
+        coef = _utf8(coef.frame, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
+        us = _utf8(d.p_unitsize.frame, ("p",)).select("p", us=pl.col("value").cast(pl.Float64))
         idx = _utf8(d.flow_constraint_idx, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).select(*_ARC, "cn")
         arcs = idx.join(coef, on=[*_ARC, "cn"], how="inner").join(us, on="p", how="left")
         two_way = _two_way_one_var_arcs(d)
@@ -151,7 +150,7 @@ def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFra
                          .select("cn", "d", "t", value=pl.col("value") * pl.col("us").fill_null(1.0) * pl.col("coef")))
     online = getattr(d, "p_process_constraint_online_coeff", None)
     if online is not None:
-        online = _utf8(_collected(online.frame), ("p", "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
+        online = _utf8(online.frame, ("p", "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
         for name in ("v_online_linear", "v_online_integer"):
             units = on_steps(name)
             if units is None or online.height == 0:

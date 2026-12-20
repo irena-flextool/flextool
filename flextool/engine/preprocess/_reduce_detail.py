@@ -278,8 +278,7 @@ def system_parts(value: str) -> frozenset[str]:
 def _frame(x) -> pl.DataFrame | None:
     if x is None:
         return None
-    f = x.frame if isinstance(x, Param) else x
-    return f.collect() if isinstance(f, pl.LazyFrame) else f
+    return x.frame if isinstance(x, Param) else x
 
 
 def _names(x, col: str = "p") -> set[str]:

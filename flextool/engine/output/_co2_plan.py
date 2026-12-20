@@ -28,7 +28,6 @@ _SCHEMA = {"solve": pl.Utf8, "group": pl.Utf8, "period": pl.Utf8, "time": pl.Utf
 
 
 def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     return frame.with_columns([pl.col(c).cast(pl.Utf8) for c, t in frame.schema.items() if not t.is_numeric()])
 
 

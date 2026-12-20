@@ -45,7 +45,6 @@ EXCESS_RTOL = 1e-5
 def _utf8(frame) -> "pl.DataFrame | None":
     if frame is None:
         return None
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"))
 
 
@@ -67,7 +66,6 @@ def _value(solution, name: str, units: pl.DataFrame, flex_data: "FlexData") -> "
     if solution is None or name not in getattr(solution, "_vars", {}):
         return None
     frame = solution.value(name)
-    frame = frame.collect() if isinstance(frame, pl.LazyFrame) else frame
     key = frame.columns[0]
     mine = units.select(pl.col("p").cast(frame.schema[key], strict=False).alias(key)).drop_nulls()
     frame = frame.join(mine, on=key, how="semi")

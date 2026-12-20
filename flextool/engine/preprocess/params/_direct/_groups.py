@@ -110,8 +110,6 @@ def _only_groups(param: "Param | None", groups: set[str], *, keep: bool = True) 
     if param is None:
         return None
     frame = param.frame
-    if isinstance(frame, pl.LazyFrame):
-        frame = frame.collect()
     member = pl.col("g").cast(pl.Utf8).is_in(sorted(groups))
     frame = frame.filter(member if keep else ~member)
     return Param(param.dims, frame) if frame.height > 0 else None
