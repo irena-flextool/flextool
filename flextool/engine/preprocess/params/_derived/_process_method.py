@@ -232,7 +232,7 @@ def _classify_process_method(source: "InputSource") -> pl.DataFrame:
          ``regular`` for connections; ``no_startup``), then the group
          ``transfer_method`` overrides
          (:func:`_group_transfer_method_overrides`, as the input
-         derivation's ``derived/ct_method_overrides``).
+         derivation's ct_method overrides).
       5. Apply minimum_time → linear-startup override, then the
          piecewise_linear one: a ``piecewise_linear`` unit whose curve
          burns fuel at zero output (the efficiency rises from the first

@@ -70,18 +70,17 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-# The basenames the handoff mirrors write under ``solve_data/`` (four handoff
-# files) and the three retired ones (``p_entity_period_existing_capacity`` /
-# ``p_entity_divested_period`` / ``period_capacity``, still cleared from a work folder an older version left them in).  Used by
-# ``_bootstrap_dirs`` to clear a reused work folder's
-# leftover mirrors at run start, and by ``tools/output_snapshot.py``.
+# The basenames the handoff mirrors write under ``solve_data/`` (compared by ``tools/output_snapshot.py``), and
+# the retired ones an older version wrote.  ``_bootstrap_dirs`` clears both from a reused work folder at run start.
 MIRROR_FILES: tuple[str, ...] = (
-    "p_entity_period_existing_capacity.csv",
     "p_entity_divested.csv",
-    "p_entity_divested_period.csv",
     "fix_storage_quantity.csv",
     "fix_storage_usage.csv",
     "p_roll_continue_state.csv",
+)
+RETIRED_MIRROR_FILES: tuple[str, ...] = (
+    "p_entity_period_existing_capacity.csv",
+    "p_entity_divested_period.csv",
     "period_capacity.csv",
 )
 

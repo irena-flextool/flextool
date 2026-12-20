@@ -7,28 +7,23 @@ Three public entry points:
 * :func:`emit_pdtReserve_upDown_group` — mod L1319.  4-branch hourly
   resolution for reserve groups, emitting ``pdtReserve_upDown_group.csv``
   ``(reserve, upDown, group, param, period, time, value)``.
-* :func:`emit_process_reserve_upDown_node_active_and_prundt` — keeps the
+* :func:`emit_process_reserve_upDown_node_active` — keeps the
   ``process_reserve_upDown_node`` rows of the reserves with a requirement
   (:func:`~flextool.engine.preprocess._reserve_methods.demanded_reserves`:
   a nonzero summed reservation across the matching
   ``reserve__upDown__group`` × ``dt`` cross product, or a dynamic / n-1
   group driven by a ratio, the group's own ``increase_reserve_ratio``
-  included), then emits ``prundt =
-  process_reserve_upDown_node_active × dt``.
-* :func:`emit_process_reserve_filters_and_reliability` — mod L1655 /
-  L1660-1668.  Emits the reliability fallback (default 1) and two
-  ``> 0`` filter sets (``increase_reserve_ratio`` /
-  ``large_failure_ratio``) plus the ``process_large_failure`` projection.
+  included).
+* :func:`emit_process_reserve_filters` — mod L1660-1668.  Emits the two
+  ``> 0`` filter sets of the active rows (``increase_reserve_ratio`` /
+  ``large_failure_ratio``), which ``model/_reserve.load_data`` reads.
 
-Output CSVs (7 total):
+Output CSVs (4 total):
 
 * ``pdtReserve_upDown_group.csv``
 * ``process_reserve_upDown_node_active.csv``
-* ``prundt.csv``
-* ``p_process_reserve_upDown_node_reliability.csv``
 * ``process_reserve_upDown_node_increase_reserve_ratio.csv``
 * ``process_reserve_upDown_node_large_failure_ratio.csv``
-* ``process_large_failure.csv``
 
 Reuse note
 ----------
@@ -300,9 +295,8 @@ def emit_pdtReserve_upDown_group(
 def _compute_process_reserve_active(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None,
-) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str]]]:
-    """Shared computation for the active/prundt pair — returns the
-    active ``(p, r, ud, n)`` list and the ``dt`` pair list.
+) -> list[tuple[str, str, str, str]]:
+    """The active ``(p, r, ud, n)`` rows.
 
     A relationship is active when its ``(r, ud)`` has a requirement
     (:func:`~flextool.engine.preprocess._reserve_methods.demanded_reserves`);
@@ -375,19 +369,18 @@ def _compute_process_reserve_active(
     # ``prun`` order (byte parity of the emitted CSVs).
     active_rows = [(p, r, ud, n) for (p, r, ud, n) in prun
                    if (r, ud) in demanded]
-    return active_rows, dt
+    return active_rows
 
 
-def emit_process_reserve_upDown_node_active_and_prundt(
+def emit_process_reserve_upDown_node_active(
     input_dir: Path, solve_data_dir: Path,
     *, provider,
 ) -> None:
-    """Emit ``process_reserve_upDown_node_active_and_prundt`` to the Provider."""
-    active_rows, _dt = _compute_process_reserve_active(
+    """Emit ``process_reserve_upDown_node_active`` to the Provider."""
+    active_rows = _compute_process_reserve_active(
         input_dir, solve_data_dir, provider=provider,
     )
-    # The active rows feed the reserve filters below; ``prundt`` itself is DB-direct
-    # (``_derived.prundt_from_source``).
+    # The active rows feed the reserve filters below; ``prundt`` is DB-direct (``_derived.prundt_from_source``).
     _emit(
         provider,
         "solve_data/process_reserve_upDown_node_active.csv",
@@ -398,7 +391,7 @@ def emit_process_reserve_upDown_node_active_and_prundt(
 
 
 # ---------------------------------------------------------------------------
-# write_process_reserve_filters_and_reliability  (mod L1655, L1660-1668)
+# emit_process_reserve_filters  (mod L1660-1668)
 # ---------------------------------------------------------------------------
 
 
@@ -425,7 +418,7 @@ def _compute_reserve_filters(
     return incr_rows, lf_rows
 
 
-def emit_process_reserve_filters_and_reliability(
+def emit_process_reserve_filters(
     input_dir: Path, solve_data_dir: Path,
     *, provider,
 ) -> None:

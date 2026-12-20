@@ -168,13 +168,8 @@ def emit_per_solve_sets(
     # they are neither tied to the forecasts nor without ladder purchases.
     label_steps_own = fan_period_labels(set(branch_pairs)) & set(_project_column(df, 0))
 
-    # rp_base_period_set / rp_rep_period_set used to be derived here from
-    # rp_weights.csv, but emit_per_solve_sets runs BEFORE emit_rp_data in
-    # the cascade — the Provider doesn't yet hold ``rp_weights`` at this
-    # point, so the derivation always wrote empty frames.  Both sets are
-    # now emitted by ``_solve_writers._compute_rp_frames`` (which
-    # owns the rp_weights data) so they land populated for the RP path
-    # and empty under ``emit_empty_rp_data`` for the non-RP path.
+    # rp_base_period_set comes from ``_solve_writers._compute_rp_frames`` (it owns the rp_weights data, which
+    # this function runs before).
 
     pa = _read_csv(input_dir / "periods_available.csv", ["period"], provider=provider)
     seen_p: dict[str, None] = {}

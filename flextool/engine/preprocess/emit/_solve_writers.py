@@ -288,8 +288,7 @@ def derive_period_years(
     stochastic_branches: list[tuple[str, str]],
     years_represented: list[tuple[str, str]],
 ) -> pl.DataFrame:
-    """Build the canonical ``period_with_history`` / ``p_discount_years``
-    frame (period, param).
+    """Build the canonical ``period_with_history`` frame (period, param).
     """
     rows: list[tuple[Any, ...]] = []
     year_count: float = 0
@@ -444,30 +443,24 @@ def emit_first_and_last_periods(
 def derive_solve_status(
     first_state: bool,
     last_state: bool,
-    nested: bool = False,
 ) -> pl.DataFrame:
-    """Build the ``p_model`` / ``p_nested_model`` frame
-    (modelParam, p_model | p_nested_model).
+    """Build the ``p_nested_model`` frame (modelParam, p_nested_model): the sub-solve is the first / last of its
+    nested level.
     """
-    param_col = "p_nested_model" if nested else "p_model"
     rows = [
         ("solveFirst", "1" if first_state else "0"),
         ("solveLast", "1" if last_state else "0"),
     ]
-    return _to_utf8_frame(("modelParam", param_col), rows)
+    return _to_utf8_frame(("modelParam", "p_nested_model"), rows)
 
 
 def emit_solve_status(
     first_state: bool,
     last_state: bool,
-    nested: bool = False,
     *, provider,
 ) -> None:
-    """Emit ``solve_status`` to the Provider."""
-    key = ("solve_data/p_nested_model.csv" if nested
-           else "solve_data/p_model.csv")
-    _emit(provider, key,
-                   derive_solve_status(first_state, last_state, nested))
+    """Emit ``solve_data/p_nested_model`` to the Provider."""
+    _emit(provider, "solve_data/p_nested_model.csv", derive_solve_status(first_state, last_state))
 
 
 def derive_current_solve(solve: str) -> pl.DataFrame:

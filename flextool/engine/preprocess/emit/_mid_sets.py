@@ -6,12 +6,12 @@ occasionally, a leaf-level ``solve_data/*.csv`` written earlier by
 
 Families:
 
-* ``node_type_sets.py``             —  77 LOC — 4 partitions of node by p_node_type
+* ``node_type_sets.py``             —  77 LOC — 3 partitions of node by p_node_type
 * ``union_sets.py``                 —  69 LOC — 2 ordered-union 2-tuples
 * ``dc_angle_bounds.py``            —  52 LOC — per-DC-node angle bounds
 * ``reserve_method_partitions.py``  —  73 LOC — 3 method partitions
-* ``method_with_fallback_sets.py``  — 194 LOC — 5 per-entity fallback method tables
-* ``invest_total_sets.py``          — 113 LOC — 5 invest/divest-total filters + ci_ladder_cumulative
+* ``method_with_fallback_sets.py``  — 194 LOC — 4 per-entity fallback method tables
+* ``invest_total_sets.py``          — 113 LOC — 4 invest/divest-total filters + ci_ladder_cumulative
 * ``structural_filters.py``         — 182 LOC — 6 single-condition filters
 
 Total ~913 LOC of legacy code ported.  Each ``derive_*`` returns a

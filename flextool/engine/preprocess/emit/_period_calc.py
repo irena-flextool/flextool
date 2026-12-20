@@ -5,17 +5,14 @@ Called per-solve via ``write_period_calculated_params`` and
 
 Output CSVs:
 
-* ``write_period_calculated_params`` (11 CSVs):
+* ``write_period_calculated_params`` (8 CSVs):
 
   - ``p_timeline_duration_in_years.csv``        — sum_t dur / 8760
   - ``hours_in_period.csv``                     — sum_t step_duration
-  - ``period_share_of_year.csv``                — hours / 8760
   - ``p_years_d.csv``                           — period_with_history scan
   - ``complete_hours_in_period.csv``            — branch-summed complete hours
   - ``complete_period_share_of_year_calc.csv``  — complete hours / 8760 (a period that the solves of
                                                    the run split: the run's hours of it / 8760)
-  - ``p_years_until_invest.csv``                — cumulative years + invest offset
-  - ``p_years_until_dispatch.csv``              — cumulative years + ops offset
   - ``p_inflation_factor_investment_yearly.csv``— inflation discount factor
   - ``p_inflation_factor_operations_yearly.csv``— inflation discount factor
   - ``f_d_k.csv``                               — ladder fraction

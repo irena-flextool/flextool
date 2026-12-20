@@ -21,7 +21,7 @@ Modules (each family keeps its row-wise derive, the vectorized twin and the emit
 
 * ``_common`` — ``_utf8_frame`` and the CSV readers the families share (``_cell_str`` and ``_read_pairs`` are the
   shared ones of ``preprocess/_provider_io``).
-* ``_inflow`` — ``pdtNodeInflow`` and ``p_positive_inflow`` / ``p_negative_inflow``.
+* ``_inflow`` — ``pdtNodeInflow``.
 * ``_profile`` — ``pdtProfile`` and the conversion trio (``pdtProcess_section`` / ``pdtProcess_slope``).
 * ``_group`` — ``pdGroup``, ``pdtGroup`` and ``pdtCommodity``.
 * ``_entity_period`` — the ``varCost`` pair, the ``pssdt_varCost`` filters and the ``ed_*`` period limits.

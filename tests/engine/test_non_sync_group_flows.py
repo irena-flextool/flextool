@@ -56,12 +56,6 @@ def _pairs(frame: pl.DataFrame | None) -> set[tuple[str, str]]:
     return set(f.select(f.columns[0], f.columns[1]).iter_rows()) if f.height else set()
 
 
-def _emitted(step, key: str) -> set[tuple[str, str]]:
-    """The emit-side derive of ``key`` on the step's Provider (the legacy rule)."""
-    frame = step.flex_data_provider.get(key)
-    return _pairs(frame)
-
-
 def _gwe(tmp_path_factory, alt: str, extra: list, chain: list[str] = NET) -> dict:
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     return _steps(tmp_path_factory, alt, ents, vals + WIND + extra, chain)
@@ -91,7 +85,8 @@ def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
     step = list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
     fd = step.flex_data
     sink_ns = _pairs(fd.process_sink_nonSync)
-    assert {("west_north", "west"), ("west_north", "north"), ("wind_plant", "west")} <= sink_ns
+    # The flagged wind arc and both nodes of the DC connection (tests.json flags no other arc).
+    assert sink_ns == {("west_north", "west"), ("west_north", "north"), ("wind_plant", "west")}
     rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
     assert len(rows) == 48
     for row, terms in rows.items():

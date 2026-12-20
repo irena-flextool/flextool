@@ -202,10 +202,10 @@ def run(
     _reserve.emit_pdtReserve_upDown_group(input_dir, solve_data_dir, provider=provider)
     _ck("pdtReserve_upDown_group")
     # ── L1 batch 44 (needs pdtReserve from batch 43) ──────────────────
-    _reserve.emit_process_reserve_upDown_node_active_and_prundt(
+    _reserve.emit_process_reserve_upDown_node_active(
         input_dir, solve_data_dir, provider=provider,
     )
-    _ck("process_reserve_upDown_node_active_and_prundt")
+    _ck("process_reserve_upDown_node_active")
     # ── L0 batches 45 / 46 ────────────────────────────────────────────
     _pdt.emit_pdtProcess_source(input_dir, solve_data_dir, provider=provider)
     _ck("pdtProcess_source")
@@ -220,10 +220,10 @@ def run(
     _period.emit_pssdt_varCost_filters(input_dir, solve_data_dir, provider=provider)
     _ck("pssdt_varCost_filters")
     # ── L0/L2 batch 49 ────────────────────────────────────────────────
-    _reserve.emit_process_reserve_filters_and_reliability(
+    _reserve.emit_process_reserve_filters(
         input_dir, solve_data_dir, provider=provider,
     )
-    _ck("process_reserve_filters_and_reliability")
+    _ck("process_reserve_filters")
     # ── L0 batch 51 ───────────────────────────────────────────────────
     _period.emit_pdtCommodity(input_dir, solve_data_dir, provider=provider)
     _ck("pdtCommodity")

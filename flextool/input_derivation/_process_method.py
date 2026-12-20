@@ -26,11 +26,9 @@ to the second in some period -- and has no start-ups (after the ``minimum_time_m
 Cross-derivation input
 ----------------------
 
-Depends on
+Takes the ct_method overrides that
 :func:`flextool.input_derivation._dc_power_flow.derive_dc_power_flow`
-having already placed ``derived/ct_method_overrides`` on the Provider
-(or having returned the dict via its return value).  The override
-dict maps connection_name → effective ct_method (DC PF connections
+returns.  The override dict maps connection_name → effective ct_method (DC PF connections
 get ``no_losses_no_variable_cost``; non-DC group transfer_method
 groups get their group-level method).
 

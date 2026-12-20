@@ -2,13 +2,13 @@
 
 Two emitters:
 
-* ``entity_total_caps``      — 4 e_*_total params keyed on
-  entityInvest / entityDivest, summed across p_process[e, param] and
+* ``entity_total_caps``      — ``e_invest_max_total`` keyed on
+  entityInvest, summed across p_process[e, param] and
   p_node[e, param]; **MPS-precision-sensitive** (emits
   ``repr(float(v))``, so we pre-stringify the value column with the
   same expression and then ``write_csv``).
 * ``process_method_sets``    — process-method-driven derived sets: 3
-  method-enum projections, ``process_VRE``, the ``process_*_to_*``
+  method-enum projections, the ``process_*_to_*``
   family of 10 method-gated cross-products, and 2 profile-method joins.
 
 Each ``derive_*`` returns a fresh ``pl.DataFrame`` (in-memory

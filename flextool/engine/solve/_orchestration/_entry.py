@@ -79,7 +79,8 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
 
     * ``output_raw/`` — ``shutil.rmtree`` + recreate.
     * The ``solve_data/`` basenames in
-      :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` — ``unlink(missing_ok=True)``.
+      :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` and ``RETIRED_MIRROR_FILES`` —
+      ``unlink(missing_ok=True)``.
       Most of them are written only under ``csv_dump=True`` (design_163.md §11 Q1) and key
       their own "first write this cascade" logic off the fresh-per-run
       :class:`~flextool.engine.output._writer.OutputWriterState`, not off disk, so they are
@@ -99,7 +100,7 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
 
     Mirrors lines 63-76 of the flextool reference, plus the item-163 clearing.
     """
-    from flextool.process_outputs.handoff_writers import MIRROR_FILES
+    from flextool.process_outputs.handoff_writers import MIRROR_FILES, RETIRED_MIRROR_FILES
 
     output_raw = work_folder / "output_raw"
     if output_raw.is_symlink():
@@ -125,7 +126,7 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
             logger.debug(f"{sub} folder existed")
 
     solve_data = work_folder / "solve_data"
-    for name in MIRROR_FILES:
+    for name in MIRROR_FILES + RETIRED_MIRROR_FILES:
         target = solve_data / name
         if target.exists():
             removed += 1

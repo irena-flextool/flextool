@@ -16,7 +16,7 @@ These tests exercise the derivation through the Provider directly:
 - ``input/{node,connection}_dc_power_flow``,
   ``input/node_reference_angle``,
   ``input/p_connection_susceptance`` Provider frames
-- Process method override via ``derived/ct_method_overrides``
+- Process method override (the ct_method overrides passed to ``derive_process_method``)
 - Integration test: full FlexTool run on PGLib case14 IEEE (DC-OPF)
 """
 

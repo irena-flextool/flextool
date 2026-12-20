@@ -310,8 +310,7 @@ The output cascade has the same contract as the loader: every writer —
 `flextool/process_outputs/{handoff_writers,read_variables,solve_order,union_realized_slice,write_outputs}.py`
 and `engine/output/_writer.py` — sources its values from the sub-solve's
 `FlexData`, `FlexDataProvider` or `OutputWriterState` (cross-solve writer
-scratch: `divested`, `existing` / `invested`, `mirrors_written`,
-`periods_already_emitted`), never from `input/` or `solve_data/` on the
+scratch: `divested`, `existing` / `invested`, `mirrors_written`), never from `input/` or `solve_data/` on the
 work folder. A file read there is one a normal run does not write, so the
 output it feeds is silently empty: the entity-class split of
 `v_dual_invest_{unit,connection,node}` comes from the provider's

@@ -10,10 +10,9 @@ canonical frames into the :class:`FlexDataProvider`:
 * ``input/node_reference_angle``      single-column ``node``
 * ``input/p_connection_susceptance``  ``process, p_connection_susceptance``
 
-Plus a small carrier under ``derived/ct_method_overrides`` consumed by
-the next derivation (:mod:`flextool.input_derivation._process_method`,
-Phase C) — maps connection_name → overridden ct_method (necessary for
-the group-level ``transfer_method`` mechanism that DC PF activates).
+It returns the ct_method overrides (connection_name → overridden ct_method, for the group-level
+``transfer_method`` mechanism that DC PF activates), which the caller passes to
+:func:`flextool.input_derivation._process_method.derive_process_method`.
 
 This module replaces the on-disk emission and the
 ``input_writer._write_dc_power_flow_data`` call site.  No CSV touches
@@ -62,8 +61,7 @@ def derive_dc_power_flow(
         :meth:`SpineDBBackend.find_entities` and
         :meth:`SpineDBBackend.find_parameter_values`.
     provider : FlexDataProvider
-        The cascade-input Provider; receives the four output frames
-        plus the ``derived/ct_method_overrides`` carrier.
+        The cascade-input Provider; receives the four output frames.
     logger : logging.Logger
         Routed to the same logger as the legacy helper (DC PF warnings
         about missing reactance, zero existing capacity, and the
@@ -73,11 +71,8 @@ def derive_dc_power_flow(
     -------
     dict[str, str]
         ``ct_method_overrides`` — connection_name → overridden
-        ct_method.  Returned for the immediate-caller orchestration
-        convenience (``write_input`` passes it to
-        :func:`_write_process_method` today), but the canonical
-        cross-derivation channel is the Provider's
-        ``derived/ct_method_overrides`` key.
+        ct_method, passed by the caller to
+        :func:`flextool.input_derivation._process_method.derive_process_method`.
 
     Reads via ``backend.find_entities`` / ``backend.find_parameter_values``
     and emits to the Provider via ``provider.put(key, frame)``.  The

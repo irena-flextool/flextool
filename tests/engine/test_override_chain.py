@@ -100,3 +100,15 @@ def test_p_timestep_weight_non_trivial_on_base_weighted(
         f"helper produced trivial weights {uniques}; "
         f"timeset_weights wire-up regression"
     )
+
+
+def test_years_for_period_of_a_roll_read_from_its_parent_solve(scenario_run) -> None:
+    """``_years_for_period_from_source`` (source arm): a roll's name (``<parent>_roll_<N>``) has no
+    ``years_represented`` of its own; the parent solve's value applies.  ``fullYear_roll`` represents 5 years per
+    period, so each period lists five one-year rows, counted on from the previous period (without the parent
+    fallback each period would get one row)."""
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
+    run = scenario_run("fullYear_roll")
+    periods = [str(d) for d in load_scenario(run).dt["d"].unique(maintain_order=True).to_list()]
+    out = _years_for_period_from_source(run.reader(), "dispatch_fullYear_roll_roll_71", periods)
+    assert out == {d: [(str(5 * i + k), 1.0) for k in range(5)] for i, d in enumerate(periods)}

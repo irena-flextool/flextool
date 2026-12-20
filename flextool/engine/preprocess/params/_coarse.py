@@ -23,8 +23,7 @@ process at the solve's step when its units online are pinned on part of a coarse
 that change within one (``flex_data.coarse_pin_varies``).
 
 :func:`coarse_node_frames` cuts the solve's steps into coarse steps.  It is the only source of the coarse
-steps; the per-block timelines of the block layout (``solve_data/block_step_duration`` etc.) do not feed the
-model.  The steps of each period are taken in the solve's order and split into runs of consecutive steps; a
+steps (the block layout holds only each node's group and the group steps).  The steps of each period are taken in the solve's order and split into runs of consecutive steps; a
 run ends
 
 * where the next step does not continue the timeset block (``t_previous_within_timeset`` is not the step

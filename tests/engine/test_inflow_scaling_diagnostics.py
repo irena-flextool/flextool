@@ -73,8 +73,6 @@ def _base_provider(*, timestep_weight: dict[tuple[str, str], float] | None,
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []},
         schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set",
-        pl.DataFrame({"time": times}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1"] * 4, "time": times}))
 

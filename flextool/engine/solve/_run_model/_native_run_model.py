@@ -1164,7 +1164,6 @@ def native_run_model(state, solver) -> int:
 
         solve_writers.emit_solve_status(
             first_of_nested_level, last_of_nested_level,
-            nested=True,
             provider=sub_solve_provider,
         )
         if i == 0:

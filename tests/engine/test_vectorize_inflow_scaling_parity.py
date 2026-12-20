@@ -392,8 +392,6 @@ def _synthetic_provider():
     # period with NO timeline.  Handled by the dedicated cpsoy/tdy sub-test.
     put("solve_data", "period__timeline_set", pl.DataFrame({
         "period": ["d1"], "timeline": ["tlA"]}))
-    put("solve_data", "complete_time_in_use_set",
-        pl.DataFrame({"time": ["t1", "t2"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1", "d1"], "time": ["t1", "t2"]}))
     return provider
@@ -558,8 +556,6 @@ def test_inflow_scaling_synthetic_cpsoy0_and_tdy0_and_int0(tmp_path):
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []},
         schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set",
-        pl.DataFrame({"time": ["t1"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d0"], "time": ["t1"]}))
 
@@ -626,8 +622,6 @@ def test_inflow_scaling_synthetic_cpsoy0_and_tdy0_and_int0(tmp_path):
         {"period": [], "timeline": []},
         schema={"period": pl.Utf8, "timeline": pl.Utf8}))
     # EMPTY complete_time_in_use → sum(()) == int 0 → repr "0".
-    put2("solve_data", "complete_time_in_use_set", pl.DataFrame(
-        {"time": []}, schema={"time": pl.Utf8}))
     put2("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1"], "time": ["t1"]}))
 
@@ -682,8 +676,6 @@ def test_inflow_scaling_synthetic_cpsoy0_and_tdy0_and_int0(tmp_path):
     put3("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []},
         schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put3("solve_data", "complete_time_in_use_set",
-        pl.DataFrame({"time": ["t1", "t2"]}))
     put3("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1", "d1"], "time": ["t1", "t2"]}))
 
@@ -749,7 +741,6 @@ def _base_steps_provider(*, coarse: bool):
         {"timeline": [], "value": []}, schema={"timeline": pl.Utf8, "value": pl.Float64}))
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []}, schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set", pl.DataFrame({"time": steps}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({"period": ["d1"] * len(steps), "time": steps}))
     if coarse:
         put("solve_data", "new_step_base_steps", pl.DataFrame({
@@ -813,7 +804,6 @@ def test_inflow_scaling_synthetic_absorbed_steps_get_no_constant():
     put("solve_data", "complete_period_share_of_year_calc", pl.DataFrame({"period": ["d1"], "value": [0.5]}))
     put("solve_data", "p_timeline_duration_in_years", pl.DataFrame({"timeline": ["tlA"], "value": [1.0]}))
     put("solve_data", "period__timeline_set", pl.DataFrame({"period": ["d1"], "timeline": ["tlA"]}))
-    put("solve_data", "complete_time_in_use_set", pl.DataFrame({"time": ["t1", "t3"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({"period": ["d1", "d1"], "time": ["t1", "t3"]}))
     put("solve_data", "new_step_base_steps", pl.DataFrame({
         "time": ["t1", "t2", "t3", "t4"], "new_step": ["t1", "t1", "t3", "t3"], "value": [2.0] * 4}))
@@ -859,7 +849,6 @@ def test_inflow_scaling_synthetic_peak_per_period():
         {"timeline": [], "value": []}, schema={"timeline": pl.Utf8, "value": pl.Float64}))
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []}, schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set", pl.DataFrame({"time": ["t1", "t2", "t3", "t4"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({
         "period": ["d1", "d1", "d2", "d2"], "time": ["t1", "t2", "t3", "t4"]}))
 
@@ -909,7 +898,6 @@ def test_inflow_scaling_synthetic_branch_period_uses_parent_steps():
         {"timeline": [], "value": []}, schema={"timeline": pl.Utf8, "value": pl.Float64}))
     put("solve_data", "period__timeline_set", pl.DataFrame(
         {"period": [], "timeline": []}, schema={"period": pl.Utf8, "timeline": pl.Utf8}))
-    put("solve_data", "complete_time_in_use_set", pl.DataFrame({"time": ["t1", "t2"]}))
     put("solve_data", "steps_complete_solve", pl.DataFrame({"period": ["d1", "d1"], "time": ["t1", "t2"]}))
     put("solve_data", "period__branch", pl.DataFrame({"period": ["d1", "d1"], "branch": ["d1", "d1_b"]}))
 

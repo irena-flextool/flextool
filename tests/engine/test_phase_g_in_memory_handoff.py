@@ -79,8 +79,6 @@ _PHASE_G_TARGETS = (
     "complete_period_share_of_year.csv",
     "solve__p_inflation_factor_operations_yearly.csv",
     "steps_in_use.csv",
-    "p_model.csv",
-    "period_capacity.csv",
     # read_highs_solution targets
     "p_step_duration.csv",
     "p_years_from_start_d.csv",

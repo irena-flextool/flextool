@@ -24,8 +24,8 @@ What this test asserts
 What this test does NOT assert
 ------------------------------
 
-The post-solve **handoff / output writers** (``period_capacity.csv``,
-``fix_storage_*.csv``, block-layout CSVs, etc.) intentionally write
+The post-solve **handoff / output writers** (``fix_storage_*.csv``,
+block-layout CSVs, etc.) intentionally write
 to ``solve_data/`` as cross-roll carriers; they execute outside the
 ``capture_frames`` context.  These are out of Step 2.5 scope (handoff
 writers are scheduled for Step 2.6+) and so the test treats CSVs not

@@ -64,11 +64,12 @@ def test_scenario_workdir_matches_data_dir(scenario_workdir):
             else set()
         )
         missing = seed_files - fresh_files
-        # Generous bound: as of Phase 0b the fresh cascade misses ~6
-        # input files + ~105 solve_data files vs the seed (legacy
-        # write_input wrote more set tables than the in-memory
-        # cascade emits).  Surface a *growing* drift, not the baseline.
-        assert len(missing) <= 150, (
+        # Generous bound: the fresh cascade misses ~6 input files + ~105
+        # solve_data files vs the seed (legacy write_input wrote more set
+        # tables than the in-memory cascade emits), and ~35 input tables
+        # and ~45 solve_data frames that nothing read were removed in
+        # 4.8.1.  Surface a *growing* drift, not the baseline.
+        assert len(missing) <= 200, (
             f"{subdir}/: fresh fixture is missing {len(missing)} files "
             f"that exist in the seed (sample: {sorted(missing)[:8]})"
         )
@@ -77,7 +78,7 @@ def test_scenario_workdir_matches_data_dir(scenario_workdir):
     candidates = [
         Path("input") / "p_node.csv",
         Path("input") / "period.csv",
-        Path("solve_data") / "p_model.csv",
+        Path("solve_data") / "p_nested_model.csv",
     ]
 
     compared = 0
