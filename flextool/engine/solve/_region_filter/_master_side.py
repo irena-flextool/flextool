@@ -125,18 +125,22 @@ def _master_side_constraint_ids(
     return {cn for cn, sides in sides_by_cn.items() if sides == {"master"}}
 
 
-#: Group-feature SET fields (``(g,)``): a group present in one of these
+#: Group-feature SET fields (``g`` column): a group present in one of these
 #: activates the corresponding group-level constraint family
-#: (capacity margin / inertia / non-sync).  Membership is ``group_node``.
+#: (capacity margin / inertia / non-sync / reserve requirement).  Membership is ``group_node``.
 _GROUP_FEATURE_SET_FIELDS: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync",
+    "reserve_upDown_group", "reserve_upDown_group_method_timeseries",
+    "reserve_upDown_group_method_dynamic", "reserve_upDown_group_method_n_1",
 )
 
-#: Group-feature PARAM fields (``(g,)`` / ``(g, d)``) filtered alongside
+#: Group-feature PARAM fields (``g`` dimension) filtered alongside
 #: the set fields when partitioning feature groups to the master.
 _GROUP_FEATURE_PARAM_FIELDS: tuple[str, ...] = (
     "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin",
+    "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
+    "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",
 )
 
 
@@ -182,7 +186,7 @@ def _master_side_feature_groups(
             f"region/master boundary — it has master-hosted member "
             f"node(s) {sorted(master_hit)} AND non-master member(s) "
             f"{sorted(members - master)}.  A group-level constraint "
-            f"(capacity margin / inertia / non-sync) sums over its "
+            f"(capacity margin / inertia / non-sync / reserve requirement) sums over its "
             f"members and cannot be split between a region subproblem "
             f"and the Benders master — regroup the nodes so every "
             f"member is on one side."

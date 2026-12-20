@@ -9,7 +9,7 @@ from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.input._solve_state import FlexToolConfigError
 
-from flextool.engine.solve._region_filter._regions import _logger, process_region_by_nodes
+from flextool.engine.solve._region_filter._regions import _logger, process_regions
 from flextool.engine.solve._region_filter._master_side import _limit_groups, _user_constraint_sides
 
 
@@ -23,14 +23,7 @@ def _validate_listed_units(pss: pl.DataFrame | None, region_nodes: dict[str, set
                            units: set[str]) -> None:
     """Raise when a region group lists a unit none of whose nodes is in that region (all in other regions): the
     split would keep the unit in the listing region, where its nodes have no balance (its flows would be lost)."""
-    if pss is None or pss.height == 0:
-        return
-    node_region = {n: r for r, ns in region_nodes.items() for n in ns}
-    regions_of: dict[str, set[str]] = {}
-    for p, source, sink in pss.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows():
-        for n in (source, sink):
-            if n in node_region:
-                regions_of.setdefault(p, set()).add(node_region[n])
+    regions_of = process_regions(pss, region_nodes)
     bad = [f"{p} (listed in {r}, its nodes in {', '.join(sorted(regions_of[p]))})"
            for r, ps in sorted(region_procs.items()) for p in sorted(ps)
            if p in units and p not in in_master and p in regions_of and r not in regions_of[p]]
@@ -188,8 +181,8 @@ def _validate_feature_groups_in_one_region(
     sums over its member entities (``group_entity``): each side would bound its own members' share by the whole
     limit.  An entity's side is where its investment variable is: the master for a master-hosted node and for a
     process with an arc in the master (*master_procs*: connections between regions or at master-hosted nodes, the
-    units the master holds whole, the master-local processes), else the region that lists it, else the region of its
-    nodes (:func:`process_region_by_nodes`, as the investment owner of an unlisted process).
+    units the master holds whole, the master-local processes), else its region (*region_procs*: the units and
+    connections a region lists and those of its nodes only, :func:`~._regions.load_region_membership`).
     """
     from flextool.engine.model import _group_slack
 
@@ -233,8 +226,7 @@ def _validate_feature_groups_in_one_region(
     max_errors: list[str] = []
     ge = data.group_entity
     if limit_groups and ge is not None and ge.height > 0:
-        entity_side = process_region_by_nodes(data.process_source_sink, region_nodes)
-        entity_side.update(region_of)
+        entity_side = dict(region_of)
         for r, ps in (region_procs or {}).items():
             for p in ps:
                 entity_side[p] = r

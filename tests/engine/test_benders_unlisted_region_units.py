@@ -1,7 +1,7 @@
 """Benders with region units not listed in their region group (the documented setup lists nodes only).
 
-The split keeps an unlisted unit in every region as a shared process; only the region of its nodes has balance
-rows for it to serve, so that region decides its investment.  Before the fix the investment assembly after the
+An unlisted unit is in the region of its nodes (region membership), the only region the split keeps it in, so
+that region decides its investment.  Before the fix the investment assembly after the
 loop took a region's investments only from listed units: an investable unlisted unit had no value and the final
 solve stopped with "no Benders value for v_invest_p".
 

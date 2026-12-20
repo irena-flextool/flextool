@@ -35,12 +35,13 @@ Public surface
 
 Modules
 -------
-* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, region membership, master-hosted nodes; the
-  module logger.
+* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, region membership (unlisted processes by their
+  nodes), master-hosted nodes; the module logger.
 * ``_frames``         — row filters of frames / Params by an entity set.
 * ``_arcs``           — arc classification, half-flows, master-local processes, the units the master holds.
 * ``_master_side``    — the master / region side of user constraints, feature groups, limits and CO2.
 * ``_checks``         — the split's hard errors and the integer-region warning.
+* ``_field_rules``    — the region rule of every :class:`FlexData` field (which rows a region keeps).
 * ``_region_data``    — one region's :class:`FlexData` and its injected half-flows.
 * ``_master_network`` — :func:`master_network_data`, the Benders master's reduced :class:`FlexData`.
 * ``_split``          — :func:`split`.

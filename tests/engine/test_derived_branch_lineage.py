@@ -348,26 +348,18 @@ def _minimal_flex_data():
 
 
 def test_t9_region_filter_pass_through(tmp_path):
-    """T9 (F8): ``_drop_master_rows`` with non-empty node/proc/cn/group
-    drop sets leaves both lineage frames row-identical — the generic
-    field sweep filters only frames carrying n/p/e/cn/g columns, and
-    the lineage frames carry only d/d_other/b."""
-    from flextool.engine.solve._region_filter._region_data import _drop_master_rows
+    """T9 (F8): the Benders region split carries both lineage frames whole — their region rule is ``()`` (they
+    carry only d/d_other/b, no entity column) — and ``apply_rule`` with non-empty keep sets leaves them
+    row-identical."""
+    from flextool.engine.solve._region_filter import _field_rules as rules
     from flextool.engine.preprocess.flex_data import FlexData
 
     dd, pd_na = _build(tmp_path, pb=PB_41, piu=PIU_41, sbtb=SBTB_41)
-    rd = _minimal_flex_data()
-    rd.dd_same_scenario = dd.clone()
-    rd.pd_non_anticipativity = pd_na.clone()
-    out = _drop_master_rows(
-        rd,
-        master_nodes={"city"},
-        master_procs={"thermal"},
-        master_cns=frozenset({"cn1"}),
-        master_groups=frozenset({"g1"}),
-    )
-    assert out.dd_same_scenario.equals(dd)
-    assert out.pd_non_anticipativity.equals(pd_na)
+    keep = {kind: {"city"} for kind in (rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.CONSTRAINT,
+                                       rules.ANY)}
+    for name, frame in (("dd_same_scenario", dd), ("pd_non_anticipativity", pd_na)):
+        assert rules.REGION_FIELD_RULES[name] == (), name
+        assert rules.apply_rule(name, frame.clone(), rules.REGION_FIELD_RULES[name], keep, None).equals(frame)
     # Secondary (trivially cheap): both fields are declared dataclass
     # fields — they survive the splitter's ``dataclasses.replace``
     # shallow copies by stdlib contract.

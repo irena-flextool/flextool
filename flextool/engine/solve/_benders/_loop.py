@@ -1193,8 +1193,6 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         region_col_values=payload.get("region_col_values"),
         master_invest_frames=payload.get("master_invest_frames"),
         trade_conns={a.conn for a in arcs},
-        process_region_by_nodes=_region_filter.process_region_by_nodes(
-            data.process_source_sink, {r: m["nodes"] for r, m in region_membership.items()}),
     )
 
     return BendersResult(

@@ -102,10 +102,21 @@ Regions are `group` entities whose `decomposition_method` parameter
 equals the string ``benders_regional``. The group's
 `group__node` / `group__unit` / `group__connection` memberships list
 the entities belonging to that region; a built-in storage's state node joins its node's regions through the
-storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local. The
+storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local.
+Listing units and connections is optional: `load_region_membership` puts a process that no region lists in the
+region of its nodes (`process_region_by_nodes`); one with nodes in two regions is cut into half-flows or held by
+the master, and only a process without a region node is copied into every region. The
 coordinator requires at
 least two such groups in the active scenario; one is treated as an
 error (use the monolithic path instead).
+
+Every `FlexData` field has a region rule (`_region_filter/_field_rules.py`, `REGION_FIELD_RULES`, pinned by
+`test_every_flexdata_field_has_a_region_rule`): the columns whose values must be in the region's keep sets —
+its nodes, its processes (without the cut arcs), its entities, its groups (a membership row in the region) and its
+user constraints (a term in the region; a constraint without any entity term is kept everywhere) — or `()` for a
+field carried whole (time and solve data, lookup tables by commodity, profile or reserve). A reserve requirement is
+in the region of its group's nodes; the master has none (master-hosted mode: the groups whose nodes are all
+master-hosted). A group or constraint with members in two regions is kept in both.
 
 ```python
 # Spine input DB fixture sketch.

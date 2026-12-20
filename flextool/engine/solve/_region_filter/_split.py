@@ -6,7 +6,7 @@ import polars as pl
 from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.input._axis_enums import get_global_axis_enums, reset_global_axis_enums, set_global_axis_enums
 
-from flextool.engine.solve._region_filter._regions import RegionSplit, load_region_membership
+from flextool.engine.solve._region_filter._regions import RegionSplit, load_region_membership, process_regions
 from flextool.engine.solve._region_filter._arcs import (
     _classify_arcs,
     _make_half_flows,
@@ -98,11 +98,11 @@ def split(
 
     Notes
     -----
-    "Shared" entities (in no region) are kept in every region's local
-    set — they're typically things like ``coal_market`` (a commodity
-    node).  Cross-region arcs are dropped from the *original* process
-    frames and replaced by virtual half-flow arcs (one in the source
-    region, one in the sink region).
+    "Shared" entities are kept in every region's local set: the nodes in no
+    region without a balance (``coal_market``, a commodity node) and the
+    processes without a region node.  Cross-region arcs are dropped from the
+    *original* process frames and replaced by virtual half-flow arcs (one in
+    the source region, one in the sink region).
     """
     if regions is None:
         # Derive: every group with at least one membership entity.
@@ -140,7 +140,9 @@ def split(
         all_procs = set()
 
     shared_nodes = all_nodes - all_region_nodes
-    shared_procs = all_procs - all_region_procs
+    # A process at a region node is in that region (load_region_membership) or, with nodes in two regions, cut into
+    # half-flows or held by the master: only a process without a region node is copied into every region.
+    shared_procs = all_procs - all_region_procs - set(process_regions(data.process_source_sink, region_nodes))
     in_master = master_units(data, region_nodes, master_hosted_nodes)
     _validate_listed_units(data.process_source_sink, region_nodes, region_procs, in_master, _unit_names(data))
     _validate_master_units(data, in_master, region_nodes)
@@ -319,8 +321,6 @@ def split(
                 half_flows=half_flows_by_region.get(r, []),
                 cross_arcs_by_pss=cross_arcs_by_pss,
                 benders_uncap_cross_region=benders_uncap_cross_region,
-                master_hosted_nodes=master_hosted_nodes,
-                master_local_procs=master_local_procs,
                 master_cns=master_cns,
                 master_groups=master_groups,
             )

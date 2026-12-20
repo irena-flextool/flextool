@@ -65,8 +65,8 @@ STORAGE_VIEW_FIELDS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 
 def filter_storage_view_fields(new, src, keep_nodes: set[str]) -> None:
     """Set the :data:`STORAGE_VIEW_FIELDS` of *new* to *src*'s rows of the nodes in *keep_nodes* and of the
-    processes whose arcs have both ends there.  (A process in no region is kept in every region whatever its
-    nodes, so the region's process set does not say where a built-in storage is.)"""
+    processes whose arcs have both ends there.  (A region's process set also holds the cut connections of its
+    half-flows and the processes without a region node, so it does not say where a built-in storage is.)"""
     pss = src.process_source_sink
     procs: set[str] = set()
     if pss is not None and pss.height > 0:

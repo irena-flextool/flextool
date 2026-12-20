@@ -236,6 +236,7 @@
  "tests/engine/test_benders_spanning_units.py": 132.8,
  "tests/engine/test_benders_stall_guard.py": 0.1,
  "tests/engine/test_benders_trajectory_pin.py": 19.3,
+ "tests/engine/test_benders_region_rules.py": 30.0,
  "tests/engine/test_benders_unlisted_region_units.py": 13.9,
  "tests/engine/test_bind_within_period.py": 65.4,
  "tests/engine/test_blended_weights_without_rp_weights.py": 0.0,

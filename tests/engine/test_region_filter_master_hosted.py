@@ -64,6 +64,7 @@ from flextool.engine.solve._region_filter._master_network import (
     _MASTER_GROUP_PROC_FIELDS,
     _MASTER_N_KEYED_FIELDS,
     _MASTER_NODE_FIELDS,
+    _MASTER_RESERVE_PROVIDER_FIELDS,
 )
 from tests._support.load import load_scenario
 
@@ -370,8 +371,8 @@ class TestMasterLocalArcsAndProcs:
     def test_master_local_unit_invest_rows_excluded(self, ti_data) -> None:
         """Trade-invest fixture: pipe_AB (master-local under MASTER_BIG)
         must contribute no invest rows to any region, while pipe_BC (a
-        region↔master coupling arc) keeps today's shared-carry
-        semantics."""
+        region↔master coupling arc, listed in region_B, half-flowed into
+        region_C) has them in those two regions and not in region_A."""
         splits = split(
             ti_data,
             regions=REGIONS,
@@ -388,7 +389,7 @@ class TestMasterLocalArcsAndProcs:
                 col = "p" if "p" in frame.columns else "e"
                 vals = _col_values(frame, col)
                 assert "pipe_AB" not in vals, f"{s.region}: {name}"
-                assert "pipe_BC" in vals, f"{s.region}: {name}"
+                assert ("pipe_BC" in vals) == (s.region != "region_A"), f"{s.region}: {name}"
 
 
 # ---------------------------------------------------------------------------
@@ -579,6 +580,7 @@ def test_master_node_fields_partition_is_complete() -> None:
         _MASTER_CO2_GROUP_FIELDS,
         _MASTER_CO2_LOOKUP_FIELDS,
         _MASTER_GROUP_PROC_FIELDS,
+        _MASTER_RESERVE_PROVIDER_FIELDS,
         _GROUP_FEATURE_SET_FIELDS,
         _GROUP_FEATURE_PARAM_FIELDS,
     )
@@ -592,6 +594,23 @@ def test_master_node_fields_partition_is_complete() -> None:
         f"extra: {union - set(_MASTER_NODE_FIELDS)}"
     )
     assert total == len(set(_MASTER_NODE_FIELDS)), "groups overlap"
+
+
+def test_every_flexdata_field_has_a_region_rule() -> None:
+    """Every FlexData field has a rule for what a Benders region keeps of it (``_field_rules``): a new field
+    without one fails here instead of being carried whole into every region."""
+    from flextool.engine.solve._region_filter import _field_rules as rules
+
+    assert not rules.unruled_fields(), (
+        f"FlexData fields without a region rule: {sorted(rules.unruled_fields())} "
+        "(add each to a tuple of flextool/engine/solve/_region_filter/_field_rules.py)")
+    kinds = {rules.NODE, rules.PROCESS, rules.ENTITY, rules.GROUP, rules.CONSTRAINT, rules.ANY, rules.ARC}
+    for name, rule in rules.REGION_FIELD_RULES.items():
+        if rule is None:
+            assert name in rules.SET_BY_SPLIT, name
+            continue
+        assert all(kind in kinds for _, kind in rule), (name, rule)
+        assert all(col == "p" for col, kind in rule if kind == rules.ARC), (name, rule)
 
 
 def test_master_network_data_empty_set_byte_identical(ti_data) -> None:

@@ -68,11 +68,15 @@ class RegionSplit:
 def load_region_membership(
     data: FlexData, regions: list[str],
 ) -> dict[str, dict[str, set[str]]]:
-    """Return ``{region: {"nodes": set, "processes": set}}`` from
-    ``data.group_entity`` / ``data.group_node`` for the given regions.
+    """Return ``{region: {"nodes": set, "processes": set}}`` for the given regions.
 
-    Falls back to empty sets when the relevant frames are absent (a
-    same-shape stub useful in unit tests).
+    The nodes are the region group's ``group__node`` members (a built-in storage's state node with its node).  The
+    processes are the units and connections the group lists (``group__unit`` / ``group__connection``) and those that
+    no region lists whose nodes are in this region only (:func:`process_region_by_nodes`): listing them is optional,
+    a process is in the region of its nodes.  A process with nodes in two regions is in none (the split cuts it or
+    the master holds it), and so is one without a region node.
+
+    Falls back to empty sets when the relevant frames are absent (a same-shape stub useful in unit tests).
     """
     out: dict[str, dict[str, set[str]]] = {}
     nodes_by_g: dict[str, set[str]] = {}
@@ -99,19 +103,20 @@ def load_region_membership(
             "nodes": set(nodes_by_g.get(g, set())),
             "processes": set(procs_by_g.get(g, set())),
         }
+    listed = {p for m in out.values() for p in m["processes"]}
+    by_nodes = process_region_by_nodes(data.process_source_sink, {g: m["nodes"] for g, m in out.items()})
+    for p, g in by_nodes.items():
+        if p not in listed:
+            out[g]["processes"].add(p)
     return out
 
 
-def process_region_by_nodes(
+def process_regions(
     pss: pl.DataFrame | None, region_nodes: dict[str, set[str]],
-) -> dict[str, str]:
-    """``{process: region}`` for each process whose arcs touch region nodes of exactly ONE region.
-
-    Read from the ``source`` / ``sink`` of the process's ``process_source_sink`` arcs; other tokens (the unit
-    itself, shared or master-hosted nodes) are ignored.  A cross-region connection, a unit with nodes in two
-    regions and a process with no region node (master-local, shared only) are left out.  Used for the region
-    investments of processes not listed in their region group (the documented setup lists nodes only).
-    """
+) -> dict[str, set[str]]:
+    """``{process: regions}``: the regions of the region nodes at the ends of each process's
+    ``process_source_sink`` arcs (other tokens: the unit itself, shared or master-hosted nodes, are ignored).  A
+    process with no region node is left out."""
     if pss is None or pss.height == 0:
         return {}
     node_region = {n: r for r, ns in region_nodes.items() for n in ns}
@@ -120,7 +125,17 @@ def process_region_by_nodes(
         for n in (source, sink):
             if n in node_region:
                 regions_of.setdefault(p, set()).add(node_region[n])
-    return {p: next(iter(rs)) for p, rs in regions_of.items() if len(rs) == 1}
+    return regions_of
+
+
+def process_region_by_nodes(
+    pss: pl.DataFrame | None, region_nodes: dict[str, set[str]],
+) -> dict[str, str]:
+    """``{process: region}`` for each process whose arcs touch region nodes of exactly ONE region
+    (:func:`process_regions`).  A cross-region connection, a unit with nodes in two regions and a process with no
+    region node (master-local, shared only) are left out.  :func:`load_region_membership` puts the processes no
+    region lists in the region this gives (the documented setup lists nodes only)."""
+    return {p: next(iter(rs)) for p, rs in process_regions(pss, region_nodes).items() if len(rs) == 1}
 
 
 def compute_master_hosted_nodes(

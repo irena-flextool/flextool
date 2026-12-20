@@ -98,6 +98,15 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "process_sink_nonSync", "process_group_inside_nonSync",
     "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin",
+    # reserve requirements and their providers: the requirement of a group is in the region of its nodes
+    "reserve_upDown_group", "reserve_upDown_group_method_timeseries",
+    "reserve_upDown_group_method_dynamic", "reserve_upDown_group_method_n_1",
+    "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
+    "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",
+    "prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
+    "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",
+    "p_process_reserve_upDown_node_max_share", "p_process_reserve_upDown_node_large_failure_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve",
 )
 
 
@@ -190,6 +199,15 @@ _MASTER_CO2_LOOKUP_FIELDS: tuple[str, ...] = (
 _MASTER_GROUP_PROC_FIELDS: tuple[str, ...] = (
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
+)
+
+#: ``(p, r, ud, n)``-keyed reserve providers → the master's kept processes at the master-hosted nodes (the reserve
+#: groups themselves are partitioned with the feature groups, :func:`_master_side_feature_groups`).
+_MASTER_RESERVE_PROVIDER_FIELDS: tuple[str, ...] = (
+    "prundt", "process_reserve_upDown_node_active", "process_reserve_upDown_node_increase_reserve_ratio",
+    "process_reserve_upDown_node_large_failure_ratio", "p_process_reserve_upDown_node_reliability",
+    "p_process_reserve_upDown_node_max_share", "p_process_reserve_upDown_node_large_failure_ratio_value",
+    "p_process_reserve_upDown_node_increase_reserve_ratio_value", "p_fix_reserve",
 )
 
 
@@ -628,6 +646,8 @@ def master_network_data(
                 setattr(new, fld,
                         _keep_proc_param(obj) if isinstance(obj, Param)
                         else _keep_proc(obj))
+        for fld in _MASTER_RESERVE_PROVIDER_FIELDS:
+            setattr(new, fld, _filter_field(_filter_field(getattr(data, fld), "p", cross_procs), "n", master_set))
 
     # Start-up input draws (startup_input_method): none in the network-only master; in master-hosted mode the
     # units of the kept arcs (the master-local units: a region unit's draw is in its region subproblem) at a

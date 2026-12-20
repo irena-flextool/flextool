@@ -14,6 +14,13 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   store whatever it held at the end, and the chronological end level had no value.  The same holds for a
   `fix_price` storage price handed to such a solve.
 - `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
+- Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  A unit
+  or connection that no region group lists (listing is optional) is in the region of its nodes; before, it was copied
+  into every region, so a forced flow (a `fixed` profile, a must-run) was paid once per region: the bounds, the gap,
+  the objective written with `--benders-final-solve off` were too high, and W-0572 fired.  A reserve requirement is
+  met in the region of its group's nodes; before, any reserve stopped a Benders run with an internal error.  A user
+  constraint is in the region of its terms; before, one over flows of one region stopped the run with "User
+  constraints without any variable … cannot hold" from another region.
 - A storage with `invest_forced` (removed by data version 89, see above) now builds that capacity when its
   `invest_method` has period limits: the upgrade writes the value to `invest_min_period` and `invest_max_period`,
   so `invest_forced` 0 forbids investment in the period.  Before, the value had no effect.
