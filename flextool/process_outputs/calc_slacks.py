@@ -104,10 +104,8 @@ def compute_slacks(par, s, v, r) -> None:
     # charges whenever the timestep weights are not uniform.
     r.upward_node_slack_dt = v.q_state_up.mul(par.step_duration, axis=0)
     r.upward_node_slack_d_sample = r.upward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    r.upward_node_slack_d = annualize_dt_to_d(r.upward_node_slack_dt, par.timestep_weight, par.complete_period_share_of_year)
     r.downward_node_slack_dt = v.q_state_down.mul(par.step_duration, axis=0)
     r.downward_node_slack_d_sample = r.downward_node_slack_dt.mul(par.timestep_weight, axis=0).groupby('period').sum()
-    r.downward_node_slack_d = annualize_dt_to_d(r.downward_node_slack_dt, par.timestep_weight, par.complete_period_share_of_year)
     # Node-state slack penalty: apply timestep_weight (step_duration already in _slack_dt).
     upward_node_penalty = r.upward_node_slack_dt.mul(par.node_penalty_up[v.q_state_up.columns]) \
                                                .mul(par.timestep_weight, axis=0)
@@ -115,7 +113,6 @@ def compute_slacks(par, s, v, r) -> None:
                                                    .mul(par.timestep_weight, axis=0)
     r.costPenalty_node_state_upDown_dt = pd.concat([upward_node_penalty, downward_node_penalty], axis=1, keys=['up', 'down'], names=['upDown'])
     r.costPenalty_node_state_upDown_dt = r.costPenalty_node_state_upDown_dt.reorder_levels([1, 0], axis=1)
-    r.costPenalty_node_state_upDown_d = r.costPenalty_node_state_upDown_dt.groupby(level='period').sum()
 
     # Inertia penalty: mod uses × step_duration × timestep_weight (objective line ~2380).
     # Per-step cost = q × inertia_limit × penalty × step_duration × timestep_weight.

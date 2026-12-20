@@ -70,12 +70,7 @@ METHOD_1WAY: frozenset[str] = frozenset((
     "method_1way_nvar_off", "method_1way_nvar_LP", "method_1way_nvar_MIP",
 ))
 
-# universe of ramp methods
-RAMP_METHOD: frozenset[str] = frozenset(("ramp_limit", "ramp_cost", "both"))
-
 RAMP_LIMIT_METHOD: frozenset[str] = frozenset(("ramp_limit", "both"))
-
-RAMP_COST_METHOD: frozenset[str] = frozenset(("ramp_cost", "both"))
 
 #: ``startup_method`` member → startup class.  The engine keeps the classes ``no_startup``, ``linear`` and
 #: ``binary`` (whole units, a MIP).  ``binary`` (the member before data version 83) reads as ``integer``: only a

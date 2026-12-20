@@ -81,7 +81,6 @@ def compute_capacity_and_flows(par, s, v, r) -> None:
     # hours_in_realized_period
     hours_in_realized_period = step_duration.groupby(level='period').sum()
     hours_in_realized_period = hours_in_realized_period.reindex(s.d_realized_period)
-    r.hours_in_realized_period = hours_in_realized_period
     r.realized_period_share_of_year = hours_in_realized_period / 8760
 
     s.nb = s.node_balance.union(s.node_balance_period)
