@@ -27,6 +27,10 @@ import polars as pl
 import pytest
 
 from flextool.engine import SpineDbReader
+from flextool.engine.preprocess.params._derived._process_method import (
+    activate_process_methods,
+    deactivate_process_methods,
+)
 from flextool.engine.preprocess.params._projection import (
     process_source_sink_canonical,
     process_source_sink_collapsed,
@@ -53,10 +57,17 @@ CANONICAL_SCENARIOS: list[tuple[str, str]] = [
 ]
 
 
-def _assert_canonical_partitions(sqlite: Path, scenario: str) -> None:
-    """Body of the partition-parity test — shared across the scenario-
-    factory path and the disk-only LH2 path."""
+def _assert_canonical_partitions(sqlite: Path, scenario: str, provider) -> None:
+    """Body of the partition-parity test; *provider* holds the run's ``input/process_method``."""
     reader = SpineDbReader(f"sqlite:///{sqlite}", scenario)
+    token = activate_process_methods(provider)
+    try:
+        _check_partitions(reader)
+    finally:
+        deactivate_process_methods(token)
+
+
+def _check_partitions(reader) -> None:
 
     # Δ.17b Gap B: ``process_source_sink_canonical`` now produces flextool's
     # preprocessing-side **collapsed** shape (DIRECT methods cross-joined to
@@ -116,23 +127,26 @@ def _assert_canonical_partitions(sqlite: Path, scenario: str) -> None:
     ids=lambda x: x,
 )
 def test_canonical_partitions_via_scenario_workdir(
-    scenario: str, db_fixture: str, scenario_workdir,
+    scenario: str, db_fixture: str, scenario_run,
 ) -> None:
     """``process_source_sink_canonical`` filtered by ``method`` equals
     the projected ``_eff`` / ``_noEff`` helpers.  Plus the canonical
     frame's ``(p, source, sink)`` rows equal ``pss``."""
-    work = scenario_workdir(scenario, db_fixture=db_fixture)
-    _assert_canonical_partitions(work / "tests.sqlite", scenario)
+    run = scenario_run(scenario, db_fixture=db_fixture)
+    _assert_canonical_partitions(run.work_folder / "tests.sqlite", scenario, run.last.provider)
 
 
-def test_canonical_empty_when_no_processes(scenario_workdir) -> None:
+def test_canonical_empty_when_no_processes(scenario_run) -> None:
     """Empty ``pss`` → empty canonical frame with the right schema."""
-    work = scenario_workdir("base")
-    sqlite = work / "tests.sqlite"
-    reader = SpineDbReader(f"sqlite:///{sqlite}", "base")
+    run = scenario_run("base")
+    reader = SpineDbReader(f"sqlite:///{run.work_folder / 'tests.sqlite'}", "base")
 
     empty_pss = pl.DataFrame(schema={
         "p": pl.Utf8, "source": pl.Utf8, "sink": pl.Utf8})
-    canonical = process_source_sink_canonical(reader, empty_pss)
+    token = activate_process_methods(run.last.provider)
+    try:
+        canonical = process_source_sink_canonical(reader, empty_pss)
+    finally:
+        deactivate_process_methods(token)
     assert canonical.height == 0
     assert set(canonical.columns) == {"p", "source", "sink", "method"}
