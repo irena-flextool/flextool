@@ -49,3 +49,23 @@ def test_a_directory_counts_as_its_python_files() -> None:
     assert "tests/engine/test_region_filter.py" in expected
     for changed in ("flextool/engine/solve/_region_filter", "flextool/engine/solve/_region_filter/"):
         assert tool.related([changed]) == expected
+
+
+def test_a_model_module_relates_the_tests_that_name_its_equations() -> None:
+    """test_non_anticipativity_storage_use_emits builds through the cascade and imports no model module; it names
+    ``non_anticipativity_storage_use``, whose ``EQ. ───`` header is in model/_non_anticipativity.py, so a change of
+    that module relates it.  A module without that header (model/_online.py) does not."""
+    tool = _tool()
+    test = "tests/engine/emission/test_non_anticipativity_storage_use_emits.py"
+    assert test in tool.related(["flextool/engine/model/_non_anticipativity.py"])
+    assert test not in tool.related(["flextool/engine/model/_online.py"])
+
+
+def test_an_equation_header_expands_its_alternatives_and_optional_parts() -> None:
+    tool = _tool()
+    assert tool._expand("max{Invest,Divest}_entity_total[_path]") == {
+        "maxInvest_entity_total", "maxDivest_entity_total", "maxInvest_entity_total_path",
+        "maxDivest_entity_total_path"}
+    assert tool._expand("maxFlow") == {"maxFlow"}
+    assert tool.names_an_equation({"maxFlow[coal,west,p2020,t0001]"}, {"maxFlow"})
+    assert not tool.names_an_equation({"maxFlowX"}, {"maxFlow"})

@@ -13,7 +13,8 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 
 ## Tools
 - Python: `~/venv-spi/bin/python`.  `ruff check .` (rules in `pyproject.toml`; CI runs it).
-- `tools/related_tests.py [--run]`: the test modules that import what you changed.  Run those, not sweeps.
+- `tools/related_tests.py [--run]`: the test modules that import what you changed or name its equations.  Run those
+  (and single tests of the heavy ones it lists), not sweeps.
 - `tools/lp_snapshot.py`: proves what a change does to the LP (byte-identical for refactors; every diff explained).
 - Hooks (`.claude/settings.json`): a Stop hook runs ruff and the static guard tests on a dirty tree; a Bash hook
   refuses full-suite pytest runs and `-n` > 8; deny rules block destructive git.  A refusal explains itself.

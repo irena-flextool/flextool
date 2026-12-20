@@ -8,8 +8,11 @@ modules of the package, also relates the tests that import the package, since th
 and the tests that import another module of the package that imports it, directly or through other modules of it
 (``from params._derived._process_method import x`` reaches ``_derived/_scope.py``), as they did the one module.
 Changed test modules are related to themselves.
-End-to-end tests that reach the code only through a solve are not found this way; prove the LP effect of a
-model change with ``tools/lp_snapshot.py``.
+A model module also relates the tests that name one of its equations: a string constant equal to the name under
+an ``EQ. ─── <name>`` header of the changed module (``maxFlow_online_{linear,integer}`` and ``co2_max_total[_path]``
+expand to their names), or that name followed by ``[`` (an LP row name).  End-to-end tests of other code that reach
+it only through a solve (an input check, a pick inside preprocess) are not found; prove the LP effect of a model
+change with ``tools/lp_snapshot.py``.
 
 Usage::
 
@@ -28,7 +31,9 @@ from __future__ import annotations
 
 import argparse
 import ast
+import itertools
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -71,6 +76,51 @@ def imported_modules(path: Path) -> set[str]:
             names.add(node.module)
             names.update(f"{node.module}.{a.name}" for a in node.names)
     return names
+
+
+#: An equation header of the model code (docs/dev/engine.md): ``# ─── EQ. ─── <name> ───``.
+_EQ_HEADER = re.compile(r"EQ\. ─── ([A-Za-z0-9_{},\[\]]+)")
+
+
+def _expand(pattern: str) -> set[str]:
+    """The names an equation header stands for: ``{a,b}`` is one of the alternatives, ``[x]`` an optional part
+    (``max{Invest,Divest}_entity_total[_path]`` → four names).  A header with unbalanced brackets gives nothing."""
+    parts: list[list[str]] = []
+    for token in re.split(r"(\{[^{}\[\]]*\}|\[[^{}\[\]]*\])", pattern):
+        if token.startswith("{") and token.endswith("}"):
+            parts.append(token[1:-1].split(","))
+        elif token.startswith("[") and token.endswith("]"):
+            parts.append(["", token[1:-1]])
+        elif any(c in token for c in "{}[],"):
+            return set()
+        else:
+            parts.append([token])
+    return {"".join(combo) for combo in itertools.product(*parts)}
+
+
+def equation_names(path: Path) -> set[str]:
+    """The names of the equations whose ``EQ. ───`` header is in the module at *path*."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return set()
+    names: set[str] = set()
+    for pattern in _EQ_HEADER.findall(text):
+        names |= _expand(pattern.rstrip(","))
+    return {n for n in names if n}
+
+
+def string_constants(path: Path) -> set[str]:
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (SyntaxError, UnicodeDecodeError):
+        return set()
+    return {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+
+
+def names_an_equation(constants: set[str], equations: set[str]) -> bool:
+    """A string constant is one of *equations* or one of them followed by ``[`` (an LP row name)."""
+    return bool(constants & equations) or any(c.partition("[")[0] in equations for c in constants if "[" in c)
 
 
 def _facade_modules(package: str) -> set[str]:
@@ -126,9 +176,11 @@ def related(files: list[str]) -> list[str]:
             targets |= _importers_in_package(package, module)
     tests = {f for f in files if f.startswith("tests/") and Path(f).name.startswith("test_")
              and (REPO / f).exists()}
-    if targets:
+    equations = set().union(*(equation_names(REPO / f) for f in files if module_name(f)))
+    if targets or equations:
         for path in (REPO / "tests").rglob("test_*.py"):
-            if imported_modules(path) & targets:
+            if (imported_modules(path) & targets
+                    or (equations and names_an_equation(string_constants(path), equations))):
                 tests.add(path.relative_to(REPO).as_posix())
     return sorted(tests)
 
@@ -154,13 +206,19 @@ def main(argv: list[str] | None = None) -> int:
     if not args.run:
         return 0
     to_run = tests if args.include_heavy else [t for t in tests if t not in heavy]
-    if not to_run:
-        return 0
-    cmd = [sys.executable, "-m", "pytest", "-n", "8", "-q", "--tb=short"]
-    if any(t.startswith("tests/csv_reload/") for t in to_run):
-        # The opt-in csv_reload tests run only when -m names them (tests/csv_reload/conftest.py).
-        cmd += ["-m", "csv_reload or not (csv_reload or axis_enums or commercial_shim)"]
-    return subprocess.call([*cmd, *to_run], cwd=REPO)
+    skipped = [] if args.include_heavy else [t for t in tests if t in heavy]
+    code = 0
+    if to_run:
+        cmd = [sys.executable, "-m", "pytest", "-n", "8", "-q", "--tb=short"]
+        if any(t.startswith("tests/csv_reload/") for t in to_run):
+            # The opt-in csv_reload tests run only when -m names them (tests/csv_reload/conftest.py).
+            cmd += ["-m", "csv_reload or not (csv_reload or axis_enums or commercial_shim)"]
+        sys.stdout.flush()  # the list before pytest's output
+        code = subprocess.call([*cmd, *to_run], cwd=REPO)
+    if skipped:
+        print("NOT RUN (heavy; run the tests of these that your change reaches, <module>::<test>, or --include-heavy):",
+              *skipped, sep="\n  ", file=sys.stderr)
+    return code
 
 
 if __name__ == "__main__":
