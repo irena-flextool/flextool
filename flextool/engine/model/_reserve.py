@@ -1105,24 +1105,32 @@ def _single_input_curve_pairs(d) -> "pl.DataFrame | None":
 
 def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
     """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
-    × output node (its arcs ``(p, source, p)`` and ``(p, p, sink)``), the units of ``paired``
+    × output node, from the inputs and outputs conversion_indirect sums (``process_input_flows`` /
+    ``process_output_flows``: an arc with a 0 conversion_flow_coeff moves no energy through the conversion and is
+    not among them), restricted to the arcs with a flow variable; the units of ``paired``
     (:func:`_single_input_curve_pairs`) left out.  ``__conv = conv_out[p,sink] / conv_in[p,source]``
     (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
-    source, before the slope (conversion_indirect).  A pair with a 0 coefficient on either side moves no energy
-    between the two nodes and is left out.  None without such pairs."""
+    source, before the slope.  None without such pairs."""
     indirect = getattr(d, "process_indirect", None)
-    if not _has_rows(indirect) or not _has_rows(getattr(d, "process_source_sink", None)):
+    in_flows = getattr(d, "process_input_flows", None)
+    out_flows = getattr(d, "process_output_flows", None)
+    if not (_has_rows(indirect) and _has_rows(getattr(d, "process_source_sink", None)) and _has_rows(in_flows)
+            and _has_rows(out_flows)):
         return None
     pss = d.process_source_sink
     keys = ["p", "source", "sink"]
-    u = _utf8_keys(pss.lazy().select(keys), keys).join(
-        _utf8_keys(indirect.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="semi")
-    if paired is not None:
-        u = u.join(_utf8_keys(paired.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="anti")
-    ins = u.filter((pl.col("_sink") == pl.col("_p")) & (pl.col("_source") != pl.col("_p"))).select(
-        "_p", "_source", "source")
-    outs = u.filter((pl.col("_source") == pl.col("_p")) & (pl.col("_sink") != pl.col("_p"))).select(
-        "_p", "_sink", "p", "sink")
+    arcs = _utf8_keys(pss.lazy().select(keys), keys).select("_p", "_source", "_sink", *keys)
+
+    def _of(flows: pl.DataFrame) -> pl.LazyFrame:
+        u = (_utf8_keys(flows.lazy().select(keys), keys).select("_p", "_source", "_sink")
+             .join(arcs, on=["_p", "_source", "_sink"], how="inner")
+             .join(_utf8_keys(indirect.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="semi"))
+        if paired is not None:
+            u = u.join(_utf8_keys(paired.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="anti")
+        return u
+
+    ins = _of(in_flows).select("_p", "_source", "source")
+    outs = _of(out_flows).select("_p", "_sink", "p", "sink")
     out = outs.join(ins, on="_p", how="inner")
     for side, col in (("source", "__in"), ("sink", "__out")):
         coeff = getattr(d, f"p_process_{side}_conversion_flow_coeff", None)
@@ -1132,8 +1140,7 @@ def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
         frame = _utf8_keys(coeff.frame.lazy().select("p", side, "value"), ["p", side]).select(
             "_p", f"_{side}", pl.col("value").cast(pl.Float64).alias(col))
         out = out.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
-    out = (out.filter((pl.col("__in") != 0.0) & (pl.col("__out") != 0.0))
-           .sort("_p", "_source", "_sink")
+    out = (out.sort("_p", "_source", "_sink")
            .select(*keys, (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
     if out.height == 0:
         return None
@@ -1212,7 +1219,8 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
     def _slope_factor(providers: pl.DataFrame, reciprocal: bool, back: "pl.DataFrame | None" = None) -> Param:
         """slope[p,d,t] over the providers × dt, 1.0 where p_slope has no value (noEff providers) and for the
         providers in ``back`` (reverse flow of a one-variable / DC arc: lossless); 1 / slope when ``reciprocal``.
-        A paired one-input piecewise_linear unit takes the slope of its curve's lines that is safe for the row:
+        A piecewise_linear unit (paired one-input or indirect) takes the slope of its curve's lines that is safe
+        for the row:
         the largest (upward, energy drawn per MW of output) or the smallest (downward, ``reciprocal``: energy
         stored per MW of input), ``max_g`` / ``min_g pw_slope[p,g,d]``."""
         grid = providers.join(dt, how="cross")
@@ -1221,7 +1229,7 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             val = pl.col("value").fill_null(1.0)
         else:
             val = pl.lit(1.0)
-        if paired is not None and getattr(d, "p_piecewise_slope", None) is not None:
+        if getattr(d, "p_piecewise_slope", None) is not None:
             agg = pl.col("value").min() if reciprocal else pl.col("value").max()
             pw = (d.p_piecewise_slope.frame.lazy()
                   .select(pl.col("p").cast(pl.Utf8).alias("__pp"), pl.col("d").cast(pl.Utf8).alias("__pd"),

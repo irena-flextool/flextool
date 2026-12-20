@@ -130,6 +130,21 @@ def test_indirect_unit_conversion_coefficient(tmp_path_factory) -> None:
     assert values and values == pytest.approx([20.0 * ETA / (UNITSIZE * DURATION * 2.0)] * len(values), abs=1e-7)
 
 
+def test_input_outside_the_conversion_backs_no_reserve(tmp_path_factory) -> None:
+    """With a second input (coal_market) and ``conversion_flow_coeff`` 0 on the fuel_store input, the conversion
+    never draws on the store: no floor row for it, and chp_s commits the full 50 MW reservation (0.5 units of 100)."""
+    entities = [["unit__inputNode", ["chp_s", "coal_market"], None]]
+    coeff = [["unit__inputNode", ["chp_s", "fuel_store"], "conversion_flow_coeff", b64(0.0, "float")]]
+    ents, values = _model("chp_s")
+    steps, _wf, _scen = _RUNS.get(tmp_path_factory, alt="rsd_single_zero", values=values + coeff,
+                                  base_chain=SINGLE_CHAIN, entities=ents + entities)
+    step = list(steps.values())[-1]
+    over = cstr_over(build(step.flex_data), "reserve_storage_up_floor")
+    assert over is None or "fuel_store" not in set(over["n"].to_list())
+    values = _reserve(step, "chp_s")["value"].to_list()
+    assert values and values == pytest.approx([0.5] * len(values), abs=1e-7)
+
+
 def test_rolling_rolls_hold_the_floor(tmp_path_factory) -> None:
     rolling = [["solve", SOLVE, "solve_mode", b64("rolling_window", "str")],
                ["solve", SOLVE, "rolling_solve_horizon", b64(24.0, "float")],

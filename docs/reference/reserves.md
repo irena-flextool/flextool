@@ -58,10 +58,12 @@ A unit with several inputs or outputs (an indirect unit) is a provider of the
 same kind when one of its inputs (upward reserve) or outputs (downward reserve)
 is a storage node. The floor then takes the whole change of the unit's input
 (output) from (into) that storage node, the safe side: the energy is
-`reservation_MW × reserve_duration ÷ η` multiplied by the ratio of the
-`conversion_flow_coeff` of the reserve node's flow to that of the storage
-node's flow (upward: output coefficient ÷ input coefficient; downward: input
-coefficient ÷ output coefficient; 1 with the defaults).
+`reservation_MW × reserve_duration ÷ η` (upward) or `× η` (downward), multiplied
+by the ratio of the `conversion_flow_coeff` of the reserve node's flow to that
+of the storage node's flow (upward: output coefficient ÷ input coefficient;
+downward: input coefficient ÷ output coefficient; 1 with the defaults). An
+input or output with a `conversion_flow_coeff` of 0 is not part of the
+conversion and is not paired.
 
 The coupling is storage-only: reserve provided by non-storage units (e.g. a
 gas turbine drawing on a fuel commodity) is unaffected. The obligation uses the
