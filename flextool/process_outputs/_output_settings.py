@@ -4,10 +4,41 @@ URL resolved from the caller, the settings database and the fallbacks.
 import logging
 import os
 
+import yaml
 from spinedb_api import from_database, Array
 from flextool.update_flextool.db_handle import open_database_mapping
 
+from flextool.safe_names import describe_name, display_name_problem
 from flextool.sqlite_url import is_sqlite_url, sqlite_file_path
+
+
+def _parse_rename_entry(entry) -> tuple[str, bool]:
+    """Parse a rename map value: ``[display_name, export_to_excel]``.
+
+    Returns (display_name, export_to_excel).
+    """
+    if isinstance(entry, list) and len(entry) >= 2:
+        return str(entry[0]), bool(entry[1])
+    # Bare string (legacy) — treat as name with export=True
+    return str(entry), True
+
+
+def check_rename_names(rename_raw, config_path=None) -> None:
+    """:class:`FlexToolConfigError` naming every display name of the ``rename`` section *rename_raw* (``{output:
+    entry}``, :func:`_parse_rename_entry`) that cannot be a CSV file name and an Excel sheet name
+    (:func:`flextool.safe_names.display_name_problem`); *config_path* names the settings file in the message."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    bad = []
+    for output, entry in (rename_raw or {}).items():
+        name, _export = _parse_rename_entry(entry)
+        reason = display_name_problem(name)
+        if reason is not None:
+            bad.append(f"{output}: {describe_name(name)} {reason}")
+    if bad:
+        where = f" of {config_path}" if config_path is not None else ""
+        raise FlexToolConfigError(
+            f"Display names in the 'rename' section of the output settings{where} that cannot be a file name and an "
+            "Excel sheet name: " + "; ".join(bad) + ".  Change them there and run again.")
 
 
 def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warning):
@@ -153,13 +184,19 @@ def resolve_output_settings(*, write_methods, output_location, settings_db_url, 
                             results_db_url=None, warn=logging.warning):
     """Where a run's outputs land and which write methods run: ``(absolute output location, write methods)``.
 
+    When CSV or Excel is written, the ``rename`` display names of the output settings file are checked here, before
+    the solve (:func:`check_rename_names`).
+
     The same rule as :func:`write_outputs` (explicit argument > settings DB > default), so a caller that resolves
     once can name the output folder before the solve (the run record) and pass both values on.  A results-database
     server URL in the settings DB is refused here already (before the solve) when ``spinedb`` runs and
     *results_db_url* (the command line's) is not given.  *warn* gets the warnings (see :func:`_resolve_settings`).
     """
-    write_methods, _, _, _, output_location, _, _ = _resolve_settings(
+    write_methods, output_config_path, _, _, output_location, _, _ = _resolve_settings(
         write_methods, None, None, None, output_location, None, settings_db_url, fallback_output_location,
         results_db_url, warn,
     )
+    if "csv" in write_methods or "excel" in write_methods:
+        with open(output_config_path, encoding="utf-8") as f:
+            check_rename_names((yaml.safe_load(f) or {}).get("rename"), output_config_path)
     return os.path.abspath(output_location), list(write_methods)

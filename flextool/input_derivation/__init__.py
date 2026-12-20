@@ -169,6 +169,7 @@ def run(
         validate_node_inflow_not_period,
         validate_time_series_keys,
         validate_period_keys,
+        validate_names,
         database_time_facts,
         storages_with_values,
         warn_inactive_storages,
@@ -233,6 +234,7 @@ def run(
         # The storage view: the backend and the validators read the storages as the engine models them.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
+        stored_db = db  # the names as the user gave them (the storage view adds the internal parts of storages)
         db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.
         backend = SpineDBBackend.__new__(SpineDBBackend)
@@ -261,10 +263,11 @@ def run(
         time_vocab = _scenario_time_vocab(backend)
         validate_node_inflow_not_period(backend, time_vocab)
         validate_time_series_keys(backend, time_vocab, whole_db.get("time"))
-        # The input-value checks report together: one FlexToolConfigError with the errors of all three (their
+        # The input-value checks report together: one FlexToolConfigError with the errors of all four (their
         # warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
         input_errors: list[str] = []
-        for check in (lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
+        for check in (lambda: validate_names(stored_db),
+                      lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
                       lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
                       lambda: validate_basic_sanity(backend)):
             try:

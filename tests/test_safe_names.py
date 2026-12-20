@@ -15,10 +15,13 @@ from flextool.safe_names import (
     UnsafeNameError,
     UnsafePathError,
     check_output_name,
+    display_name_problem,
+    lp_name_problem,
     output_name_problem,
     require_inside,
     require_strictly_inside,
     safe_file_component,
+    solve_name_problem,
 )
 
 REFUSED = ["", ".", "..", "../x", "a/b", "a\\b", "/tmp/x", "-x", "--settings-db-url=x", "a\nb", "\x1b[31mred",
@@ -154,3 +157,41 @@ def test_scenario_results_database_mode_leaves_out_such_a_name(monkeypatch, capl
         csr.main()
     assert seen["scenario_folders"] == {"base": "/p/base", "S2 Dry": "/p/s2"}
     assert "'../x'" in caplog.text
+
+
+# Names inside the model (checked when a run reads its input, ``input_derivation._validators._names``).
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("coal,plant", "comma"), ("'coal", "single quote"), ("coal'", "single quote")])
+def test_entity_names_the_results_cannot_be_read_back_with(name: str, reason: str) -> None:
+    assert reason in lp_name_problem(name)
+
+
+@pytest.mark.parametrize("name", ["coal plant", "a/b", "S1: base", "it's", "[x]", "Säätö", "a|flow"])
+def test_other_entity_names_pass(name: str) -> None:
+    assert lp_name_problem(name) is None
+
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("y2020_roll_3", "_roll_<number>"), ("a/b", "'/'"), ("a:b", "Windows does not allow"),
+    ("a?b", "Windows does not allow"), ("dispatch.", "ends with a dot"), ("CON", "reserves for devices"),
+    ("a,b", "comma"), ("a\nb", "control character"), ("", "is empty")])
+def test_solve_names_that_cannot_name_files_or_look_like_a_roll(name: str, reason: str) -> None:
+    assert reason in solve_name_problem(name)
+
+
+@pytest.mark.parametrize("name", ["y2020_5week", "roll_3", "y2020_roll", "y2020_roll_x", "invest 2030", "-x"])
+def test_ordinary_solve_names_pass(name: str) -> None:
+    assert solve_name_problem(name) is None
+
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("node/balance", "'/'"), ("a:b", "Windows does not allow"), ("[x]", "Excel"), ("'x", "Excel"),
+    ("x.", "ends with a dot"), ("", "is empty")])
+def test_display_names_that_cannot_be_a_file_and_a_sheet_name(name: str, reason: str) -> None:
+    assert reason in display_name_problem(name)
+
+
+@pytest.mark.parametrize("name", ["node_balance", "a,b", "Flows (MW)", "Säätö"])
+def test_ordinary_display_names_pass(name: str) -> None:
+    assert display_name_problem(name) is None

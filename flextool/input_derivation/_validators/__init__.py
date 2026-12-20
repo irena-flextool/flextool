@@ -33,6 +33,7 @@ Modules, by topic:
   units of measure, connection delay and start-up, reserves, ladder methods).
 - ``_processes``: unit inputs (min-load and piecewise efficiency, whole units, start-up inputs, input shares,
   output minimum coefficients, zero conversion coefficients).
+- ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves).
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
 The validators keep no module state.  ``input_derivation.run`` calls them one by one, in its own order.
@@ -50,6 +51,7 @@ from flextool.input_derivation._validators._time import (
     validate_time_series_keys,
     validate_timeline_timestep_duration,
 )
+from flextool.input_derivation._validators._names import validate_names
 from flextool.input_derivation._validators._period_keys import (
     validate_period_keys,
 )
@@ -104,6 +106,7 @@ __all__ = [
     "validate_node_inflow_not_period",
     "validate_time_series_keys",
     "validate_period_keys",
+    "validate_names",
     "database_time_facts",
     "DatabaseTimeFacts",
     "validate_profile_links",

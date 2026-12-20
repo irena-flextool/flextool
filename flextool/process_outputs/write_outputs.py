@@ -97,7 +97,9 @@ from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
 
 from flextool.process_outputs._output_settings import (
+    _parse_rename_entry as _parse_rename_entry,
     _resolve_settings,
+    check_rename_names,
     resolve_output_settings as resolve_output_settings,
 )
 from flextool.process_outputs._solve_summary import (
@@ -107,17 +109,6 @@ from flextool.process_outputs._solve_summary import (
     summary_solve_text,
     write_summary_csv,
 )
-
-
-def _parse_rename_entry(entry) -> tuple[str, bool]:
-    """Parse a rename map value: ``[display_name, export_to_excel]``.
-
-    Returns (display_name, export_to_excel).
-    """
-    if isinstance(entry, list) and len(entry) >= 2:
-        return str(entry[0]), bool(entry[1])
-    # Bare string (legacy) — treat as name with export=True
-    return str(entry), True
 
 
 def _csv_filename(table_name: str, rename_raw: dict, used: dict[str, str]) -> str:
@@ -775,6 +766,9 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Load output configuration from YAML
         with open(output_config_path, 'r', encoding='utf-8') as f:
             settings = yaml.safe_load(f)
+    # The display names become CSV file names and Excel sheet names: refuse one that cannot before anything is written.
+    if 'csv' in write_methods or 'excel' in write_methods:
+        check_rename_names(settings.get('rename'), None if single_result else output_config_path)
 
     parquet_root = str(project_paths.parquet_dir(output_location))
     csv_root = str(project_paths.csv_dir(output_location))
