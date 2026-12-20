@@ -50,6 +50,18 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   (downward reserve) a storage node: the store must hold the energy for the committed reserve, the whole change of
   the unit's input (output) counted on the storage node and scaled by the ratio of the two flows'
   `conversion_flow_coeff`.  Before, such a unit could commit its full reserve from an empty store.
+- DC power flow: groups of `dc_power_flow_with_angles` that share a node are one network with one reference node
+  (the `reference_node` of a group in it, else the node with the largest existing capacity, then the first by
+  name).  Before, each group fixed the angle of its own reference node, so the lines between two references carried
+  nothing (demand went to slack).  Two groups naming different reference nodes in one network stop the run; a part
+  of a group not connected to its `reference_node` gets a reference of its own (its angles were free before).
+- These inputs now stop the run with an error that names them (before, they changed the results without a word):
+  a line of a DC power-flow group with no `reactance` or one not above 0 (its flow was held at 0; warning W-0404 is
+  retired); a `min_load_efficiency` unit without online variables (no `startup_method` and no
+  `minimum_time_method`; the unit was left out of the model); a `reinvest_automatic` replacement whose
+  `lifetime_technical` period map has no value for the period it comes online in (it was free and never ended); a
+  period map key that is no period on `construction_lead_time` (unit, connection, storage) and on the storage's
+  `fixed_cost_energy` and `storage_state_reference_price` (the period took the default).
 
 ### Fixes
 - A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the

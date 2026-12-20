@@ -484,8 +484,10 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
                 when that is at or before y_on (every generation serves at least one period)
 
     until a generation reaches the end of the horizon (``y_eol`` at or past it, ``+inf`` past the last seam).  A
-    generation without a lifetime (missing or not > 0) is the last one, to ``+inf``.  Prices are null (set by
-    ``_npv``); ``d_build`` is the root's, ``age`` 0 after g1."""
+    first generation without a lifetime (missing or not > 0) is the last one, to ``+inf``; a replacement (g2 on)
+    without one is an input error (a ``lifetime_technical`` period map without the period it comes online in: it
+    would be free and never end), :class:`FlexToolConfigError` naming the entities and periods.  Prices are null
+    (set by ``_npv``); ``d_build`` is the root's, ``age`` 0 after g1."""
     rows: list[tuple] = []
     pending = [(st, 1, st.y_on, st.d_on, st.age, st.life, st.end) for st in starts]
     horizon = cal.horizon if cal.horizon is not None else (cal.seams[-1] if cal.seams else None)
@@ -508,6 +510,15 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
         periods = sorted({d for _st, _k, _y, d in nxt if d is not None})
         lives = _ed_period_value_map(source, LIFETIME_TECHNICAL, periods) if periods else {}
         pending = [(st, k, y_on, d_on, 0.0, lives.get((st.e, d_on)), None) for st, k, y_on, d_on in nxt]
+        missing = sorted({(st.e, d_on) for st, _k, _y, d_on, _a, life, _end in pending
+                          if d_on is not None and (life is None or not life > 0.0)})
+        if missing:
+            from flextool.engine.input._solve_state import FlexToolConfigError
+            shown = ", ".join(f"'{e}' in period {d}" for e, d in missing)
+            raise FlexToolConfigError(
+                f"{LIFETIME_TECHNICAL} is missing or not above 0 for the reinvest_automatic replacement that comes "
+                f"online in a period: {shown}.  A replacement takes the {LIFETIME_TECHNICAL} of the period it comes "
+                f"online in; give the period map a value for these periods (or use a constant).")
     return rows
 
 
