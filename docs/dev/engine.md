@@ -721,6 +721,7 @@ Representative entries:
 | `emit/_arc_unions/` | The process-arc sets and parameters (`_arcs`), the param-in-use sets (`_param_in_use`) and the `nodeGroupDispatch` sets (`_node_group_dispatch`). |
 | `_calc_params.py` | The `pdtX` / `pdX` per-step parameter cascade. |
 | `_co2_accumulators.py` | Cumulative-CO2 ladder feeding the CO2-cap constraint. |
+| `_commodity_node_draw.py` | `commodity_node_draw`: the net draw of each solved step from commodity nodes (the `commodity_ladder_balance` right-hand side per step), weighted per commodity; the realized CO2 (weight: CO2 content) and the realized ladder purchase share (weight 1) read it. |
 | `_pdt_params.py` | The full `pdt_*` family (online indices, varCost frames, …). |
 | `_period_calc.py` | `p_period_share`, `complete_period_share_of_year`, `p_timeline_duration_in_years`. |
 | `_reserve_sets.py` | Reserve-up / reserve-down set machinery for `_reserve.py`. |
@@ -1165,7 +1166,7 @@ The running totals are held there (`TOTALS`):
 | Total | Columns | Read as | Meaning |
 |---|---|---|---|
 | `co2` | `[group, period, value, represented]` | `handoff/cumulative_co2` | Realized CO2 of the capped groups (`value` tonnes; `represented` the tonnes × years represented / period share of the realizing solve). |
-| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier. |
+| `commodity` | `[commodity, tier, period, p_ladder_cum_realized_mwh]` | `handoff/cumulative_commodity` | Commodity bought per finite ladder tier: each tier of the solve's purchase × the part of it its realized steps draw (`_handoff_commodity.ladder_realized_shares`). |
 | `sim_hours` | `[period, p_ladder_cum_sim_hours]` | `handoff/cum_sim_hours` | Realized (simulated) hours per period (ladder and CO2 cap). |
 | `flowgroup` | `[group, period, flow, hours, weight]` | `handoff/cumulative_flowgroup` | Realized net flow and hours (Σ step_duration · timestep_weight) per flow group with a cumulative flow limit; `weight` the years represented / period share of the latest solve that realized steps of the period.  Read as `flowgroup_realized` into the carry of `{max,min}Cumulative_flow_{period,solve}`. |
 | `storage_usage` | `[node, period, value]` | the cascade (`_nested_end_rows`, per solve instance) | Energy drawn from a storage an upper solve caps by fix_usage: a roll's cap is the upper usage from the start of the period less what the instance's earlier rolls drew. |

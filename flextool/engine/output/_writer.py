@@ -469,7 +469,7 @@ def write_outputs_for_solve(
         col_value=sol.col_value,
         noise_floors=getattr(sol, "flextool_noise_floors", None),
         # The part of each ladder purchase the solve realizes (the measure of the run's realized ladder total).
-        realized_shares=ladder_realized_shares(sol, flex_data),
+        realized_shares=ladder_realized_shares(sol, flex_data) if flex_data is not None else None,
     )
 
     # The capacity margin of a solve with investment periods: its per-solve tables (kept under this solve's
