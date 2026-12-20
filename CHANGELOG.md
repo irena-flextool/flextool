@@ -21,6 +21,20 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   group whose nodes are in one region is met in that region; before, any reserve stopped a Benders run with an internal error.  A user
   constraint is in the region of its terms; before, one over flows of one region stopped the run with "User
   constraints without any variable … cannot hold" from another region.
+- Benders decomposition: a CO2 cap, a reserve requirement, a flowGroup flow limit or a commodity price ladder over
+  members of more than one region is an error, named with its members per region, before any solve.  Before, each
+  region held the whole cap, requirement, limit or tier quantities over its own members: a CO2 cap over plants of
+  three regions that draw from one commodity node allowed three times the cap, and an investment plan built on that
+  cost 3.2 times the optimum in the final solve.  A unit or connection with no node in a region or in the master
+  (only commodity nodes) is an error too; before, it was copied into every region.  A user constraint with flow,
+  capacity or online terms in more than one region now holds: the Benders master holds the units and connections of
+  its terms whole, and the constraint, and each region sees their flows at its nodes as imports and exports fixed by
+  the master (a constraint per time step ties every step's flows to the master and can need many iterations).  Before,
+  each region held its part of the sum against the whole constant, a relaxation (a `less_than` over two regions gave
+  a bound below half the optimum).  A user constraint with a node term (storage state, node capacity) in a region and
+  another term elsewhere is an error.  The investment of a connection between regions is in the master only; before,
+  each region it touches held a copy, and a minimum investment on it stopped the run with a region subproblem that
+  was not optimal.
 - A storage with `invest_forced` (removed by data version 89, see above) now builds that capacity when its
   `invest_method` has period limits: the upgrade writes the value to `invest_min_period` and `invest_max_period`,
   so `invest_forced` 0 forbids investment in the period.  Before, the value had no effect.

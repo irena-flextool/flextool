@@ -10,6 +10,7 @@ from flextool.engine.solve._region_filter._regions import RegionSplit, load_regi
 from flextool.engine.solve._region_filter._arcs import (
     _classify_arcs,
     _make_half_flows,
+    held_arc_split,
     _master_local_procs,
     _unit_names,
     master_units,
@@ -25,6 +26,7 @@ from flextool.engine.solve._region_filter._checks import (
     _validate_feature_groups_in_one_region,
     _validate_listed_units,
     _validate_master_units,
+    _validate_processes_have_a_side,
     _validate_startup_nodes,
     _validate_user_constraints,
     _warn_integer_region,
@@ -98,11 +100,12 @@ def split(
 
     Notes
     -----
-    "Shared" entities are kept in every region's local set: the nodes in no
-    region without a balance (``coal_market``, a commodity node) and the
-    processes without a region node.  Cross-region arcs are dropped from the
-    *original* process frames and replaced by virtual half-flow arcs (one in
-    the source region, one in the sink region).
+    "Shared" nodes are kept in every region's local set: the nodes in no
+    region without a balance (``coal_market``, a commodity node).  A process
+    without a region node or a master node is refused.  Cross-region arcs are
+    dropped from the *original* process frames and replaced by virtual
+    half-flow arcs (one in the source region, one in the sink region); the
+    cut process itself is the master's.
     """
     if regions is None:
         # Derive: every group with at least one membership entity.
@@ -175,34 +178,31 @@ def split(
         data.process_source_sink, region_nodes,
         master_nodes=master_side,
     )
-    # A CO2 row on a severed arc would be lost (each side holds a half-flow, neither a CO2 row of the arc).
-    _validate_co2_on_severed_arcs(data, cross, "between regions")
-    _validate_co2_on_severed_arcs(data, region_master, "between a region and the Benders master")
+    # A CO2 row on a severed arc would be lost (each side holds a half-flow, neither a CO2 row of the arc).  The
+    # master keeps the arcs of the processes it holds whole, with their CO2 rows.
+    severed_cross, held_cross = held_arc_split(cross, in_master)
+    severed_rm, held_rm = held_arc_split(region_master, in_master)
+    _validate_co2_on_severed_arcs(data, severed_cross, "between regions")
+    _validate_co2_on_severed_arcs(data, severed_rm, "between a region and the Benders master")
 
     master_local_procs: set[str] = set()
-    master_cns: set[str] = set()
     master_groups: set[str] = set()
     if master_side:
         master_local_procs = _master_local_procs(
             data.process_source_sink, master_local) | set(in_master)
-        _validate_user_constraints(
-            data, all_region_nodes, master_hosted_nodes,
-            master_local_procs)
-        # All-master user constraints / feature groups / CO2-cap groups
-        # live whole in the master (kept there by
-        # ``master_network_data``): regions must drop their rows — a
-        # region copy would degenerate (constraint: ``0 sense
-        # constant``; feature group: empty membership still charging
-        # slack penalty).  The group/CO2 helpers also hard-error on
-        # straddling groups (same validation family as the
-        # user-constraint check above).
-        master_cns = _master_side_constraint_ids(
-            data, all_region_nodes, master_hosted_nodes,
-            master_local_procs)
+    # A user constraint lives in one region or whole in the master (the master holds the units and connections of
+    # one over two sides, master_units); one that a node term still keeps on two sides is refused.  The master's
+    # constraints are kept by ``master_network_data`` and dropped from every region.
+    _validate_user_constraints(data, region_nodes, master_hosted_nodes, master_local_procs)
+    master_cns = _master_side_constraint_ids(data, region_nodes, master_hosted_nodes, master_local_procs)
+    if master_side:
+        # All-master feature groups / CO2-cap groups live whole in the master (kept there by
+        # ``master_network_data``): regions must drop their rows (a feature group with an empty membership would
+        # still charge its slack penalty).  The group / CO2 helpers hard-error on straddling groups.
         _ml_triples = {
             (r["p"], r["source"], r["sink"])
             for r in master_local.iter_rows(named=True)
-        }
+        } | held_cross | held_rm
         master_groups = (
             _master_side_feature_groups(
                 data, all_region_nodes, master_hosted_nodes)
@@ -211,6 +211,7 @@ def split(
         # Master-local procs live wholly in the master (F3): regions
         # carry neither their arcs nor their entity rows.
         shared_procs -= master_local_procs
+    _validate_processes_have_a_side(data, shared_procs)
 
     # The master's processes: the arcs between regions and at the master (their investment is the master's).
     master_procs = ({str(p) for frame in (cross, region_master) for p in frame.get_column("p").to_list()}
@@ -294,24 +295,11 @@ def split(
         splits: list[RegionSplit] = []
         for r in regions:
             keep_nodes = region_nodes.get(r, set()) | shared_nodes
-            keep_procs = region_procs.get(r, set()) | shared_procs
-            # Also keep cross-region pipes' original `p` membership in this
-            # region IF the in-region terminal is here.  We'll drop the
-            # specific (p, source, sink) cross-arc rows below; but we keep
-            # the process p in keep_procs so the OTHER direction (back-flow)
-            # which has the in-region node as its sink/source is retained.
-            # In fact, we add the original cross-region pipe p iff this
-            # region has a half-flow involving that p.
+            # A cut process, a master-local one and one the master holds whole are the master's (their flows,
+            # capacity and investment): the region has the half-flows of their arcs at its nodes.
+            keep_procs = set(region_procs.get(r, set())) - master_procs
             for hf in half_flows_by_region.get(r, []):
-                keep_procs.add(hf.original_p)
                 keep_procs.add(hf.virtual_p)
-            # Master-local procs are subtracted AFTER the half-flow
-            # additions: region membership may name them (e.g. a unit
-            # whose every arc moved master-side), but regions must
-            # carry no rows for them (F3).  Half-flow originals are
-            # never master-local (they have a region-side terminal).
-            if master_local_procs:
-                keep_procs -= master_local_procs
 
             rdata = _build_region_data(
                 src=data,

@@ -16,6 +16,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._pdt_join import compute_pss_dt
 from flextool.engine.solve._region_filter import (
     load_region_membership,
@@ -260,39 +261,15 @@ class TestSplitPreservesOriginalParityFields:
 
 
 class TestEdgeCases:
-    def test_single_region_no_couplings(self, lh2_data) -> None:
-        """When only one region is requested, the filter is a no-op
-        for cross-region purposes — no half-flows are emitted."""
-        splits = split(lh2_data, regions=["region_A"])
-        assert len(splits) == 1
-        assert splits[0].region == "region_A"
-        # The "rest of the world" is treated as shared.  Cross-region
-        # pipes WILL still be classified as cross-region (their endpoints
-        # straddle region_A and a "no region" → no, the filter only flags
-        # arcs where both endpoints are in some region's set).  With
-        # only region_A in the membership map, lh2_B/lh2_C nodes go into
-        # "shared" so pipe_AB / pipe_BC stay as ordinary (kept) arcs.
-        assert splits[0].half_flows == []
+    @pytest.mark.parametrize("regions", [["region_A"], ["region_A", "region_B"]])
+    def test_region_subset_leaves_processes_without_a_side(self, lh2_data, regions) -> None:
+        """With only some of the regions, the other regions' units have no node in a region or in the master (their
+        nodes are passed to no side here): each region subproblem would hold a copy, so the split refuses them."""
+        with pytest.raises(FlexToolConfigError, match=r"unit coal_C.* has no node in a region"):
+            split(lh2_data, regions=regions)
 
     def test_empty_regions_returns_empty(self, lh2_data) -> None:
         assert split(lh2_data, regions=[]) == []
-
-    def test_two_region_subset_yields_couplings(self, lh2_data) -> None:
-        """Restricting the membership to A+B only — pipe_AB still
-        crosses regions, but pipe_BC's lh2_C is now shared, so pipe_BC
-        stays whole inside whichever region's frame it lives."""
-        # When region C isn't in `regions`, lh2_C is considered shared.
-        splits = split(lh2_data, regions=["region_A", "region_B"])
-        # We should see pipe_AB couplings (both directions), not pipe_BC.
-        flat_pipes = {(hf.original_p, hf.side) for s in splits
-                      for hf in s.half_flows}
-        assert ("pipe_AB", "export") in flat_pipes
-        assert ("pipe_AB", "import") in flat_pipes
-        # pipe_BC: source lh2_B is in region B; sink lh2_C is shared.
-        # Per the classifier, "shared" doesn't classify the arc as
-        # cross-region — so pipe_BC stays in B's frames intact.
-        assert ("pipe_BC", "export") not in flat_pipes
-        assert ("pipe_BC", "import") not in flat_pipes
 
 
 def test_region_ramp_sets_keep_only_region_arcs(lh2_data) -> None:
@@ -340,7 +317,7 @@ class TestFeatureGroupAcrossRegions:
     def test_inertia_group_across_regions_raises(self, lh2_data) -> None:
         data = _with_fields(lh2_data, groupInertia=pl.DataFrame({"g": ["daily_group"]}),
                             pdtGroup_inertia_limit=_inertia_limit("daily_group", lh2_data))
-        with pytest.raises(RuntimeError, match=r"inertia group 'daily_group' has nodes in regions region_A, "
+        with pytest.raises(FlexToolConfigError, match=r"inertia group 'daily_group' has nodes in regions region_A, "
                                                r"region_B, region_C.*one group per region"):
             split(data, regions=["region_A", "region_B", "region_C"])
 
@@ -352,3 +329,104 @@ class TestFeatureGroupAcrossRegions:
         data = _with_fields(lh2_data, groupInertia=pl.DataFrame({"g": ["region_A"]}),
                             pdtGroup_inertia_limit=_inertia_limit("region_A", lh2_data))
         assert len(split(data, regions=["region_A", "region_B", "region_C"])) == 3
+
+
+_REGIONS = ["region_A", "region_B", "region_C"]
+
+
+def _utf8_pss(data, *rows: tuple[str, str, str]) -> pl.DataFrame:
+    pss = data.process_source_sink.select(pl.col("p", "source", "sink").cast(pl.Utf8))
+    return pl.concat([pss, pl.DataFrame(list(rows), schema=["p", "source", "sink"], orient="row")])
+
+
+class TestGroupFeaturesOverRegions:
+    """A requirement or limit over members of two regions is refused before any solve: each region subproblem would
+    hold the whole requirement, cap or tier quantity over its own members (decision D5).  ``coal_A``, ``coal_B``
+    and ``coal_C`` take coal from ``coal_market``, a commodity node of no region; ``daily_group`` has the h2 / lh2
+    nodes of all three regions."""
+
+    def test_co2_cap_over_two_regions_raises(self, lh2_data) -> None:
+        capped = pl.DataFrame({"p": ["coal_A", "coal_B"], "source": ["coal_market"] * 2, "sink": ["elec_A", "elec_B"],
+                               "c": ["coal"] * 2, "g": ["co2_cap"] * 2})
+        data = _with_fields(lh2_data, flow_from_co2_capped=capped)
+        with pytest.raises(FlexToolConfigError, match=r"CO2 cap group 'co2_cap' caps flows of processes in regions "
+                                                      r"region_A, region_B \(region_A: coal_A; region_B: coal_B\)"):
+            split(data, regions=_REGIONS)
+
+    def test_co2_cap_in_one_region_is_kept(self, lh2_data) -> None:
+        capped = pl.DataFrame({"p": ["coal_A"], "source": ["coal_market"], "sink": ["elec_A"], "c": ["coal"],
+                               "g": ["co2_cap"]})
+        assert len(split(_with_fields(lh2_data, flow_from_co2_capped=capped), regions=_REGIONS)) == 3
+
+    def test_reserve_requirement_over_two_regions_raises(self, lh2_data) -> None:
+        data = _with_fields(lh2_data, reserve_upDown_group=pl.DataFrame(
+            {"r": ["primary"], "ud": ["up"], "g": ["daily_group"]}))
+        with pytest.raises(FlexToolConfigError, match=r"reserve requirement group 'daily_group' has nodes in regions "
+                                                      r"region_A, region_B, region_C"):
+            split(data, regions=_REGIONS)
+
+    def test_flow_limit_over_two_regions_raises(self, lh2_data) -> None:
+        from polar_high import Param
+
+        members = pl.DataFrame({"g": ["fg"] * 2, "p": ["coal_A", "coal_B"], "n": ["elec_A", "elec_B"]})
+        limit = Param(("g",), pl.DataFrame({"g": ["fg"], "value": [10.0]}))
+        data = _with_fields(lh2_data, group_process_node=members, p_group_max_cumulative_flow=limit)
+        with pytest.raises(FlexToolConfigError, match=r"flow limit group 'fg' has flows of processes in regions "
+                                                      r"region_A, region_B"):
+            split(data, regions=_REGIONS)
+
+    def test_price_ladder_bought_by_two_regions_raises(self, lh2_data) -> None:
+        ladder = pl.DataFrame({"c": ["coal"], "n": ["coal_market"], "d": ["y2030"]})
+        with pytest.raises(FlexToolConfigError, match=r"price ladder of commodity 'coal' at node 'coal_market' is "
+                                                      r"bought by processes in regions region_A, region_B, region_C"):
+            split(_with_fields(lh2_data, cnd_ladder=ladder), regions=_REGIONS)
+
+    def test_process_without_a_region_node_raises(self, lh2_data) -> None:
+        data = _with_fields(lh2_data, process_source_sink=_utf8_pss(lh2_data, ("spare", "coal_market", "spare")))
+        with pytest.raises(FlexToolConfigError, match=r"connection spare has no node in a region"):
+            split(data, regions=_REGIONS)
+
+
+class TestUserConstraintsOverRegions:
+    """A user constraint over flows of two regions lives whole in the Benders master, which holds the units of its
+    terms (their flows reach each region as pinned half-flows); one with a node term in a region is refused."""
+
+    @staticmethod
+    def _flow_terms(data, *arcs: tuple[str, str, str]):
+        return pl.DataFrame([(p, s, k, "cap") for p, s, k in arcs], schema=["p", "source", "sink", "cn"], orient="row")
+
+    def test_master_holds_the_units_of_a_constraint_over_two_regions(self, lh2_data) -> None:
+        from flextool.engine.solve._region_filter import master_units
+
+        terms = self._flow_terms(lh2_data, ("coal_A", "coal_market", "elec_A"), ("coal_B", "coal_market", "elec_B"))
+        data = _with_fields(lh2_data, flow_constraint_idx=terms)
+        mem = load_region_membership(data, _REGIONS)
+        assert master_units(data, {r: m["nodes"] for r, m in mem.items()}) == {"coal_A", "coal_B"}
+        splits = {s.region: s for s in split(data, regions=_REGIONS)}
+        for r, unit in (("region_A", "coal_A"), ("region_B", "coal_B")):
+            procs = set(splits[r].data.process_source_sink.get_column("p").cast(pl.Utf8).to_list())
+            assert unit not in procs
+            assert [(h.original_p, h.side) for h in splits[r].half_flows if h.original_p == unit] == [(unit, "import")]
+            fci = splits[r].data.flow_constraint_idx
+            assert fci is None or fci.height == 0
+
+    def test_constraint_with_a_unit_of_the_master_brings_its_other_terms(self, lh2_data) -> None:
+        from flextool.engine.solve._region_filter import master_units
+
+        terms = pl.concat([self._flow_terms(lh2_data, ("coal_A", "coal_market", "elec_A"),
+                                            ("coal_B", "coal_market", "elec_B")),
+                           pl.DataFrame({"p": ["wind_A"], "source": ["wind_A"], "sink": ["elec_A"], "cn": ["other"]}),
+                           pl.DataFrame({"p": ["coal_A"], "source": ["coal_market"], "sink": ["elec_A"],
+                                         "cn": ["other"]})])
+        data = _with_fields(lh2_data, flow_constraint_idx=terms)
+        mem = load_region_membership(data, _REGIONS)
+        assert master_units(data, {r: m["nodes"] for r, m in mem.items()}) == {"coal_A", "coal_B", "wind_A"}
+
+    def test_node_term_in_a_constraint_over_two_regions_raises(self, lh2_data) -> None:
+        from polar_high import Param
+
+        coeff = Param(("n", "cn"), pl.DataFrame({"n": ["battery_A", "battery_B"], "cn": ["cap"] * 2,
+                                                 "value": [1.0, 1.0]}))
+        with pytest.raises(FlexToolConfigError, match=r"user constraint\(s\) with terms in more than one region.*"
+                                                      r"'cap' \(battery_A \(region_A\), battery_B \(region_B\)\)"):
+            split(_with_fields(lh2_data, p_node_constraint_state_coeff=coeff), regions=_REGIONS)

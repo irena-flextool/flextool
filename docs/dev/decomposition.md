@@ -105,7 +105,9 @@ the entities belonging to that region; a built-in storage's state node joins its
 storage view's `group__follow_node` (`structural_group_node`), so its internal connection is region-local.
 Listing units and connections is optional: `load_region_membership` puts a process that no region lists in the
 region of its nodes (`process_region_by_nodes`); one with nodes in two regions is cut into half-flows or held by
-the master, and only a process without a region node is copied into every region. The
+the master, and a process without a region node or a master node is refused (`_validate_processes_have_a_side`):
+a copy in every region would count its costs once per region. A cut process (its flows, capacity and investment)
+is the master's: no region keeps its rows, only the half-flows of its arcs. The
 coordinator requires at
 least two such groups in the active scenario; one is treated as an
 error (use the monolithic path instead).
@@ -116,7 +118,12 @@ its nodes, its processes (without the cut arcs), its entities, its groups (a mem
 user constraints (a term in the region; a constraint without any entity term is kept everywhere) — or `()` for a
 field carried whole (time and solve data, lookup tables by commodity, profile or reserve). A reserve requirement is
 in the region of its group's nodes; the master has none (master-hosted mode: the groups whose nodes are all
-master-hosted). A group or constraint with members in two regions is kept in both.
+master-hosted). A group whose requirement or limit sums over members on two sides (two regions, or a region and the
+master) is refused before any solve (`_checks._validate_feature_groups_in_one_region`): a capacity margin, inertia,
+non-synchronous, reserve-requirement or storage-window group by its nodes, a CO2 cap by the processes of its capped
+flows and start-up draws, a flowGroup flow limit by the processes of its member flows, a commodity price ladder by
+the processes trading at its node, an investment limit group by its entities. A user constraint over two sides is
+held by the master (§2.3); one that a node term keeps on two sides is refused (`_validate_user_constraints`).
 
 ```python
 # Spine input DB fixture sketch.
@@ -174,14 +181,19 @@ forward one; the master holds both directions and the capacity
 (`maxFlow` / `maxFlow_back`). A back arc's `_ArcMaster.key` is its direction
 of travel `(p, sink, source)` (so `BendersResult.trade_flow` reads as for a
 `regular` connection's reverse arc), its `dim_tuples` the original arc (the
-master's `v_flow_back` index). The hand master and the pin diagnostic refuse
-back arcs. A DC power-flow line between regions is refused by `split`: the
+master's `v_flow_back` index). The pin diagnostic refuses back arcs. A DC power-flow line between regions is refused by `split`: the
 half-flows cannot carry its voltage angles.
 
 A unit with an arc through itself (`(u, n, u)` input, `(u, u, n)` output: several inputs or outputs, or a
 piecewise curve) whose nodes or start-up nodes are on more than one side — two regions, or a region and the
 master-hosted nodes — is held whole by the master (`_region_filter.master_units`), whether a region group lists it
-or not. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
+or not. So is every unit and connection with a flow, capacity or online term in a user constraint whose terms are on
+two sides (`_arcs._constraint_processes`, repeated until no constraint gains a side): the constraint then has all its
+terms in the master, which keeps it (`_master_side_constraint_ids`). An arc of a held process is classified by the
+process (`_classify_arcs`): with one region end it is a region↔master coupling, with both ends in regions it gets two
+half-flows (both in one region for a process inside a region, coupled to the same master `v_flow`), with none it is
+master-local; the master keeps every such arc whole, its CO2 rows included (`held_arc_split`). A per-step constraint
+couples each step's flows, so convergence can need many iterations. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
 region↔master coupling (one half-flow in that region, keeping the arc's unitsize and eff/noEff class, pinned per
 `(d, t)` to the master's `v_flow`), its other arcs are master-local, it joins the master-local processes (no region
 carries its rows; `master_network_data` keeps its arcs, conversion, capacity, invest, costs and online rows), and its

@@ -19,7 +19,12 @@ from flextool.engine.solve._region_filter._frames import (
     _is_in_keep,
     filter_storage_view_fields,
 )
-from flextool.engine.solve._region_filter._arcs import _classify_arcs, _master_local_procs, master_units
+from flextool.engine.solve._region_filter._arcs import (
+    _classify_arcs,
+    _master_local_procs,
+    held_arc_split,
+    master_units,
+)
 from flextool.engine.solve._region_filter._master_side import (
     _ENTITY_LIMIT_FIELDS,
     _GROUP_FEATURE_PARAM_FIELDS,
@@ -211,6 +216,13 @@ _MASTER_RESERVE_PROVIDER_FIELDS: tuple[str, ...] = (
 )
 
 
+def _filter_cn(obj, keep: set[str]):
+    """A user-constraint frame or Param with the rows of the constraints in *keep*."""
+    if obj is None:
+        return None
+    return _filter_param(obj, "cn", keep) if isinstance(obj, Param) else _filter_frame(obj, "cn", keep)
+
+
 def master_network_data(
     data: FlexData,
     regions: list[str],
@@ -313,13 +325,16 @@ def master_network_data(
     cross_keys: set[tuple[str, str, str]] = {
         (r["p"], r["source"], r["sink"]) for r in cross.iter_rows(named=True)
     }
-    # As in ``split`` (identical messages): a CO2 row on a severed arc would be lost.
-    _validate_co2_on_severed_arcs(data, cross, "between regions")
-    _validate_co2_on_severed_arcs(data, region_master, "between a region and the Benders master")
-    master_cns: set[str] = set()
+    # As in ``split`` (identical messages): a CO2 row on a severed arc would be lost.  The arcs of the processes
+    # the master holds whole keep their CO2 rows here.
+    severed_cross, held_cross = held_arc_split(cross, in_master)
+    severed_rm, held_rm = held_arc_split(region_master, in_master)
+    _validate_co2_on_severed_arcs(data, severed_cross, "between regions")
+    _validate_co2_on_severed_arcs(data, severed_rm, "between a region and the Benders master")
     master_groups_feature: set[str] = set()
     master_groups_co2: set[str] = set()
     master_local_keys: set[tuple[str, str, str]] = set()
+    _ml_procs: set[str] = set()
     if not master_mode:
         # Today's exact path: region↔region cross arcs are the only
         # master content.
@@ -347,6 +362,8 @@ def master_network_data(
             (r["p"], r["source"], r["sink"])
             for r in master_local.iter_rows(named=True)
         }
+        # The master's whole arcs (CO2 rows kept): master-local, and every arc of a process it holds.
+        master_whole_keys = master_local_keys | held_cross | held_rm
         master_balance_nodes = set()
         for fld in ("nodeBalance", "nodeState"):
             f = getattr(data, fld, None)
@@ -366,17 +383,17 @@ def master_network_data(
         # there cannot raise differently here.
         _ml_procs = _master_local_procs(
             data.process_source_sink, master_local) | set(in_master)
-        _validate_user_constraints(
-            data, all_region_nodes, master_hosted_nodes, _ml_procs)
-        master_cns = _master_side_constraint_ids(
-            data, all_region_nodes, master_hosted_nodes, _ml_procs)
         master_groups_feature = _master_side_feature_groups(
             data, all_region_nodes, master_hosted_nodes)
         master_groups_co2 = _co2_master_partition(
-            data, master_local_keys, _ml_procs)
+            data, master_whole_keys, _ml_procs)
         # Arc keep-set = cross ∪ region↔master coupling ∪ master-local
         # (audit 0.D: the coupling-arc-only case is load-bearing).
         cross_keys = cross_keys | region_master_keys | master_local_keys
+    # As in ``split``: the user constraints whose every term is the master's (the connections between regions, the
+    # processes it holds) are kept whole here.
+    _validate_user_constraints(data, region_nodes, master_hosted_nodes, _ml_procs)
+    master_cns = _master_side_constraint_ids(data, region_nodes, master_hosted_nodes, _ml_procs)
     cross_procs: set[str] = {k[0] for k in cross_keys}
     # Entity keep-set for the ``e``-keyed invest frames: master-hosted
     # STORAGE invest needs the node entities alongside the connections/
@@ -572,6 +589,9 @@ def master_network_data(
         for fld in _MASTER_NODE_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld, None)
+        if master_cns:
+            for fld in _MASTER_CN_KEYED_FIELDS:
+                setattr(new, fld, _filter_cn(getattr(data, fld, None), master_cns))
     else:
         # Master-hosted mode: KEEP the master-side content.  Every
         # ``_MASTER_NODE_FIELDS`` member is routed through exactly one
@@ -616,15 +636,12 @@ def master_network_data(
                         _filter_field(getattr(data, fld, None), "n",
                                       master_set))
         for fld in _MASTER_CN_KEYED_FIELDS:
-            if hasattr(new, fld):
-                setattr(new, fld,
-                        _filter_field(getattr(data, fld, None), "cn",
-                                      master_cns))
+            setattr(new, fld, _filter_cn(getattr(data, fld, None), master_cns))
         for fld in _MASTER_CO2_ARC_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld,
                         _semi_triples(getattr(data, fld, None),
-                                      master_local_keys))
+                                      master_whole_keys))
         for fld in _MASTER_CO2_GROUP_FIELDS:
             if hasattr(new, fld):
                 setattr(new, fld,

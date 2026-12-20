@@ -370,9 +370,10 @@ class TestMasterLocalArcsAndProcs:
 
     def test_master_local_unit_invest_rows_excluded(self, ti_data) -> None:
         """Trade-invest fixture: pipe_AB (master-local under MASTER_BIG)
-        must contribute no invest rows to any region, while pipe_BC (a
-        region↔master coupling arc, listed in region_B, half-flowed into
-        region_C) has them in those two regions and not in region_A."""
+        and pipe_BC (a region↔master coupling arc, listed in region_B,
+        half-flowed into region_C) contribute no invest rows to any region:
+        their investment is the master's (a region copy of a minimum
+        investment would be a row the region's half-flows cannot meet)."""
         splits = split(
             ti_data,
             regions=REGIONS,
@@ -388,8 +389,7 @@ class TestMasterLocalArcsAndProcs:
             ):
                 col = "p" if "p" in frame.columns else "e"
                 vals = _col_values(frame, col)
-                assert "pipe_AB" not in vals, f"{s.region}: {name}"
-                assert ("pipe_BC" in vals) == (s.region != "region_A"), f"{s.region}: {name}"
+                assert not {"pipe_AB", "pipe_BC"} & vals, f"{s.region}: {name}"
 
 
 # ---------------------------------------------------------------------------
@@ -534,8 +534,8 @@ class TestStraddleValidation:
             lh2_data, p_node_constraint_state_coeff=coeff
         )
         with pytest.raises(
-            RuntimeError,
-            match=r"mixed_cstr.*master-side and region-side",
+            FlexToolConfigError,
+            match=r"terms in more than one region.*'mixed_cstr' \(elec_B \(region_B\), lh2_B \(the Benders master\)\)",
         ):
             split(
                 data2,
@@ -747,8 +747,8 @@ class TestMasterNetworkDataValidation:
             lh2_data, p_node_constraint_state_coeff=coeff
         )
         with pytest.raises(
-            RuntimeError,
-            match=r"mixed_cstr.*master-side and region-side",
+            FlexToolConfigError,
+            match=r"terms in more than one region.*'mixed_cstr' \(elec_B \(region_B\), lh2_B \(the Benders master\)\)",
         ):
             _master(data2, MASTER_BIG)
 
@@ -1008,14 +1008,14 @@ class TestAllMasterContentPartition:
         """Under MASTER_ALL6 a cap whose emitter (pipe_AB) and removal flow
         (pipe_BC) are both master-local is all-master: the master keeps the
         removal row of that group and not the removal row of a region
-        group (wind_A in ``region_group``, emitter wind_B: region side);
+        group (wind_A the removal and the emitter in ``region_group``: region side);
         no region carries the master group's removal row.  The plain
         (network-only) master has no CO2 rows at all."""
         data2 = _copy_with(
             lh2_data,
             flow_from_co2_capped=pl.DataFrame({
-                "p": ["pipe_AB", "wind_B"], "source": ["lh2_A", "wind_B"],
-                "sink": ["lh2_B", "elec_B"], "c": ["co2", "co2"],
+                "p": ["pipe_AB", "wind_A"], "source": ["lh2_A", "wind_A"],
+                "sink": ["lh2_B", "elec_A"], "c": ["co2", "co2"],
                 "g": ["daily_group", "region_group"]}),
             flow_to_co2_capped=pl.DataFrame({
                 "p": ["pipe_BC", "wind_A"], "source": ["lh2_B", "wind_A"],

@@ -14,6 +14,7 @@ from __future__ import annotations
 import polars as pl
 import pytest
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from tests.engine._unit_db import FLEXTOOL_ROOT, RunCache, b64, make_db, utf8
 from tests.engine.test_chain_costs import _period_map
 
@@ -127,7 +128,7 @@ def test_a_group_invest_minimum_straddling_regions_is_refused(tmp_path_factory) 
                         entities=entities, fixture_json=LH2_JSON)
     from flextool.engine import run_chain_from_db
 
-    with pytest.raises(RuntimeError, match=r"investment limit group 'wind_AB' has entities in regions "
+    with pytest.raises(FlexToolConfigError, match=r"investment limit group 'wind_AB' has entities in regions "
                                            r"region_A, region_B"):
         run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("r286_group_w"))
 
@@ -170,7 +171,7 @@ def test_a_group_invest_maximum_straddling_regions_is_refused_as_a_maximum(tmp_p
               # the units' own maxima: 0, as a missing one was
               ["unit", "wind_B", "invest_max_total", b64(0.0, "float")],
               ["unit", WIND, "invest_max_total", b64(0.0, "float")]]
-    with pytest.raises(RuntimeError, match=r"investment maximum group 'wind_AB' has entities in regions region_A, "
+    with pytest.raises(FlexToolConfigError, match=r"investment maximum group 'wind_AB' has entities in regions region_A, "
                                            r"region_B.*each region could use all of a group's maximum"):
         _run_with(tmp_path_factory, "m2_max", values + [["group", "wind_AB", "invest_max_total",
                                                           b64(50.0, "float")]], _WIND_AB)

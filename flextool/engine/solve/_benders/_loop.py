@@ -670,14 +670,12 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         forward: list[tuple[_ArcMaster, np.ndarray, np.ndarray]] = []
         fwd_region_cols: set[int] = set()
         for a in arcs:
-            if s.region == a.export_region:
-                region_cols = a.export_pin_cols
-            elif s.region == a.import_region:
-                region_cols = a.import_pin_cols
-            else:
-                continue
-            forward.append((a, region_cols, a.f_col_ids))  # f_col_ids: see below
-            fwd_region_cols.update(int(c) for c in region_cols)
+            # Both sides in this region: an arc of a process the master holds with both nodes in one region.
+            for side_region, region_cols in ((a.export_region, a.export_pin_cols),
+                                             (a.import_region, a.import_pin_cols)):
+                if s.region == side_region:
+                    forward.append((a, region_cols, a.f_col_ids))  # f_col_ids: see below
+                    fwd_region_cols.update(int(c) for c in region_cols)
         all_hf_cols = _reverse_cols(s, w)
         reverse_cols = np.array(
             [int(c) for c in all_hf_cols if int(c) not in fwd_region_cols],

@@ -289,7 +289,7 @@ def test_group_limit_over_the_master_and_a_region_is_refused(tmp_path_factory, c
         ents += [["group__unit", ["region_B", "dual"], None]]
     data, regions = _benders_input_raw(tmp_path_factory, f"lim_{case}", ents, vals, listed=False)
     word = "limit" if case.startswith("min") else "maximum"
-    with pytest.raises(RuntimeError, match=rf"investment {word} group 'lim' has entities in regions region_B and the "
+    with pytest.raises(FlexToolConfigError, match=rf"investment {word} group 'lim' has entities in regions region_B and the "
                                            r"Benders master \(region_B: genB; the Benders master: dual\)"):
         _region_filter.split(data, regions=regions, benders_uncap_cross_region=True)
 

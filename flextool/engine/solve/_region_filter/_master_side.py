@@ -9,120 +9,84 @@ from polar_high import Param
 from flextool.engine.preprocess.flex_data import FlexData
 
 
+#: The side of the Benders master in :func:`_user_constraint_sides` (the others are region names).
+MASTER_SIDE = "the Benders master"
+
+
+def constraint_terms(data: FlexData) -> dict[str, tuple[set[str], set[str]]]:
+    """``{constraint: (nodes, processes)}``: the entities of each user constraint's terms — the nodes of its node
+    terms (``p_node_constraint_*``), the processes of its flow terms (``flow_constraint_idx``,
+    ``p_flow_constraint_coef``) and process terms (``p_process_constraint_*``)."""
+    from flextool.engine.solve._region_filter._field_rules import (
+        CONSTRAINT_FLOW_TERMS, CONSTRAINT_NODE_TERMS, CONSTRAINT_PROCESS_TERMS)
+
+    out: dict[str, tuple[set[str], set[str]]] = {}
+    for names, col, slot in ((CONSTRAINT_NODE_TERMS, "n", 0), (CONSTRAINT_FLOW_TERMS, "p", 1),
+                             (CONSTRAINT_PROCESS_TERMS, "p", 1)):
+        for name in names:
+            obj = getattr(data, name, None)
+            frame = obj.frame if isinstance(obj, Param) else obj
+            if frame is None or frame.height == 0 or "cn" not in frame.columns or col not in frame.columns:
+                continue
+            for cn, e in frame.select(pl.col("cn").cast(pl.Utf8), pl.col(col).cast(pl.Utf8)).unique().iter_rows():
+                out.setdefault(cn, (set(), set()))[slot].add(e)
+    return out
+
+
+def process_sides(pss: pl.DataFrame | None, node_side: dict[str, str],
+                  master_procs: "frozenset[str] | set[str]") -> dict[str, str]:
+    """``{process: side}``: :data:`MASTER_SIDE` for a process the master holds (*master_procs*) or one whose arcs
+    end on more than one side (a connection between regions, its flows are the master's), else the side of its
+    nodes (*node_side*: ``{node: region or MASTER_SIDE}``).  A process with no node in *node_side* is left out."""
+    sides: dict[str, set[str]] = {}
+    if pss is not None and pss.height > 0:
+        for p, source, sink in pss.select(pl.col("p", "source", "sink").cast(pl.Utf8)).iter_rows():
+            for n in (source, sink):
+                if n in node_side:
+                    sides.setdefault(p, set()).add(node_side[n])
+    out = {p: (next(iter(s)) if len(s) == 1 else MASTER_SIDE) for p, s in sides.items()}
+    out.update({p: MASTER_SIDE for p in master_procs})
+    return out
+
+
 def _user_constraint_sides(
     data: FlexData,
-    all_region_nodes: set[str],
+    region_nodes: dict[str, set[str]],
     master_nodes: "frozenset[str] | set[str]",
-    master_local_procs: set[str],
+    master_local_procs: "frozenset[str] | set[str]",
 ) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
-    """Aggregate, per user-constraint id (``cn``), the decomposition
-    sides ("master" / "region") of every referenced entity across every
-    user-constraint frame.
+    """Per user constraint, the decomposition sides of its terms: a region name or :data:`MASTER_SIDE`.
 
-    Shared by the mixed-constraint hard error
-    (:func:`_validate_user_constraints`) and the master/region row
-    partition (:func:`_master_side_constraint_ids`).  Entities on
-    neither side (shared nodes, non-node tokens) are neutral.
+    The side of a node term is the node's region or the master (a master-hosted node, *master_nodes*); of a flow
+    or process term, its process's side (:func:`process_sides`: the master for *master_local_procs* and the
+    connections between regions).  Shared nodes and processes (in no region, not the master's) are on no side.
 
-    Returns ``(sides_by_cn, refs_by_cn)``; ``refs_by_cn`` carries
-    human-readable ``"entity (side)"`` strings for error messages.
+    Returns ``(sides_by_cn, refs_by_cn)``; ``refs_by_cn`` holds ``"entity (side)"`` strings for messages.
     """
+    node_side = {n: r for r, ns in region_nodes.items() for n in ns}
+    node_side.update({n: MASTER_SIDE for n in master_nodes})
+    proc_side = process_sides(data.process_source_sink, node_side, master_local_procs)
     sides_by_cn: dict[str, set[str]] = {}
     refs_by_cn: dict[str, set[str]] = {}
-
-    def _node_side(n: str) -> str | None:
-        if n in master_nodes:
-            return "master"
-        if n in all_region_nodes:
-            return "region"
-        return None
-
-    def _add(cn: str, entity: str, side: str | None) -> None:
-        if side is None:
-            return
-        sides_by_cn.setdefault(cn, set()).add(side)
-        refs_by_cn.setdefault(cn, set()).add(f"{entity} ({side})")
-
-    def _frame_of(obj) -> pl.DataFrame | None:
-        if obj is None:
-            return None
-        f = obj.frame if isinstance(obj, Param) else obj
-        return f if f.height > 0 else None
-
-    # Arc-keyed references: (p, source, sink, cn).  Each row contributes
-    # the sides of BOTH terminal nodes (a row on a region↔master
-    # coupling arc is itself mixed) plus the master-local proc side.
-    for fld in ("flow_constraint_idx", "p_flow_constraint_coef"):
-        f = _frame_of(getattr(data, fld, None))
-        if f is None or "cn" not in f.columns:
-            continue
-        for r in f.iter_rows(named=True):
-            cn = r["cn"]
-            if r["p"] in master_local_procs:
-                # The flow of a process the master holds whole is a master column, whichever its nodes.
-                _add(cn, r["p"], "master")
-                continue
-            _add(cn, r["source"], _node_side(r["source"]))
-            _add(cn, r["sink"], _node_side(r["sink"]))
-    # Node-keyed references: (n, cn).
-    for fld in ("p_node_constraint_state_coeff",
-                "p_node_constraint_invested_capacity_coeff",
-                "p_node_constraint_prebuilt_capacity_coeff",
-                "p_node_constraint_capacity_coeff",
-                "p_node_constraint_retired_capacity_coeff",
-                "p_node_constraint_in_construction_capacity_coeff"):
-        f = _frame_of(getattr(data, fld, None))
-        if f is None or "cn" not in f.columns:
-            continue
-        for r in f.iter_rows(named=True):
-            _add(r["cn"], r["n"], _node_side(r["n"]))
-    # Process-keyed references: (p, cn).  A process's side is the union
-    # of its arc-endpoint node sides (a master-local proc is master; a
-    # coupling connection contributes both sides and therefore raises).
-    proc_sides: dict[str, set[str]] = {}
-    if data.process_source_sink is not None:
-        for r in data.process_source_sink.iter_rows(named=True):
-            if r["p"] in master_local_procs:
-                continue
-            s = proc_sides.setdefault(r["p"], set())
-            for n in (r["source"], r["sink"]):
-                side = _node_side(n)
-                if side is not None:
-                    s.add(side)
-    for p in master_local_procs:
-        proc_sides.setdefault(p, set()).add("master")
-    for fld in ("p_process_constraint_invested_capacity_coeff",
-                "p_process_constraint_prebuilt_capacity_coeff",
-                "p_process_constraint_capacity_coeff",
-                "p_process_constraint_retired_capacity_coeff",
-                "p_process_constraint_in_construction_capacity_coeff",
-                "p_process_constraint_online_coeff"):
-        f = _frame_of(getattr(data, fld, None))
-        if f is None or "cn" not in f.columns:
-            continue
-        for r in f.iter_rows(named=True):
-            for side in proc_sides.get(r["p"], set()):
-                _add(r["cn"], r["p"], side)
-
+    for cn, (nodes, procs) in constraint_terms(data).items():
+        for e, side in [(n, node_side.get(n)) for n in nodes] + [(p, proc_side.get(p)) for p in procs]:
+            if side is not None:
+                sides_by_cn.setdefault(cn, set()).add(side)
+                refs_by_cn.setdefault(cn, set()).add(f"{e} ({side})")
     return sides_by_cn, refs_by_cn
 
 
 def _master_side_constraint_ids(
     data: FlexData,
-    all_region_nodes: set[str],
+    region_nodes: dict[str, set[str]],
     master_nodes: "frozenset[str] | set[str]",
-    master_local_procs: set[str],
+    master_local_procs: "frozenset[str] | set[str]",
 ) -> set[str]:
-    """User-constraint ids (``cn``) whose EVERY sided entity reference
-    is master-side.  Those constraints live whole in the Benders master:
-    :func:`master_network_data` keeps exactly their rows and
-    :func:`split` drops them from every region (a region copy would
-    degenerate to ``0 sense constant`` once its master-keyed coefficient
-    rows are scrubbed).  Assumes :func:`_validate_user_constraints` ran
-    (no mixed constraints)."""
-    sides_by_cn, _ = _user_constraint_sides(
-        data, all_region_nodes, master_nodes, master_local_procs)
-    return {cn for cn, sides in sides_by_cn.items() if sides == {"master"}}
+    """The user constraints whose every term is the master's (:func:`_user_constraint_sides`).  They live whole in
+    the Benders master: :func:`master_network_data` keeps exactly their rows and no region has a term of them.
+    Assumes :func:`_validate_user_constraints` ran (no constraint on two sides)."""
+    sides_by_cn, _ = _user_constraint_sides(data, region_nodes, master_nodes, master_local_procs)
+    return {cn for cn, sides in sides_by_cn.items() if sides == {MASTER_SIDE}}
 
 
 #: Group-feature SET fields (``g`` column): a group present in one of these

@@ -26,6 +26,17 @@ Toy: :mod:`tests.engine._benders_two_region` (units unlisted, regions list nodes
   region_A; genA runs at 100 MW, the row does not bind: objective 100 A = 764 215.116.  (A ``period_total`` row:
   a row per time step would bind wherever the master's trade leaves rA no use for 5 MW, and the loop then needs
   more than the toy's 400 iterations.)
+* **spanning_constraint** — ``gen_total``: less_than 9000 MWh over the 48 hours (``period_total``, annualised:
+  9000 x 182.5), on the flows of genA (region_A) and genB (region_B).  The master holds both units whole (each
+  region sees its unit's flow as a pinned import) and the constraint.  Unconstrained the units make 100 x 48 = 4800
+  (genA) + 4800 (genB) MWh; with 9000 genB makes 4200, so genB = 4200 / 48 = 87.5 MW and 12.5 MW is unserved in
+  every hour (600 MWh at VOLL 1000).  A MW less of genB saves A but costs 48 MWh more VOLL.  Objective 87.5 A +
+  600 x 1000 x 182.5 = 668 688.227 + 109 500 000 (the old split gave each region the whole constant: its bound
+  was 100 A).
+* **connection_min_invest** — the link invests (genB's invest cost and lifetime) with ``invest_min_period`` 50 MW:
+  the 200 MW existing already carries every trade, so the link invests the minimum, genB = 100 MW: objective
+  150 A.  Its investment is the master's only (before, both regions held a copy of the minimum and region_A's
+  subproblem was not optimal).
 
 Second oracle: the monolith of the same model.  The Benders bounds must equal it (the split is exact here).
 """
@@ -50,6 +61,8 @@ HAND = {
     "reserve": 105 * A,
     "reserve_listing": 105 * A,
     "constraint": 100 * A,
+    "spanning_constraint": 87.5 * A + 600 * 1000 * YEAR,
+    "connection_min_invest": 150 * A,
 }
 
 
@@ -70,6 +83,24 @@ def _case(case: str) -> tuple[list, list]:
                 ["reserve__upDown__unit__node", run, "reliability", b64(1.0, "float")]]
         if case == "reserve_listing":
             ents += [["group__connection", ["res_A", "link"], None], ["group__unit", ["res_A", "genB"], None]]
+    elif case == "spanning_constraint":
+        coeff = b64({"type": "map", "index_type": "str", "index_name": "constraint", "data": [["gen_total", 1.0]]},
+                    "map")
+        ents = [["constraint", "gen_total", None]]
+        vals = [["constraint", "gen_total", "sense", b64("less_than", "str")],
+                ["constraint", "gen_total", "constant", b64(9000 * YEAR, "float")],
+                ["constraint", "gen_total", "constraint_period_method", b64("period_total", "str")],
+                ["unit__outputNode", ["genA", "rA"], "constraint_flow_coeff", coeff],
+                ["unit__outputNode", ["genB", "rB"], "constraint_flow_coeff", coeff]]
+    elif case == "connection_min_invest":
+        ents = []
+        vals = [["connection", "link", "invest_method", b64("invest_period", "str")],
+                ["connection", "link", "invest_cost", b64(two_region.INVEST_COST, "float")],
+                ["connection", "link", "lifetime_technical", b64(two_region.LIFETIME, "float")],
+                ["connection", "link", "lifetime_method", b64("reinvest_automatic", "str")]]
+        vals += [["connection", "link", f"invest_{side}_period",
+                  b64({"index_type": "str", "index_name": "period", "data": [["p2020", value]]}, "map")]
+                 for side, value in (("min", 50.0), ("max", 1000.0))]
     else:
         coeff = b64({"type": "map", "index_type": "str", "index_name": "constraint", "data": [["genA_floor", 1.0]]},
                     "map")
@@ -169,3 +200,45 @@ def test_constraint_is_only_in_the_region_of_its_terms(runs):
     assert _names(splits["region_A"].flow_constraint_idx, "cn") == {"genA_floor"}
     for field in ("p_constraint_constant", "constraint_period_total", "flow_constraint_idx"):
         assert "genA_floor" not in _names(getattr(splits["region_B"], field), "cn"), field
+
+
+def test_cut_connection_investment_is_only_in_the_master(runs):
+    splits = runs[("connection_min_invest", "benders")][1]["splits"]
+    for s in splits:
+        for field in ("pd_invest_set", "ed_invest_set", "ed_invest_min_period", "ed_lifetime_fixed_cost"):
+            assert "link" not in _names(getattr(s.data, field), "p" if field.startswith("pd") else "e"), field
+
+
+def test_spanning_constraint_lives_in_the_master(runs):
+    splits = runs[("spanning_constraint", "benders")][1]["splits"]
+    for s in splits:
+        for field in ("p_constraint_constant", "constraint_period_total", "flow_constraint_idx"):
+            assert "gen_total" not in _names(getattr(s.data, field), "cn"), (s.region, field)
+        unit = {"region_A": "genA", "region_B": "genB"}[s.region]
+        assert unit not in _names(s.data.process_source_sink, "p")
+        assert [(h.original_p, h.side) for h in s.half_flows if h.original_p == unit] == [(unit, "import")]
+
+
+def test_co2_cap_over_two_regions_is_refused_before_any_solve(tmp_path_factory):
+    """V11's CO2 case on the toy: one cap over the fuel of genA (region_A) and genB (region_B) from a commodity node
+    of no region.  Each region would have emitted up to the whole cap."""
+    from flextool.engine import run_chain_from_db
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    ents = [["commodity", "coal", None], ["node", "fuel", None], ["commodity__node", ["coal", "fuel"], None],
+            ["unit__inputNode", ["genA", "fuel"], None], ["unit__inputNode", ["genB", "fuel"], None],
+            ["group", "co2_cap", None], ["group__node", ["co2_cap", "fuel"], None]]
+    vals = [["node", "fuel", "node_type", b64("commodity", "str")],
+            ["commodity", "coal", "co2_content", b64(0.3, "float")],
+            ["group", "co2_cap", "co2_method", b64("period", "str")],
+            ["group", "co2_cap", "co2_max_period", b64(1000.0, "float")]]
+    url, scen = two_region.build(tmp_path_factory, transfer_method="regular", alt="rules_co2_span",
+                                 extra_entities=ents, extra_values=vals)
+    calls = []
+    real_solve = fx_benders.solve_benders
+    with pytest.MonkeyPatch.context() as mp, contextlib.redirect_stdout(io.StringIO()):
+        mp.setattr(fx_benders, "solve_benders", lambda *a, **k: calls.append(1) or real_solve(*a, **k))
+        with pytest.raises(FlexToolConfigError, match=r"CO2 cap group 'co2_cap' caps flows of processes in regions "
+                                                      r"region_A, region_B \(region_A: genA; region_B: genB\)"):
+            run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp("rules_co2_span"))
+    assert calls == [1]

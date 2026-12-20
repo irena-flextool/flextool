@@ -93,9 +93,9 @@ def _couplings_of(splits, warm, region_idx, master_endpoints, var: str) -> list[
     for key, (er, hfs_e) in by_e.items():
         if key not in by_i:
             # Single-sided EXPORT half-flow: a region node feeding a
-            # master-hosted sink or a unit the master holds (region↔master
+            # master-hosted sink or a process the master holds (region↔master
             # arc).  Anything else unpaired keeps today's silent skip.
-            if key[2] in master_endpoints:
+            if key[2] in master_endpoints or key[0] in master_endpoints:
                 v_flow_e = warm[region_idx[er]]._p._vars[var]
                 e_cols = _cols(v_flow_e, hfs_e[0])
                 if e_cols.size == 0:
@@ -131,7 +131,7 @@ def _couplings_of(splits, warm, region_idx, master_endpoints, var: str) -> list[
     for key, (ir, hfs_i) in by_i.items():
         if key in by_e:
             continue
-        if key[1] not in master_endpoints:
+        if key[1] not in master_endpoints and key[0] not in master_endpoints:
             continue
         v_flow_i = warm[region_idx[ir]]._p._vars[var]
         i_cols = _cols(v_flow_i, hfs_i[0])
