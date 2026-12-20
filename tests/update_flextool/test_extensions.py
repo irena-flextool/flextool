@@ -141,7 +141,7 @@ def test_complex_investment_items_are_tagged() -> None:
         assert tags.definitions[("node", name)] == CI, name
     assert tags.definitions[("model", "start_year")] == CI
     for item in [("unit", "invest_cost"), ("connection", "invest_cost"), ("storage", "invest_cost_energy"),
-                 ("storage", "invest_cost_flow"), ("storage", "invest_forced"), ("unit", "existing"),
+                 ("storage", "invest_cost_flow"), ("unit", "existing"),
                  ("storage", "number_of_existing_storages"), ("unit", "virtual_unitsize"),
                  ("model", "social_discount_rate"), ("model", "discount_offset_investment"),
                  ("model", "discount_offset_operations"), ("solve", "invest_periods"),

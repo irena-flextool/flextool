@@ -413,7 +413,6 @@ period_only_params:
     - fixed_cost_flow
     - invest_cost_energy
     - invest_cost_flow
-    - invest_forced
     - invest_max_period
     - invest_min_period
     - lifetime_technical

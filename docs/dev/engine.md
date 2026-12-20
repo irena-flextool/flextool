@@ -446,8 +446,8 @@ For a unit, connection or storage node `e` in period `d`:
 - `existing_count[e,d] = capacity[e,d] / unitsize[e]`: equal to `existing`
   when `virtual_unitsize` is set; otherwise 1 (less in a period whose
   `existing` is below the largest, 0 without existing capacity).
-- `invest_*`, `retire_*`, `cumulative_*`, `invest_forced` and the capacity a
-  construction lead time carries are MW (MWh) in every case. `v_invest` and
+- `invest_*`, `retire_*`, `cumulative_*` and the capacity a construction
+  lead time carries are MW (MWh) in every case. `v_invest` and
   `v_divest` are continuous, in units of `unitsize`.
 - The capacity in service (`model/_capacity.py`, built once per solve from
   the cohort table `preprocess/params/_cohorts.py`), in units of `unitsize`

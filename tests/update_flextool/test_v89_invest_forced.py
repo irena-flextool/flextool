@@ -1,0 +1,118 @@
+"""Data version 89 (FlexTool 4.8.1): ``storage.invest_forced`` removed, its values moved to ``invest_min_period`` and
+``invest_max_period``.
+
+One database at 88 (alternatives A, B):
+
+* storage s1 invest_forced 5 [A]                                        → min 5, max 5 in A
+* storage s2 invest_forced {p1: 3, p2: 4} [A], invest_max_period 10 [A] → min the map, max 10 kept; the notice names s2
+* storage s3 invest_forced 7 [B], invest_min_period 1 [A]               → min 7 and max 7 in B; min 1 in A stays
+  (another alternative: the scenario ranking decides, nothing to report)
+* storage s4 invest_max_period 2 [A], no invest_forced                  → unchanged
+
+After the step no ``invest_forced`` definition is left; a second run changes nothing.
+"""
+from __future__ import annotations
+
+import contextlib
+import io
+import shutil
+from pathlib import Path
+
+import pytest
+from spinedb_api import Map, to_database
+
+from flextool.update_flextool import FLEXTOOL_DB_VERSION
+from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
+
+_MAP = Map(["p1", "p2"], [3.0, 4.0], index_name="period")
+#: ``(storage, parameter, alternative, value)`` of the v88 database.
+_VALUES = (
+    ("s1", "invest_forced", "A", 5.0),
+    ("s2", "invest_forced", "A", _MAP),
+    ("s2", "invest_max_period", "A", 10.0),
+    ("s3", "invest_forced", "B", 7.0),
+    ("s3", "invest_min_period", "A", 1.0),
+    ("s4", "invest_max_period", "A", 2.0),
+)
+
+
+@pytest.fixture(scope="module")
+def v88_url(tmp_path_factory) -> str:
+    """The bundled v25 template migrated to 88 with the values above."""
+    from flextool._resources import package_data_path
+    from flextool.update_flextool.initialize_database import initialize_database
+
+    path = tmp_path_factory.mktemp("v89") / "v88.sqlite"
+    with contextlib.redirect_stdout(io.StringIO()):
+        initialize_database(str(package_data_path("schemas/pre_v26/flextool_template_v25.json")), str(path))
+        migrate_database(f"sqlite:///{path}", up_to=88)
+    url = f"sqlite:///{path.as_posix()}"
+    with open_database_mapping(url) as db:
+        for alt in ("A", "B"):
+            db.add_item("alternative", name=alt)
+        for storage in sorted({s for s, *_ in _VALUES}):
+            db.add_item("entity", entity_class_name="storage", name=storage)
+        for storage, name, alt, value in _VALUES:
+            raw, typ = to_database(value)
+            db.add_item("parameter_value", entity_class_name="storage", entity_byname=(storage,),
+                        parameter_definition_name=name, alternative_name=alt, value=raw, type=typ)
+        db.commit_session("v88 test data")
+    return url
+
+
+@pytest.fixture(scope="module")
+def migrated(v88_url, tmp_path_factory) -> tuple[str, str]:
+    """``(url, printed)`` of a copy of the v88 database migrated to the current version."""
+    path = tmp_path_factory.mktemp("v89_migrated") / "v89.sqlite"
+    shutil.copy(Path(v88_url.removeprefix("sqlite:///")), path)
+    url = f"sqlite:///{path.as_posix()}"
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        migrate_database(url)
+    return url, out.getvalue()
+
+
+def _values(db) -> dict:
+    return {(pv["entity_byname"][0], pv["parameter_definition_name"], pv["alternative_name"]): pv["parsed_value"]
+            for pv in db.get_items("parameter_value", entity_class_name="storage")}
+
+
+def test_invest_forced_moves_to_the_period_limits(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        assert _values(db) == {
+            ("s1", "invest_min_period", "A"): 5.0,
+            ("s1", "invest_max_period", "A"): 5.0,
+            ("s2", "invest_min_period", "A"): _MAP,
+            ("s2", "invest_max_period", "A"): 10.0,
+            ("s3", "invest_min_period", "A"): 1.0,
+            ("s3", "invest_min_period", "B"): 7.0,
+            ("s3", "invest_max_period", "B"): 7.0,
+            ("s4", "invest_max_period", "A"): 2.0,
+        }
+        assert not db.get_item("parameter_definition", entity_class_name="storage", name="invest_forced")
+        version = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        assert version["parsed_value"] == FLEXTOOL_DB_VERSION == 89
+
+
+def test_notice_names_each_moved_storage_and_the_kept_limit(migrated) -> None:
+    _url, printed = migrated
+    assert ("v89: storage invest_forced is removed (no part of the model read it); its value is now "
+            "invest_min_period and invest_max_period (they apply with an invest_method that has period limits), "
+            "except where the same alternative already had a value there, which is kept:\n"
+            "  storage s1 [A]\n"
+            "  storage s2 [A]: its invest_max_period kept\n"
+            "  storage s3 [B]\n") in printed
+
+
+def test_step_is_idempotent(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        before = _values(db)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            _migrate_v89_schema_batch(db)
+        assert _values(db) == before
+    assert "v89" not in out.getvalue()

@@ -1,6 +1,19 @@
 ## Unreleased
 
+Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
+value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
+`invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
+the upgrade prints each storage it changed.  Without `invest_forced` values a database solves the same model.
+
 ### Behaviour changes — read before upgrading
+- `use_reference_price` on a `*_blended_weights` storage in a solve with representative periods values the stored
+  level at the end of the storage's base-period chain (a `bind_forward_only_blended_weights` storage), as
+  `use_reference_value` does, and no level for a storage whose chain closes on itself
+  (`bind_within_solve_blended_weights`, `bind_within_period_blended_weights`).  Before, it valued a state inside
+  the last representative block, whose offset the solve chooses freely: the solve collected the price for a full
+  store whatever it held at the end, and the chronological end level had no value.  The same holds for a
+  `fix_price` storage price handed to such a solve.
+- `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
 - Time step and period names no longer need to sort as text in time order.  FlexTool takes the order of the
   timeline for steps and the order of the solve for periods everywhere it looked for a first, last or next step
   or period.  Before, step names without leading zeros (`t1` … `t48`, where `t10` sorts before `t9`) stopped every

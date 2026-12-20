@@ -315,8 +315,6 @@ PARAMETER_TYPES: dict[tuple[str, str], QuantityType] = {
     # [CUR/kWh] Investment cost for new storage capacity. Constant or period.
     ('invest_cost', 'unit'): QuantityType.PRICE_PER_CAPACITY,
     # [CUR/kW] Investment cost of the unit. Constant or period.
-    ('invest_forced', 'node'): QuantityType.ENERGY,
-    # (empty description) — inferred from ('existing', 'node') = [MWh]: forced storage-capacity investment.
     ('invest_max_period', 'connection'): QuantityType.POWER,
     # [MW] Largest allowed investment in each period. Counts only what is built in that period; existing capacity and retirements do not change it...
     ('invest_max_period', 'group'): QuantityType.UNKNOWN,

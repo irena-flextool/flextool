@@ -4460,7 +4460,7 @@
       "model",
       "version",
       [
-        "ODguMA==",
+        "ODkuMA==",
         "float"
       ],
       null,
@@ -5444,17 +5444,6 @@
       ],
       null,
       "[CUR/kW] Overnight investment cost of new flow capacity, on top of `invest_cost_energy`.\n- With **one** of the two costs, energy and flow are invested together.\n- With **both**, they are invested separately, unless `tie_energy_power_ratio_method` ties them.\n- Constant or period.",
-      "investment"
-    ],
-    [
-      "storage",
-      "invest_forced",
-      [
-        null,
-        null
-      ],
-      null,
-      "[MWh] New energy capacity that must come online in the period.\n- The model **must build** exactly this much instead of choosing.\n- Constant or period.",
       "investment"
     ],
     [
@@ -8804,18 +8793,6 @@
     [
       "storage",
       "invest_cost_flow",
-      "map",
-      1
-    ],
-    [
-      "storage",
-      "invest_forced",
-      "float",
-      0
-    ],
-    [
-      "storage",
-      "invest_forced",
       "map",
       1
     ],

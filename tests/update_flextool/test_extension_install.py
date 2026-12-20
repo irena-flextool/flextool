@@ -189,7 +189,7 @@ def test_core_only_database_has_plain_investment_only(core_db, full_db, tmp_path
                 ("connection", "cumulative_max_capacity"), ("unit", "age_at_model_start"),
                 ("storage", "build_year"), ("model", "start_year")} & have["definitions"]
     assert {("unit", "invest_method"), ("unit", "invest_max_total"), ("unit", "lifetime_technical"),
-            ("storage", "invest_forced"), ("solve", "invest_periods")} <= have["definitions"]
+            ("storage", "invest_max_period"), ("solve", "invest_periods")} <= have["definitions"]
     assert "investment" in have["groups"] and "retirement" not in have["groups"]
     assert _list_entries(full_db, "invest_methods") == CORE_INVEST_METHODS + CI_INVEST_METHODS
 

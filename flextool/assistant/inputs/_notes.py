@@ -114,7 +114,7 @@ def _invest_conclusion(cls: str, param: str) -> Callable[[Any, bool], str | None
                    else "it allows retirement only")
             return f"{here}, so {why} and {param} is not used."
         users = users_of(param)
-        if users is None:                          # invest_cost, invest_forced: every method that invests
+        if users is None:                          # invest_cost: every method that invests
             return f"{here}, so the {cls} can invest and {param} is used."
         if method in users:
             return f"{here}, so {param} is used."

@@ -176,7 +176,6 @@ NOT_TIME_SERIES: frozenset[tuple[str, str]] = frozenset({
     ("node", "existing"),
     ("node", "fixed_cost"),
     ("node", "invest_cost"),
-    ("node", "invest_forced"),
     ("node", "invest_max_period"),
     ("node", "invest_min_period"),
     ("node", "life_extension_cost"),

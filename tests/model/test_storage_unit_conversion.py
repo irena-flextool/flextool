@@ -195,7 +195,7 @@ CONVERTED = {
     "unit_size_flow": ("connection", _FLOW, "virtual_unitsize", 0.5),
     "inflow": ("node", _STATE, "inflow", 0.5),
     **{name: ("node", _STATE, name, 0.5) for name in (
-        "invest_forced", "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
+        "invest_max_period", "invest_max_total", "invest_min_period", "invest_min_total",
         "retire_max_period", "retire_max_total", "retire_min_period", "retire_min_total", "cumulative_max_capacity",
         "cumulative_min_capacity")},
     "invest_cost_energy": ("node", _STATE, "invest_cost", 8.0),

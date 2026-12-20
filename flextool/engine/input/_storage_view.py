@@ -105,7 +105,7 @@ SEPARATOR = "|"
 #: ``{storage parameter: the node parameter the engine reads}`` for ``node_is_the_storage``.
 NODE_PARAMETERS: dict[str, str] = {name: name for name in (
     "age_at_model_start", "availability", "build_year", "constraint_state_coeff", "construction_lead_time", "construction_lead_time_method", "cumulative_max_capacity", "cumulative_min_capacity",
-    "discount_rate", "end_of_life_method", "invest_forced", "invest_max_period", "invest_max_total", "invest_method",
+    "discount_rate", "end_of_life_method", "invest_max_period", "invest_max_total", "invest_method",
     "invest_min_period", "invest_min_total", "life_extension_cost", "life_extension_years", "lifetime_method",
     "lifetime_technical", "net_salvage_value", "payback_time", "retire_max_period", "retire_max_total",
     "retire_min_period", "retire_min_total", "self_discharge_loss", "storage_balance_window", "storage_binding_method",
@@ -198,7 +198,7 @@ BUILT_IN_PARAMETERS: tuple[str, ...] = (
 #: years, choices and efficiencies are unchanged.
 ROUND_TRIP_CONVERTED: dict[str, int] = {
     **{name: 1 for name in (
-        "unit_size_energy", "unit_size_flow", "inflow", "invest_forced", "invest_max_period", "invest_max_total",
+        "unit_size_energy", "unit_size_flow", "inflow", "invest_max_period", "invest_max_total",
         "invest_min_period", "invest_min_total", "retire_max_period", "retire_max_total", "retire_min_period",
         "retire_min_total", "cumulative_max_capacity", "cumulative_min_capacity")},
     **{name: -1 for name in (
