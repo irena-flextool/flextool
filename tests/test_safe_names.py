@@ -18,6 +18,7 @@ from flextool.safe_names import (
     display_name_problem,
     lp_name_problem,
     output_name_problem,
+    period_name_problem,
     require_inside,
     require_strictly_inside,
     safe_file_component,
@@ -183,6 +184,19 @@ def test_solve_names_that_cannot_name_files_or_look_like_a_roll(name: str, reaso
 @pytest.mark.parametrize("name", ["y2020_5week", "roll_3", "y2020_roll", "y2020_roll_x", "invest 2030", "-x"])
 def test_ordinary_solve_names_pass(name: str) -> None:
     assert solve_name_problem(name) is None
+
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("p,1", "comma"), ("'p", "single quote"), ("p/2", "'/'"), ("p\\2", "'/'"), ("p:2", "Windows does not allow"),
+    ("p\tx", "control character"), ("p2020_roll_1", "_roll_<number>")])
+def test_period_names_that_cannot_be_an_index_or_part_of_a_solve_name(name: str, reason: str) -> None:
+    assert reason in period_name_problem(name)
+
+
+@pytest.mark.parametrize("name", ["p2020", "2030", "y2020_roll", "CON", "p.", "p 1", "p-1"])
+def test_ordinary_period_names_pass(name: str) -> None:
+    # A period is only the end of a nested solve's name (<solve>_<period>): a device name or a trailing dot is fine.
+    assert period_name_problem(name) is None
 
 
 @pytest.mark.parametrize(("name", "reason"), [

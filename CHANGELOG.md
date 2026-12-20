@@ -70,7 +70,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   a comma or starting or ending with `'` (its results were lost or renamed when read back from the solver), and a
   solve name that cannot be part of a file name on every system (`/`, `\`, `< > : " | ? *`, a control character, a
   trailing dot or space, a device name such as `CON`) or that ends with `_roll_<number>` (the names of the rolls of a
-  rolling solve; such a solve was read as a roll of another one).  A display name in the `rename` section of the
+  rolling solve; such a solve was read as a roll of another one).  The same holds for period names (a comma or an
+  edge `'`; also `/`, `\`, `< > : " | ? *`, a control character or an ending `_roll_<number>`, as a period ends the
+  name of a nested solve) and time step names (a comma or an edge `'`).  A display name in the `rename` section of the
   output settings that cannot be a file name and an Excel sheet name (the same characters, and `[ ]`) stops the run
   before the solve when CSV or Excel results are written; before, `node/balance` stopped the writing of the results
   after the solve.

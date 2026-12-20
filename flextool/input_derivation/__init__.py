@@ -164,6 +164,7 @@ def run(
         _PARAMETER_SPECS,
         _DEFAULT_VALUES_SPECS,
     )
+    from flextool.input_derivation._validators._time_facts import _branch_periods, _period_universe
     from flextool.input_derivation._validators import (
         validate_timeline_timestep_duration,
         validate_node_inflow_not_period,
@@ -266,7 +267,9 @@ def run(
         # The input-value checks report together: one FlexToolConfigError with the errors of all four (their
         # warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
         input_errors: list[str] = []
-        for check in (lambda: validate_names(stored_db),
+        name_periods = _period_universe(backend, time_vocab[0]) | _branch_periods(backend)
+        name_steps = set().union(*time_vocab[1].values())
+        for check in (lambda: validate_names(stored_db, name_periods, name_steps),
                       lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
                       lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
                       lambda: validate_basic_sanity(backend)):

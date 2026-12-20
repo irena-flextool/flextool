@@ -27,8 +27,11 @@ Names: a one-dimensional entity's name must not hold a comma or start or end wit
 results are read back from the solver by these names, and such an entity would lose its results.  A `solve` name is
 also part of the names of the files of its runs, so it must not hold `/`, `\`, `< > : " | ? *` or a control
 character, end with a dot or a space, or be a device name of Windows (`CON`, `NUL`, `COM1`, ...), and it must not end
-with `_roll_<number>`, the names FlexTool gives the rolls of a rolling solve.  A run with such a name stops when it
-reads its input, naming every one.
+with `_roll_<number>`, the names FlexTool gives the rolls of a rolling solve.  Period and time step names are
+indices too, so the same comma and quote rules hold for them; a period name is also the end of the name of a nested
+solve that runs one period of its parent (`<solve>_<period>`), so it must not hold `/`, `\`, `< > : " | ? *` or a
+control character, nor end with `_roll_<number>`.  A time step name may hold a colon (`2030-01-01T00:00`).  A run
+with such a name stops when it reads its input, naming every one.
 
 ![Simple example grid](../img/tutorial/simple_grid.png)
 

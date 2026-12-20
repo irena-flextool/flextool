@@ -5,6 +5,9 @@
   ``v[k1,k2,...]`` by splitting at commas and stripping quotes, so the entity would lose (or rename) its results;
 * a solve name that cannot be part of a file name (``/``, ``< > : " | ? *``, ...; on any system) or that ends with
   ``_roll_<n>``, the names FlexTool gives the rolls of a rolling solve;
+* a period name with a comma or an edge ``'`` (a period is an index too), a character a file name cannot hold or an
+  ending ``_roll_<n>`` (a nested solve of one period of its parent is named ``<solve>_<period>``), and a time step
+  name with a comma or an edge ``'`` (time steps do not reach file names: rolls are numbered);
 * a ``rename`` display name of the output settings that cannot be a CSV file name and an Excel sheet name.
 
 Database: ``tests/fixtures/tests.json`` with the chain ``init, west, coal`` (solve ``y2020_2day_dispatch``).
@@ -14,7 +17,7 @@ from __future__ import annotations
 import pytest
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from tests.engine._unit_db import make_db, run
+from tests.engine._unit_db import b64, make_db, run
 
 CHAIN = ["init", "west", "coal"]
 
@@ -30,6 +33,30 @@ def test_entity_and_solve_names_the_model_cannot_carry_are_one_error(tmp_path_fa
     assert "node \"'quoted\" starts or ends with a single quote" in msg, msg
     assert "solve 'y2020_roll_3' ends with '_roll_<number>'" in msg, msg
     assert "solve 'a:b' holds a character Windows does not allow" in msg, msg
+
+
+def test_period_and_time_step_names_the_model_cannot_carry_are_one_error(tmp_path_factory) -> None:
+    """A spare solve lists the periods ``p,1``, ``'p2``, ``p/3``, ``p:4`` and ``p_roll_5``, a spare timeline the
+    steps ``t,1``, ``t2'`` and ``2020-01-01T00:00`` (a colon is fine in a time step): one error names the five
+    periods and the two steps with their reasons, and not the good step."""
+    periods = ["p,1", "'p2", "p/3", "p:4", "p_roll_5"]
+    entities = [["solve", "spare_solve", None], ["timeline", "spare_timeline", None]]
+    values = [["solve", "spare_solve", "realized_periods", b64({"value_type": "str", "data": periods}, "array")],
+              ["timeline", "spare_timeline", "timestep_duration",
+               b64({"index_type": "str", "index_name": "time",
+                    "data": [["t,1", 1.0], ["t2'", 1.0], ["2020-01-01T00:00", 1.0]]}, "map")]]
+    url, scen = make_db(tmp_path_factory, alt="bad_time_names", values=values, base_chain=CHAIN, entities=entities)
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    msg = str(err.value)
+    assert "period 'p,1' holds a comma" in msg, msg
+    assert "period \"'p2\" starts or ends with a single quote" in msg, msg
+    assert "period 'p/3' holds '/'" in msg, msg
+    assert "period 'p:4' holds a character Windows does not allow" in msg, msg
+    assert "period 'p_roll_5' ends with '_roll_<number>'" in msg, msg
+    assert "time step 't,1' holds a comma" in msg, msg
+    assert "time step \"t2'\" starts or ends with a single quote" in msg, msg
+    assert "2020-01-01T00:00" not in msg, msg
 
 
 def test_ordinary_names_with_punctuation_run(tmp_path_factory) -> None:

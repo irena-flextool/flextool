@@ -271,7 +271,8 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # the ``_param_shapes`` resolver — scalar / 1d_map[period] cascade
     # with explicit allow-list).  Local pd_group.csv slice dropped.
     co2_max_period = None
-    period = dt.select("d").unique()
+    # The solve's periods in dt order (a plain unique() returns them in an order that changes from run to run).
+    period = dt.select("d").unique(maintain_order=True)
     return (g_max, flow_from_co2_capped_eff, flow_from_co2_capped_noEff,
             co2_max_period, g_max.join(period, how="cross"), flow_to_co2_capped)
 
