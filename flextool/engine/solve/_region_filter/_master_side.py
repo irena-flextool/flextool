@@ -202,7 +202,7 @@ _ENTITY_LIMIT_FIELDS: tuple[str, ...] = (
 
 #: Group-keyed (``g``) investment / retirement / cumulative-capacity limit sets (membership ``group_entity``).
 _GROUP_LIMIT_SET_FIELDS: tuple[str, ...] = (
-    "gd_invest_period", "gd_divest_period", "g_invest_total", "g_divest_total", "g_invest_cumulative",
+    "g_invest_period", "g_divest_period", "g_invest_total", "g_divest_total", "g_invest_cumulative",
 )
 
 #: The group limit Params filtered alongside :data:`_GROUP_LIMIT_SET_FIELDS`.

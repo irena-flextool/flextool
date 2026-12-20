@@ -331,10 +331,8 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "pd_divest.csv",
     "nd_divest.csv",
     "edd_invest.csv",
-    "gd_invest.csv",
-    "gd_divest.csv",
-    "gd_invest_period.csv",
-    "gd_divest_period.csv",
+    "g_invest_period.csv",
+    "g_divest_period.csv",
     "ed_invest_forbidden_no_investment.csv",
     # _reserve_sets — Phase E-b8 (1 + 2 + 4 CSVs)
     "pdtReserve_upDown_group.csv",

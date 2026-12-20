@@ -24,6 +24,16 @@
   so `flow_to_first_node_t` is the flow to the first node of the input.  Before, it took the nodes in alphabetical
   order (`(west_east, east, west)` with the values of the input's orientation).  The CSV and parquet results were
   right.
+- A group whose members can only retire now gets its group limits.  `retire_max_period` / `retire_min_period` of a
+  group with a *retire …_period* `invest_method` and `cumulative_max_capacity` / `cumulative_min_capacity` of a
+  `cumulative_limits` group apply in every period where a member can retire (or has an investment or a life
+  extension in service).  Before, the per-period retirement limits applied only when the group's method also
+  allowed investing and a member could invest, and the cumulative limits only in periods with a member's investment
+  in service, so a retire-only group retired past its limits without a warning.
+- `reserve_duration` also applies to a unit with several inputs or outputs that draws on (upward reserve) or charges
+  (downward reserve) a storage node: the store must hold the energy for the committed reserve, the whole change of
+  the unit's input (output) counted on the storage node and scaled by the ratio of the two flows'
+  `conversion_flow_coeff`.  Before, such a unit could commit its full reserve from an empty store.
 
 ### Fixes
 - A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the

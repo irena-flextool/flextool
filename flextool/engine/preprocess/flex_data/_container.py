@@ -790,8 +790,8 @@ class FlexData:
     g_invest_total: pl.DataFrame | None = None                     # (g,)
     g_divest_total: pl.DataFrame | None = None                     # (g,)
     g_invest_cumulative: pl.DataFrame | None = None                # (g,)
-    gd_invest_period: pl.DataFrame | None = None                   # (g, d)
-    gd_divest_period: pl.DataFrame | None = None                   # (g, d)
+    g_invest_period: pl.DataFrame | None = None                    # (g,) — invest …_period group methods
+    g_divest_period: pl.DataFrame | None = None                    # (g,) — retire …_period group methods
     group_process_node: pl.DataFrame | None = None                 # (g, p, n)
     # Parameters
     ed_invest_min_period: Param | None = None             # (e, d)

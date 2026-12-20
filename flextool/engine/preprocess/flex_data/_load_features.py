@@ -731,10 +731,8 @@ def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
     out["g_invest_total"]      = _read_set("g_invest_total", {"group": "g"})
     out["g_divest_total"]      = _read_set("g_divest_total", {"group": "g"})
     out["g_invest_cumulative"] = _read_set("g_invest_cumulative", {"group": "g"})
-    out["gd_invest_period"]    = _read_set("gd_invest_period",
-                                            {"group": "g", "period": "d"})
-    out["gd_divest_period"]    = _read_set("gd_divest_period",
-                                            {"group": "g", "period": "d"})
+    out["g_invest_period"]     = _read_set("g_invest_period", {"group": "g"})
+    out["g_divest_period"]     = _read_set("g_divest_period", {"group": "g"})
 
     # Δ.12-drop: ``ed_invest_min_period`` / ``ed_divest_min_period`` /
     # ``ed_cumulative_max_capacity`` / ``ed_cumulative_min_capacity`` /

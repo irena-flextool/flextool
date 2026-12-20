@@ -140,6 +140,27 @@ def node_capacity_change_terms(b: "_Build", nodes: pl.DataFrame, tag: str) -> di
     return terms
 
 
+def decision_cells(b: "_Build", axis: str) -> pl.DataFrame:
+    """``[axis, d]``: the processes (``axis="p"``) or storage nodes (``"n"``) whose capacity in d carries a decision
+    of the solve — an investment in service (``alive``), a counted retirement of existing capacity (``retired``) or
+    of model-built capacity (``v_divested_built``), an extension (``v_extended``): the (entity, period) where ``cap``
+    has a variable term."""
+    parts: list[pl.DataFrame] = []
+    invest = getattr(b, f"v_invest_{axis}", None)
+    if invest is not None:
+        parts.append(_entity_rows(b.cap.alive, "e", invest.frame.select(axis).unique(), axis).select(axis, "d"))
+    divest = getattr(b, f"v_divest_{axis}", None)
+    if divest is not None:
+        parts.append(_entity_rows(b.cap.retired_frame(axis), axis, divest.frame.select(axis).unique(), axis)
+                     .select(axis, "d"))
+    parts += [_retire_built.retired_frame(b, axis), _extend.extended_frame(b, axis)]
+    out = parts[0]
+    for part in parts[1:]:
+        out, part = align_join_dtypes(out, part, [axis, "d"])
+        out = pl.concat([out, part])
+    return out.unique(maintain_order=True)
+
+
 def existing_not_retired(b: "_Build") -> "pl.DataFrame | None":
     """``[e, d, value]``: the existing cohort's capacity in d (``p_entity_pre_existing``, MW, MWh) less its
     retirements realized by earlier solves of a chain that still count in d (``p_entity_retired_carried``); None
@@ -157,5 +178,5 @@ def existing_not_retired(b: "_Build") -> "pl.DataFrame | None":
     return frame
 
 
-__all__ = ["CapacityInService", "build_capacity", "existing_not_retired", "node_capacity_change_terms",
+__all__ = ["CapacityInService", "build_capacity", "decision_cells", "existing_not_retired", "node_capacity_change_terms",
            "node_in_service"]

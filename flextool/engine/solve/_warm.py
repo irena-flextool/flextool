@@ -170,7 +170,7 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     # Cumulative invest / group invest.
     "ed_invest_cumulative",
     "group_entity", "g_invest_total", "g_divest_total",
-    "g_invest_cumulative", "gd_invest_period", "gd_divest_period",
+    "g_invest_cumulative", "g_invest_period", "g_divest_period",
     "group_process_node",
     # Delays.
     "process_delayed", "process_delayed__duration",

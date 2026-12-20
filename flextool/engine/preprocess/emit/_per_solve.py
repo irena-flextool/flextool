@@ -557,7 +557,7 @@ def _invest_window(source, solve_data_dir: Path, provider, ed_invest_pairs: list
 def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
                              *, provider, source=None) -> None:
     """Emit the investment and retirement sets to the Provider (``ed_invest`` / ``ed_divest`` and their per-period,
-    cumulative and process / node subsets, ``edd_invest``, the ``gd_*`` group sets) under ``solve_data/<basename>``
+    cumulative and process / node subsets, ``edd_invest``, the ``g_*_period`` group sets) under ``solve_data/<basename>``
     keys via :func:`_emit` (dual-key registration).  ``source`` is the run's input-database reader
     (``RunnerState.input_source``): the investment window (:func:`_invest_window`) reads the lifetimes and lead
     times from it.
@@ -581,13 +581,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     for e, m in eim:
         methods_for_e.setdefault(e, set()).add(m)
 
-    group_invest = _read_raw_singles(solve_data_dir / "group_invest.csv", provider=provider)
-    group_divest = _read_raw_singles(solve_data_dir / "group_divest.csv", provider=provider)
-    del group_divest
-    group_entity = _read_raw_pairs(solve_data_dir / "group_entity.csv", provider=provider)
-    entities_for_g: dict[str, list[str]] = {}
-    for g, e in group_entity:
-        entities_for_g.setdefault(g, []).append(e)
     gim = _read_raw_pairs(input_dir / "group__invest_method.csv", provider=provider)
     methods_for_g: dict[str, set[str]] = {}
     for g, m in gim:
@@ -598,7 +591,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     ed_invest_pairs: list[tuple[str, str]] = [(e, d) for e in entityInvest for d in period_invest]
     _emit_tuples(provider, "solve_data/ed_invest.csv",
                  ("entity", "period"), ed_invest_pairs)
-    ed_invest_set = frozenset(ed_invest_pairs)
 
     # Only capacity that existed before the run can be retired: a period without pre-existing capacity (none
     # given, or past its end of life) has no retirement option.
@@ -609,7 +601,6 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
                                               if (e, d) in pre_existing]
     _emit_tuples(provider, "solve_data/ed_divest.csv",
                  ("entity", "period"), ed_divest_pairs)
-    ed_divest_set = frozenset(ed_divest_pairs)
 
     rows = [(e, d) for e, d in ed_invest_pairs
             if methods_for_e.get(e, set()) & _INVEST_PERIOD_METHODS]
@@ -653,65 +644,14 @@ def emit_invest_divest_sets(input_dir: Path, solve_data_dir: Path,
     _emit_tuples(provider, "solve_data/edd_invest.csv", ("entity", "period_history", "period"),
                  _invest_window(source, solve_data_dir, provider, ed_invest_pairs, period_in_use, entity_set,
                                 period_with_history))
-    _ = ed_divest_set
 
-    gd_invest_pairs: list[tuple[str, str]] = []
-    for g in group_invest:
-        ents = entities_for_g.get(g, ())
-        for d in period_invest:
-            if any((e, d) in ed_invest_set for e in ents):
-                gd_invest_pairs.append((g, d))
-    _emit_tuples(provider, "solve_data/gd_invest.csv",
-                 ("group", "period"), gd_invest_pairs)
-    _emit_tuples(provider, "solve_data/gd_divest.csv",
-                 ("group", "period"), gd_invest_pairs[:])
-
-    # #67 — a group's per-period invest/divest cap must reach the branch periods of its own
-    # invest periods too: under recourse a branch period is itself an invest period
-    # (``ed_invest_period_set`` already carries it, via ``ed_invest_set_from_source``'s
-    # ``_expand_invest_branch_periods``), so ``maxInvestGroup_entity_period_p``'s row domain
-    # needs a row there exactly as the entity cap already does — otherwise only the entity's
-    # own (looser) cap applies in the branches.  Flag-off, or no branches, is a no-op
-    # (byte-parity); ``gd_invest.csv`` / ``gd_divest.csv`` above are untouched.
-    #
-    # This stage has no per-entity, per-branch-period eligibility data of its own (``ed_invest``
-    # above is anchor-only: this pass never visits a branch period, so a membership test against
-    # it here would always be false and silently drop every branch row again). Listing every branch here and no more is deliberate: whether
-    # a given member actually has the variable at a given branch period is decided downstream,
-    # where the real (branch-aware, zero-respecting) variable domain is known --
-    # ``_eq_group_entity_period`` scopes its constraint rows to that, not to this listing alone
-    # (#82-adjacent fix: a branch-native 0 beating the anchor's value must not leave a vacuous
-    # 0 ≥ positive-floor row here).
-    gd_invest_pairs_period = list(gd_invest_pairs)
-    seen_period_pairs = set(gd_invest_pairs_period)
-    for g in group_invest:
-        anchors_for_g: list[str] = []
-        seen_anchor: set[str] = set()
-        for gg, d in gd_invest_pairs:
-            if gg == g and d not in seen_anchor:
-                anchors_for_g.append(d)
-                seen_anchor.add(d)
-        if not anchors_for_g:
-            continue
-        expanded = _expand_invest_branch_periods(
-            anchors_for_g, solve_data_dir.parent, provider=provider) or []
-        for d in expanded:
-            if (g, d) not in seen_period_pairs:
-                gd_invest_pairs_period.append((g, d))
-                seen_period_pairs.add((g, d))
-
-    rows = [
-        (g, d) for g, d in gd_invest_pairs_period
-        if methods_for_g.get(g, set()) & _INVEST_PERIOD_METHODS
-    ]
-    _emit_tuples(provider, "solve_data/gd_invest_period.csv",
-                 ("group", "period"), rows)
-    rows = [
-        (g, d) for g, d in gd_invest_pairs_period
-        if methods_for_g.get(g, set()) & _DIVEST_PERIOD_METHODS
-    ]
-    _emit_tuples(provider, "solve_data/gd_divest_period.csv",
-                 ("group", "period"), rows)
+    # The groups with a per-period invest / retire limit (groups.md: an *invest …_period* / *retire …_period*
+    # option in the group's invest_method), in input order.  Which (group, period) gets a row is the model's
+    # (_cumulative_invest._eq_group_entity_period): the periods where a member has the variable.
+    _emit_tuples(provider, "solve_data/g_invest_period.csv", ("group",),
+                 [(g,) for g in methods_for_g if methods_for_g[g] & _INVEST_PERIOD_METHODS])
+    _emit_tuples(provider, "solve_data/g_divest_period.csv", ("group",),
+                 [(g,) for g in methods_for_g if methods_for_g[g] & _DIVEST_PERIOD_METHODS])
 
 
 def emit_ed_invest_forbidden_no_investment(

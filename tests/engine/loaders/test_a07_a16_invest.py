@@ -226,7 +226,7 @@ def test_g_invest_cumulative_alone_does_not_emit_and_max_capacity_is_none(
         ed_invest_min_period=None, ed_divest_min_period=None,
         ed_invest_cumulative=None,
         ed_cumulative_max_capacity=None, ed_cumulative_min_capacity=None,
-        gd_invest_period=None, gd_divest_period=None,
+        g_invest_period=None, g_divest_period=None,
         g_invest_total=None, g_divest_total=None,
         g_invest_cumulative=out["g_invest_cumulative"],
         group_entity=None,  # the missing piece for the emit-guard

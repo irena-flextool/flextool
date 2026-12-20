@@ -1103,6 +1103,43 @@ def _single_input_curve_pairs(d) -> "pl.DataFrame | None":
     return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
 
 
+def _indirect_pairs(d, paired: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``(p, source, sink, __conv)``, keys in the dtypes of ``process_source_sink``: each indirect unit's input node
+    × output node (its arcs ``(p, source, p)`` and ``(p, p, sink)``), the units of ``paired``
+    (:func:`_single_input_curve_pairs`) left out.  ``__conv = conv_out[p,sink] / conv_in[p,source]``
+    (conversion_flow_coeff, default 1): the weighted input a unit of output at sink needs, per unit of flow at
+    source, before the slope (conversion_indirect).  A pair with a 0 coefficient on either side moves no energy
+    between the two nodes and is left out.  None without such pairs."""
+    indirect = getattr(d, "process_indirect", None)
+    if not _has_rows(indirect) or not _has_rows(getattr(d, "process_source_sink", None)):
+        return None
+    pss = d.process_source_sink
+    keys = ["p", "source", "sink"]
+    u = _utf8_keys(pss.lazy().select(keys), keys).join(
+        _utf8_keys(indirect.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="semi")
+    if paired is not None:
+        u = u.join(_utf8_keys(paired.lazy().select("p"), ["p"]).select("_p").unique(), on="_p", how="anti")
+    ins = u.filter((pl.col("_sink") == pl.col("_p")) & (pl.col("_source") != pl.col("_p"))).select(
+        "_p", "_source", "source")
+    outs = u.filter((pl.col("_source") == pl.col("_p")) & (pl.col("_sink") != pl.col("_p"))).select(
+        "_p", "_sink", "p", "sink")
+    out = outs.join(ins, on="_p", how="inner")
+    for side, col in (("source", "__in"), ("sink", "__out")):
+        coeff = getattr(d, f"p_process_{side}_conversion_flow_coeff", None)
+        if coeff is None:
+            out = out.with_columns(pl.lit(1.0).alias(col))
+            continue
+        frame = _utf8_keys(coeff.frame.lazy().select("p", side, "value"), ["p", side]).select(
+            "_p", f"_{side}", pl.col("value").cast(pl.Float64).alias(col))
+        out = out.join(frame, on=["_p", f"_{side}"], how="left").with_columns(pl.col(col).fill_null(1.0))
+    out = (out.filter((pl.col("__in") != 0.0) & (pl.col("__out") != 0.0))
+           .sort("_p", "_source", "_sink")
+           .select(*keys, (pl.col("__out") / pl.col("__in")).alias("__conv")).collect())
+    if out.height == 0:
+        return None
+    return out.with_columns(pl.col(c).cast(pss.schema[c]) for c in keys)
+
+
 def _add_storage_energy_constraints(b: "_Build") -> None:
     """Storage-backed reserve providers hold the energy to sustain their reserve for reserve_duration."""
     d = b.d
@@ -1115,13 +1152,16 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
     dt = d.dt
     gn = d.group_node.pipe(rename_to_axis, {"n": "n"})     # (g, n), n cast to the node axis
     paired = _single_input_curve_pairs(d)
+    indirect = _indirect_pairs(d, paired)
     dur_set = dur.frame.select("r", "ud", "g")
 
     def _providers(ud_val: str, balance_side: str, storage_side: str) -> "pl.DataFrame | None":
         """(p, r, ud, nb, n, g): providers of reserve ud for balance node nb drawing on storage node n.
 
         ``ud`` is filtered before the topology join so the two orientations of a reversible battery do
-        not mix.  Groups without a reserve_duration drop out.
+        not mix.  Groups without a reserve_duration drop out.  ``__back`` marks a reverse-flow arc, ``__conv``
+        the conversion-coefficient ratio of an indirect unit's pair (1 elsewhere); both columns are left out
+        when no row needs them.
         """
         pr = d.process_reserve_upDown_node_active.filter(pl.col("ud") == ud_val)
         if pr.height == 0:
@@ -1132,6 +1172,10 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             # A one-input piecewise_linear unit (two flows) provides as the direct unit it would be without its
             # curve: its input node and output node paired into one arc.
             orientations.append((paired, balance_side, storage_side, False))
+        if indirect is not None:
+            # An indirect unit (several inputs or outputs) provides as the unit drawing on (charging) its storage
+            # input (output) node: each input node paired with each output node.
+            orientations.append((indirect, balance_side, storage_side, False))
         back = _back_arcs(d)
         if back is not None:
             # The reverse flow of a one-variable / DC arc runs from its sink to its source.
@@ -1140,20 +1184,27 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             j = arcs.pipe(rename_to_axis, {bal: "n"}).join(pr, on=["p", "n"], how="inner")
             if j.height == 0:
                 continue
+            # Upward (storage = source): conv_out[p,nb] / conv_in[p,n]; downward (storage = sink): its inverse.
+            conv = ((pl.col("__conv") if sto == "source" else 1.0 / pl.col("__conv")) if "__conv" in j.columns
+                    else pl.lit(1.0))
             parts.append(j.rename({"n": "nb"})
                          .pipe(rename_to_axis, {sto: "n"})
                          .join(gn.rename({"n": "nb"}), on="nb", how="inner")
                          .join(d.reserve_upDown_group, on=["r", "ud", "g"], how="inner")
                          .join(dur_set, on=["r", "ud", "g"], how="inner")
                          .join(d.nodeState.select("n"), on="n", how="semi")
-                         .select("p", "r", "ud", "nb", "n", "g")
-                         .with_columns(pl.lit(is_back).alias("__back")))
+                         .select("p", "r", "ud", "nb", "n", "g", conv.cast(pl.Float64).alias("__conv"))
+                         .with_columns(pl.lit(is_back).alias("__back"),
+                                       pl.lit("__conv" in j.columns).alias("__ind")))
         if not parts:
             return None
         j = pl.concat(parts).unique(subset=["p", "r", "ud", "nb", "n", "g"], keep="first", maintain_order=True)
         if j.height == 0:
             return None
-        if not j["__back"].any():
+        if not j["__ind"].any():
+            j = j.drop("__conv")
+        j = j.drop("__ind")
+        if not j["__back"].any() and "__conv" not in j.columns:
             # Byte-identical to the v_flow-only rows (row set and order).
             j = j.drop("__back").unique()
         return j
@@ -1186,6 +1237,11 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             val = 1.0 / val
         return Param(("p", "d", "t"), grid.with_columns(value=val).select("p", "d", "t", "value"))
 
+    def _conv_factor(providers: pl.DataFrame) -> Param:
+        """conv[p,nb,n] of the providers (the ``__conv`` column of :func:`_providers`)."""
+        return Param(("p", "nb", "n"), providers.select("p", "nb", "n", pl.col("__conv").alias("value"))
+                     .unique(subset=["p", "nb", "n"], maintain_order=True))
+
     # v_reserve with its balance node relabelled nb: the storage node n added by the providers join is
     # the only n left after the sum, aligned with v_state.
     v_res_nb = Var(name=b.v_reserve.name,
@@ -1196,10 +1252,13 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] · state_unitsize[n]
     #   − Σ_{(p,r,ud,nb,g) ∈ providers_up(n)} v_reserve[p,r,ud,nb,d,t] · unitsize[p] · duration[r,ud,g] · slope[p,d,t]
+    #                                          · conv[p,nb,n]
     #   ≥ 0
     #   ∀ n ∈ storage nodes of upward providers, (d,t) ∈ dt
-    #   providers_up: upward reserve for nb by a process with source n ∈ nodeState and sink nb, or by a
-    #     one-variable / DC connection whose arc runs nb → n (its reverse flow v_flow_back runs n → nb; slope 1)
+    #   providers_up: upward reserve for nb by a process with source n ∈ nodeState and sink nb, by an indirect
+    #     unit with an input n ∈ nodeState and an output nb (× conv[p,nb,n] = conv_out[p,nb] / conv_in[p,n]: the
+    #     whole extra input drawn from n, the safe side), or by a one-variable / DC connection whose arc runs
+    #     nb → n (its reverse flow v_flow_back runs n → nb; slope 1); conv = 1 for the others
     # Upward reserve from storage is backed by stored energy (MWh) for the
     # reserve duration (hours); slope = 1/η converts output to energy drawn.
     # Reliability is not applied: the energy matches the full committed MW.
@@ -1219,7 +1278,11 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             back_up = join_up.filter(pl.col("__back")).select("p").unique()
             join_up = join_up.drop("__back")
         slope_up = _slope_factor(join_up.select("p").unique(), reciprocal=False, back=back_up)
-        e_up = Sum(Where(v_res_nb * d.p_unitsize * dur * slope_up, join_up), over=("p", "r", "ud", "nb", "g"))
+        energy_up = v_res_nb * d.p_unitsize * dur * slope_up
+        if "__conv" in join_up.columns:
+            energy_up = energy_up * _conv_factor(join_up)
+            join_up = join_up.drop("__conv")
+        e_up = Sum(Where(energy_up, join_up), over=("p", "r", "ud", "nb", "g"))
         over_up = join_up.select("n").unique().join(dt, how="cross")
         _coarse_flows.add_cstr(b, "reserve_storage_up_floor", over=over_up, sense=">=",
                                lhs_terms={"state": v_state * us_n, "energy_neg": -e_up}, rhs_terms={"zero": 0.0},
@@ -1229,12 +1292,15 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t] · state_unitsize[n]
     #   + Σ_{(p,r,ud,nb,g) ∈ providers_down(n)} v_reserve[p,r,ud,nb,d,t] · unitsize[p] · duration[r,ud,g] / slope[p,d,t]
+    #                                            · conv[p,nb,n]
     #   + retired[n,d] · state_unitsize[n]
     #   − invested[n,d] · state_unitsize[n]
     #   ≤ state_upper[n,d,t] · state_unitsize[n]
     #   ∀ n ∈ storage nodes of downward providers, (d,t) ∈ dt
-    #   providers_down: downward reserve for nb by a process with source nb and sink n ∈ nodeState, or by a
-    #     one-variable / DC connection whose arc runs n → nb (its reverse flow runs nb → n; slope 1)
+    #   providers_down: downward reserve for nb by a process with source nb and sink n ∈ nodeState, by an
+    #     indirect unit with an input nb and an output n ∈ nodeState (× conv[p,nb,n] = conv_in[p,nb] / conv_out[p,n]:
+    #     the whole extra output stored in n), or by a one-variable / DC connection whose arc runs n → nb (its
+    #     reverse flow runs nb → n; slope 1); conv = 1 for the others
     # Downward reserve into storage needs free storage capacity (MWh) for the
     # reserve duration; 1/slope = η converts input to energy stored.  The
     # capacity terms are those of maxState, in MWh.  Same notes as the floor.
@@ -1247,7 +1313,11 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             back_dn = join_dn.filter(pl.col("__back")).select("p").unique()
             join_dn = join_dn.drop("__back")
         slope_dn = _slope_factor(join_dn.select("p").unique(), reciprocal=True, back=back_dn)
-        e_dn = Sum(Where(v_res_nb * d.p_unitsize * dur * slope_dn, join_dn), over=("p", "r", "ud", "nb", "g"))
+        energy_dn = v_res_nb * d.p_unitsize * dur * slope_dn
+        if "__conv" in join_dn.columns:
+            energy_dn = energy_dn * _conv_factor(join_dn)
+            join_dn = join_dn.drop("__conv")
+        e_dn = Sum(Where(energy_dn, join_dn), over=("p", "r", "ud", "nb", "g"))
         state_lhs: dict = {"state": v_state * us_n, "energy": e_dn}
         if b.v_divest_n is not None:
             v_div_n_at = _var_view(b.v_divest_n, "__at_reserve_down_divest", {"d": "d_divest"}, to_axis=True)

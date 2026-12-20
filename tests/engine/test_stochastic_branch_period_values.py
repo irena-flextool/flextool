@@ -476,8 +476,7 @@ def test_rolling_profile_period_map_equals_scalar(tmp_path_factory) -> None:
 # Recourse: branch periods are invest periods, so an invest-side period cap now applies there too.
 # The reference keys the same cap explicitly by every branch period.  (A scalar is not a usable
 # reference: a scalar invest_max_period gives no p_entity_max_units row, deterministic too, and the
-# group cap's row domain gd_invest_period has no branch periods under recourse; both are separate
-# issues in specs/github_issues.md.)
+# group cap's per-period row had no branch periods under recourse; both were separate issues, #67 below.)
 
 RECOURSE_INVEST = [
     ["unit", "peaker", "invest_method", b64("invest_period", "str")],
@@ -512,9 +511,9 @@ def test_recourse_invest_period_caps_reach_branches(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# #67 — ``gd_invest_period`` (the row domain of ``maxInvestGroup_entity_period_p``) lacked
-# branch-period rows under recourse, so the group's own per-period invest cap (15, tighter than
-# the entity's own cap of 20) never bound there: peaker invested up to its entity cap (20) in
+# #67 — the row domain of ``maxInvestGroup_entity_period_p`` lacked branch-period rows under
+# recourse (it is now the periods of the members' v_invest cells, branch periods included), so
+# the group's own per-period invest cap (15, tighter than the entity's own cap of 20) never bound there: peaker invested up to its entity cap (20) in
 # every branch period instead of the group's 15.  Demand is large enough, and ``invest_cost``
 # cheap enough, that peaker wants to invest at its cap in every invest period.
 
