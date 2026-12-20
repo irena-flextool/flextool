@@ -258,10 +258,12 @@ def test_two_groups_joined_by_a_line(tmp_path_factory, dc: bool) -> None:
 def test_dc_power_flow_line_crossing_warning(tmp_path_factory) -> None:
     """west_north is a line of a dc_power_flow_with_angles group {west, north} (classified one-variable through
     the group override) and crosses {west, east}: one warning names the line and the group and the loophole,
-    without recommending exclusive_mip (a DC power-flow line has no exclusive_mip option)."""
+    without recommending exclusive_mip (a DC power-flow line has no exclusive_mip option).  The line has the
+    reactance a DC power-flow line needs (0.1 p.u.; groups.md, connections.md)."""
     ents, vals = _ns_group("gwe", ["west", "east"], 0.3)
     ents += [["group", "gdc", None], ["group__node", ["gdc", "west"], None], ["group__node", ["gdc", "north"], None]]
-    vals = vals + WIND + [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")]]
+    vals = vals + WIND + [["group", "gdc", "transfer_method", b64("dc_power_flow_with_angles", "str")],
+                          ["connection", "west_north", "reactance", b64(0.1, "float")]]
     with capture_coded() as got:
         _steps(tmp_path_factory, "ns_w_dcpf", ents, vals, NET)
     hits = [n for call in got.calls if call.code == "W-0104" for n in call.names]

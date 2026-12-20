@@ -251,7 +251,7 @@ def test_solver_settings_change_prevents_reuse(tmp_path_factory, monkeypatch, ca
     url, scen = make_db(tmp_path_factory, alt="reuse_scaling",
                         values=_three_solves([["solve", TWIN, "scaling", b64("basic", "str")]]),
                         base_chain=["init", "west", "coal"], entities=THREE_ENTITIES)
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.DEBUG):
         runs = _warm_and_cold(tmp_path_factory, url, scen, "reuse_scaling")
     hot = runs[True][0]
     assert _reuse_blocker(hot[DISPATCH].flex_data, hot[TWIN].flex_data) is None, (

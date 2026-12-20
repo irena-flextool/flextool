@@ -22,8 +22,8 @@ stochastic-group storage node ``resv``), with two changes:
   its ``realized_periods`` p2035 / p2040.
 
 Behaviour: the storage NA family re-grounds each anchor group to a forecast
-star keyed on the lexicographically-smallest forecast (``p2035_low`` /
-``p2040_low``), ties ``v_state[resv]`` equal across the forecast copies over
+star keyed on the first forecast in ``stochastic_branches`` order
+(``p2035_mid`` / ``p2040_mid``), ties ``v_state[resv]`` equal across the forecast copies over
 the windowed steps, and leaves the base/phantom period ``p2035`` / ``p2040``
 untied.  Solve is Optimal.
 

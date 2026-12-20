@@ -26,12 +26,15 @@ Post-fix, ``period_branch_full`` gains the continuation pairs and
 ``period_in_use`` gains ``p2035_high`` / ``p2040_low`` / ``p2040_high``.  The
 raw ``db_pairs`` (``model/core/`` NA dispatch: ``d != b``, ``b ∈
 period_in_use``) anchors every forecast to the trunk; the re-ground turns
-each anchor group into a FORECAST star keyed on the lexicographically
-smallest forecast (``p2035_high`` / ``p2040_high`` — ``high`` < ``low``),
-tying ``low`` to it:
+each anchor group into a FORECAST star keyed on the first forecast in
+solve order, i.e. in ``stochastic_branches`` order (never by name).  The
+variant lists ``rlz`` (``yes``, the realised designation, not a forecast),
+``low``, ``high``: the reference is ``p2035_low`` / ``p2040_low`` and
+``high`` is tied to it (with two forecasts any reference gives the same
+tie):
 
-    1 stoch node x [(p2035_high, p2035_low) x 3 t
-                    + (p2040_high, p2040_low) x 3 t]
+    1 stoch node x [(p2035_low, p2035_high) x 3 t
+                    + (p2040_low, p2040_high) x 3 t]
     = 6 LP rows.
 
 DEFECT PIN: pre-fix the continuation cohort had no active time, so
@@ -184,10 +187,11 @@ def test_na_storage_use_composes_with_continuation_cohorts(
     # dtna == the 6 realized (d, t) rows.
     assert data.dt_non_anticipativity.height == 6
 
-    # Domain: forecast-to-forecast star keyed on d_ref=p2035_high /
-    # p2040_high (lexicographically smallest forecast; high < low), tying
-    # low to it.  1 stoch node x [(p2035_high, p2035_low) x 3 + (p2040_high,
-    # p2040_low) x 3] = 6 rows (DEFECT PIN — pre-fix the p2040 continuation
+    # Domain: forecast-to-forecast star keyed on d_ref=p2035_low /
+    # p2040_low (first forecast in the stochastic_branches list rlz, low,
+    # high; rlz is the realised designation), tying high to it.  1 stoch
+    # node x [(p2035_low, p2035_high) x 3 + (p2040_low, p2040_high) x 3]
+    # = 6 rows (DEFECT PIN — pre-fix the p2040 continuation
     # pair was absent, collapsing to 3; the trunk p2035/p2040 is NOT a hub).
     assert_cstr_row_count(pb, "non_anticipativity_storage_use", 6)
 
@@ -200,9 +204,9 @@ def test_na_storage_use_composes_with_continuation_cohorts(
         for r in over.rows(named=True)
     )
     assert rows == sorted(
-        [("reservoir", "p2035_high", "p2035_low", t)
+        [("reservoir", "p2035_low", "p2035_high", t)
          for t in ("t0001", "t0002", "t0003")]
-        + [("reservoir", "p2040_high", "p2040_low", t)
+        + [("reservoir", "p2040_low", "p2040_high", t)
            for t in ("t0004", "t0005", "t0006")]
     )
     # The realised trunk is tied to nothing (forecast-to-forecast).

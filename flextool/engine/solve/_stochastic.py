@@ -805,9 +805,9 @@ class StochasticSolver:
         included, as metadata); ``solve_branch__time_branch`` gains a row
         per forecast branch period, plus the designated realized branch's
         row on each label when a ``realized: yes`` row exists (projected
-        onto a realization solve), and, in a forecasts-only fan, the
-        reference forecast (lexically smallest forecast token) on each
-        pre-reveal period so its branch-keyed data binds (R-NAME).
+        onto a realization solve).  A pre-reveal period of a forecasts-only
+        fan gets no row (:func:`realized_branch_rows`: FlexTool never picks
+        a forecast for it).
 
         IMPORTANT: branches do NOT enter ``invest_periods``; the recourse
         investment domain is resolved downstream (a period label has no
