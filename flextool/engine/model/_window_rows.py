@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import polars as pl
+
+from flextool.engine.input._axis_enums import keys_utf8
 from polar_high import Param, Sum, Where
 
 from flextool.engine.input._param_shapes import promote_param_to_dt
@@ -32,7 +34,6 @@ FLOW_WHAT, CONSTRAINT_WHAT = "flow_window", "constraint_window"
 MAX_KIND, MIN_KIND, TOTAL_KIND = "max_window_flow", "min_window_flow", "window_total"
 #: The row step columns while a term is mapped from its own step to the window's last step.
 _WD, _WT = "__w_d", "__w_t"
-_utf8 = _windows._utf8
 
 
 def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -> "pl.DataFrame | None":
@@ -40,8 +41,8 @@ def _lengths(d, param: "Param | None", key: str, entities: "list[str] | None") -
     solve; None without one."""
     if param is None or d.dt is None:
         return None
-    frame = (_utf8(param.frame, (key, "d"))
-             .join(_utf8(d.dt.select("d").unique(), ("d",)), on="d", how="semi"))
+    frame = (keys_utf8(param.frame, (key, "d"))
+             .join(keys_utf8(d.dt.select("d").unique(), ("d",)), on="d", how="semi"))
     if entities is not None:
         frame = frame.filter(pl.col(key).is_in(entities))
     return frame.select(key, "d", pl.col("value").cast(pl.Float64)) if frame.height > 0 else None
@@ -80,7 +81,7 @@ def first_step_values(d, param: "Param | None", key: str) -> pl.DataFrame:
     if param is None:
         return pl.DataFrame(schema={key: pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64})
     frame = promote_param_to_dt(param, d.dt).select(key, "d", "t", "value").collect()
-    return _utf8(frame, (key, "d", "t")).with_columns(pl.col("value").cast(pl.Float64))
+    return keys_utf8(frame, (key, "d", "t")).with_columns(pl.col("value").cast(pl.Float64))
 
 
 # ---------------------------------------------------------------------------
@@ -137,8 +138,8 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
     coarse = getattr(d, f"{kind}_coarse_step", None)
     if not _has_rows(coarse) or not _has_rows(members):
         return
-    coarse = _utf8(coarse.select(col, "d", "b_first", "t"), (col, "d", "b_first", "t"))
-    split = (steps.join(_utf8(members.select(key, col), (key, col)).unique(), on=key, how="inner")
+    coarse = keys_utf8(coarse.select(col, "d", "b_first", "t"), (col, "d", "b_first", "t"))
+    split = (steps.join(keys_utf8(members.select(key, col), (key, col)).unique(), on=key, how="inner")
              .join(coarse, on=[col, "d", "t"], how="inner")
              .group_by(key, col, "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
@@ -319,7 +320,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
     nodes = (pl.concat([idx.select("cn", pl.col(end).cast(pl.Utf8).alias("n")) for end in ("source", "sink")])
              if _has_rows(idx) else None)
     online = getattr(d, "p_process_constraint_online_coeff", None)
-    processes = (_utf8(online.frame.select(pl.col("cn"), pl.col("p")), ("cn", "p"))
+    processes = (keys_utf8(online.frame.select(pl.col("cn"), pl.col("p")), ("cn", "p"))
                  if online is not None else None)
     windows = window_rows(d, lengths, "cn", what=CONSTRAINT_WHAT, entity="constraint", solve=b.solve_name,
                           nodes=nodes, processes=processes)
@@ -343,7 +344,7 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
                   .sort("cn", "d_end", "t_end", "d"))
     consts = pl.DataFrame(schema={"cn": pl.Utf8, "d_end": pl.Utf8, "t_end": pl.Utf8, "const": pl.Float64})
     for const in const_terms:
-        frame = _utf8(const.frame, ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
+        frame = keys_utf8(const.frame, ("cn", "d")).select("cn", "d", pl.col("value").cast(pl.Float64))
         consts = pl.concat([consts, per_period.join(frame, on=["cn", "d"], how="inner")
                             .select("cn", "d_end", "t_end", const=pl.col("weight") * pl.col("value"))])
     consts = consts.group_by("cn", "d_end", "t_end").agg(pl.col("const").sum())

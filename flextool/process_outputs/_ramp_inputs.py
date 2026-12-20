@@ -76,20 +76,17 @@ def _unit_arcs(d: "FlexData") -> "pl.DataFrame | None":
     return arcs if arcs.height > 0 else None
 
 
-def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
-
-
 def _on_arcs_dt(param, arcs: pl.DataFrame, dt: pl.DataFrame, *, default: float) -> "pl.DataFrame | None":
     """``(p, source, sink, d, t, value)`` (Utf8 keys): ``param`` (a Param over any subset of ``p, source, sink, d,
     t``) read at the arcs ``arcs`` (``p, source, sink``) and the steps ``dt``, only the rows whose value is not
     ``default`` (no row = ``default``); ``None`` without such a row.  Only those arcs are crossed with the steps a
     time-invariant ``param`` lacks (never the whole arcs × steps)."""
+    from flextool.engine.input._axis_enums import keys_utf8
     if param is None:
         return None
     frame = param.frame
     on = [k for k in (*_KEYS, "d", "t") if k in frame.columns]
-    frame = _utf8(frame.select(*on, pl.col("value").cast(pl.Float64)), on).filter(pl.col("value") != default)
+    frame = keys_utf8(frame.select(*on, pl.col("value").cast(pl.Float64)), on).filter(pl.col("value") != default)
     arc_on = [k for k in _KEYS if k in on]
     rows = arcs.join(frame, on=arc_on, how="inner") if arc_on else arcs.join(frame, how="cross")
     step_on = [k for k in ("d", "t") if k in on]
@@ -105,6 +102,7 @@ def arc_capacity_factor(d: "FlexData") -> "pl.DataFrame | None":
     """``(p, source, sink, d, t, value)``: the capacity multiplier of each unit arc's ``maxFlow`` row
     (``core._flows._max_flow_rhs``'s ``cap_mult``: v_flow ≤ value · capacity), rows where it is not 1 (a coarse
     process's: its coarse-step mean, :func:`_coarse_mean`)."""
+    from flextool.engine.input._axis_enums import keys_utf8
     from flextool.engine.model.core._flows import _max_flow_rhs
 
     arcs = _unit_arcs(d)
@@ -113,7 +111,7 @@ def arc_capacity_factor(d: "FlexData") -> "pl.DataFrame | None":
     _rhs, cap_mult, _upper, _bound = _max_flow_rhs(d)
     if cap_mult is None or cap_mult.height == 0:
         return None
-    out = (_utf8(cap_mult.select(*_KEYS, "d", "t", pl.col("value").cast(pl.Float64)), [*_KEYS, "d", "t"])
+    out = (keys_utf8(cap_mult.select(*_KEYS, "d", "t", pl.col("value").cast(pl.Float64)), [*_KEYS, "d", "t"])
            .join(arcs, on=_KEYS, how="semi"))
     out = _coarse_mean(out, d, _KEYS, default=1.0).filter(pl.col("value") != 1.0)
     return out if out.height > 0 else None
@@ -144,6 +142,7 @@ def arc_floor_share(d: "FlexData") -> "pl.DataFrame | None":
     """``(p, source, sink, d, t, value)``: the floor per unit online of each unit arc
     (``_unit_floors.arc_floor_share``), rows where it is > 0 (a coarse process's: its coarse-step mean,
     :func:`_coarse_mean`)."""
+    from flextool.engine.input._axis_enums import keys_utf8
     from flextool.engine.model import _unit_floors
 
     arcs = _unit_arcs(d)
@@ -152,7 +151,7 @@ def arc_floor_share(d: "FlexData") -> "pl.DataFrame | None":
     share = _unit_floors.arc_floor_share(d, arcs)
     if share is None or share.height == 0:
         return None
-    out = _utf8(share.select(*_KEYS, "d", "t", pl.col("value").cast(pl.Float64)), [*_KEYS, "d", "t"])
+    out = keys_utf8(share.select(*_KEYS, "d", "t", pl.col("value").cast(pl.Float64)), [*_KEYS, "d", "t"])
     out = _coarse_mean(out, d, _KEYS, default=0.0).filter(pl.col("value") != 0.0)
     return out if out.height > 0 else None
 
@@ -162,10 +161,11 @@ def _coarse_mean(frame: pl.DataFrame, d: "FlexData", keys: list[str], *, default
     ``default``, no row = ``default``) with the rows of each coarse process replaced by their Δt-weighted mean over
     its coarse step (``FlexData.process_coarse_step`` ``w`` = Δt/Δ_b), written to every fine step of the coarse
     step.  The mean counts the fine steps without a row at ``default``."""
+    from flextool.engine.input._axis_enums import keys_utf8
     steps = getattr(d, "process_coarse_step", None)
     if not _has_rows(steps) or frame.height == 0:
         return frame
-    steps = _utf8(steps.select("p", "d", "b_first", "t", pl.col("w").cast(pl.Float64)), ["p", "d", "b_first", "t"])
+    steps = keys_utf8(steps.select("p", "d", "b_first", "t", pl.col("w").cast(pl.Float64)), ["p", "d", "b_first", "t"])
     coarse_keys = frame.join(steps.select("p").unique(), on="p", how="semi").select(keys).unique(maintain_order=True)
     if coarse_keys.height == 0:
         return frame
@@ -190,6 +190,7 @@ def ramp_limits(d: "FlexData") -> "tuple[pl.DataFrame | None, pl.DataFrame | Non
     axis), and ``c`` ``(p, source, sink, limit, d, t, value)``, the ramp row's capacity factor
     (``core._ramp._c_param_plain``) at the rows where it is not 1 (a coarse process's: its coarse-step mean,
     :func:`_coarse_mean`).  ``(None, None)`` without ramp limits."""
+    from flextool.engine.input._axis_enums import keys_utf8
     from flextool.engine.model._common import _drop_uncapped
     from flextool.engine.model.core._ramp import _c_param_plain
 
@@ -205,8 +206,8 @@ def ramp_limits(d: "FlexData") -> "tuple[pl.DataFrame | None, pl.DataFrame | Non
         idx_set = _drop_uncapped(d, idx_set)
         if idx_set.height == 0:
             continue
-        arcs = _utf8(idx_set.select(_KEYS).unique(maintain_order=True), _KEYS)
-        sp = _utf8(speed.frame.select("p", side, pl.col("value").cast(pl.Float64)), ["p", side])
+        arcs = keys_utf8(idx_set.select(_KEYS).unique(maintain_order=True), _KEYS)
+        sp = keys_utf8(speed.frame.select("p", side, pl.col("value").cast(pl.Float64)), ["p", side])
         rows = arcs.join(sp, on=["p", side], how="inner")
         if rows.height == 0:
             continue
@@ -226,12 +227,13 @@ def coarse_steps(d: "FlexData") -> "tuple[pl.DataFrame | None, pl.DataFrame | No
     """``(duration, last)``, each ``(p, d, t, value)`` over the fine steps of the coarse processes
     (``FlexData.process_coarse_step``): the duration Δ_b of the coarse step that holds the step (h), and 1 at
     the last fine step of its coarse step, 0 at the others.  ``(None, None)`` without coarse processes."""
+    from flextool.engine.input._axis_enums import keys_utf8
     steps = getattr(d, "process_coarse_step", None)
     dur = getattr(d, "p_step_duration", None)
     if not _has_rows(steps) or dur is None:
         return None, None
-    steps = _utf8(steps.select("p", "d", "b_first", "t"), ["p", "d", "b_first", "t"])
-    dur = _utf8(dur.frame.select("d", "t", pl.col("value").cast(pl.Float64)), ["d", "t"])
+    steps = keys_utf8(steps.select("p", "d", "b_first", "t"), ["p", "d", "b_first", "t"])
+    dur = keys_utf8(dur.frame.select("d", "t", pl.col("value").cast(pl.Float64)), ["d", "t"])
     with_dur = steps.join(dur, on=["d", "t"], how="inner")
     # Solve order of the fine steps (the coarse step's last fine step is its last in the solve's dt).
     from flextool.engine.preprocess._step_relations import step_position

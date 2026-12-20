@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
+from flextool.engine.input._axis_enums import non_value_utf8
 
 if TYPE_CHECKING:
     from polar_high import Solution
@@ -358,17 +359,17 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     from flextool.engine.input._param_shapes import promote_param_to_dt
     from flextool.engine.output._capacity_margin import with_units_in_service
     from flextool.engine.output._coarse_flows import var_values
-    dt = _frame_utf8(flex_data.dt.select("d", "t"))
-    tiers = _frame_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
-    rows = (_frame_utf8(cells.select("p", "source", "sink", "f", "d"))
+    dt = non_value_utf8(flex_data.dt.select("d", "t"))
+    tiers = non_value_utf8(_frame(quantity).select("p", "source", "sink", "f", "d", "tier"))
+    rows = (non_value_utf8(cells.select("p", "source", "sink", "f", "d"))
             .join(tiers, on=["p", "source", "sink", "f", "d"], how="inner").join(dt, on="d", how="inner"))
     flows = var_values(sol, flex_data, "v_flow")
     flows = flows.with_columns(pl.col(c).cast(pl.Utf8) for c in flows.columns if c != "value")
     rows = rows.join(flows.rename({"value": "__flow"}), on=["p", "source", "sink", "d", "t"], how="left")
-    profile = _frame_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
+    profile = non_value_utf8(promote_param_to_dt(flex_data.p_profile_value, flex_data.dt).collect())
     rows = rows.join(profile.rename({"value": "__profile"}), on=["f", "d", "t"], how="left")
     if flex_data.p_process_availability is not None:
-        avail = _frame_utf8(promote_param_to_dt(flex_data.p_process_availability, flex_data.dt).collect())
+        avail = non_value_utf8(promote_param_to_dt(flex_data.p_process_availability, flex_data.dt).collect())
         rows = rows.join(avail.rename({"value": "__av"}), on=["p", "d", "t"], how="left")
     else:
         rows = rows.with_columns(pl.lit(None, dtype=pl.Float64).alias("__av"))
@@ -379,10 +380,6 @@ def _determined(sol, flex_data, cells: pl.DataFrame, side: str, size: pl.DataFra
     return (rows.join(size, on="p", how="inner")
             .select("p", "source", "sink", "f", "tier", "d", "t",
                     (gap * pl.col("__us")).alias("deviation")))
-
-
-def _frame_utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
 
 
 def priced_limits_report(sol: "Solution", flex_data, *, provider=None, work_folder: "Path | None" = None

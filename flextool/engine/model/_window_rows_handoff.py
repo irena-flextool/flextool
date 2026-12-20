@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from flextool.engine.input._axis_enums import keys_utf8
+
 from flextool.engine.model import _windows
 from flextool.engine.model._common import _has_rows
 from flextool.engine.model._window_rows import (
@@ -28,7 +30,6 @@ from flextool.engine.model._window_rows import (
     MAX_KIND,
     MIN_KIND,
     TOTAL_KIND,
-    _utf8,
     constraint_lengths,
     first_step_values,
     flow_lengths,
@@ -102,7 +103,7 @@ def _flow_parts(d, sol, at: pl.DataFrame) -> "list[tuple[pl.DataFrame, pl.DataFr
         groups = gpn.select("g", "p", "n").filter(pl.col("g").cast(pl.Utf8).is_in(windows.get_column("g").to_list()))
         steps = _typed_steps(d, members.select("d", "t").unique())
         terms = _realized_net_flow(d, sol, groups.unique(), steps)
-        values = (_utf8(pl.concat(terms, how="vertical"), ("g", "d", "t")) if terms
+        values = (keys_utf8(pl.concat(terms, how="vertical"), ("g", "d", "t")) if terms
                   else pl.DataFrame(schema={"g": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64}))
         out.append(_part(d, windows, members, values, "g", kind, first_step_values(d, param, "g"), no_limit))
     return out
@@ -128,13 +129,13 @@ def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFra
         if frame is None or frame.height == 0:
             return None
         keys = [c for c in frame.columns if c != "value"]
-        return _utf8(frame.join(typed, on=["d", "t"], how="semi"), keys).with_columns(pl.col("value").cast(pl.Float64))
+        return keys_utf8(frame.join(typed, on=["d", "t"], how="semi"), keys).with_columns(pl.col("value").cast(pl.Float64))
 
     coef = getattr(d, "p_flow_constraint_coef", None)
     if coef is not None and _has_rows(getattr(d, "flow_constraint_idx", None)):
-        coef = _utf8(coef.frame, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
-        us = _utf8(d.p_unitsize.frame, ("p",)).select("p", us=pl.col("value").cast(pl.Float64))
-        idx = _utf8(d.flow_constraint_idx, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).select(*_ARC, "cn")
+        coef = keys_utf8(coef.frame, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
+        us = keys_utf8(d.p_unitsize.frame, ("p",)).select("p", us=pl.col("value").cast(pl.Float64))
+        idx = keys_utf8(d.flow_constraint_idx, (*_ARC, "cn")).filter(pl.col("cn").is_in(cns)).select(*_ARC, "cn")
         arcs = idx.join(coef, on=[*_ARC, "cn"], how="inner").join(us, on="p", how="left")
         two_way = _two_way_one_var_arcs(d)
         for name in ("v_flow", "v_flow_back"):
@@ -142,7 +143,7 @@ def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFra
             if name == "v_flow_back":
                 if two_way is None or two_way.height == 0:
                     continue
-                on = arcs.join(_utf8(two_way.select(_ARC), _ARC), on=_ARC, how="semi")
+                on = arcs.join(keys_utf8(two_way.select(_ARC), _ARC), on=_ARC, how="semi")
             flow = on_steps(name)
             if flow is None or on.height == 0:
                 continue
@@ -150,7 +151,7 @@ def constraint_values(d, sol, cns: list[str], steps: pl.DataFrame) -> pl.DataFra
                          .select("cn", "d", "t", value=pl.col("value") * pl.col("us").fill_null(1.0) * pl.col("coef")))
     online = getattr(d, "p_process_constraint_online_coeff", None)
     if online is not None:
-        online = _utf8(online.frame, ("p", "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
+        online = keys_utf8(online.frame, ("p", "cn")).filter(pl.col("cn").is_in(cns)).rename({"value": "coef"})
         for name in ("v_online_linear", "v_online_integer"):
             units = on_steps(name)
             if units is None or online.height == 0:

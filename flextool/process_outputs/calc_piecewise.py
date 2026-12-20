@@ -42,14 +42,9 @@ _logger = logging.getLogger(__name__)
 EXCESS_RTOL = 1e-5
 
 
-def _utf8(frame) -> "pl.DataFrame | None":
-    if frame is None:
-        return None
-    return frame.with_columns(*(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value"))
-
-
 def _param(param, cols: tuple[str, ...], alias: str) -> "pl.DataFrame | None":
-    frame = _utf8(None if param is None else param.frame)
+    from flextool.engine.input._axis_enums import non_value_utf8
+    frame = non_value_utf8(None if param is None else param.frame)
     if frame is None or frame.height == 0 or any(c not in frame.columns for c in cols):
         return None
     return frame.select(*cols, pl.col("value").cast(pl.Float64).alias(alias))
@@ -61,6 +56,7 @@ def _value(solution, name: str, units: pl.DataFrame, flex_data: "FlexData") -> "
     steps (``new_stepduration``) has its variable at each coarse step's first fine step only, so the rows are
     expanded to the other fine steps by the mode of ``_coarse_flows.COARSE_VARS`` (copy: the rate stays the same
     over the coarse step)."""
+    from flextool.engine.input._axis_enums import non_value_utf8
     from flextool.engine.output import _coarse_flows
 
     if solution is None or name not in getattr(solution, "_vars", {}):
@@ -72,7 +68,7 @@ def _value(solution, name: str, units: pl.DataFrame, flex_data: "FlexData") -> "
     if name in _coarse_flows.COARSE_VARS and frame.height > 0:
         frame = _coarse_flows.expand_coarse(frame, flex_data, mode=_coarse_flows.COARSE_VARS[name], p=key,
                                             name=name)
-    return _utf8(frame).with_columns(pl.col("value").cast(pl.Float64))
+    return non_value_utf8(frame).with_columns(pl.col("value").cast(pl.Float64))
 
 
 def _with_coeff(flows: pl.DataFrame, coeff, side: str) -> pl.DataFrame:
@@ -86,7 +82,8 @@ def _with_coeff(flows: pl.DataFrame, coeff, side: str) -> pl.DataFrame:
 def piecewise_input_and_excess(flex_data: "FlexData", solution: "Solution | None") -> "pl.DataFrame | None":
     """``(p, d, t, input, excess)`` [MW of weighted input] of the multi-line piecewise_linear units of one solve
     (the module docstring); None without such a unit or without a solution."""
-    pw = _utf8(getattr(flex_data, "process_piecewise", None))
+    from flextool.engine.input._axis_enums import non_value_utf8
+    pw = non_value_utf8(getattr(flex_data, "process_piecewise", None))
     if pw is None or pw.height == 0:
         return None
     pw = pw.select("p").unique()
@@ -101,7 +98,7 @@ def piecewise_input_and_excess(flex_data: "FlexData", solution: "Solution | None
     keys = ["p", "source", "sink"]
 
     # x: the weighted output.
-    out_arcs = _utf8(flex_data.process_output_flows).select(keys).join(pw, on="p", how="semi")
+    out_arcs = non_value_utf8(flex_data.process_output_flows).select(keys).join(pw, on="p", how="semi")
     out = _with_coeff(flow.join(out_arcs, on=keys, how="semi"), flex_data.p_process_sink_conversion_flow_coeff,
                       "sink")
     # Sorted so that each (p, d, t) sum adds its arcs in the same order on every run (the joins above do not keep
@@ -110,8 +107,8 @@ def piecewise_input_and_excess(flex_data: "FlexData", solution: "Solution | None
         (pl.col("mw") * pl.col("k")).sum().alias("x"))
 
     # q: the weighted input; a delayed unit's inputs at the earlier source-side steps.
-    in_arcs = _utf8(flex_data.process_input_flows).select(keys).join(pw, on="p", how="semi")
-    delayed = _utf8(getattr(flex_data, "process_delayed", None))
+    in_arcs = non_value_utf8(flex_data.process_input_flows).select(keys).join(pw, on="p", how="semi")
+    delayed = non_value_utf8(getattr(flex_data, "process_delayed", None))
     if delayed is not None and delayed.height > 0:
         in_arcs = in_arcs.join(delayed.select("p"), on="p", how="anti")
     inp = _with_coeff(flow.join(in_arcs, on=keys, how="semi"), flex_data.p_process_source_conversion_flow_coeff,
@@ -129,7 +126,7 @@ def piecewise_input_and_excess(flex_data: "FlexData", solution: "Solution | None
     y_parts: list[pl.DataFrame] = []
     online_p: list[pl.DataFrame] = []
     for set_name, var in (("process_online_linear", "v_online_linear"), ("process_online_integer", "v_online_integer")):
-        members = _utf8(getattr(flex_data, set_name, None))
+        members = non_value_utf8(getattr(flex_data, set_name, None))
         if members is None or members.height == 0:
             continue
         members = members.select("p").unique().join(pw, on="p", how="semi")
@@ -175,8 +172,9 @@ def _invest_units(solution, var: str, edd, d_col: str, units: pl.DataFrame,
                   flex_data: "FlexData") -> "pl.DataFrame | None":
     """``(p, d, value)``: Σ_{d′} ``var``[p,d′] over ``edd`` (p | e, d′ = ``d_col``, d) — the units invested /
     divested in service in d of the processes *units*, as ``U`` of ``conversion_piecewise``."""
+    from flextool.engine.input._axis_enums import non_value_utf8
     val = _value(solution, var, units, flex_data)
-    edd = _utf8(edd)
+    edd = non_value_utf8(edd)
     if val is None or edd is None or edd.height == 0:
         return None
     edd = edd.rename({"e": "p"}) if "e" in edd.columns else edd
@@ -187,9 +185,10 @@ def _invest_units(solution, var: str, edd, d_col: str, units: pl.DataFrame,
 def _delayed_input(flex_data: "FlexData", flow: pl.DataFrame, units: pl.DataFrame) -> "pl.DataFrame | None":
     """``(p, d, t, q)``: the delayed inputs of the delayed units at their sink-side step t (``_delay``):
     Σ_s Σ_δ v_flow[p,s,p,d_s,t_s] · unitsize · delay_weight[p,δ] · conv_in[p,s] · share + the realized history H."""
-    arcs = _utf8(getattr(flex_data, "process_source_sink_delayed", None))
-    durations = _utf8(getattr(flex_data, "process_delayed__duration", None))
-    shifts = _utf8(getattr(flex_data, "dtt__delay_duration", None))
+    from flextool.engine.input._axis_enums import non_value_utf8
+    arcs = non_value_utf8(getattr(flex_data, "process_source_sink_delayed", None))
+    durations = non_value_utf8(getattr(flex_data, "process_delayed__duration", None))
+    shifts = non_value_utf8(getattr(flex_data, "dtt__delay_duration", None))
     weight = _param(getattr(flex_data, "p_process_delay_weight", None), ("p", "td"), "w")
     if units.height == 0 or any(f is None or f.height == 0 for f in (arcs, durations, shifts)) or weight is None:
         return None

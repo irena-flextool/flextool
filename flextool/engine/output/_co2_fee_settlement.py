@@ -33,25 +33,22 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
+from flextool.engine.input._axis_enums import keys_utf8
 
 #: The families of the CO2 caps' fees in the priced-limits report.
 CO2_PERIOD_CAP = "CO2 period cap"
 CO2_TOTAL_CAP = "CO2 total cap"
 
 
-def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c, t in frame.schema.items() if not t.is_numeric())
-
-
 def _param(param) -> "pl.DataFrame | None":
-    return None if param is None else _utf8(param.frame)
+    return None if param is None else keys_utf8(param.frame)
 
 
 def _provider_frame(provider, key: str) -> "pl.DataFrame | None":
     if provider is None or not provider.has(key):
         return None
     frame = provider.get(key)
-    return None if frame is None or frame.height == 0 else _utf8(frame)
+    return None if frame is None or frame.height == 0 else keys_utf8(frame)
 
 
 def _realized_hours(flex_data, provider) -> pl.DataFrame:
@@ -63,9 +60,9 @@ def _realized_hours(flex_data, provider) -> pl.DataFrame:
     parts = []
     prior = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS) if provider is not None else None
     if prior is not None and prior.height > 0:
-        parts.append(_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
+        parts.append(keys_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
     realized = flex_data.realized_dispatch
-    steps = (_utf8(realized.select(realized.columns[0], realized.columns[1]))
+    steps = (keys_utf8(realized.select(realized.columns[0], realized.columns[1]))
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
     duration = _param(flex_data.p_step_duration)
     parts.append(steps.join(duration, on=["d", "t"], how="inner").group_by("d").agg(pl.col("value").sum().alias("H")))
@@ -82,11 +79,11 @@ def _reached_hours(flex_data, provider) -> pl.DataFrame:
     parts = []
     prior = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS) if provider is not None else None
     if prior is not None and prior.height > 0:
-        parts.append(_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
+        parts.append(keys_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
     from flextool.engine.preprocess._step_relations import step_position
     order = step_position(flex_data.dt).rename({"pos": "__i"})
     realized = flex_data.realized_dispatch
-    steps = (_utf8(realized.select(realized.columns[0], realized.columns[1]))
+    steps = (keys_utf8(realized.select(realized.columns[0], realized.columns[1]))
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())
     last = order.join(steps, on=["d", "t"], how="semi")["__i"].max()
     if last is not None:
@@ -117,7 +114,7 @@ def _carrier(flex_data, sol, *, provider, work_folder: Path) -> pl.DataFrame:
     elif own is not None:
         # the periods this solve only sees weigh as its co2_max_total row weighs them, when it emitted itself
         carrier = reweigh_split_periods(carrier, flex_data)
-    return _utf8(carrier).select(g="group", d="period", R="value", R_rep="represented")
+    return keys_utf8(carrier).select(g="group", d="period", R="value", R_rep="represented")
 
 
 def _period_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete: pl.DataFrame) -> list:
@@ -132,8 +129,8 @@ def _period_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete
         return []
     share = _param(flex_data.p_period_share).select("d", share="value")
     realized = flex_data.realized_dispatch
-    periods = _utf8(realized.select(realized.columns[0])).rename({realized.columns[0]: "d"}).unique()
-    frame = (_utf8(capped.select("g", "d")).join(periods, on="d", how="semi")
+    periods = keys_utf8(realized.select(realized.columns[0])).rename({realized.columns[0]: "d"}).unique()
+    frame = (keys_utf8(capped.select("g", "d")).join(periods, on="d", how="semi")
              .join(cap.select("g", "d", cap="value"), on=["g", "d"], how="inner")
              .join(carrier.select("g", "d", "R"), on=["g", "d"], how="left")
              .join(share, on="d", how="inner").join(hours, on="d", how="inner")
@@ -188,9 +185,9 @@ def _total_rows(flex_data, carrier: pl.DataFrame, hours: pl.DataFrame, complete:
         return []
     fraction = reached / total_y
     spread = share.filter(pl.col("f") > 0.0).select("d", pi=pl.col("y") * pl.col("f") / reached)
-    rep = (carrier.join(_utf8(groups.select("g")).unique(), on="g", how="semi")
+    rep = (carrier.join(keys_utf8(groups.select("g")).unique(), on="g", how="semi")
            .sort("g", "d").group_by("g", maintain_order=True).agg(pl.col("R_rep").sum()))
-    excess = (_utf8(groups.select("g")).unique().join(cap.select("g", cap="value"), on="g", how="inner")
+    excess = (keys_utf8(groups.select("g")).unique().join(cap.select("g", cap="value"), on="g", how="inner")
               .join(rep, on="g", how="left").with_columns(pl.col("R_rep").fill_null(0.0))
               .select("g", excess=pl.max_horizontal(pl.col("R_rep") / fraction - pl.col("cap"), pl.lit(0.0)),
                       scale=pl.lit(fraction)))

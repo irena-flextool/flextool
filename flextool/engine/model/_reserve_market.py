@@ -21,6 +21,7 @@ from polar_high import Param, Sum, Where
 
 from flextool.engine.model import _coarse_flows
 from flextool.engine.preprocess import _provider_keys as K
+from flextool.engine.model._common import _utf8_keys
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -122,10 +123,6 @@ def requirement_over(d, over: pl.DataFrame) -> pl.DataFrame:
             .select(over.columns))
 
 
-def _utf8(frame: pl.DataFrame, cols) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8).alias(f"_{c}") for c in cols)
-
-
 def _cells(b: "_Build") -> "pl.DataFrame | None":
     """``(p, r, ud, n, d, t, value)``: the declared ``v_reserve`` cells (a coarse process: the first fine step of each
     coarse step) a roll holds, in the dtypes of ``prundt``, ``value`` in units of unitsize — the fixed awards
@@ -137,7 +134,7 @@ def _cells(b: "_Build") -> "pl.DataFrame | None":
     has_released = released is not None and released.height > 0
     if not (has_fix or has_released) or d.prundt is None or d.prundt.height == 0:
         return None
-    domain = _utf8(_coarse_flows.domain(b, d.prundt.select(_KEYS)), _KEYS)
+    domain = _utf8_keys(_coarse_flows.domain(b, d.prundt.select(_KEYS)), _KEYS)
     parts = []
     if has_fix:
         unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
@@ -172,7 +169,7 @@ def reserve_fix_penalty(d, cells: pl.DataFrame) -> pl.DataFrame:
                .rename({"r": "_r", "ud": "_ud", "n": "_n"}))
     unitsize = d.p_unitsize.frame.select(pl.col("p").cast(pl.Utf8).alias("_p"),
                                          pl.col("value").cast(pl.Float64).alias("__us"))
-    return (_utf8(awards, ("p", "r", "ud", "n"))
+    return (_utf8_keys(awards, ("p", "r", "ud", "n"))
             .join(by_node, on=["_r", "_ud", "_n"], how="inner")
             .join(unitsize, on="_p", how="left")
             .select(*_KEYS, "value", (pl.col("__pen") * pl.col("__us").fill_null(1.0)).alias("__price")))

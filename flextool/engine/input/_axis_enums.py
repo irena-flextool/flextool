@@ -403,6 +403,31 @@ def filter_isin(frame: "pl.LazyFrame | pl.DataFrame", col: str,
     return frame.filter(pl.col(col).is_in(values.implode()))
 
 
+# Utf8 join keys.  A frame from one producer and a frame from another can carry different Enum vocabularies of the
+# same axis; reports and preprocess joins that need not keep the axis Enum cast their keys to Utf8 instead.
+
+def keys_utf8(frame: "pl.DataFrame | pl.LazyFrame", cols=None) -> "pl.DataFrame | pl.LazyFrame":
+    """``frame`` with ``cols`` cast to Utf8; ``cols=None``: every non-numeric column (the keys of a frame whose
+    values are numbers; a DataFrame)."""
+    if cols is None:
+        cols = [c for c, t in frame.schema.items() if not t.is_numeric()]
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
+
+
+def non_value_utf8(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
+    """``frame`` with every column but ``value`` cast to Utf8 (a numeric non-value column too); None stays None."""
+    if frame is None:
+        return None
+    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in frame.columns if c != "value")
+
+
+def utf8_select(frame: "pl.DataFrame | None", cols) -> "pl.DataFrame | None":
+    """``frame[cols]`` with each column cast to Utf8; None when ``frame`` is absent, empty or misses a column."""
+    if frame is None or frame.height == 0 or any(c not in frame.columns for c in cols):
+        return None
+    return frame.select(pl.col(c).cast(pl.Utf8) for c in cols)
+
+
 def empty_like(frame: "pl.DataFrame | pl.LazyFrame",
                  columns: list[str] | tuple[str, ...],
                  extra: dict[str, "pl.DataType"] | None = None,
@@ -811,6 +836,9 @@ __all__ = [
     "cast_flexdata_axes",
     "empty_like",
     "align_join_dtypes",
+    "keys_utf8",
+    "non_value_utf8",
+    "utf8_select",
     "schema_dtype",
     "rename_to_axis",
     "alias_to_axis",

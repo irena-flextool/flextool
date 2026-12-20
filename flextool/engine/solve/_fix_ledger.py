@@ -35,6 +35,7 @@ from flextool.engine.input._market_config import ALL, market_design, market_stag
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess.flex_data._fix_caps import fixed_arcs
 from flextool.engine.solve._realized_timeline import FIXES
+from flextool.engine.input._axis_enums import keys_utf8
 
 if TYPE_CHECKING:
     from flextool.engine.solve._realized_timeline import Cell
@@ -54,10 +55,6 @@ def _schema(kind: str) -> dict:
 def empty_fixes(kind: str) -> pl.DataFrame:
     """The frame of no fixes of decision type *kind* (``[keys…, period, step, value]``)."""
     return pl.DataFrame(schema=_schema(kind))
-
-
-def _utf8(frame: pl.DataFrame, cols: tuple[str, ...]) -> pl.DataFrame:
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
 def _members(group_process: "pl.DataFrame | None", group: str) -> "list[str] | None":
@@ -90,7 +87,7 @@ def stage_schedule(sol, flex_data, fixes: dict[str, str],
             values = var_values(sol, flex_data, name)
             if values is None or values.height == 0:
                 continue
-            values = _utf8(snap_carried_online(values, var_is_integer(sol, name), 0.0), ("p", "d", "t"))
+            values = keys_utf8(snap_carried_online(values, var_is_integer(sol, name), 0.0), ("p", "d", "t"))
             if members is not None:
                 values = values.filter(pl.col("p").is_in(members))
             parts.append(values.select(pl.col("p").alias("process"), pl.col("d").alias("period"),
@@ -107,10 +104,10 @@ def _reserve_schedule(sol, flex_data, members: "list[str] | None", var_values) -
     awards = var_values(sol, flex_data, "v_reserve")
     if awards is None or awards.height == 0:
         return empty_fixes(RESERVE)
-    awards = _utf8(awards, ("p", "r", "ud", "n", "d", "t"))
+    awards = keys_utf8(awards, ("p", "r", "ud", "n", "d", "t"))
     if members is not None:
         awards = awards.filter(pl.col("p").is_in(members))
-    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
+    unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
     return (awards.join(unitsize, on="p", how="left")
             .select(pl.col("p").alias("process"), pl.col("r").alias("reserve"), pl.col("ud").alias("upDown"),
                     pl.col("n").alias("node"), pl.col("d").alias("period"), pl.col("t").alias("step"),
@@ -127,12 +124,12 @@ def _flow_schedule(sol, flex_data, members: "list[str] | None", var_values) -> p
     if members is not None:
         arcs = arcs.filter(pl.col("p").is_in(members))
     keys = (*arc_cols, "d", "t")
-    net = _utf8(flows, keys).join(arcs, on=list(arc_cols), how="semi")
+    net = keys_utf8(flows, keys).join(arcs, on=list(arc_cols), how="semi")
     back = var_values(sol, flex_data, "v_flow_back")
     if back is not None and back.height > 0:
-        net = (net.join(_utf8(back, keys).select(*keys, pl.col("value").alias("__back")), on=list(keys), how="left")
+        net = (net.join(keys_utf8(back, keys).select(*keys, pl.col("value").alias("__back")), on=list(keys), how="left")
                .with_columns(pl.col("value") - pl.col("__back").fill_null(0.0)))
-    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
+    unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").alias("__us")), ("p",))
     return (net.join(unitsize, on="p", how="left")
             .select(pl.col("p").alias("process"), "source", "sink", pl.col("d").alias("period"),
                     pl.col("t").alias("step"),
@@ -154,13 +151,13 @@ def report_fix_slack(sol, flex_data, roll: str, stage: str) -> None:
     if values is None or values.height == 0 or fix is None:
         return
     keys = ("p", "source", "sink", "d", "t")
-    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
-    used = (_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
+    unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
+    used = (keys_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
             .join(unitsize, on="p", how="left")
             .with_columns((pl.col("value") * pl.col("__us").fill_null(1.0)).alias("__mw"),
                           (family_threshold(sol, "vq_flow_fix") * pl.col("__us").fill_null(1.0)).alias("__floor"))
             .filter(pl.col("__mw") > pl.max_horizontal(pl.col("__floor"), pl.lit(1e-6)))
-            .join(_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys), on=list(keys),
+            .join(keys_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys), on=list(keys),
                   how="inner")
             .sort(list(keys)))
     if used.height == 0:
@@ -188,13 +185,13 @@ def _report_reserve_slack(sol, flex_data, roll: str, stage: str) -> None:
     if values is None or values.height == 0 or fix is None:
         return
     keys = ("p", "r", "ud", "n", "d", "t")
-    unitsize = _utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
-    used = (_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
+    unitsize = keys_utf8(flex_data.p_unitsize.frame.select("p", pl.col("value").cast(pl.Float64).alias("__us")), ("p",))
+    used = (keys_utf8(values.select(*keys, pl.col("value").cast(pl.Float64)), keys)
             .join(unitsize, on="p", how="left")
             .with_columns((pl.col("value") * pl.col("__us").fill_null(1.0)).alias("__mw"),
                           (family_threshold(sol, "vq_reserve_fix") * pl.col("__us").fill_null(1.0)).alias("__floor"))
             .filter(pl.col("__mw") > pl.max_horizontal(pl.col("__floor"), pl.lit(1e-6)))
-            .join(_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys),
+            .join(keys_utf8(fix.frame.select(*keys, pl.col("value").cast(pl.Float64).alias("__fix")), keys),
                   on=list(keys), how="inner")
             .sort(list(keys)))
     if used.height == 0:
@@ -237,7 +234,7 @@ def reference_schedule(schedule: "dict[str, pl.DataFrame]", placed: "dict[tuple[
         before = (held or {}).get(kind)
         if before is not None and before.height > 0:
             cols = [*KEYS[kind], "period", "step"]
-            frame = _utf8(frame, tuple(cols)).join(_utf8(before.select(cols), tuple(cols)), on=cols, how="anti")
+            frame = keys_utf8(frame, tuple(cols)).join(keys_utf8(before.select(cols), tuple(cols)), on=cols, how="anti")
         out[kind] = frame
     return out
 

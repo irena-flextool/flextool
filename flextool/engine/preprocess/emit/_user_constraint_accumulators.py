@@ -21,15 +21,14 @@ from __future__ import annotations
 
 import polars as pl
 
+from flextool.engine.input._axis_enums import non_value_utf8
+
 #: The columns of the total (``_realized_timeline.TOTALS["user_constraint"]``, ``handoff/cumulative_user_constraint``).
 CARRIER_COLUMNS = ("constraint", "period", "value", "hours")
 
 
-def _utf8(param) -> "pl.DataFrame | None":
-    if param is None:
-        return None
-    frame = param.frame
-    return frame.with_columns(pl.col(c).cast(pl.Utf8) for c, t in frame.schema.items() if c != "value")
+def _param_utf8(param) -> "pl.DataFrame | None":
+    return None if param is None else non_value_utf8(param.frame)
 
 
 def user_constraint_realized_increment(flex_data, sol) -> "pl.DataFrame | None":
@@ -39,14 +38,14 @@ def user_constraint_realized_increment(flex_data, sol) -> "pl.DataFrame | None":
 
     pt = getattr(flex_data, "constraint_period_total", None)
     realized = getattr(flex_data, "realized_dispatch", None)
-    sd = _utf8(getattr(flex_data, "p_step_duration", None))
+    sd = _param_utf8(getattr(flex_data, "p_step_duration", None))
     if pt is None or pt.height == 0 or sol is None or realized is None or realized.height == 0 or sd is None:
         return None
     cns = sorted(pt.get_column("cn").cast(pl.Utf8).unique().to_list())
     steps = realized.select(pl.col(realized.columns[0]).cast(pl.Utf8).alias("d"),
                             pl.col(realized.columns[1]).cast(pl.Utf8).alias("t")).unique()
     weight = sd.join(steps, on=["d", "t"], how="semi").select("d", "t", sd=pl.col("value").cast(pl.Float64))
-    tw = _utf8(getattr(flex_data, "p_timestep_weight", None))
+    tw = _param_utf8(getattr(flex_data, "p_timestep_weight", None))
     weight = (weight.join(tw.select("d", "t", tw=pl.col("value").cast(pl.Float64)), on=["d", "t"], how="left")
               if tw is not None else weight.with_columns(tw=pl.lit(1.0)))
     weight = weight.select("d", "t", w=pl.col("sd") * pl.col("tw").fill_null(1.0))

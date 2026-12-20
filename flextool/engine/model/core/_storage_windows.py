@@ -23,17 +23,11 @@ from flextool.engine.model._common import _has_rows, _var_view
 from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import start_energy_terms
+from flextool.engine.input._axis_enums import keys_utf8
 
 WHAT = "storage_balance_window"
 NODE, GROUP = "node", "group"
 _KEY = ["n", "d_f", "t_f"]
-
-
-def _utf8(frame: pl.DataFrame, cols=None) -> pl.DataFrame:
-    """``frame`` with ``cols`` (default: every key column, i.e. not numeric or Boolean) as Utf8."""
-    if cols is None:
-        cols = [c for c, t in frame.schema.items() if not (t.is_numeric() or t == pl.Boolean)]
-    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c in cols if c in frame.columns])
 
 
 def node_lengths(d) -> "pl.DataFrame | None":
@@ -41,9 +35,9 @@ def node_lengths(d) -> "pl.DataFrame | None":
     param, state = getattr(d, "p_storage_balance_window", None), getattr(d, "nodeState", None)
     if param is None or not _has_rows(state):
         return None
-    out = (_utf8(param.frame, ("n", "d"))
-           .join(_utf8(state.select("n")), on="n", how="semi")
-           .join(_utf8(d.dt.select("d").unique()), on="d", how="semi"))
+    out = (keys_utf8(param.frame, ("n", "d"))
+           .join(keys_utf8(state.select("n")), on="n", how="semi")
+           .join(keys_utf8(d.dt.select("d").unique()), on="d", how="semi"))
     return out.select("n", "d", "value") if out.height > 0 else None
 
 
@@ -54,10 +48,10 @@ def group_lengths(d) -> "tuple[pl.DataFrame, pl.DataFrame] | None":
                              getattr(d, "nodeState", None))
     if param is None or not _has_rows(members) or not _has_rows(state):
         return None
-    members = _utf8(members, ("g", "n")).join(_utf8(state.select("n")), on="n", how="semi")
-    lengths = (_utf8(param.frame, ("g", "d"))
+    members = keys_utf8(members, ("g", "n")).join(keys_utf8(state.select("n")), on="n", how="semi")
+    lengths = (keys_utf8(param.frame, ("g", "d"))
                .join(members.select("g").unique(), on="g", how="semi")
-               .join(_utf8(d.dt.select("d").unique()), on="d", how="semi"))
+               .join(keys_utf8(d.dt.select("d").unique()), on="d", how="semi"))
     if lengths.height == 0:
         return None
     return lengths.select("g", "d", "value"), members.join(lengths.select("g").unique(), on="g", how="semi")
@@ -68,7 +62,7 @@ def storage_of(d) -> dict[str, str]:
     link = getattr(d, "storage_state_node", None)
     if not _has_rows(link):
         return {}
-    return {str(n): str(s) for s, n in _utf8(link.select("storage", "n")).iter_rows()}
+    return {str(n): str(s) for s, n in keys_utf8(link.select("storage", "n")).iter_rows()}
 
 
 def _storage_names(d, nodes) -> list[str]:
@@ -87,7 +81,7 @@ def _check(d, nodes: "pl.DataFrame | None", groups) -> None:
     all_nodes = pl.concat(windowed, how="vertical").unique() if windowed else None
     nsb = getattr(d, "nodeStateBlock", None)
     if all_nodes is not None and _has_rows(nsb):
-        bad = all_nodes.join(_utf8(nsb.select("n")), on="n", how="semi")
+        bad = all_nodes.join(keys_utf8(nsb.select("n")), on="n", how="semi")
         if bad.height > 0:
             raise FlexToolConfigError(
                 f"storage {', '.join(repr(s) for s in _storage_names(d, bad['n'].to_list()))}: {WHAT} cannot be used "
@@ -100,7 +94,7 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
     coarse = getattr(d, "node_coarse_step", None)
     if not _has_rows(coarse):
         return
-    coarse = _utf8(coarse.select("n", "d", "b_first", "t"))
+    coarse = keys_utf8(coarse.select("n", "d", "b_first", "t"))
     per = steps if key == "n" else steps.join(members, on="g", how="inner")
     split = (per.join(coarse, on=["n", "d", "t"], how="inner")
              .group_by(key, "n", "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
@@ -129,7 +123,7 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
     has_nsb = _has_rows(getattr(d, "nodeStateBlock", None))
     links = (_self_discharge.previous_steps(_self_discharge.state_links(d, has_rp=has_rp, has_nsb=has_nsb))
              .rename({"d": "d_f", "t": "t_f", "d_prev": "d_s", "t_prev": "t_s"}))
-    rest = _utf8(firsts, [c for c in firsts.columns if c in ("n", "g", "d_f", "t_f", "d_end", "t_end", "period")])
+    rest = keys_utf8(firsts, [c for c in firsts.columns if c in ("n", "g", "d_f", "t_f", "d_end", "t_end", "period")])
     parts = [rest.join(links, on=_KEY, how="inner").with_columns(src=pl.lit("state"))]
     rest = rest.join(links.select(_KEY).unique(), on=_KEY, how="anti")
 
@@ -137,7 +131,7 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
         nonlocal rest
         if not _has_rows(cells) or rest.height == 0:
             return
-        cells = _utf8(cells.select("n", "d", "t")).rename({"d": "d_f", "t": "t_f"}).unique()
+        cells = keys_utf8(cells.select("n", "d", "t")).rename({"d": "d_f", "t": "t_f"}).unique()
         hit = rest.join(cells, on=_KEY, how="semi")
         parts.append(hit.with_columns(src=pl.lit(src),
                                       d_s=pl.col("d_f") if same_step else pl.lit(None, pl.Utf8),
@@ -145,7 +139,7 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
         rest = rest.join(cells, on=_KEY, how="anti")
 
     if has_rp and _has_rows(getattr(d, "rp_block_first", None)):
-        take(_utf8(d.nodeState_rp.select("n")).join(_utf8(d.rp_block_first.select("d", "t")), how="cross"),
+        take(keys_utf8(d.nodeState_rp.select("n")).join(keys_utf8(d.rp_block_first.select("d", "t")), how="cross"),
              "rp_start", True)
     take(_self_discharge.roll_first(d), "roll", False)
     take(_self_discharge.fix_start_first(d), "fix_start", False)
@@ -206,7 +200,7 @@ def group_sum(b: _Build, term, gmap: pl.DataFrame, g_dtype):
     """``term`` (n, d, t; a Param or an expression) summed over the storages of each group: (g, d, t) at the rows of
     ``gmap`` (g, n, d, t; typed as v_state, ``g`` as ``g_dtype``)."""
     if isinstance(term, Param):
-        frame = (_utf8(term.frame).join(_utf8(gmap), on=["n", "d", "t"], how="inner")
+        frame = (keys_utf8(term.frame).join(keys_utf8(gmap), on=["n", "d", "t"], how="inner")
                  .group_by("g", "d", "t").agg(pl.col("value").sum()).sort("g", "d", "t"))
         return Param(("g", "d", "t"), _typed(b, frame, g_dtype=g_dtype))
     return Sum(Where(term, gmap), over=("n",))
@@ -238,7 +232,7 @@ def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) ->
             terms[f"start_{name}"] = -term
     const = rows.filter(pl.col("src") == "roll").drop("carried")
     if const.height > 0:
-        roll = _utf8(d.p_roll_continue_state.frame.select("n", "value"))
+        roll = keys_utf8(d.p_roll_continue_state.frame.select("n", "value"))
         const = const.join(roll, on="n", how="inner").select(*row_keys, "value")
     else:
         const = pl.DataFrame(schema={**{k: pl.Utf8 for k in row_keys}, "value": pl.Float64})

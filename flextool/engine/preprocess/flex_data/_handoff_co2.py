@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
+from flextool.engine.input._axis_enums import keys_utf8
 
 #: The value of ``co2_max_nested_method`` that takes the CO2 limits of a roll from the upper solve's plan.
 CAP_FROM_UPPER_LEVEL = "cap_from_upper_level"
@@ -46,15 +47,10 @@ def capped_plan_groups(provider) -> tuple[set[str], set[str]]:
             {g for g in groups if method.get(g) in CO2_MAX_TOTAL_METHODS})
 
 
-def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    """``frame`` with its key (non-numeric) columns as Utf8."""
-    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c, dtype in frame.schema.items() if not dtype.is_numeric()])
-
-
 def _period_values(param) -> dict[str, float]:
     if param is None:
         return {}
-    frame = _utf8(param.frame)
+    frame = keys_utf8(param.frame)
     return {str(d): float(v) for d, v in zip(frame["d"].to_list(), frame["value"].to_list()) if v is not None}
 
 
@@ -82,10 +78,10 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     if not groups:
         return None, None
     period_rows = getattr(flex_data, "group_d_co2_capped", None)
-    period_capped = (_utf8(period_rows.select("g", "d")).filter(pl.col("g").is_in(sorted(groups)))
+    period_capped = (keys_utf8(period_rows.select("g", "d")).filter(pl.col("g").is_in(sorted(groups)))
                      if period_rows is not None and period_rows.height > 0 else None)
     total_rows = getattr(flex_data, "group_co2_max_total", None)
-    total_capped = (sorted(set(_utf8(total_rows.select("g"))["g"].to_list()) & groups)
+    total_capped = (sorted(set(keys_utf8(total_rows.select("g"))["g"].to_list()) & groups)
                     if total_rows is not None and total_rows.height > 0 else [])
     planned_groups = sorted(set(period_capped["g"].to_list() if period_capped is not None else [])
                             | set(total_capped))
@@ -94,7 +90,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
 
     from flextool.engine.preprocess.emit._co2_accumulators import co2_contributions
 
-    contrib = _utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
+    contrib = keys_utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
     per_step = (contrib.rename({"g": "group", "period": "d"}).filter(pl.col("group").is_in(planned_groups))
                 .group_by("group", "d", "t").agg(pl.col("contribution").sum()))
     from flextool.engine.preprocess._step_relations import step_position
@@ -121,7 +117,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     if period_capped is not None and period_capped.height > 0:
         from flextool.engine.model.core._co2 import _co2_period_cap_with_carry
 
-        rhs = _utf8(_co2_period_cap_with_carry(flex_data).frame)
+        rhs = keys_utf8(_co2_period_cap_with_carry(flex_data).frame)
         for g, d, value in rhs.select("g", "d", "value").iter_rows():
             if g in groups and (g, d) in end and value is not None and d in share:
                 unused[(g, d)] = max(0.0, float(value) * share[d] - end[(g, d)])
@@ -131,10 +127,10 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     if total_capped:
         from flextool.engine.model.core._co2 import _co2_total_cap_with_carry
 
-        rhs_total = {g: float(v) for g, v in _utf8(_co2_total_cap_with_carry(flex_data).frame)
+        rhs_total = {g: float(v) for g, v in keys_utf8(_co2_total_cap_with_carry(flex_data).frame)
                      .select("g", "value").iter_rows() if v is not None}
         branch = getattr(flex_data, "period_branch", None)
-        branches = (set(_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
+        branches = (set(keys_utf8(branch).filter(pl.col("d") != pl.col("d_upper"))["d"].to_list())
                     if branch is not None and branch.height > 0 else set())
         emitted = (per_step.filter(~pl.col("d").is_in(sorted(branches)))
                    .group_by("group", "d").agg(pl.col("contribution").sum()))
@@ -145,7 +141,7 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
         realized = getattr(flex_data, "p_co2_cum_realized_represented", None)
         carried = {g: 0.0 for g in total_capped}
         if realized is not None:
-            for g, value in _utf8(realized.frame).select("g", "value").iter_rows():
+            for g, value in keys_utf8(realized.frame).select("g", "value").iter_rows():
                 if g in carried and value is not None:
                     carried[g] += float(value)
         for g in total_capped:

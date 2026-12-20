@@ -24,7 +24,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 from polar_high.engine import Expr
 
-from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
+from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, utf8_select
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.preprocess._provider_io import _provider_get
@@ -325,13 +325,6 @@ def _arcs_at_group(arcs: pl.DataFrame, side: str, group_nodes: pl.DataFrame) -> 
     return join_aligned(arcs.rename({side: "n"}), group_nodes, on="n", how="inner").rename({"n": side})
 
 
-def _utf8(frame: "pl.DataFrame | None", cols: tuple[str, ...]) -> "pl.DataFrame | None":
-    """``frame`` with ``cols`` cast to Utf8; None when absent, empty or missing a column."""
-    if frame is None or frame.height == 0 or any(c not in frame.columns for c in cols):
-        return None
-    return frame.select(*(pl.col(c).cast(pl.Utf8) for c in cols))
-
-
 def _names(frame: "pl.DataFrame | None", col: str) -> list[str]:
     if frame is None or frame.height == 0 or col not in frame.columns:
         return []
@@ -389,8 +382,8 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
     :func:`capacity_margin_left_out_arcs`); ``f`` is null for the arcs not counted at capacity.  The row
     (:func:`_eq_capacity_margin`) and the output breakdown (:func:`capacity_margin_report`) read these classes.
     None without any unit output arc into N(g)."""
-    nodes = _utf8(capacity_margin_nodes(d), ("g", "n"))
-    pss = _utf8(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
+    nodes = utf8_select(capacity_margin_nodes(d), ("g", "n"))
+    pss = utf8_select(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
     units = _names(getattr(d, "process_unit", None), "p")
     if nodes is None or pss is None or not units:
         return None
@@ -398,7 +391,7 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
     out = pss.join(nodes.rename({"n": "sink"}), on="sink", how="inner")
     if out.height == 0:
         return None
-    uncapped = _utf8(getattr(d, "process_source_sink_uncapped", None), ("p", "source", "sink"))
+    uncapped = utf8_select(getattr(d, "process_source_sink_uncapped", None), ("p", "source", "sink"))
     inputs = pss.filter(pl.col("source") != pl.col("p")).select("p", "source").unique()
     uncapped_arcs = None
     if uncapped is not None:
@@ -406,7 +399,7 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
         inputs = inputs.join(zero_in, on=["p", "source"], how="anti")
         uncapped_arcs = out.join(uncapped, on=["p", "source", "sink"], how="semi").select("g", "p", "source", "sink")
     state = _names(getattr(d, "nodeState", None), "n")
-    share = _utf8(_param_frame(getattr(d, "p_process_source_input_share_max", None)), ("p", "source"))
+    share = utf8_select(_param_frame(getattr(d, "p_process_source_input_share_max", None)), ("p", "source"))
     shares = inputs.with_columns(share=pl.lit(1.0))
     if share is not None:
         values = getattr(d, "p_process_source_input_share_max").frame
@@ -436,8 +429,8 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
         by_flow.append(rest.join(uncapped_arcs, on=["g", "p", "source", "sink"], how="semi")
                        .with_columns(cls=pl.lit("uncapped")))
         rest = rest.join(uncapped_arcs, on=["g", "p", "source", "sink"], how="anti")
-    profiles = [f for f in (_utf8(getattr(d, "process_profile_upper", None), ("p", "source", "sink", "f")),
-                            _utf8(getattr(d, "process_profile_fixed", None), ("p", "source", "sink", "f")))
+    profiles = [f for f in (utf8_select(getattr(d, "process_profile_upper", None), ("p", "source", "sink", "f")),
+                            utf8_select(getattr(d, "process_profile_fixed", None), ("p", "source", "sink", "f")))
                 if f is not None]
     if profiles:
         counted = rest.join(pl.concat(profiles).unique(), on=["p", "source", "sink"], how="left")
@@ -454,7 +447,7 @@ def _unit_inputs(d, pss: pl.DataFrame) -> pl.DataFrame:
     """``(p, source)`` Utf8: the input arcs of the units in ``pss`` (Utf8 p, source, sink) that carry energy (an
     input with conversion_flow_coeff 0 is left out)."""
     inputs = pss.filter(pl.col("source") != pl.col("p")).select("p", "source").unique()
-    uncapped = _utf8(getattr(d, "process_source_sink_uncapped", None), ("p", "source", "sink"))
+    uncapped = utf8_select(getattr(d, "process_source_sink_uncapped", None), ("p", "source", "sink"))
     if uncapped is not None:
         zero_in = uncapped.filter(pl.col("sink") == pl.col("p")).select("p", "source").unique()
         inputs = inputs.join(zero_in, on=["p", "source"], how="anti")
@@ -516,8 +509,8 @@ def capacity_margin_left_out_arcs(d) -> pl.DataFrame | None:
     them would require the losses of the dispatch at each step, and shedding the demand behind a lossy path would
     lower that requirement by more than it raises the unserved energy (the LP sheds to hold the margin).  None
     without any."""
-    nodes = _utf8(capacity_margin_nodes(d), ("g", "n"))
-    pss = _utf8(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
+    nodes = utf8_select(capacity_margin_nodes(d), ("g", "n"))
+    pss = utf8_select(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
     if nodes is None or pss is None:
         return None
     units = _names(getattr(d, "process_unit", None), "p")
@@ -543,8 +536,8 @@ def capacity_margin_storage_slack_nodes(d) -> pl.DataFrame | None:
     of a storage-backed unit into N(g) (:func:`capacity_margin_unit_arcs` class ``storage``) or the other end of a
     connection at N(g) that is not left out.  The row takes back the slack energy made at such a node in the
     period (``v_capacity_margin_slack_energy``).  None without any."""
-    nodes = _utf8(capacity_margin_nodes(d), ("g", "n"))
-    pss = _utf8(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
+    nodes = utf8_select(capacity_margin_nodes(d), ("g", "n"))
+    pss = utf8_select(getattr(d, "process_source_sink", None), ("p", "source", "sink"))
     state = _names(getattr(d, "nodeState", None), "n")
     if nodes is None or pss is None or not state:
         return None

@@ -8,6 +8,7 @@ import polars as pl
 from polar_high import Param
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
+from flextool.engine.input._axis_enums import utf8_select
 
 
 def _realized_steps(sd: Path, flex_data: "FlexData", *, provider: "object | None" = None) -> "pl.DataFrame | None":
@@ -213,7 +214,7 @@ def _row_rule_reasons(flex_data: "FlexData", coarse: set[str]) -> list[tuple[str
         return out
     from flextool.engine.model import _group_slack
 
-    gn = _utf8_frame(getattr(d, "group_node", None), ("g", "n"))
+    gn = utf8_select(getattr(d, "group_node", None), ("g", "n"))
     active = {"capacity_margin": _group_slack.has_capacity_margin(d), "inertia": _group_slack.has_inertia(d),
               "non_sync": _group_slack.has_non_sync(d), "instant_flow": True, "user_constraint": True,
               "storage_use": False}
@@ -239,10 +240,10 @@ def _row_rule_reasons(flex_data: "FlexData", coarse: set[str]) -> list[tuple[str
             varying |= _spread_keys(part, _node_param_by_group(nodes, getattr(d, "pdtNodeInflow_per_step", None)),
                                     "g")
             profile = _param_frame(d.p_profile_value)
-            pss = _utf8_frame(d.process_source_sink, ("p", "source", "sink"))
+            pss = utf8_select(d.process_source_sink, ("p", "source", "sink"))
             if nodes is not None and profile is not None and pss is not None:
                 for idx in (d.process_profile_upper, d.process_profile_fixed):
-                    arcs = _utf8_frame(idx, ("p", "sink", "f"))
+                    arcs = utf8_select(idx, ("p", "sink", "f"))
                     if arcs is None:
                         continue
                     by_g = (arcs.join(nodes.rename({"n": "sink"}), on="sink", how="inner")
@@ -406,12 +407,6 @@ def _released_awards(flex_data: "FlexData") -> "pl.DataFrame | None":
             .with_columns(value=pl.lit(0.0)))
 
 
-def _utf8_frame(frame: "pl.DataFrame | None", cols: tuple[str, ...]) -> "pl.DataFrame | None":
-    if frame is None or frame.height == 0 or any(c not in frame.columns for c in cols):
-        return None
-    return frame.select(*(pl.col(c).cast(pl.Utf8) for c in cols))
-
-
 def _dc_arcs_utf8(flex_data: "FlexData") -> "pl.DataFrame | None":
     """``(p, source, sink)`` (Utf8) of the DC arcs, as ``_dc_power_flow.dc_arcs_frame`` picks them (the arcs of
     ``connection_dc_power_flow`` lines between ``node_dc_power_flow`` nodes, one orientation), read with Utf8 keys:
@@ -420,7 +415,7 @@ def _dc_arcs_utf8(flex_data: "FlexData") -> "pl.DataFrame | None":
     lines = _frame_values(getattr(d, "connection_dc_power_flow", None), "p")
     nodes = _frame_values(getattr(d, "node_dc_power_flow", None), "n")
     src = getattr(d, "process_source_toSink_dc", None)
-    arcs = _utf8_frame(src if src is not None else d.process_source_sink, ("p", "source", "sink"))
+    arcs = utf8_select(src if src is not None else d.process_source_sink, ("p", "source", "sink"))
     if arcs is None or not lines or not nodes:
         return None
     out = arcs.filter(pl.col("p").is_in(sorted(lines)) & pl.col("source").is_in(sorted(nodes))
@@ -441,7 +436,7 @@ def coarse_angle_steps(flex_data: "FlexData") -> pl.DataFrame:
     without such a component."""
     empty = pl.DataFrame(schema={c: pl.Utf8 for c in ("n", "d", "b_first", "t")})
     d = flex_data
-    ncs = _utf8_frame(getattr(d, "node_coarse_step", None), ("n", "d", "b_first", "t"))
+    ncs = utf8_select(getattr(d, "node_coarse_step", None), ("n", "d", "b_first", "t"))
     dc_nodes = _frame_values(getattr(d, "node_dc_power_flow", None), "n")
     coarse_p = _frame_values(getattr(d, "processCoarse", None), "p")
     if ncs is None or not dc_nodes or not coarse_p or d.process_source_sink is None:
@@ -509,14 +504,14 @@ def coarse_row_members(flex_data: "FlexData", family: str) -> pl.DataFrame:
     if family not in COARSE_ROW_FAMILIES:
         raise ValueError(f"coarse_row_members: unknown family {family!r}")
     empty = pl.DataFrame(schema={key: pl.Utf8, "kind": pl.Utf8, "e": pl.Utf8})
-    pss = _utf8_frame(d.process_source_sink, ("p", "source", "sink"))
+    pss = utf8_select(d.process_source_sink, ("p", "source", "sink"))
     parts: list[pl.DataFrame] = []
 
     def procs(frame: "pl.DataFrame | None") -> None:
         if frame is not None and frame.height > 0:
             parts.append(frame.select(pl.col(key), kind=pl.lit("p"), e=pl.col("p")))
 
-    gn = _utf8_frame(getattr(d, "group_node", None), ("g", "n"))
+    gn = utf8_select(getattr(d, "group_node", None), ("g", "n"))
     if family in ("capacity_margin", "inertia", "non_sync"):
         groups = {"capacity_margin": "groupCapacityMargin", "inertia": "groupInertia",
                   "non_sync": "groupNonSync"}[family]
@@ -527,7 +522,7 @@ def coarse_row_members(flex_data: "FlexData", family: str) -> pl.DataFrame:
         if family == "capacity_margin":
             from flextool.engine.model import _group_slack
 
-            nodes = _utf8_frame(_group_slack.capacity_margin_nodes(d), ("g", "n"))
+            nodes = utf8_select(_group_slack.capacity_margin_nodes(d), ("g", "n"))
             if nodes is None:
                 return empty
             at = pl.concat([_arcs_at_nodes(pss, nodes, "source"), _arcs_at_nodes(pss, nodes, "sink")],
@@ -539,29 +534,29 @@ def coarse_row_members(flex_data: "FlexData", family: str) -> pl.DataFrame:
             procs(at.select("g", "p").unique())
         elif family == "inertia":
             for side in ("source", "sink"):
-                idx = _utf8_frame(getattr(d, f"process_{side}_inertia", None), ("p", side))
+                idx = utf8_select(getattr(d, f"process_{side}_inertia", None), ("p", side))
                 if idx is not None:
                     procs(_arcs_at_nodes(pss.join(idx, on=["p", side], how="inner"), nodes, side))
         else:
             at = pl.concat([_arcs_at_nodes(pss, nodes, "source"), _arcs_at_nodes(pss, nodes, "sink")],
                            how="diagonal_relaxed").select("g", "p")
-            inside = _utf8_frame(getattr(d, "process_group_inside_nonSync", None), ("p", "g"))
+            inside = utf8_select(getattr(d, "process_group_inside_nonSync", None), ("p", "g"))
             if inside is not None:
                 at = at.join(inside, on=["p", "g"], how="anti")
             procs(at)
     elif family == "instant_flow":
         gs = (_frame_values(_param_frame(getattr(d, "pdt_max_instant_flow", None)), "g")
               | _frame_values(_param_frame(getattr(d, "pdt_min_instant_flow", None)), "g"))
-        gpn = _utf8_frame(getattr(d, "group_process_node", None), ("g", "p"))
+        gpn = utf8_select(getattr(d, "group_process_node", None), ("g", "p"))
         if gpn is None or not gs:
             return empty
         procs(gpn.filter(pl.col("g").is_in(sorted(gs))))
     elif family == "user_constraint":
-        procs(_utf8_frame(getattr(d, "flow_constraint_idx", None), ("cn", "p")))
-        online = _utf8_frame(_param_frame(getattr(d, "p_process_constraint_online_coeff", None)), ("cn", "p"))
+        procs(utf8_select(getattr(d, "flow_constraint_idx", None), ("cn", "p")))
+        online = utf8_select(_param_frame(getattr(d, "p_process_constraint_online_coeff", None)), ("cn", "p"))
         if online is not None and pss is not None:
             procs(online.join(pss.select("p").unique(), on="p", how="semi"))
-        state = _utf8_frame(_param_frame(getattr(d, "p_node_constraint_state_coeff", None)), ("cn", "n"))
+        state = utf8_select(_param_frame(getattr(d, "p_node_constraint_state_coeff", None)), ("cn", "n"))
         if state is not None:
             parts.append(state.select("cn", kind=pl.lit("n"), e=pl.col("n")))
     else:

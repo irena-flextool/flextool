@@ -21,14 +21,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import polars as pl
+from flextool.engine.input._axis_enums import keys_utf8
 
 REPORT_PREFIX = "co2_plan_report"
 _SCHEMA = {"solve": pl.Utf8, "group": pl.Utf8, "period": pl.Utf8, "time": pl.Utf8, "parameter": pl.Utf8,
            "value": pl.Float64}
-
-
-def _utf8(frame: pl.DataFrame) -> pl.DataFrame:
-    return frame.with_columns([pl.col(c).cast(pl.Utf8) for c, t in frame.schema.items() if not t.is_numeric()])
 
 
 def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: Path) -> "pl.DataFrame | None":
@@ -54,25 +51,25 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
         last = order.group_by("d").agg(pl.col("t").sort_by("_i").last(), pl.col("_i").max())
         following: set[str] = set()
         if quota_per is not None:
-            q = _utf8(quota_per.frame).select("g", "d", "value")
+            q = keys_utf8(quota_per.frame).select("g", "d", "value")
             following |= set(q["g"].to_list())
             parts.append(q.join(last, on="d", how="inner").select(
                 group="g", period="d", time="t", parameter=pl.lit("limit"), value="value"))
         if quota_tot is not None:
-            q = _utf8(quota_tot.frame).select("g", "value")
+            q = keys_utf8(quota_tot.frame).select("g", "value")
             following |= set(q["g"].to_list())
             end = last.sort("_i").tail(1)
             parts.append(q.join(end, how="cross").select(
                 group="g", period="d", time="t", parameter=pl.lit("limit_total"), value="value"))
         realized = getattr(flex_data, "realized_dispatch", None)
         if realized is not None and realized.height > 0:
-            dt = _utf8(realized.select(realized.columns[0], realized.columns[1])).rename(
+            dt = keys_utf8(realized.select(realized.columns[0], realized.columns[1])).rename(
                 {realized.columns[0]: "d", realized.columns[1]: "t"}).unique()
-            contrib = _utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
+            contrib = keys_utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
             per_step = (contrib.filter(pl.col("g").is_in(sorted(following)))
                         .rename({"period": "d"}).group_by("g", "d", "t").agg(pl.col("contribution").sum()))
             carry = getattr(flex_data, "p_co2_cum_realized_tonnes", None)
-            before = (_utf8(carry.frame).select("g", "d", before="value") if carry is not None
+            before = (keys_utf8(carry.frame).select("g", "d", before="value") if carry is not None
                       else pl.DataFrame(schema={"g": pl.Utf8, "d": pl.Utf8, "before": pl.Float64}))
             grid = pl.DataFrame({"g": sorted(following)}).join(dt.join(order, on=["d", "t"], how="inner"),
                                                                  how="cross")
