@@ -416,11 +416,11 @@ def keys_utf8(frame: "pl.DataFrame | pl.LazyFrame", cols=None) -> "pl.DataFrame 
 
 
 def frame_of(x: "Param | pl.DataFrame | None", *, nonempty: bool = False) -> "pl.DataFrame | None":
-    """The rows of a Param (its ``frame``) or of a frame given as is; None stays None, and with ``nonempty`` an
-    empty frame is None too."""
+    """The rows of a Param (anything with a ``frame``) or of a frame given as is; None stays None, and with
+    ``nonempty`` an empty frame is None too."""
     if x is None:
         return None
-    f = x.frame if isinstance(x, Param) else x
+    f = x.frame if hasattr(x, "frame") else x
     return None if nonempty and f.height == 0 else f
 
 

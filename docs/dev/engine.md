@@ -927,6 +927,9 @@ drop back to `Utf8`:
 - `schema_dtype(enums, axis)` — for empty-frame fallbacks: the Enum dtype
   when a live vocabulary is set, `pl.Utf8` otherwise. Never hard-code
   `schema={"e": pl.Utf8, ...}`.
+- `frame_of(x, nonempty=False)` — the rows of a Param or of a frame (None
+  stays None; with `nonempty` an empty frame is None too).  The Utf8 key
+  helpers beside it: `keys_utf8`, `non_value_utf8`, `utf8_select`.
 
 ### Entity-union axis
 
