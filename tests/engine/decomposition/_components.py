@@ -96,7 +96,7 @@ def slack_obj(data, sol) -> float:
 
         Σ vq_state_up * penalty_up + vq_state_down * penalty_down,
         weighted by step_duration * timestep_weight * inflation_op /
-        period_share, and (if loaded) by node_capacity_for_scaling[n,d].
+        period_share.
 
     Mirrors ``model._obj_balance_slack``.
     """
@@ -112,14 +112,6 @@ def slack_obj(data, sol) -> float:
           .join(pen_up, on=["n", "d", "t"])
           .join(pen_dn, on=["n", "d", "t"])
           .join(op, on=["d", "t"]))
-    if data.p_node_capacity_for_scaling is not None:
-        ncs = data.p_node_capacity_for_scaling.frame.rename(
-            {"value": "ncs"})
-        df = df.join(ncs, on=["n", "d"])
-        return float(df.select(
-            ((pl.col("vq_up") * pl.col("pen_up")
-              + pl.col("vq_dn") * pl.col("pen_dn"))
-             * pl.col("ncs") * pl.col("op_factor")).sum()).item())
     return float(df.select(
         ((pl.col("vq_up") * pl.col("pen_up")
           + pl.col("vq_dn") * pl.col("pen_dn"))
@@ -739,25 +731,22 @@ def existing_entity_fixed_cost_obj(data, sol) -> float:
 
 
 def vq_capacity_margin_obj(data, sol) -> float:
-    """§9.3: + Σ vq_capacity_margin * group_capacity_for_scaling
-    * penalty_capacity_margin * inflation_op.  Period-only (no t).
+    """§9.3: + Σ vq_capacity_margin * penalty_capacity_margin
+    * inflation_op.  Period-only (no t).
     """
     vq = _sol_value_or_empty(sol, "vq_capacity_margin")
     if _is_empty(vq):
         return 0.0
-    if (data.p_group_capacity_for_scaling is None
-            or data.pdGroup_penalty_capacity_margin is None):
+    if data.pdGroup_penalty_capacity_margin is None:
         return 0.0
-    gcs = data.p_group_capacity_for_scaling.frame.rename({"value": "gcs"})
     pen = data.pdGroup_penalty_capacity_margin.frame.rename(
         {"value": "pen"})
     infl = data.p_inflation_op.frame.rename({"value": "infl"})
     df = (vq.rename({"value": "vq"})
-            .join(gcs, on=["g", "d"])
             .join(pen, on=["g", "d"])
             .join(infl, on="d"))
     return float(df.select(
-        (pl.col("vq") * pl.col("gcs") * pl.col("pen") * pl.col("infl")
+        (pl.col("vq") * pl.col("pen") * pl.col("infl")
         ).sum()).item())
 
 
@@ -785,26 +774,23 @@ def vq_inertia_obj(data, sol) -> float:
 
 
 def vq_non_synchronous_obj(data, sol) -> float:
-    """§9.2: + Σ vq_non_synchronous * group_capacity_for_scaling
+    """§9.2: + Σ vq_non_synchronous
     * penalty_non_synchronous * step_duration * timestep_weight
     * inflation_op / period_share.
     """
     vq = _sol_value_or_empty(sol, "vq_non_synchronous")
     if _is_empty(vq):
         return 0.0
-    if (data.p_group_capacity_for_scaling is None
-            or data.pdGroup_penalty_non_synchronous is None):
+    if data.pdGroup_penalty_non_synchronous is None:
         return 0.0
     op = _op_factor_frame(data)
-    gcs = data.p_group_capacity_for_scaling.frame.rename({"value": "gcs"})
     pen = data.pdGroup_penalty_non_synchronous.frame.rename(
         {"value": "pen"})
     df = (vq.rename({"value": "vq"})
-            .join(gcs, on=["g", "d"])
             .join(pen, on=["g", "d"])
             .join(op, on=["d", "t"]))
     return float(df.select(
-        (pl.col("vq") * pl.col("gcs") * pl.col("pen") * pl.col("op_factor")
+        (pl.col("vq") * pl.col("pen") * pl.col("op_factor")
         ).sum()).item())
 
 

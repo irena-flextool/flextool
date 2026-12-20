@@ -40,8 +40,6 @@ Extractor-side (read_highs_solution):
   * ``p_years_from_start_d.csv``                         (canonical period order)
   * ``solve__p_inflation_factor_operations_yearly.csv``  (duplicate of handoff)
   * ``complete_period_share_of_year.csv``                (duplicate)
-  * ``solve__node_capacity_for_scaling.csv``             (Agent 9 row scaler)
-  * ``solve__group_capacity_for_scaling.csv``            (Agent 9 row scaler)
   * ``scale_the_objective.csv``                          (resolved once per solve)
 
 Each Phase G migration MAY still leave a handful of reads in pre/post
@@ -86,8 +84,6 @@ _PHASE_G_TARGETS = (
     # read_highs_solution targets
     "p_step_duration.csv",
     "p_years_from_start_d.csv",
-    "solve__node_capacity_for_scaling.csv",
-    "solve__group_capacity_for_scaling.csv",
     "scale_the_objective.csv",
 )
 

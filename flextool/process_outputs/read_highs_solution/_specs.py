@@ -81,24 +81,6 @@ class VariableSpec(NamedTuple):
     # ``has_time``, ``has_period``, ``trailing_col_names`` apply
     # uniformly to every source in the tuple.
     derived_from: tuple[str, ...] | None = None
-    # Agent 9 — row-scaling un-scaling.  When non-None, the extracted
-    # frame is multiplied element-wise by the corresponding row scaler
-    # read from ``solve_data/{node,group}_capacity_for_scaling.csv``
-    # before parquet emission.  Column names in ``col_names`` supply
-    # the entity axis of the scaler; scalers are per-(entity, period).
-    # Recognised values:
-    #   * "node_cap"  — multiply cell[(d, t), n] by node_cap[n, d].
-    #                   Used for vq_state_up / vq_state_down.  Also
-    #                   divides by node_cap when the quantity is a dual
-    #                   of a row-scaled balance constraint (see
-    #                   ``unscale_dual=True`` below for that case).
-    #   * "group_cap" — multiply by group_cap[g, d]; used for
-    #                   vq_non_synchronous,
-    #                   vq_capacity_margin (no t axis).
-    # Mode A (flag off): node_cap / group_cap CSVs default to 1 so this
-    # is a no-op.  Mode B: recovers absolute CSV magnitudes matching the
-    # pre-row-scaling (Agent 1) baselines.
-    unscale_by: str | None = None
     # Canonical-row period axis for period-only (``has_period and not
     # has_time``) variables.  ``"dispatch"`` (default) sources the row
     # order from the roll's realized-DISPATCH periods
@@ -221,18 +203,9 @@ VARIABLE_SPECS: list[VariableSpec] = [
     VariableSpec("v_angle",            ("node",)),
 
     # -- Time-indexed slack / penalty variables -----------------------------
-    # Agent 9 ``unscale_by="node_cap"`` / ``"group_cap"`` un-scales row
-    # scaling when ``use_row_scaling=yes`` (no-op in Mode A where the
-    # scaler defaults to 1).  See flextool/SLACK_CONVENTION.md for the
-    # single-variable slack convention.
-    VariableSpec(
-        "vq_state_up", ("node",),
-        unscale_by="node_cap",
-    ),
-    VariableSpec(
-        "vq_state_down", ("node",),
-        unscale_by="node_cap",
-    ),
+    # See docs/dev/slack_convention.md for the single-variable slack convention.
+    VariableSpec("vq_state_up", ("node",)),
+    VariableSpec("vq_state_down", ("node",)),
     # Column level names must match the CSV reader
     # (``read_variables._read_from_csv``) so cross-reader mul aligns
     # cleanly — both readers use ('reserve', 'updown', 'node_group').
@@ -240,10 +213,7 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # expansion needed.
     VariableSpec("vq_reserve", ("reserve", "updown", "node_group")),
     VariableSpec("vq_inertia", ("group",)),
-    VariableSpec(
-        "vq_non_synchronous", ("group",),
-        unscale_by="group_cap",
-    ),
+    VariableSpec("vq_non_synchronous", ("group",)),
 
     # -- Period-only (no time) decision / slack variables -------------------
     # ``v_invest`` / ``v_divest`` are realized on the INVEST axis, not the
@@ -260,13 +230,13 @@ VARIABLE_SPECS: list[VariableSpec] = [
     # step's value is the sole contributor at union time.
     VariableSpec("v_invest", ("entity",), has_time=False, period_source="invest"),
     VariableSpec("v_divest", ("entity",), has_time=False, period_source="invest"),
-    # No t axis; the row scaler is still keyed by (g, d).  Item 85: the slack lives on the investment axis, as
+    # No t axis.  Item 85: the slack lives on the investment axis, as
     # ``v_invest`` does.  With the dispatch axis a dispatch roll's densified zero row for the period won the
     # ``keep='last'`` union over the investment solve's shortfall, so an invest → dispatch chain reported no
     # shortfall and no penalty.  A fan keeps one slack per forecast branch period (``invest_branches``).
     VariableSpec(
         "vq_capacity_margin", ("group",), has_time=False,
-        unscale_by="group_cap", period_source="invest_branches",
+        period_source="invest_branches",
     ),
 
     # -- Commodity-ladder period-level trade ---------------------------------

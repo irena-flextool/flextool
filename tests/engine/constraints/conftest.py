@@ -770,10 +770,6 @@ def toy_group_reserve() -> FlexData:
         pl.DataFrame({"g": ["g"], "d": ["d1"], "value": [10.0]}))
     pdGroup_penalty_capacity_margin = Param(("g", "d"),
         pl.DataFrame({"g": ["g"], "d": ["d1"], "value": [1.0e3]}))
-    p_group_capacity_for_scaling = Param(("g", "d"),
-        pl.DataFrame({"g": ["g"], "d": ["d1"], "value": [1.0]}))
-    p_inv_group_cap = Param(("g", "d"),
-        pl.DataFrame({"g": ["g"], "d": ["d1"], "value": [1.0]}))
     pdtNodeInflow_per_step = p_inflow  # step_duration=1 → identical.
 
     # Reserve subsystem: 1 (r, ud, g) tuple, timeseries method.
@@ -825,8 +821,6 @@ def toy_group_reserve() -> FlexData:
         group_node=group_node,
         pdGroup_capacity_margin=pdGroup_capacity_margin,
         pdGroup_penalty_capacity_margin=pdGroup_penalty_capacity_margin,
-        p_group_capacity_for_scaling=p_group_capacity_for_scaling,
-        p_inv_group_cap=p_inv_group_cap,
         pdtNodeInflow_per_step=pdtNodeInflow_per_step,
         # reserve
         reserve_upDown_group=reserve_upDown_group,

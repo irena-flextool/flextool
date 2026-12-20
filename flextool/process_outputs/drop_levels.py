@@ -126,7 +126,6 @@ _PAR_DEDUP = [
     'entity_fixed_cost',
     'node_annual_flow',
     'group_penalty_inertia', 'group_penalty_non_synchronous',
-    'node_capacity_for_scaling', 'group_capacity_for_scaling',
 ]
 
 

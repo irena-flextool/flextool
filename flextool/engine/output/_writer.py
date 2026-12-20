@@ -456,7 +456,7 @@ def write_outputs_for_solve(
         ),
         # Phase G — route in-memory carriers through to the
         # extractor + custom writers so per-iter file reads
-        # (_load_canonical_*, _load_inflation_*, _load_row_scaler,
+        # (_load_canonical_*, _load_inflation_*,
         # scale_the_objective.csv) can short-circuit.  CSV fallback
         # preserved.
         flex_data=flex_data,

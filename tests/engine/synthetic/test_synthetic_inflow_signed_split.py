@@ -198,10 +198,6 @@ def test_synthetic_solve_non_sync_budget_restored(_synthetic_step_flex_data):
         ("g", "d"),
         ds.with_columns(g=pl.lit(g), value=pl.lit(0.8)).select("g", "d", "value"),
     )
-    fd.p_inv_group_cap = Param(
-        ("g", "d"),
-        ds.with_columns(g=pl.lit(g), value=pl.lit(1.0)).select("g", "d", "value"),
-    )
 
     pb = Problem()
     b = _Build(m=pb, d=fd, has_non_sync=gs.has_non_sync(fd))
@@ -214,20 +210,17 @@ def test_synthetic_solve_non_sync_budget_restored(_synthetic_step_flex_data):
     assert pb.cstr_row_count("non_sync_constraint") > 0
 
     # The actual exo_demand RHS term _eq_non_sync builds
-    # (_group_slack.py): -p_negative_inflow * inv_group_cap *
-    # non_synchronous_limit, summed over n in group_node.  With the fix it
+    # (_group_slack.py): -p_negative_inflow * non_synchronous_limit, summed over n in group_node.  With the fix it
     # is non-trivial; with the bug p_negative_inflow is None and the whole
     # term is dropped.
     gn = fd.group_node.join(fd.groupNonSync, on="g", how="inner")
     exo = (
         gn.join(fd.p_negative_inflow.frame.rename({"value": "v"}),
                 on="n", how="inner")
-          .join(fd.p_inv_group_cap.frame.rename({"value": "iv"}),
-                on=["g", "d"], how="inner")
           .join(promote_param_to_dt(fd.pdtGroup_non_synchronous_limit, fd.dt)
                 .rename({"value": "lim"}).collect(),
                 on=["g", "d", "t"], how="inner")
-          .with_columns(value=-pl.col("v") * pl.col("iv") * pl.col("lim"))
+          .with_columns(value=-pl.col("v") * pl.col("lim"))
           .group_by(["g", "d", "t"]).agg(pl.col("value").sum())
     )
     nonzero = exo.filter(pl.col("value") != 0.0)

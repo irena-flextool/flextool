@@ -530,9 +530,8 @@ class TestCapacityMarginPenalty:
         )
 
     def test_capacity_margin_hand_calc(self, csv_dir: Path) -> None:
-        """cap-margin penalty = vq * group_cap * penalty * 1000 * inflation.
+        """cap-margin penalty = vq * penalty * 1000 * inflation.
 
-        ``group_capacity_for_scaling`` = 1.0 (default when no cap present).
         ``inflation_factor_operations_yearly`` = 1.0 (single 2020 period,
         inflation = 0).
 

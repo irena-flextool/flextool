@@ -329,16 +329,12 @@ def _apply_realized_filter(
     # General realized intersection for every other solve-keyed attr.
     if _index_has_time(obj):
         return _filter_by_dt(obj, realized_dt)
-    # (period)-keyed general params (node/group_capacity_for_scaling,
-    # entity_fixed_cost, entity_pre_existing, process_startup_cost, …):
-    # keep rows whose ``period`` is in the roll's realized DISPATCH ∪
-    # INVEST set.  A dispatch-only roll has NO realized-invest period, so
-    # filtering on invest-only would drop its single realized-dispatch
-    # row (e.g. node_capacity_for_scaling@(roll, p2020)) and the stage-3
-    # union would then have no row for that (solve, period) — zeroing
-    # ``Loss of load`` in node__dt (``out_node`` multiplies
-    # ``v.q_state_up`` by ``node_capacity_for_scaling`` at the realized
-    # timestep).  ``read_parameters_multi`` concats these raw and lets
+    # (period)-keyed general params (entity_fixed_cost, entity_pre_existing,
+    # process_startup_cost, …): keep rows whose ``period`` is in the roll's
+    # realized DISPATCH ∪ INVEST set.  A dispatch-only roll has NO
+    # realized-invest period, so filtering on invest-only would drop its
+    # single realized-dispatch row and the stage-3 union would then have no
+    # row for that (solve, period).  ``read_parameters_multi`` concats these raw and lets
     # ``drop_levels`` dedup by period (no realized intersect), so keeping
     # every realized-dispatch period here reproduces that union exactly.
     if realized_dispatch_periods is None:

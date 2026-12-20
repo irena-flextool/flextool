@@ -55,10 +55,7 @@ from flextool.engine.preprocess.params._derived._invest_sets import (
     retirable_existing_pairs,
 )
 from flextool.engine.preprocess.params._derived._scaling_inflow import (
-    p_group_capacity_for_scaling_from_source,
-    p_inv_group_cap_from_source,
     p_negative_inflow_from_inflow,
-    p_node_capacity_for_scaling_from_source,
     p_positive_inflow_from_inflow,
     pdtNodeInflow_per_step_from_inflow,
     process_group_inside_nonSync_from_flex,
@@ -671,40 +668,6 @@ def apply_derived_c(
             source, active_solve, dt_csv)
         if infl_my is not None:
             flex_data.p_inflation_op = infl_my
-
-    # ─── §3.12 group slack ────────────────────────────────────────────
-    # TODO(Δ.12b helper-fix): the helpers cover the scaling-inactive
-    # default path; scaling-active fixtures (``solve.use_row_scaling``)
-    # require the pow10 cascade in ``lp_scaling_params.py:91-244`` which
-    # the seed-side ``_group_slack`` reads directly from
-    # ``solve_data/group_capacity_for_scaling.csv`` /
-    # ``solve_data/inv_group_cap.csv``.  Keep the conditional assignment.
-    gcs_db = p_group_capacity_for_scaling_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if gcs_db is not None:
-        flex_data.p_group_capacity_for_scaling = gcs_db
-    igc_db = p_inv_group_cap_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if igc_db is not None:
-        flex_data.p_inv_group_cap = igc_db
-    # Δ.29 — tactical default-1.0 path for p_node_capacity_for_scaling.
-    # The proper fix is the lp_scaling_params pow10 cascade
-    # (``preprocessing/lp_scaling_params.py:91-244``); until that lands,
-    # default to 1.0 broadcast across (nodeBalance, period_in_use).
-    # Without this default, the fast path leaves the field None for
-    # fixtures with no preprocessed CSV → the slack penalty becomes
-    # the only sink for unmet demand without the row-scaling factor,
-    # but more critically when the pow10 cascade is active CSV-side and
-    # the fast path emits None, the LP misses the scaling on penalty
-    # terms (penalty becomes a free source of energy).  Default 1.0
-    # produces the same numeric coefficient as the None-branch in
-    # ``model._obj_balance_slack`` but exposes the field uniformly so future
-    # consumers (e.g. region filter, warm cascade) see a populated
-    # frame.
-    ncs_db = p_node_capacity_for_scaling_from_source(
-        source, active_solve, workdir, ctx=ctx, provider=provider)
-    if ncs_db is not None:
-        flex_data.p_node_capacity_for_scaling = ncs_db
 
     # Group-accounting inflow frames — from the real inflow (before the invest-solve energy margin; the
     # CSV-loaded or override-set p_inflow when no solve has a margin).  Helpers return None when it is None.

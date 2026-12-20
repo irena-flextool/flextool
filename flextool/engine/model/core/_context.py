@@ -96,9 +96,9 @@ RAMP: tuple[str, ...] = ("dt_ramp_link", "p_step_duration", "p_process_existing_
 RAMP_COST: tuple[str, ...] = ("p_unitsize", "p_ramp_cost_arc")
 
 
-# Checked whenever a group has capacity_margin_method = absolute: without period_invest or the group scaling the
-# capacity margin would be skipped without a word.
-CAPACITY_MARGIN: tuple[str, ...] = ("period_invest", "p_inv_group_cap")
+# Checked whenever a group has a capacity_margin_method: without period_invest the capacity margin would be skipped
+# without a word.
+CAPACITY_MARGIN: tuple[str, ...] = ("period_invest",)
 
 
 # Investment adds the units of the earlier investment periods still in service (the cohorts' cohort_alive,

@@ -4,7 +4,7 @@ Both limits take a constant, a period map, a time map or a period + time map.  T
 (``pdtGroup_inertia_limit`` / ``pdtGroup_non_synchronous_limit``, dims ⊆ ``(g, d, t)``) and the rows read
 
     Σ inertia[g,d,t] + vq_inertia[g,d,t] · L[g,d,t] ≥ L[g,d,t]
-    in_ns[g,d,t] − vq_non_synchronous[g,d,t] · Δt ≤ ns_limit[g,d,t] · icap[g,d] · out[g,d,t]
+    in_ns[g,d,t] − vq_non_synchronous[g,d,t] · Δt ≤ ns_limit[g,d,t] · out[g,d,t]
 
 The criterion (CLAUDE.md, a parameter that accepts several shapes): a constant and the same value as a period,
 time or period + time map (and as a period map with Spine's silent ``x`` index) give the same LP — every row,
@@ -291,8 +291,8 @@ def _ns_alternating() -> list:
 
 
 def _ns_expected_ub(t: str) -> float:
-    """Upper bound of non_sync_constraint[electricity, p2020, t]: wind's infeed − vq · Δt ≤ ns_limit[t] · icap ·
-    demand[t], icap = 1 (the group has no invested capacity to scale by), Δt = 1 h."""
+    """Upper bound of non_sync_constraint[electricity, p2020, t]: wind's infeed − vq · Δt ≤ ns_limit[t] ·
+    demand[t], Δt = 1 h."""
     return (0.2 if int(t[1:]) % 2 == 1 else 0.6) * WEST_DEMAND[t]
 
 

@@ -10,7 +10,6 @@ import polars as pl
 from flextool.engine.output._prices import node_period_prices
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs.read_highs_solution import (
-    _divide_by_row_scaler,
     _load_canonical_d_order,
     _resolve_inv_scale_the_objective,
     _solution_frame,
@@ -37,7 +36,6 @@ def write_v_dual_node_balance_period(
     # ─── PRICE. ─── price_period (v_dual_node_balance_period) ─────────────────
     # price[n,d] = dual[nodeBalancePeriod_eq[n,d]] / s / w[d]
     #   w[d] = inflation_op[d] / period_share[d] · pd_branch_weight[d];   price = null where w = 0
-    #   then ÷ node_capacity_for_scaling[n,d] (1 today)
     # The cost of one more MWh of the period's demand.  Definition: :mod:`flextool.engine.output._prices`.
 
     Rows: the solve's realized dispatch periods (canonical order) that have a period row; columns: the nodes with
@@ -64,7 +62,6 @@ def write_v_dual_node_balance_period(
             .reindex(index=rows, columns=nodes))
     index = pd.MultiIndex.from_tuples([(solve_name, d) for d in rows], names=["solve", "period"])
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))
-    out = _divide_by_row_scaler(out, solve_name=solve_name, flex_data=flex_data)
 
     path = Path(output_dir) / f"v_dual_node_balance_period__{solve_name}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)

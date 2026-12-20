@@ -240,13 +240,11 @@ DIRECT_WRITES: dict[str, tuple[str, str, dict[str, str]]] = {
     "p_pssdt_varCost": ("solve_data", "pdtProcess__source__sink__dt_varCost.csv",
                          {"p": "process", "d": "period", "t": "time",
                           "value": "value"}),
-    # ─── Fixed cost / scaling ─────────────────────────────────────────
+    # ─── Fixed cost ───────────────────────────────────────────────────
     "p_ed_fixed_cost": ("solve_data", "ed_fixed_cost.csv",
                          {"e": "entity", "d": "period"}),
     "p_entity_all_existing": ("solve_data", "p_entity_all_existing.csv",
                                {"e": "entity", "d": "period"}),
-    "p_node_capacity_for_scaling": ("solve_data", "node_capacity_for_scaling.csv",
-                                     {"n": "node", "d": "period"}),
     # ─── DC power flow ────────────────────────────────────────────────
     "node_dc_power_flow": ("input", "node_dc_power_flow.csv", {"n": "node"}),
     "connection_dc_power_flow": ("input", "connection_dc_power_flow.csv",

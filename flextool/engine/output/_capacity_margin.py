@@ -156,10 +156,10 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         requirement = M + demand,  demand = Σ_{n ∈ N(g)} −inflow_real / Δt
         deficit[t]  = requirement − counted (0 within the floors of the counted terms, process_outputs._solver_noise);
                       binding step = argmax_t deficit (the first of equal ones)
-        shortfall   = vq_capacity_margin · group_capacity_for_scaling   (= max(0, max_t deficit) at the optimum;
+        shortfall   = vq_capacity_margin   (= max(0, max_t deficit) at the optimum;
                       the slack exactly 0 within the solver's noise, engine.output._solution_noise)
         penalty_cost = shortfall · penalty_capacity_margin · 1000 · inflation_op / 1e6                 [M CUR]
-        capacity_price = Σ_t dual(capacityMargin[g,d,t]) · icap / s / (1000 · inflation_op · bw)      [CUR/kW/a]
+        capacity_price = Σ_t dual(capacityMargin[g,d,t]) / s / (1000 · inflation_op · bw)      [CUR/kW/a]
 
     A group whose row is one row per coarse step (the row rule) is evaluated at the Δt-weighted mean of each coarse
     step (weights ``w`` of ``coarse_row_partition``), as its LP row is; its binding step is the coarse step's first
@@ -315,15 +315,14 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
 
     # The slack, its penalty and the shadow price.
     vq = _as_utf8(sol.value("vq_capacity_margin")).select("g", "d", pl.col("value").cast(pl.Float64).alias("vq"))
-    gcs = _param_utf8(d.p_group_capacity_for_scaling, ("g", "d"), "gcs")
     pen = _param_utf8(d.pdGroup_penalty_capacity_margin, ("g", "d"), "penalty")
     infl_run_param = getattr(d, "p_inflation_op_run", None)
     infl_run = _param_utf8(infl_run_param if infl_run_param is not None else d.p_inflation_op, ("d",), "infl_run")
     infl = _param_utf8(d.p_inflation_op, ("d",), "infl")
     peak = _param_utf8(getattr(d, "pdGroup_peak_demand", None), ("g", "d"), "peak_demand")
-    out = binding.join(vq, on=["g", "d"], how="left").join(gcs, on=["g", "d"], how="left")
+    out = binding.join(vq, on=["g", "d"], how="left")
     # The slack is exactly 0 within the solver's noise where the solution is read (engine.output._solution_noise).
-    out = out.with_columns(shortfall=pl.col("vq").fill_null(0.0) * pl.col("gcs").fill_null(1.0) + 0.0)
+    out = out.with_columns(shortfall=pl.col("vq").fill_null(0.0) + 0.0)
     for frame, on in ((pen, ["g", "d"]), (infl_run, ["d"]), (infl, ["d"]), (peak, ["g", "d"])):
         if frame is not None:
             out = out.join(frame, on=on, how="left")
@@ -340,13 +339,12 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
             bw = _capacity_margin_branch_weight(d)
             bw_u = (_param_utf8(bw, ("d",), "bw") if bw is not None
                     else pl.DataFrame(schema={"d": pl.Utf8, "bw": pl.Float64}))
-            icap = _param_utf8(d.p_inv_group_cap, ("g", "d"), "icap")
             s_obj = 1.0 if scale_the_objective is None or scale_the_objective <= 0 else float(scale_the_objective)
             price = (pl.concat(duals).sort("g", "d", "t", "dual")  # fixed summation order
                      .group_by("g", "d", maintain_order=True).agg(pl.col("dual").sum())
-                     .join(icap, on=["g", "d"], how="left").join(infl, on="d", how="left")
+                     .join(infl, on="d", how="left")
                      .join(bw_u, on="d", how="left")
-                     .with_columns(capacity_price=pl.col("dual") * pl.col("icap") / s_obj
+                     .with_columns(capacity_price=pl.col("dual") / s_obj
                                    / (1000.0 * pl.col("infl").fill_null(1.0) * pl.col("bw").fill_null(1.0)))
                      .select("g", "d", "capacity_price"))
     out = (out.join(price, on=["g", "d"], how="left") if price is not None

@@ -73,7 +73,7 @@ from tests._support.load import ScenarioRun, load_scenario
 # ---------------------------------------------------------------------------
 
 def _state_slack_term(d, sol, *, side: str) -> float:
-    """Σ vq * pen * (ncs?) * step_dur * rpcw * infl / psh  for one side.
+    """Σ vq * pen * step_dur * rpcw * infl / psh  for one side.
 
     Mirrors ``model._obj_balance_slack``.
     """
@@ -87,22 +87,11 @@ def _state_slack_term(d, sol, *, side: str) -> float:
         .join(d.p_inflation_op.frame.rename({"value": "infl"}), on="d")
         .join(d.p_period_share.frame.rename({"value": "psh"}), on="d")
     )
-    if d.p_node_capacity_for_scaling is not None:
-        df = df.join(
-            d.p_node_capacity_for_scaling.frame.rename({"value": "ncs"}),
-            on=["n", "d"],
-        )
-        df = df.with_columns(
-            c=pl.col("vq") * pl.col("pen") * pl.col("ncs")
-              * pl.col("dur") * pl.col("rpcw")
-              * pl.col("infl") / pl.col("psh")
-        )
-    else:
-        df = df.with_columns(
-            c=pl.col("vq") * pl.col("pen")
-              * pl.col("dur") * pl.col("rpcw")
-              * pl.col("infl") / pl.col("psh")
-        )
+    df = df.with_columns(
+        c=pl.col("vq") * pl.col("pen")
+          * pl.col("dur") * pl.col("rpcw")
+          * pl.col("infl") / pl.col("psh")
+    )
     return float(df["c"].sum())
 
 
@@ -167,8 +156,7 @@ def _co2_price_term(d, sol) -> float:
 
 
 def _capacity_margin_slack_term(d, sol) -> float:
-    """Σ vq_capacity_margin * group_capacity_for_scaling * penalty * inflation
-    * 1000.
+    """Σ vq_capacity_margin * penalty * inflation * 1000.
 
     Period-only: NO step_duration, NO timestep_weight, NO /period_share.
     The × 1000 is the CUR/kW → CUR/MW unit conversion in
@@ -184,12 +172,10 @@ def _capacity_margin_slack_term(d, sol) -> float:
         return 0.0
     df = (
         vq.rename({"value": "vq"})
-        .join(d.p_group_capacity_for_scaling.frame.rename({"value": "gcs"}),
-              on=["g", "d"])
         .join(d.pdGroup_penalty_capacity_margin.frame.rename({"value": "pen"}),
               on=["g", "d"])
         .join(d.p_inflation_op.frame.rename({"value": "infl"}), on="d")
-        .with_columns(c=pl.col("vq") * pl.col("gcs") * pl.col("pen")
+        .with_columns(c=pl.col("vq") * pl.col("pen")
                         * pl.col("infl") * 1000.0)
     )
     return float(df["c"].sum())
@@ -251,22 +237,11 @@ class TestPurePenaltyBase:
                 slack_dn=pl.max_horizontal( pl.col("inflow"), pl.lit(0.0)),
             )
         )
-        if d.p_node_capacity_for_scaling is not None:
-            df = df.join(
-                d.p_node_capacity_for_scaling.frame.rename({"value": "ncs"}),
-                on=["n", "d"],
-            )
-            expected = float((
-                (df["slack_up"] * df["pen_up"] + df["slack_dn"] * df["pen_dn"])
-                * df["ncs"] * df["dur"] * df["rpcw"]
-                * df["infl"] / df["psh"]
-            ).sum())
-        else:
-            expected = float((
-                (df["slack_up"] * df["pen_up"] + df["slack_dn"] * df["pen_dn"])
-                * df["dur"] * df["rpcw"]
-                * df["infl"] / df["psh"]
-            ).sum())
+        expected = float((
+            (df["slack_up"] * df["pen_up"] + df["slack_dn"] * df["pen_dn"])
+            * df["dur"] * df["rpcw"]
+            * df["infl"] / df["psh"]
+        ).sum())
         rel = abs(expected - sol.obj) / max(1.0, abs(sol.obj))
         assert rel < 1e-9, (
             f"base hand-calc {expected} vs obj {sol.obj}, rel={rel}"
@@ -312,20 +287,10 @@ class TestTimestepWeightFactor:
             .join(d.p_inflation_op.frame.rename({"value": "infl"}), on="d")
             .join(d.p_period_share.frame.rename({"value": "psh"}), on="d")
         )
-        if d.p_node_capacity_for_scaling is not None:
-            df = df.join(
-                d.p_node_capacity_for_scaling.frame.rename({"value": "ncs"}),
-                on=["n", "d"],
-            )
-            term_no_rpcw = float((
-                df["vq"] * df["pen"] * df["ncs"]
-                * df["dur"] * df["infl"] / df["psh"]
-            ).sum())
-        else:
-            term_no_rpcw = float((
-                df["vq"] * df["pen"]
-                * df["dur"] * df["infl"] / df["psh"]
-            ).sum())
+        term_no_rpcw = float((
+            df["vq"] * df["pen"]
+            * df["dur"] * df["infl"] / df["psh"]
+        ).sum())
         with_rpcw = _state_slack_term(d, sol, side="up")
         # The values must differ — proof rpcw is actively being applied.
         assert abs(with_rpcw - term_no_rpcw) / max(1.0, abs(with_rpcw)) > 1e-3, (
@@ -381,8 +346,6 @@ class TestCapacityMarginPeriodOnly:
         d, sol = _solve(scenario_run("capacity_margin"))
         df = (
             sol.value("vq_capacity_margin").rename({"value": "vq"})
-            .join(d.p_group_capacity_for_scaling.frame.rename({"value": "gcs"}),
-                  on=["g", "d"])
             .join(d.pdGroup_penalty_capacity_margin.frame.rename({"value": "pen"}),
                   on=["g", "d"])
             .join(d.p_inflation_op.frame.rename({"value": "infl"}), on="d")
@@ -391,7 +354,7 @@ class TestCapacityMarginPeriodOnly:
             # for this fixture, so just take the per-period mean.
             .join(d.p_period_share.frame.rename({"value": "psh"}), on="d")
         )
-        wrong = float((df["vq"] * df["gcs"] * df["pen"] * df["infl"]
+        wrong = float((df["vq"] * df["pen"] * df["infl"]
                        / df["psh"] * 1000.0).sum())
         right = _capacity_margin_slack_term(d, sol)
         # 1/period_share is huge (~182) for the 2day fixture, so the wrong

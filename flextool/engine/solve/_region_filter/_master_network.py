@@ -67,7 +67,6 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
     "ndt_fix_storage_usage", "p_fix_storage_usage", "ndt_fix_storage_price",
-    "p_node_capacity_for_scaling",
     # node-keyed invest/divest sets (the trade nodes are not the master's
     # invest variables — only the cross connections are).
     "nd_invest_set", "nd_divest_set",
@@ -101,7 +100,6 @@ _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "groupCapacityMargin", "groupInertia", "groupNonSync", "group_node",
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
-    "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin",
     # reserve requirements and their providers: the requirement of a group is in the region of its nodes
     "reserve_upDown_group", "reserve_upDown_group_method_timeseries",
@@ -149,7 +147,6 @@ _MASTER_N_KEYED_FIELDS: tuple[str, ...] = (
     "n_fix_storage_quantity", "ndt_fix_storage_quantity",
     "p_fix_storage_quantity", "n_fix_storage_usage",
     "ndt_fix_storage_usage", "p_fix_storage_usage", "ndt_fix_storage_price",
-    "p_node_capacity_for_scaling",
     "nd_invest_set", "nd_divest_set",
     "group_node",
 )

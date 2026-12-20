@@ -421,7 +421,7 @@ CAPACITY_MARGIN_PENALTY = Transform(
 CAPACITY_MARGIN_PRICE = Transform(
     "CUR/kW/a", Semantics.PRICE,
     "Shadow price of the capacity margin (equals penalty_capacity_margin while there is a shortfall).",
-    algebra="Σₜ dual(capacityMargin) · inv_group_cap / s / (1000 · operational_discount_factor · branch_weight)",
+    algebra="Σₜ dual(capacityMargin) / s / (1000 · operational_discount_factor · branch_weight)",
 )
 # Sentinel: an output that is a pure membership/index set (no measures).
 DIMENSION_TABLE = Transform(

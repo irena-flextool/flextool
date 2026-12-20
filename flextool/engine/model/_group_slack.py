@@ -4,8 +4,8 @@ Owns the variables vq_capacity_margin, vq_inertia and vq_non_synchronous, the ro
 inertia_constraint and non_sync_constraint, and their penalties in the objective.  Each row asks a node
 group to meet a floor (available capacity, rotating inertia) or to stay under a ceiling (share of
 non-synchronous infeed); the slack variable absorbs the violation and is priced in the objective.
-Every slack is a fraction of the group's scaling quantity (group_capacity_for_scaling or the inertia
-limit), which keeps the rows well scaled.  The capacity margin's breakdown of a solution (the capacity-margin
+The capacity-margin and non-synchronous slacks are in MW; the inertia slack is a fraction of the group's
+inertia limit.  The capacity margin's breakdown of a solution (the capacity-margin
 report) is in ``engine/output/_capacity_margin``.
 
 Coarse steps (``new_stepduration`` groups), the row rule: a group whose row has only coarse members (its flows and
@@ -46,7 +46,6 @@ _FIELDS: tuple[str, ...] = (
     "process_unit",
     "process_sink_inertia", "process_source_inertia",
     "process_sink_nonSync", "process_group_inside_nonSync",
-    "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin", "pdGroup_penalty_capacity_margin",
     "pdGroup_capacity_margin_relative", "pdGroup_peak_demand",
     "pdtGroup_inertia_limit", "pdGroup_penalty_inertia",
@@ -86,7 +85,7 @@ def load_data(inp: Path, sd: Path, dt: pl.DataFrame,
               p_unitsize: Param | None,
               *, provider=None,
               **_unused) -> dict:
-    """Group sets and scaling factors of the three features, as ``field_name -> DataFrame | Param | None``.
+    """Group sets and parameters of the three features, as ``field_name -> DataFrame | Param | None``.
 
     The caller merges the dict into FlexData.  Every field of ``_FIELDS`` is present; missing files give
     None.  The group limits, penalties, inertia constants and signed inflows are filled by the direct- and
@@ -117,33 +116,6 @@ def load_data(inp: Path, sd: Path, dt: pl.DataFrame,
     if df is not None and df.width > 0:
         col = df.columns[0]
         out["process_unit"] = df.rename({col: "p"}).select("p").unique()
-
-    # group_capacity_for_scaling and its inverse inv_group_cap, each derived from the other when only
-    # one file is present.
-    df = _provider_get(provider, sd / "group_capacity_for_scaling.csv")
-    if df is not None and df.height > 0:
-        df = (df.rename({"group": "g", "period": "d"})
-              .with_columns(pl.col("value").cast(pl.Float64, strict=False))
-              .select("g", "d", "value")
-              .filter(pl.col("value").is_not_null() & (pl.col("value") != 0.0)))
-        if df.height > 0:
-            out["p_group_capacity_for_scaling"] = Param(("g", "d"), df)
-    df = _provider_get(provider, sd / "inv_group_cap.csv")
-    if df is not None and df.height > 0:
-        df = (df.rename({"group": "g", "period": "d"})
-              .with_columns(pl.col("value").cast(pl.Float64, strict=False))
-              .select("g", "d", "value")
-              .filter(pl.col("value").is_not_null()))
-        if df.height > 0:
-            out["p_inv_group_cap"] = Param(("g", "d"), df)
-    if out["p_inv_group_cap"] is None and out["p_group_capacity_for_scaling"] is not None:
-        gcs = out["p_group_capacity_for_scaling"].frame
-        out["p_inv_group_cap"] = Param(("g", "d"), gcs.with_columns(value=1.0 / pl.col("value"))
-                                       .select("g", "d", "value"))
-    if out["p_group_capacity_for_scaling"] is None and out["p_inv_group_cap"] is not None:
-        ig = out["p_inv_group_cap"].frame
-        out["p_group_capacity_for_scaling"] = Param(("g", "d"), ig.with_columns(value=1.0 / pl.col("value"))
-                                                    .select("g", "d", "value"))
 
     # The capacity-margin groups' peak demand over each period's original timeline (relative_of_peak_demand;
     # preprocess.emit._capacity_margin_peak), MW.
@@ -217,14 +189,13 @@ def _capacity_margin_branch_weight(d) -> Param | None:
 
 
 def has_capacity_margin(d) -> bool:
-    """True when some group has capacity_margin_method absolute or relative_of_peak_demand, the group scaling is populated and
-    the solve has an investment period in dt.
+    """True when some group has capacity_margin_method absolute or relative_of_peak_demand and the solve has
+    an investment period in dt.
 
     A group without a margin value has margin 0 (its capacity must cover its demand); a margin of -inf is no
     requirement in that period (:func:`capacity_margin_rows`).  A solve without investment periods (dispatch) and
     a roll of a rolling solve (which builds no investment) have no capacity margin."""
-    return (_has_rows(getattr(d, "groupCapacityMargin", None)) and d.p_inv_group_cap is not None
-            and capacity_margin_rows(d) is not None)
+    return _has_rows(getattr(d, "groupCapacityMargin", None)) and capacity_margin_rows(d) is not None
 
 
 def has_inertia(d) -> bool:
@@ -243,8 +214,7 @@ def has_non_sync(d) -> bool:
     return (_has_rows(getattr(d, "groupNonSync", None))
             and d.group_node is not None
             and d.process_source_sink is not None and d.p_unitsize is not None
-            and d.p_step_duration is not None and d.p_inv_group_cap is not None
-            and non_sync_rows(d).height > 0)
+            and d.p_step_duration is not None and non_sync_rows(d).height > 0)
 
 
 def non_sync_rows(d) -> pl.DataFrame:
@@ -273,8 +243,7 @@ def add_variables(b: _Build) -> None:
     #   D_inv = period_invest ∩ periods of dt: the solve's investment periods and, in a stochastic fan, the
     #   forecast branch periods of those anchors (a period label has no dt); one slack per forecast.  D_inv = ∅ in
     #   a roll of a rolling solve: a roll builds no investment, so it has no capacity margin
-    # Capacity margin shortfall of group g in period d, as a fraction of
-    # group_capacity_for_scaling: MW = vq_capacity_margin · group_capacity_for_scaling[g,d].
+    # Capacity margin shortfall of group g in period d, MW.
     if b.has_capacity_margin:
         b.vq_capacity_margin = m.add_var("vq_capacity_margin", ("g", "d"), capacity_margin_rows(d), lower=0.0)
 
@@ -309,8 +278,7 @@ def add_variables(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # vq_non_synchronous[g,d,t] ≥ 0   ∀ (g,d,t) ∈ non_sync_rows = groupNonSync × dt, without the steps whose
     #   non_synchronous_limit is inf (no limit there)
-    # Non-synchronous infeed of group g above its allowed share, as a
-    # fraction of group_capacity_for_scaling: MW = vq_non_synchronous · group_capacity_for_scaling[g,d].
+    # Non-synchronous infeed of group g above its allowed share, MW.
     if b.has_non_sync:
         idx = non_sync_rows(d)
         steps = _row_steps(b, "non_sync", idx)
@@ -655,7 +623,7 @@ def resolve_capacity_margin(d) -> None:
         P[g,d] = pdGroup_peak_demand (preprocess.emit._capacity_margin_peak): the peak demand of N(g) over the
                  period's original timeline
 
-    The row, the group scaling, the Benders split and the outputs then read one MW value whatever the method.  A
+    The row, the Benders split and the outputs then read one MW value whatever the method.  A
     relative_of_peak_demand group whose share is positive but whose peak is 0 (no demand) gets a warning: its margin is 0.
     Rows of 0 are dropped (margin 0).  A share of -inf gives the margin -inf (no requirement in that period,
     :func:`capacity_margin_rows`), whatever the peak.  Idempotent: a group's rows are replaced, not added to.  A roll
@@ -714,26 +682,25 @@ def _eq_capacity_margin(b: _Build) -> None:
     from flextool.engine import _behaviour_changes
 
     _behaviour_changes.notice("capacity_margin_counts_by_flow", "groups", _names(gcm, "g"))
-    invc = d.p_inv_group_cap
     p_us = d.p_unitsize
     exist_cnt = b.cap.existing_count_p
 
     # ─── EQ. ─── capacityMargin ──────────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(p,s,k) ∈ K(g)} (Σ_{d′} v_invest_p[p,d′] − Σ_{d′} v_divest_p[p,d′]) · unitsize[p] · κ[g,p,s,k,d,t] · icap[g,d]
-    #   + Σ_{n ∈ N(g)} B¬FV[g,n,d,t] · icap[g,d]
-    #   − Σ_{n ∈ N(g)} vq_state_down[n,d,t] · icap[g,d]
-    #   − Σ_{s ∈ S(g)} v_capacity_margin_slack_energy[s,d] / Δt[d,t] · icap[g,d]
+    # Σ_{(p,s,k) ∈ K(g)} (Σ_{d′} v_invest_p[p,d′] − Σ_{d′} v_divest_p[p,d′]) · unitsize[p] · κ[g,p,s,k,d,t]
+    #   + Σ_{n ∈ N(g)} B¬FV[g,n,d,t]
+    #   − Σ_{n ∈ N(g)} vq_state_down[n,d,t]
+    #   − Σ_{s ∈ S(g)} v_capacity_margin_slack_energy[s,d] / Δt[d,t]
     #   + vq_capacity_margin[g,d]
-    #   ≥ (M[g,d] + Σ_{n ∈ N(g)} demand[n,d,t]) · icap[g,d]
-    #     − Σ_{(p,s,k) ∈ K(g)} existing_count[p,d] · unitsize[p] · κ[g,p,s,k,d,t] · icap[g,d]
+    #   ≥ M[g,d] + Σ_{n ∈ N(g)} demand[n,d,t]
+    #     − Σ_{(p,s,k) ∈ K(g)} existing_count[p,d] · unitsize[p] · κ[g,p,s,k,d,t]
     #   ∀ (g,d) ∈ capacity_margin_rows, (d,t) ∈ dt
     #   capacity_margin_rows = groupCapacityMargin × D_inv without the (g,d) whose margin is −inf (no requirement)
     #   groupCapacityMargin = groups with capacity_margin_method absolute or relative_of_peak_demand
     #   D_inv = period_invest ∩ periods of dt (investment periods of the solve; a period label has no dt, so a
     #   fan contributes its forecast branch periods, one row per forecast); a solve without investment periods and
     #   a roll of a rolling solve (it builds no investment) have no capacity margin
-    #   N(g) = nodes of g in nodeBalance without a storage state;  icap = inv_group_cap = 1 / group_capacity_for_scaling
+    #   N(g) = nodes of g in nodeBalance without a storage state
     #   F(g), V(g) = the unit output arcs into N(g) that count at capacity (capacity_margin_counted_arcs): not of a
     #   storage-backed unit (an input from a storage-state node, Σ input_share_max of its other inputs < 1), not of
     #   a unit with an input from N(g), not conversion_flow_coeff 0; V(g) those with an upper_limit or fixed profile
@@ -768,7 +735,6 @@ def _eq_capacity_margin(b: _Build) -> None:
     # demand behind them cannot lower it: unserved energy (q_up) leaves the row unchanged where counted capacity
     # served it, and is priced once, by penalty_up.  Units fed from fuel or commodity nodes count at capacity: the
     # fuel is assumed to last through the peak.  Existing capacity is a constant and moves to the right-hand side.
-    # The row is scaled by icap, which makes the slack a fraction of group_capacity_for_scaling.
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     # Row rule (coarse steps): a group whose flow members (the processes of B¬FV) are all coarse processes gets one
@@ -788,15 +754,14 @@ def _eq_capacity_margin(b: _Build) -> None:
     if arcs is not None:
         invest, divest = _invest_change(b, arcs, "cap_margin")
         if invest is not None:
-            lhs["cap_invest"] = Sum(Where(invest, arcs) * p_us * kappa * invc, over=("p", "source", "sink"))
+            lhs["cap_invest"] = Sum(Where(invest, arcs) * p_us * kappa, over=("p", "source", "sink"))
         if divest is not None:
-            lhs["cap_divest"] = Sum(-(Where(divest, arcs) * p_us * kappa * invc), over=("p", "source", "sink"))
+            lhs["cap_divest"] = Sum(-(Where(divest, arcs) * p_us * kappa), over=("p", "source", "sink"))
         ex = pl.DataFrame() if exist_cnt is None else (
               arcs.join(exist_cnt.frame.rename({"value": "exist"}), on="p", how="inner")
               .join(p_us.frame.rename({"value": "us"}), on="p", how="inner")
               .join(kappa.frame.rename({"value": "kappa"}), on=["g", "p", "source", "sink", "d"], how="inner")
-              .join(invc.frame.rename({"value": "inv"}), on=["g", "d"], how="inner")
-              .with_columns(value=-(pl.col("exist") * pl.col("us") * pl.col("kappa") * pl.col("inv")))
+              .with_columns(value=-(pl.col("exist") * pl.col("us") * pl.col("kappa")))
               # Fixed summation order over the arcs (the joins leave row order unspecified).
               .sort("g", "d", "t", "p", "source", "sink")
               .group_by(["g", "d", "t"], maintain_order=True).agg(pl.col("value").sum())
@@ -808,20 +773,19 @@ def _eq_capacity_margin(b: _Build) -> None:
         exclude = _excluded_arcs(d, gn, arcs)
         flows = _balance_terms.balance_flow_terms(b, nodes=gn, group_nodes=gn, exclude_arcs=exclude, per_step=True)
         for key, term in flows.items():
-            lhs[f"flow_{key}"] = Sum(term, over=("n",)) * invc
+            lhs[f"flow_{key}"] = Sum(term, over=("n",))
         if getattr(b, "vq_state_down", None) is not None:
-            lhs["dump_neg"] = -(Sum(Where(b.vq_state_down, gn), over=("n",)) * invc)
+            lhs["dump_neg"] = -Sum(Where(b.vq_state_down, gn), over=("n",))
     slack_energy = _slack_energy_term(b, dt_inv)
     if slack_energy is not None:
-        lhs["storage_slack_neg"] = -(slack_energy * invc)
+        lhs["storage_slack_neg"] = -slack_energy
 
     if d.pdGroup_capacity_margin is not None:
-        rhs["floor"] = drop_no_limit_rows(d.pdGroup_capacity_margin, "lower") * invc
+        rhs["floor"] = drop_no_limit_rows(d.pdGroup_capacity_margin, "lower")
     inflow_per = getattr(d, "pdtNodeInflow_per_step", None)
     if inflow_per is not None and gn is not None:
         rhs_inflow = (join_aligned(gn, inflow_per.frame.rename({"value": "inflow"}), on="n", how="inner")
-                      .join(invc.frame.rename({"value": "inv"}), on=["g", "d"], how="inner")
-                      .with_columns(value=-pl.col("inflow") * pl.col("inv"))
+                      .with_columns(value=-pl.col("inflow"))
                       .sort("g", "d", "t", "n")  # fixed summation order over the nodes
                       .group_by(["g", "d", "t"], maintain_order=True).agg(pl.col("value").sum())
                       .select("g", "d", "t", "value"))
@@ -1080,7 +1044,6 @@ def _eq_non_sync(b: _Build) -> None:
     d = b.d
     pss = d.process_source_sink
     p_us = d.p_unitsize
-    invc = d.p_inv_group_cap
     pgns_all = d.pdtGroup_non_synchronous_limit           # authored values, zeros included
     # The coefficients read the nonzero finite values only (a 0 limit adds no right-hand-side term; an inf limit
     # has no row, non_sync_rows).
@@ -1097,11 +1060,11 @@ def _eq_non_sync(b: _Build) -> None:
 
     # ─── EQ. ─── non_sync_constraint ─────────────────────────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Σ_{(p,s,k) ∈ in_ns(g)} v_flow[p,s,k,d,t] · unitsize[p] · Δt[d,t] · icap[g,d]
-    #   + Σ_{(p,s,k) ∈ back_in_ns(g)} v_flow_back[p,s,k,d,t] · unitsize[p] · σ[p,d,t] · Δt[d,t] · icap[g,d]
-    #   + Σ_{n ∈ N(g)} positive_inflow[n,d,t] · icap[g,d]
+    # Σ_{(p,s,k) ∈ in_ns(g)} v_flow[p,s,k,d,t] · unitsize[p] · Δt[d,t]
+    #   + Σ_{(p,s,k) ∈ back_in_ns(g)} v_flow_back[p,s,k,d,t] · unitsize[p] · σ[p,d,t] · Δt[d,t]
+    #   + Σ_{n ∈ N(g)} positive_inflow[n,d,t]
     #   − vq_non_synchronous[g,d,t] · Δt[d,t]
-    #   ≤ ns_limit[g,d,t] · icap[g,d] · ( Σ_{(p,s,k) ∈ out_noEff(g)} v_flow[p,s,k,d,t] · unitsize[p] · Δt[d,t]
+    #   ≤ ns_limit[g,d,t] · ( Σ_{(p,s,k) ∈ out_noEff(g)} v_flow[p,s,k,d,t] · unitsize[p] · Δt[d,t]
     #                                 + Σ_{(p,s,k) ∈ out_eff(g)} v_flow[p,s,k,d,t] · slope[p,d,t] · unitsize[p]
     #                                                            · Δt[d,t]
     #                                 + Σ_{(p,s,k) ∈ out_eff(g), p ∈ process_min_load_eff}
@@ -1110,7 +1073,7 @@ def _eq_non_sync(b: _Build) -> None:
     #                                 − Σ_{n ∈ N(g)} negative_inflow[n,d,t] )
     #   ∀ (g,d,t) ∈ non_sync_rows = groupNonSync × dt without the steps whose ns_limit is inf (no limit there)
     #   groupNonSync = groups with has_non_synchronous = yes
-    #   N(g) = nodes of g;  icap = inv_group_cap;  ns_limit = non_synchronous_limit (constant, period, time or
+    #   N(g) = nodes of g;  ns_limit = non_synchronous_limit (constant, period, time or
     #   period + time); a group without any value, and an authored 0, read as 0 (the right-hand side then
     #   vanishes: no non-synchronous infeed without the penalised slack); a time map covers every time step of
     #   the solve (a gap is an input error)
@@ -1129,8 +1092,8 @@ def _eq_non_sync(b: _Build) -> None:
     # real demand (an energy margin does not count); the excess is penalised.
     # Flows between nodes of the group are neither (inside).  The reverse flow
     # of a one-variable / DC arc arrives at the arc's source (× slope on an arc
-    # of process_source_sink_eff) and leaves its sink, as in nodeBalance_eq.  The slack has no icap, which makes
-    # it a fraction of group_capacity_for_scaling.  slope already holds the
+    # of process_source_sink_eff) and leaves its sink, as in nodeBalance_eq.  The slack is in MW (× Δt to
+    # energy).  slope already holds the
     # sink/source coefficient ratio of multi-arc processes.
     # Row rule (coarse steps): a group whose processes are all coarse gets one row per coarse step,
     # non_sync_constraint_coarse = the row's Δt-weighted mean over the step (_coarse_flows.add_cstr), on one slack
@@ -1140,25 +1103,24 @@ def _eq_non_sync(b: _Build) -> None:
     if sink_ns is not None and sink_ns.height > 0 and b.v_flow is not None:
         pss_in_g = _not_inside(_arcs_at_group(pss.join(sink_ns, on=["p", "sink"], how="inner"), "sink", gn_in_gns))
         if pss_in_g.height > 0:
-            lhs["incoming_nonSync"] = Sum(Where(b.v_flow, pss_in_g) * p_us * d.p_step_duration * invc,
+            lhs["incoming_nonSync"] = Sum(Where(b.v_flow, pss_in_g) * p_us * d.p_step_duration,
                                           over=("p", "source", "sink"))
     back = b.twoway1var_arcs if (b.v_flow_back is not None and _has_rows(b.twoway1var_arcs)) else None
     if back is not None and sink_ns is not None and sink_ns.height > 0:
         back_in = _not_inside(_arcs_at_group(back.join(sink_ns.rename({"sink": "source"}), on=["p", "source"],
                                                        how="inner"), "source", gn_in_gns))
         sloped, plain = _dc_power_flow.back_in_split(back_in, d)
-        terms = ([Sum(Where(b.v_flow_back, sloped) * d.p_slope * p_us * d.p_step_duration * invc,
+        terms = ([Sum(Where(b.v_flow_back, sloped) * d.p_slope * p_us * d.p_step_duration,
                       over=("p", "source", "sink"))] if sloped is not None else [])
         if plain.height > 0:
-            terms.append(Sum(Where(b.v_flow_back, plain) * p_us * d.p_step_duration * invc,
+            terms.append(Sum(Where(b.v_flow_back, plain) * p_us * d.p_step_duration,
                              over=("p", "source", "sink")))
         if terms:
             lhs["incoming_nonSync_back"] = terms[0] if len(terms) == 1 else terms[0] + terms[1]
     p_pos = d.p_positive_inflow
     if p_pos is not None and gn_in_gns.height > 0:
         exo_in = (gn_in_gns.join(p_pos.frame.rename({"value": "v"}), on="n", how="inner")
-                  .join(invc.frame.rename({"value": "iv"}), on=["g", "d"], how="inner")
-                  .with_columns(value=pl.col("v") * pl.col("iv"))
+                  .with_columns(value=pl.col("v"))
                   .sort("g", "d", "t", "n")  # fixed summation order over the nodes
                   .group_by(["g", "d", "t"], maintain_order=True).agg(pl.col("value").sum())
                   .select("g", "d", "t", "value"))
@@ -1170,7 +1132,7 @@ def _eq_non_sync(b: _Build) -> None:
     has_out_factor = pgns is not None
 
     def out_factor(arcs: pl.DataFrame) -> Param:
-        # unitsize · Δt · ns_limit · icap, with unitsize first narrowed to the arcs' processes: the term's inner
+        # unitsize · Δt · ns_limit, with unitsize first narrowed to the arcs' processes: the term's inner
         # join with the variable keeps only those, and the unnarrowed product is a (p, d, t, g) cross join over
         # every process.  Same cells, same multiplication order, so the coefficients are unchanged.  The keys
         # take unitsize's dtype (never the reverse), so the product's join dtypes stay as they were.
@@ -1179,7 +1141,7 @@ def _eq_non_sync(b: _Build) -> None:
         if keys.schema["p"] != p_dtype:
             keys = keys.select(pl.col("p").cast(p_dtype, strict=False)).drop_nulls()
         us = Param(p_us.dims, p_us.frame.join(keys, on="p", how="semi"), name=p_us.name)
-        return us * d.p_step_duration * pgns * invc
+        return us * d.p_step_duration * pgns
     pss_noEff = d.process_source_sink_noEff
     if has_out_factor and pss_noEff is not None and pss_noEff.height > 0 and b.v_flow is not None:
         out_noEff = _not_inside(_arcs_at_group(pss_noEff, "source", gn_in_gns))
@@ -1215,9 +1177,8 @@ def _eq_non_sync(b: _Build) -> None:
         # The limit keeps its authored dims ⊆ (g, d, t): promoted onto the solve's (d, t) for the eager join.
         lim = promote_param_to_dt(pgns, d.dt).rename({"value": "lim"}).collect()
         exo_out = (gn_in_gns.join(p_neg.frame.rename({"value": "v"}), on="n", how="inner")
-                   .join(invc.frame.rename({"value": "iv"}), on=["g", "d"], how="inner")
                    .join(lim.select("g", "d", "t", "lim"), on=["g", "d", "t"], how="inner")
-                   .with_columns(value=-pl.col("v") * pl.col("iv") * pl.col("lim"))
+                   .with_columns(value=-pl.col("v") * pl.col("lim"))
                    .sort("g", "d", "t", "n")  # fixed summation order over the nodes
                    .group_by(["g", "d", "t"], maintain_order=True).agg(pl.col("value").sum())
                    .select("g", "d", "t", "value"))
@@ -1245,12 +1206,12 @@ def objective_terms(b: _Build) -> Expr | None:
     # names: inertia_penalty, non_synchronous_penalty, capacity_margin_penalty
     # ─────────────────────────────────────────────────────────────────────────
     # + Σ_{(g,d,t)} vq_inertia[g,d,t] · inertia_limit[g,d,t] · penalty_inertia[g,d] · w_op[d,t]
-    # + Σ_{(g,d,t)} vq_non_synchronous[g,d,t] · gcs[g,d] · penalty_non_synchronous[g,d] · w_op[d,t]
-    # + Σ_{g ∈ groupCapacityMargin, d ∈ D_inv} vq_capacity_margin[g,d] · gcs[g,d] · penalty_capacity_margin[g,d]
+    # + Σ_{(g,d,t)} vq_non_synchronous[g,d,t] · penalty_non_synchronous[g,d] · w_op[d,t]
+    # + Σ_{g ∈ groupCapacityMargin, d ∈ D_inv} vq_capacity_margin[g,d] · penalty_capacity_margin[g,d]
     #                                                         · inflation_op[d] · bw[d] · 1000
-    #   gcs = group_capacity_for_scaling;  w_op = b.op_factor
+    #   w_op = b.op_factor
     #   bw = pd_branch_weight[d], 1 where it has no row (deterministic and pre-reveal periods)
-    # Each slack is scaled back to physical units (MWs, MW) and priced per hour
+    # The inertia slack is scaled back to MWs; each slack is priced per hour
     # of operation.  The capacity margin is a planning quantity: it is priced
     # once per period, weighted by pd_branch_weight, without step weights, and
     # its penalty is authored in CUR/kW (× 1000 to CUR/MW).  In a stochastic
@@ -1261,14 +1222,11 @@ def objective_terms(b: _Build) -> Expr | None:
     if (b.vq_inertia is not None and d.pdtGroup_inertia_limit is not None
             and d.pdGroup_penalty_inertia is not None):
         pieces.append(Sum(b.vq_inertia * d.pdtGroup_inertia_limit * d.pdGroup_penalty_inertia * b.op_factor))
-    if (b.vq_non_synchronous is not None and d.p_group_capacity_for_scaling is not None
-            and d.pdGroup_penalty_non_synchronous is not None):
-        pieces.append(Sum(b.vq_non_synchronous * d.p_group_capacity_for_scaling
-                          * d.pdGroup_penalty_non_synchronous * b.op_factor))
-    if (b.vq_capacity_margin is not None and d.p_group_capacity_for_scaling is not None
-            and d.pdGroup_penalty_capacity_margin is not None and d.p_inflation_op is not None):
-        cm_cost = (b.vq_capacity_margin * d.p_group_capacity_for_scaling
-                   * d.pdGroup_penalty_capacity_margin * d.p_inflation_op * 1000.0)
+    if b.vq_non_synchronous is not None and d.pdGroup_penalty_non_synchronous is not None:
+        pieces.append(Sum(b.vq_non_synchronous * d.pdGroup_penalty_non_synchronous * b.op_factor))
+    if (b.vq_capacity_margin is not None and d.pdGroup_penalty_capacity_margin is not None
+            and d.p_inflation_op is not None):
+        cm_cost = b.vq_capacity_margin * d.pdGroup_penalty_capacity_margin * d.p_inflation_op * 1000.0
         cm_bw = _capacity_margin_branch_weight(d)
         if cm_bw is not None:
             cm_cost = cm_cost * cm_bw

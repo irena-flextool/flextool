@@ -96,8 +96,6 @@ _REQUIRED_PARAM_ATTRS: tuple[str, ...] = (
     "entity_existing_lines",
     "inflation_factor_operations_yearly",
     "inflation_factor_investment_yearly",
-    "node_capacity_for_scaling",
-    "group_capacity_for_scaling",
     "complete_period_share_of_year",
     "nested_model",
 )

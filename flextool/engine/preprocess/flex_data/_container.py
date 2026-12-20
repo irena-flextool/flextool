@@ -722,9 +722,6 @@ class FlexData:
     p_ed_fixed_cost: Param | None = None         # (e, d)
     p_entity_all_existing: Param | None = None   # (e, d)
 
-    # ─── Slack penalty scaling ────────────────────────────────────────────
-    p_node_capacity_for_scaling: Param | None = None  # (n, d)
-
     # ─── Group-level slack (capacity_margin / inertia / non_sync) ─────────
     groupCapacityMargin: pl.DataFrame | None = None      # (g,)
     groupInertia: pl.DataFrame | None = None             # (g,)
@@ -737,8 +734,6 @@ class FlexData:
     process_source_inertia: pl.DataFrame | None = None   # (p, source)
     process_sink_nonSync: pl.DataFrame | None = None     # (p, sink)
     process_group_inside_nonSync: pl.DataFrame | None = None  # (p, g)
-    p_inv_group_cap: Param | None = None                 # (g, d)
-    p_group_capacity_for_scaling: Param | None = None    # (g, d)
     pdGroup_capacity_margin: Param | None = None         # (g, d) MW: absolute, and relative_of_peak_demand once resolved
     pdGroup_capacity_margin_relative: Param | None = None   # (g, d) share of the peak (relative_of_peak_demand groups)
     pdGroup_peak_demand: Param | None = None             # (g, d) MW: peak demand over the period's timeline

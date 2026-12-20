@@ -274,7 +274,6 @@ _TRACKED_PARAMS = (
     "p_commodity_price",
     "p_step_duration", "p_timestep_weight",
     "p_inflation_op", "p_period_share",
-    "p_node_capacity_for_scaling",
     "p_state_existing_capacity",
 )
 

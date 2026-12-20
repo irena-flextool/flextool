@@ -1,5 +1,5 @@
-"""Extraction of one :class:`VariableSpec` quantity from a solved HiGHS instance (:func:`extract_variable`),
-its parquet (:func:`write_variable_parquet`) and the row-scaler un-scaling.
+"""Extraction of one :class:`VariableSpec` quantity from a solved HiGHS instance (:func:`extract_variable`)
+and its parquet (:func:`write_variable_parquet`).
 
 Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package docstring).
 """
@@ -492,10 +492,6 @@ def write_variable_parquet(
             row_dual=row_dual,
             period_source=spec.period_source,
         )
-    # Agent 9 — row-scaling un-scaling applied at the output boundary.
-    # Item 163: the scaler comes from ``flex_data`` only (no work-folder CSV).
-    if spec.unscale_by is not None:
-        df = _apply_unscale(df, spec.unscale_by, solve_name, flex_data=flex_data)
     if spec.realized_part and realized_shares is not None and not df.empty:
         df = _realized_part(df, realized_shares)
     if file_name is None:
@@ -518,130 +514,3 @@ def _realized_part(df: pd.DataFrame, shares: "Mapping[tuple[str, str, str], floa
     nodes = [str(n) for n in df.columns.get_level_values("node")]
     factor = np.array([[shares.get((c, n, d), 0.0) for c, n in zip(commodities, nodes)] for d in periods])
     return df * factor
-
-
-# ---------------------------------------------------------------------------
-# Row-scaler (Agent 9)
-# ---------------------------------------------------------------------------
-
-
-def _load_row_scaler(
-    kind: str,
-    solve_name: str,
-    *,
-    flex_data: "FlexData | None" = None,
-) -> pd.DataFrame | None:
-    """The sub-solve's ``p_{node,group}_capacity_for_scaling`` Param, from ``flex_data`` only.
-
-    Phase G — prefers ``flex_data.p_{node,group}_capacity_for_scaling``
-    Returns ``None`` when ``flex_data`` is absent or carries no such Param —
-    callers then treat the scaler as 1 everywhere (no-op); this is every
-    fresh run today (Mode A — the DB-level row scaling was removed).
-
-    ``kind`` is ``"node"`` or ``"group"``.
-    """
-    if flex_data is None:
-        return None
-    attr = f"p_{kind}_capacity_for_scaling"
-    param = getattr(flex_data, attr, None)
-    if param is None:
-        return None
-    try:
-        # Param frame: columns (entity, "d", "value").  Pivot to
-        # wide ``(solve, period)``-row × entity-column shape used
-        # downstream.  ``solve`` is the active solve_name.
-        f = param.frame
-        cols = f.columns
-        # Drop value column from the pivot index set.
-        if "value" not in cols:
-            return None
-        entity_col = cols[0]
-        period_col = cols[1]
-        wide = f.pivot(
-            on=entity_col, index=period_col, values="value",
-        )
-        pdf = wide.to_pandas()
-        pdf = pdf.set_index(period_col)
-        pdf.index = pd.MultiIndex.from_tuples(
-            [(str(solve_name), str(p)) for p in pdf.index],
-            names=["solve", "period"],
-        )
-        pdf = pdf.apply(pd.to_numeric, errors="coerce")
-        return pdf
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _apply_unscale(
-    df: pd.DataFrame,
-    unscale_by: str,
-    solve_name: str,
-    *,
-    flex_data: "FlexData | None" = None,
-) -> pd.DataFrame:
-    """Multiply *df* by the row scaler identified by *unscale_by*.
-
-    Handles two scaler kinds, both sourced from ``flex_data`` (item 163 —
-    no work-folder CSV):
-
-    * ``"node_cap"`` — ``flex_data.p_node_capacity_for_scaling``, keyed
-      by (period, node).  ``df`` row index is ``(solve, period[, time])``
-      and columns are node names; we broadcast the period row of the
-      scaler across the time dimension.
-    * ``"group_cap"`` — ``flex_data.p_group_capacity_for_scaling``, keyed
-      by (period, group).  Columns = group names.  Same
-      period-broadcast for time-indexed frames; for the no-t case (only
-      ``vq_capacity_margin`` today) the row index is just ``(solve,
-      period)`` and the element-wise multiply aligns directly.
-
-    A missing Param / unknown columns / Mode A (scaler = 1) all collapse to
-    a safe no-op: rows without a matching scaler are unchanged.
-    """
-    if df.empty or df.shape[1] == 0:
-        return df
-    kind = {"node_cap": "node", "group_cap": "group"}.get(unscale_by)
-    if kind is None:
-        return df
-    scaler = _load_row_scaler(kind, solve_name, flex_data=flex_data)
-    if scaler is None or scaler.empty:
-        return df
-
-    # Re-key the scaler by period alone (drop the solve level — we already
-    # filtered on solve_name).  Columns = entity.
-    scaler_by_period = scaler.droplevel("solve") if "solve" in (scaler.index.names or []) else scaler
-
-    # Build an aligned multiplier with the same shape as ``df``.
-    # 1) Keep only columns of ``scaler_by_period`` that appear in ``df``.
-    #    Data column name is the entity — for MultiIndex column frames
-    #    the first level holds the entity name used in the CSV header.
-    entity_level = 0  # col_names[0] by construction for unscaled slacks
-    if isinstance(df.columns, pd.MultiIndex):
-        entity_names = df.columns.get_level_values(entity_level).astype(str).tolist()
-    else:
-        entity_names = df.columns.astype(str).tolist()
-    present = [e for e in entity_names if e in scaler_by_period.columns]
-    if not present:
-        return df
-
-    # 2) For each row of ``df``, fetch the scaler row for that period.
-    #    Rows whose period has no scaler row get multiplier = 1
-    #    (no-op).  Time-indexed df: broadcast the same period row across
-    #    all timesteps of that period.
-    if isinstance(df.index, pd.MultiIndex) and "period" in (df.index.names or []):
-        periods = df.index.get_level_values("period").astype(str)
-    else:
-        # Shouldn't happen for un-scaled slacks (all have period at least),
-        # but guard for the no-period edge.
-        return df
-
-    # Construct the multiplier frame: same rows as df, columns = entity_names
-    # order.  Use reindex on scaler_by_period to align columns → NaN for
-    # missing entities → fill with 1 so they remain unchanged.
-    mult = scaler_by_period.reindex(columns=entity_names).astype(float)
-    mult = mult.reindex(periods.astype(str)).fillna(1.0)
-    mult.index = df.index
-    # Preserve the df column index (could be MultiIndex); numpy-level
-    # multiply keeps the dtype and index.
-    mult.columns = df.columns
-
-    return df * mult

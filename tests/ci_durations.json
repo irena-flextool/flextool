@@ -169,7 +169,6 @@
  "tests/engine/perturbation/test_perturb_co2_price_scales_co2_term.py": 4.5,
  "tests/engine/perturbation/test_perturb_existing_fixed_cost_constant_offset.py": 1.0,
  "tests/engine/perturbation/test_perturb_inflation_op_scales_all_dispatch_costs.py": 0.8,
- "tests/engine/perturbation/test_perturb_node_capacity_for_scaling_scales_slack_penalty.py": 1.0,
  "tests/engine/perturbation/test_perturb_penalty_up_scales_slack.py": 5.8,
  "tests/engine/perturbation/test_perturb_period_share_inversely_scales.py": 1.2,
  "tests/engine/perturbation/test_perturb_startup_cost_scales_starts_term.py": 3.2,

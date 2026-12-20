@@ -50,9 +50,9 @@ def _run(reserve_cols=None, q_reserve=None, scale=None, penalty=None):
         timestep_weight=pd.Series([0.5, 1.5], index=STEPS),
         complete_period_share_of_year=pd.Series(2.0 / 8760.0, index=pd.Index(["p1"], name="period")),
         entity_unitsize=pd.Series(dtype=float, index=pd.Index([], name="process")),
-        node_capacity_for_scaling=one, node_penalty_up=one, node_penalty_down=one,
+        node_penalty_up=one, node_penalty_down=one,
         group_inertia_limit=_frame(["g"], (1.0, 1.0)),
-        group_penalty_inertia=g1, group_capacity_for_scaling=g1, group_penalty_non_synchronous=g1,
+        group_penalty_inertia=g1, group_penalty_non_synchronous=g1,
         group_penalty_capacity_margin=g1,
         inflation_factor_operations_yearly=pd.Series(1.0, index=pd.Index(["p1"], name="period")),
         reserve_upDown_group_shortfall_scale=(scale if scale is not None

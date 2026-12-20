@@ -841,24 +841,6 @@ def read_parameters(
         flex_data.p_inflation_op, solve_name=solve_name,
     )
 
-    # node_capacity_for_scaling / group_capacity_for_scaling.
-    # Densify nodes for downstream slack-scaling lookups in
-    # ``out_node.py`` / ``calc_slacks.py``.
-    # The slack vars span ``nodeBalance ∪ nodeBalancePeriod`` (period nodes
-    # also carry ``vq_state_up/down``), so the densify universe covers both.
-    from flextool.process_outputs.read_sets import balance_nodes
-
-    nodes_universe = balance_nodes(flex_data)
-    p.node_capacity_for_scaling = _pdX_per_entity(
-        flex_data.p_node_capacity_for_scaling, solve_name=solve_name,
-        entity_dim="n", col_name="node", flex_data=flex_data,
-        densify_entities=nodes_universe,
-    )
-    p.group_capacity_for_scaling = _pdX_per_entity(
-        flex_data.p_group_capacity_for_scaling, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-
     # complete_period_share_of_year — Series((solve, period)).
     p.complete_period_share_of_year = _pd_series_solve_period(
         flex_data.p_period_share, solve_name=solve_name,

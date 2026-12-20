@@ -69,7 +69,6 @@ from flextool.engine.preprocess.flex_data._load_features import (
     _load_fixed_cost,
     _load_indirect,
     _load_invest,
-    _load_node_capacity_for_scaling,
     _load_period_invest,
     _load_profiles,
     _load_roll_period_whole,
@@ -476,8 +475,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
         varcost = _load_varcost(sd, proc["pss"], provider=provider)
         _load_mem("load_varcost_end", "load_flextool: varcost loaded")
         fixed_cost = _load_fixed_cost(sd, provider=provider)
-        capacity_for_scaling = _load_node_capacity_for_scaling(sd, nb, nbp,
-                                                                provider=provider)
 
         # ─── Storage (nodeState + binding methods + dtttdt + node-balance source-side flows)
         storage = _load_storage(inp, sd, dt, nb, nbp,
@@ -655,7 +652,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             **storage,
             **varcost,
             **fixed_cost,
-            **capacity_for_scaling,
             **group_slack,
             **reserve_data,
             **ci_data,

@@ -185,10 +185,10 @@ VARIABLE_FAMILIES: dict[str, VarFamily] = {
     # flextool/engine/model/_commodity_ladder.py add_variables
     "v_trade": VarFamily(QuantityType.DIMENSIONLESS, multiplier_param="unitsize"),
 
-    # ── Group-level slacks.  Not physical quantities: each slack is a fraction of its row's requirement, with
-    # that requirement (MW, MWs) as its coefficient, or 1 in a row pre-normalised by inv_group_cap.  The type is
-    # the row's own type, so in a row of the same type the row and column factors cancel and the entry keeps its
-    # raw value.  Re-typing them DIMENSIONLESS was equal or worse in every fixture measured (bug review §26).
+    # ── Group-level slacks: the capacity-margin and non-synchronous slacks are in MW (coefficient 1, or Δt in the
+    # energy row); the inertia slack is a fraction of its row's requirement (MWs), with that requirement as its
+    # coefficient.  The type is the row's own type, so in a row of the same type the row and column factors cancel
+    # and the entry keeps its raw value.  Re-typing them DIMENSIONLESS was equal or worse in every fixture measured (bug review §26).
     # flextool/engine/model/_group_slack.py add_variables
     "vq_capacity_margin": VarFamily(QuantityType.POWER),
     # flextool/engine/model/_group_slack.py add_variables: the slack energy of a storage node feeding a

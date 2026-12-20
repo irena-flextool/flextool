@@ -61,7 +61,6 @@ def _case(steps, inflow, potential, flow, weight, *, extra_node=None, periods=No
         complete_period_share_of_year=pd.Series([shares[d] for d in period_index], index=period_index),
         years_represented_d=pd.Series([years[d] for d in period_index], index=period_index),
         step_duration=pd.Series(1.0, index=dt),
-        node_capacity_for_scaling=pd.Series({"n": 1.0}),
     )
     r = types.SimpleNamespace(
         flow_dt=pd.DataFrame({c: flow_data[c] for c in flow_cols}, index=dt, dtype=float).set_axis(fcols, axis=1),
@@ -158,7 +157,6 @@ def test_loss_of_load_counts_only_the_group_nodes():
     '1. Loss of load' 2, 0 MWh (1-h steps); excess load: m 1, 1 outside, n 0, 3 → 0, 3."""
     par, s, v, r = _case(["t1", "t2"], [100, 50], [90, 70], [80, 30], [1, 1])
     s.node_balance = ["n", "m"]
-    par.node_capacity_for_scaling = pd.Series({"n": 1.0, "m": 1.0})
     dt = par.node_inflow.index
     v.q_state_up = pd.DataFrame({"n": [2.0, 0.0], "m": [7.0, 9.0]}, index=dt)
     v.q_state_down = pd.DataFrame({"n": [0.0, 3.0], "m": [1.0, 1.0]}, index=dt)

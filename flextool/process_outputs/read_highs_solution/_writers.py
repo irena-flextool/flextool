@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
 from flextool.process_outputs.read_highs_solution._extract import (
     _logger,
-    _load_row_scaler,
     extract_variable,
 )
 from flextool.process_outputs.read_highs_solution._index import (
@@ -224,34 +223,6 @@ def _wide_to_price(df: "pd.DataFrame", weight: pl.DataFrame, *, sign: float, inv
     return out.astype(float)
 
 
-def _divide_by_row_scaler(
-    df: "pd.DataFrame",
-    *,
-    solve_name: str,
-    flex_data: "FlexData | None",
-) -> "pd.DataFrame":
-    """Divide each ``(period, node)`` cell by ``node_capacity_for_scaling`` (1 for every solve today: the DB-level
-    row scaling was removed, so this is a no-op kept for the parameter's contract)."""
-    if df.empty:
-        return df
-    scaler = _load_row_scaler("node", solve_name, flex_data=flex_data)
-    if scaler is not None and not scaler.empty:
-        scaler_by_period = (
-            scaler.droplevel("solve")
-            if "solve" in (scaler.index.names or [])
-            else scaler
-        )
-        # Align columns to df's node names; missing → 1.
-        node_names = df.columns.astype(str).tolist()
-        mult = scaler_by_period.reindex(columns=node_names).astype(float)
-        periods = df.index.get_level_values("period").astype(str)
-        mult = mult.reindex(periods.astype(str)).fillna(1.0)
-        mult.index = df.index
-        mult.columns = df.columns
-        df = df.div(mult)
-    return df
-
-
 def _long_duals(df: "pd.DataFrame", step_col: str) -> pl.DataFrame:
     """A wide ``(solve, period, time)`` × node dual frame → ``(n, d, <step_col>, dual)`` (Utf8 keys)."""
     if df.empty:
@@ -281,7 +252,6 @@ def write_v_dual_node_balance(
     #              | nodeBalanceCoarse_eq[n,d,b], t ∈ b         σ = +1   (node_coarse_step)
     #              | nodeBalanceBlock_eq[n,d,b],  t ∈ b         σ = +1   (period_block_time)
     #   s = scale_the_objective (live, per solve);   price = null where w = 0
-    #   then ÷ node_capacity_for_scaling[n,d] (1 today)
     # The cost of one more MWh of demand at (n,d,t), in CUR/MWh in the price base of the cost inputs (inflation
     # and the years the period represents removed), not weighted by the timestep weight or by the branch
     # probability.  Definition: :mod:`flextool.engine.output._prices`.
@@ -327,7 +297,6 @@ def write_v_dual_node_balance(
         rows = [(str(d), str(t)) for _s, d, t in df.index]
         wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "t"]), columns=nodes)
         out = pd.DataFrame(wide.to_numpy(dtype=float), index=df.index, columns=pd.Index(nodes, name="node"))
-        out = _divide_by_row_scaler(out, solve_name=solve_name, flex_data=flex_data)
     else:
         out = df
 

@@ -32,7 +32,7 @@ Modules (this package re-exports the public names; private helpers are imported 
 * ``_existing_capacity`` — existing counts and capacity, :func:`apply_derived_d`; ``_invest_sets`` — the
   investment sets and ``p_entity_max_units``; ``_invest_apply`` — the recourse anchor scope,
   :func:`apply_derived_c` and :func:`apply_synthetic_invest_sets`.
-* ``_lookbacks`` — minimum up / down time; ``_scaling_inflow`` — groups, row scaling and inflow; ``_reserves``
+* ``_lookbacks`` — minimum up / down time; ``_scaling_inflow`` — groups and inflow; ``_reserves``
   — reserve activity and ``prundt``; ``_delay`` — unit delays.
 * ``_active_steps``, ``_dtttdt``, ``_storage`` — Γ.3.E storage block algebra, :func:`apply_derived_e`.
 * ``_handoff_state`` — the rolling-handoff investment state, :func:`apply_derived_f`; ``_ladder`` — the commodity
@@ -117,9 +117,6 @@ from flextool.engine.preprocess.params._derived._lookbacks import (
 )
 from flextool.engine.preprocess.params._derived._scaling_inflow import (
     process_group_inside_nonSync_from_flex,
-    p_group_capacity_for_scaling_from_source,
-    p_inv_group_cap_from_source,
-    p_node_capacity_for_scaling_from_source,
     p_positive_inflow_from_inflow,
     p_negative_inflow_from_inflow,
     real_inflow,
@@ -221,9 +218,6 @@ __all__ = [
     "pdt_downtime_set_from_lookback",
     "online_mintime_carry_from_source",
     "process_group_inside_nonSync_from_flex",
-    "p_group_capacity_for_scaling_from_source",
-    "p_inv_group_cap_from_source",
-    "p_node_capacity_for_scaling_from_source",
     "p_positive_inflow_from_inflow",
     "p_negative_inflow_from_inflow",
     "real_inflow",

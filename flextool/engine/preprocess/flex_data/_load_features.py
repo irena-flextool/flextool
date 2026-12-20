@@ -620,38 +620,6 @@ def _load_fixed_cost(sd: Path,
     )
 
 
-def _load_node_capacity_for_scaling(sd: Path,
-                                     nb: pl.DataFrame,
-                                     nbp: pl.DataFrame | None = None,
-                                     *,
-                                     provider: "object | None" = None) -> dict:
-    """Load node_capacity_for_scaling[n, d] for slack-penalty scaling."""
-    blank = dict(p_node_capacity_for_scaling=None)
-    f = sd / "node_capacity_for_scaling.csv"
-    if not _provider_has(provider, "solve_data/node_capacity_for_scaling", f):
-        return blank
-    df = _provider_read(provider, "solve_data/node_capacity_for_scaling", f)
-    if df.height == 0:
-        return blank
-    df = df.pipe(rename_to_axis, {"node": "n", "period": "d"}) \
-           .with_columns(value=pl.col("value").cast(pl.Float64, strict=False).fill_null(0.0))
-    # Restrict to nodes carrying slack vars to avoid spurious rows.  The
-    # slack vars span ``nodeBalance ∪ nodeBalancePeriod`` (period nodes
-    # also carry ``vq_state_up/down``), so the restriction set is their
-    # dtype-safe union.  When ``nbp`` is None/empty the union collapses to
-    # exactly ``nb`` (no reorder/dup) → byte-identical legacy behavior.
-    if nb is not None and nb.height > 0:
-        nodes_restrict = nb
-        if nbp is not None and nbp.height > 0:
-            nodes_restrict = (pl.concat([nb.select("n"), nbp.select("n")])
-                                .unique()
-                                .select("n"))
-        df = df.join(nodes_restrict, on="n", how="inner")
-    if df.height == 0:
-        return blank
-    return dict(p_node_capacity_for_scaling=Param(("n", "d"), df.select("n", "d", "value")))
-
-
 def _load_cumulative_invest(inp: Path, sd: Path, dt: pl.DataFrame,
                               *,
                               provider: "object | None" = None) -> dict:

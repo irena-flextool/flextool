@@ -101,7 +101,6 @@ _GROUP_FEATURE_SET_FIELDS: tuple[str, ...] = (
 #: Group-feature PARAM fields (``g`` dimension) filtered alongside
 #: the set fields when partitioning feature groups to the master.
 _GROUP_FEATURE_PARAM_FIELDS: tuple[str, ...] = (
-    "p_inv_group_cap", "p_group_capacity_for_scaling",
     "pdGroup_capacity_margin",
     "pdtReserve_upDown_group_reservation", "p_reserve_upDown_group_penalty_reserve",
     "p_reserve_upDown_group_reserve_duration", "p_reserve_upDown_group_increase_reserve_ratio",

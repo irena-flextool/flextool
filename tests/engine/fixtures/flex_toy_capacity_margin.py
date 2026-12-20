@@ -4,7 +4,7 @@ A slack-only producerless scenario with one group, one node, and a
 non-trivial ``pdGroup_capacity_margin`` floor.  The capacity-margin
 constraint cannot be met by any producer (there are none), so the
 ``vq_capacity_margin`` slack absorbs the entire shortfall and is priced
-at ``penalty_capacity_margin × group_capacity_for_scaling × inflation_op``
+at ``penalty_capacity_margin × inflation_op × 1000``
 (period-only, no step_duration / timestep_weight / period_share — see
 ``audit/objective_audit.md`` §9.3 and ``flextool/engine/model/_group_slack.py``
 ``objective_terms``).
@@ -12,7 +12,7 @@ at ``penalty_capacity_margin × group_capacity_for_scaling × inflation_op``
 Topology
 --------
 * 1 group ``g``; 1 node ``n`` in ``nodeBalance``; 0 processes.
-* ``group_node = {(g, n)}``; ``p_group_capacity_for_scaling[g, p2020] = 1.0``.
+* ``group_node = {(g, n)}``.
 * ``pdGroup_capacity_margin[g, p2020] = 100`` MW;
   ``pdGroup_penalty_capacity_margin[g, p2020] = 1e6`` €/MW.
 * 2 timesteps with positive inflow ``+10`` MW each — feeds the
@@ -21,16 +21,16 @@ Topology
 Closed-form expected obj
 ------------------------
 The capacity_margin constraint (per (g, d, t)) is:
-    vq_capacity_margin[g,d] * 1.0  >=  100 * 1.0  -  10 * 1.0
-                                    =  90  MW
-(the inv_group_cap = 1.0 cancellation; producer LHS empty.)
+    vq_capacity_margin[g,d]  >=  100  -  10
+                             =  90  MW
+(producer LHS empty.)
 
 Both timesteps yield the same RHS, so vq_capacity_margin = 90.
 
 Slack-penalty obj (capacity_margin term, period-only):
-    obj_cap = 90 * group_capacity_for_scaling * penalty_cap * inflation_op
-            = 90 * 1.0 * 1e6 * 1.0
-            = 9.0e7
+    obj_cap = 90 * penalty_cap * inflation_op * 1000
+            = 90 * 1e6 * 1.0 * 1000
+            = 9.0e10
 
 Plus the ordinary node-balance slack (positive inflow has no consumer
 so vq_state_down absorbs it):
@@ -39,14 +39,13 @@ so vq_state_down absorbs it):
                                 * inflation_op / period_share
               = 20 (with step_dur=rp_cw=infl=psh=1.0)
 
-Total expected obj = 9.0e7 + 20 = 90_000_020.0.
+Total expected obj = 9.0e10 + 20 = 90_000_000_020.0.
 
 Why this toy matters
 --------------------
 The merge-step-5 capacity_margin parity test would have been *trivial*
 to debug here: any wrong factor on the slack term, any wrong sign on
-the inflow contribution, or a missing ``inv_group_cap`` cancellation
-would fail this 6-line closed-form assertion.
+the inflow contribution would fail this 6-line closed-form assertion.
 """
 from __future__ import annotations
 
@@ -89,10 +88,6 @@ def data() -> FlexData:
         pl.DataFrame({"g": ["g"], "d": ["p2020"], "value": [100.0]}))
     pdGroup_penalty_capacity_margin = Param(("g", "d"),
         pl.DataFrame({"g": ["g"], "d": ["p2020"], "value": [1.0e6]}))
-    p_group_capacity_for_scaling = Param(("g", "d"),
-        pl.DataFrame({"g": ["g"], "d": ["p2020"], "value": [1.0]}))
-    p_inv_group_cap = Param(("g", "d"),
-        pl.DataFrame({"g": ["g"], "d": ["p2020"], "value": [1.0]}))
 
     # pdtNodeInflow_per_step = inflow / step_duration.  Same as p_inflow
     # because step_duration=1.0 here.  Required on RHS of capacityMargin.
@@ -118,8 +113,6 @@ def data() -> FlexData:
         group_node=group_node,
         pdGroup_capacity_margin=pdGroup_capacity_margin,
         pdGroup_penalty_capacity_margin=pdGroup_penalty_capacity_margin,
-        p_group_capacity_for_scaling=p_group_capacity_for_scaling,
-        p_inv_group_cap=p_inv_group_cap,
         pdtNodeInflow_per_step=pdtNodeInflow_per_step,
     )
 
@@ -127,8 +120,7 @@ def data() -> FlexData:
 def expected_obj() -> float:
     """Closed-form predicted objective.
 
-    obj_cap = vq_cap (=90) × p_group_capacity_for_scaling (=1.0)
-                × penalty_cap (=1e6) × inflation_op (=1.0) × 1000
+    obj_cap = vq_cap (=90) × penalty_cap (=1e6) × inflation_op (=1.0) × 1000
             = 9.0e10
     The × 1000 is the CUR/kW → CUR/MW unit conversion applied in
     ``_group_slack.objective_terms`` (BUG A4 fix); mirrors

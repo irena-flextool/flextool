@@ -80,7 +80,7 @@ _BY_NODE: tuple[str, ...] = (
     "storage_use_reference_value", "p_storage_state_reference_value", "p_storage_state_reference_price",
     "node_profile_upper", "node_profile_lower", "node_profile_fixed", "node_profile_priced",
     "p_node_profile_fee_above", "p_node_profile_fee_above_quantity", "p_node_profile_fee_below",
-    "p_node_profile_fee_below_quantity", "p_node_availability", "p_node_capacity_for_scaling", "group_node",
+    "p_node_profile_fee_below_quantity", "p_node_availability", "group_node",
     "p_positive_inflow", "p_negative_inflow", "p_inflow_unmargined", "pdtNodeInflow_per_step",
     "node_dc_power_flow", "node_reference_angle", "cnd_ladder", "cndi_ladder", "cndi_ladder_ann", "cndi_ladder_cum",
 )
@@ -165,7 +165,7 @@ _BY_GROUP: tuple[str, ...] = (
 
 _BY_NODE_GROUP: tuple[str, ...] = (
     # capacity margin, inertia, non-synchronous
-    "groupCapacityMargin", "groupInertia", "groupNonSync", "p_inv_group_cap", "p_group_capacity_for_scaling",
+    "groupCapacityMargin", "groupInertia", "groupNonSync",
     "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_peak_demand",
     "pdGroup_penalty_capacity_margin", "pdtGroup_inertia_limit", "pdGroup_penalty_inertia",
     "pdtGroup_non_synchronous_limit", "pdGroup_penalty_non_synchronous",

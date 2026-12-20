@@ -64,7 +64,6 @@ def _build_inputs(step_duration, *, gen=3.0, load=5.0, inflow=4.0, weight=1.0):
 
     par = SimpleNamespace(
         node_inflow=inflow_df,
-        node_capacity_for_scaling=pd.Series([1.0], index=node_idx),
         step_duration=sd,
         timestep_weight=w,
         complete_period_share_of_year=share,

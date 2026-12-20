@@ -262,7 +262,7 @@ def storage_slack(par, s, v, r, debug):
         columns = [n for n in nodes if n in slack.columns]
         if not columns:
             continue
-        dt = slack[columns].mul(par.node_capacity_for_scaling[columns], axis=1).clip(lower=0)
+        dt = slack[columns].clip(lower=0)
         dt.columns = by_storage(pd.Index(columns, name="node"), s)
         dt = to_storage_unit(dt, s)
         d = annualize_dt_to_d(dt, par.timestep_weight, par.complete_period_share_of_year, par.step_duration,

@@ -88,7 +88,7 @@ def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
 
 def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
     """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes (= the emit derive) and
-    its flow north → west is non-synchronous infeed (+unitsize · Δt · icap = 100) in every row."""
+    its flow north → west is non-synchronous infeed (+unitsize · Δt = 100) in every row."""
     step = list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
     fd = step.flex_data
     sink_ns = _pairs(fd.process_sink_nonSync)
@@ -146,7 +146,7 @@ def test_reverse_flow_out_of_group_is_supply(tmp_path_factory) -> None:
 
 def test_reverse_flow_into_group_is_infeed(tmp_path_factory) -> None:
     """Group {lw}, ll is_DC: the reverse flow le → lw arrives at lw through a DC line, so it is non-synchronous
-    infeed (+200 = unitsize · Δt · icap), and the forward flow lw → le is supply (−100).  Before: no reverse
+    infeed (+200 = unitsize · Δt), and the forward flow lw → le is supply (−100).  Before: no reverse
     term, and the free circulation of the one-variable line hid the infeed (objective 0)."""
     ents, vals = _ns_group("glw", ["lw"], 0.5)
     step = list(_steps(tmp_path_factory, "ns_back_src", ents, vals + [
@@ -232,7 +232,7 @@ def test_two_groups_joined_by_a_line(tmp_path_factory, dc: bool) -> None:
     """{west} and {east}, each with a limit 0.3, wind flagged at west, west_east between them.  In each group
     the line's flow out is supply (negative, × limit), its flow in is infeed only when the line is is_DC: wind
     exported over an AC line arrives in east as synchronous (the documented semantics, #128); over a DC line it
-    is non-synchronous infeed of east (+unitsize · Δt · icap = 400)."""
+    is non-synchronous infeed of east (+unitsize · Δt = 400)."""
     e1, v1 = _ns_group("gw", ["west"], 0.3)
     e2, v2 = _ns_group("ge", ["east"], 0.3)
     extra = [["connection", "west_east", "is_DC", b64("yes", "str")]] if dc else []
