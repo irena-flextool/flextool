@@ -194,9 +194,11 @@ def _last_realized_step(sd: Path, flex_data: "FlexData | None", *,
     pairs = frame.select(pl.col(d_col).cast(pl.Utf8).alias("d"), pl.col(t_col).cast(pl.Utf8).alias("t"))
     if not emitted:
         from flextool.engine.preprocess._step_relations import step_position
+        if flex_data.dt is None:
+            raise ValueError("_last_realized_step: realized_dispatch without the solve's steps (dt)")
         pairs = pairs.unique().join(step_position(flex_data.dt), on=["d", "t"], how="inner").sort("pos")
         if pairs.height == 0:
-            return None
+            raise ValueError("_last_realized_step: no realized step of realized_dispatch is a step of the solve")
     return pairs["d"][-1], pairs["t"][-1]
 
 

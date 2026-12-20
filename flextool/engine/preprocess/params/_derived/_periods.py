@@ -279,8 +279,8 @@ def _p_years_d_lf(source: "InputSource",
     if yrp is not None and active_solve is not None:
         sub = yrp.filter(pl.col("name") == active_solve)
         if sub.height > 0:
-            # Map iteration order — the SpineDbReader returns rows in DB
-            # storage order which mirrors the canonical Map index order.
+            # Map order: ``solve_years_represented`` gives each solve's
+            # periods in the order of its map (the solve's period order).
             cum = 0.0
             rows: list[tuple[str, float]] = []
             for r in sub.iter_rows(named=True):

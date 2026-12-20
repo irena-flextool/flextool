@@ -36,6 +36,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
+from flextool.engine.preprocess.params._projection._common import _try_param_in_map_order
 from flextool.engine.preprocess.params._derived._scope import (
     _ctx_read,
     _labels_of_pairs,
@@ -113,8 +114,18 @@ def dt_and_step_duration_from_source(
                            .select(alias_to_axis("value", "d")))
         if not parts:
             return None
-        realized_p = pl.concat(parts).unique(maintain_order=True)
-    # The periods in solve order (period_in_use_set, else the solve's period arrays): dt's row order below.
+        # The solve's period order is the order of its period_timeset map (a period only in invest_periods may
+        # come before the realized ones); periods without a row there keep the arrays' order after them.
+        order: list[str] = []
+        pt_map = _try_param_in_map_order(source, "solve", "period_timeset")
+        if pt_map is not None and len(pt_map.columns) == 3:
+            order = [str(x) for x in pt_map.filter(pl.col("name") == active_solve)[pt_map.columns[1]].to_list()]
+        rank = {p: i for i, p in enumerate(order)}
+        realized_p = (pl.concat(parts).unique(maintain_order=True)
+                      .with_columns(__o=pl.col("d").cast(pl.Utf8).replace_strict(rank, default=len(rank),
+                                                                                 return_dtype=pl.Int64))
+                      .sort("__o", maintain_order=True).drop("__o"))
+    # The periods in solve order (period_in_use_set, else period_timeset's order): dt's row order below.
     realized_p = realized_p.with_row_index("__dpos")
 
     # period → timeset of the active solve: ``solve.period_timeset``, or the

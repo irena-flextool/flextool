@@ -225,7 +225,8 @@ def timeset_duration_lf(
 
     Mirrors the (start, count) Map semantics: each ts has zero or more
     contiguous timestep blocks, each starting at ``start_step`` and
-    spanning ``count`` consecutive timesteps in the timeline's lex order.
+    spanning ``count`` consecutive timesteps of the timeline's list
+    (``rank`` of :func:`timeline_steps_lf`).
 
     **Rule 2 default.** When the *scenario* authors no ``timeset.
     timeset_duration`` value at all (not merely "none for this timeset" —
@@ -234,14 +235,8 @@ def timeset_duration_lf(
     *timesets* gets a single block covering the whole timeline:
     ``(first_step, step_count)``.
 
-    ``first_step`` here is the **lexicographic minimum** step of the sole
-    timeline (the same ``t0001 < t0002 < ...`` rank order every DB-side
-    helper uses, see :func:`_expand_active_steps_lf`) — not the timeline's
-    *authored-first* step, which is what ``_timeline.py``'s CSV-side Rule 2
-    uses. Both blocks cover every rank of the timeline, so the *set* of
-    steps the block expands to is identical either way; only the literal
-    ``start_step`` label differs, and no caller reads that label on its
-    own once the block has been expanded to steps.
+    ``first_step`` here is the sole timeline's first step in its list
+    (``rank`` 1), as in ``_timeline.py``'s CSV-side Rule 2.
 
     Returns ``None`` when *source* has an authored ``timeset.
     timeset_duration`` with no recognisable step column, or when no value

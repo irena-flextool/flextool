@@ -551,6 +551,8 @@ def dtttdt_block_interior_from_dtttdt(dtttdt: pl.DataFrame | None,
          ``t_previous_within_timeset == t_previous`` (jump=1 interior, not a boundary).
       2. **Several timeset blocks per period**: for each (d, b_first) of *period_block_time*, its consecutive
          steps (in ``dt``, solve order) give (d, t, t_previous) — the same set as branch 1, built from the blocks.
+         Every step of *period_block_time* is a step of ``dt`` (both from the solve's active steps); one that is
+         not is an internal error.
     """
     if dtttdt is None or dtttdt.height == 0:
         return None
@@ -569,8 +571,10 @@ def dtttdt_block_interior_from_dtttdt(dtttdt: pl.DataFrame | None,
         pbt_sorted = (period_block_time
                       .with_columns(__d=pl.col("d").cast(pl.Utf8), __t=pl.col("t").cast(pl.Utf8))
                       .join(step_position(dt).rename({"d": "__d", "t": "__t", "pos": "__pos"}),
-                            on=["__d", "__t"], how="inner")
+                            on=["__d", "__t"], how="left")
                       .sort("__pos"))
+        if pbt_sorted["__pos"].null_count() > 0:
+            raise ValueError("dtttdt_block_interior_from_dtttdt: period_block_time has steps that are not in dt")
         for (dval, bf), grp in pbt_sorted.group_by(
                 ["d", "b_first"], maintain_order=True):
             ts = grp["t"].to_list()
