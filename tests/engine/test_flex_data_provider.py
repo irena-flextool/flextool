@@ -2,7 +2,7 @@
 
 These tests target the bare interface contract: get / has / put
 roundtrip, missing-key semantics, parent-qualified name fallback, and
-snapshot stub callability.  No cascade integration, no orchestration —
+the processed-input snapshot.  No cascade integration, no orchestration —
 the Provider is not yet wired into anything in this step.
 """
 from __future__ import annotations
@@ -136,16 +136,8 @@ def test_qualified_get_does_not_resolve_bare_put():
 
 
 # ---------------------------------------------------------------------------
-# Snapshot stubs — must be callable + no-op
+# Snapshots
 # ---------------------------------------------------------------------------
-
-def test_snapshot_raw_inputs_callable_noop(tmp_path: Path):
-    p = FlexDataProvider()
-    p.put("p_flow_max", _df())
-    # Step 1-a: stub.  Must not raise; must not write files.
-    p.snapshot_raw_inputs(tmp_path)
-    assert list(tmp_path.iterdir()) == []
-
 
 def test_snapshot_processed_inputs_dumps_every_frame(tmp_path: Path):
     p = FlexDataProvider()
@@ -164,9 +156,6 @@ def test_snapshot_methods_accept_nonexistent_path_without_raising(
     """Snapshots create the destination directory as needed."""
     p = FlexDataProvider()
     target = tmp_path / "does_not_exist_yet"
-    # raw_inputs is a deliberate stub; processed_inputs writes the
-    # frames + materialises the directory.
-    p.snapshot_raw_inputs(target)
     p.put("p_flow_max", _df())
     p.snapshot_processed_inputs(target)
     assert (target / "p_flow_max.csv").exists()
@@ -217,24 +206,6 @@ def test_put_with_source_overwrites_previous_tag():
     p.put("x", _df(), source="tag_a")
     p.put("x", _df(), source="tag_b")
     assert p.get_source("x") == "tag_b"
-
-
-def test_eviction_clears_source_tag():
-    """Phase 6a: source tags are per-frame metadata; eviction must drop
-    them alongside the frame so a re-put after eviction starts clean."""
-    p = FlexDataProvider(rss_budget_mb=0.0)
-    p.register_handler(
-        "h",
-        reads=["x"],
-        groups=["g0"],
-    )
-    p.precompute_lifetimes(["g0", "g1"])
-    p.put("x", _df(), source="external_override")
-    assert p.get_source("x") == "external_override"
-    evicted = p.release_unused(after="g0")
-    assert "x" in evicted
-    # Source vacates with the frame.
-    assert p.get_source("x") is None
 
 
 def test_translate_overrides_to_provider_tags_each_entry_external_override():

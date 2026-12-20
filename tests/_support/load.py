@@ -120,16 +120,9 @@ def clone_provider(p: FlexDataProvider) -> FlexDataProvider:
     """A provider holding the same frames as ``p``; ``put()`` on the copy never reaches ``p``.
 
     Shallow: the frame dict and the source tags are copied, the (immutable) polars frames are shared.
-    ``axis_enums`` / ``contract`` are carried over.  The copy has ``retain_all=True`` and no lifetimes,
-    so it never evicts.  Raises if ``p`` has evicted frames: the copy would silently return ``None``
-    for them where ``p`` raises ``EvictedFrameError``.
+    ``axis_enums`` / ``contract`` are carried over.
     """
-    if p._evicted:
-        raise ValueError(
-            f"clone_provider: the provider has evicted frames ({sorted(p._evicted)[:5]}…); a clone would "
-            f"read them as absent.  Is FLEXTOOL_RSS_BUDGET_MB set?"
-        )
-    q = FlexDataProvider(retain_all=True)
+    q = FlexDataProvider()
     q._frames = dict(p._frames)
     q._sources = dict(p._sources)
     q.axis_enums = p.axis_enums
@@ -286,11 +279,9 @@ def save_provider(p: FlexDataProvider, folder: Path) -> None:
 
     One parquet file per key (parquet keeps the dtypes; a CSV would not), plus ``manifest.json`` with the
     key → file map and the source tags.  ``folder`` must be missing or empty.  Raises for a provider
-    with evicted frames or axis Enums: neither survives the files (the child builds Enums itself with
+    with axis Enums: they do not survive the files (the child builds Enums itself with
     ``load_saved(..., axis_enums=True)``).
     """
-    if p._evicted:
-        raise ValueError(f"save_provider: the provider has evicted frames ({sorted(p._evicted)[:5]}…)")
     if p.axis_enums is not None:
         raise ValueError("save_provider: the provider carries axis Enums, which are not saved")
     folder = Path(folder)
@@ -309,7 +300,7 @@ def read_saved_provider(folder: Path) -> FlexDataProvider:
     """The provider :func:`save_provider` wrote to ``folder`` (same keys, frames and source tags)."""
     folder = Path(folder)
     manifest = json.loads((folder / _MANIFEST).read_text())
-    q = FlexDataProvider(retain_all=True)
+    q = FlexDataProvider()
     q._frames = {key: pl.read_parquet(folder / name) for key, name in manifest["frames"].items()}
     q._sources = dict(manifest["sources"])
     return q

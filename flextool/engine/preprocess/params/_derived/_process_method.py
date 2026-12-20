@@ -604,12 +604,8 @@ def _one_variable_slope_in_provider(provider, ignored: set[str]) -> None:
     has the slope of the solved model."""
     if provider is None:
         return
-    from flextool.engine.preprocess._flex_data_provider import EvictedFrameError
     key = "solve_data/pdtProcess_slope"
-    try:
-        seed = provider.get(key)
-    except EvictedFrameError:
-        return
+    seed = provider.get(key)
     if seed is None or seed.height == 0 or "process" not in seed.columns:
         return
     hit = pl.col("process").cast(pl.Utf8).is_in(sorted(ignored))

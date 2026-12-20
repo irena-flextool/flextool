@@ -375,7 +375,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_LEVEL_RELEASE_AUDIT", "record solves whose HiGHS instance outlives its level"),
         _dev("FLEXTOOL_DUMP_CSVS", "with --csv-dump, also write the eight largest debug CSVs"),
         _dev("FLEXTOOL_COLD_KEEP_PROVIDER", "under --save-memory keep the data provider across cold solves"),
-        _dev("FLEXTOOL_RSS_BUDGET_MB", "RSS budget above which the data provider evicts cached frames"),
         _dev("FLEXTOOL_WARM_AB_MARGIN", "warm start is kept when within this fraction of the cold time (0.10)"),
         _dev("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", "recompute the autoscale plan in every roll"),
         _dev("FLEXTOOL_DISABLE_OUTPUT_HOIST", "fetch solution arrays per output instead of once per solve"),

@@ -152,6 +152,8 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 - The code paths for polar-high releases older than the required 3.16.1 are removed (objective-option, Benders
   and autoscale fallbacks), with the development variable `POLAR_HIGH_RANGES_MAX_FAMILY_ROWS` that only such a
   release used.
+- The input data store's frame eviction, which no run used, is removed with its development variable
+  `FLEXTOOL_RSS_BUDGET_MB`.
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

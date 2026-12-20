@@ -971,7 +971,6 @@ def _record_lp_values(provider: "object | None", values: "Param | None") -> None
     Its rows (every profile × the solve's steps) and order are kept; a row the cascade does not resolve keeps its
     value (the zero tier)."""
     if (provider is None or values is None or not hasattr(provider, "put")
-            or getattr(provider, "is_evicted", lambda _k: False)(_PDT_PROFILE_KEY)
             or not provider.has(_PDT_PROFILE_KEY)):
         return
     emitted = provider.get(_PDT_PROFILE_KEY)

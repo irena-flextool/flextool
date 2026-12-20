@@ -797,8 +797,7 @@ def _read_input_rows(
     change the block layout.  ``provider`` is required.
 
     ``provider.get`` returns data rows only (no header) and frames never carry empty rows, so the shape matches
-    the former ``csv.reader`` loop with its header skip and blank-row filter.  An absent key gives ``None``;
-    a provider error (``EvictedFrameError``, a READS-declaration bug) propagates.
+    the former ``csv.reader`` loop with its header skip and blank-row filter.
     """
     if provider is None:
         raise ValueError(f"_read_input_rows({basename!r}) requires a FlexDataProvider; the work folder is not read")
