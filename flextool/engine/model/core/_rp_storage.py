@@ -775,12 +775,14 @@ def _eq_rp_chain_ends(b: _Build) -> None:
             )
 
 
-def rp_chain_end_value(b: _Build, price: Param, factor: Param):
-    """``Σ v_state_inter[n,d,b]·su[n]·price[n,d]·factor[d,t_last]`` over the representative-period nodes that chain
+def rp_chain_end_value(b: _Build, price: Param):
+    """``Σ v_state_inter[n,d,b]·su[n]·price[n,d]·w_end[d,t_last]`` over the representative-period nodes that chain
     forward (bind_forward_only_blended_weights ∩ nodeState_rp) with a ``price`` row, (d,b) the chain leaves, t_last
-    the node's last step in d (nodeState_last_dt): the stored energy at the end of the horizon, valued as the
-    storage_reference_price term values it (the term is in _objective).  A cyclic blended node is left out: its chain
-    closes on itself, so its end is no energy the horizon leaves.  None when no row."""
+    the node's last step in d (nodeState_last_dt), w_end = inflation_op[d] / period_share[d] · branch_weight[d,t_last]:
+    the stored energy at the end of the horizon, valued as the storage_reference_price term values it (the term is in
+    _objective).  No timestep_weight: the chain end is one chronological level, not a representative step that
+    stands for several base periods.  A cyclic blended node is left out: its chain closes on itself, so its end is no
+    energy the horizon leaves.  None when no row."""
     d = b.d
     if not (b.has_storage and b.has_rp and b.v_state_inter is not None and _has_rows(d.nodeState_last_dt)
             and d.p_state_unitsize is not None):
@@ -791,15 +793,23 @@ def rp_chain_end_value(b: _Build, price: Param, factor: Param):
         return None
     _roots, leaves, _paths = shape
     utf8 = [pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")]
+    weight = (d.p_inflation_op.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").alias("_i"))
+              .join(d.p_period_share.frame.select(pl.col("d").cast(pl.Utf8), pl.col("value").alias("_s")),
+                    on="d", how="inner")
+              .select("d", _w=pl.col("_i") / pl.col("_s")))
     coef = (price.frame.select(pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("value").alias("_p"))
             .filter(pl.col("n").is_in(forward["n"].cast(pl.Utf8).implode()))
             .join(leaves.select(pl.col("d").cast(pl.Utf8), pl.col("b").cast(pl.Utf8)), on="d", how="inner")
             .join(d.nodeState_last_dt.select(*utf8), on=["n", "d"], how="inner")
-            .join(factor.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
-                                      pl.col("value").alias("_w")), on=["d", "t"], how="inner")
+            .join(weight, on="d", how="inner")
             .join(d.p_state_unitsize.frame.select(pl.col("n").cast(pl.Utf8), pl.col("value").alias("_su")),
                   on="n", how="inner")
-            .select("n", "d", "b", value=pl.col("_su") * pl.col("_p") * pl.col("_w")))
+            .select("n", "d", "t", "b", value=pl.col("_su") * pl.col("_p") * pl.col("_w")))
+    if d.pdt_branch_weight is not None:
+        coef = (coef.join(d.pdt_branch_weight.frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
+                                                           pl.col("value").alias("_bw")), on=["d", "t"], how="inner")
+                .with_columns(value=pl.col("value") * pl.col("_bw")))
+    coef = coef.select("n", "d", "b", "value")
     if coef.height == 0:
         return None
     v_inter = b.v_state_inter

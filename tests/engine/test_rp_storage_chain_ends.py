@@ -46,11 +46,12 @@ def _m(data: dict, name: str) -> api.Map:
 
 
 def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mixed: bool = False,
-         sequence: bool = False):
+         sequence: bool = False, weights: "dict | None" = None):
     """Build, solve and return the step of the tiny model; ``s`` = extra parameters of node ``s``.  ``mixed``: the
     solve also holds period p2 on timeset ``plain`` (the four steps, no representative periods).  ``sequence``:
     ``sol`` runs over p1 on timeset ``plain`` (no representative periods) and a second solve ``sol2`` over p2 on
-    ``ts`` follows it; returns every step (a dict)."""
+    ``ts`` follows it; returns every step (a dict).  ``weights``: {base period: {block: weight}} in place of each
+    block representing its own base period."""
     from flextool.engine import run_chain_from_db
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -79,8 +80,9 @@ def _run(tmp_path_factory, *, s: dict, rp: bool = True, invest: bool = False, mi
         ("solve", "sol", "years_represented", _m({"p1": 1.0}, "period")),
     ]
     if rp:
+        weights = weights or {b: {b: 1.0} for b in ("t0001", "t0003")}
         values.append(("timeset", "ts", "representative_period_weights",
-                       _m({b: _m({b: 1.0}, "representative_period") for b in ("t0001", "t0003")}, "base_period")))
+                       _m({b: _m(w, "representative_period") for b, w in weights.items()}, "base_period")))
     if invest:
         values += [("solve", "sol", "invest_periods", api.Array(["p1"])),
                    ("solve", "sol", "realized_invest_periods", api.Array(["p1"])),
@@ -480,9 +482,8 @@ def _priced_state(obj: dict[str, float]) -> dict[str, float]:
     return {nm: c for nm, c in obj.items() if nm.startswith(STATE_COLUMNS)}
 
 
-def _flow_cost(obj: dict[str, float], period: str) -> float:
-    (cost,) = {c for nm, c in obj.items() if nm.startswith("v_flow[src,") and f",{period}," in nm}
-    return cost
+def _flow_cost(obj: dict[str, float], period: str, step: str = "t0001") -> float:
+    return obj[f"v_flow[src,src,s,{period},{step}]"]
 
 
 def test_reference_price_values_the_forward_chain_end(tmp_path_factory):
@@ -497,6 +498,23 @@ def test_reference_price_values_the_forward_chain_end(tmp_path_factory):
     assert priced["v_state_inter[s,p1,t0003]"] == pytest.approx(-10.0 * _flow_cost(obj, "p1"), rel=1e-9)
     assert _chain(step)[1] == pytest.approx(2.0, abs=TOL)
     assert _production(step) == pytest.approx(6.0, abs=TOL)
+    _no_slack(step)
+
+
+def test_reference_price_is_per_mwh_of_the_chain_end(tmp_path_factory):
+    """Base period t0003 is half block t0001 and half block t0003 (t0001 stays its own), so block t0003 stands for
+    0.5 of a base period (timestep weight 0.5) and block t0001 for 1.5.  The chain end is one chronological level,
+    so its price carries no timestep weight: −15 per MWh against 10 · 0.5 for an MWh produced in block t0003
+    (ratio −3).  Every chain MWh costs 10 (an MWh in block t0003 adds 0.5 to the chain at 10 · 0.5, one in block t0001
+    1.5 at 10 · 1.5), below the price 15, so the store ends full.  With the block's weight on the price (7.5 per
+    chain MWh) it would end empty."""
+    step = _run(tmp_path_factory, s={**PRICE, "storage_state_reference_price": 15.0, "storage_binding_method": FO_B},
+                weights={"t0001": {"t0001": 1.0}, "t0003": {"t0001": 0.5, "t0003": 0.5}})
+    obj = _objective(step)
+    priced = _priced_state(obj)
+    assert list(priced) == ["v_state_inter[s,p1,t0003]"], priced
+    assert priced["v_state_inter[s,p1,t0003]"] == pytest.approx(-3.0 * _flow_cost(obj, "p1", "t0003"), rel=1e-9)
+    assert _chain(step)[1] == pytest.approx(2.0, abs=TOL)
     _no_slack(step)
 
 

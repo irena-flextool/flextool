@@ -7,13 +7,16 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 
 ### Behaviour changes — read before upgrading
 - `use_reference_price` on a `*_blended_weights` storage in a solve with representative periods values the stored
-  level at the end of the storage's base-period chain (a `bind_forward_only_blended_weights` storage), as
-  `use_reference_value` does, and no level for a storage whose chain closes on itself
-  (`bind_within_solve_blended_weights`, `bind_within_period_blended_weights`).  Before, it valued a state inside
-  the last representative block, whose offset the solve chooses freely: the solve collected the price for a full
+  level at the end of the storage's base-period chain (a `bind_forward_only_blended_weights` storage), per MWh as
+  without representative periods, as `use_reference_value` does, and no level for a storage whose chain closes on
+  itself (`bind_within_solve_blended_weights`, `bind_within_period_blended_weights`).  Before, it valued a state
+  inside the last representative block, whose offset the solve chooses freely: the solve collected the price for a full
   store whatever it held at the end, and the chronological end level had no value.  The same holds for a
   `fix_price` storage price handed to such a solve.
 - `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
+- A storage with `invest_forced` (removed by data version 89, see above) now builds that capacity when its
+  `invest_method` has period limits: the upgrade writes the value to `invest_min_period` and `invest_max_period`,
+  so `invest_forced` 0 forbids investment in the period.  Before, the value had no effect.
 - Time step and period names no longer need to sort as text in time order.  FlexTool takes the order of the
   timeline for steps and the order of the solve for periods everywhere it looked for a first, last or next step
   or period.  Before, step names without leading zeros (`t1` … `t48`, where `t10` sorts before `t9`) stopped every

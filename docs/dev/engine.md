@@ -1351,8 +1351,10 @@ on the child solve:
 
   A representative-period node is valued on the end of its base-period
   chain instead (`_rp_storage.rp_chain_end_value`): `v_state_inter[n, d, b]`
-  at each chain leaf `(d, b)`, weighted as the node's last step of `d`, for
-  a `bind_forward_only_blended_weights` node; a cyclic blended node takes
+  at each chain leaf `(d, b)`, weighted by `inflation_op[d] / period_share[d]`
+  and the branch weight at the node's last step of `d` (no
+  `rp_cost_weight`: the chain end is one chronological level), for a
+  `bind_forward_only_blended_weights` node; a cyclic blended node takes
   no term (its chain closes on itself).
 
   The same parameter is also populated for any node whose

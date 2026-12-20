@@ -361,13 +361,15 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
     # − Σ_{(n,d,t) ∈ horizon_end, (n,d) ∈ reference_price, n ∉ nodeState_rp}
     #     v_state[n,d,t]·state_unitsize[n] · reference_price[n,d] · w_ev[d,t]
     # − Σ_{n ∈ bind_forward_only_blended_weights ∩ nodeState_rp, (n,d) ∈ reference_price, (d,b) ∈ chain leaves}
-    #     v_state_inter[n,d,b]·state_unitsize[n] · reference_price[n,d] · w_ev[d,t_last]
+    #     v_state_inter[n,d,b]·state_unitsize[n] · reference_price[n,d] · w_end[d,t_last]
     #   horizon_end = nodeState_last_dt ∩ period_last  ∪  block_tail_end   (as storage_state_solve_horizon_
     #                 reference_value: the solve's last period and its branch siblings, and in a rolling solve the
     #                 end of a chained bind_intraperiod_blocks tail that a looping period follows)
     #   chain leaves = the last base period of each last rp period (each terminal branch); t_last = the node's
     #                  last step in d (nodeState_last_dt)
     #   w_ev = timestep_weight · inflation_op / period_share · branch_weight
+    #   w_end = inflation_op / period_share · branch_weight   (no timestep_weight: the chain end is one level of the
+    #           chronological year, not a representative step that stands for several base periods)
     # Values the energy left in storage at the end of the solve horizon (revenue, hence the minus),
     # reference_price in currency/MWh.  The price comes from use_reference_price nodes or from the
     # storage-price handoff of a previous solve.  An end-of-horizon valuation is a point event, so the
@@ -379,7 +381,7 @@ def _obj_storage_reference_price(b: _Build) -> Expr | None:
     terms = []
     if over.height > 0:
         terms.append(Sum(Where(b.v_state, over) * d.p_state_unitsize * price * b.ev_factor))
-    rp_end = _rp_storage.rp_chain_end_value(b, price, b.ev_factor)
+    rp_end = _rp_storage.rp_chain_end_value(b, price)
     if rp_end is not None:
         terms.append(rp_end)
     total = _sum_terms(terms)
