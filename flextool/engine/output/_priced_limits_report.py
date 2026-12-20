@@ -412,8 +412,13 @@ def _realized_share(rows: pl.DataFrame, steps: pl.DataFrame, flex_data) -> pl.Da
 
     sd = _frame(flex_data.p_step_duration).rename({"d": "period", "t": "time", "value": "__sd"})
     share = _frame(flex_data.p_period_share).rename({"d": "period", "value": "__ps"})
+    from flextool.engine.preprocess._step_relations import first_steps
+
+    first = (first_steps(steps.select(d="period", t="time"), flex_data.dt)
+             .select(period="d", __first="t"))
     realized = (steps.join(sd, on=["period", "time"], how="inner")
-                .group_by("period").agg(pl.col("__sd").sum(), pl.col("time").min().alias("__first"))
+                .group_by("period").agg(pl.col("__sd").sum())
+                .join(first, on="period", how="inner")
                 .join(share, on="period", how="inner")
                 .with_columns((pl.col("__sd") / HOURS_PER_YEAR / pl.col("__ps")).alias("__r")))
     return (rows.join(realized.select("period", "__first", "__r"), on="period", how="inner")

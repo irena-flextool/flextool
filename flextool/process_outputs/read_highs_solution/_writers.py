@@ -472,9 +472,16 @@ def write_v_state_rp_level(
     level = level.filter(pl.col("d").is_in(sorted(realized)))
     if level.height == 0:
         return None
-    wide = (level.sort("d", "b", "j").to_pandas()
-            .pivot_table(index=["d", "time"], columns="n", values="value", sort=False))
-    rows = list(dict.fromkeys(tuple(r) for r in level.sort("d", "b", "j").select("d", "time").iter_rows()))
+    # Rows in solve order: periods by position (``period_position``), each period's base-period steps in timeline
+    # order (the row order of ``rp_base_step``).
+    from flextool.engine.preprocess._step_relations import period_position
+
+    timeline = fd.rp_base_step.select(d=pl.col("d").cast(pl.Utf8), time=pl.col("t_base").cast(pl.Utf8)).with_row_index("__k")
+    level = (level.join(period_position(fd.dt).rename({"pos": "__pos"}), on="d", how="left")
+             .join(timeline.unique(["d", "time"], keep="first", maintain_order=True), on=["d", "time"], how="left")
+             .sort("__pos", "__k", "n", nulls_last=True))
+    wide = level.to_pandas().pivot_table(index=["d", "time"], columns="n", values="value", sort=False)
+    rows = list(dict.fromkeys(tuple(r) for r in level.select("d", "time").iter_rows()))
     wide = wide.reindex(index=pd.MultiIndex.from_tuples(rows, names=["d", "time"]), columns=nodes)
     index = pd.MultiIndex.from_tuples([(solve_name, d, t) for d, t in rows], names=state_df.index.names)
     out = pd.DataFrame(wide.to_numpy(dtype=float), index=index, columns=pd.Index(nodes, name="node"))

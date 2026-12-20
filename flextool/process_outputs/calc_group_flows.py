@@ -277,8 +277,10 @@ def compute_group_flows(par, s, v, r) -> None:
     # --- Node slack by group ---
     r.group_node_up_slack__dt = pd.DataFrame(index=s.dt_realize_dispatch)
     r.group_node_down_slack__dt = pd.DataFrame(index=s.dt_realize_dispatch)
+    balanced = s.node_balance.union(s.node_balance_period)   # the nodes with balance slack variables
     for g in s.nodeGroupDispatch:
-        g_node = s.group_node[s.group_node.get_level_values('node').isin(s.node_balance) & s.group_node.get_level_values('group').isin([g])].get_level_values('node')
+        g_node = s.group_node[s.group_node.get_level_values('node').isin(balanced)
+                              & s.group_node.get_level_values('group').isin([g])].get_level_values('node')
         # Nodes with penalty_method == 'off' carry NO balance-slack variables,
         # so they have no column in the slack frames.  Intersect (order-
         # preserving) with the available columns rather than raising

@@ -234,7 +234,9 @@ def coarse_steps(d: "FlexData") -> "tuple[pl.DataFrame | None, pl.DataFrame | No
     dur = _utf8(dur.frame.select("d", "t", pl.col("value").cast(pl.Float64)), ["d", "t"])
     with_dur = steps.join(dur, on=["d", "t"], how="inner")
     # Solve order of the fine steps (the coarse step's last fine step is its last in the solve's dt).
-    order = _dt(d).with_row_index("__pos")
+    from flextool.engine.preprocess._step_relations import step_position
+
+    order = step_position(d.dt).rename({"pos": "__pos"})
     with_dur = with_dur.join(order, on=["d", "t"], how="inner").sort("p", "__pos")  # same sum order every run
     agg = (with_dur.group_by("p", "d", "b_first")
            .agg(pl.col("value").sum().alias("__dur_b"), pl.col("__pos").max().alias("__last_pos")))

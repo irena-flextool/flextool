@@ -84,7 +84,7 @@ _SCHEMA_PATH = os.path.join(
 #                   is a unit / connection respectively.
 #   topology    : 'connection_triple' -> column is a single connection name;
 #                 reconstruct the (connection, node, node) byname from
-#                 ``s.process_source_sink``.
+#                 ``s.process_source`` / ``s.process_sink``.
 # ---------------------------------------------------------------------------
 
 SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
@@ -726,7 +726,7 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
         The engine ``s`` (sets) namespace.  Used for solve reconstruction
         (``solve_period_time`` / ``solve_period``), process partitioning
         (``process_unit`` / ``process_connection``) and connection topology
-        (``process_source_sink``).
+        (``process_source`` / ``process_sink``).
     db_url : str
         Target SpineDB URL (e.g. ``sqlite:///.../results.sqlite``).
     scenario_name, solve_name : str
@@ -1217,23 +1217,14 @@ def _ensure_solve_level(df, s, has_time, table_name=None):
 # ---------------------------------------------------------------------------
 
 def _connection_triple_lookup(s):
-    """Build ``connection -> (connection, node, node)`` from
-    ``s.process_source_sink`` filtered to connections.
-
-    The frames keyed by a bare connection name (``connection_dt_eee`` etc.)
-    need the (source, sink) nodes to form the ``connection__node__node``
-    byname.  The first matching ``(process, source, sink)`` row wins."""
-    lookup: dict[str, tuple] = {}
-    pss = getattr(s, "process_source_sink", None)
+    """``connection -> (connection, first node, second node)`` for the ``connection__node__node`` byname of the
+    frames keyed by a bare connection name (``connection_dt_eee`` etc.): the connection's canonical ends
+    (``s.process_source`` / ``s.process_sink``, the input's ``connection__node__node`` order), the orientation the
+    values follow (``flow_t`` positive first → second, ``flow_to_first_node_t``)."""
     connections = set(getattr(s, "process_connection", []))
-    if pss is None:
-        return lookup
-    for process, source, sink in pss:
-        if process not in connections:
-            continue
-        if process not in lookup:
-            lookup[process] = (process, source, sink)
-    return lookup
+    sources = {p: n for p, n in getattr(s, "process_source", []) if p in connections}
+    sinks = {p: n for p, n in getattr(s, "process_sink", []) if p in connections}
+    return {p: (p, sources[p], sinks[p]) for p in sources if p in sinks}
 
 
 # ---------------------------------------------------------------------------

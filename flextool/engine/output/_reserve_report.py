@@ -323,7 +323,9 @@ def reserve_requirement_report(d, sol) -> "tuple[pl.DataFrame, pl.DataFrame, pl.
     req = reserve_requirement_rows(d, sol)
     if req is None:
         return None
-    dt_u = _frame_u8(d.dt.select("d", "t")).with_row_index("__order")
+    from flextool.engine.preprocess._step_relations import step_position
+
+    dt_u = step_position(d.dt).rename({"pos": "__order"})
     gn = _group_nodes(d)
 
     # The reserve the rows count: each provider's v_reserve · unitsize · reliability.

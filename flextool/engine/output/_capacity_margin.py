@@ -178,7 +178,9 @@ def capacity_margin_report(d, sol, *, scale_the_objective: "float | None" = None
         return None
     resolve_capacity_margin(d)
     dt_inv = d.dt.join(_capacity_margin_periods(d), on="d", how="semi")
-    steps = _as_utf8(dt_inv.select("d", "t")).with_row_index("__order")
+    from flextool.engine.preprocess._step_relations import step_position
+
+    steps = step_position(dt_inv).rename({"pos": "__order"})
     groups = pl.DataFrame({"g": _names(d.groupCapacityMargin, "g")}, schema={"g": pl.Utf8})
     gn = capacity_margin_nodes(d)
     gn_u = _as_utf8(gn) if gn is not None else pl.DataFrame(schema={"g": pl.Utf8, "n": pl.Utf8})

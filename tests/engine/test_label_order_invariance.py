@@ -39,13 +39,21 @@ or forecast):
 * rp_fan: representative periods (``lh2_three_region_rp_invest``) with a fan of two forecasts in the first
   period (``rp_stoch_first_period`` of ``lp_snapshot``): the forecasts' equal base-period chain start
   (``rp_inter_period_fan_start``);
+* retire: ``multi_year_one_solve`` (one solve over four periods) with ``coal_plant``'s ``existing`` falling from
+  the first to the second period (the retirement causes take "the period before");
 * split_cycle / split_blocks: the rolling stochastic week (``rk_storage_cycle`` / ``rk_blocks`` of
   ``lp_snapshot``): realization rolls split ``period1`` into the jump and one tail per forecast, the storage
   cycles within the period's part per path (the seam end d*).
+
+The output tables (``test_output_tables_invariant_under_label_order``): every CSV result table of the unpadded run
+equals the padded run's, row for row and cell for cell, after renaming (rows in the run's period and step order,
+not by name).  Cases retire, rolling and fan_forward; not the nested case, whose LPs are equal but whose battery
+dispatch has equal-cost alternatives that the solver picks by row order (same objective, other flows).
 """
 from __future__ import annotations
 
 import base64
+import csv
 import json
 import re
 from pathlib import Path
@@ -101,6 +109,19 @@ def _rp_fan(data: dict) -> dict:
                        + [["storage", n, "storage_binding_method", m] for n, m in cs._RP_METHODS_MIX.items()])
 
 
+def _chain(scenario: str) -> list[str]:
+    """The alternatives of ``scenario`` in ``tests.json``, first first."""
+    rows = [r for r in json.loads((FIXTURES / "tests.json").read_text(encoding="utf-8"))["scenario_alternatives"]
+            if r[0] == scenario]
+    after = {a: b for _, a, b in rows}
+    alt = next(a for a in after if a not in set(after.values()))
+    chain = []
+    while alt is not None:
+        chain.append(alt)
+        alt = after.get(alt)
+    return chain
+
+
 def _pmap(values: dict, index_name: str = "period") -> dict:
     return scm.lp_snapshot()._pmap(values, index_name)
 
@@ -122,6 +143,11 @@ CASES = {
         [["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 36.0],
          ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 24.0],
          ["storage", "battery", "storage_nested_method", "fix_price"]])),
+    "retire": ("tests.json", _scenario(
+        "relabel", _chain("multi_year_one_solve"),
+        [["unit", "coal_plant", "existing", _pmap({"p2020": 500.0, "p2025": 400.0, "p2030": 400.0, "p2035": 400.0})],
+         ["unit", "coal_plant", "lifetime_method", "reinvest_choice"],
+         ["unit", "wind_plant", "lifetime_method", "reinvest_choice"]])),
     "rp_sequence": ("tests.json", _scenario(
         "relabel", ["init", "west", "wind", "battery", "5weeks", "invest_solveSequence_5weeks"],
         [["timeset", "rpw", "timeline", "y2020"],
@@ -237,3 +263,58 @@ def test_lp_invariant_under_label_order(tmp_path, case):
         if msgs:
             diffs[solve] = msgs
     assert not diffs, diffs
+
+
+def _outputs(case: str, unpadded: bool, folder: Path) -> Path:
+    """The CSV result tables of the case's run (:func:`_run`)."""
+    from flextool.process_outputs.write_outputs import write_outputs
+
+    folder.mkdir(parents=True, exist_ok=True)
+    data = _fixture(case, unpadded)
+    path = folder / "f.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    scenario = _scenario_of(data)
+    _built, steps = scm.run_capturing(scm.build_db(path, folder), scenario, folder)
+    last = next(reversed(list(steps.values())))
+    work = folder / "w"
+    write_outputs(scenario_name=scenario, output_location=str(work), subdir=scenario, write_methods=["csv"],
+                  solution=last.solution, solve_name=last.solve_name,
+                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data_provider=last.flex_data_provider, raw_output_dir=str(work / "output_raw"))
+    return work / "output_csv" / scenario
+
+
+def _cells(path: Path, rename: bool) -> list[list[str]]:
+    """The cells of a CSV table, an unpadded label (also one within a cell: a cohort name's ``invest:p2``, the
+    summary's ``Created, west, p2, …``) -> its padded label; the summary's first line (the time it was written)
+    left out."""
+    with path.open(encoding="utf-8", newline="") as f:
+        rows = list(csv.reader(f))
+    if path.name == "summary_solve.csv":
+        rows = rows[1:]
+    if not rename:
+        return rows
+    return [[re.sub(r"[^,: ]+", lambda m: _back(m.group()), cell) for cell in row] for row in rows]
+
+
+#: Wall-clock timings, not results.
+_NOT_RESULTS = {"timings.csv"}
+
+
+@pytest.mark.parametrize("case", ["retire", "rolling", "fan_forward"])
+def test_output_tables_invariant_under_label_order(tmp_path, case):
+    """Every CSV result table of the unpadded run equals the padded run's, row for row, after renaming.  In the
+    ``retire`` case ``coal_plant``'s ``existing`` falls 500 → 400 MW from the first to the second period, so the
+    second period has 100 MW of end of life (results.md: total[d] − total[d⁻] = invested − end_of_life −
+    economic); before, the unpadded run took "the period before p10" by name and reported none."""
+    padded = _outputs(case, False, tmp_path / "padded")
+    unpadded = _outputs(case, True, tmp_path / "unpadded")
+    if case == "retire":
+        with (unpadded / "unit_retirement__d.csv").open(encoding="utf-8", newline="") as f:
+            rows = [r for r in csv.DictReader(f) if r["unit"] == "coal_plant"]
+        assert {r["period"]: float(r["end_of_life"]) for r in rows} == {"p2": 0.0, "p10": 100.0, "p15": 0.0,
+                                                                       "p20": 0.0}
+    files = sorted(p.name for p in padded.glob("*.csv") if p.name not in _NOT_RESULTS)
+    assert files == sorted(p.name for p in unpadded.glob("*.csv") if p.name not in _NOT_RESULTS)
+    differ = [name for name in files if _cells(padded / name, False) != _cells(unpadded / name, True)]
+    assert not differ, f"result tables that depend on how the labels sort: {differ}"

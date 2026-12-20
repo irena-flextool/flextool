@@ -206,6 +206,48 @@ def _period_level(idx: pd.Index) -> "pd.Index | None":
     return idx if idx.name == 'period' else None
 
 
+def run_periods(s: SimpleNamespace) -> list:
+    """The periods of the capacity, retirement and cost tables (``s.d_realize_dispatch_or_invest``) in the run's
+    order: each solve's periods in solve order (``read_sets._solve_period_order``), solves in run order, first
+    appearance.  Period names are free labels: ``p5`` comes before ``p10`` when the solve has it first."""
+    return list(dict.fromkeys(str(d) for d in _period_level(s.d_realize_dispatch_or_invest)))
+
+
+def in_period_order(frame, s: SimpleNamespace):
+    """``frame`` (a DataFrame or Series) with the periods of its ``period`` index level in the run's order
+    (:func:`run_periods`; a period not there after them, by name) and, when it has a ``time`` level and every
+    (period, time) of it is a realized step (``s.dt_realize_dispatch``), the steps of a period in the order the run
+    realized them.  Period and step names are free labels (``p5`` before ``p10``, ``t9`` before ``t10``).  Only
+    those levels move: the rows of each run of equal levels before ``period`` are stably reordered, so a table
+    already in run order is unchanged.  Unchanged without a ``period`` level (or when not pandas)."""
+    index = getattr(frame, 'index', None)
+    if not isinstance(index, pd.Index) or 'period' not in (index.names or []) or len(index) < 2:
+        return frame
+    import numpy as np
+
+    periods = [str(d) for d in index.get_level_values('period')]
+    rank = {d: i for i, d in enumerate(run_periods(s))}
+    others = sorted(set(periods) - set(rank))
+    rank.update({d: len(rank) + i for i, d in enumerate(others)})
+    step = np.zeros(len(index), dtype=np.int64)
+    if 'time' in index.names:
+        realized = {(str(d), str(t)): i for i, (d, t) in enumerate(s.dt_realize_dispatch)}
+        pairs = list(zip(periods, (str(t) for t in index.get_level_values('time'))))
+        if all(pair in realized for pair in pairs):
+            step = np.array([realized[pair] for pair in pairs], dtype=np.int64)
+    position = index.names.index('period')
+    if position == 0:
+        block = np.zeros(len(index), dtype=np.int64)
+    else:
+        prefix = index.droplevel(list(range(position, index.nlevels))) if isinstance(index, pd.MultiIndex) else index
+        keys = list(prefix)
+        block = np.cumsum([0] + [keys[i] != keys[i - 1] for i in range(1, len(keys))])
+    order = np.lexsort((np.arange(len(index)), step, np.array([rank[d] for d in periods]), block))
+    if (order == np.arange(len(index))).all():
+        return frame
+    return frame.iloc[order]
+
+
 def _drop_unrealized_forecast_periods(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace) -> None:
     """Remove the rows of unrealized forecast-branch periods from every output input.
 

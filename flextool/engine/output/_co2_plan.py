@@ -49,7 +49,9 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
     quota_per = getattr(flex_data, "p_co2_plan_quota_period", None)
     quota_tot = getattr(flex_data, "p_co2_plan_quota_total", None)
     if quota_per is not None or quota_tot is not None:
-        order = _utf8(flex_data.dt.select("d", "t")).with_row_index("_i")
+        from flextool.engine.preprocess._step_relations import step_position
+
+        order = step_position(flex_data.dt).rename({"pos": "_i"})
         last = order.group_by("d").agg(pl.col("t").sort_by("_i").last(), pl.col("_i").max())
         following: set[str] = set()
         if quota_per is not None:
@@ -78,7 +80,7 @@ def co2_plan_report(sol, flex_data, *, solve_name: str, provider, work_folder: P
             done = (grid.join(per_step, on=["g", "d", "t"], how="left")
                     .join(before, on=["g", "d"], how="left")
                     .with_columns(pl.col("contribution").fill_null(0.0), pl.col("before").fill_null(0.0))
-                    .sort("g", "d", "_i")
+                    .sort("g", "_i")
                     .with_columns(value=pl.col("before") + pl.col("contribution").cum_sum().over("g", "d")))
             parts.append(done.select(group="g", period="d", time="t", parameter=pl.lit("realised"),
                                      value="value"))

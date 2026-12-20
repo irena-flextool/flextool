@@ -313,37 +313,43 @@ def _process_commodity_node_from_flex(
 
 
 def _node_types(flex_data: "FlexData") -> dict[str, str]:
-    r"""Return ``{node: p_node_type}`` for every node, defaulting to
-    ``balance``.
-
-    FlexData carries the type-discrimination through dedicated set
-    frames (``nodeBalance``, ``nodeState``).  We synthesize the
-    ``p_node_type`` semantics from those:
+    r"""Return ``{node: p_node_type}`` of every node with a balance, from the FlexData node sets:
 
     * ``storage``               — node in nodeState
     * ``balance``               — node in nodeBalance \ nodeState
-    * ``balance_within_period`` — node in nodeBalance with the
-      ``balance_within_period`` flag (no FlexData field carries this
-      flag standalone; treat as default for now)
-    * ``commodity``             — node attached to a commodity (via
-      ``commodity_node``)
-    """
-    nodes = []
-    if (flex_data.nodeBalance is not None
-            and flex_data.nodeBalance.height > 0):
-        nodes = flex_data.nodeBalance["n"].to_list()
-    state_nodes = set()
-    if (flex_data.nodeState is not None
-            and flex_data.nodeState.height > 0):
-        state_nodes = set(flex_data.nodeState["n"].to_list())
+    * ``balance_within_period`` — node in nodeBalancePeriod
 
-    types: dict[str, str] = {}
-    for n in nodes:
-        if n in state_nodes:
-            types[n] = "storage"
-        else:
-            types[n] = "balance"
-    return types
+    nodeBalance nodes first, in their order, then the nodeBalancePeriod ones.  Commodity nodes have no balance and
+    are not listed."""
+    state_nodes = set(_nodes_of(flex_data.nodeState))
+    period_nodes = set(_nodes_of(getattr(flex_data, "nodeBalancePeriod", None)))
+    return {n: ("balance_within_period" if n in period_nodes else "storage" if n in state_nodes else "balance")
+            for n in balance_nodes(flex_data)}
+
+
+def _solve_period_order(flex_data: "FlexData", branch_of: dict[str, str]) -> list[str]:
+    """The periods of the solve in solve order: those of ``dt`` in its row order (periods in solve order, A1), a
+    stochastic fan's label without steps of its own placed before its first branch period (``branch_of``:
+    ``{branch period: label}``)."""
+    dt = flex_data.dt
+    periods = [str(d) for d in dt["d"].unique(maintain_order=True).to_list()] if dt is not None and dt.height else []
+    order: list[str] = []
+    for d in periods:
+        label = branch_of.get(d)
+        if label is not None and label not in periods and label not in order:
+            order.append(label)
+        order.append(d)
+    return order
+
+
+def _nodes_of(frame: "pl.DataFrame | None") -> list:
+    return frame["n"].to_list() if frame is not None and frame.height > 0 else []
+
+
+def balance_nodes(flex_data: "FlexData") -> list:
+    """The nodes with a balance (and the balance slack variables): nodeBalance (balance, storage) in its order, then
+    nodeBalancePeriod (balance_within_period); the two sets are disjoint."""
+    return _nodes_of(flex_data.nodeBalance) + _nodes_of(getattr(flex_data, "nodeBalancePeriod", None))
 
 
 # ---------------------------------------------------------------------------
@@ -410,10 +416,8 @@ def read_sets(
 
     # ─── Process / entity sets ────────────────────────────────────────────
     # entity = nodes ∪ processes
-    nodes = []
-    if (flex_data.nodeBalance is not None
-            and flex_data.nodeBalance.height > 0):
-        nodes = flex_data.nodeBalance["n"].to_list()
+    # The nodes with a balance: nodeBalance (balance, storage) and nodeBalancePeriod (balance_within_period).
+    nodes = balance_nodes(flex_data)
 
     processes = []
     if (flex_data.process_source_sink is not None
@@ -624,8 +628,7 @@ def read_sets(
     # ─── Time-related sets (per-solve) ────────────────────────────────────
     # period — (solve, period).  Derived from dt's distinct d values.
     if flex_data.dt is not None and flex_data.dt.height > 0:
-        periods_pl = flex_data.dt.select("d").unique()
-        period_list = periods_pl.to_pandas()["d"].tolist()
+        period_list = flex_data.dt["d"].unique(maintain_order=True).to_list()   # solve order
         s.period = pd.MultiIndex.from_arrays(
             [[solve_name] * len(period_list), period_list],
             names=["solve", "period"],
@@ -769,7 +772,11 @@ def read_sets(
     no_dispatch_invest: list = (
         list(flex_data.realized_invest_periods)
         if not realized_periods and flex_data.realized_invest_periods else [])
-    union_periods = list(dict.fromkeys(realized_periods + invest_periods + no_dispatch_invest))
+    # In the solve's period order (:func:`_solve_period_order`): the capacity, retirement and cost tables take their
+    # rows and "the period before" from this order (``drop_levels.run_periods``).
+    rank = {d: i for i, d in enumerate(_solve_period_order(flex_data, fan_branch_of))}
+    union_periods = sorted(dict.fromkeys(realized_periods + invest_periods + no_dispatch_invest),
+                           key=lambda d: rank.get(str(d), len(rank)))
     s.d_realize_dispatch_or_invest = pd.MultiIndex.from_arrays(
         [[solve_name] * len(union_periods), union_periods],
         names=["solve", "period"],

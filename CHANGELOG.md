@@ -17,8 +17,21 @@
   model, written against another forecast).  Error and warning messages name the first period or step
   in time, not by name.  Models whose names sort in time order (such as `t0001` and `p2020`) solve the same LP as
   before.
+  The result tables follow the same order: their period rows (and the steps of the time-step tables) come in the
+  order of the run, not by name, and a capacity that leaves service between two periods is reported as end of life
+  in the right period (with `p5` / `p10` it was missing from the retirement tables).
+- The results database names a two-way connection with its nodes in the input's order, `(west_east, west, east)`,
+  so `flow_to_first_node_t` is the flow to the first node of the input.  Before, it took the nodes in alphabetical
+  order (`(west_east, east, west)` with the values of the input's orientation).  The CSV and parquet results were
+  right.
 
 ### Fixes
+- A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the
+  ramp envelope and the group dispatch (slack and inflow lines).  Before, it was left out, and its period slack
+  table showed 0 where the model had used the slack.
+- With a commodity price ladder (`price_ladder_annual` / `price_ladder_cumulative`) the per-entity cost tables
+  carry the commodity cost, split over the units and connections by their net purchase from the node in the
+  period; before, the cost was in the system summary only.
 - The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
 - The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).
 
