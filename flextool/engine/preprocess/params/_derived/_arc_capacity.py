@@ -35,39 +35,19 @@ from flextool.input_derivation._method_constants import METHOD_INDIRECT
 # §3.3.5 — p_flow_upper  (Δ.26)
 # ---------------------------------------------------------------------------
 #
-# Native port of flextool's
-# ``preprocessing/process_arc_unions.py:write_p_flow_max`` (file:line
-# `process_arc_unions.py:1469-1624` for `write_p_flow_max`).  Mirrors
-# flextool.mod L1661-1677:
+# The structural upper bound of an arc, in units of unitsize, for every solve kind (database solves in
+# apply_derived_d, rolls and nested sub-solves in wire_arc_capacity_params; decision D16):
 #
-#     p_flow_max{(p, source, sink, d, t) in peedt} :=
-#       if (p, source, sink) in process_source_sink_coeff_zero
-#       then p_unconstrained_flow_cap
-#       else (
-#         if exists{(p, m) in process__method_indirect} 1
-#            AND (p, source) in process_source
-#         then ( if (p, 'min_load_efficiency') in process__ct_method
-#                then pdtProcess_slope[p,d,t] + pdtProcess_section[p,d,t]
-#                else pdtProcess_slope[p,d,t]
-#              )
-#              * (p_entity_dispatch_capacity_max[p,d] / p_entity_unitsize[p])
-#              / p_process_source_capacity_max_coeff[p, source]
-#         else (p_entity_dispatch_capacity_max[p,d] / p_entity_unitsize[p])
-#       )
-#       * (if (p, sink) in process_sink
-#          then p_process_sink_capacity_max_coeff[p, sink] else 1)
+#     p_flow_upper[p, source, sink, d, t] :=
+#       p_unconstrained_flow_cap                                  if conversion_flow_coeff = 0 on the arc
+#       cpu[p,d] · (in_cap[p,source,sink,d,t] on an indirect input arc | 1)
+#                · (capacity_max_coeff[p, sink] if (p, sink) ∈ process_sink | 1)          otherwise
+#     cpu[p,d] = p_entity_max_units[p,d]                  (existing + the investment limit) in a solve that invests
+#              | p_entity_all_existing[p,d] / unitsize[p]  (the capacity in service)        otherwise
 #
-# The indirect input-arc branch no longer follows the .mod (whose fuel
-# arc was slope × capacity / source coefficient — too tight for
-# multi-output units and inverted in the coefficient): it is the input
-# limit of :func:`_indirect_input_cap_lf` (``input_share_max`` × the
-# full-load fuel per unit of capacity) times the capacity count.
-#
-# Slow-path consumer: ``flex_data/_load_topology.py::_load_process_topology`` reads
-# ``solve_data/p_flow_max.csv`` (preprocessed CSV).  Δ.26 ports the
-# derivation natively as a polars-lazy helper, wired into
-# :func:`apply_derived_c` so the fast single-solve path produces the
-# correct ``p_flow_upper`` Param without any preprocessing.
+# in_cap is the input limit of :func:`_indirect_input_cap_lf` (``input_share_max`` × the full-load fuel per unit
+# of capacity).  GMPL's ``p_flow_max`` (flextool.mod L1661-1677) used the existing + the whole investment limit
+# also in a solve that cannot invest.
 
 
 def _arc_max_capacity_coef_lf(source: "InputSource",
@@ -394,17 +374,18 @@ def p_arc_max_cap_coef_from_source(source: "InputSource",
 
 def wire_arc_capacity_params(flex_data, source: "InputSource") -> None:
     """Set the per-arc capacity Params ``model/core/``'s ``maxFlow`` needs:
-    ``p_arc_max_cap_coef``, ``process_source_sink_uncapped`` and
-    ``p_indirect_input_cap``.
+    ``p_arc_max_cap_coef``, ``process_source_sink_uncapped``,
+    ``p_indirect_input_cap`` and ``p_flow_upper``.
 
     For the synthetic sub-solve path (rolling rolls ``<solve>_roll_<n>``,
-    nested per-period sub-solves) that skips ``apply_derived_b..g``: all
-    three producers are solve-agnostic (they read unit / edge parameters,
-    the process topology, ``dt`` and the CSV-seeded ``p_slope`` /
-    ``p_section``), so the result equals the full-cascade path.  Without
-    this the roll sub-solves dropped the output ``capacity_max_coeff``,
-    treated ``conversion_flow_coeff = 0`` edges as capped, and left the
-    indirect input arcs without their limit.
+    nested per-period sub-solves) that skips ``apply_derived_b..g``: the
+    producers are solve-agnostic (they read unit / edge parameters,
+    the process topology, ``dt``, the CSV-seeded ``p_slope`` /
+    ``p_section`` and the sub-solve's capacity frames), so the result equals
+    the full-cascade path.  Without this the roll sub-solves dropped the
+    output ``capacity_max_coeff``, treated ``conversion_flow_coeff = 0``
+    edges as capped, and left the indirect input arcs without their limit.
+    ``p_flow_upper``: :func:`p_flow_upper_of`.
     """
     pss = getattr(flex_data, "process_source_sink", None)
     if pss is None or pss.height == 0:
@@ -422,6 +403,28 @@ def wire_arc_capacity_params(flex_data, source: "InputSource") -> None:
         p_slope=getattr(flex_data, "p_slope", None),
         p_section=getattr(flex_data, "p_section", None),
         classified=classified)
+    p_flow_upper_of(flex_data, source)
+
+
+def p_flow_upper_of(flex_data, source: "InputSource") -> None:
+    """Set ``flex_data.p_flow_upper`` (:func:`p_flow_upper_from_source`) from the solve's own capacity frames: its
+    ``p_entity_max_units`` when it can invest, else its ``p_entity_all_existing`` (the existing cohort, the
+    investments earlier solves realized, less the carried retirements).  Called by ``apply_derived_d`` (a database
+    solve) and :func:`wire_arc_capacity_params` (a roll or a nested sub-solve, whose capacity frames are the
+    sub-solve's own: ``_load_invest`` leaves ``p_entity_max_units`` None when it cannot invest).  Leaves the field
+    unchanged without process arcs or steps."""
+    pss = getattr(flex_data, "process_source_sink", None)
+    dt = getattr(flex_data, "dt", None)
+    if pss is None or pss.height == 0 or dt is None or dt.height == 0:
+        return
+    flex_data.p_flow_upper = p_flow_upper_from_source(
+        source, pss, dt,
+        p_slope=getattr(flex_data, "p_slope", None),
+        p_section=getattr(flex_data, "p_section", None),
+        p_unitsize=getattr(flex_data, "p_unitsize", None),
+        p_entity_max_units=getattr(flex_data, "p_entity_max_units", None),
+        p_entity_all_existing=getattr(flex_data, "p_entity_all_existing", None),
+    )
 
 
 def p_flow_upper_from_source(source: "InputSource",
@@ -435,13 +438,8 @@ def p_flow_upper_from_source(source: "InputSource",
                                 classified: pl.DataFrame | None = None,
                                 piecewise_lines: pl.DataFrame | None = None,
                                 ) -> "Param | None":
-    """§3.3.5 — per-(p, source, sink, d, t) structural max flow.
-
-    Native port of flextool's
-    ``preprocessing/process_arc_unions.py:write_p_flow_max``
-    (file:line `process_arc_unions.py:1469-1624`).  Returns a Param
-    keyed on ``(p, source, sink, d, t)`` whose values match
-    ``solve_data/p_flow_max.csv`` written by the slow path.
+    """§3.3.5 — per-(p, source, sink, d, t) structural max flow (the formula at the top of this section), the one
+    producer of ``p_flow_upper`` (:func:`p_flow_upper_of`).
 
     Inputs:
 
@@ -457,23 +455,18 @@ def p_flow_upper_from_source(source: "InputSource",
     also pass the per-entity cascade keyed on ``(e,)``; we accept either
     column name.
 
-    ``p_entity_max_units`` — per-(e, d) ``max_capacity / unitsize`` from
-    :func:`p_entity_max_units_from_source`.  Provides
-    ``p_entity_dispatch_capacity_max[p, d] / p_entity_unitsize[p]``
-    directly, so we don't need to recompute the dispatch cap inline.
+    ``p_entity_max_units`` — per-(e, d) ``max_capacity / unitsize`` (existing + the investment limit) of a
+    solve that invests (:func:`p_entity_max_units_from_source`, or the per-solve emit of a synthetic sub-solve).
 
     ``piecewise_lines`` — the lines ``(p, d, seg, slope, intercept)`` of the
     multi-line ``piecewise_linear`` units (see :func:`_indirect_input_cap_lf`);
     None without such units.
 
-    ``p_entity_all_existing`` — fallback when ``p_entity_max_units`` is
-    absent (no invest configured); when both invest sets are empty
-    flextool's preprocessing still emits ``p_flow_max`` rows valued at
-    the existing unit count (capacity/unitsize) per arc.  This matches the slow path's
-    behaviour in the no-invest case.
+    ``p_entity_all_existing`` — the capacity in service, used when ``p_entity_max_units`` is absent (a solve
+    that cannot invest): the capacity count is existing / unitsize.  Without it every capacity count is 0 (the
+    uncapped arcs keep ``p_unconstrained_flow_cap``).
 
-    Returns ``None`` when no usable inputs exist (empty pss or dt) —
-    caller leaves the Param at its empty placeholder.
+    Returns ``None`` only for an empty pss or dt.
     """
     if pss is None or pss.height == 0 or dt is None or dt.height == 0:
         return None
@@ -487,9 +480,7 @@ def p_flow_upper_from_source(source: "InputSource",
             classified = cast_frame_axes(classified, _live)
 
     # ── 1. Resolve the (p, d) cap-per-unitsize term ─────────────────
-    # Prefer p_entity_max_units (= dispatch_capacity_max / unitsize per
-    # (e, d)).  When absent (no invest in fixture), derive it from
-    # p_entity_all_existing / p_unitsize.
+    # p_entity_max_units in a solve that invests, else p_entity_all_existing / p_unitsize.
     if p_entity_max_units is not None and p_entity_max_units.frame.height > 0:
         cap_per_unit_lf = (p_entity_max_units.frame.lazy()
             .pipe(rename_to_axis, {"e": "p"})
@@ -497,8 +488,8 @@ def p_flow_upper_from_source(source: "InputSource",
     else:
         # Derive from existing capacity / unitsize.  We only need rows that join
         # against pss, so we filter inline.
-        if p_entity_all_existing is None or p_entity_all_existing.frame.height == 0:
-            return None
+        existing = (p_entity_all_existing.frame if p_entity_all_existing is not None
+                    else pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64}))
         # p_unitsize may come keyed on (p,) (post-Δ.4b override) or (e,)
         # (raw cascade); accept both.
         if p_unitsize is None or p_unitsize.frame.height == 0:
@@ -508,7 +499,7 @@ def p_flow_upper_from_source(source: "InputSource",
             us_key = "p" if "p" in us_cols else "e"
             us_df = p_unitsize.frame.pipe(rename_to_axis, {us_key: "p", "value": "us"})
         cap_per_unit_lf = (
-            p_entity_all_existing.frame.lazy()
+            existing.lazy()
                 .pipe(rename_to_axis, {"e": "p", "value": "cap"})
                 .join(us_df.lazy(), on="p", how="left")
                 .with_columns(

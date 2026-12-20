@@ -268,10 +268,12 @@ objective penalty and in `process_outputs` (`calc_slacks`):
   filtered `group_node`, so each region gets its own nodes' demand;
 * authored `reservation` is added for any group; methods add up.
 
-`p_flow_upper` is the structural bound (existing + max invest by that
-period, per unit size); unlimited invest and `conversion_flow_coeff = 0`
-arcs carry `max_flow_for_unconstrained_variables`, so the multiplier stays
-finite. Rows with a zero multiplier are dropped (no coefficient).
+`p_flow_upper` is the structural bound per unit size: existing + max invest
+by that period in a solve that invests, the capacity in service (existing,
+the investments earlier solves realized, less the carried retirements) in
+one that cannot (a roll or a nested sub-solve of a dispatch solve);
+unlimited invest and `conversion_flow_coeff = 0` arcs carry
+`max_flow_for_unconstrained_variables`, so the multiplier stays finite. Rows with a zero multiplier are dropped (no coefficient).
 
 Activation (`_reserve_methods.demanded_reserves`, shared by
 `_derived.prundt_from_source` and `emit/_reserve_sets`): a reserve's

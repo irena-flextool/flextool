@@ -30,7 +30,6 @@ from flextool.engine.preprocess._provider_io import (
     _read_keyed_float,
     _read_pairs,
     _read_singles,
-    _read_triples,
 )
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_translators import read_handoff_frame
@@ -229,18 +228,9 @@ def emit_existing_capacity(input_dir: Path, solve_data_dir: Path, *, provider) -
 def _compute_p_entity_capacity_max_chain(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None,
-) -> tuple[
-    list[tuple[str, str, float]],  # max_capacity rows (period_in_use only)
-    list[tuple[str, str, float]],  # max_units rows (full period_set)
-    list[tuple[str, str, float]],  # invest_cumulative_max rows
-    list[tuple[str, str, float]],  # dispatch_capacity_max rows
-]:
-    """Compute the four row-streams emitted by
-    :func:`emit_p_entity_capacity_max_chain` in their canonical order.
-
-    Kept as a single compute so the orchestrator funnels each stream
-    through :func:`_emit` for accumulator capture.
-    """
+) -> list[tuple[str, str, float]]:
+    """The ``p_entity_max_units`` rows ``(e, d, max_capacity / unitsize)`` over the full ``period_set`` (0 outside
+    ``period_in_use``), in the canonical order :func:`emit_p_entity_capacity_max_chain` emits them."""
     entities = _read_singles(input_dir / "entity.csv", provider=provider)
     periods = _read_singles(solve_data_dir / "period_set.csv", provider=provider)
     period_in_use = frozenset(
@@ -274,13 +264,6 @@ def _compute_p_entity_capacity_max_chain(
     )
     invest_total = frozenset(_read_singles(solve_data_dir / "e_invest_total.csv",
                                             provider=provider))
-    invest_forbidden = frozenset(
-        _read_pairs(solve_data_dir / "ed_invest_forbidden_no_investment.csv",
-                    provider=provider)
-    )
-    entity_invest = frozenset(_read_singles(solve_data_dir / "entityInvest.csv",
-                                             provider=provider))
-
     invest_method_pairs = frozenset(
         _read_pairs(input_dir / "entity__invest_method.csv", provider=provider)
     )
@@ -306,13 +289,7 @@ def _compute_p_entity_capacity_max_chain(
     invest_max_period = {k: (p_unc if math.isinf(v) and v > 0 else v) for k, v in invest_max_period.items()}
     cmc_unlimited = {k for k, v in cum_max_cap.items() if math.isinf(v) and v > 0}
 
-    edd_invest_by_ed: dict[tuple[str, str], list[str]] = {}
-    for (e, d_inv, d) in _read_triples(solve_data_dir / "edd_invest.csv",
-                                         provider=provider):
-        edd_invest_by_ed.setdefault((e, d), []).append(d_inv)
-
     max_capacity: dict[tuple[str, str], float] = {}
-    mc_rows: list[tuple[str, str, float]] = []
     for e in entities:
         in_total = e in invest_total
         has_no_limit = any((e, m) in invest_method_pairs
@@ -345,7 +322,6 @@ def _compute_p_entity_capacity_max_chain(
                 if has_no_limit:
                     v += p_unc
             max_capacity[(e, d)] = v
-            mc_rows.append((e, d, v))
 
     mu_rows: list[tuple[str, str, float]] = []
     for e in entities:
@@ -355,70 +331,7 @@ def _compute_p_entity_capacity_max_chain(
             v = mc / us if us else 0.0
             mu_rows.append((e, d, v))
 
-    invest_cum_max: dict[tuple[str, str], float] = {}
-    icm_rows: list[tuple[str, str, float]] = []
-    for e in entities:
-        if e not in entity_invest:
-            continue
-        in_total = e in invest_total
-        has_no_limit_method = any((e, m) in invest_method_pairs
-                                  for m in INVEST_METHODS_INVEST_NO_LIMIT)
-        for d in periods:
-            if d not in period_in_use:
-                invest_cum_max[(e, d)] = 0.0
-                continue
-            if (e, d) in invest_cumulative:
-                if (e, d) in cmc_unlimited:
-                    v = p_unc
-                elif e in cmc_authors:
-                    v = max(
-                        0.0,
-                        cum_max_cap.get((e, d), 0.0)
-                        - all_existing.get((e, d), 0.0),
-                    )
-                else:
-                    # Unconstrained side has no existing-capacity subtraction
-                    # to add back — matches the has_no_limit_method branch below.
-                    v = p_unc
-            elif has_no_limit_method:
-                v = p_unc
-            else:
-                v = 0.0
-                in_period = (e, d) in invest_period
-                if in_period and not in_total:
-                    per_period_sum = sum(
-                        invest_max_period[(e, d_inv)]
-                        for d_inv in edd_invest_by_ed.get((e, d), ())
-                        if (e, d_inv) in invest_period
-                        and (e, d_inv) not in invest_forbidden
-                    )
-                    v += per_period_sum
-                if in_total and not in_period:
-                    v += e_invest_max_total[e]
-                if in_period and in_total:
-                    per_period_sum = sum(
-                        invest_max_period[(e, d_inv)]
-                        for d_inv in edd_invest_by_ed.get((e, d), ())
-                        if (e, d_inv) in invest_period
-                        and (e, d_inv) not in invest_forbidden
-                    )
-                    v += max(
-                        per_period_sum, e_invest_max_total[e],
-                    )
-            invest_cum_max[(e, d)] = v
-            icm_rows.append((e, d, v))
-
-    dcm_rows: list[tuple[str, str, float]] = []
-    for e in entities:
-        for d in periods:
-            if d not in period_in_use:
-                continue
-            v = all_existing.get((e, d), 0.0)
-            if e in entity_invest:
-                v += invest_cum_max.get((e, d), 0.0)
-            dcm_rows.append((e, d, v))
-
-    return mc_rows, mu_rows, icm_rows, dcm_rows
+    return mu_rows
 
 
 def emit_p_entity_capacity_max_chain(
@@ -426,10 +339,5 @@ def emit_p_entity_capacity_max_chain(
     *, provider,
 ) -> None:
     """Emit ``p_entity_capacity_max_chain`` to the Provider."""
-    _mc_rows, mu_rows, _icm_rows, dcm_rows = _compute_p_entity_capacity_max_chain(
-        input_dir, solve_data_dir, provider=provider,
-    )
-    _emit(provider, "solve_data/p_entity_max_units.csv",
-          _ed_value_frame(mu_rows))
-    _emit(provider, "solve_data/p_entity_dispatch_capacity_max.csv",
-          _ed_value_frame(dcm_rows))
+    mu_rows = _compute_p_entity_capacity_max_chain(input_dir, solve_data_dir, provider=provider)
+    _emit(provider, "solve_data/p_entity_max_units.csv", _ed_value_frame(mu_rows))

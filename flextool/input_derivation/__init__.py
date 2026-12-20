@@ -358,7 +358,6 @@ def run(
         _calc.emit_process_profile_method_joins(input_dir, provider=provider)
         _mid.emit_reserve_partitions(input_dir, solve_data_dir, provider=provider)
         _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_process_coeff_zero_sets(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
         # emit_period_solve depends on solve_data outputs from

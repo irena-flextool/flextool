@@ -61,6 +61,7 @@ from flextool.engine.preprocess.params._derived._arc_capacity import (
     p_arc_max_cap_coef_from_source,
     wire_arc_capacity_params,
     p_flow_upper_from_source,
+    p_flow_upper_of,
     p_indirect_input_cap_from_source,
 )
 from flextool.engine.preprocess.params._derived._reserves import (
@@ -168,6 +169,7 @@ __all__ = [
     "p_arc_max_cap_coef_from_source",
     "wire_arc_capacity_params",
     "p_flow_upper_from_source",
+    "p_flow_upper_of",
     "p_indirect_input_cap_from_source",
     "process_reserve_upDown_node_active_from_source",
     "prundt_from_source",

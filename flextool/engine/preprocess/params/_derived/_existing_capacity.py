@@ -26,7 +26,7 @@ from flextool.engine.preprocess.params._derived._scope import (
 from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT, _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._periods import _period_in_use_set
 from flextool.engine.preprocess.params._derived._arc_capacity import (
-    p_flow_upper_from_source,
+    p_flow_upper_of,
     p_indirect_input_cap_from_source,
 )
 from flextool.engine.preprocess.params._derived._reserves import process_reserve_upDown_node_active_from_source
@@ -428,37 +428,19 @@ def apply_derived_d(
     flex_data.process_reserve_upDown_node_active = (
         process_reserve_upDown_node_active_from_source(source))
 
-    # ─── §3.3.5 p_flow_upper (Δ.26) ───────────────────────────────────
-    # Per-(p, source, sink, d, t) structural max flow.  Native port of
-    # ``preprocessing/process_arc_unions.py:write_p_flow_max`` (file:line
-    # `process_arc_unions.py:1469-1624`).  Wired in apply_derived_d so
-    # ``p_entity_all_existing`` (set immediately above) is available;
-    # ``p_entity_max_units`` from apply_derived_c is also picked up
-    # when the fixture has invest activity.
-    pss_for_upper = getattr(flex_data, "process_source_sink", None)
-    dt_for_upper = getattr(flex_data, "dt", None)
-    if (pss_for_upper is not None and pss_for_upper.height > 0
-            and dt_for_upper is not None and dt_for_upper.height > 0):
-        slope_for_upper = getattr(flex_data, "p_slope", None)
-        section_for_upper = getattr(flex_data, "p_section", None)
-        unitsize_for_upper = getattr(flex_data, "p_unitsize", None)
-        max_units_for_upper = getattr(flex_data, "p_entity_max_units", None)
-        existing_for_upper = getattr(flex_data, "p_entity_all_existing", None)
-        pfu_db = p_flow_upper_from_source(
-            source,
-            pss_for_upper,
-            dt_for_upper,
-            p_slope=slope_for_upper,
-            p_section=section_for_upper,
-            p_unitsize=unitsize_for_upper,
-            p_entity_max_units=max_units_for_upper,
-            p_entity_all_existing=existing_for_upper,
-        )
-        if pfu_db is not None:
-            flex_data.p_flow_upper = pfu_db
+    # ─── §3.3.5 p_flow_upper ────────────────────────────────────────────
+    # Per-(p, source, sink, d, t) structural max flow from p_entity_all_existing (set immediately above) or, in a
+    # solve that invests, apply_derived_c's p_entity_max_units.
+    p_flow_upper_of(flex_data, source)
+    pss_d = getattr(flex_data, "process_source_sink", None)
+    dt_d = getattr(flex_data, "dt", None)
+    if (pss_d is not None and pss_d.height > 0
+            and dt_d is not None and dt_d.height > 0):
+        slope_d = getattr(flex_data, "p_slope", None)
+        section_d = getattr(flex_data, "p_section", None)
         # Input-arc limit of indirect units per unit of capacity
         # (``input_share_max`` × full-load fuel); model/core/ requires it
         # whenever indirect input arcs exist.
         flex_data.p_indirect_input_cap = p_indirect_input_cap_from_source(
-            source, pss_for_upper, dt_for_upper,
-            p_slope=slope_for_upper, p_section=section_for_upper)
+            source, pss_d, dt_d,
+            p_slope=slope_d, p_section=section_d)

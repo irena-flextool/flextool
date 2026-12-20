@@ -548,71 +548,9 @@ def derive_commodity_node_co2(input_dir: Path,
     )
 
 
-def _derive_coeff_zero(
-    arc_csv: Path, coef_csv: Path, second_col: str,
-    *, provider: "object | None" = None,
-) -> pl.DataFrame:
-    """(process, source/sink) rows whose ``conversion_flow_coeff`` is 0 —
-    the uncapped (hydro-pass-through) edges, outside every per-edge
-    capacity / ramp / min-load constraint.  (``capacity_max_coeff = 0`` is
-    a zero cap, not "uncapped".)
-
-    Default of 1 on missing coefficients means only EXPLICITLY-zero rows
-    appear in the output (matches the mod's truthy-check behaviour).
-    """
-    arcs = _read_csv(arc_csv, ["process", second_col], provider=provider)
-    arcs = _drop_blank_rows(arcs, ["process", second_col])
-    coef = _read_csv(coef_csv, ["process", second_col, "value"],
-                      provider=provider)
-    zeros = (
-        coef.filter(
-            (pl.col("process") != "")
-            & (pl.col(second_col) != "")
-            & (pl.col("value") != "")
-            & (pl.col("value").cast(pl.Float64, strict=False) == 0.0)
-        )
-        .select("process", second_col)
-        .unique()
-    )
-    return (
-        arcs.join(zeros, on=["process", second_col], how="semi")
-            .unique(maintain_order=True)
-    )
-
-
-def derive_process_source_coeff_zero(input_dir: Path,
-                                       *, provider: "object | None" = None,
-                                       ) -> pl.DataFrame:
-    return _derive_coeff_zero(
-        input_dir / "process__source.csv",
-        input_dir / "p_process_source_conversion_flow_coeff.csv",
-        "source", provider=provider,
-    )
-
-
-def derive_process_sink_coeff_zero(input_dir: Path,
-                                     *, provider: "object | None" = None,
-                                     ) -> pl.DataFrame:
-    return _derive_coeff_zero(
-        input_dir / "process__sink.csv",
-        input_dir / "p_process_sink_conversion_flow_coeff.csv",
-        "sink", provider=provider,
-    )
-
-
 def emit_commodity_node_co2(input_dir: Path, solve_data_dir: Path,
                              *, provider) -> None:
     """Emit ``commodity_node_co2`` to the Provider."""
     del solve_data_dir
     _emit(provider, "solve_data/commodity_node_co2.csv",
           derive_commodity_node_co2(input_dir, provider=provider))
-
-
-def emit_process_coeff_zero_sets(input_dir: Path, solve_data_dir: Path,
-                                   *, provider) -> None:
-    """Emit ``process_coeff_zero_sets`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/process_source_coeff_zero.csv",
-          derive_process_source_coeff_zero(input_dir, provider=provider))
-    _emit(provider, "solve_data/process_sink_coeff_zero.csv",
-          derive_process_sink_coeff_zero(input_dir, provider=provider))

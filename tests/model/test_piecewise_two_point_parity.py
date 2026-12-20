@@ -16,8 +16,8 @@ coefficient; the written MPS byte for byte), in
   ``conversion_flow_coeff`` 2 on its input (the slope · k_sink / k_src and section / k_src fold), an indirect unit
   with two outputs (``conversion_flow_coeff`` 1 and 2; its start-ups are the automatic linear ones of a rising
   curve), and the direct unit under ``reduce_unit_detail_method online``;
-* a rolling solve (the rolls are synthetic sub-solves whose slope and ``p_flow_max`` come from the per-roll emit,
-  overwritten at the load boundary) and a stochastic solve (branch periods), each with a direct and an indirect
+* a rolling solve (the rolls are synthetic sub-solves whose slope comes from the per-roll emit, overwritten at
+  the load boundary) and a stochastic solve (branch periods), each with a direct and an indirect
   unit.
 
 A curve given once and the same curve per period (the stochastic branch periods inherit the anchor's) give the

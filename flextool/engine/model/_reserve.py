@@ -170,9 +170,9 @@ def _flow_requirement_bound(d, ratio_set, ratio_param, rug_sel, side: str, *,
 
     The requirement Σ v_flow · unitsize · ratio over the arcs whose ``side`` (``"sink"`` or ``"source"``)
     is a node n of group g with ``(p, r, ud, n)`` in ``ratio_set``, with v_flow replaced by its
-    structural upper bound p_flow_upper (existing + the most the process can invest by that period, per
-    unitsize; max_flow_for_unconstrained_variables for unlimited invest and conversion_flow_coeff = 0
-    arcs).  With ``per_process_max`` the bound is summed over each process's own arcs and the result is
+    structural upper bound p_flow_upper (per unitsize: existing + the most the process can invest by that period
+    in a solve that invests, the capacity in service in one that cannot; max_flow_for_unconstrained_variables for
+    unlimited invest and conversion_flow_coeff = 0 arcs).  With ``per_process_max`` the bound is summed over each process's own arcs and the result is
     the max over processes (the n-1 requirement: one row per failing process); otherwise the sum over
     all arcs (the dynamic requirement).  On the source side the bound of an arc in process_source_sink_eff is
     multiplied by the full-load draw per unit of flow, ``slope + section`` (:func:`_with_full_load_draw`):

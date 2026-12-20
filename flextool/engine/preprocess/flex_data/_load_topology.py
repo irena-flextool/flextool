@@ -17,7 +17,6 @@ from flextool.engine.preprocess.flex_data._readers import (
     _provider_has,
     _provider_read,
     _read_long,
-    _read_p_flow_max,
     _read_unitsize,
     _read_long_per_entity,
 )
@@ -203,7 +202,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                                        "flow_to_n","flow_from_n",
                                        "flow_from_commodity_eff",
                                        "flow_from_commodity_noEff",
-                                       "unitsize","flow_upper","slope","commodity_price",
+                                       "unitsize","slope","commodity_price",
                                        "pss_source_canonical","pss_sink_canonical")}
 
     # Without a DB reader the topology comes only from ``dump_topology``, which only
@@ -324,13 +323,6 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
     slope_long = _read_long_per_entity(sd / "pdtProcess_slope.csv",
                                          rename={"entity":"p"},
                                          provider=provider)
-    # flow_upper is the canonical ``p_flow_max.csv`` long-format file
-    # the .mod reads via ``table data IN`` (`[process, source, sink,
-    # period, time], p_flow_max~value`).
-    # TODO(Δ.12c+): no override-chain helper covers ``p_flow_upper`` yet —
-    # the preprocessed p_flow_max.csv bakes in invest_max_cum etc. that
-    # the source-driven path would have to recompute.
-    flow_upper_psskdt = _read_p_flow_max(sd / "p_flow_max.csv", provider=provider)
 
     return dict(
         pss = pss,
@@ -347,7 +339,6 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         pss_source_canonical = pss_source_canonical,
         pss_sink_canonical   = pss_sink_canonical,
         unitsize = Param(("p",), unitsize_p.select("p","value")),
-        flow_upper = Param(("p","source","sink","d","t"), flow_upper_psskdt),
         slope = Param(("p","d","t"), slope_long.select("p","d","t","value")),
         # ``p_commodity_price`` comes from ``params._direct``; the model/core ``PROCESSES`` invariant needs the
         # field non-None, so the seed is an empty Param (its joins give no rows, as zero prices would).

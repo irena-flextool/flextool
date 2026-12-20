@@ -1,5 +1,5 @@
 """Provider access and the CSV-shape readers the loaders share (long, wide per entity, unit size,
-capacity, p_flow_max, sliced params, step predecessors), and the load profiler."""
+capacity, sliced params, step predecessors), and the load profiler."""
 
 from __future__ import annotations
 
@@ -131,7 +131,7 @@ def _read_capacity(all_existing_path: Path,
                     provider: "object | None" = None) -> pl.DataFrame:
     # ``p_entity_all_existing`` is the capacity in service at the start of the solve per period (the existing
     # cohort and the investments earlier solves realized, minus the carried retirements), which is what the
-    # ``p_entity_dispatch_capacity_max`` formula uses.  ``_chain_params.emit_existing_capacity`` (called for
+    # ``p_flow_upper`` formula uses.  ``_chain_params.emit_existing_capacity`` (called for
     # every sub-solve by ``_solve_time.run`` batch 26) populates ``solve_data/p_entity_all_existing`` in the
     # Provider, so the cascade always has this key available.
     df = _provider_read(
@@ -144,54 +144,6 @@ def _read_capacity(all_existing_path: Path,
                                     .cast(pl.Float64, strict=False)
                                     .fill_null(0.0))
               .select("e", "d", "value"))
-
-
-def _read_p_flow_max(
-    path: Path,
-    provider: "object | None" = None,
-) -> pl.DataFrame | None:
-    """Read flextool's canonical ``solve_data/p_flow_max.csv`` long-format
-    file ``[process, source, sink, period, time, value]`` (the same file
-    flextool.mod consumes via ``table data IN``).
-
-    Step 1-b — pilot reader migrated to :class:`FlexDataProvider`.  When
-    *provider* is supplied, the existence guard + frame fetch go through
-    ``provider.has`` / ``provider.get``; the *path* argument is then
-    redundant (kept for the dual-write window — it is removed in a
-    cleanup commit once every reader is migrated).  The lookup key
-    ``"solve_data/p_flow_max"`` is the parent-qualified, suffix-stripped
-    form of *path* — it matches the emitter's dual-key registration
-    (basename + parent/basename); using the qualified form keeps the
-    read disambiguated even if a same-basename frame appears under
-    another parent dir later.
-
-    When *provider* is ``None`` the legacy seed funnel path runs
-    unchanged.
-    """
-    name = "solve_data/p_flow_max"
-    if not _provider_has(provider, name, path):
-        return None
-    df = _provider_read(provider, name, path)
-    if df is None or df.height == 0:
-        return None
-    out = (df.pipe(rename_to_axis, {"process": "p", "period": "d", "time": "t"})
-             .select("p", "source", "sink", "d", "t", "value"))
-    # ``p_flow_max.csv`` is emitted with ``value`` as ``repr(float)`` — a
-    # Utf8 column — so heterogeneous CSV leaves round-trip byte-identically
-    # (see :func:`flextool.engine.preprocess.emit._arc_unions.derive_p_flow_max`,
-    # whose ``_rows_to_frame`` types every column ``pl.Utf8``).  This frame is
-    # the authoritative seed for ``p_flow_upper`` in the native cascade.  Cast
-    # ``value`` back to Float64 here: ``p_flow_upper`` feeds numeric
-    # ``pl.concat`` (``model/core/`` flow_upper_rhs, indirect_pss ⧺ direct_pss_dt)
-    # and ``Param × Param`` paths that raise ``SchemaError`` /
-    # ``InvalidOperationError`` on a String ``value`` (the concat fires once
-    # the per-(p,source,sink,d,t) frame carries indirect-process rows — e.g.
-    # the mt_3h solve).  ``strict=False`` mirrors the cast in
-    # :func:`_slice_param` above.
-    if out.schema["value"] == pl.Utf8:
-        out = out.with_columns(
-            value=pl.col("value").cast(pl.Float64, strict=False))
-    return out
 
 
 def _slice_param(path: Path, entity_col: str, param_value: str,

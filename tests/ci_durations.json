@@ -361,6 +361,7 @@
  "tests/engine/test_flex_wind_battery.py": 2.3,
  "tests/engine/test_flexdata_field_routes.py": 0.7,
  "tests/engine/test_flexdata_row_order.py": 123.6,
+ "tests/engine/test_flow_upper_capacity_in_service.py": 40.0,
  "tests/engine/test_flowgroup_cumulative_accounting.py": 30.5,
  "tests/engine/test_flowgroup_cumulative_carry.py": 77.5,
  "tests/engine/test_flowgroup_reverse_flow.py": 62.9,

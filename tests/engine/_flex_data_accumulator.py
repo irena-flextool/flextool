@@ -77,8 +77,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "node__storage_nested_method.csv",
     "node__penalty_method.csv",
     "commodity_node_co2.csv",
-    "process_source_coeff_zero.csv",
-    "process_sink_coeff_zero.csv",
     # — invest_total_sets
     "e_invest_total.csv",
     "g_invest_total.csv",
@@ -94,7 +92,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_delayed.csv",
     "process_source_undelayed.csv",
     "process__source__sink__profile__profile_method_connection.csv",
-    "process_source_sink_coeff_zero.csv",
     "process_source_sink_delayed.csv",
     "process_source_sink_undelayed.csv",
     "nodeGroupDispatch__process_fully_inside.csv",
@@ -110,9 +107,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_sourceSinkTimeParam_in_use.csv",
     "process_sink_sourceSinkTimeParam_in_use.csv",
     # — Phase E-b lifted streamed writers
-    "peedt.csv",
     "p_process_delay_weight.csv",
-    "p_flow_max.csv",
     "p_storage_state_reference_price.csv",
     "process__source__sink__profile__profile_method.csv",
     # — 12-CSV nodeGroupDispatch family
@@ -135,7 +130,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "p_entity_retired_carried.csv",
     # — 2-CSV capacity max chain (max_capacity/invest_cumulative_max pruned — dead)
     "p_entity_max_units.csv",
-    "p_entity_dispatch_capacity_max.csv",
     # _co2_accumulators — Phase E-b lifted.  ``co2_cum_realized_tonnes.csv``
     # used to live here as a guaranteed empty-seed contract; Phase 1b of
     # specs/provider_consolidation.md retired the empty seed.  The
@@ -259,8 +253,6 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "complete_hours_in_period.csv",
     "p_inflation_factor_investment_yearly.csv",
     "f_d_k.csv",
-    "pd_branch_weight.csv",
-    "pdt_branch_weight.csv",
     # _per_solve — Phase E-b8 (30 + 19 + 1 CSVs)
     "period_in_use_set.csv",
     "rp_base_period_set.csv",

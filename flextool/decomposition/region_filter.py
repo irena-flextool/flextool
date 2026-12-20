@@ -652,7 +652,7 @@ def _virtual_rows(
                      "klass": "connection"}
             rows.append([cells[h] for h in header])
     elif filename == "p_process.csv":
-        # The half-flow's ``existing`` capacity gates ``p_flow_max`` at
+        # The half-flow's ``existing`` capacity gates ``p_flow_upper`` at
         # zero otherwise (v_flow columns appear in the MPS but with
         # ``lb = ub = 0``, so the master's trade pin would have no effect).
         # ``efficiency = 1.0`` because the half-flow is a bookkeeping
@@ -768,7 +768,7 @@ def build_region_directory(
 
     # Populate per-pipe capacity override so _virtual_rows can inject a
     # matching ``existing`` line into the filtered ``p_process.csv``.
-    # Without this, p_flow_max gates v_flow[hf_*, ...] at zero and
+    # Without this, p_flow_upper gates v_flow[hf_*, ...] at zero and
     # the master's trade pin has no effect on the solve.
     _virtual_capacity_override.clear()
     try:
@@ -1178,7 +1178,7 @@ def build_region_provider(
 
     # Same per-pipe capacity override as the disk path: walk p_process to
     # find each cross-region connection's ``existing`` value so the
-    # virtual half-flow inherits a non-zero p_flow_max.
+    # virtual half-flow inherits a non-zero p_flow_upper.
     _virtual_capacity_override.clear()
     try:
         _, p_process_rows = _provider_csv_rows(provider, "p_process.csv")

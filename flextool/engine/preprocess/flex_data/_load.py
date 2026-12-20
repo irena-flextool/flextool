@@ -400,10 +400,10 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # p_flow_upper_existing = existing unit count (capacity/unitsize) per (p, source, sink, d).
             # This is the *true* structural existing-capacity upper bound on
             # v_flow.  It corresponds to the .mod's RHS without invest/divest
-            # (assuming cap_coef=1).  flextool's preprocessed p_flow_max may
-            # bake in max_invest_cum (for invest-method = invest_no_limit) and
-            # is therefore looser; using p_flow_upper_existing + the explicit
-            # invest tightening on the LHS gives the tight constraint.
+            # (assuming cap_coef=1).  p_flow_upper holds the investment limit in
+            # a solve that invests and is therefore looser; using
+            # p_flow_upper_existing + the explicit invest tightening on the LHS
+            # gives the tight constraint.
             p_flow_upper_existing = Param(("p", "source", "sink", "d"),
                 base_cap_pd.rename({"base": "value"})
                            .join(proc["pss"], on="p", how="inner")
@@ -589,7 +589,6 @@ def load_flextool(source: "Path | str | FlexInputSource",
             process_sink_canonical    = proc.get("pss_sink_canonical"),
             p_unitsize                = proc["unitsize"],
             p_all_entity_unitsize     = all_entity_unitsize_param,
-            p_flow_upper              = proc["flow_upper"],
             p_flow_upper_existing     = p_flow_upper_existing,
             p_slope                   = proc["slope"],
             p_commodity_price         = proc["commodity_price"],

@@ -145,6 +145,13 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 - Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has
   `captured_vars` / `effective_solution`.  Pass the last step's `flex_data` and `solution`: a run with several solves
   assembles its results from the per-solve slices it writes under `output_raw/`, as the `flextool` command does.
+- A roll of a rolling solve, or a nested sub-solve, that makes no investment bounds a unit's or connection's flow
+  by the capacity in service (existing, plus the investments earlier solves made, less retirements), as a single
+  solve does.  Before, it added the whole investment limit of the entity (1 000 000 MW with `invest_no_limit`) to
+  that bound.  The bound sizes the big-M of an `exclusive_mip` connection and the shortfall of a dynamic or n-1
+  reserve: the optimum stays the same, but the LP is tighter (a 200 MW `exclusive_mip` connection with
+  `invest_no_limit` had a big-M of 5001 units in each roll, now 1), which can change solve times and, in a MIP, which
+  of equally good solutions is reported.
 
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)

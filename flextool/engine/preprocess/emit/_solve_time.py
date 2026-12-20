@@ -108,8 +108,6 @@ def run(
     _ck("reserve_partitions")
     _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
     _ck("commodity_node_co2")
-    _mid.emit_process_coeff_zero_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("process_coeff_zero_sets")
     _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
     _ck("process_delayed")
     _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
@@ -178,8 +176,6 @@ def run(
     _ck("process_source_sink_delayed_partition")
     _arc.emit_process_source_sink_ramp_family(input_dir, solve_data_dir, provider=provider)
     _ck("process_source_sink_ramp_family")
-    _arc.emit_process_source_sink_coeff_zero(solve_data_dir, provider=provider)
-    _ck("process_source_sink_coeff_zero")
     _arc.emit_node_group_dispatch_process_fully_inside(input_dir, solve_data_dir, provider=provider)
     _ck("node_group_dispatch_process_fully_inside")
     # ── L5/L6 batch 62: 12 remaining nodeGroupDispatch sets ───────────
@@ -190,9 +186,6 @@ def run(
         input_dir, solve_data_dir, provider=provider,
     )
     _ck("process_source_sink_profile_method_connection")
-    # ── L4 batches 39-41 ──────────────────────────────────────────────
-    _arc.emit_peedt(solve_data_dir, provider=provider)
-    _ck("peedt")
     # ── L0 batches 42 / 43 ────────────────────────────────────────────
     from flextool.engine.preprocess.emit import _pdt_params as _pdt
     _pdt.emit_pdtProcess(input_dir, solve_data_dir, provider=provider)
@@ -279,6 +272,3 @@ def run(
     # ── L1 batch 66: storage state reference price ────────────────────
     _arc.emit_p_storage_state_reference_price(input_dir, solve_data_dir, provider=provider)
     _ck("p_storage_state_reference_price")
-    # ── L2 batch 67: p_flow_max ───────────────────────────────────────
-    _arc.emit_p_flow_max(input_dir, solve_data_dir, provider=provider)
-    _ck("p_flow_max")
