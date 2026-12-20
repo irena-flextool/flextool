@@ -828,13 +828,12 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Reader-less CSV reload: the reload's own seeds of the fields the overlay above writes.
             _dump_hooks.field_seeds(flex_data, sd, inp, provider)
 
-        # Δ.11 — overlay in-memory handoff carriers onto the FlexData built so far (the handoff is an input to
-        # the build, not a separate overlay step), then the chain-carried constants of :func:`apply_existing_chain`
+        # A sub-solve that continues a handoff: the investment-chain carriers from the provider's handoff keys
+        # (:func:`_overlay_handoff`, override first), then the chain-carried constants of :func:`apply_existing_chain`
         # (db_reader is required for that path).
         if handoff is not None:
             sd_dir = workdir_for_db / "solve_data" if workdir_for_db is not None else None
-            flex_data = _overlay_handoff(flex_data, handoff, sd_dir, ctx=ctx,
-                                            provider=provider)
+            _overlay_handoff(flex_data, sd_dir, provider=provider)
             _loadflex_prof("after_overlay_handoff")
             if db_reader is not None and workdir_for_db is not None:
                 from flextool.engine.preprocess.params import _existing as _ex
@@ -1148,95 +1147,29 @@ def _na_market_ties(provider: "object | None") -> "pl.DataFrame | None":
     return pl.concat([every, named]).unique().sort("kind", "p", nulls_last=True)
 
 
-def _overlay_handoff(flex_data: "FlexData", handoff,
-                       solve_data_dir: Path | None = None,
-                       *,
-                       ctx: "object | None" = None,
-                       provider: "object | None" = None) -> "FlexData":
-    """Δ.11 — internal helper used by :func:`load_flextool` to overlay an
-    in-memory :class:`SolveHandoff` onto the FlexData built from disk.
-
-    Returns a NEW FlexData with the 4 carrier-derived fields replaced
-    (uses :func:`dataclasses.replace`, original untouched).  Called from
-    inside :func:`load_flextool` when ``handoff`` is supplied — there is
-    no longer a public ``apply_handoff`` entry point; the construct-with-
-    handoff path is the only supported way to pipe an in-memory
-    :class:`SolveHandoff` into a fresh :class:`FlexData`.
-
-    Carriers overlaid (target FlexData fields):
+def _overlay_handoff(flex_data: "FlexData", solve_data_dir: Path | None = None,
+                     *,
+                     provider: "object | None" = None) -> None:
+    """Set the investment-chain carriers of a sub-solve that continues a handoff on ``flex_data`` (in place):
 
     * ``p_entity_previously_invested_capacity (e, d)`` / ``p_entity_invested (e,)`` ← the frames the solve emitted
-      from ``realized_cohort`` (``solve_data/p_entity_previously_invested_capacity`` /
-      ``solve_data/p_entity_invested``).
-    * ``p_entity_divested (e,)``  ← ``divest_cumulative``.
-    * ``p_fix_storage_quantity (n, d, t)``  ← ``fix_storage_quantity``.
+      from the handoff's ``realized_cohort`` (``solve_data/p_entity_previously_invested_capacity`` /
+      ``solve_data/p_entity_invested``); *solve_data_dir* ``None`` leaves them as loaded.
+    * ``p_entity_divested (e,)`` ← ``handoff/divest_cumulative`` (an ``override/`` value first,
+      :func:`~flextool.engine.preprocess._provider_translators.read_handoff_frame`).
 
-    ``p_roll_continue_state`` is not overlaid: the cascade puts the storage carry (the latest realised state at
-    the sub-solve's nesting level or deeper, ``RealizedTimeline.state_at``) into ``handoff/roll_end_state``, which the
-    loader reads; the sequential predecessor's ``roll_end_state`` is not always that state.
-
-    For each carrier, ``None`` on the handoff side leaves the FlexData
-    field untouched (snapshot wins).  Non-None replaces the entire
-    field — the handoff is the source of truth.  Rows with value=0.0
-    are filtered to match the canonical loader's behaviour (see
-    ``_read_handoff_e_d`` at L1215).
-
-    Parameters
-    ----------
-    flex_data : FlexData
-        Base FlexData (typically from ``load_flextool``) carrying the
-        sub-solve's structure (sets, profiles, methods).
-    handoff : SolveHandoff
-        Carrier set built by :func:`build_handoff_from_solution` from the
-        prior sub-solve's polar_high solution.
-    solve_data_dir : Path, optional
-        Path to the current sub-solve's ``solve_data/`` directory (the keys of the emitted frames).  ``None`` skips
-        ``p_entity_previously_invested_capacity`` / ``p_entity_invested``; the snapshot's value is used as-is.
+    ``apply_derived_f`` sets the same three on a sub-solve declared in the database; a synthetic sub-solve (a roll, a
+    nested ``<solve>_<period>``) skips it, so this is where it gets them.  ``p_fix_storage_quantity`` and
+    ``p_roll_continue_state`` are read from their ``handoff/`` keys by the storage loader on every path.
     """
-    from dataclasses import replace
-    overrides: dict = {}
-
-    # --- p_entity_previously_invested_capacity (e, d) / p_entity_invested (e,): the carried cohorts in service and
-    # all of them, as the solve emitted them from the handoff ``realized_cohort``
-    # (``_chain_params.emit_existing_capacity``): the values every other consumer reads.
+    from flextool.engine.preprocess.params._derived import (
+        p_entity_divested_from_handoff,
+        p_entity_invested_from_workdir,
+        p_entity_previously_invested_capacity_from_workdir,
+    )
     if solve_data_dir is not None:
-        from flextool.engine.preprocess.params._derived import (
-            p_entity_invested_from_workdir,
-            p_entity_previously_invested_capacity_from_workdir,
-        )
-        overrides["p_entity_previously_invested_capacity"] = p_entity_previously_invested_capacity_from_workdir(
+        flex_data.p_entity_previously_invested_capacity = p_entity_previously_invested_capacity_from_workdir(
             solve_data_dir.parent, provider=provider)
-        overrides["p_entity_invested"] = p_entity_invested_from_workdir(solve_data_dir.parent, provider=provider)
-
-    # --- divest_cumulative → p_entity_divested (e,) ---
-    if handoff.divest_cumulative is not None:
-        df = (handoff.divest_cumulative
-            .pipe(rename_to_axis, {"entity": "e"})
-            .with_columns(value=pl.col("value").cast(pl.Float64, strict=False)
-                                 .fill_null(0.0))
-            .filter(pl.col("value") != 0.0)
-            .select("e", "value"))
-        overrides["p_entity_divested"] = (
-            Param(("e",), df) if df.height > 0 else None)
-
-    # ``p_roll_continue_state`` is not overlaid: the storage carry is put by the cascade
-    # (``RealizedTimeline.state_at``) into ``handoff/roll_end_state`` and read from there (the single source).
-
-    # --- fix_storage_quantity → p_fix_storage_quantity (n, d, t) ---
-    # Phase 4.1k — read the canonical narrow field
-    # ``SolveHandoff.fix_storage_quantity`` (schema
-    # ``[node, period, step, p_fix_storage_quantity]``) populated by
-    # ``build_handoff_from_solution`` (4.1c).  Mirrors the Provider-key
-    # consumer at L2620-2641.
-    if handoff.fix_storage_quantity is not None:
-        df = (handoff.fix_storage_quantity
-            .pipe(rename_to_axis, {"node": "n", "period": "d", "step": "t",
-                     "p_fix_storage_quantity": "value"})
-            .with_columns(value=pl.col("value").cast(pl.Float64, strict=False))
-            .select("n", "d", "t", "value"))
-        overrides["p_fix_storage_quantity"] = (
-            Param(("n", "d", "t"), df) if df.height > 0 else None)
-
-    if not overrides:
-        return flex_data
-    return _assign_param_names(replace(flex_data, **overrides))
+        flex_data.p_entity_invested = p_entity_invested_from_workdir(solve_data_dir.parent, provider=provider)
+    flex_data.p_entity_divested = p_entity_divested_from_handoff(provider=provider)
+    _assign_param_names(flex_data)
