@@ -41,22 +41,12 @@ def _dt_period_active_steps_from_workdir(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> dict | None:
-    """Δ.12c-fix2 gap #5 — preprocessing-only-timeline fallback.
+    """The per-period active steps of :func:`_dt_period_active_steps`, from the solve's own preprocessing
+    artefacts (``solve_data/steps_in_use.csv`` + ``solve_data/period_in_use_set.csv``) and the Spine
+    ``timeline.timestep_duration`` for the rank / timeline lookup.  The same for Spine solves and for
+    synthetic sub-solves (rolls, nested anchors), whose names are not in the database.
 
-    Build ``per_period`` / ``period_order`` directly from the workdir's
-    preprocessing artefacts (``solve_data/steps_in_use.csv`` +
-    ``solve_data/period_in_use_set.csv``) when the source's
-    ``solve.period_timeset`` filter for the active solve is empty.
-
-    This handles **rolling-horizon sub-solves** and **nested-invest
-    sub-solves** whose synthetic solve names (e.g.
-    ``dispatch_fullYear_roll_roll_71``) aren't in the Spine DB — only
-    the parent solve is.  flextool's preprocessing pipeline writes
-    ``steps_in_use.csv`` per sub-solve; we leverage that CSV plus the
-    Spine ``timeline.timestep_duration`` for the rank/timeline lookup.
-
-    Returns ``None`` when the workdir doesn't have the required
-    preprocessing artefacts (caller stays on the seed-CSV path).
+    Returns ``None`` when the frames give no active step.
 
     Path B Cat B: when ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.steps_in_use` and

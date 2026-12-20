@@ -179,7 +179,7 @@ def _native_sweep_cases() -> list[tuple[str, str, str]]:
 
 # Single curated fixture — running every fixture through the native
 # orchestrator in a parametrize is too slow (~5-10 minutes per fixture
-# for the FlexToolRunner.write_input pass).  The smoke test above
+# for the input-derivation pass).  The smoke test above
 # covers the end-to-end path; the dedicated chain tests
 # (test_flex_chain_*.py) cover the multi-solve cascade.  This sweep is
 # *opt-in* via FLEXTOOL_NATIVE_PARITY_SWEEP=1.
@@ -219,7 +219,7 @@ _FIXTURES_DERIVATIVE_PATCH: set[str] = {
 # Fixtures where flextool's preprocessing emits ``pdGroup_capacity_margin.csv``
 # (or related capacity-margin files) only when run from the original
 # ``_gen_*.py`` pipeline that produced the committed snapshot.  Re-running
-# preprocessing fresh from the DB via ``FlexToolRunner.write_input``
+# preprocessing fresh from the DB via the input derivation
 # (the path Γ.8.D's native orchestrator takes) drops this file because
 # something in the input path differs.  The CSV-path single-solve parity
 # tests for these fixtures continue to pass (the snapshot was generated

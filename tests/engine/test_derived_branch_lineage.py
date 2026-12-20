@@ -597,7 +597,8 @@ def test_annuity_noop_parity(tmp_path):
     # first-step copy, so no anchor is a shared pre-reveal trunk.
     cap, ann = _cap_and_annuity(tmp_path, pb=PB_41, piu=PIU_41,
                                 sbtb=SBTB_41)
-    assert _rows(ann) == _rows(cap) == DD_41
+    assert ann.equals(cap)
+    assert _rows(ann) == DD_41
     # Deterministic multi-period (§4.3) — single trunk leaf, all-pairs, no filter.
     cap_d, ann_d = _cap_and_annuity(
         tmp_path, pb=[("p2035", "p2035"), ("p2040", "p2040")],

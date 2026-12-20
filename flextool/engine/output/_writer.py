@@ -4,7 +4,7 @@ Bridges the polars-build :class:`polar_high.Solution` to the post-solve
 writers in ``flextool.process_outputs``.  Feeds them the live
 ``highspy.Highs`` instance the polars LP just produced + the work
 folder so they read the support CSVs (``p_step_duration.csv``,
-``entity_block.csv``, …) emitted by ``FlexToolRunner.write_input`` /
+``entity_block.csv``, …) emitted by the input derivation /
 ``preprocessing_solve_time``.
 
 Variable-name reconciliation: the polars LP carries

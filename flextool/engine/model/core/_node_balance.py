@@ -258,11 +258,6 @@ def _state_lag_cross_period(v_state: Var, lag_frame: pl.DataFrame):
     return Sum(Where(v_state_back, lag), over=("d_back", "t_back"))
 
 
-def _open_start_nodes(b: _Build) -> "pl.DataFrame | None":
-    """Storage nodes whose chain starts open at the solve's first step (_self_discharge.open_start_nodes)."""
-    return _self_discharge.open_start_nodes(b.d)
-
-
 def _keep_prev_values(b: _Build, frame: pl.DataFrame) -> pl.DataFrame:
     """``frame`` (n, d, t, value) × (1 − β) of its step: a start energy weighted as the step's previous state."""
     loss = b.self_discharge
@@ -274,7 +269,7 @@ def _keep_prev_values(b: _Build, frame: pl.DataFrame) -> pl.DataFrame:
 
 
 def _fix_start_terms(b: _Build) -> dict:
-    """nodeBalance_eq start terms of open-start nodes (_open_start_nodes) with fix_start."""
+    """nodeBalance_eq start terms of open-start nodes (_self_discharge.open_start_nodes) with fix_start."""
     # ─── fix_start terms (in nodeBalance_eq) ─────────────────────────────────
     #   − v_state[n,d,t]·(1 + α[n,d,t])·state_unitsize[n]
     #   + (1 − β[n,d,t])·state_start[n]·(existing[n,d] + invested[n,d]·su[n]

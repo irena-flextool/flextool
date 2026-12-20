@@ -379,7 +379,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # its timeset blocks (``period_block`` / ``period_block_succ`` / ``period_block_time``,
         # ``dtttdt_block_interior``) are produced only by ``apply_derived_e``, so a nested anchor sub-solve
         # (``<solve>_<period>``) had a block node without blocks — no energy balance at all.  The producer reads
-        # this sub-solve's own steps (``_dt_period_active_steps`` falls back to ``steps_in_use``), so it gives
+        # this sub-solve's own steps (``_dt_period_active_steps`` reads ``steps_in_use``), so it gives
         # what the same solve gets as a Spine solve.  The rolls of a rolling solve are synthetic too: their blocks
         # are also cut at the roll's realized end, and the periods a roll holds only in part chain forward
         # (``period_block_chain``, see ``_derived.dtttdt_block_lag_from_dtttdt``).
