@@ -137,11 +137,11 @@ def compute_slacks(par, s, v, r) -> None:
     # Capacity-margin penalty: per-period event; no step_duration, no rp_weight.
     # vq × penalty × 1000 × inflation.
     # Penalty is expressed per kW in the template; the ×1000 converts to /MW.
-    # The slack table has a row for every period of the solve (the period axis of the cost below), empty where the
-    # slack does not exist (a period without investment, a roll), and a column for every capacity-margin group.
+    # The slack table has a row for every period in use, empty where the slack does not exist (a period without
+    # investment, a roll), and a column for every capacity-margin group.
     q = v.q_capacity_margin
     r.q_capacity_margin_d_not_annualized = q.reindex(
-        index=q.index.union(par.inflation_factor_operations_yearly.index),
+        index=q.index.union(s.period_in_use),
         columns=q.columns.union(pd.Index(list(s.groupCapacityMargin))))
     r.costPenalty_capacity_margin_d = r.q_capacity_margin_d_not_annualized \
         .mul(par.group_penalty_capacity_margin[s.groupCapacityMargin]) \
