@@ -57,7 +57,8 @@ def _lineage_inputs(
       must stay the period order).
     * ``piu_list`` — ``period_in_use`` members, de-duplicated in row
       order.  Order is content-irrelevant for the lineage frames
-      (``pos`` comes from the anchors); it only steers iteration.
+      (``pos`` comes from the anchors, a forecast star's reference copy
+      from ``pb_rows``); it only steers iteration.
     * ``tb_of`` — SBTB member-period → time-branch map (ctx-first via
       ``SolveContext.solve_branch_time_branch``, provider/workdir
       fallback).
@@ -602,8 +603,8 @@ def _read_invest_tie_periods(
 def forecast_star_pairs(forecasts_by_anchor: "dict[str, list[str]]") -> "list[tuple[str, str]]":
     """The forecast star of each anchor period: ``(d_ref, b)`` for every other forecast ``b`` of the anchor.
 
-    ``d_ref`` is the anchor's first forecast in the given order, solve order (its reference forecast; the callers
-    list the forecasts in solve order, never by name).  Ties join forecasts to each other, never to the period label
+    ``d_ref`` is the anchor's first forecast in the given order (its reference forecast; the callers list the
+    forecasts in solve order: ``dt`` or ``period__branch`` order, never by name).  Ties join forecasts to each other, never to the period label
     (which has no dispatch and, under recourse, no investment), so they hold without a realized branch.  An anchor
     with fewer than two forecasts has nothing to tie.  Anchors in sorted order.
     """
@@ -654,6 +655,11 @@ def pd_non_anticipativity_lf(
     for m in synthetic:
         if anchor_of[m] in tie_periods:
             by_anchor.setdefault(anchor_of[m], []).append(m)
+    # Each anchor's members in period__branch order (solve order), so its reference copy is the first forecast.
+    rank = {}
+    for _a, b in pb_rows:
+        rank.setdefault(b, len(rank))
+    by_anchor = {a: sorted(ms, key=lambda m: (rank.get(m, len(rank)), m)) for a, ms in by_anchor.items()}
     rows = forecast_star_pairs(by_anchor)
     if not rows:
         return _empty_lf(schema)

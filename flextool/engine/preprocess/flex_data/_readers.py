@@ -349,7 +349,7 @@ def _within_period_lag(dtttdt: pl.DataFrame,
             raise ValueError("_within_period_lag: a split realization roll needs the solve's steps (dt)")
         order = {p: i for i, p in enumerate(period_position(dt)["d"].to_list())}
         ends = dict(last.select(pl.col("d").cast(pl.Utf8), pl.col("t_previous_within_period").cast(pl.Utf8)).rows())
-        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs, key=lambda f: (order.get(f, -1), f))
+        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs, key=lambda f: (order.get(f, len(order)), f))
                                                                  for p, fs in lab.items() if fs}}
         src = pl.col("d").cast(pl.Utf8).replace_strict(seam, default=None)
         first = first.with_columns(

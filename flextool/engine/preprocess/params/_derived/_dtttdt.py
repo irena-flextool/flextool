@@ -485,7 +485,7 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
         return None
     from flextool.engine.preprocess._step_relations import first_steps, last_steps, period_position
     roots = [str(p) for p in first_periods]
-    order = period_position(dt)["d"].to_list()
+    order = {p: i for i, p in enumerate(period_position(dt)["d"].to_list())}
     u = dtttdt.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
                       _dp=pl.col("d_previous").cast(pl.Utf8))
     own = u.select(d="_d", t="_t")
@@ -512,7 +512,7 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
                 leaves.append(node)
         # Convention: with several leaves, the last in solve order (as core._storage_state._eq_storage_within_solve_path_end
         # picks d*).
-        return max(leaves, key=order.index)
+        return max(leaves, key=lambda p: (order.get(p, len(order)), p))
 
     relink = {r: leaf_of(r) for r in roots if r in last}
     relink = {r: leaf for r, leaf in relink.items() if leaf != r}

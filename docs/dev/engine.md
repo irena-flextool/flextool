@@ -1728,8 +1728,9 @@ committed-window check and the online carry of a predecessor) and the stage's `f
 lowered per forecast would contradict a tie).  The realization stage with `within_solve` gets realization rolls R_k
 (`_realization_tail.realization_roll_method` counts it as top level).  The fixes are kept on the realized timeline:
 a forecast copy's step is placed on its fan's period (`Cell.base`), so a stochastic roll reads each fix at every period
-with the step (the fan's period and each forecast copy); a planning roll writes its reference forecast
-(`_fix_ledger.reference_schedule`), which the store places on the fan's period; lowerings and releases at a
+with the step (the fan's period and each forecast copy); a planning roll writes the values of one forecast (the
+first by name; the forecasts hold the same values over the delivery window: `_fix_ledger.reference_schedule`),
+which the store places on the fan's period; lowerings and releases at a
 forecast copy's step are not written back (`RealizedTimeline.lower` / `release` skip a row whose period is not its
 cell's base).  The realized-switch check and W-0508 skip planning stages (they realize nothing and decide
 with the forecasts made at their decision times).

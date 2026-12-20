@@ -19,6 +19,7 @@ from flextool.engine.model import _balance_terms, _coarse_flows, _extend, _retir
 from flextool.engine.model._common import _has_rows, _utf8_keys, _var_view
 from flextool.engine.model._online import online_rows
 from flextool.engine.preprocess.params._branch import forecast_star_pairs
+from flextool.engine.preprocess._step_relations import first_steps, period_position
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -33,7 +34,6 @@ def reference_forecasts(d) -> "list[tuple[str, list[str]]]":
     ``b == d`` and branches not in period_in_use (metadata-only rows such as a realized marker) are dropped.
     Anchors are listed in sorted order; the first forecast of an anchor is its reference forecast ``d_ref``.
     """
-    from flextool.engine.preprocess._step_relations import period_position
     if not _has_rows(d.period_branch_full):
         return []
     # d (period axis) and b (branch axis) are different Enum vocabularies: compare and join them as Utf8.
@@ -158,26 +158,17 @@ def _storage_use_partition(b: "_Build", over: pl.DataFrame) -> "pl.DataFrame | N
             .select("n", "d", "b", "b_first", "t", "w"))
 
 
-def _first_tied_steps(tied_steps: pl.DataFrame, dt: pl.DataFrame) -> pl.DataFrame:
-    """``(d, t)``: the first tied step of each forecast d in solve order.  Every tied step is a step of ``dt``."""
-    from flextool.engine.preprocess._step_relations import first_steps
-
-    firsts = first_steps(tied_steps, dt)
-    if firsts.height != tied_steps.select("d").unique().height:
-        raise RuntimeError("Internal error: a tied step of non_anticipativity is not a step of the solve. "
-                           "Please report this.")
-    return firsts
-
-
 def _state_first_cells(star, tie_dt, stoch_nodes, v_state, dt) -> "pl.DataFrame | None":
     """``(n, d, b, t)``: the rows of non_anticipativity_storage_state_first (forecast d tied to its reference b at
-    the first tied step t of d in solve order (``dt``, :func:`_step_relations.first_steps`), only where the tied steps of d are fewer than the v_state steps of (n, d), and with
-    a v_state column on both sides); None when there are none."""
+    the first tied step t of d in solve order (``dt``, :func:`_step_relations.first_steps`), only where the tied
+    steps of d are fewer than the v_state steps of (n, d), and with a v_state column on both sides); None when there
+    are none."""
     if v_state is None or stoch_nodes is None:
         return None
     vstate_dt = v_state.frame.select("n", "d", "t").unique()
     tied_steps = tie_dt.select("d", "t").unique()
-    first_per_d = _first_tied_steps(tied_steps, dt)
+    # In solve order, among the steps of dt (a tied step without a dt row has no v_state column).
+    first_per_d = first_steps(tied_steps, dt)
     tied_counts = tied_steps.group_by("d").agg(pl.len().alias("tied_count"))
     full_counts = vstate_dt.group_by("n", "d").agg(pl.len().alias("full_count"))
     nd_keep = (stoch_nodes

@@ -317,8 +317,8 @@ def _eq_storage_within_solve_path_end(b: _Build) -> None:
         return
     # Convention: d* is the last wrap target in solve order (the trunk wraps to the solve's last period; a root of a
     # first-period fan to the leaf its dtttdt_within_solve picks, also the last in solve order, _derived.leaf_of).
-    order = period_position(d.dt)["d"].to_list()
-    d_star = max(targets, key=order.index)
+    order = {p: i for i, p in enumerate(period_position(d.dt)["d"].to_list())}
+    d_star = max(targets, key=lambda p: (order.get(p, len(order)), p))
     ends = (_utf8_cells(d.nodeState_last_dt)
             .join(_utf8_cells(d.storage_bind_within_solve, ("n",)), on="n", how="semi")
             .filter(pl.col("d").is_in(last_periods)))

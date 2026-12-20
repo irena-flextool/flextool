@@ -36,6 +36,9 @@ or forecast):
 * fan_forward / fan_within_solve: the stochastic two-day dispatch (a fan of four forecasts in the solve's first
   period) with ``hydro_reservoir`` bound ``bind_forward_only`` from its reference value (the equal start of the
   forecasts) or ``bind_within_solve`` (the equal end of every path);
+* rp_fan: representative periods (``lh2_three_region_rp_invest``) with a fan of two forecasts in the first
+  period (``rp_stoch_first_period`` of ``lp_snapshot``): the forecasts' equal base-period chain start
+  (``rp_inter_period_fan_start``);
 * split_cycle / split_blocks: the rolling stochastic week (``rk_storage_cycle`` / ``rk_blocks`` of
   ``lp_snapshot``): realization rolls split ``period1`` into the jump and one tail per forecast, the storage
   cycles within the period's part per path (the seam end d*).
@@ -52,7 +55,8 @@ import pytest
 from tests.engine import _solve_copy_models as scm
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
-PERIODS = {"p2020": ("p02", "p2"), "p2025": ("p10", "p10"), "p2030": ("p15", "p15"), "p2035": ("p20", "p20")}
+PERIODS = {"p2020": ("p02", "p2"), "p2025": ("p10", "p10"), "p2030": ("p15", "p15"), "p2035": ("p20", "p20"),
+           "y2030": ("p02", "p2"), "y2040": ("p10", "p10")}
 FORECASTS = {"realized": ("f02", "f2"), "upper": ("f03", "f3"), "lower": ("f09", "f9"), "mid": ("f10", "f10")}
 STEP_OFFSET = 8  # unpadded t0001 -> t9
 _STEP = re.compile(r"^t0*(\d+)$")
@@ -78,6 +82,23 @@ def _patch(name: str, values: list = ()):
             data["parameter_values"].append([cls, ent, param, scm.lp_snapshot()._pack(val), name])
         return data
     return make
+
+
+def _rp_fan(data: dict) -> dict:
+    """``lp_snapshot``'s ``rp_stoch_first_period`` with the forecasts named ``upper`` / ``mid`` (relabelled below) and
+    ``lh2_B`` (``bind_forward_only_blended_weights``) starting free, so ``rp_inter_period_fan_start`` ties its
+    forecasts' chain starts."""
+    scm.lp_snapshot()
+    from lp_snapshot_fixtures import _coarse_storage as cs
+
+    return cs._overlay(data, name="relabel", base="lh2_three_region_rp_invest",
+                       entities=[["group", "rp_stoch_g"], ["group__node", ["rp_stoch_g", "lh2_B"]]],
+                       values=[["solve", cs._RP_SOLVE, "stochastic_branches",
+                                cs._rp_stoch_branches("y2030", "t0001", {"upper": 0.3, "mid": 0.7})],
+                               ["solve", cs._RP_SOLVE, "dispatch_realization_method", "within_solve"],
+                               ["group", "rp_stoch_g", "include_stochastics", "yes"],
+                               ["storage", "lh2_B", "storage_start_end_method", "fix_nothing"]]
+                       + [["storage", n, "storage_binding_method", m] for n, m in cs._RP_METHODS_MIX.items()])
 
 
 def _pmap(values: dict, index_name: str = "period") -> dict:
@@ -124,6 +145,7 @@ CASES = {
         "relabel", ["base", "init", "system", "2day"],
         [["storage", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
          ["storage", "hydro_reservoir", "storage_start_end_method", "fix_nothing"]])),
+    "rp_fan": ("lh2_three_region_rp_invest.json", _rp_fan),
     "split_cycle": ("stochastics.json", _patch("rk_storage_cycle")),
     "split_blocks": ("stochastics.json", _patch("rk_blocks")),
 }

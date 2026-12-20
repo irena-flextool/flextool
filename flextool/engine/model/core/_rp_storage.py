@@ -132,7 +132,7 @@ def _eq_rp_storage_chain(b: _Build) -> None:
     # v_state_inter[n,d,b_first(d)] − drift[n,d,b_first(d)]
     #   − v_state_inter[n,d″,b_first(d″)] + drift[n,d″,b_first(d″)] = 0
     #   ∀ n ∈ bind_forward_only_blended_weights, n ∉ the nodes of rp_inter_period_start_fix,
-    #     d = the first root (sorted), d″ ∈ the other roots
+    #     d = the first root in solve order, d″ ∈ the other roots
     #   roots = the rp periods of period_first_of_solve (the forecast branch periods of a fan in the solve's
     #     first period; one root without a fan: no rows), read as the periods of nodeState_first_dt, which is
     #     built from period_first_of_solve
@@ -147,8 +147,10 @@ def _eq_rp_storage_chain(b: _Build) -> None:
     # the tied block starts and this shared chain start).
     if (drift is not None and first is not None and _has_rows(d.storage_bind_forward_only_blended_weights)
             and _has_rows(d.nodeState_first_dt)):
-        root_names = sorted(set(str(x) for x in d.nodeState_first_dt["d"].to_list())
-                            & set(str(x) for x in first["d"].to_list()))
+        from flextool.engine.preprocess._step_relations import period_position
+        root_set = (set(str(x) for x in d.nodeState_first_dt["d"].to_list())
+                    & set(str(x) for x in first["d"].to_list()))
+        root_names = [p for p in period_position(d.dt)["d"].to_list() if p in root_set]
         if len(root_names) >= 2:
             roots = first.filter(pl.col("d").cast(pl.Utf8).is_in(root_names))
             ref = roots.filter(pl.col("d").cast(pl.Utf8) == root_names[0])
