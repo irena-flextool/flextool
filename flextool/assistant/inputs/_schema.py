@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import functools
 import json
+import re
 from dataclasses import dataclass
 
 
@@ -69,6 +70,22 @@ def shipped_schema() -> ShippedSchema:
         value_types={k: tuple(v) for k, v in types.items()},
         value_lists={k: tuple(v) for k, v in lists.items()},
     )
+
+
+#: The description's shape sentence: "Constant, period or time." / "Constant or period.".
+SHAPE_SENTENCE_RE = re.compile(r"(?<![\w-])(Constant[^.]*\.)")
+
+
+def shape_sentence(description: str) -> str | None:
+    """The shape sentence of a parameter *description* ("Constant, period or time."), ``None`` without one."""
+    hit = SHAPE_SENTENCE_RE.search(description)
+    return hit.group(1) if hit else None
+
+
+def shape_tokens(sentence: str) -> list[str]:
+    """The shapes a shape sentence lists, lower case: "Constant, period or period+time." → ``["constant",
+    "period", "period+time"]`` (a phrase that is not a shape name is a token of its own)."""
+    return [t.strip().lower() for t in re.split(r",|\bor\b", sentence.rstrip(".")) if t.strip()]
 
 
 def ranks_in_words(value_types: tuple[tuple[str, int], ...]) -> str:

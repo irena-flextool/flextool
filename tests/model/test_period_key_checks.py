@@ -606,3 +606,24 @@ def test_unnamed_2d_profile_stochastic(wind_2d_stoch, shape) -> None:
     for d in STOCH_BRANCH_PERIODS:
         assert {(d, t) for t in CURVE_2D} <= seen, d
     _assert_same_lp(wind_2d_stoch[shape], wind_2d_stoch["labelled"])
+
+
+@pytest.mark.parametrize("cls, entity, par", [
+    ("unit", "coal_plant", "construction_lead_time"),
+    ("connection", "west_east", "construction_lead_time"),
+    ("storage", "battery", "construction_lead_time"),
+    ("storage", "battery", "fixed_cost_energy"),
+    ("storage", "battery", "storage_state_reference_price"),
+])
+def test_period_maps_named_by_the_schema_are_checked(tmp_path_factory, cls, entity, par) -> None:
+    """The schema describes these parameters as "Constant or period" (or more), so a period map's key that is no
+    period stops the run (``entities_and_time.md``); before, the check took its list from the input spec table,
+    which missed them, and the period took the default."""
+    alt = f"keys_{cls}_{par}"
+    url, scen = make_db(tmp_path_factory, alt=alt, base_chain=PLANT_CHAIN + ["battery", "network"],
+                        values=[[cls, entity, par, _map([["p2020", 5.0], ["y2025", 5.0]], "period")]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _check(url, scen)
+    assert str(err.value) == PREFIX + (
+        f"{cls} '{entity}', parameter '{par}' (alternative '{alt}'): map key 'y2025' is not a period. "
+        "Did you mean 'p2025'?") + ESCAPE
