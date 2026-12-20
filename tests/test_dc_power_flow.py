@@ -28,6 +28,7 @@ from pathlib import Path
 import pytest
 from spinedb_api import import_data
 
+from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.input_derivation._dc_power_flow import derive_dc_power_flow
@@ -413,65 +414,41 @@ class TestSusceptanceComputation:
         susc = _susceptance_map(provider)
         assert susc == pytest.approx({"line": 4000.0})  # 200/0.05
 
-    def test_zero_reactance_skipped(self, tmp_path: Path) -> None:
-        """Connection with zero reactance is skipped (no susceptance row)."""
-        db_path = str(tmp_path / "zero_react.sqlite")
-        url = _create_test_db(db_path)
-
+    @pytest.mark.parametrize("reactance", [0.0, -0.1, None], ids=["zero", "negative", "missing"])
+    def test_line_without_positive_reactance_is_an_error(self, tmp_path: Path, reactance) -> None:
+        """``groups.md``: dc_power_flow_with_angles requires each member line to have a reactance.  A line without a
+        positive one has no susceptance, so its power-flow row would hold its flow at 0: an input error naming it."""
+        url = _create_test_db(str(tmp_path / "react.sqlite"))
+        values = [
+            ("connection", "line", "existing", 100.0),
+            ("connection", "ok", "existing", 100.0),
+            ("connection", "ok", "reactance", 0.1),
+            ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
+        ]
+        if reactance is not None:
+            values.append(("connection", "line", "reactance", reactance))
         _add_data(
             url,
             entities=[
-                ("node", "n1"), ("node", "n2"),
-                ("connection", "line"),
+                ("node", "n1"), ("node", "n2"), ("node", "n3"),
+                ("connection", "line"), ("connection", "ok"),
                 ("group", "g"),
                 ("group__node", ("g", "n1")),
                 ("group__node", ("g", "n2")),
+                ("group__node", ("g", "n3")),
                 ("connection__node__node", ("line", "n1", "n2")),
+                ("connection__node__node", ("ok", "n2", "n3")),
             ],
-            parameter_values=[
-                ("connection", "line", "reactance", 0.0),
-                ("connection", "line", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
-                ("group", "g", "base_MVA", 100.0),
-            ],
+            parameter_values=values,
         )
-
         with open_database_mapping(url) as db:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
-
-        assert _susceptance_map(provider) == {}
-
-    def test_missing_reactance_skipped(self, tmp_path: Path) -> None:
-        """Connection without reactance parameter has no susceptance row."""
-        db_path = str(tmp_path / "no_react.sqlite")
-        url = _create_test_db(db_path)
-
-        _add_data(
-            url,
-            entities=[
-                ("node", "n1"), ("node", "n2"),
-                ("connection", "line"),
-                ("group", "g"),
-                ("group__node", ("g", "n1")),
-                ("group__node", ("g", "n2")),
-                ("connection__node__node", ("line", "n1", "n2")),
-            ],
-            parameter_values=[
-                # No reactance set on 'line'
-                ("connection", "line", "existing", 100.0),
-                ("group", "g", "transfer_method", "dc_power_flow_with_angles"),
-                ("group", "g", "base_MVA", 100.0),
-            ],
-        )
-
-        with open_database_mapping(url) as db:
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            provider, _ = _run_dc_pf(db)
-
-        assert _susceptance_map(provider) == {}
+            with pytest.raises(FlexToolConfigError) as err:
+                _run_dc_pf(db)
+        msg = str(err.value)
+        assert "'line'" in msg and "'ok'" not in msg
+        assert "reactance" in msg
 
 
 # ===================================================================
@@ -869,6 +846,67 @@ class TestMultipleDCPFGroups:
             "line_a": "no_losses_no_variable_cost",
             "line_b": "no_losses_no_variable_cost",
         }
+
+
+class TestReferencePerNetwork:
+    """One reference angle per connected network over all DC power-flow lines (``groups.md`` ``reference_node``):
+    groups that share a node are one network.  Chain n1 - n2 - n3 (lines c12, c23, reactance 0.1)."""
+
+    @staticmethod
+    def _chain(tmp_path: Path, groups: dict[str, tuple[str, ...]], refs: dict[str, str],
+               existing: dict[str, float] | None = None, extra_nodes: tuple[str, ...] = (),
+               extra_lines: dict[str, tuple[str, str]] | None = None) -> str:
+        url = _create_test_db(str(tmp_path / "net.sqlite"))
+        lines = {"c12": ("n1", "n2"), "c23": ("n2", "n3"), **(extra_lines or {})}
+        entities = [("node", n) for n in ("n1", "n2", "n3", *extra_nodes)]
+        values = []
+        for c, (a, b) in lines.items():
+            entities += [("connection", c), ("connection__node__node", (c, a, b))]
+            values += [("connection", c, "reactance", 0.1), ("connection", c, "existing", 100.0)]
+        for g, members in groups.items():
+            entities += [("group", g)] + [("group__node", (g, n)) for n in members]
+            values.append(("group", g, "transfer_method", "dc_power_flow_with_angles"))
+        values += [("group", g, "reference_node", n) for g, n in refs.items()]
+        values += [("node", n, "existing", v) for n, v in (existing or {}).items()]
+        _add_data(url, entities=entities, parameter_values=values)
+        return url
+
+    @staticmethod
+    def _refs(url: str) -> list[str]:
+        with open_database_mapping(url) as db:
+            db.fetch_all("entity")
+            db.fetch_all("parameter_value")
+            provider, _ = _run_dc_pf(db)
+        return _column(provider, "input/node_reference_angle", "node")
+
+    def test_groups_sharing_a_node_get_one_reference(self, tmp_path: Path) -> None:
+        # g1 {n1, n2} and g2 {n2, n3} meet at n2: one network.  Largest existing capacity: n3 (300 > 200 > 0).
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {},
+                          existing={"n2": 200.0, "n3": 300.0})
+        assert self._refs(url) == ["n3"]
+
+    def test_explicit_reference_of_one_group_serves_the_network(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {"g1": "n1"},
+                          existing={"n3": 300.0})
+        assert self._refs(url) == ["n1"]
+
+    def test_same_explicit_reference_in_two_groups(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n1", "n2", "n3")}, {"g1": "n2", "g2": "n2"})
+        assert self._refs(url) == ["n2"]
+
+    def test_two_explicit_references_in_one_network_are_an_error(self, tmp_path: Path) -> None:
+        url = self._chain(tmp_path, {"g1": ("n1", "n2"), "g2": ("n2", "n3")}, {"g1": "n1", "g2": "n3"})
+        with pytest.raises(FlexToolConfigError) as err:
+            self._refs(url)
+        msg = str(err.value)
+        assert "g1" in msg and "g2" in msg and "'n1'" in msg and "'n3'" in msg
+
+    def test_part_not_connected_to_the_explicit_reference_gets_its_own(self, tmp_path: Path) -> None:
+        # One group over two islands: n1 - n2 - n3 (reference n1) and m1 - m2 (no reference; m2 existing 50 > 10).
+        url = self._chain(tmp_path, {"g": ("n1", "n2", "n3", "m1", "m2")}, {"g": "n1"},
+                          existing={"m1": 10.0, "m2": 50.0}, extra_nodes=("m1", "m2"),
+                          extra_lines={"cm": ("m1", "m2")})
+        assert self._refs(url) == ["m2", "n1"]
 
 
 # ===================================================================

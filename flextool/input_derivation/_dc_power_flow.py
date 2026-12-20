@@ -158,8 +158,18 @@ def derive_dc_power_flow(
     # --- DC power flow specific processing ---
     dc_pf_nodes: set[str] = set()
     dc_pf_connections: set[str] = set()
-    reference_nodes: list[str] = []
     susceptance_map: dict[str, float] = {}
+    no_reactance: dict[str, str] = {}  # line -> what is wrong
+    explicit_refs: dict[str, str] = {}  # group -> its reference_node (a member)
+
+    group_ref_nodes: dict[str, str] = {}
+    for pv in backend.find_parameter_values(
+        entity_class_name="group",
+        parameter_definition_name="reference_node",
+    ):
+        if pv["type"] is None:
+            continue
+        group_ref_nodes[pv["entity_byname"][0]] = str(pv["parsed_value"])
 
     for group_name in dc_pf_groups:
         nodes_in_group = group_nodes.get(group_name, set())
@@ -173,92 +183,13 @@ def derive_dc_power_flow(
                     group_dc_connections.add(conn_name)
         dc_pf_connections.update(group_dc_connections)
 
-        # --- Reference bus detection ---
-        # Check if reference_node parameter is set on this group
-        ref_node: str | None = None
-        for pv in backend.find_parameter_values(
-            entity_class_name="group",
-            parameter_definition_name="reference_node",
-        ):
-            if pv["type"] is None:
-                continue
-            if pv["entity_byname"][0] == group_name:
-                ref_node = str(pv["parsed_value"])
-                break
-
+        # --- Explicit reference node (the network's reference: :func:`_network_references`) ---
+        ref_node = group_ref_nodes.get(group_name)
         if ref_node is not None:
             if ref_node in nodes_in_group:
-                reference_nodes.append(ref_node)
+                explicit_refs[group_name] = ref_node
             else:
                 run_warnings.warn("W-0402", (group_name, ref_node))
-                ref_node = None
-
-        if ref_node is None:
-            # Automatic selection: build graph, find connected components via BFS,
-            # pick node with largest existing capacity in each component.
-            adjacency: dict[str, set[str]] = {}
-            for conn_name in group_dc_connections:
-                n1, n2 = connection_endpoints[conn_name]
-                adjacency.setdefault(n1, set()).add(n2)
-                adjacency.setdefault(n2, set()).add(n1)
-
-            # Also include isolated nodes from the group
-            for node in nodes_in_group:
-                adjacency.setdefault(node, set())
-
-            # Existing capacity of the nodes: existing × virtual_unitsize when that is above 0 (existing is then
-            # the number of units), else existing (a virtual_unitsize of 0 or below is ignored).
-            node_vu: dict[str, float] = {}
-            for pv in backend.find_parameter_values(
-                entity_class_name="node",
-                parameter_definition_name="virtual_unitsize",
-            ):
-                if pv["type"] is None:
-                    continue
-                val = pv["parsed_value"]
-                if isinstance(val, (int, float)) and float(val) > 0.0:
-                    node_vu[pv["entity_byname"][0]] = float(val)
-            node_existing: dict[str, float] = {}
-            for pv in backend.find_parameter_values(
-                entity_class_name="node",
-                parameter_definition_name="existing",
-            ):
-                if pv["type"] is None:
-                    continue
-                node_name = pv["entity_byname"][0]
-                if node_name in nodes_in_group:
-                    val = pv["parsed_value"]
-                    if isinstance(val, (int, float)):
-                        node_existing[node_name] = float(val) * node_vu.get(node_name, 1.0)
-
-            # BFS to find connected components
-            visited: set[str] = set()
-            for start_node in sorted(adjacency.keys()):
-                if start_node in visited:
-                    continue
-                # BFS
-                component: list[str] = []
-                queue = [start_node]
-                visited.add(start_node)
-                while queue:
-                    current = queue.pop(0)
-                    component.append(current)
-                    for neighbor in adjacency.get(current, set()):
-                        if neighbor not in visited:
-                            visited.add(neighbor)
-                            queue.append(neighbor)
-
-                # Pick node with largest existing capacity in this component
-                best_node = component[0]
-                best_cap = node_existing.get(best_node, 0.0)
-                for node in component[1:]:
-                    cap = node_existing.get(node, 0.0)
-                    if cap > best_cap:
-                        best_cap = cap
-                        best_node = node
-                reference_nodes.append(best_node)
-                run_warnings.note("W-0403", [(group_name, best_node)],
-                                  details={(group_name, best_node): f"existing capacity {best_cap:.1f}"})
 
         # --- Susceptance computation ---
         base_mva = 100.0
@@ -284,16 +215,15 @@ def derive_dc_power_flow(
             if conn_name in group_dc_connections:
                 reactance_map[conn_name] = float(pv["parsed_value"])
 
-        # Compute susceptance (accumulated across groups)
+        # Compute susceptance (accumulated across groups); a line without a positive reactance is an input error
         for conn_name in group_dc_connections:
-            if conn_name in reactance_map:
-                reactance = reactance_map[conn_name]
-                if reactance != 0.0:
-                    susceptance_map[conn_name] = base_mva / reactance
-                else:
-                    run_warnings.warn("W-0404", conn_name, details={conn_name: "reactance 0"})
+            reactance = reactance_map.get(conn_name)
+            if reactance is None:
+                no_reactance[conn_name] = "no reactance"
+            elif reactance <= 0.0:
+                no_reactance[conn_name] = f"reactance {reactance:g}"
             else:
-                run_warnings.warn("W-0404", conn_name, details={conn_name: f"no reactance (group '{group_name}')"})
+                susceptance_map[conn_name] = base_mva / reactance
 
         # --- Candidate pre-capacity warning ---
         precapacity = 0.1
@@ -328,6 +258,15 @@ def derive_dc_power_flow(
                 run_warnings.warn("W-0405", conn_name, details={
                     conn_name: f"group '{group_name}', candidate_precapacity_to_avoid_big_m {precapacity:.3f} MW"})
 
+    if no_reactance:
+        raise FlexToolConfigError(
+            "Lines of a dc_power_flow_with_angles group need a reactance above 0 (their susceptance is base_MVA / "
+            "reactance): " + ", ".join(f"'{c}' ({why})" for c, why in sorted(no_reactance.items()))
+            + ".  Give these connections a positive reactance, or take their nodes out of the group.")
+
+    reference_nodes = _network_references(backend, dc_pf_nodes, dc_pf_connections, connection_endpoints,
+                                          group_nodes, dc_pf_groups, explicit_refs)
+
     # --- Build canonical frames and place them on the Provider ---
     # node_dc_power_flow — single-column ``node``, sorted (matches the
     # legacy CSV emission order).
@@ -346,9 +285,8 @@ def derive_dc_power_flow(
     )
     provider.put("input/connection_dc_power_flow", conn_dc_frame)
 
-    # node_reference_angle — single-column ``node``, preserves
-    # reference-selection order (manual entries first, BFS auto-selection
-    # second, per the original logic).
+    # node_reference_angle — single-column ``node``, one per connected network, in the order of each network's
+    # first node by name.
     ref_angle_frame = pl.DataFrame(
         {"node": list(reference_nodes)},
         schema={"node": pl.Utf8},
@@ -395,6 +333,81 @@ def derive_dc_power_flow(
     provider.put("derived/ct_method_overrides", overrides_frame)
 
     return ct_method_overrides
+
+
+def _node_capacities(backend, nodes: set[str]) -> dict[str, float]:
+    """Existing capacity of *nodes*: existing × virtual_unitsize when that is above 0 (existing is then the number
+    of units), else existing (a virtual_unitsize of 0 or below is ignored)."""
+    node_vu: dict[str, float] = {}
+    for pv in backend.find_parameter_values(entity_class_name="node", parameter_definition_name="virtual_unitsize"):
+        if pv["type"] is None:
+            continue
+        val = pv["parsed_value"]
+        if isinstance(val, (int, float)) and float(val) > 0.0:
+            node_vu[pv["entity_byname"][0]] = float(val)
+    out: dict[str, float] = {}
+    for pv in backend.find_parameter_values(entity_class_name="node", parameter_definition_name="existing"):
+        if pv["type"] is None:
+            continue
+        node_name = pv["entity_byname"][0]
+        val = pv["parsed_value"]
+        if node_name in nodes and isinstance(val, (int, float)):
+            out[node_name] = float(val) * node_vu.get(node_name, 1.0)
+    return out
+
+
+def _network_references(backend, nodes: set[str], lines: set[str],
+                        connection_endpoints: dict[str, tuple[str, str]], group_nodes: dict[str, set[str]],
+                        dc_pf_groups: list[str], explicit_refs: dict[str, str]) -> list[str]:
+    """One reference node (voltage angle 0) per connected network of the DC power-flow ``nodes`` and ``lines``:
+    groups that share a node are one network (a second reference would fix the angle difference of two nodes of
+    one network at 0).  The network's reference is the ``reference_node`` of a group in it (``explicit_refs``,
+    members only); two groups naming different nodes in one network is an error.  Without one, the node with the
+    largest existing capacity (then the first by name), with note W-0403 naming the network's groups.  In the order
+    of each network's first node by name."""
+    adjacency: dict[str, set[str]] = {n: set() for n in nodes}
+    for conn_name in lines:
+        n1, n2 = connection_endpoints[conn_name]
+        adjacency[n1].add(n2)
+        adjacency[n2].add(n1)
+    capacities: dict[str, float] | None = None
+    references: list[str] = []
+    conflicts: list[str] = []
+    visited: set[str] = set()
+    for start in sorted(adjacency):
+        if start in visited:
+            continue
+        component: set[str] = {start}
+        queue = [start]
+        visited.add(start)
+        while queue:
+            current = queue.pop()
+            for neighbour in adjacency[current]:
+                if neighbour not in visited:
+                    visited.add(neighbour)
+                    component.add(neighbour)
+                    queue.append(neighbour)
+        groups = sorted(g for g in dc_pf_groups if group_nodes.get(g, set()) & component)
+        named = {g: explicit_refs[g] for g in groups if g in explicit_refs and explicit_refs[g] in component}
+        if len(set(named.values())) > 1:
+            conflicts.append(", ".join(f"group '{g}' names '{n}'" for g, n in named.items()))
+            continue
+        if named:
+            references.append(next(iter(named.values())))
+            continue
+        if capacities is None:
+            capacities = _node_capacities(backend, nodes)
+        best = min(component, key=lambda n: (-capacities.get(n, 0.0), n))
+        references.append(best)
+        label = ", ".join(groups)
+        run_warnings.note("W-0403", [(label, best)],
+                          details={(label, best): f"existing capacity {capacities.get(best, 0.0):.1f}"})
+    if conflicts:
+        raise FlexToolConfigError(
+            "DC power-flow groups that share nodes form one network, which has one reference node, but these "
+            "groups name different reference_node values in one network: " + "; ".join(conflicts)
+            + ".  Name the same reference_node in these groups, or remove it from all but one.")
+    return references
 
 
 __all__ = ["derive_dc_power_flow"]
