@@ -61,9 +61,32 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   `minimum_time_method`; the unit was left out of the model); a `reinvest_automatic` replacement whose
   `lifetime_technical` period map has no value for the period it comes online in (it was free and never ended); a
   period map key that is no period on `construction_lead_time` (unit, connection, storage) and on the storage's
-  `fixed_cost_energy` and `storage_state_reference_price` (the period took the default).
+  `fixed_cost_energy` and `storage_state_reference_price` (the period took the default); a line in several DC
+  power-flow groups with different `base_MVA` (the last group's value was taken); existing capacity whose
+  `lifetime_technical` period map has no value for the first period of the run (a bounded `lifetime_method` took it
+  out of service at once, `reinvest_automatic` kept it to the end of the run without a price).
+- Names the model cannot carry stop the run when it reads its input, all named in one message: an entity name with
+  a comma or starting or ending with `'` (its results were lost or renamed when read back from the solver), and a
+  solve name that cannot be part of a file name on every system (`/`, `\`, `< > : " | ? *`, a control character, a
+  trailing dot or space, a device name such as `CON`) or that ends with `_roll_<number>` (the names of the rolls of a
+  rolling solve; such a solve was read as a roll of another one).  A display name in the `rename` section of the
+  output settings that cannot be a file name and an Excel sheet name (the same characters, and `[ ]`) stops the run
+  before the solve when CSV or Excel results are written; before, `node/balance` stopped the writing of the results
+  after the solve.
+- `--user-bound-scale N` / `FLEXTOOL_USER_BOUND_SCALE` reaches HiGHS one way: as an option of the run, above
+  `user_bound_scale` in `highs.opt` and in `solver_arguments`, with every `--scaling` mode.  A value outside
+  [-10, 0] is clamped with a warning naming both values; `0` pins 0 (no bound scaling).  Before, a second path gave
+  the autoscaler the unclamped value: `6` reached HiGHS as 6 and `0` let the autoscaler choose, a `highs.opt` value
+  won over the flag, and with `--scaling off` or `solver_only` a value outside [-10, 0] was clamped silently.
 
 ### Fixes
+- With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded
+  model, or one HiGHS stopped with an error, is reported by its cause ("is infeasible: no assignment of the
+  variables satisfies all constraints", ...) and its HiGHS status is in the run record, as without `--save-memory`.
+  Before, the run said that no solver diagnostics were available.
+- The `override_provider` hook of `run_chain_from_db` (programmatic only) now shadows `handoff/divest_cumulative`
+  and `handoff/fix_storage_quantity` as documented: a later solve took the previous solve's own values instead, and
+  a nested or rolling sub-solve read no `divest_cumulative` override at all.
 - A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the
   ramp envelope and the group dispatch (slack and inflow lines).  Before, it was left out, and its period slack
   table showed 0 where the model had used the slack.

@@ -78,3 +78,25 @@ def test_replacement_gap_names_a_storage_once(tmp_path_factory) -> None:
         run(tmp_path_factory, url, scen)
     msg = str(err.value)
     assert ": storage 'battery_built_in' in period p2025.  A replacement" in msg, msg
+
+
+START_MESSAGE = (r"lifetime_technical has no value above 0 for the first period of the run \(p2020\) for the existing "
+                 r"capacity of: unit 'coal_plant'")
+
+
+@pytest.mark.parametrize("method", ["reinvest_automatic", "no_reinvestment"])
+def test_existing_plant_without_lifetime_of_the_first_period_is_an_error(tmp_path_factory, method) -> None:
+    """The existing plant takes the ``lifetime_technical`` of the run's first period (p2020).  A map ``{p2025: 30}``
+    without it gave the plant no lifetime: ``reinvest_automatic`` kept it to +inf unpriced, ``no_reinvestment``
+    retired it at once, without a word.  Now an input error naming coal_plant and p2020."""
+    values = [["unit", "coal_plant", "lifetime_technical", _life({"p2025": 30.0})],
+              ["unit", "coal_plant", "lifetime_method", b64(method, "str")]]
+    url, scen = make_db(tmp_path_factory, alt=f"start_gap_{method}", base_chain=CHAIN, values=values)
+    with pytest.raises(FlexToolConfigError, match=START_MESSAGE):
+        run(tmp_path_factory, url, scen)
+
+
+def test_existing_plant_with_lifetime_of_the_first_period_solves(tmp_path_factory) -> None:
+    values = [["unit", "coal_plant", "lifetime_technical", _life({"p2020": 30.0})]]
+    url, scen = make_db(tmp_path_factory, alt="start_full", base_chain=CHAIN, values=values)
+    assert run(tmp_path_factory, url, scen)

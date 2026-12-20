@@ -534,6 +534,34 @@ def scheduled_existing(source: "InputSource") -> frozenset[str]:
     return frozenset(str(e) for e in rows["e"].to_list())
 
 
+def _require_start_lifetime(source: "InputSource", lifetime: Mapping[tuple[str, str], float], start: str) -> None:
+    """:class:`FlexToolConfigError` naming the entities with existing capacity (``existing`` above 0 in a period)
+    whose ``lifetime_technical`` is given but has no value above 0 for the run's first period ``start`` (a period map
+    without it; *lifetime* is ``{(e, start): value}``): the existing plant takes the lifetime of the first period, and
+    without one it would be out of service at once, or (``reinvest_automatic``) never end and be priced 0.  A
+    ``reinvest_automatic`` entity whose existing is a schedule (:func:`scheduled_existing`) reads no lifetime there."""
+    from flextool.engine.preprocess.params._existing import _per_entity_param_lf
+    with_life = set(_per_entity_param_lf(source, LIFETIME_TECHNICAL).filter(pl.col("value").is_not_null())
+                    .select(pl.col("e").cast(pl.Utf8)).unique().collect()["e"].to_list())
+    if not with_life:
+        return
+    existing = set(_per_entity_param_lf(source, "existing").filter(pl.col("value") > 0.0)
+                   .select(pl.col("e").cast(pl.Utf8)).unique().collect()["e"].to_list())
+    missing = sorted(e for e in with_life & existing if not lifetime.get((e, start), 0.0) > 0.0)
+    if missing:
+        methods, scheduled = _entity_methods(source), scheduled_existing(source)
+        missing = [e for e in missing if not (e in scheduled and methods.get(e) == REINVEST_AUTOMATIC)]
+    if not missing:
+        return
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    names = _message_names(source)
+    shown = ", ".join(f"{cls} '{e}'".lstrip() for cls, e in sorted({names.get(e, ("", e)) for e in missing}))
+    raise FlexToolConfigError(
+        f"{LIFETIME_TECHNICAL} has no value above 0 for the first period of the run ({start}) for the existing "
+        f"capacity of: {shown}.  The existing capacity takes the {LIFETIME_TECHNICAL} of the first period; give the "
+        f"period map a value for {start} (or use a constant).")
+
+
 def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Calendar) -> list[tuple]:
     """The rows (:func:`_cohort_schema` order, Utf8 labels) of the existing cohorts on the years ``years``, then the
     generations of the ``reinvest_automatic`` existing capacity of the processes and storage nodes
@@ -552,6 +580,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
                  None, None, ages.get(e, 0.0), None, None, None, _INF, None, *_NO_PRICES, KIND_EXISTING, None)
                 for e, method in _entity_methods(source).items() if method in LIFETIME_METHODS]
     lifetime = _ed_period_value_map(source, LIFETIME_TECHNICAL, [start])
+    _require_start_lifetime(source, lifetime, start)
     process_set, node_set, _ = _entity_classes_lookup(source)
     scheduled = scheduled_existing(source)
     y0 = years[start]

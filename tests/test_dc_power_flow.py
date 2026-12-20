@@ -414,6 +414,33 @@ class TestSusceptanceComputation:
         susc = _susceptance_map(provider)
         assert susc == pytest.approx({"line": 4000.0})  # 200/0.05
 
+    @pytest.mark.parametrize(("base_g2", "error"), [(200.0, True), (100.0, False)], ids=["different", "same"])
+    def test_line_in_groups_with_different_base_mva(self, tmp_path: Path, base_g2: float, error: bool) -> None:
+        """Chain n1 - n2 - n3 (c12, c23, reactance 0.1): g1 {n1, n2} base_MVA 100, g2 {n1, n2, n3} base_MVA
+        ``base_g2``.  c12 is in both groups: with different base_MVA its susceptance (base_MVA / reactance) is
+        undefined, an input error naming c12 and both groups (c23 is only in g2).  Before, the last group's value
+        was taken.  The same base_MVA gives c12 = 100 / 0.1 = 1000, c23 = 1000."""
+        url = _create_test_db(str(tmp_path / "base.sqlite"))
+        entities = [("node", "n1"), ("node", "n2"), ("node", "n3"), ("connection", "c12"), ("connection", "c23"),
+                    ("connection__node__node", ("c12", "n1", "n2")), ("connection__node__node", ("c23", "n2", "n3")),
+                    ("group", "g1"), ("group", "g2"), ("group__node", ("g1", "n1")), ("group__node", ("g1", "n2")),
+                    ("group__node", ("g2", "n1")), ("group__node", ("g2", "n2")), ("group__node", ("g2", "n3"))]
+        values = [("connection", c, p, v) for c in ("c12", "c23") for p, v in (("reactance", 0.1), ("existing", 100.0))]
+        values += [("group", g, "transfer_method", "dc_power_flow_with_angles") for g in ("g1", "g2")]
+        values += [("group", "g1", "base_MVA", 100.0), ("group", "g2", "base_MVA", base_g2)]
+        _add_data(url, entities=entities, parameter_values=values)
+        with open_database_mapping(url) as db:
+            db.fetch_all("entity")
+            db.fetch_all("parameter_value")
+            if not error:
+                provider, _ = _run_dc_pf(db)
+                assert _susceptance_map(provider) == pytest.approx({"c12": 1000.0, "c23": 1000.0})
+                return
+            with pytest.raises(FlexToolConfigError) as err:
+                _run_dc_pf(db)
+        msg = str(err.value)
+        assert "different base_MVA" in msg and "'c12' (g1: 100, g2: 200)" in msg and "c23" not in msg, msg
+
     @pytest.mark.parametrize("reactance", [0.0, -0.1, None], ids=["zero", "negative", "missing"])
     def test_line_without_positive_reactance_is_an_error(self, tmp_path: Path, reactance) -> None:
         """``groups.md``: dc_power_flow_with_angles requires each member line to have a reactance.  A line without a

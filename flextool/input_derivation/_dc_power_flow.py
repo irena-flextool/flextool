@@ -160,6 +160,7 @@ def derive_dc_power_flow(
     dc_pf_connections: set[str] = set()
     susceptance_map: dict[str, float] = {}
     no_reactance: dict[str, str] = {}  # line -> what is wrong
+    line_base_mva: dict[str, dict[str, float]] = {}  # line -> {group: its base_MVA}
     explicit_refs: dict[str, str] = {}  # group -> its reference_node (a member)
 
     group_ref_nodes: dict[str, str] = {}
@@ -224,6 +225,7 @@ def derive_dc_power_flow(
                 no_reactance[conn_name] = f"reactance {reactance:g}"
             else:
                 susceptance_map[conn_name] = base_mva / reactance
+            line_base_mva.setdefault(conn_name, {})[group_name] = base_mva
 
         # --- Candidate pre-capacity warning ---
         precapacity = 0.1
@@ -258,11 +260,22 @@ def derive_dc_power_flow(
                 run_warnings.warn("W-0405", conn_name, details={
                     conn_name: f"group '{group_name}', candidate_precapacity_to_avoid_big_m {precapacity:.3f} MW"})
 
+    errors: list[str] = []
     if no_reactance:
-        raise FlexToolConfigError(
+        errors.append(
             "Lines of a dc_power_flow_with_angles group need a reactance above 0 (their susceptance is base_MVA / "
             "reactance): " + ", ".join(f"'{c}' ({why})" for c, why in sorted(no_reactance.items()))
             + ".  Give these connections a positive reactance, or take their nodes out of the group.")
+    mixed_base = {c: g for c, g in sorted(line_base_mva.items()) if len(set(g.values())) > 1}
+    if mixed_base:
+        errors.append(
+            "Lines in several dc_power_flow_with_angles groups with different base_MVA (their susceptance is "
+            "base_MVA / reactance): " + "; ".join(
+                f"'{c}' (" + ", ".join(f"{g}: {v:g}" for g, v in sorted(gm.items())) + ")"
+                for c, gm in mixed_base.items())
+            + ".  Give these groups the same base_MVA.")
+    if errors:
+        raise FlexToolConfigError("\n\n".join(errors))
 
     reference_nodes = _network_references(backend, dc_pf_nodes, dc_pf_connections, connection_endpoints,
                                           group_nodes, dc_pf_groups, explicit_refs)
