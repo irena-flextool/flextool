@@ -13,10 +13,9 @@ _V_DROP = [
     'invest', 'divest', 'invest_fan',
     'divest_built', 'divested_built', 'divest_built_lines',
     'extend', 'extended', 'extend_lines', 'divest_fan',
-    # trade (v_trade, commodity price ladder, #57): period-only, same
-    # rolling treatment as invest/divest — the committing roll's tier
-    # purchase for a period wins over an earlier look-ahead roll's.
-    'trade',
+    # trade (v_trade, commodity price ladder, #57) has its own reduction
+    # below (_trade_realized): each roll realizes a part of a period's
+    # purchase, so the rolls of a period add up.
     # The noise thresholds of the variable families (read_highs_solution.write_v_noise_floor): the realizing
     # solve's per step / investment period.
     'noise_floor', 'noise_floor_d',
@@ -325,6 +324,16 @@ def _co2_period_price_weighted(
     return out
 
 
+def _trade_realized(v_trade: pd.DataFrame) -> pd.DataFrame:
+    """The ladder purchase the run realized per period: the solves' realized parts of it added up.  Each solve's
+    ``v_trade`` rows are already its realized part (``VariableSpec.realized_part``: the purchase over its steps of
+    the period × the part of those hours it realizes), so the rolls that each realize a part of a period add up and a
+    solve that realizes none of the period (a look-ahead, the upper solve of a nested one) adds 0."""
+    if 'solve' not in v_trade.index.names:
+        return v_trade
+    return v_trade.groupby(level='period', sort=False).sum()
+
+
 def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     """Strip the 'solve' level from all time-indexed variables, parameters and sets.
 
@@ -341,6 +350,9 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
         if obj.index.duplicated().any():
             obj = obj[~obj.index.duplicated(keep='last')]
         setattr(v, attr, obj)
+
+    # trade: each roll's realized part of the period's purchase, added up (_trade_realized).
+    v.trade = _trade_realized(v.trade)
 
     # dual_co2_max_period (Q22): hour-weighted average across rolls instead
     # of the plain keep='last' dedup above -- see _co2_period_price_weighted.

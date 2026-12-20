@@ -192,7 +192,8 @@ for _spec in (
        note="branch-weighted retirement of existing capacity of a stochastic fan's branch periods at its label; only "
             "with recourse."),
     _v("v_trade",           ("commodity", "node", "tier"), has_time=False,
-       note="commodity-ladder trade; only emitted when commodity ladder active."),
+       note="commodity-ladder purchase per tier, the part of it the solve realizes (its realized hours of the "
+            "period / its hours of the period); only emitted when commodity ladder active."),
     _v("v_dual_node_balance", ("node",)),
     _v("v_dual_node_balance_period", ("node",), has_time=False,
        note="period price of the balance_within_period nodes; only with such nodes."),

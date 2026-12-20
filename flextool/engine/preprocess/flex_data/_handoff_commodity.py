@@ -53,6 +53,55 @@ def sim_hours_realized_increment(
     return pl.DataFrame(sorted(this_roll_hrs.items()), schema=["period", "p_ladder_cum_sim_hours"], orient="row")
 
 
+def realized_shares(
+    sd: "Path | None", *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
+) -> dict[str, float]:
+    """``{period: realized_hours[d] / horizon_hours[d]}``: the part of the solve's hours of each period that it
+    realizes, for the periods with realized hours.  A ladder purchase (``v_trade``, one per period over the solve's
+    steps of it) is realized in this proportion: the run's realized ladder total (:func:`commodity_realized_increment`)
+    and the ladder purchase in the results (``process_outputs``) both count it so.
+
+      horizon_hours[d] = Σ_t step_duration[d, t];  realized_hours[d] = the same over (d, t) ∈ realized_dispatch
+
+    ``sd`` (the solve_data folder) is read only where ``flex_data`` lacks a frame.
+    """
+    def frame(read, attr: str) -> "pl.DataFrame | None":
+        if sd is None:
+            return getattr(flex_data, attr, None)
+        return read(sd, flex_data, provider=provider)
+
+    horizon_hrs: dict[str, float] = {}
+    realized_hrs: dict[str, float] = {}
+    sd_df = frame(_step_duration_frame, "p_step_duration")
+    if sd_df is not None and not isinstance(sd_df, pl.DataFrame):
+        sd_df = sd_df.frame
+    if sd_df is not None and sd_df.height > 0:
+        d_col = "period" if "period" in sd_df.columns else (
+            "d" if "d" in sd_df.columns else None)
+        t_col = "time" if "time" in sd_df.columns else (
+            "step" if "step" in sd_df.columns else (
+                "t" if "t" in sd_df.columns else None))
+        v_col = "value" if "value" in sd_df.columns else (
+            "p_step_duration" if "p_step_duration" in sd_df.columns else None
+        )
+        realized_set: set[tuple[str, str]] = set()
+        rd_df = frame(_realized_dispatch_frame, "realized_dispatch")
+        if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
+            for r in rd_df.iter_rows(named=True):
+                realized_set.add((str(r["period"]), str(r["step"])))
+        if d_col is not None and t_col is not None and v_col is not None:
+            for r in sd_df.iter_rows(named=True):
+                d_v = str(r[d_col])
+                try:
+                    dur = float(r[v_col])
+                except (TypeError, ValueError):
+                    continue
+                horizon_hrs[d_v] = horizon_hrs.get(d_v, 0.0) + dur
+                if (d_v, str(r[t_col])) in realized_set:
+                    realized_hrs[d_v] = realized_hrs.get(d_v, 0.0) + dur
+    return {d: rz / horizon_hrs[d] for d, rz in realized_hrs.items() if rz > 0.0 and horizon_hrs.get(d, 0.0) > 0.0}
+
+
 def commodity_realized_increment(
     sol, sd: Path, *, flex_data: "FlexData | None" = None, provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
@@ -167,37 +216,7 @@ def commodity_realized_increment(
     if not finite_tiers:
         return None
 
-    # Per-period horizon vs realized hours (uniform-split fraction).
-    # Phase 4 (Gap F) — ``p_step_duration`` sourced from FlexData when
-    # supplied.  Gap F final — ``realized_dispatch`` also flows through
-    # ``flex_data.realized_dispatch`` via ``_realized_dispatch_frame``.
-    horizon_hrs: dict[str, float] = {}
-    realized_hrs: dict[str, float] = {}
-    sd_df = _step_duration_frame(sd, flex_data, provider=provider)
-    if sd_df is not None and sd_df.height > 0:
-        d_col = "period" if "period" in sd_df.columns else (
-            "d" if "d" in sd_df.columns else None)
-        t_col = "time" if "time" in sd_df.columns else (
-            "step" if "step" in sd_df.columns else (
-                "t" if "t" in sd_df.columns else None))
-        v_col = "value" if "value" in sd_df.columns else (
-            "p_step_duration" if "p_step_duration" in sd_df.columns else None
-        )
-        realized_set: set[tuple[str, str]] = set()
-        rd_df = _realized_dispatch_frame(sd, flex_data, provider=provider)
-        if rd_df is not None and rd_df.height > 0 and {"period", "step"}.issubset(rd_df.columns):
-            for r in rd_df.iter_rows(named=True):
-                realized_set.add((str(r["period"]), str(r["step"])))
-        if d_col is not None and t_col is not None and v_col is not None:
-            for r in sd_df.iter_rows(named=True):
-                d_v = str(r[d_col])
-                try:
-                    dur = float(r[v_col])
-                except (TypeError, ValueError):
-                    continue
-                horizon_hrs[d_v] = horizon_hrs.get(d_v, 0.0) + dur
-                if (d_v, str(r[t_col])) in realized_set:
-                    realized_hrs[d_v] = realized_hrs.get(d_v, 0.0) + dur
+    shares = realized_shares(sd, flex_data=flex_data, provider=provider)
 
     # Commodity unitsize (defaults 1.0 when absent — flextool default).
     # Phase 4 (Gap F) — in-memory ``flex_data.p_commodity_unitsize``.  The provider disk-fallback arm
@@ -228,13 +247,12 @@ def commodity_realized_increment(
             v = float(r["value"])
             if (c, i) not in finite_tiers:
                 continue
-            hz = horizon_hrs.get(d, 0.0)
-            rz = realized_hrs.get(d, 0.0)
-            if hz <= 0.0 or rz <= 0.0:
+            share = shares.get(d)
+            if share is None:
                 continue
             us = unitsize.get(c, 1.0)
             key = (c, i, d)
-            this_roll[key] = this_roll.get(key, 0.0) + v * us * (rz / hz)
+            this_roll[key] = this_roll.get(key, 0.0) + v * us * share
 
     if not this_roll:
         return None

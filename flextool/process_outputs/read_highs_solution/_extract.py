@@ -495,6 +495,8 @@ def write_variable_parquet(
     # Item 163: the scaler comes from ``flex_data`` only (no work-folder CSV).
     if spec.unscale_by is not None:
         df = _apply_unscale(df, spec.unscale_by, solve_name, flex_data=flex_data)
+    if spec.realized_part and flex_data is not None and not df.empty:
+        df = _realized_part(df, flex_data)
     if file_name is None:
         file_name = f"{spec.output_name or spec.name}__{solve_name}.parquet"
     path = output_dir / file_name
@@ -504,6 +506,16 @@ def write_variable_parquet(
         spec.output_name or spec.name, solve_name, path, df.shape,
     )
     return path
+
+
+def _realized_part(df: pd.DataFrame, flex_data: "FlexData") -> pd.DataFrame:
+    """The ``(solve, period)`` rows of *df* times the part of its hours of the period the solve realizes
+    (``VariableSpec.realized_part``); 0 for a period it realizes none of."""
+    from flextool.engine.preprocess.flex_data._handoff_commodity import realized_shares
+
+    shares = realized_shares(None, flex_data=flex_data)
+    factor = pd.Series([shares.get(str(d), 0.0) for d in df.index.get_level_values("period")], index=df.index)
+    return df.mul(factor, axis=0)
 
 
 # ---------------------------------------------------------------------------

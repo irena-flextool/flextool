@@ -117,6 +117,11 @@ class VariableSpec(NamedTuple):
     # fan's period labels would replace by 0 rows.  Ignored for
     # ``has_time`` and ``has_period=False`` variables.
     period_source: str = "dispatch"
+    # A purchase over the solve's steps of each period (``v_trade``: one per period, no time axis) of which the
+    # solve realizes the part of its realized hours: the extracted value of each period is multiplied by
+    # ``realized_hours / horizon_hours`` of the solve (``_handoff_commodity.realized_shares``, the measure of the
+    # run's realized ladder total), so the rolls that each realize a part of a period add up.
+    realized_part: bool = False
 
 
 # Registry — add a new line here to add a new variable to the pipeline.
@@ -265,7 +270,8 @@ VARIABLE_SPECS: list[VariableSpec] = [
     ),
 
     # -- Commodity-ladder period-level trade ---------------------------------
-    # ``v_trade[c, n, d, i]`` — no time, no branch.  ``tier`` sits after
+    # ``v_trade[c, n, d, i]`` — no time, no branch; written as the solve's realized part of it (``realized_part``).
+    # ``tier`` sits after
     # the period in the MPS bracket order so it's declared via
     # ``trailing_col_names`` (as opposed to ``col_names`` which are
     # parsed from the leading positions).  Output column MultiIndex is
@@ -274,6 +280,7 @@ VARIABLE_SPECS: list[VariableSpec] = [
         "v_trade", ("commodity", "node"),
         has_time=False,
         trailing_col_names=("tier",),
+        realized_part=True,
     ),
 
     # -- Investment-cap duals (period-only, simple 1/scale transform) -------
