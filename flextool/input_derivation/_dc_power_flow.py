@@ -332,19 +332,6 @@ def derive_dc_power_flow(
     )
     provider.put("input/p_connection_susceptance", susceptance_frame)
 
-    # derived/ct_method_overrides — cross-derivation carrier for
-    # :func:`flextool.input_derivation._process_method.derive_process_method`.
-    # Stored as a two-column (process, ct_method) frame so the Provider
-    # holds it under the same in-memory contract as every other frame.
-    overrides_frame = pl.DataFrame(
-        {
-            "process": list(ct_method_overrides.keys()),
-            "ct_method": list(ct_method_overrides.values()),
-        },
-        schema={"process": pl.Utf8, "ct_method": pl.Utf8},
-    )
-    provider.put("derived/ct_method_overrides", overrides_frame)
-
     return ct_method_overrides
 
 

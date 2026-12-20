@@ -26,13 +26,7 @@ The carry-forward dependency is the support CSV cluster
 ``handoff_writers._load_*``.  Δ.2-Δ.10 retire those one cluster at a
 time; Δ.1's job is to consume them via the writers, not to replace.
 
-``periods_already_emitted`` carrier
------------------------------------
-``handoff_writers._bump_period_capacity`` accumulates this set on disk
-into ``solve_data/period_capacity.csv``.  Δ.1 removed the in-memory
-mirror that previously lived on :class:`SolveHandoff` and put it
-where it belongs — :class:`OutputWriterState`, this module's
-per-cascade scratch carrier.
+:class:`OutputWriterState` is this module's per-cascade scratch carrier.
 """
 from __future__ import annotations
 
@@ -59,16 +53,7 @@ _logger = logging.getLogger(__name__)
 class OutputWriterState:
     """Cross-solve carrier for the output writer.
 
-    Δ.1 placement: ``periods_already_emitted`` was previously a field on
-    :class:`SolveHandoff` (and is still populated there for backward
-    compatibility — Δ.2-Δ.10 will retire that mirror).  The canonical
-    in-memory location for new consumers is this writer-owned state.
-
-    The set is bumped after each successful adapter call by reading
-    back the file ``handoff_writers._bump_period_capacity`` just
-    overwrote; that's the same source of truth flextool uses.
-
-    Other writer-level scratch state (e.g. solve_progress.csv append
+    Writer-level scratch state (e.g. solve_progress.csv append
     pointers if ever ported) belongs here too.
 
     Item 163 (c24) added the fields below: the handoff-mirror
@@ -88,9 +73,6 @@ class OutputWriterState:
       folder (or a leftover file from an earlier run) made unreliable.
     """
 
-    # Per-period bare-set; periods accumulated by ``_bump_period_capacity``
-    # across the cascade.  Empty initially; grows monotonically.
-    periods_already_emitted: set[str] = field(default_factory=set)
     # Item 163 — handoff-mirror writer scratch (see the class docstring).
     divested: dict[str, float] = field(default_factory=dict)
     mirrors_written: set[str] = field(default_factory=set)
@@ -302,9 +284,7 @@ def write_outputs_for_solve(
     support CSVs in ``solve_data/`` that flextool's preprocessing has
     already produced — Δ.1's carry-forward dependency.
 
-    ``writer_state`` (optional) accumulates cross-solve scratch
-    (``periods_already_emitted``).  When present, the set is updated
-    from the freshly-bumped ``solve_data/period_capacity.csv``.
+    ``writer_state`` (optional) carries the handoff writers' cross-solve scratch.
 
     Raises when ``sol.highs is None`` (no solver handle to read the results
     from): every solve, in process or through
@@ -568,13 +548,6 @@ def write_outputs_for_solve(
             output_dir=output_dir,
             realized_invest_periods=invest_periods,
         )
-
-    # Phase G — ``writer_state.periods_already_emitted`` is updated
-    # in-place by ``handoff_writers._bump_period_capacity`` when the
-    # writer_state is threaded through (above).  The previous paranoia
-    # re-read of ``solve_data/period_capacity.csv`` was redundant because
-    # ``_bump_period_capacity`` is the sole producer and now updates
-    # both sinks atomically.  No file re-read here.
 
 
 __all__ = [

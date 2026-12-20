@@ -199,7 +199,6 @@ def test_no_csv_dump_means_no_emit_leak_on_disk(
         "fix_storage_quantity.csv",
         "fix_storage_usage.csv",
         "p_entity_divested.csv",
-        "period_capacity.csv",
         "scale_the_objective.csv",
         "timeline_matching_map.csv",
         "timings.csv",

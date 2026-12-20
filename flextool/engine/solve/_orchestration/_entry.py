@@ -78,14 +78,13 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
     Only the run's own output set is cleared:
 
     * ``output_raw/`` — ``shutil.rmtree`` + recreate.
-    * The six ``solve_data/`` basenames in
+    * The ``solve_data/`` basenames in
       :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` — ``unlink(missing_ok=True)``.
-      Most of those six are written only under ``csv_dump=True`` (design_163.md §11 Q1) and key
+      Most of them are written only under ``csv_dump=True`` (design_163.md §11 Q1) and key
       their own "first write this cascade" logic off the fresh-per-run
       :class:`~flextool.engine.output._writer.OutputWriterState`, not off disk, so they are
-      already self-resetting; ``period_capacity.csv`` (written every run, unconditionally) and
-      ``p_roll_continue_state.csv`` (whose "preserve prior content" skip has no in-memory guard of
-      its own) are the two that actually depend on this clearing for correctness. Clearing all six
+      already self-resetting; ``p_roll_continue_state.csv`` (whose "preserve prior content" skip has
+      no in-memory guard of its own) depends on this clearing for correctness. Clearing all of them
       is simplest and matches what the module already names for this purpose.
 
     Nothing else is touched: not ``input/``, not any other ``solve_data/*`` file (dump / debug

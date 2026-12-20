@@ -77,9 +77,6 @@ def _read_csv(path: Path, columns: list[str],
 # (output filename, source-keys CSV, p_*-table param name)
 _ENTITY_TOTAL_SPEC: list[tuple[str, str, str]] = [
     ("e_invest_max_total.csv", "entityInvest.csv", "invest_max_total"),
-    ("e_divest_max_total.csv", "entityDivest.csv", "retire_max_total"),
-    ("e_invest_min_total.csv", "entityInvest.csv", "invest_min_total"),
-    ("e_divest_min_total.csv", "entityDivest.csv", "retire_min_total"),
 ]
 
 
@@ -269,52 +266,6 @@ def emit_process_method_projections(input_dir: Path,
           derive_process_online_integer(input_dir, provider=provider))
     _emit(provider, "solve_data/process__method_indirect.csv",
           derive_process_method_indirect(input_dir, provider=provider))
-
-
-# ---- process_VRE (mod L2248) ----------------------------------------------
-
-def derive_process_VRE(input_dir: Path,
-                         *, provider: "object | None" = None,
-                         ) -> pl.DataFrame:
-    """``process_VRE`` = process_unit ∩ no-source ∩ has-upper-limit-profile.
-
-    flextool.mod:2248 — VRE units have no source arc (free-energy
-    primary input) and at least one ``upper_limit`` profile method.
-    """
-    units = _read_csv(input_dir / "process_unit.csv", ["process"],
-                       provider=provider)
-    units = _drop_blank_rows(units, ["process"])
-    sources = _read_csv(input_dir / "process__source.csv",
-                         ["process", "source"], provider=provider)
-    sources = _drop_blank_rows(sources, ["process", "source"])
-    profiles = _read_csv(
-        input_dir / "process__node__profile__profile_method.csv",
-        ["process", "node", "profile", "profile_method"],
-        provider=provider,
-    )
-    profiles = _drop_blank_rows(
-        profiles, ["process", "node", "profile", "profile_method"],
-    )
-    has_source = frozenset(sources.get_column("process").to_list())
-    has_upper_limit = frozenset(
-        profiles.filter(pl.col("profile_method") == "upper_limit")
-                .get_column("process").to_list()
-    )
-    return (
-        units.filter(
-            ~pl.col("process").is_in(list(has_source))
-            & pl.col("process").is_in(list(has_upper_limit))
-        )
-        .select("process")
-        .unique(maintain_order=True)
-    )
-
-
-def emit_process_VRE(input_dir: Path,
-                      *, provider) -> None:
-    """Emit ``process_VRE`` = process_unit ∩ no-source ∩ has-upper-limit-profile."""
-    _emit(provider, "solve_data/process_VRE.csv",
-          derive_process_VRE(input_dir, provider=provider))
 
 
 # ---- process_*_to_* family (mod L993-L1052) -------------------------------

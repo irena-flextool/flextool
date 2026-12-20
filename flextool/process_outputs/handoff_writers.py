@@ -71,9 +71,8 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 # The basenames the handoff mirrors write under ``solve_data/`` (four handoff
-# files + the vestigial ``period_capacity.csv`` accumulator) and the two retired
-# mirrors (``p_entity_period_existing_capacity`` / ``p_entity_divested_period``,
-# still cleared from a work folder an older version left them in).  Used by
+# files) and the three retired ones (``p_entity_period_existing_capacity`` /
+# ``p_entity_divested_period`` / ``period_capacity``, still cleared from a work folder an older version left them in).  Used by
 # ``_bootstrap_dirs`` to clear a reused work folder's
 # leftover mirrors at run start, and by ``tools/output_snapshot.py``.
 MIRROR_FILES: tuple[str, ...] = (
@@ -519,58 +518,6 @@ def write_fix_storage_usage(
 
 
 # ---------------------------------------------------------------------------
-# Cross-solve capacity accumulators
-#
-# These four writers are conceptually handoffs too — the file they emit
-# is the cumulative output-so-far across every solve that has run.  On
-# the first solve they truncate + write the header; later solves append
-# only the rows whose period is not already in
-# ``solve_data/period_capacity.csv`` (so rolling windows don't write
-# the same period twice).  Together they replicate the tail of phase 3
-# that produced ``solve_data/unit_capacity__period.csv`` etc. — so when
-# phase 3 is skipped, the user-facing capacity outputs stay intact.
-# ---------------------------------------------------------------------------
-
-
-def _append_period_capacity(
-    work_folder: Path, new_periods: list[str],
-    writer_state: "OutputWriterState",
-) -> None:
-    """Write ``solve_data/period_capacity.csv`` = prior_set ∪ new_periods.
-
-    Truncate + re-emit union so the next roll sees an up-to-date set.
-    ``writer_state`` is required (item 163: no disk fallback) — the prior
-    set is always sourced from the in-memory accumulator.
-    """
-    path = work_folder / "solve_data" / "period_capacity.csv"
-    existing = set(writer_state.periods_already_emitted)
-    union = existing | set(new_periods)
-    # Emit sorted for determinism (downstream must not rely on row order).
-    with open(path, "w", encoding="utf-8") as f:
-        f.write("period\n")
-        for p in sorted(union):
-            f.write(p + "\n")
-
-
-def _bump_period_capacity(
-    work_folder: Path,
-    writer_state: "OutputWriterState",
-) -> None:
-    """Write ``solve_data/period_capacity.csv`` — header-only union of periods already emitted.
-
-    Called once per solve at the end of :func:`write_all_handoffs`.  Item 163: ``new_periods`` is
-    always ``[]`` now — the set that fed it (``d_realize_dispatch_or_invest.csv``, keyed off
-    ``_actual_solve_name``) was already vestigial (the per-period capacity dumps that consumed it
-    were removed 2026-08-07) and had no provider wiring (F5 in design_163.md), so a fresh run's file
-    was always header-only already; this is byte-identical.  ``period_capacity.csv`` is NOT gated
-    behind ``csv_dump`` — unlike the other five mirrors (design_163.md §11 Q1), it is written every
-    run.
-    """
-    new_periods: list[str] = []
-    _append_period_capacity(work_folder, new_periods, writer_state=writer_state)
-
-
-# ---------------------------------------------------------------------------
 # Orchestrator
 # ---------------------------------------------------------------------------
 
@@ -602,8 +549,7 @@ def write_all_handoffs(
 
     ``csv_dump`` gates the four handoff-mirror CSVs' disk WRITE (design_163
     .md §11 Q1: they are debug output only; ``csv_dump=False`` computes
-    nothing and writes nothing for those four).  ``period_capacity.csv`` is
-    not one of them — it is written every call regardless of ``csv_dump``.
+    nothing and writes nothing for those four).
     """
     if flex_data is None:
         raise ValueError("write_all_handoffs needs flex_data")
@@ -634,10 +580,4 @@ def write_all_handoffs(
             ))
         except Exception as exc:  # noqa: BLE001
             _logger.warning("handoff writer %s failed: %s", fn.__name__, exc)
-    # ``period_capacity.csv``: written every call, independent of ``csv_dump``
-    # (design_163.md §11 Q1 exempts it — see ``_bump_period_capacity``).
-    try:
-        _bump_period_capacity(work_folder, writer_state=writer_state)
-    except Exception as exc:  # noqa: BLE001
-        _logger.warning("period_capacity accumulation failed: %s", exc)
     return written

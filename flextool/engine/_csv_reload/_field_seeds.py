@@ -36,13 +36,12 @@ _VARCOST_SETS: tuple[str, ...] = (
 
 #: The per-entity invest / divest caps (S4-3): production writes them in ``_direct.apply_direct_params_a`` (totals)
 #: and ``apply_direct_params_b`` (per period).
-_INVEST_CAP_TOTALS: tuple[str, ...] = ("e_invest_max_total", "e_divest_max_total")
+_INVEST_CAP_TOTALS: tuple[str, ...] = ("e_invest_max_total",)
 _INVEST_CAP_PERIODS: tuple[str, ...] = ("ed_invest_max_period", "ed_divest_max_period")
-_INVEST_MIN_TOTALS: tuple[str, ...] = ("e_invest_min_total", "e_divest_min_total")
 
 #: The group sets of the capacity margin, inertia and non-synchronous limits (S4-4): production writes them in
 #: ``_projection.apply_projection_params`` (``_AUTHORITATIVE_SETS``).
-_GROUP_SETS: tuple[str, ...] = ("groupCapacityMargin", "groupInertia", "groupNonSync")
+_GROUP_SETS: tuple[str, ...] = ("groupCapacityMargin", "groupNonSync")
 
 #: The delay tables (S4-5): production writes the two together in ``_derived.apply_delay_params``.
 _DELAY_TABLES: tuple[str, ...] = ("p_process_delay_weight", "process_delayed__duration")
@@ -53,8 +52,8 @@ _DELAY_TABLES: tuple[str, ...] = ("p_process_delay_weight", "process_delayed__du
 #: no separate copy.
 SEEDED_FIELDS: tuple[str, ...] = (
     *_VARCOST_SETS, "p_pssdt_varCost",
-    "p_co2_content", *_INVEST_CAP_TOTALS, *_INVEST_CAP_PERIODS, *_INVEST_MIN_TOTALS,
-    *_GROUP_SETS, "process_sink_nonSync", "process_group_inside_nonSync", "process_minload",
+    "p_co2_content", *_INVEST_CAP_TOTALS, *_INVEST_CAP_PERIODS,
+    *_GROUP_SETS, "process_group_inside_nonSync", "process_minload",
     *_DELAY_TABLES,
 )
 
@@ -138,8 +137,6 @@ def _apply_co2_and_invest_seeds(flex_data: object, sd: Path, provider: object) -
             setattr(flex_data, name, _e_param(provider, name))
         for name in _INVEST_CAP_PERIODS:
             setattr(flex_data, name, _e_d_param(sd, provider, name))
-    for name in _INVEST_MIN_TOTALS:
-        setattr(flex_data, name, _e_param(provider, name))
 
 
 def _frame_or_none(provider: object, key: str) -> pl.DataFrame | None:
@@ -156,12 +153,6 @@ def _group_set(provider: object, name: str) -> pl.DataFrame | None:
     return None if df is None else df.rename({df.columns[0]: "g"}).select("g").unique()
 
 
-def _process_sink_nonsync(provider: object) -> pl.DataFrame | None:
-    """``solve_data/process__sink_nonSync`` as ``(p, sink)``; None when absent or empty."""
-    df = _frame_or_none(provider, "solve_data/process__sink_nonSync")
-    return None if df is None else df.rename({"process": "p"}).select("p", "sink").unique()
-
-
 def _process_minload(provider: object) -> pl.DataFrame:
     """``solve_data/process_minload`` as a ``(p,)`` set; an empty ``(p,)`` frame when the dump has no file."""
     key = "solve_data/process_minload"
@@ -171,16 +162,15 @@ def _process_minload(provider: object) -> pl.DataFrame:
 
 
 def _apply_group_and_minload_seeds(flex_data: object, provider: object) -> None:
-    """The group sets, the non-synchronous arcs and groups' internal transfers and the min-load units (S4-4).
+    """The group sets, the non-synchronous groups' internal transfers and the min-load units (S4-4).
 
-    The three group sets and ``process_sink_nonSync`` are ``_group_slack.load_data``'s reads before S4-4 and
+    The two group sets are ``_group_slack.load_data``'s reads before S4-4 and
     ``process_minload`` ``_load_online``'s read (only when the run has online processes), moved here unchanged.
     ``process_group_inside_nonSync`` is the production rule (``process_group_inside_nonSync_from_flex``) on the
     reloaded ``process_source_sink`` / ``group_node`` and the seeded ``groupNonSync``.
     """
     for name in _GROUP_SETS:
         setattr(flex_data, name, _group_set(provider, name))
-    flex_data.process_sink_nonSync = _process_sink_nonsync(provider)
     flex_data.process_group_inside_nonSync = process_group_inside_nonSync_from_flex(flex_data)
     if getattr(flex_data, "process_online", None) is not None:
         flex_data.process_minload = _process_minload(provider)
@@ -245,13 +235,14 @@ def apply_dump_field_seeds(flex_data: object, sd: Path, inp: Path, provider: obj
       reload.  Like the emit, the sets have no period × time tier (#74).  Written only when the run has process
       arcs (``process_source_sink``), as the loader's seed was.
     * CO2 content and the invest / divest caps (``_load_co2_price``'s ``input/p_commodity`` read and its
-      CO2-cap fallback in ``load_flextool``, ``_load_invest``'s ``e_*_max_total`` / ``ed_*_max_period`` reads,
-      ``_load_cumulative_invest``'s ``e_*_min_total`` reads before S4-3, moved here): ``p_co2_content`` from the
-      dumped ``input/p_commodity.csv`` when the run has CO2-priced flows or a CO2 cap; the max caps from the run's
-      ``solve_data`` CSVs when ``ed_invest`` or ``ed_divest`` has a row; the min totals always.
+      CO2-cap fallback in ``load_flextool``, ``_load_invest``'s ``e_invest_max_total`` / ``ed_*_max_period`` reads
+      before S4-3, moved here): ``p_co2_content`` from the dumped ``input/p_commodity.csv`` when the run has
+      CO2-priced flows or a CO2 cap; the max caps from the run's ``solve_data`` CSVs when ``ed_invest`` or
+      ``ed_divest`` has a row.  The emit no longer writes ``e_divest_max_total`` or the min totals, so a reload
+      leaves them unset.
     * Group sets and min-load units (S4-4, :func:`_apply_group_and_minload_seeds`): ``groupCapacityMargin`` /
-      ``groupInertia`` / ``groupNonSync`` from the dump's ``input/<field>.csv``, ``process_sink_nonSync`` from
-      ``solve_data/process__sink_nonSync.csv``, ``process_minload`` from the dumped ``process_minload.csv`` (an
+      ``groupNonSync`` from the dump's ``input/<field>.csv`` (``groupInertia`` and ``process_sink_nonSync`` have
+      no frame in the dump), ``process_minload`` from the dumped ``process_minload.csv`` (an
       empty set without the file) when the run has online processes, ``process_group_inside_nonSync`` derived
       from the reloaded topology by the production rule.
     * Delay tables (S4-5, :func:`_apply_delay_seeds`): ``p_process_delay_weight`` from the emitted CSV and

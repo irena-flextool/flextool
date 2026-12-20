@@ -160,9 +160,7 @@ def _drive_cascade(
     )
 
     results: dict[str, OrchestrationStep] = {}
-    # Δ.1: adapter that reuses flextool's process_outputs writers.  The
-    # state carrier collects ``periods_already_emitted`` across the
-    # cascade so we don't have to round-trip through SolveHandoff.
+    # The output writers' cross-solve scratch (``OutputWriterState``).
     writer_state = OutputWriterState()
 
     # The runner_factory hook lets tests inject a mock; the default uses
@@ -2558,8 +2556,7 @@ def _drive_cascade(
                 )
             # Emit TIER A ``output_raw`` artefacts BEFORE the in-memory
             # handoff is built.  ``write_all_handoffs`` (called by the
-            # adapter) refreshes ``solve_data/period_capacity.csv`` and
-            # other handoff CSVs; ``build_handoff_from_solution`` then
+            # adapter) refreshes the handoff CSVs; ``build_handoff_from_solution`` then
             # reads those refreshed files for the in-memory handoff.
             _t_wofs_start = time.perf_counter() if _phase_timing else 0.0
             _phase_prof("write_outputs_start")

@@ -253,10 +253,6 @@ def emit_period_calculated_params(
     _emit_keyed(provider, "solve_data/hours_in_period.csv",
                 ("period", "value"), hours_in_period)
 
-    period_share = [(d, h / HOURS_PER_YEAR) for d, h in hours_in_period]
-    _emit_keyed(provider, "solve_data/period_share_of_year.csv",
-                ("period", "value"), period_share)
-
     p_years_d_rows = [
         (d, p_period_from_solve.get(d, 0.0)) for d in period_with_history
     ]
@@ -297,8 +293,6 @@ def emit_period_calculated_params(
     # A year label is the year count from the solve start (``derive_years_represented``), a number.
     sorted_global_years = sorted(global_years_set.keys(), key=float)
 
-    pyy_invest: list[tuple[str, str, float]] = []
-    pyy_dispatch: list[tuple[str, str, float]] = []
     inflation_invest: dict[str, float] = {}
     inflation_ops: dict[str, float] = {}
     one_plus_inflation_inv = (
@@ -331,8 +325,6 @@ def emit_period_calculated_params(
             width_sum[d] = width_sum.get(d, 0.0) + pyr
             until_invest = base + pyr * p_infl_offset_investment
             until_dispatch = base + pyr * p_infl_offset_operations
-            pyy_invest.append((d, y, until_invest))
-            pyy_dispatch.append((d, y, until_dispatch))
             inflation_invest[d] = inflation_invest.get(d, 0.0) + pyr * (one_plus_inflation_inv ** until_invest)
             inflation_ops[d] = inflation_ops.get(d, 0.0) + pyr * (one_plus_inflation_inv ** until_dispatch)
         # A period whose years sum to 0 is factor 1, as in the own count below and ``_inflation_factors_lf``.
@@ -357,8 +349,6 @@ def emit_period_calculated_params(
             base = global_pos.get(y, 0.0)
             until_invest = base + pyr * p_infl_offset_investment
             until_dispatch = base + pyr * p_infl_offset_operations
-            pyy_invest.append((d, y, until_invest))
-            pyy_dispatch.append((d, y, until_dispatch))
             per_year.append((y, until_invest, until_dispatch))
 
         sum_p_years_for_d = sum(
@@ -376,11 +366,6 @@ def emit_period_calculated_params(
         else:
             inflation_invest[d] = 1.0
             inflation_ops[d] = 1.0
-
-    _emit_keyed_2(provider, "solve_data/p_years_until_invest.csv",
-                  ("period", "year", "value"), pyy_invest)
-    _emit_keyed_2(provider, "solve_data/p_years_until_dispatch.csv",
-                  ("period", "year", "value"), pyy_dispatch)
 
     period_universe = _read_raw_singles(solve_data_dir / "period_set.csv",
                                      provider=provider)

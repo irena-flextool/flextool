@@ -72,13 +72,12 @@ def _gwe(tmp_path_factory, alt: str, extra: list, chain: list[str] = NET) -> dic
 
 
 def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
-    """{west, east} with west_east inside: the inside set is {(west_east, gwe)} (= the emit derive), no
+    """{west, east} with west_east inside: the inside set is {(west_east, gwe)}, no
     west_east term in any of the 48 rows, and the optimum no longer circulates energy over the line."""
     step = list(_gwe(tmp_path_factory, "ns_net", []).values())[-1]
     fd = step.flex_data
     inside = _pairs(fd.process_group_inside_nonSync)
     assert inside == {("west_east", "gwe")}
-    assert inside == _emitted(step, "solve_data/process__group_inside_group_nonSync")
     rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
     assert len(rows) == 48
     for row, terms in rows.items():
@@ -87,13 +86,12 @@ def test_internal_line_not_counted_single_solve(tmp_path_factory) -> None:
 
 
 def test_dc_connection_counts_with_flagged_unit(tmp_path_factory) -> None:
-    """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes (= the emit derive) and
+    """west_north is_DC with wind flagged: process_sink_nonSync holds both of its nodes and
     its flow north → west is non-synchronous infeed (+unitsize · Δt = 100) in every row."""
     step = list(_gwe(tmp_path_factory, "ns_dc", DC_WN).values())[-1]
     fd = step.flex_data
     sink_ns = _pairs(fd.process_sink_nonSync)
     assert {("west_north", "west"), ("west_north", "north"), ("wind_plant", "west")} <= sink_ns
-    assert sink_ns == _emitted(step, "solve_data/process__sink_nonSync")
     rows = row_terms(build(fd), "non_sync_constraint", "gwe,")
     assert len(rows) == 48
     for row, terms in rows.items():

@@ -163,12 +163,6 @@ def test_realized_totals_populate_from_the_solution(scenario_run) -> None:
     assert parts["commodity"] is None
 
 
-# Δ.1 — the legacy ``test_build_handoff_from_solution_periods_already_emitted_propagates``
-# test was retired; the carrier moved to ``OutputWriterState`` and
-# ``test_output_writer.test_output_writer_state_periods_already_emitted_accumulates``
-# covers the new home's accumulation across cascade rolls.
-
-
 # ---------------------------------------------------------------------------
 # Native vs flextool obj parity sweep.
 # ---------------------------------------------------------------------------

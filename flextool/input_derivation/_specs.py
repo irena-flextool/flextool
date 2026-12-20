@@ -112,26 +112,11 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["float", "str"],
         "param_print": True,
     },
-    {
-        "cl_pars": [("commodity", "price_method")],
-        "header": "commodity,p_commodity_price_method",
-        "filename": "input/p_commodity_price_method.csv",
-    },
-    {
-        "cl_pars": [("commodity", "unitsize")],
-        "header": "commodity,p_commodity_unitsize",
-        "filename": "input/p_commodity_unitsize.csv",
-    },
     # --- constraint ---
     {
         "cl_pars": [("constraint", "sense")],
         "header": "constraint,sense",
         "filename": "input/constraint__sense.csv",
-    },
-    {
-        "cl_pars": [("constraint", "constant")],
-        "header": "constraint,p_constraint_constant",
-        "filename": "input/p_constraint_constant.csv",
     },
     # --- entity invest/lifetime methods ---
     {
@@ -170,13 +155,6 @@ _PARAMETER_SPECS: list[dict] = [
         "no_value": True,
     },
     {
-        "cl_pars": [("group", "has_inertia")],
-        "header": "groupInertia",
-        "filename": "input/groupInertia.csv",
-        "filter_in_value": "yes",
-        "no_value": True,
-    },
-    {
         "cl_pars": [("group", "print_dispatch")],
         "header": "nodeGroupDispatch",
         "filename": "input/nodeGroupDispatch.csv",
@@ -192,46 +170,11 @@ _PARAMETER_SPECS: list[dict] = [
     },
     # --- model parameters ---
     {
-        "cl_pars": [("model", "solves")],
-        "header": "model,solve",
-        "filename": "input/model__solve.csv",
-    },
-    {
         "cl_pars": [("model", "periods_available")],
         "header": "model,period_from_model",
         "filename": "input/periods_available.csv",
     },
     # --- node parameters ---
-    {
-        "cl_pars": [("node", "constraint_invested_capacity_coeff")],
-        "header": "node,constraint,p_node_constraint_invested_capacity_coeff",
-        "filename": "input/p_node_constraint_invested_capacity_coeff.csv",
-    },
-    {
-        "cl_pars": [("node", "constraint_cumulative_pre_built_capacity_coeff")],
-        "header": "node,constraint,p_node_constraint_prebuilt_capacity_coeff",
-        "filename": "input/p_node_constraint_cumulative_pre_built_capacity_coeff.csv",
-    },
-    {
-        "cl_pars": [("node", "constraint_capacity_coeff")],
-        "header": "node,constraint,p_node_constraint_capacity_coeff",
-        "filename": "input/p_node_constraint_capacity_coeff.csv",
-    },
-    {
-        "cl_pars": [("node", "constraint_retired_capacity_coeff")],
-        "header": "node,constraint,p_node_constraint_retired_capacity_coeff",
-        "filename": "input/p_node_constraint_retired_capacity_coeff.csv",
-    },
-    {
-        "cl_pars": [("node", "constraint_in_construction_capacity_coeff")],
-        "header": "node,constraint,p_node_constraint_in_construction_capacity_coeff",
-        "filename": "input/p_node_constraint_in_construction_capacity_coeff.csv",
-    },
-    {
-        "cl_pars": [("node", "constraint_state_coeff")],
-        "header": "node,constraint,p_node_constraint_state_coeff",
-        "filename": "input/p_node_constraint_state_coeff.csv",
-    },
     {
         "cl_pars": [("node", "node_type")],
         "header": "node,p_node_type",
@@ -436,21 +379,9 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["float", "str", "bool"],
     },
     {
-        "cl_pars": [("unit__outputNode", "capacity_min_coeff")],
-        "header": "process,sink,p_process_sink_capacity_min_coeff",
-        "filename": "input/p_process_sink_capacity_min_coeff.csv",
-        "filter_in_type": ["float", "str", "bool"],
-    },
-    {
         "cl_pars": [("unit__inputNode", "input_share_max")],
         "header": "process,source,p_process_source_input_share_max",
         "filename": "input/p_process_source_input_share_max.csv",
-        "filter_in_type": ["float", "str", "bool"],
-    },
-    {
-        "cl_pars": [("unit__inputNode", "input_share_min")],
-        "header": "process,source,p_process_source_input_share_min",
-        "filename": "input/p_process_source_input_share_min.csv",
         "filter_in_type": ["float", "str", "bool"],
     },
     {
@@ -589,86 +520,6 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "reserve,method",
         "filename": "input/reserve__release_method.csv",
     },
-    # --- solve ---
-    {
-        "cl_pars": [("solve", "solver")],
-        "header": "solve,solver",
-        "filename": "input/solver.csv",
-    },
-    {
-        "cl_pars": [("solve", "solver_precommand")],
-        "header": "solve,solver_precommand",
-        "filename": "input/solver_precommand.csv",
-    },
-    {
-        "cl_pars": [("solve", "solver_arguments")],
-        "header": "solve,arguments",
-        "filename": "input/solver_arguments.csv",
-    },
-    {
-        "cl_pars": [("solve", "solve_mode")],
-        "header": "param,solve,value",
-        "filename": "input/solve_mode.csv",
-        "param_print": True,
-        "param_loc": 0,
-    },
-    {
-        "cl_pars": [("solve", "contains_solves")],
-        "header": "solve,include_solve",
-        "filename": "input/solve__contains_solve.csv",
-    },
-    {
-        "cl_pars": [("solve", "realized_periods")],
-        "header": "solve,roll,period",
-        "filename": "input/solve__realized_period_2d_map.csv",
-        "filter_in_type": ["2d_map"],
-        "no_value": True,
-    },
-    {
-        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
-        "header": "solve,roll,period",
-        "filename": "input/solve__plans_to_lower_solve_period_2d_map.csv",
-        "filter_in_type": ["2d_map"],
-        "no_value": True,
-    },
-    {
-        "cl_pars": [("solve", "invest_periods")],
-        "header": "solve,roll,period",
-        "filename": "input/solve__invest_period_2d_map.csv",
-        "filter_in_type": ["2d_map"],
-        "no_value": True,
-    },
-    {
-        "cl_pars": [("solve", "realized_periods")],
-        "header": "solve,period",
-        "filename": "input/solve__realized_period.csv",
-        "filter_in_type": ["array", "1d_map"],
-    },
-    {
-        "cl_pars": [("solve", "realized_invest_periods")],
-        "header": "solve,invest_realized_period",
-        "filename": "input/solve__realized_invest_period.csv",
-        "filter_in_type": ["array", "1d_map"],
-    },
-    {
-        "cl_pars": [("solve", "realized_invest_periods")],
-        "header": "solve,roll,period",
-        "filename": "input/solve__realized_invest_period_2d_map.csv",
-        "filter_in_type": ["2d_map"],
-        "no_value": True,
-    },
-    {
-        "cl_pars": [("solve", "plans_to_lower_solve_periods")],
-        "header": "solve,period",
-        "filename": "input/solve__plans_to_lower_solve_period.csv",
-        "filter_in_type": ["array", "1d_map"],
-    },
-    {
-        "cl_pars": [("solve", "invest_periods")],
-        "header": "solve,period",
-        "filename": "input/solve__invest_period.csv",
-        "filter_in_type": ["array", "1d_map"],
-    },
     # --- timeline ---
     {
         "cl_pars": [("timeline", "timestep_duration")],
@@ -769,41 +620,6 @@ _PARAMETER_SPECS: list[dict] = [
                     ("connection__node", "constraint_flow_coeff")],
         "header": "process,node,constraint,p_process_node_constraint_flow_coeff",
         "filename": "input/p_process_node_constraint_flow_coeff.csv",
-        "filter_in_type": ["1d_map"],
-    },
-    {
-        "cl_pars": [("unit", "constraint_invested_capacity_coeff"),
-                    ("connection", "constraint_invested_capacity_coeff")],
-        "header": "process,constraint,p_process_constraint_invested_capacity_coeff",
-        "filename": "input/p_process_constraint_invested_capacity_coeff.csv",
-        "filter_in_type": ["1d_map"],
-    },
-    {
-        "cl_pars": [("unit", "constraint_cumulative_pre_built_capacity_coeff"),
-                    ("connection", "constraint_cumulative_pre_built_capacity_coeff")],
-        "header": "process,constraint,p_process_constraint_prebuilt_capacity_coeff",
-        "filename": "input/p_process_constraint_cumulative_pre_built_capacity_coeff.csv",
-        "filter_in_type": ["1d_map"],
-    },
-    {
-        "cl_pars": [("unit", "constraint_capacity_coeff"),
-                    ("connection", "constraint_capacity_coeff")],
-        "header": "process,constraint,p_process_constraint_capacity_coeff",
-        "filename": "input/p_process_constraint_capacity_coeff.csv",
-        "filter_in_type": ["1d_map"],
-    },
-    {
-        "cl_pars": [("unit", "constraint_retired_capacity_coeff"),
-                    ("connection", "constraint_retired_capacity_coeff")],
-        "header": "process,constraint,p_process_constraint_retired_capacity_coeff",
-        "filename": "input/p_process_constraint_retired_capacity_coeff.csv",
-        "filter_in_type": ["1d_map"],
-    },
-    {
-        "cl_pars": [("unit", "constraint_in_construction_capacity_coeff"),
-                    ("connection", "constraint_in_construction_capacity_coeff")],
-        "header": "process,constraint,p_process_constraint_in_construction_capacity_coeff",
-        "filename": "input/p_process_constraint_in_construction_capacity_coeff.csv",
         "filter_in_type": ["1d_map"],
     },
     # Units only: a connection ``delay`` is not implemented and is ignored
@@ -917,13 +733,6 @@ _PARAMETER_SPECS: list[dict] = [
         "filter_in_type": ["float", "str", "bool"],
         "param_print": True,
     },
-    # --- group__process ---
-    {
-        "cl_pars": [("group__unit", "groupParam"), ("group__connection", "groupParam")],
-        "header": "group,process,groupParam,p_group_process_s",
-        "filename": "input/p_group__process.csv",
-        "param_print": True,
-    },
     # --- p_group (scalars) ---
     {
         "cl_pars": [("group", "groupParam"),
@@ -965,17 +774,6 @@ _PARAMETER_SPECS: list[dict] = [
     # --- p_flowgroup (scalars) ---
     # v58 split: the 4 numeric flow-limit params live on the dedicated
     # ``flowGroup`` class (see specs/nodegroup_flowgroup_db_split.md §5.1).
-    {
-        "cl_pars": [("flowGroup", "groupParam"),
-                    ("flowGroup", "max_cumulative_flow"),
-                    ("flowGroup", "max_instant_flow"),
-                    ("flowGroup", "min_cumulative_flow"),
-                    ("flowGroup", "min_instant_flow")],
-        "header": "flowGroup,groupParam,p_flowgroup",
-        "filename": "input/p_flowgroup.csv",
-        "filter_in_type": ["float", "str", "bool"],
-        "param_print": True,
-    },
     # --- pd_process (period maps) ---
     # Also carries the period twin of every ``pt_process`` parameter (and ``startup_cost``): ``pt_process`` drops
     # period-labelled maps (``filter_out_index: "period"``), so without the twin a 1-D period map of efficiency /
@@ -1079,16 +877,6 @@ _PARAMETER_SPECS: list[dict] = [
     },
     # --- pdt_flowgroup (time maps) ---
     # v58 split: time-varying flow-limit params on ``flowGroup``.
-    {
-        "cl_pars": [("flowGroup", "max_cumulative_flow"),
-                    ("flowGroup", "max_instant_flow"),
-                    ("flowGroup", "min_cumulative_flow"),
-                    ("flowGroup", "min_instant_flow")],
-        "header": "flowGroup,groupParam,time,pt_flowgroup",
-        "filename": "input/pdt_flowgroup.csv",
-        "filter_in_type": ["1d_map"],
-        "param_print": True,
-    },
     # --- pbt_process (branch maps) ---
     {
         "cl_pars": [("unit", "efficiency"),
@@ -1143,13 +931,6 @@ _DEFAULT_VALUES_SPECS: list[dict] = [
         "header": "class,paramName,default_value",
         "filename": "input/default_values.csv",
         "filter_in_type": ["float", "str", "bool"],
-    },
-    {
-        "cl_pars": [("model", "version")],
-        "header": "version",
-        "filename": "input/db_version.csv",
-        "filter_in_type": ["float", "str", "bool"],
-        "only_value": True,
     },
 ]
 

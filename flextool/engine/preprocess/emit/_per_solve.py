@@ -2,10 +2,9 @@
 
 Two preprocessing families called per-solve (not per-write-input):
 
-* ``per_solve_sets.write_per_solve_sets`` — ~24 set-projection / union
-  outputs covering ``branch_set``, ``year_set``, ``period_*_set``,
-  ``rp_*_set``, ``dt*``, ``period__timeline_set``, ``cnd_ladder*`` and
-  the small storage-fix / online sets.
+* ``emit_per_solve_sets`` — the set-projection / union outputs the loaders read:
+  ``period_*_set``, ``dt_realize_dispatch_set``, ``dt_non_anticipativity_set``,
+  ``period__timeline_set``, ``cnd_ladder*`` and the online sets.
 * ``invest_divest_sets.write_invest_divest_sets`` +
   ``write_ed_invest_forbidden_no_investment`` — the
   ed_invest / ed_divest / edd_invest family + the gd_* group
@@ -27,7 +26,6 @@ import polars as pl
 
 from flextool.engine.input._axis_enums import rename_to_axis
 from flextool.engine.input._lifetime_roles import NO_REINVESTMENT
-from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles, _read_raw_pairs
 from flextool.engine.preprocess.params._branch import fan_period_labels
 from flextool.engine.preprocess.params._cohorts import eol_methods_of
@@ -157,18 +155,10 @@ def emit_per_solve_sets(
 
     df = _read_csv(solve_data_dir / "period__branch.csv", ["period", "branch"], provider=provider)
     branch_pairs = [(d, b) for d, b in zip(_project_values(df, 0), _project_values(df, 1)) if d and b]
-    _emit_singles(provider, "solve_data/branch_set.csv", "branch",
-                  _project_column(df, 1))
+    branches = _project_column(df, 1)
 
-    df = _read_csv(solve_data_dir / "p_years_represented.csv",
-                   ["period", "year"], provider=provider)
-    _emit_singles(provider, "solve_data/year_set.csv", "year",
-                  _project_column(df, 1))
-
-    df = _read_csv(solve_data_dir / "steps_in_timeline.csv",
-                   ["period", "step"], provider=provider)
-    _emit_singles(provider, "solve_data/period_from_period_time_set.csv",
-                  "period", _project_column(df, 0))
+    periods_in_timeline = _project_column(
+        _read_csv(solve_data_dir / "steps_in_timeline.csv", ["period", "step"], provider=provider), 0)
 
     df = _read_csv(solve_data_dir / "steps_in_use.csv",
                    ["period", "time"], provider=provider)
@@ -177,13 +167,6 @@ def emit_per_solve_sets(
     # A period label with steps (a split realization roll's label: it dispatches its jump) has cells of its own:
     # they are neither tied to the forecasts nor without ladder purchases.
     label_steps_own = fan_period_labels(set(branch_pairs)) & set(_project_column(df, 0))
-    _emit_singles(provider, "solve_data/time_in_use_set.csv", "time",
-                  _project_column(df, 1))
-
-    df = _read_csv(solve_data_dir / "steps_complete_solve.csv",
-                   ["period", "time"], provider=provider)
-    _emit_singles(provider, "solve_data/complete_time_in_use_set.csv", "time",
-                  _project_column(df, 1))
 
     # rp_base_period_set / rp_rep_period_set used to be derived here from
     # rp_weights.csv, but emit_per_solve_sets runs BEFORE emit_rp_data in
@@ -193,47 +176,9 @@ def emit_per_solve_sets(
     # owns the rp_weights data) so they land populated for the RP path
     # and empty under ``emit_empty_rp_data`` for the non-RP path.
 
-    df = _read_csv(solve_data_dir / "period_block_time.csv",
-                   ["period", "block_first", "step"], provider=provider)
-    pb_pairs = [
-        (p, b) for p, b in zip(df["period"].to_list(),
-                               df["block_first"].to_list())
-        if p and b
-    ]
-    pb_dedup: list[tuple[str, str]] = []
-    seen: dict[tuple[str, str], None] = {}
-    for r in pb_pairs:
-        if r not in seen:
-            seen[r] = None
-            pb_dedup.append(r)
-    _emit_tuples(provider, "solve_data/period_block_set.csv",
-                 ("period", "block_first"), pb_dedup)
-
-    df = _read_csv(
-        solve_data_dir / "step_previous.csv",
-        ["period", "time", "time_previous", "tprev_within_ts",
-         "period_previous", "tprev_within_solve"], provider=provider
-    )
-    triples = list(zip(
-        df["period"].to_list(),
-        df["time"].to_list(),
-        df["time_previous"].to_list(),
-    ))
-    seen3: dict[tuple[str, str, str], None] = {}
-    dtt_rows: list[tuple[str, str, str]] = []
-    for r in triples:
-        if all(r) and r not in seen3:
-            seen3[r] = None
-            dtt_rows.append(r)
-    _emit_tuples(provider, "solve_data/dtt_set.csv",
-                 ("period", "time", "time_previous"), dtt_rows)
-
     pa = _read_csv(input_dir / "periods_available.csv", ["period"], provider=provider)
-    pfpt = _read_csv(
-        solve_data_dir / "period_from_period_time_set.csv", ["period"], provider=provider
-    )
     seen_p: dict[str, None] = {}
-    for v in pa["period"].to_list() + pfpt["period"].to_list():
+    for v in pa["period"].to_list() + periods_in_timeline:
         if v and v not in seen_p:
             seen_p[v] = None
     _emit_singles(provider, "solve_data/period_set.csv", "period",
@@ -247,7 +192,7 @@ def emit_per_solve_sets(
         for v in _read_csv(solve_data_dir / fname, ["period"], provider=provider)["period"].to_list():
             if v and v not in seen_pa:
                 seen_pa[v] = None
-    for v in _read_csv(solve_data_dir / "branch_set.csv", ["period"], provider=provider)["period"].to_list():
+    for v in branches:
         if v and v not in seen_pa:
             seen_pa[v] = None
     _emit_singles(provider, "solve_data/periodAll_set.csv", "period",
@@ -295,13 +240,6 @@ def emit_per_solve_sets(
             drd_pairs.append(r)
     _emit_tuples(provider, "solve_data/dt_realize_dispatch_set.csv",
                  ("period", "time"), drd_pairs)
-
-    drp_seen: dict[str, None] = {}
-    for d, _t in drd_pairs:
-        if d not in drp_seen:
-            drp_seen[d] = None
-    _emit_singles(provider, "solve_data/d_realized_period_set.csv", "period",
-                  list(drp_seen.keys()))
 
     # The operational non-anticipativity set, the single source of truth that dt_non_anticipativity_lf reads
     # back; see the emit_per_solve_sets docstring.
@@ -421,45 +359,6 @@ def emit_per_solve_sets(
     _emit_tuples(provider, "solve_data/cndi_ladder_set.csv",
                  ("commodity", "node", "period", "tier"),
                  list(union4.keys()))
-
-    spv_df = _read_csv(
-        solve_data_dir / "step_previous.csv",
-        ["period", "time", "time_previous", "tprev_within_ts",
-         "period_previous", "tprev_within_solve"], provider=provider
-    )
-    quads_raw = list(zip(
-        spv_df["period_previous"].to_list(),
-        spv_df["tprev_within_solve"].to_list(),
-        spv_df["period"].to_list(),
-        spv_df["time"].to_list(),
-    ))
-    seen_q: dict[tuple[str, str, str, str], None] = {}
-    quads: list[tuple[str, str, str, str]] = []
-    for r in quads_raw:
-        if all(r) and r not in seen_q:
-            seen_q[r] = None
-            quads.append(r)
-    _emit_tuples(provider, "solve_data/dtdt_next_set.csv",
-                 ("period_prev", "time_prev_solve", "period", "time"), quads)
-
-    # Phase 4.1g — derive ``n_fix_storage_{quantity,price,usage}_set`` from
-    # the canonical handoff Provider keys (``handoff/fix_storage_<metric>``,
-    # schema ``[node, period, step, p_fix_storage_<metric>]``).  Only the
-    # ``node`` column is consumed; the translator seeds these keys at
-    # iteration start, replacing the legacy ``solve_data/fix_storage_*``
-    # Provider read path ahead of the wide-field deletion in 4.1k.
-    from flextool.engine.preprocess._provider_translators import read_handoff_frame
-    for handoff_key, dst in (
-        (K.HANDOFF_FIX_STORAGE_QUANTITY, "n_fix_storage_quantity_set.csv"),
-        (K.HANDOFF_FIX_STORAGE_PRICE,    "n_fix_storage_price_set.csv"),
-        (K.HANDOFF_FIX_STORAGE_USAGE,    "n_fix_storage_usage_set.csv"),
-    ):
-        df = read_handoff_frame(provider, handoff_key)
-        if df is None:
-            nodes: list[str] = []
-        else:
-            nodes = _project_column(df, 0)
-        _emit_singles(provider, f"solve_data/{dst}", "node", nodes)
 
     proc_online = frozenset(
         v for v in _read_csv(solve_data_dir / "process_online.csv",

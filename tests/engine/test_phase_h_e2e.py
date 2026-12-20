@@ -123,9 +123,6 @@ _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
     "ladder_cum_sim_hours.csv",
     "ladder_cum_realized_mwh.csv",
     "scale_the_objective.csv",
-    "period_capacity.csv",
-    "costs_discounted.csv",
-    "co2.csv",
     "timestep_weight.csv",
     # Legacy preprocessing emitters (preprocessing/*.py — Φ.2 / Δ.x
     # writers running outside the accumulator surface).  These are

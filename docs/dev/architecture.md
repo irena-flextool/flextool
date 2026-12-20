@@ -324,8 +324,7 @@ files may call `pd.read_csv` / `pl.read_csv` / `pl.scan_csv`, or build an
 `input/` / `solve_data/` path alongside a disk-read call. The four
 handoff-mirror CSVs under `solve_data/` (`p_entity_divested`,
 `fix_storage_quantity`, `fix_storage_usage`, `p_roll_continue_state`) are
-write-only `--csv-dump` debug output; `period_capacity.csv` is written on
-every run, always header-only.
+write-only `--csv-dump` debug output.
 
 Because nothing reads the work folder back, **FlexTool supports exactly one run per work folder at a time**: a
 second concurrent cascade into the same folder is not supported (its parquets would interleave with the first's,

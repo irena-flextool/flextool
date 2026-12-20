@@ -73,7 +73,7 @@ def derive_process_method(
     provider,
     logger: logging.Logger,
     *,
-    ct_method_overrides: Mapping[str, str] | None = None,
+    ct_method_overrides: Mapping[str, str],
 ) -> None:
     """Run the process_method derivation.
 
@@ -87,27 +87,10 @@ def derive_process_method(
     logger : logging.Logger
         Routed to the input-writer logger for parity with legacy
         warning shapes.
-    ct_method_overrides : Mapping[str, str] | None
-        ``{process_name: overridden_ct_method}``.  Defaults to the
-        Provider's ``derived/ct_method_overrides`` frame when omitted
-        (the canonical channel; the explicit-kwarg path remains for
-        callers that already hold the dict).
+    ct_method_overrides : Mapping[str, str]
+        ``{process_name: overridden_ct_method}`` from :func:`._dc_power_flow.derive_dc_power_flow`.
     """
-    # ------------------------------------------------------------------
-    # Resolve the ct_method override dict.  Explicit kwarg wins; else
-    # the Provider's derived/ct_method_overrides carrier from Phase B.
-    # ------------------------------------------------------------------
-    if ct_method_overrides is None:
-        ct_method_overrides_dict: dict[str, str] = {}
-        if provider.has("derived/ct_method_overrides"):
-            df = provider.get("derived/ct_method_overrides")
-            if df is not None and df.height > 0:
-                ct_method_overrides_dict = dict(zip(
-                    df.get_column("process").to_list(),
-                    df.get_column("ct_method").to_list(),
-                ))
-    else:
-        ct_method_overrides_dict = dict(ct_method_overrides)
+    ct_method_overrides_dict = dict(ct_method_overrides)
 
     # --- Collect ct_method per process ---
     ct_method_map: dict[str, str] = {}

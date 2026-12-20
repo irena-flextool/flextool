@@ -5,23 +5,21 @@ This module owns the ~36 ``emit_*`` functions that build the
 
 * Timeline & period: ``steps_in_timeline``, ``steps_in_use``,
   ``steps_complete_solve``, ``step_previous``, ``period_block_time``,
-  ``period_block_succ``, ``p_years_represented``,
-  ``period_with_history``, ``p_discount_years``,
+  ``p_years_represented``, ``period_with_history``,
   ``realized_invest_periods_of_current_solve``,
   ``invest_periods_of_current_solve``, ``period_last``,
-  ``period_first_of_solve``, ``period_first``, ``p_model``,
+  ``period_first_of_solve``, ``period_first``,
   ``p_nested_model``, ``solve_current``, ``first_timesteps``,
   ``last_timesteps``,
   ``realized_dispatch``, ``plan_timesteps``.
 * Branch: ``period__branch``,
   ``solve_branch_weight``, ``solve_branch__time_branch``.
-* Empty / seed: ``p_entity_invested``, ``p_entity_divested``, the three
-  rolling-accumulator seeds, the four fix-storage seeds.
-* Headers / timesets: header-only seeds, ``timesets_in_use``,
+* Empty / seed: ``p_entity_invested``, the three rolling-accumulator seeds.
+* Timesets: ``timesets_in_use``,
   ``timesets__timeline``.
 * Scaling / RP: ``scale_the_objective``, and the two representative-period CSVs
   (``rp_weights``, ``rp_base_chain``, ``rp_base_first``,
-  ``rp_base_last``, ``rp_block_first``, ``rp_block_last``,
+  ``rp_base_last``, ``rp_block_first``,
   ``rp_block_start_last``, ``timestep_weight``).
 
 Each ``emit_*`` builds an all-``Utf8`` polars frame (inline or via a
@@ -222,28 +220,13 @@ def derive_period_block_time(
     )
 
 
-def derive_period_block_succ(
-    period_block_succ: list[tuple],
-) -> pl.DataFrame:
-    """Build the ``period_block_succ`` frame
-    (period, block_first, block_first_next).
-    """
-    return _to_utf8_frame(
-        ("period", "block_first", "block_first_next"),
-        list(period_block_succ),
-    )
-
-
 def emit_period_block(
     period_block_time: list[tuple],
-    period_block_succ: list[tuple],
     *, provider,
 ) -> None:
-    """Emit ``period_block`` to the Provider."""
+    """Emit ``period_block_time`` to the Provider."""
     _emit(provider, "solve_data/period_block_time.csv",
                    derive_period_block_time(period_block_time))
-    _emit(provider, "solve_data/period_block_succ.csv",
-                   derive_period_block_succ(period_block_succ))
 
 
 # ---------------------------------------------------------------------------
@@ -547,28 +530,6 @@ def emit_last_steps(
     emit_period_boundary_step(timeline, filename, last=True, provider=provider)
 
 
-def get_first_steps(
-    steplists: dict[str, list[Any]],
-) -> dict[str, tuple[Any, ...]]:
-    """Helper: pull the first step of the current solve (and the first
-    step of the next solve in execution order) from each solve's
-    steplist.  Returns ``{solve: (own_first[, next_first])}``.
-
-    Pure data transform — no CSV side effects.
-    """
-    solve_names = list(steplists.keys())
-    starts: dict[str, tuple[Any, ...]] = dict()
-    for index, name in enumerate(solve_names):
-        if index == (len(solve_names) - 1):
-            starts[name] = (steplists[name][0],)
-        else:
-            starts[name] = (
-                steplists[solve_names[index]][0],
-                steplists[solve_names[index + 1]][0],
-            )
-    return starts
-
-
 # ---------------------------------------------------------------------------
 # Realized / fix storage
 # ---------------------------------------------------------------------------
@@ -841,33 +802,6 @@ def emit_empty_investment_file(
     """Emit ``empty_investment_file`` to the Provider."""
     _emit(provider, "solve_data/p_entity_invested.csv",
                    _empty_frame(("entity", "p_entity_invested")))
-    _emit(provider, "solve_data/p_entity_divested.csv",
-                   _empty_frame(("entity", "p_entity_divested")))
-
-
-def emit_empty_storage_fix_file(
-    *, provider) -> None:
-    """Emit ``empty_storage_fix_file`` to the Provider."""
-    _emit(provider, "solve_data/fix_storage_price.csv",
-                   _empty_frame(
-                       ("node", " period", " step", " ndt_fix_storage_price"),
-                   ))
-    _emit(provider, "solve_data/fix_storage_quantity.csv",
-                   _empty_frame(
-                       ("node", " period", " step", " ndt_fix_storage_quantity"),
-                   ))
-    _emit(provider, "solve_data/fix_storage_usage.csv",
-                   _empty_frame(
-                       ("node", " period", " step", " ndt_fix_storage_usage"),
-                   ))
-    _emit(provider, "solve_data/p_roll_continue_state.csv",
-                   _empty_frame(("node", " p_roll_continue_state")))
-
-
-def emit_headers_for_empty_output_files(filename: str, header: str,
-                                          *, provider) -> None:
-    """Emit ``headers_for_empty_output_files`` to the Provider."""
-    _emit_path(provider, filename, _empty_frame(tuple(header.split(","))))
 
 
 # ---------------------------------------------------------------------------
@@ -971,9 +905,9 @@ def _compute_rp_frames(
     Output basenames (columns): ``rp_weights.csv`` (period, base_start, rep_start, weight),
     ``rp_base_chain.csv`` (period, base_start, prev_base_start; within-period edges only),
     ``rp_base_first.csv`` / ``rp_base_last.csv`` (period, base_start), ``rp_period_previous.csv``
-    (period, prev_period), ``rp_block_first.csv`` / ``rp_block_last.csv`` (period, step),
+    (period, prev_period), ``rp_block_first.csv`` (period, step),
     ``rp_block_start_last.csv`` (period, rep_start, last_step), ``rp_base_period_set.csv``
-    (period, base_start), ``rp_rep_period_set.csv`` (period: the rep starts), ``rp_base_step.csv`` (period,
+    (period, base_start), ``rp_base_step.csv`` (period,
     base_start, step, position: the timeline steps of each base period), ``timestep_weight.csv``
     (period, time, weight).
     """
@@ -981,10 +915,8 @@ def _compute_rp_frames(
     first_rows: list[tuple[Any, ...]] = []
     last_rows: list[tuple[Any, ...]] = []
     block_first_rows: list[tuple[Any, ...]] = []
-    block_last_rows: list[tuple[Any, ...]] = []
     block_sl_rows: list[tuple[Any, ...]] = []
     base_period_rows: list[tuple[Any, ...]] = []
-    rep_period_rows: list[tuple[Any, ...]] = []
     weights_rows: list[tuple[Any, ...]] = []
     base_step_rows: list[tuple[Any, ...]] = []
     cost_rows: list[tuple[Any, ...]] = []
@@ -994,10 +926,8 @@ def _compute_rp_frames(
         first_rows.extend((p_name,) + r for r in sub["rp_base_first.csv"].iter_rows())
         last_rows.extend((p_name,) + r for r in sub["rp_base_last.csv"].iter_rows())
         block_first_rows.extend(sub["rp_block_first.csv"].iter_rows())
-        block_last_rows.extend(sub["rp_block_last.csv"].iter_rows())
         block_sl_rows.extend((p_name,) + r for r in sub["rp_block_start_last.csv"].iter_rows())
         base_period_rows.extend((p_name,) + r for r in sub["rp_base_period_set.csv"].iter_rows())
-        rep_period_rows.extend(sub["rp_rep_period_set.csv"].iter_rows())
         weights_rows.extend((p_name,) + r for r in sub["rp_weights.csv"].iter_rows())
         base_step_rows.extend((p_name,) + r for r in sub["rp_base_step.csv"].iter_rows())
         cost_rows.extend(sub["timestep_weight.csv"].iter_rows())
@@ -1008,10 +938,8 @@ def _compute_rp_frames(
     out["rp_base_last.csv"] = _to_utf8_frame(("period", "base_start"), last_rows)
     out["rp_period_previous.csv"] = _to_utf8_frame(("period", "prev_period"), list(period_previous or []))
     out["rp_block_first.csv"] = _to_utf8_frame(("period", "step"), block_first_rows)
-    out["rp_block_last.csv"] = _to_utf8_frame(("period", "step"), block_last_rows)
     out["rp_block_start_last.csv"] = _to_utf8_frame(("period", "rep_start", "last_step"), block_sl_rows)
     out["rp_base_period_set.csv"] = _to_utf8_frame(("period", "base_start"), base_period_rows)
-    out["rp_rep_period_set.csv"] = _to_utf8_frame(("period",), rep_period_rows)
     out["timestep_weight.csv"] = _to_utf8_frame(("period", "time", "weight"), cost_rows)
     out["rp_base_step.csv"] = _to_utf8_frame(("period", "base_start", "step", "position"), base_step_rows)
     return out
@@ -1097,12 +1025,9 @@ def _compute_rp_period_frames(
         ("base_start",), [(base_starts[-1],)] if n_base > 0 else [],
     )
 
-    # 4. rp_block_first.csv / rp_block_last.csv
+    # 4. rp_block_first.csv
     out["rp_block_first.csv"] = _to_utf8_frame(
         ("period", "step"), [(period_name, s) for s in rp_starts],
-    )
-    out["rp_block_last.csv"] = _to_utf8_frame(
-        ("period", "step"), [(period_name, lst) for lst in rp_lasts],
     )
 
     # 5. rp_block_start_last.csv
@@ -1111,8 +1036,7 @@ def _compute_rp_period_frames(
         [(s, lst) for s, lst in zip(rp_starts, rp_lasts)],
     )
 
-    # 5b. rp_base_period_set.csv / rp_rep_period_set.csv —
-    # ordered-unique projections of the rp_weights base/rep columns.
+    # 5b. rp_base_period_set.csv — the ordered-unique projection of the rp_weights base column.
     # Owned by _compute_rp_frames because emit_per_solve_sets runs
     # BEFORE emit_rp_data in the cascade, so the per-solve emit can't
     # see ``rp_weights`` yet.  Column header ``period`` matches the
@@ -1120,9 +1044,6 @@ def _compute_rp_period_frames(
     # FlexData loader renames to its axis name on load.
     out["rp_base_period_set.csv"] = _to_utf8_frame(
         ("period",), [(b,) for b in base_starts],
-    )
-    out["rp_rep_period_set.csv"] = _to_utf8_frame(
-        ("period",), [(r,) for r in rp_starts],
     )
 
     # 5c. rp_base_step.csv — the timeline steps of each base period with their position (1, 2, ...): from the
@@ -1172,10 +1093,8 @@ _RP_BASENAME_TO_PROVIDER_KEY: dict[str, str] = {
     "rp_base_first.csv": K.SOLVE_DATA_RP_BASE_FIRST,
     "rp_base_last.csv": K.SOLVE_DATA_RP_BASE_LAST,
     "rp_block_first.csv": K.SOLVE_DATA_RP_BLOCK_FIRST,
-    "rp_block_last.csv": K.SOLVE_DATA_RP_BLOCK_LAST,
     "rp_block_start_last.csv": K.SOLVE_DATA_RP_BLOCK_START_LAST,
     "rp_base_period_set.csv": K.SOLVE_DATA_RP_BASE_PERIOD_SET,
-    "rp_rep_period_set.csv": K.SOLVE_DATA_RP_REP_PERIOD_SET,
     "rp_period_previous.csv": K.SOLVE_DATA_RP_PERIOD_PREVIOUS,
     "rp_base_step.csv": K.SOLVE_DATA_RP_BASE_STEP,
     "timestep_weight.csv": "solve_data/timestep_weight",
@@ -1287,10 +1206,8 @@ _EMPTY_RP_HEADERS: dict[str, tuple[str, ...]] = {
     "rp_base_last.csv": ("period", "base_start"),
     "rp_period_previous.csv": ("period", "prev_period"),
     "rp_block_first.csv": ("period", "step"),
-    "rp_block_last.csv": ("period", "step"),
     "rp_block_start_last.csv": ("period", "rep_start", "last_step"),
     "rp_base_period_set.csv": ("period", "base_start"),
-    "rp_rep_period_set.csv": ("period",),
     "rp_base_step.csv": ("period", "base_start", "step", "position"),
     "timestep_weight.csv": ("period", "time", "weight"),
 }

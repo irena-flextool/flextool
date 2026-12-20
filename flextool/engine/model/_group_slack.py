@@ -97,15 +97,11 @@ def load_data(inp: Path, sd: Path, dt: pl.DataFrame,
     """
     out = {f: None for f in _FIELDS}
 
-    # group_node: solve_data/group_node.csv, else the raw input/group__node.csv; the first with rows wins.
+    # group_node: the raw input/group__node.csv.
     gn = None
-    for path in (sd / "group_node.csv", inp / "group__node.csv"):
-        df = _provider_get(provider, path)
-        if df is None:
-            continue
-        if df.height > 0:
-            gn = df.rename({"group": "g", "node": "n"}).select("g", "n").unique()
-            break
+    df = _provider_get(provider, inp / "group__node.csv")
+    if df is not None and df.height > 0:
+        gn = df.rename({"group": "g", "node": "n"}).select("g", "n").unique()
     out["group_node"] = gn
 
     # process_unit: processes that are units.  The capacity margin counts units only, so connections do

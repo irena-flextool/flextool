@@ -51,10 +51,8 @@ from flextool.engine.preprocess.emit._period_params._group import (
     emit_pdtGroup,
 )
 from flextool.engine.preprocess.emit._period_params._inflow import (
-    _derive_positive_negative_inflow,
     derive_pdtNodeInflow,
     derive_pdtNodeInflow_vectorized,
-    emit_p_positive_negative_inflow,
     emit_pdtNodeInflow,
 )
 from flextool.engine.preprocess.emit._period_params._profile import (
@@ -68,7 +66,6 @@ from flextool.engine.preprocess.emit._period_params._profile import (
 __all__ = [
     "_cell_str",
     "_derive_conversion_trio",
-    "_derive_positive_negative_inflow",
     "_derive_pssdt_varCost_filters",
     "_derive_pssdt_varCost_filters_vectorized",
     "_derive_varCost_pair",
@@ -85,7 +82,6 @@ __all__ = [
     "derive_pdtProfile",
     "derive_pdtProfile_vectorized",
     "emit_ed_period_params",
-    "emit_p_positive_negative_inflow",
     "emit_pdGroup",
     "emit_pdtCommodity",
     "emit_pdtConversion_rate_section_slope",

@@ -388,21 +388,6 @@ def derive_solve_period(input_dir: Path,
     )
 
 
-def derive_timeline(input_dir: Path,
-                     *, provider: "object | None" = None,
-                     ) -> pl.DataFrame:
-    """``timeline`` projected from input/timesets__timeline.csv (col 1)."""
-    df = _read_csv(
-        input_dir / "timesets__timeline.csv", ["tb", "timeline"],
-        provider=provider,
-    )
-    return (
-        df.filter(pl.col("timeline") != "")
-          .select("timeline")
-          .unique(maintain_order=True)
-    )
-
-
 def derive_commodity_tier_ann(input_dir: Path,
                                *, provider: "object | None" = None,
                                ) -> pl.DataFrame:
@@ -516,7 +501,5 @@ def emit_simple_setof_projections(input_dir: Path, solve_data_dir: Path,
     del solve_data_dir
     _emit(provider, "solve_data/solve_period.csv",
           derive_solve_period(input_dir, provider=provider))
-    _emit(provider, "solve_data/timeline.csv",
-          derive_timeline(input_dir, provider=provider))
     _emit(provider, "solve_data/commodity__tier_ann.csv",
           derive_commodity_tier_ann(input_dir, provider=provider))

@@ -18,8 +18,7 @@ of going through this object is:
 1. **Single funnel** — every per-solve frame is fetched from the
    provider in one place and cached on the context.
 2. **Typed entry points** — the most-consumed metadata
-   (``solveFirst``, ``realized_periods``, ``period_in_use``,
-   ``period_branch``, etc.) is parsed once into typed
+   (``solve_name``, ``period_in_use``, ``period_branch``, etc.) is parsed once into typed
    Python state and exposed as named attributes.  Helpers that today
    re-derive these from raw CSVs each call (e.g.
    ``_read_active_solve``, ``_read_realize_invest_periods``) consume the
@@ -70,16 +69,6 @@ class SolveContext:
     solve_name : str | None
         Active solve as written to ``solve_data/solve_current.csv``.
         ``None`` for fixtures without per-solve preprocessing.
-    solveFirst : bool
-        ``True`` iff this is the first sub-solve in a multi-solve cascade
-        (per ``solve_data/p_model.csv:solveFirst``).  Default ``True``
-        (single-solve fixtures behave as first-of-chain).
-    realized_periods : set[str]
-        Periods realized this solve (``realized_dispatch.csv`` distinct
-        ``period`` column).  Empty when the file is missing.
-    realized_invest_periods : set[str]
-        Periods where invest was realized this solve
-        (``realized_invest_periods_of_current_solve.csv``).
     period_in_use : pl.DataFrame
         ``[d]`` distinct frame from ``period_in_use_set.csv``.  This is
         the authoritative active-period set INCLUDING any stochastic-
@@ -96,9 +85,6 @@ class SolveContext:
 
     workdir: Path
     solve_name: str | None = None
-    solveFirst: bool = True
-    realized_periods: set[str] = field(default_factory=set)
-    realized_invest_periods: set[str] = field(default_factory=set)
     # Provider stashed at construction so the lazy DataFrame property
     # loaders can consult it without re-plumbing the kwarg through every
     # caller.  Required: a lazy loader raises ``ValueError`` on None.
@@ -184,11 +170,7 @@ class SolveContext:
                       *, provider: "object | None" = None) -> "SolveContext":
         """Construct a SolveContext for *workdir* from *provider*.
 
-        Eagerly reads only the cheap typed scalars
-        (``solve_name``, ``solveFirst``, ``realized_periods``,
-        ``realized_invest_periods``) — small single-column frames
-        consumed by the apply_derived_* boundary checks that gate the
-        rest of the cascade.
+        Eagerly reads only ``solve_name`` (``solve_data/solve_current``).
 
         The DataFrame-shaped fields (``period_in_use``, ``period_branch``,
         and the other frames) are loaded **lazily**
@@ -200,17 +182,8 @@ class SolveContext:
         """
         _require_provider(provider, "SolveContext.from_workdir")
         wd = Path(workdir)
-        sd = wd / "solve_data"
         ctx = cls(workdir=wd, provider=provider)
         ctx.solve_name = _read_active_solve(wd, provider=provider)
-        ctx.solveFirst = _read_solve_first(wd, provider=provider)
-        ctx.realized_periods = _read_realized_dispatch_periods(
-            sd / "realized_dispatch.csv", provider=provider,
-        )
-        ctx.realized_invest_periods = _read_period_set(
-            sd / "realized_invest_periods_of_current_solve.csv",
-            provider=provider,
-        )
         return ctx
 
     # ------------------------------------------------------------------
@@ -439,85 +412,6 @@ def _read_active_solve(workdir: Path,
         return None
     col = df.columns[0]
     return df[col][0]
-
-
-def _read_solve_first(work_folder: Path,
-                       *, provider: "object | None" = None) -> bool:
-    """The ``solveFirst`` flag of ``p_model.csv`` (the run's first sub-solve).
-
-    Reads ``modelParam == 'solveFirst'`` from ``p_model.csv``.  Resolves
-    in order: ``solve_data/p_model.csv`` → ``input/p_model.csv`` → True.
-    """
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_solve_first")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    for cand in ("solve_data/p_model.csv", "input/p_model.csv"):
-        path = work_folder / cand
-        key = _provider_key(path)
-        if not provider.has(key):
-            continue
-        df = provider.get(key)
-        if "modelParam" not in df.columns or "p_model" not in df.columns:
-            return True
-        for r in df.iter_rows(named=True):
-            if _cell_str(r["modelParam"]) == "solveFirst":
-                try:
-                    return bool(int(_cell_str(r["p_model"])))
-                except (ValueError, TypeError):
-                    return True
-        # Frame existed but didn't contain the flag — treat as default.
-        return True
-    return True
-
-
-def _read_period_set(path: Path,
-                      *, provider: "object | None" = None) -> set[str]:
-    """Read a single-column period frame (one period per row) from *provider*."""
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_period_set")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    key = _provider_key(path)
-    if not provider.has(key):
-        return set()
-    df = provider.get(key)
-    out: set[str] = set()
-    if df.width == 0:
-        return out
-    col0 = df.columns[0]
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.add(c0)
-    return out
-
-
-def _read_realized_dispatch_periods(path: Path,
-                                     *, provider: "object | None" = None) -> set[str]:
-    """Read distinct periods from ``solve_data/realized_dispatch`` in *provider*."""
-    from flextool.engine.preprocess._provider_io import _provider_key
-    _require_provider(provider, "SolveContext._read_realized_dispatch_periods")
-
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    key = _provider_key(path)
-    if not provider.has(key):
-        return set()
-    df = provider.get(key)
-    if "period" not in df.columns:
-        return set()
-    out: set[str] = set()
-    for value in df.get_column("period"):
-        c = _cell_str(value)
-        if c:
-            out.add(c)
-    return out
 
 
 def _read_frame(path: Path,

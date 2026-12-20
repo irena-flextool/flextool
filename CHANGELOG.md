@@ -154,6 +154,10 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   release used.
 - The input data store's frame eviction, which no run used, is removed with its development variable
   `FLEXTOOL_RSS_BUDGET_MB`.
+- Preprocessing no longer builds frames that no part of the model or the outputs reads (a second derivation of the
+  node blocks, inflation factors that a later step replaced, about 60 per-solve sets and input tables), so the
+  `solve_data/` folder of a `--csv-dump` run has fewer files, and `solve_data/period_capacity.csv` (always
+  header-only) is no longer written.  The model and the results do not change.
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

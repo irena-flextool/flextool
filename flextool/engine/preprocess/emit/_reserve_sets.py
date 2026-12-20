@@ -353,12 +353,7 @@ def _compute_process_reserve_active(
             solve_data_dir / f"reserve__upDown__group__method_{method}.csv", 4,
             provider=provider,
         )
-    # solve_data/group_node.csv, else input/group__node.csv (as
-    # ``model._reserve.load_data``).
-    group_nodes = (
-        _read_n_col(solve_data_dir / "group_node.csv", 2, provider=provider)
-        or _read_n_col(input_dir / "group__node.csv", 2, provider=provider)
-    )
+    group_nodes = _read_n_col(input_dir / "group__node.csv", 2, provider=provider)
     prun_set = set(prun)
     ratios: dict[tuple[str, str, str, str], dict[str, float]] = {}
     for (p, r, ud, n, param), v in _read_keyed5_float(
@@ -388,26 +383,16 @@ def emit_process_reserve_upDown_node_active_and_prundt(
     *, provider,
 ) -> None:
     """Emit ``process_reserve_upDown_node_active_and_prundt`` to the Provider."""
-    active_rows, dt = _compute_process_reserve_active(
+    active_rows, _dt = _compute_process_reserve_active(
         input_dir, solve_data_dir, provider=provider,
     )
+    # The active rows feed the reserve filters below; ``prundt`` itself is DB-direct
+    # (``_derived.prundt_from_source``).
     _emit(
         provider,
         "solve_data/process_reserve_upDown_node_active.csv",
         _to_utf8_frame(
             ("process", "reserve", "upDown", "node"), active_rows,
-        ),
-    )
-    prundt_rows: list[tuple[str, str, str, str, str, str]] = []
-    for (p, r, ud, n) in active_rows:
-        for (d, t) in dt:
-            prundt_rows.append((p, r, ud, n, d, t))
-    _emit(
-        provider,
-        "solve_data/prundt.csv",
-        _to_utf8_frame(
-            ("process", "reserve", "upDown", "node", "period", "time"),
-            prundt_rows,
         ),
     )
 
@@ -420,15 +405,9 @@ def emit_process_reserve_upDown_node_active_and_prundt(
 def _compute_reserve_filters(
     input_dir: Path, solve_data_dir: Path,
     *, provider: "object | None" = None,
-) -> tuple[
-    list[tuple[str, str, str, str, str]],  # reliability rows (with value)
-    list[tuple[str, str, str, str]],       # increase_reserve_ratio rows
-    list[tuple[str, str, str, str]],       # large_failure_ratio rows
-    list[tuple[str]],                       # process_large_failure rows
-]:
-    """Shared scan of the four reserve-filter frames.  All value cells
-    pre-stringified via ``repr(float(v))``.
-    """
+) -> tuple[list[tuple[str, str, str, str]], list[tuple[str, str, str, str]]]:
+    """The active ``(process, reserve, upDown, node)`` rows with a positive ``increase_reserve_ratio`` and with a
+    positive ``large_failure_ratio``."""
     p_prn = _read_keyed5_float(
         input_dir / "p_process__reserve__upDown__node.csv", provider=provider,
     )
@@ -436,40 +415,24 @@ def _compute_reserve_filters(
         solve_data_dir / "process_reserve_upDown_node_active.csv", 4,
         provider=provider,
     )
-
-    rel_rows: list[tuple[str, str, str, str, str]] = []
     incr_rows: list[tuple[str, str, str, str]] = []
     lf_rows: list[tuple[str, str, str, str]] = []
     for (p, r, ud, n) in active:
-        v = p_prn.get((p, r, ud, n, "reliability"), 1.0)
-        if v == 0.0:
-            v = 1.0
-        rel_rows.append((p, r, ud, n, repr(float(v))))
         if p_prn.get((p, r, ud, n, "increase_reserve_ratio"), 0.0) > 0:
             incr_rows.append((p, r, ud, n))
         if p_prn.get((p, r, ud, n, "large_failure_ratio"), 0.0) > 0:
             lf_rows.append((p, r, ud, n))
-
-    process_lf = [
-        (p,) for p in dict.fromkeys(p for (p, _, _, _) in lf_rows)
-    ]
-    return rel_rows, incr_rows, lf_rows, process_lf
+    return incr_rows, lf_rows
 
 
 def emit_process_reserve_filters_and_reliability(
     input_dir: Path, solve_data_dir: Path,
     *, provider,
 ) -> None:
-    """Emit ``process_reserve_filters_and_reliability`` to the Provider."""
-    rel_rows, incr_rows, lf_rows, process_lf = _compute_reserve_filters(
+    """Emit the increase-reserve-ratio and large-failure-ratio process filters to the Provider (the
+    reliability is DB-direct, ``params._direct``)."""
+    incr_rows, lf_rows = _compute_reserve_filters(
         input_dir, solve_data_dir, provider=provider,
-    )
-    _emit(
-        provider,
-        "solve_data/p_process_reserve_upDown_node_reliability.csv",
-        _to_utf8_frame(
-            ("process", "reserve", "upDown", "node", "value"), rel_rows,
-        ),
     )
     _emit(
         provider,
@@ -484,9 +447,4 @@ def emit_process_reserve_filters_and_reliability(
         _to_utf8_frame(
             ("process", "reserve", "upDown", "node"), lf_rows,
         ),
-    )
-    _emit(
-        provider,
-        "solve_data/process_large_failure.csv",
-        _to_utf8_frame(("process",), process_lf),
     )

@@ -56,10 +56,6 @@ def build_handoff_from_solution(
     (``_realized_totals.write_realized_totals``), and the realized end states (storage level, units online, ramp
     flows, the online history, the window and holding states) go there as the solve's ``RealizedEnd``
     (``_realized_end.realized_end``).
-    (Δ.1 — ``periods_already_emitted`` was here; it moved to
-    ``_writer.OutputWriterState`` since it's a writer-side
-    emission gate, not a solver handoff carrier.  The on-disk source
-    ``solve_data/period_capacity.csv`` is unchanged.)
 
     ``scale_the_objective`` is the objective scale this solve was built with (None = 1.0, as
     ``build_flextool``); the ``fix_price`` carrier divides it out of the duals.
@@ -391,10 +387,6 @@ def build_handoff_from_solution(
     co2_plan_df, co2_plan_allowance_df = (None, None) if rp_solve else co2_plan(
         flex_data, sol, work_folder=work_folder, provider=provider, plan_steps=fs_steps_df)
 
-    # Δ.1 — ``periods_already_emitted`` extraction removed.  The carrier
-    # moved to ``_writer.OutputWriterState`` (writer-side state).
-    # ``solve_data/period_capacity.csv`` is unchanged (handoff_writers
-    # still bumps it post-solve).
 
     # Phase 4.1h / 4.1l — parent's narrow fix_storage_usage field passes
     # straight through to this solve's narrow field when nested.  The

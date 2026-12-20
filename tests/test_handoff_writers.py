@@ -3,8 +3,6 @@
 Item 163: these writers no longer read the work folder.  Every input comes from a ``flex_data`` stub
 (:func:`_flex_data_stub`), an explicit ``is_first_solve`` and an :class:`OutputWriterState`; the five
 handoff-mirror CSVs are written only when ``csv_dump=True`` (design_163.md §11 Q1).
-``period_capacity.csv`` is unaffected by that gate (tested separately in
-``tests/engine/test_output_writer.py``).
 """
 from __future__ import annotations
 

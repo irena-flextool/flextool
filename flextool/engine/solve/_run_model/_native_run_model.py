@@ -662,7 +662,6 @@ def native_run_model(state, solver) -> int:
     # ------------------------------------------------------------------
     # 5. Per-solve loop.
     # ------------------------------------------------------------------
-    first = True
     previous_complete_solve = None
     last_captured_solve: str | None = None
     cached_complete_active_time_lists: dict = {}
@@ -930,9 +929,8 @@ def native_run_model(state, solver) -> int:
         sub_solve_provider.put(_provider_keys.SOLVE_DATA_RP_STORAGE_WINDOW,
                                pl.DataFrame({"value": [] if _rp_window is None else [_rp_window]},
                                             schema={"value": pl.Float64}))
-        pb_time, pb_succ = make_period_block(active_time_lists[solve])
         solve_writers.emit_period_block(
-            pb_time, pb_succ,
+            make_period_block(active_time_lists[solve]),
             provider=sub_solve_provider,
         )
 
@@ -994,12 +992,6 @@ def native_run_model(state, solver) -> int:
             period__branch_lists[solve],
             years_rep,
             str(wf / "solve_data/p_years_represented.csv"),
-            provider=sub_solve_provider,
-        )
-        solve_writers.emit_period_years(
-            period__branch_lists[solve],
-            years_rep,
-            str(wf / "solve_data/p_discount_years.csv"),
             provider=sub_solve_provider,
         )
         solve_writers.emit_current_solve(
@@ -1175,32 +1167,8 @@ def native_run_model(state, solver) -> int:
             nested=True,
             provider=sub_solve_provider,
         )
-        last = i == len(solves) - 1
-        solve_writers.emit_solve_status(
-            first, last,
-            provider=sub_solve_provider,
-        )
         if i == 0:
-            first = False
             solve_writers.emit_empty_investment_file(
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_empty_storage_fix_file(
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/costs_discounted.csv"),
-                "param_costs,costs_discounted",
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/co2.csv"),
-                "param_co2,model_wide",
-                provider=sub_solve_provider,
-            )
-            solve_writers.emit_headers_for_empty_output_files(
-                str(wf / "solve_data/period_capacity.csv"),
-                "period",
                 provider=sub_solve_provider,
             )
 
@@ -1569,36 +1537,6 @@ def native_run_model(state, solver) -> int:
             message = f"Error: {exit_status}"
             state.logger.error(message)
             raise FlexToolSolveError(message)
-
-        # ---- mod-phase timing ingest (legacy diagnostic) ----
-        if timing_recorder is not None:
-            mod_phases_path = wf / "solve_data" / "mod_phases.csv"
-            if mod_phases_path.exists():
-                try:
-                    with open(mod_phases_path, encoding="utf-8") as _mp:
-                        _reader = csv.DictReader(_mp)
-                        for _row in _reader:
-                            try:
-                                _seconds = float(
-                                    _row.get("seconds", "") or 0.0
-                                )
-                            except ValueError:
-                                continue
-                            _phase_name = (_row.get("phase") or "").strip()
-                            if not _phase_name:
-                                continue
-                            timing_recorder.record(
-                                "solve",
-                                subphase=f"mod_{_phase_name}",
-                                solve=complete_solve[solve],
-                                roll_index=i,
-                                seconds=_seconds,
-                            )
-                except Exception as _exc:  # diagnostic only
-                    state.logger.debug(
-                        f"mod_phases ingest failed for "
-                        f"{complete_solve[solve]}: {_exc}"
-                    )
 
         # In-memory handoff bookkeeping.  ``solver.run`` deposits a
         # polar_high-derived ``SolveHandoff`` into ``state.handoffs`` via

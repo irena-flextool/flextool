@@ -100,23 +100,17 @@ SCENARIO_OF_FIELD: dict[str, str] = {
     "pssdt_varCost_eff_connection": "hyphenated_entity_names",
     "p_pssdt_varCost": "fusion",
     # S4-3 direct parameters.  coal_co2_price: coal co2_content on a CO2-priced node; multi_year: coal_plant
-    # invest_max_total / invest_max_period; invest_retire_limits_all: the divest cap (multi_year's
-    # invest_period_total / invest_total units cannot retire, so it has no divest entity), the minimum totals and
-    # retire_max_period, which no tests.json scenario authors.
+    # invest_max_total / invest_max_period; invest_retire_limits_all: retire_max_period, which no tests.json
+    # scenario authors (multi_year's invest_period_total / invest_total units cannot retire).
     "p_co2_content": "coal_co2_price",
     "e_invest_max_total": "multi_year",
-    "e_divest_max_total": "invest_retire_limits_all",
     "ed_invest_max_period": "multi_year",
     "ed_divest_max_period": "invest_retire_limits_all",
-    "e_invest_min_total": "invest_retire_limits_all",
-    "e_divest_min_total": "invest_retire_limits_all",
-    # S4-4 group sets and min-load units.  capacity_margin: an absolute capacity-margin group; coal_wind_inertia: an
-    # inertia group; nonsync_internal: the non-synchronous group, its flagged arcs and the internal line;
+    # S4-4 group sets and min-load units.  capacity_margin: an absolute capacity-margin group; nonsync_internal: the
+    # non-synchronous group and the internal line;
     # coal_min_load: coal_plant online with min_load.
     "groupCapacityMargin": "capacity_margin",
-    "groupInertia": "coal_wind_inertia",
     "groupNonSync": "nonsync_internal",
-    "process_sink_nonSync": "nonsync_internal",
     "process_group_inside_nonSync": "nonsync_internal",
     "process_minload": "coal_min_load",
     # S4-5 delay tables.  water_pump_delayed: the delayed water pump.  (p_profile_value is not here: the c24
@@ -329,7 +323,6 @@ def test_co2_content_untouched_without_co2_price_or_cap(tmp_path: Path):
 
 _INVEST_CAP_CSVS = {
     "e_invest_max_total.csv": "entity,value\ne1,700.0\ne2,\n",
-    "e_divest_max_total.csv": "entity,value\ne1,40.0\n",
     "ed_invest_max_period.csv": "entity,period,value\ne1,p1,250.0\ne1,p2,0.0\n",
     "ed_divest_max_period.csv": "entity,period,value\ne1,p1,20.0\ne2,p1,5.0\n",
 }
@@ -337,57 +330,44 @@ _INVEST_CAP_CSVS = {
 
 @pytest.mark.parametrize("gate_csv", ["ed_invest.csv", "ed_divest.csv"])
 def test_invest_caps_when_an_invest_or_divest_set_has_rows(tmp_path: Path, gate_csv: str):
-    """``ed_invest`` or ``ed_divest`` with a row -> the four max caps; an empty value reads 0, zero rows stay, the
+    """``ed_invest`` or ``ed_divest`` with a row -> the three max caps; an empty value reads 0, zero rows stay, the
     per-period caps read the long (entity, period, value) CSVs."""
     fd = _seeds(tmp_path, {**_INVEST_CAP_CSVS, gate_csv: "entity,period\ne1,p1\n"})
     assert fd.e_invest_max_total.dims == ("e",)
     assert sorted(fd.e_invest_max_total.frame.rows()) == [("e1", 700.0), ("e2", 0.0)]
-    assert fd.e_divest_max_total.frame.rows() == [("e1", 40.0)]
     assert fd.ed_invest_max_period.dims == ("e", "d")
     assert sorted(fd.ed_invest_max_period.frame.rows()) == [("e1", "p1", 250.0), ("e1", "p2", 0.0)]
     assert sorted(fd.ed_divest_max_period.frame.rows()) == [("e1", "p1", 20.0), ("e2", "p1", 5.0)]
 
 
 def test_invest_caps_untouched_without_invest_rows(tmp_path: Path):
-    """Header-only ``ed_invest`` / ``ed_divest`` -> the hook leaves the four max caps alone (the loader's None)."""
+    """Header-only ``ed_invest`` / ``ed_divest`` -> the hook leaves the three max caps alone (the loader's None)."""
     fd = _seeds(tmp_path, {**_INVEST_CAP_CSVS, "ed_invest.csv": "entity,period\n",
                            "ed_divest.csv": "entity,period\n"})
     assert all(getattr(fd, name) == "untouched" for name in
-               ("e_invest_max_total", "e_divest_max_total", "ed_invest_max_period", "ed_divest_max_period"))
+               ("e_invest_max_total", "ed_invest_max_period", "ed_divest_max_period"))
 
 
 def test_invest_caps_none_when_their_csv_is_missing_or_empty(tmp_path: Path):
     """An invest row but no / a header-only cap CSV -> that cap is None."""
-    fd = _seeds(tmp_path, {"ed_invest.csv": "entity,period\ne1,p1\n", "e_divest_max_total.csv": "entity,value\n",
+    fd = _seeds(tmp_path, {"ed_invest.csv": "entity,period\ne1,p1\n", "e_invest_max_total.csv": "entity,value\n",
                            "ed_divest_max_period.csv": "entity,period,value\n"})
-    assert (fd.e_invest_max_total, fd.e_divest_max_total, fd.ed_invest_max_period, fd.ed_divest_max_period) == (
-        None, None, None, None)
-
-
-def test_min_invest_totals_always_read(tmp_path: Path):
-    """``e_invest_min_total`` / ``e_divest_min_total`` need no invest gate: a value casts to float, a missing CSV is
-    None (the A16 loader check of the read moved here in S4-3)."""
-    fd = _seeds(tmp_path, {"e_invest_min_total.csv": "entity,value\ne1,3.0\n"})
-    assert fd.e_invest_min_total.dims == ("e",)
-    assert fd.e_invest_min_total.frame.rows() == [("e1", 3.0)]
-    assert fd.e_divest_min_total is None
+    assert (fd.e_invest_max_total, fd.ed_invest_max_period, fd.ed_divest_max_period) == (None, None, None)
 
 
 def test_group_sets_come_from_the_flag_files(tmp_path: Path):
-    """The three group sets are the groups in the method / flag files (``input/groupCapacityMargin.csv``,
-    ``groupInertia.csv``, ``groupNonSync.csv``); limit values do not make a group (#69).  The A14 loader check of
+    """The two group sets are the groups in the method / flag files (``input/groupCapacityMargin.csv``,
+    ``groupNonSync.csv``); limit values do not make a group (#69).  The A14 loader check of
     the reads moved here in S4-4."""
     fd = _seeds(tmp_path, {
         "pdGroup_capacity_margin.csv": "period,g1,g3\nd1,0.0,0.5\n",
         "pdGroup.csv": "group,param,period,value\ng3,inertia_limit,d1,5.0\ng_other,non_synchronous_limit,d1,0.3\n",
     }, inputs={
         "groupCapacityMargin.csv": "groupCapacityMargin\ng1\ng2\ng1\n",
-        "groupInertia.csv": "groupInertia\ng1\n",
         "groupNonSync.csv": "groupNonSync\ng_sync_only\n",
     })
     assert fd.groupCapacityMargin.columns == ["g"]
     assert sorted(fd.groupCapacityMargin["g"].to_list()) == ["g1", "g2"]
-    assert fd.groupInertia["g"].to_list() == ["g1"]
     assert fd.groupNonSync["g"].to_list() == ["g_sync_only"]
 
 
@@ -397,29 +377,25 @@ def test_limits_without_flag_files_give_no_group_sets(tmp_path: Path):
         "pdGroup_capacity_margin.csv": "period,g1,g2\nd1,0.0,0.5\n",
         "pdtGroup_inertia_limit.csv": "period,g1\nd1,5.0\n",
         "pdGroup.csv": "group,param,period,value\ng_other,non_synchronous_limit,d1,0.3\n",
-    }, inputs={"groupInertia.csv": "groupInertia\n"})
-    assert (fd.groupCapacityMargin, fd.groupInertia, fd.groupNonSync) == (None, None, None)
+    }, inputs={"groupNonSync.csv": "groupNonSync\n"})
+    assert (fd.groupCapacityMargin, fd.groupNonSync) == (None, None)
 
 
 def test_non_sync_arcs_and_internal_transfers(tmp_path: Path):
-    """``process_sink_nonSync`` is the dump's ``process__sink_nonSync.csv`` as ``(p, sink)`` (duplicates dropped);
-    ``process_group_inside_nonSync`` follows the production rule on the reloaded topology: p1 (a -> b) has a source
+    """``process_group_inside_nonSync`` follows the production rule on the reloaded topology: p1 (a -> b) has a source
     and a different sink node in the non-synchronous group g = {a, b}, so it is inside g; a dumped
     ``process__group_inside_group_nonSync.csv`` is not read."""
-    files = {"process__sink_nonSync.csv": "process,sink\nw1,a\nw1,a\nc1,b\n",
-             "process__group_inside_group_nonSync.csv": "process,group\nstale,g\n"}
+    files = {"process__group_inside_group_nonSync.csv": "process,group\nstale,g\n"}
     fd = _seeds(tmp_path / "in", files, inputs={"groupNonSync.csv": "groupNonSync\ng\n"},
                 group_node=pl.DataFrame({"g": ["g", "g"], "n": ["a", "b"]}))
-    assert fd.process_sink_nonSync.columns == ["p", "sink"]
-    assert sorted(fd.process_sink_nonSync.rows()) == [("c1", "b"), ("w1", "a")]
     assert fd.process_group_inside_nonSync.rows() == [("p1", "g")]
     # Only the source a is in g = {a}: p1 crosses the boundary, nothing is inside.
     fd = _seeds(tmp_path / "out", files, inputs={"groupNonSync.csv": "groupNonSync\ng\n"},
                 group_node=pl.DataFrame({"g": ["g"], "n": ["a"]}))
     assert fd.process_group_inside_nonSync is None
-    # No non-synchronous group: no internal transfers, and no arc file gives no arcs.
+    # No non-synchronous group: no internal transfers.
     fd = _seeds(tmp_path / "none", {}, group_node=pl.DataFrame({"g": ["g"], "n": ["a"]}))
-    assert (fd.groupNonSync, fd.process_sink_nonSync, fd.process_group_inside_nonSync) == (None, None, None)
+    assert (fd.groupNonSync, fd.process_group_inside_nonSync) == (None, None)
 
 
 def test_minload_set_when_the_run_has_online_processes(tmp_path: Path):
