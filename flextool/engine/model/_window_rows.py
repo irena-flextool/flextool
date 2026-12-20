@@ -26,6 +26,7 @@ from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _windows
 from flextool.engine.model._common import _has_rows, _collected
+from flextool.engine.preprocess._step_relations import in_solve_order
 
 FLOW_WHAT, CONSTRAINT_WHAT = "flow_window", "constraint_window"
 MAX_KIND, MIN_KIND, TOTAL_KIND = "max_window_flow", "min_window_flow", "window_total"
@@ -142,7 +143,7 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
              .group_by(key, col, "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
     if split.height > 0:
-        row = split.sort(key, col, "d", "b_first").row(0, named=True)
+        row = in_solve_order(split, d.dt, by=(key, col), step="b_first").row(0, named=True)
         raise FlexToolConfigError(
             f"{entity} '{row[key]}': {what} puts a window boundary inside the coarse step starting at "
             f"'{row['b_first']}' of period '{row['d']}' of {kind} '{row[col]}' (the new_stepduration of its group); "

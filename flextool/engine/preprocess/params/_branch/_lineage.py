@@ -602,13 +602,14 @@ def _read_invest_tie_periods(
 def forecast_star_pairs(forecasts_by_anchor: "dict[str, list[str]]") -> "list[tuple[str, str]]":
     """The forecast star of each anchor period: ``(d_ref, b)`` for every other forecast ``b`` of the anchor.
 
-    ``d_ref`` is the anchor's first sorted forecast (its reference forecast).  Ties join forecasts to each other,
-    never to the period label (which has no dispatch and, under recourse, no investment), so they hold without a
-    realized branch.  An anchor with fewer than two forecasts has nothing to tie.  Anchors in sorted order.
+    ``d_ref`` is the anchor's first forecast in the given order, solve order (its reference forecast; the callers
+    list the forecasts in solve order, never by name).  Ties join forecasts to each other, never to the period label
+    (which has no dispatch and, under recourse, no investment), so they hold without a realized branch.  An anchor
+    with fewer than two forecasts has nothing to tie.  Anchors in sorted order.
     """
     pairs: list[tuple[str, str]] = []
     for anchor in sorted(forecasts_by_anchor):
-        forecasts = sorted(set(forecasts_by_anchor[anchor]))
+        forecasts = list(dict.fromkeys(forecasts_by_anchor[anchor]))
         pairs.extend((forecasts[0], b) for b in forecasts[1:])
     return pairs
 

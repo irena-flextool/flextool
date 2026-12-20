@@ -26,6 +26,7 @@ import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.preprocess.params._branch import fan_period_labels
 
 
@@ -370,9 +371,10 @@ def check_pinned_realization_feasible(d, solve: str, *, rtol: float = 1e-6) -> N
               .with_columns(mwh=pl.col("unitsize") * pl.col("dur") * cap * pl.col("profile").fill_null(1.0))
               .group_by("n", "d", "t").agg(pl.col("mwh").sum().alias("supply")))
     need = inflow.select("n", "d", "t", (-pl.col("value").cast(pl.Float64)).alias("need"))
-    short = (supply.join(need, on=["n", "d", "t"], how="inner")
-             .filter(pl.col("need") > pl.col("supply") + rtol * pl.max_horizontal(pl.lit(1.0), pl.col("need").abs()))
-             .sort("n", "d", "t"))
+    short = in_solve_order(
+        supply.join(need, on=["n", "d", "t"], how="inner")
+        .filter(pl.col("need") > pl.col("supply") + rtol * pl.max_horizontal(pl.lit(1.0), pl.col("need").abs())),
+        d.dt, by=("n",), step="t")
     if short.height == 0:
         return
     n, period, step, sup, req = short.row(0)

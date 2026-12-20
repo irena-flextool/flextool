@@ -218,8 +218,8 @@ def forecast_labels(placed: "dict[tuple[str, str], Cell]") -> dict[str, str]:
 def reference_schedule(schedule: "dict[str, pl.DataFrame]", placed: "dict[tuple[str, str], Cell]",
                        held: "dict[str, pl.DataFrame] | None" = None) -> "dict[str, pl.DataFrame]":
     """The part of the *schedule* (:func:`stage_schedule`) of a planning roll (its steps *placed*) that it fixes: a
-    fan's values are those of its reference forecast (the first forecast period in sorted order, as
-    ``model._non_anticipativity.reference_forecasts``), which the store places on the fan's period.  Over the delivery
+    fan's values are those of one forecast (the first forecast period by name: any forecast gives the same values,
+    below), which the store places on the fan's period.  Over the delivery
     window the forecasts hold the same values (the stage's tie covers it, ``m4/spec.md``), except where the roll held
     a fix of an earlier roll (*held*, ``RealizedTimeline.fixes_read``): there each forecast may have lowered its own
     copy, so those cells are left out and the earlier fix stays."""

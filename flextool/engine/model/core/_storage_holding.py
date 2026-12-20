@@ -29,6 +29,7 @@ from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _balance_terms, _self_discharge, _windows
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import _keep_prev_values, start_energy_terms
 from flextool.engine.model.core._storage_windows import _typed, _utf8, group_sum, storage_of
@@ -204,12 +205,12 @@ def reference(d, h: Holding) -> pl.DataFrame:
     per = (values.group_by("n", "d").agg(pl.col("value").cast(pl.Float64).first(),
                                          pl.col("value").cast(pl.Float64).n_unique().alias("_k"))
            .sort("n", "d"))
-    missing = need.join(_utf8(per.select("n", "d")), on=["n", "d"], how="anti")
+    missing = in_solve_order(need.join(_utf8(per.select("n", "d")), on=["n", "d"], how="anti"), d.dt, by=("n",))
     if missing.height > 0:
         _fail(d, missing["n"].to_list(), "storage_max_advance_time / storage_max_delay_time need "
                                          "storage_state_reference_value (the baseline, a share of the energy "
                                          f"capacity) in period '{missing['d'][0]}'.")
-    varying = per.filter(pl.col("_k") > 1)
+    varying = in_solve_order(per.filter(pl.col("_k") > 1), d.dt, by=("n",))
     if varying.height > 0:
         _fail(d, varying["n"].to_list(), "the storage_state_reference_value of a storage with storage_max_advance_time "
                                          "/ storage_max_delay_time must be constant or per period (a baseline that "
@@ -245,7 +246,7 @@ def _check(d, h: Holding, cells: pl.DataFrame, clk: pl.DataFrame) -> None:
         per = longest if key == "n" else h.members.join(longest, on="n", how="inner")
         short = frame.join(per, on=[key, "d"], how="inner").filter(pl.col("value") < pl.col("duration") - EPS)
         if short.height > 0:
-            row = short.sort(key, "d").row(0, named=True)
+            row = in_solve_order(short, d.dt, by=(key,)).row(0, named=True)
             who = f"storage {_names(d, [row['n']])}" if key == "n" else f"group '{row['g']}'"
             raise FlexToolConfigError(
                 f"{who}: {row['kind']} {row['value']:g} h is shorter than its time step of {row['duration']:g} h in "
@@ -289,7 +290,7 @@ def _check_rolls(d, h: Holding, clk: pl.DataFrame, base: pl.DataFrame, solve: "s
     bad = need.join(paid, on=["n", "d"], how="anti")
     if bad.height == 0:
         return
-    row = bad.sort("n", "d").row(0, named=True)
+    row = in_solve_order(bad, d.dt, by=("n",)).row(0, named=True)
     raise FlexToolConfigError(
         f"{row['who']}: roll '{solve or ''}' of a rolling solve realises its time steps up to {row['_er']:g} h (hours "
         f"after the timeline's first step, period '{row['d']}') but its horizon ends at {row['_eh']:g} h, less than "

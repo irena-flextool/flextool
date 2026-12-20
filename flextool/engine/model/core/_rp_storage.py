@@ -337,9 +337,11 @@ def rp_block_steps(d, window: "float | None" = None,
     """
     if not (_has_rows(d.rp_block_first) and _has_rows(d.p_rp_last_step) and _has_rows(d.dt)):
         return None, None
+    from flextool.engine.preprocess._step_relations import step_position
+    # _i: the step's position in the solve (blocks are runs of consecutive steps of a period in solve order).
     dt = d.dt.select("d", "t").with_columns(
         _d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
-        _i=pl.int_range(pl.len()).over("d"))
+        _i=step_position(d.dt)["pos"])
     first = (d.rp_block_first.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8))
              .join(dt.select("_d", "_t", "_i", pl.col("t").alias("r")), on=["_d", "_t"], how="inner")
              .select("_d", "_t", "r", _i0="_i"))

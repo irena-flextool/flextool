@@ -476,15 +476,16 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
     forecast branch periods (the roots; the period label has no steps).  ``dtttdt`` (``make_step_jump``) wraps the
     first step of each root to the root's own last step.  bind_within_solve closes one loop per path instead: the
     first step of each root continues from the last step of the last period on its own path (the leaf the root's
-    continuation branch periods lead to; with several, the last in name order).  A root that is its own leaf (a
+    continuation branch periods lead to; with several, the last in solve order).  A root that is its own leaf (a
     single-period solve) keeps its wrap, so only a fan in the first period of a multi-period solve gives a frame.
     The tree is read from the first-step rows of ``dtttdt``: a period whose first step continues from another
     period is its child.  A period's first and last steps are its first and last steps in ``dt`` (solve order).
     """
     if dtttdt is None or dtttdt.height == 0 or first_periods is None or len(first_periods) < 2:
         return None
-    from flextool.engine.preprocess._step_relations import first_steps, last_steps
+    from flextool.engine.preprocess._step_relations import first_steps, last_steps, period_position
     roots = [str(p) for p in first_periods]
+    order = period_position(dt)["d"].to_list()
     u = dtttdt.select(_d=pl.col("d").cast(pl.Utf8), _t=pl.col("t").cast(pl.Utf8),
                       _dp=pl.col("d_previous").cast(pl.Utf8))
     own = u.select(d="_d", t="_t")
@@ -509,9 +510,9 @@ def dtttdt_within_solve_from_dtttdt(dtttdt: pl.DataFrame | None,
                 stack.extend(kids)
             else:
                 leaves.append(node)
-        # Convention: with several leaves, the last in sorted name order (as core._storage_state._eq_storage_within_solve_path_end
+        # Convention: with several leaves, the last in solve order (as core._storage_state._eq_storage_within_solve_path_end
         # picks d*).
-        return max(leaves)
+        return max(leaves, key=order.index)
 
     relink = {r: leaf_of(r) for r in roots if r in last}
     relink = {r: leaf for r, leaf in relink.items() if leaf != r}
@@ -615,7 +616,7 @@ def dtttdt_block_lag_from_dtttdt(dtttdt: pl.DataFrame | None,
         return None
     from flextool.engine.preprocess.flex_data._readers import _within_period_lag
 
-    lag = _within_period_lag(dtttdt, period_branch)
+    lag = _within_period_lag(dtttdt, period_branch, dt)
     if lag is None:
         return None
     loop = lag.select("d", "t", "d_previous", pl.col("t_previous_within_period").alias("t_previous_within_solve"))

@@ -26,12 +26,14 @@ if TYPE_CHECKING:
 
 
 def reference_forecasts(d) -> "list[tuple[str, list[str]]]":
-    """``[(anchor, forecasts)]``: per anchor period (the period label that opens a fan), its sorted forecast branch periods.
+    """``[(anchor, forecasts)]``: per anchor period (the period label that opens a fan), its forecast branch periods
+    in solve order (``dt``, :func:`_step_relations.period_position`; never by name).
 
     period_branch_full pairs every anchor period ``d`` with the branch periods ``b`` of its fan; the self-pair
     ``b == d`` and branches not in period_in_use (metadata-only rows such as a realized marker) are dropped.
     Anchors are listed in sorted order; the first forecast of an anchor is its reference forecast ``d_ref``.
     """
+    from flextool.engine.preprocess._step_relations import period_position
     if not _has_rows(d.period_branch_full):
         return []
     # d (period axis) and b (branch axis) are different Enum vocabularies: compare and join them as Utf8.
@@ -41,7 +43,12 @@ def reference_forecasts(d) -> "list[tuple[str, list[str]]]":
     if d.period_in_use_set is not None:
         piu = d.period_in_use_set.rename({"d": "b"}).with_columns(pl.col("b").cast(pl.Utf8))
         db_pairs = db_pairs.join(piu, on="b", how="inner")
-    return [(d_anchor, sorted(db_pairs.filter(pl.col("d") == d_anchor).select("b").unique().to_series().to_list()))
+    order = {p: i for i, p in enumerate(period_position(d.dt)["d"].to_list())}
+
+    def in_order(forecasts: list[str]) -> list[str]:
+        return sorted(forecasts, key=lambda f: (order.get(f, len(order)), f))
+
+    return [(d_anchor, in_order(db_pairs.filter(pl.col("d") == d_anchor).select("b").unique().to_series().to_list()))
             for d_anchor in sorted(db_pairs.select("d").unique().to_series().to_list())]
 
 
@@ -151,15 +158,26 @@ def _storage_use_partition(b: "_Build", over: pl.DataFrame) -> "pl.DataFrame | N
             .select("n", "d", "b", "b_first", "t", "w"))
 
 
-def _state_first_cells(star, tie_dt, stoch_nodes, v_state) -> "pl.DataFrame | None":
+def _first_tied_steps(tied_steps: pl.DataFrame, dt: pl.DataFrame) -> pl.DataFrame:
+    """``(d, t)``: the first tied step of each forecast d in solve order.  Every tied step is a step of ``dt``."""
+    from flextool.engine.preprocess._step_relations import first_steps
+
+    firsts = first_steps(tied_steps, dt)
+    if firsts.height != tied_steps.select("d").unique().height:
+        raise RuntimeError("Internal error: a tied step of non_anticipativity is not a step of the solve. "
+                           "Please report this.")
+    return firsts
+
+
+def _state_first_cells(star, tie_dt, stoch_nodes, v_state, dt) -> "pl.DataFrame | None":
     """``(n, d, b, t)``: the rows of non_anticipativity_storage_state_first (forecast d tied to its reference b at
-    the first tied step t of d, only where the tied steps of d are fewer than the v_state steps of (n, d), and with
+    the first tied step t of d in solve order (``dt``, :func:`_step_relations.first_steps`), only where the tied steps of d are fewer than the v_state steps of (n, d), and with
     a v_state column on both sides); None when there are none."""
     if v_state is None or stoch_nodes is None:
         return None
     vstate_dt = v_state.frame.select("n", "d", "t").unique()
     tied_steps = tie_dt.select("d", "t").unique()
-    first_per_d = tied_steps.group_by("d").agg(pl.col("t").min().alias("t"))
+    first_per_d = _first_tied_steps(tied_steps, dt)
     tied_counts = tied_steps.group_by("d").agg(pl.len().alias("tied_count"))
     full_counts = vstate_dt.group_by("n", "d").agg(pl.len().alias("full_count"))
     nd_keep = (stoch_nodes
@@ -194,7 +212,7 @@ def storage_state_first_cells(b: "_Build") -> "pl.DataFrame | None":
     star, tie_dt = _forecast_star(d)
     if star is None or not _has_rows(tie_dt):
         return None
-    return _state_first_cells(star, tie_dt, _stochastic_nodes(d), b.v_state)
+    return _state_first_cells(star, tie_dt, _stochastic_nodes(d), b.v_state, d.dt)
 
 
 def _add_online_ties(b: "_Build", star: pl.DataFrame, tie_dt: pl.DataFrame,
@@ -334,7 +352,7 @@ def add_dispatch_constraints(b: "_Build") -> None:
     # drift stays feasible where balance slack or forecast-specific inflow
     # absorbs it.  v_online and v_reserve need no analogue: their ties pin
     # the variable itself at every tied step.
-    state_first_over = _state_first_cells(star, tie_dt, stoch_nodes, v_state)
+    state_first_over = _state_first_cells(star, tie_dt, stoch_nodes, v_state, d.dt)
     if state_first_over is not None:
         m.add_cstr(
             "non_anticipativity_storage_state_first",

@@ -20,6 +20,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model import _self_discharge
 from flextool.engine.model import _windows
 from flextool.engine.model._common import _has_rows, _var_view
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model.core._context import _Build
 from flextool.engine.model.core._node_balance import start_energy_terms
 
@@ -105,7 +106,7 @@ def _check_coarse(d, steps: pl.DataFrame, key: str, members: "pl.DataFrame | Non
              .group_by(key, "n", "d", "b_first").agg(pl.col("w_start").n_unique().alias("_k"))
              .filter(pl.col("_k") > 1))
     if split.height > 0:
-        row = split.sort(key, "d", "b_first").row(0, named=True)
+        row = in_solve_order(split, d.dt, by=(key,), step="b_first").row(0, named=True)
         name = _storage_names(d, [row["n"]])[0] if key == "n" else f"group '{row['g']}'"
         raise FlexToolConfigError(
             f"storage {name if key == 'g' else repr(name)}: {WHAT} puts a window boundary inside the coarse step "

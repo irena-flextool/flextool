@@ -130,7 +130,9 @@ def _number_tiers(resolved, entity_axis: "str | dict[str, str]", keys: list[str]
         need = frame.select(keys).unique().join(steps, how="cross")
         missing = need.join(frame, on=[*keys, "d", "t"], how="anti")
         if missing.height > 0:
-            first = (missing.group_by(keys, maintain_order=True).agg(pl.col("t").first(), pl.len())
+            from flextool.engine.preprocess._step_relations import in_solve_order
+            first = (in_solve_order(missing, dt, by=tuple(keys), step="t")
+                     .group_by(keys, maintain_order=True).agg(pl.col("t").first(), pl.len())
                      .with_columns(pl.concat_str([pl.col(k) for k in keys], separator=", ").alias("__name")))
             listed = "; ".join(f"{k}: {n} step(s), e.g. {t}"
                                for k, t, n in first.select("__name", "t", "len").iter_rows())

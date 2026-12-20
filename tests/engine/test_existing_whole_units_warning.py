@@ -53,6 +53,7 @@ def _fractional_lines(log, vu: float | None) -> list[str]:
     from flextool.engine.preprocess.flex_data._load import _warn_fractional_integer_unit_counts
 
     flex_data = SimpleNamespace(
+        dt=pl.DataFrame({"d": ["p2020", "p2025"], "t": ["t1", "t1"]}),
         p_process_existing_count=SimpleNamespace(frame=pl.DataFrame(
             {"p": [PLANT, PLANT], "d": ["p2020", "p2025"], "value": [1.0, 0.5]})),
         process_online_integer=pl.DataFrame({"p": [PLANT]}),

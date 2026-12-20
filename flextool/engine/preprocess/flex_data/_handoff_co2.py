@@ -97,7 +97,8 @@ def co2_plan(flex_data, sol, *, work_folder: Path, provider, plan_steps: "pl.Dat
     contrib = _utf8(co2_contributions(flex_data, sol, work_folder=work_folder, provider=provider))
     per_step = (contrib.rename({"g": "group", "period": "d"}).filter(pl.col("group").is_in(planned_groups))
                 .group_by("group", "d", "t").agg(pl.col("contribution").sum()))
-    order = _utf8(flex_data.dt.select("d", "t")).with_row_index("_i")
+    from flextool.engine.preprocess._step_relations import step_position
+    order = step_position(flex_data.dt).rename({"pos": "_i"})
     steps = (plan_steps.select(d=pl.col("period").cast(pl.Utf8), t=pl.col("step").cast(pl.Utf8)).unique()
              .join(order, on=["d", "t"], how="inner"))
     grid = pl.DataFrame({"group": planned_groups}).join(steps, how="cross")

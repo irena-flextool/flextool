@@ -3,6 +3,7 @@
 import polars as pl
 from polar_high import Sum, Where, Param
 from flextool.engine.input._axis_enums import join_aligned
+from flextool.engine.preprocess._step_relations import in_solve_order
 from flextool.engine.model._common import (
     _has_rows,
     _period_branch_pairs,
@@ -500,14 +501,16 @@ def _co2_total_fee_weight(b: _Build, rows: pl.DataFrame, mask: "pl.DataFrame | N
     else:
         frame = frame.with_columns(y=pl.lit(1.0))
     # Each calendar period once: a split realization roll's base period (the jump) and its branch period (the tail)
-    # are one period of the leaf, whose LHS counts its represented years once.
+    # are one period of the leaf, whose LHS counts its represented years once.  The first of them in solve order
+    # (the base period) gives infl and y; a branch period reads its anchor's years and factors, so they are equal.
     pairs = _period_branch_pairs(d)
     label = pl.col("d").cast(pl.Utf8)
     if pairs is not None:
         label = label.replace_strict(dict(zip(pairs["br"].to_list(), pairs["anchor"].to_list())), default=label)
     frame = frame.with_columns(label.alias("__label"))
     prob = frame.group_by(*lead).agg(pl.col("bw").min().alias("p"))
-    per_row = (frame.sort(*lead, "__label", "d").unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
+    per_row = (in_solve_order(frame, d.dt, by=(*lead, "__label"))
+               .unique(subset=[*lead, "__label"], keep="first", maintain_order=True)
                .group_by(*lead, maintain_order=True).agg(pl.col("infl").sum(), pl.col("y").sum()))
     per_row = join_aligned(per_row, prob, on=lead, how="left")
     return Param(tuple(lead), per_row.select(*lead, value=scale * pl.col("p") * pl.col("infl") / pl.col("y")))

@@ -138,6 +138,31 @@ def last_steps(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...] = ("d"
     return _steps_at(frame, dt, by, step, last=True)
 
 
+def period_position(dt: pl.DataFrame) -> pl.DataFrame:
+    """``(d, pos)``: every period of ``dt`` with ``pos`` (Int64) the :func:`step_position` of its first step, so
+    periods compare in solve order."""
+    return step_position(dt).group_by("d").agg(pl.col("pos").min()).sort("pos")
+
+
+def in_solve_order(frame: pl.DataFrame, dt: pl.DataFrame, by: tuple[str, ...] = (), period: str = "d",
+                   step: "str | None" = None) -> pl.DataFrame:
+    """``frame`` sorted by ``by`` and then by solve order: the position of its ``period`` column
+    (:func:`period_position`) or, with ``step``, of its (``period``, ``step``) pair (:func:`step_position`).  Rows
+    whose period or step is not in ``dt`` follow, by name.  For picking the first or last of several periods or
+    steps (which one a message names, which period of a pair gives a value) without comparing names."""
+    if step is None:
+        pos = period_position(dt).rename({"d": "__d", "pos": "__pos"})
+        keyed = frame.with_columns(__d=pl.col(period).cast(pl.Utf8))
+        on = ["__d"]
+    else:
+        pos = step_position(dt).rename({"d": "__d", "t": "__t", "pos": "__pos"})
+        keyed = frame.with_columns(__d=pl.col(period).cast(pl.Utf8), __t=pl.col(step).cast(pl.Utf8))
+        on = ["__d", "__t"]
+    return (keyed.join(pos, on=on, how="left", maintain_order="left")
+            .sort([*by, "__pos", *on], nulls_last=True)
+            .select(frame.columns))
+
+
 def labels_with_steps(d) -> dict[str, list[str]]:
     """``{p: [p_f, ...]}``: the period labels of the build that have dt rows (L*) and their branch periods (B(L*)),
     in ``period__branch`` order.  Empty without a split realization roll.  A branch period is listed whether or not

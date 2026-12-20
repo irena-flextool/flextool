@@ -19,7 +19,8 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.autoscale._guard import _strict
-from flextool.engine.preprocess._step_relations import labels_with_steps, not_path_aware, unregistered_step_frames
+from flextool.engine.preprocess._step_relations import (labels_with_steps, not_path_aware, period_position,
+                                                         unregistered_step_frames)
 
 PATH, PATH_AT_STEP, FRAGMENT, INVEST, RP = "path", "path_at_step", "fragment", "invest", "rp"
 RP_PREFIX = "rp_inter_period_"   # every rp_inter_period_* family is kind ``rp`` (refused in rolls)
@@ -218,6 +219,11 @@ def check_period_rows(b) -> None:
     lab = labels_with_steps(b.d)
     if not lab:
         return
+    order = {p: i for i, p in enumerate(period_position(b.d.dt)["d"].to_list())}
+
+    def in_order(periods) -> list[str]:
+        return sorted(periods, key=lambda p: (order.get(p, len(order)), p))
+
     # A split realization roll is a roll, and rolls build no investment variables (nor, therefore, a capacity
     # margin: ``_group_slack._capacity_margin_periods``).  This check reads the variables' domains, not
     # ``period_invest``: a rolling solve with authored invest_periods keeps them there but builds no variable
@@ -225,7 +231,7 @@ def check_period_rows(b) -> None:
     for field in ("pd_invest_set", "pd_divest_set", "nd_invest_set", "nd_divest_set"):
         invest = getattr(b.d, field, None)
         if invest is not None and invest.height > 0:
-            for p in sorted(set(invest["d"].cast(pl.Utf8).to_list()).intersection(lab)):
+            for p in in_order(set(invest["d"].cast(pl.Utf8).to_list()).intersection(lab)):
                 raise not_path_aware(field, p, b.solve_name)
     branches = {f for fs in lab.values() for f in fs}
     for name in b.m.cstr_names():
@@ -234,9 +240,9 @@ def check_period_rows(b) -> None:
         if over is None or "d" not in over.columns or (kind is None and not _period_level_columns(over)):
             continue
         periods = set(over["d"].cast(pl.Utf8).unique().to_list())
-        hit = sorted(periods.intersection(lab)) if kind != FRAGMENT else []
+        hit = in_order(periods.intersection(lab)) if kind != FRAGMENT else []
         if kind is None or (kind in (PATH, PATH_AT_STEP) and name not in b.path_converted):
-            hit += sorted(periods & branches)
+            hit += in_order(periods & branches)
         if hit:
             raise not_path_aware(name, hit[0], b.solve_name)
 

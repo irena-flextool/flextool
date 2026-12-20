@@ -470,13 +470,14 @@ def test_branch_weight_per_period() -> None:
         return Param(("d", "t"), pl.DataFrame(rows, schema={"d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64},
                                               orient="row"))
 
-    assert _branch_weight(SimpleNamespace(cnd_ladder=cnd, pdt_branch_weight=None)) is None
-    bw = _branch_weight(SimpleNamespace(cnd_ladder=cnd, pdt_branch_weight=pdt(
+    dt = pl.DataFrame({"d": ["p1", "p1", "p1_hi", "p1_hi"], "t": ["t1", "t2", "t1", "t2"]})
+    assert _branch_weight(SimpleNamespace(cnd_ladder=cnd, pdt_branch_weight=None, dt=dt)) is None
+    bw = _branch_weight(SimpleNamespace(cnd_ladder=cnd, dt=dt, pdt_branch_weight=pdt(
         [("p1", "t1", 0.0), ("p1", "t2", 0.0), ("p1_hi", "t1", 0.3), ("p1_hi", "t2", 0.3)])))
     # p9 has no dt row (v_trade is 0 there) and gets 1.0.
     assert bw.frame.rows() == [("p1", 0.0), ("p1_hi", 0.3), ("p9", 1.0)]
     with pytest.raises(ValueError, match=r"varies within period\(s\) \['p1_hi'\]"):
-        _branch_weight(SimpleNamespace(cnd_ladder=cnd, pdt_branch_weight=pdt(
+        _branch_weight(SimpleNamespace(cnd_ladder=cnd, dt=dt, pdt_branch_weight=pdt(
             [("p1", "t1", 0.0), ("p1_hi", "t1", 0.3), ("p1_hi", "t2", 0.4)])))
 
 

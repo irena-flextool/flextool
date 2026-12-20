@@ -29,6 +29,7 @@ import polars as pl
 from polar_high import Param
 
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import first_steps, in_solve_order, step_position
 
 # Below this h the closed forms lose digits to cancellation; the series is used instead (truncation < 1e-19
 # relative at h = 1e-2).
@@ -630,7 +631,7 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
     ``(n, d, t, value)`` in state units.  Representative-period nodes are left out (their first step starts from
     the free v_state_rp_start of a block), plus the change of a max holding time's baseline where the first step is
     a seam (:func:`~flextool.engine.model.core._storage_holding.seam_energy`).  With several first steps (a
-    stochastic fan in the first period) the first in sorted order is taken: they start from the same level.  None
+    stochastic fan in the first period) the first in solve order is taken: they start from the same level.  None
     without storage.
     """
     if not _has_rows(getattr(d, "nodeState_first_dt", None)) or d.p_state_unitsize is None:
@@ -681,9 +682,7 @@ def start_levels(d, state: pl.DataFrame, chosen) -> "pl.DataFrame | None":
         levels = (levels.join(seam.select("n", "d", "t", pl.col("value").alias("_seam")), on=["n", "d", "t"],
                               how="left")
                   .with_columns(value=pl.col("value") + pl.col("_seam").fill_null(0.0)).drop("_seam"))
-    out = (levels
-           .join(first, on=["n", "d", "t"], how="semi")
-           .sort("n", "d", "t")
+    out = (in_solve_order(levels.join(first, on=["n", "d", "t"], how="semi"), d.dt, by=("n",), step="t")
            .unique(subset=["n"], keep="first", maintain_order=True)
            .select(pl.col("n").alias("node"), "value"))
     return out if out.height > 0 else None
@@ -713,13 +712,20 @@ def scope_start_levels(d, state: pl.DataFrame, start: "pl.DataFrame | None") -> 
              if link.key in ("state_change_wp", "state_change_wp_seam")]
     parts = []
     if links:
-        wrap = previous_steps(links).filter(pl.col("t_prev") >= pl.col("t"))
+        # A wrap: the link's previous step is not before its step in solve order (a period's first step from its
+        # own last step; under a split realization roll the label's first step from its last branch period's end).
+        pos = step_position(d.dt)
+        wrap = (previous_steps(links)
+                .join(pos, on=["d", "t"], how="inner")
+                .join(pos.select(d_prev="d", t_prev="t", pos_prev="pos"), on=["d_prev", "t_prev"], how="inner")
+                .filter(pl.col("pos_prev") >= pl.col("pos"))
+                .select("n", "d", "t", "d_prev", "t_prev"))
         parts.append(wrap.join(state.select("n", pl.col("d").alias("d_prev"), pl.col("t").alias("t_prev"), "value"),
                                on=["n", "d_prev", "t_prev"], how="inner")
                      .select("n", "d", "t", "value"))
     if has_nsb:
         nsb = utf8(d.nodeStateBlock.select("n"))
-        firsts = state.join(nsb, on="n", how="semi").group_by("n", "d").agg(pl.col("t").min())
+        firsts = first_steps(state.join(nsb, on="n", how="semi").select("n", "d", "t"), d.dt, by=("n", "d"))
         block_links = [link for link in state_links(d, has_rp=False, has_nsb=True)
                        if link.key in ("state_change_block", "state_change_block_forward")]
         prev = previous_steps(block_links) if block_links else None
@@ -762,6 +768,6 @@ def rp_chain_start_levels(d, values) -> "pl.DataFrame | None":
     if per_period is None:
         return None
     d0 = sorted(set(str(x) for x in first["d"].to_list()))
-    out = (per_period.filter(pl.col("period").is_in(d0)).sort("node", "period")
+    out = (in_solve_order(per_period.filter(pl.col("period").is_in(d0)), d.dt, by=("node",), period="period")
            .group_by("node", maintain_order=True).first().select("node", "value"))
     return out if out.height > 0 else None

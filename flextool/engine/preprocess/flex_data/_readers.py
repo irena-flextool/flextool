@@ -307,7 +307,8 @@ def _roll_end_tied_nodes(roll_end: "pl.DataFrame | None") -> "pl.DataFrame | Non
 
 
 def _within_period_lag(dtttdt: pl.DataFrame,
-                       period_branch: "pl.DataFrame | None" = None) -> "pl.DataFrame | None":
+                       period_branch: "pl.DataFrame | None" = None,
+                       dt: "pl.DataFrame | None" = None) -> "pl.DataFrame | None":
     """``(d, t, d_previous, t_previous_within_period)``: the bind_within_period predecessor of every step of ``dtttdt``.
 
     Inside a period it is the step's ``t_previous`` (across block boundaries too: blocks chain inside the
@@ -319,8 +320,9 @@ def _within_period_lag(dtttdt: pl.DataFrame,
     A split realization roll (``period_branch`` (d, b) with a label that has steps, ``_step_relations``) splits a
     period into paths: the label's jump steps and one branch period's tail each.  The period's part in the roll is
     one path, so the lag crosses the seam: each branch period's first step continues from the label's last jump
-    step, and the label's first step wraps to the last step of its last branch period in name order, d* (the
-    model ties every other branch period's end to d*'s, ``core._storage_state._eq_storage_split_path_end``).
+    step, and the label's first step wraps to the last step of its last branch period in solve order (``dt``,
+    needed with ``period_branch``), d* (the model ties every other branch period's end to d*'s,
+    ``core._storage_state._eq_storage_split_path_end``).
     """
     t_dtype = dtttdt.schema["t"]
     frame = (dtttdt.select("d", "t", "t_previous", "d_previous")
@@ -342,8 +344,13 @@ def _within_period_lag(dtttdt: pl.DataFrame,
     from flextool.engine.preprocess._step_relations import _split_labels
     lab = {} if period_branch is None or period_branch.height == 0 else _split_labels(period_branch, frame)
     if lab:
+        from flextool.engine.preprocess._step_relations import period_position
+        if dt is None:
+            raise ValueError("_within_period_lag: a split realization roll needs the solve's steps (dt)")
+        order = {p: i for i, p in enumerate(period_position(dt)["d"].to_list())}
         ends = dict(last.select(pl.col("d").cast(pl.Utf8), pl.col("t_previous_within_period").cast(pl.Utf8)).rows())
-        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs) for p, fs in lab.items() if fs}}
+        seam = {**{f: p for p, fs in lab.items() for f in fs}, **{p: max(fs, key=lambda f: (order.get(f, -1), f))
+                                                                 for p, fs in lab.items() if fs}}
         src = pl.col("d").cast(pl.Utf8).replace_strict(seam, default=None)
         first = first.with_columns(
             d_previous=pl.coalesce(src, pl.col("d").cast(pl.Utf8)).cast(frame.schema["d"]),

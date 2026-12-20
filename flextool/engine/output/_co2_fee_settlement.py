@@ -84,7 +84,8 @@ def _reached_hours(flex_data, provider) -> pl.DataFrame:
     prior = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS) if provider is not None else None
     if prior is not None and prior.height > 0:
         parts.append(_utf8(prior).select(d="period", H=pl.col("p_ladder_cum_sim_hours").cast(pl.Float64)))
-    order = _utf8(flex_data.dt.select("d", "t")).with_row_index("__i")
+    from flextool.engine.preprocess._step_relations import step_position
+    order = step_position(flex_data.dt).rename({"pos": "__i"})
     realized = flex_data.realized_dispatch
     steps = (_utf8(realized.select(realized.columns[0], realized.columns[1]))
              .rename({realized.columns[0]: "d", realized.columns[1]: "t"}).unique())

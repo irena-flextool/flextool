@@ -418,6 +418,7 @@ def test_total_weight_counts_a_split_period_once():
 
     periods = ["p1", "p1_f", "p2_f"]
     d = SimpleNamespace(
+        dt=pl.DataFrame({"d": periods, "t": ["t1", "t2", "t3"]}),
         p_step_duration=Param(("d", "t"), pl.DataFrame({"d": periods, "t": ["t1", "t2", "t3"], "value": [1.0] * 3})),
         p_inflation_op=per_d({"p1": 4.5, "p1_f": 4.5, "p2_f": 3.0}),
         pd_branch_weight=per_d({"p1": 1.0, "p1_f": 0.5, "p2_f": 0.5}),

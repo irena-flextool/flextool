@@ -5,7 +5,8 @@ from polar_high import Where, Param
 from flextool.engine.model import _capacity
 from flextool.engine.model import _non_anticipativity
 from flextool.engine.model import _self_discharge
-from flextool.engine.preprocess._step_relations import labels_with_steps, scope_end_pairs
+from flextool.engine.preprocess._step_relations import (in_solve_order, labels_with_steps, period_position,
+                                                         scope_end_pairs)
 from flextool.engine.model._common import _availability_factor, _has_rows, _var_view
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model.core import _profile_fees
@@ -295,8 +296,8 @@ def _eq_storage_within_solve_path_end(b: _Build) -> None:
     #   ∀ n ∈ bind_within_solve, d ∈ period_last, d ≠ d*, (n,d,t_last(d)) and (n,d*,t_last(d*)) ∈ nodeState_last_dt,
     #     unless both ends are already set (each is a step storage_state_start_binding_cyclic_period pins or
     #     node_balance_fix_quantity_eq_lower fixes)
-    #   d* = the last period the solve's first steps wrap to (the state-change lag of bind_within_solve,
-    #     _self_discharge.state_links): the last period key of the solve, the trunk's wrap target
+    #   d* = the last period in solve order the solve's first steps wrap to (the state-change lag of
+    #     bind_within_solve, _self_discharge.state_links): the solve's last period, the trunk's wrap target
     # bind_within_solve closes one loop per path of a stochastic solve.  The first step of the solve continues from
     # the last step of d* only, so this row ends every other path (period_last: the solve's last period and its
     # forecast branch siblings) at the same level: every branch's end is the level the trunk starts from.  With a
@@ -311,12 +312,13 @@ def _eq_storage_within_solve_path_end(b: _Build) -> None:
         return
     wraps = (_utf8_cells(d.nodeState_first_dt)
              .join(_self_discharge.previous_steps(ws_links), on=["n", "d", "t"], how="inner"))
-    targets = sorted(set(wraps["d_prev"].to_list()) & set(last_periods))
+    targets = set(wraps["d_prev"].to_list()) & set(last_periods)
     if not targets:
         return
-    # Convention: d* is the last wrap target in sorted name order (the trunk wraps to the last period key; a root
-    # of a first-period fan to the leaf its dtttdt_within_solve picks, also by sorted name, _derived.leaf_of).
-    d_star = targets[-1]
+    # Convention: d* is the last wrap target in solve order (the trunk wraps to the solve's last period; a root of a
+    # first-period fan to the leaf its dtttdt_within_solve picks, also the last in solve order, _derived.leaf_of).
+    order = period_position(d.dt)["d"].to_list()
+    d_star = max(targets, key=order.index)
     ends = (_utf8_cells(d.nodeState_last_dt)
             .join(_utf8_cells(d.storage_bind_within_solve, ("n",)), on="n", how="semi")
             .filter(pl.col("d").is_in(last_periods)))
@@ -374,7 +376,7 @@ def _eq_storage_split_path_end(b: _Build) -> None:
     #     roll), p_f ∈ B(p), p_f ≠ d*, whose first step of p wraps to (d*, t_last(d*)) (the seam lag,
     #     _self_discharge.state_links), (n,p_f,t_last(p_f)) ∈ nodeState_last_dt; unless both ends are already set
     #     (pinned by storage_state_start_binding_cyclic_period or fixed by node_balance_fix_quantity_eq_lower)
-    #   d* = the last branch period of p in name order
+    #   d* = the last branch period of p in solve order
     # A split realization roll holds the period p as one path per forecast: p's jump steps, then the steps of one
     # branch period p_f.  The state cycles within the period's part in the roll, so each path closes on itself: the
     # first step of p continues from the end of every path.  The lag is single-valued (each p_f's first step
@@ -415,7 +417,8 @@ def _eq_storage_state_fan_start(b: _Build) -> None:
             and _has_rows(d.storage_bind_forward_only)
             and _has_rows(d.nodeState_first_dt)):
         return
-    roots = sorted(set(str(x) for x in d.nodeState_first_dt["d"].to_list()))
+    first_periods = set(str(x) for x in d.nodeState_first_dt["d"].to_list())
+    roots = [p for p in period_position(d.dt)["d"].to_list() if p in first_periods]
     if len(roots) < 2:
         return
     m = b.m
@@ -424,7 +427,7 @@ def _eq_storage_state_fan_start(b: _Build) -> None:
     # ─────────────────────────────────────────────────────────────────────────
     # v_state[n,d,t_first(d)] − v_state[n,d″,t_first(d″)] = 0
     #   ∀ n ∈ bind_forward_only, (n,d,t_first(d)) and (n,d″,t_first(d″)) ∈ nodeState_first_dt with no start term
-    #     (n ∉ storage_fix_start ∪ carried), d = the first root (sorted), d″ ∈ the other roots, one row
+    #     (n ∉ storage_fix_start ∪ carried), d = the first root in solve order, d″ ∈ the other roots, one row
     #     per group of roots that non_anticipativity_storage_state_first does not already tie to d's group
     #     (role market: that row is absent, one row per other root)
     #   roots = the periods of nodeState_first_dt (built from period_first_of_solve): the forecast branch periods
@@ -465,7 +468,7 @@ def _eq_storage_state_fan_start(b: _Build) -> None:
 
                 for x, y in edges.filter(pl.col("n") == node[0]).select("d", "b").iter_rows():
                     parent[find(x)] = find(y)
-                for row in group.sort("b").iter_rows(named=True):
+                for row in in_solve_order(group, d.dt, period="b").iter_rows(named=True):
                     if find(row["b"]) != find(roots[0]):
                         parent[find(row["b"])] = find(roots[0])
                         keep.append(row)

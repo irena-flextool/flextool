@@ -8,7 +8,13 @@
   cover the wrong steps), and period names like `p2` / `p10` or `winter` / `spring` tied a `bind_forward_only`
   storage cyclically at the wrong first step, stopped `reinvest_automatic` investment runs with "the replacement
   generations … do not cover the periods", and counted the years of `years_represented` in the wrong order.
-  Models whose names sort in time order (such as `t0001` and `p2020`) solve the same LP as before.
+  The same holds for the storage rows and the values one solve hands to the next: the first step a stochastic
+  storage's forecasts are tied at, the level a cyclic storage scope or a representative-period storage chain
+  starts from and ends at (base periods are ordered by their start step on the timeline), the step a nested
+  solve's CO2 plan and a rolling solve's price ladder count hours up to, and which forecast a stochastic storage's
+  equal-start and equal-end rows are written against.  Error and warning messages name the first period or step
+  in time, not by name.  Models whose names sort in time order (such as `t0001` and `p2020`) solve the same LP as
+  before.
 
 ### Fixes
 - The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.

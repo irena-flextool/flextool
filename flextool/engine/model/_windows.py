@@ -42,6 +42,7 @@ import polars as pl
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.model._common import _has_rows
+from flextool.engine.preprocess._step_relations import in_solve_order
 
 EPS = 1e-6
 #: Hours of the calendar alignment: a week (Monday 00:00 of the clock's calendar origin) and a day (midnight).
@@ -112,7 +113,7 @@ def time_path(d, clk: pl.DataFrame) -> pl.DataFrame:
 
 
 def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, what: str, entity: str,
-                 names: "dict[str, str] | None" = None) -> pl.DataFrame:
+                 dt: pl.DataFrame, names: "dict[str, str] | None" = None) -> pl.DataFrame:
     """``(*keys, d, t, w_start, w_end, w_key, closes)``: for each entity (``keys``) and step of its periods, the
     window of length ``lengths.value`` (``(*keys, d, value)``, hours) that holds the step; ``w_start`` / ``w_end`` in
     hours from the start of the timeline, cut by the step's gap-free piece; ``w_key`` the window's key: the start of
@@ -120,7 +121,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     (a solve that starts inside a window cuts ``w_start`` at its first step, the solve that continues it does not
     know that cut); ``closes``: the step ends at ``w_end``.  A window boundary inside a step raises :class:`FlexToolConfigError` naming ``entity`` (its kind,
     e.g. ``storage``; ``names`` maps a key value to the name to show), the parameter ``what``, the length and the
-    step."""
+    step (the first in solve order, ``dt``)."""
     w = lengths.select(*keys, pl.col("d").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("W"))
     steps = w.join(clk, on="d", how="inner")
     cal = pl.col("calendar")
@@ -137,7 +138,7 @@ def step_windows(clk: pl.DataFrame, lengths: pl.DataFrame, keys: list[str], *, w
     steps = steps.with_columns(_ne=pl.col("_ns") + pl.col("W"))
     crossing = steps.filter(pl.col("end") > pl.col("_ne") + EPS)
     if crossing.height > 0:
-        row = crossing.sort(*keys, "d", "hour").row(0, named=True)
+        row = in_solve_order(crossing, dt, by=tuple(keys), step="t").row(0, named=True)
         name = "', '".join((names or {}).get(str(row[k]), str(row[k])) for k in keys)
         raise FlexToolConfigError(
             f"{entity} '{name}': {what} {row['W']:g} h puts a window boundary inside the time step '{row['t']}' of "
@@ -302,7 +303,7 @@ def fixed_windows(d, lengths: pl.DataFrame, keys: list[str], *, what: str, entit
     """The fixed windows of ``lengths`` (``(*keys, d, value)``, hours) that close in the solve; None without one
     (``what``, ``entity``, ``names``: :func:`step_windows`)."""
     clk = clock(d)
-    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
     closing = steps.filter(pl.col("closes"))
     if closing.height == 0:
         return None
@@ -339,7 +340,7 @@ def unseen_windows(d, lengths: pl.DataFrame, keys: list[str], fw: "FixedWindows 
         clk, steps = fw.clk, fw.steps
     else:
         clk = clock(d)
-        steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+        steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
     held = (steps.join(done, on=["d", "t"], how="semi")
             .join(clk.select("d", "t", "base"), on=["d", "t"], how="inner")
             .select(*keys, pl.col("base").alias("period"), "w_key", "w_start", "w_end").unique())
@@ -376,7 +377,7 @@ def window_through(d, lengths: pl.DataFrame, keys: list[str], at: pl.DataFrame, 
     the path (``(*keys, d_end, t_end, d_first, t_first, reached)``, :func:`window_firsts`); None when no entity has
     a window there."""
     clk = clock(d)
-    steps = step_windows(clk, lengths, keys, what=what, entity=entity, names=names)
+    steps = step_windows(clk, lengths, keys, what=what, entity=entity, dt=d.dt, names=names)
     held = steps.join(_utf8(at.select("d", "t"), ("d", "t")), on=["d", "t"], how="semi")
     if held.height == 0:
         return None

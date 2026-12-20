@@ -329,7 +329,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
 
     dtttdt_within_period_df = None
     if binding_within_period is not None and dtttdt is not None and dtttdt.height > 0:
-        dtttdt_within_period_df = _within_period_lag(dtttdt, _split_period_branch(sd, provider))
+        dtttdt_within_period_df = _within_period_lag(dtttdt, _split_period_branch(sd, provider), dt)
 
     # node__storage_start_end_method is read by .mod from input/
     # (flextool.mod:662) — that's the canonical user-input source.

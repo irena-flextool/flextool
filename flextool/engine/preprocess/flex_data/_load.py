@@ -1109,7 +1109,9 @@ def _warn_fractional_integer_unit_counts(flex_data: "FlexData", db_reader: "Inpu
         us = flex_data.p_unitsize.frame
         unitsize = dict(zip(us["p"].cast(pl.Utf8).to_list(), us["value"].to_list()))
     found: dict[str, str] = {}
-    for (p,), rows in frame.sort(["p", "d"]).group_by(["p"], maintain_order=True):
+    from flextool.engine.preprocess._step_relations import in_solve_order
+    ordered = in_solve_order(frame, flex_data.dt, by=("p",)) if flex_data.dt is not None else frame.sort(["p", "d"])
+    for (p,), rows in ordered.group_by(["p"], maintain_order=True):
         counts = ", ".join(f"{v:g} in {d}" for d, v in zip(rows["d"].to_list(), rows["value"].to_list()))
         size = unitsize.get(p)
         size_txt = f" of {size:g} MW" if size is not None else ""

@@ -638,7 +638,8 @@ def _branch_weight(d) -> Param | None:
     if per_d["d"].null_count() > 0:
         raise ValueError("_commodity_ladder: a period of pdt_branch_weight is not in the ladder's period "
                          "vocabulary.")
-    varying = per_d.filter(pl.col("lo") != pl.col("hi")).sort("d")["d"].to_list()
+    from flextool.engine.preprocess._step_relations import in_solve_order
+    varying = in_solve_order(per_d.filter(pl.col("lo") != pl.col("hi")), d.dt)["d"].cast(pl.Utf8).to_list()
     if varying:
         raise ValueError(f"_commodity_ladder: the stochastic branch weight varies within period(s) {varying}; "
                          "a ladder purchase is per period and needs one weight per period.")

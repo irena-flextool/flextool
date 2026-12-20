@@ -65,11 +65,6 @@ def _names(frame, col: str = "p") -> set[str]:
     return set(f.get_column(col).cast(pl.Utf8).to_list())
 
 
-def _solve_periods(dt: pl.DataFrame) -> list[str]:
-    """The periods of the solve's ``dt``, in their order."""
-    return dt.get_column("d").cast(pl.Utf8).unique(maintain_order=True).to_list()
-
-
 def solve_points(curves: pl.DataFrame, units: list[str], periods: list[str], pairs: pl.DataFrame | None,
                  solve: str | None) -> pl.DataFrame:
     """The points ``(p, d, load, eff)`` (Utf8 ``p`` / ``d``) of *units* in the solve's *periods* from the whole
@@ -96,7 +91,7 @@ def solve_points(curves: pl.DataFrame, units: list[str], periods: list[str], pai
               .drop("__order"))
     have = points.select("p", "d").unique()
     want = pl.DataFrame({"p": units}, schema={"p": pl.Utf8}).join(order.select("d"), how="cross")
-    missing = want.join(have, on=["p", "d"], how="anti").sort("p", "d")
+    missing = want.join(have, on=["p", "d"], how="anti").join(order, on="d").sort("p", "__order").drop("__order")
     if missing.height > 0:
         where = f" of solve {solve}" if solve else ""
         raise FlexToolConfigError("; ".join(
@@ -388,12 +383,13 @@ def apply_piecewise_curves(flex_data, db_reader: "InputSource", provider=None) -
     from flextool.engine.input._piecewise_curve import curve_lines
     from flextool.engine.preprocess.params import _derived as _drv
     from flextool.engine.preprocess.params._branch import branch_anchor_pairs
+    from flextool.engine.preprocess._step_relations import period_position
 
     pss, dt = getattr(flex_data, "process_source_sink", None), getattr(flex_data, "dt", None)
     units = sorted(set(piecewise_units(db_reader)) & _names(pss))
     if not units or dt is None or dt.height == 0:
         return
-    periods = _solve_periods(dt)
+    periods = period_position(dt)["d"].to_list()
     pairs = branch_anchor_pairs(provider, periods) if provider is not None else None
     solve = _drv._scope._read_active_solve(Path("."), provider=provider) if provider is not None else None
     user_solve = _user_solve(db_reader, solve)

@@ -437,10 +437,12 @@ def _check_storage_accounting(b: _Build) -> None:
     if endowed and d.p_state_existing_capacity is not None:
         exist = {(str(n), str(p)): float(v) for n, p, v in d.p_state_existing_capacity.frame.select(
             pl.col("n").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), "value").iter_rows()}
+        from flextool.engine.preprocess._step_relations import period_position
+        order = {p: i for i, p in enumerate(period_position(d.dt)["d"].to_list())}
         sizes, mwh = {}, {}
         for n in endowed:
-            first = sorted(periods.get(n, []))
-            mwh[n] = share[n] * exist.get((n, first[0]), 0.0) if first else 0.0
+            first = sorted(periods.get(n, []), key=lambda p: (order.get(str(p), len(order)), str(p)))
+            mwh[n] = share[n] * exist.get((n, str(first[0])), 0.0) if first else 0.0
             if mwh[n] > 0:
                 sizes[n] = f"{n} {mwh[n]:.6g} MWh"
         if sizes:
