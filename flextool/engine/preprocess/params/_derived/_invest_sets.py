@@ -23,7 +23,8 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param, _try_param_explicit
+from flextool.engine.preprocess.params._direct._common import _e_explicit_param
+from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param
 from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT, _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._periods import (
     _expand_invest_branch_periods,
@@ -270,26 +271,6 @@ def _entity_method_pairs(source: "InputSource") -> set[tuple[str, str]]:
         for e, m in df.select("name", "value").iter_rows():
             out.add((str(e), str(m)))
     return out
-
-
-def _e_explicit_param(source: "InputSource", parameter_name: str
-                       ) -> pl.LazyFrame:
-    """Union explicit per-entity scalar parameter across unit + node +
-    connection — returns ``[e, value]`` lazy frame (empty if no rows).
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        df = _try_param_explicit(source, ec, parameter_name)
-        if df is None or df.height == 0:
-            continue
-        parts.append(df.lazy().select(
-            alias_to_axis("name", "e"),
-            pl.col("value").cast(pl.Float64),
-        ))
-    if not parts:
-        return pl.LazyFrame(schema={"e": schema_dtype(_enums, "e"),
-                                     "value": pl.Float64})
-    return pl.concat(parts).unique(subset=["e"], keep="last")
 
 
 def p_entity_max_units_from_source(source: "InputSource",

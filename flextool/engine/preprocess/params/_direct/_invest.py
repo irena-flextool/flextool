@@ -21,7 +21,13 @@ from flextool.engine.preprocess.params._existing import (
     _construction_lag_configured,
 )
 from flextool.engine.preprocess.params._projection import _CUMULATIVE_METHODS, group_entity
-from flextool.engine.preprocess.params._direct._common import _periods_of, _gate_needed, _names_with_method, _g_scalar
+from flextool.engine.preprocess.params._direct._common import (
+    _e_explicit_param,
+    _g_scalar,
+    _gate_needed,
+    _names_with_method,
+    _periods_of,
+)
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -78,19 +84,8 @@ def _e_total_param(source: "InputSource", parameter_name: str,
     keys = _entity_invest_universe(source, kind=kind)
     if not keys:
         return None
-    explicit: dict[str, float] = {}
-    for cls in ("unit", "node", "connection"):
-        try:
-            df = source.parameter_explicit(cls, parameter_name)
-        except (KeyError, AttributeError):
-            try:
-                df = source.parameter(cls, parameter_name)
-            except KeyError:
-                continue
-        if df is None or df.height == 0:
-            continue
-        for e, v in df.select("name", "value").iter_rows():
-            explicit[str(e)] = float(v) if v is not None else 0.0
+    explicit = {str(e): 0.0 if v is None else v
+                for e, v in _e_explicit_param(source, parameter_name).collect().iter_rows()}
     rows = [(e, explicit.get(e, 0.0)) for e in keys]
     if filter_zero:
         rows = [(e, v) for e, v in rows if v != 0.0]

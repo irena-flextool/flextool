@@ -10,7 +10,13 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import cast_frame_axes, get_global_axis_enums, rename_to_axis
+from flextool.engine.input._axis_enums import (
+    alias_to_axis,
+    cast_frame_axes,
+    get_global_axis_enums,
+    rename_to_axis,
+    schema_dtype,
+)
 from flextool.engine.input._limit_coverage import check_limit_values, drop_no_limit_rows, PeriodNeed
 
 if TYPE_CHECKING:
@@ -84,6 +90,20 @@ def _entity_scalar_explicit(source: "InputSource", entity_class: str,
         return None
     return Param((dim,),
                  df.lazy().rename({"name": dim}).select(dim, "value"))
+
+
+def _e_explicit_param(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """``[e, value]`` (Float64): the explicit rows of an entity scalar over unit, node and connection
+    (:func:`_entity_scalar_explicit` per class); an entity named in more than one class keeps its last row.  Empty
+    when no entity gives the parameter."""
+    parts: list[pl.LazyFrame] = []
+    for ec in ("unit", "node", "connection"):
+        param = _entity_scalar_explicit(source, ec, parameter_name, "e")
+        if param is not None:
+            parts.append(param.lazy.select(alias_to_axis("e", "e"), pl.col("value").cast(pl.Float64)))
+    if not parts:
+        return pl.LazyFrame(schema={"e": schema_dtype(None, "e"), "value": pl.Float64})
+    return pl.concat(parts).unique(subset=["e"], keep="last")
 
 
 # ---------------------------------------------------------------------------
