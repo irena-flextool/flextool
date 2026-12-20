@@ -6,7 +6,8 @@ users set â€” the twins of `run_flextool` flags and the process / GUI settings â
 [Environment variables](../env_vars.md). Test-suite switches are in [Testing](testing.md).
 
 Every variable FlexTool reads is registered in `flextool/run_options.py`: the twin of a flag in `OPTIONS`, every
-other one in `ENV_KNOBS` with its audience (`user`, `dev`, `test`) and its page. Developer variables keep their
+other one in `ENV_KNOBS` with its audience (`user`, `dev`, `test`) and its page; a variable only a developer
+script under `tools/` reads is a `dev` entry with `read_by="tools"`. Developer variables keep their
 names (no `FLEXTOOL_DEV_*` prefix); the registry and this page mark them developer-only.
 `tests/test_env_knob_registry.py` fails when FlexTool reads a variable that is not registered, when a registered
 variable is missing from its page, or when a page lists one that is no longer read. A new variable therefore
@@ -110,6 +111,14 @@ the platform's user config and cache folders, found with `platformdirs`.
 | Variable | Default | Set to | What it does |
 |---|---|---|---|
 | `FLEXTOOL_USER_HOME` | unset (the platform's folders) | folder | FlexTool's user config folder becomes `<folder>/config` and its user cache folder `<folder>/cache`. The test suite sets it for every test process and every process a test starts (`tests/user_dirs_guard.py`), so no test reads or writes the real user folders. |
+
+## Developer tools
+
+Read by the developer scripts under `tools/`, which are not part of the installed package.
+
+| Variable | Default | Set to | What it does |
+|---|---|---|---|
+| `FLEXTOOL_LPSNAP_CURRENT` | `<FlexTool user cache folder>/lpsnap/current` | folder | Where `tools/lp_snapshot.py` keeps the "current" LP corpus (the latest plain snapshot of every fixture); `--current-dir` overrides it. See `CONTRIBUTING.md`. |
 
 ## Process level
 

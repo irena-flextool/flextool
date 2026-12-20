@@ -287,8 +287,9 @@ OPTIONS: dict[str, OptionSpec] = {
 class EnvKnob:
     """An environment variable that is not the twin of a flag: process-level, developer or test-only.
 
-    *read_by* names who reads it: ``"flextool"`` (this package, or for a test knob the test suite) or the
-    library that does (``"polars"``) when FlexTool only documents it.  ``tests/test_env_knob_registry.py`` checks
+    *read_by* names who reads it: ``"flextool"`` (this package, or for a test knob the test suite), ``"tools"``
+    (a developer script under ``tools/``, not shipped) or the library that does (``"polars"``) when FlexTool only
+    documents it.  ``tests/test_env_knob_registry.py`` checks
     that every variable FlexTool reads is registered here or in :data:`OPTIONS`, that each is on its page, and
     that no page lists one that is no longer read.
     """
@@ -312,8 +313,8 @@ def _user(name: str, help: str, read_by: str = "flextool") -> EnvKnob:
     return EnvKnob(name, "user", USER_PAGE, help, read_by)
 
 
-def _dev(name: str, help: str) -> EnvKnob:
-    return EnvKnob(name, "dev", DEV_PAGE, help)
+def _dev(name: str, help: str, read_by: str = "flextool") -> EnvKnob:
+    return EnvKnob(name, "dev", DEV_PAGE, help, read_by)
 
 
 def _test(name: str, help: str) -> EnvKnob:
@@ -406,6 +407,9 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         # --- dev: user folders ----------------------------------------------------------------------------
         _dev("FLEXTOOL_USER_HOME", "folder in place of FlexTool's user config and cache folders (config/, cache/); "
              "the test suite sets it for every test"),
+        # --- dev: developer tools (tools/, not shipped) ---------------------------------------------------
+        _dev("FLEXTOOL_LPSNAP_CURRENT", "folder of tools/lp_snapshot.py's current LP corpus (default "
+             "<FlexTool user cache folder>/lpsnap/current)", read_by="tools"),
         # --- dev: process level ---------------------------------------------------------------------------
         _dev("POLARS_ENGINE_AFFINITY", "polars engine; FlexTool sets in-memory, the only engine it verifies"),
         _dev("_RJEM_MALLOC_CONF", "jemalloc settings of polars' allocator; FlexTool sets page decay"),
