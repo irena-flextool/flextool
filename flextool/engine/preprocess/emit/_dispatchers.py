@@ -120,7 +120,7 @@ def _arc_unions_inputs(input_dir: Path, solve_data_dir: Path,
     }
 
 
-# ---- (1) process__profileProcess__toSink ------------------------------------
+# ---- process__profileProcess__toSink rows ---------------------------------------
 
 def _profile_to_sink_3(inp: dict) -> list[tuple[str, str, str]]:
     return list(dict.fromkeys(
@@ -129,13 +129,7 @@ def _profile_to_sink_3(inp: dict) -> list[tuple[str, str, str]]:
     ))
 
 
-def _compute_process__profileProcess__toSink(inp: dict) -> pl.DataFrame:
-    return _to_frame(
-        _profile_to_sink_3(inp), ("process_outer", "process", "sink"),
-    )
-
-
-# ---- (2) process__source__toProfileProcess ----------------------------------
+# ---- process__source__toProfileProcess rows -----------------------------------
 
 def _source_to_profile_3(inp: dict) -> list[tuple[str, str, str]]:
     return list(dict.fromkeys(
@@ -144,24 +138,7 @@ def _source_to_profile_3(inp: dict) -> list[tuple[str, str, str]]:
     ))
 
 
-def _compute_process__source__toProfileProcess(inp: dict) -> pl.DataFrame:
-    return _to_frame(
-        _source_to_profile_3(inp), ("process", "source", "process_aux"),
-    )
-
-
-# ---- (3) process_profile ----------------------------------------------------
-
-def _compute_process_profile(inp: dict) -> pl.DataFrame:
-    seen: dict[str, None] = {}
-    for p, _, _ in _source_to_profile_3(inp):
-        seen.setdefault(p, None)
-    for p, _, _ in _profile_to_sink_3(inp):
-        seen.setdefault(p, None)
-    return _to_frame([(p,) for p in seen.keys()], ("process",))
-
-
-# ---- (4) process_source_toProcess + (5) process_process_toSink --------------
+# ---- process_source_toProcess + process_process_toSink rows -------------------
 
 def _rows_source_toProcess(inp: dict) -> list[tuple[str, str, str]]:
     excluded_to_profile = frozenset(_source_to_profile_3(inp))
@@ -187,18 +164,6 @@ def _rows_process_toSink(inp: dict) -> list[tuple[str, str, str]]:
               and (p, p, sink) not in excluded_profile_to_sink):
             rows.append((p, p, sink))
     return list(dict.fromkeys(rows))
-
-
-def _compute_process_source_toProcess(inp: dict) -> pl.DataFrame:
-    return _to_frame(
-        _rows_source_toProcess(inp), ("process", "source", "process_aux"),
-    )
-
-
-def _compute_process_process_toSink(inp: dict) -> pl.DataFrame:
-    return _to_frame(
-        _rows_process_toSink(inp), ("process_outer", "process", "sink"),
-    )
 
 
 # ---- (6) process_source_sink_eff -------------------------------------------
@@ -286,45 +251,6 @@ def _compute_process_minload(inp: dict, solve_data_dir: Path,
     )
     minload = [p for p in inp["processes"] if p in p_with_min_load]
     return _to_frame([(p,) for p in minload], ("process",))
-
-
-# ---- (10) process__commodity__node_co2 + (11) process_co2 ------------------
-
-def _rows_pcn_co2(inp: dict, solve_data_dir: Path,
-                   *, provider: "object | None" = None) -> list[tuple[str, str, str]]:
-    cn_co2 = _read_pairs(solve_data_dir / "commodity_node_co2.csv",
-                          provider=provider)
-    arc_endpoints_acc: dict[str, dict[str, None]] = {}
-    for p, n in inp["sources"] + inp["sinks"]:
-        arc_endpoints_acc.setdefault(p, {})[n] = None
-    arc_endpoints: dict[str, frozenset[str]] = {
-        p: frozenset(d.keys()) for p, d in arc_endpoints_acc.items()
-    }
-    rows: list[tuple[str, str, str]] = []
-    for p in inp["processes"]:
-        nodes_for_p = arc_endpoints.get(p, frozenset())
-        for c, n in cn_co2:
-            if n in nodes_for_p:
-                rows.append((p, c, n))
-    return list(dict.fromkeys(rows))
-
-
-def _compute_process__commodity__node_co2(
-    inp: dict, solve_data_dir: Path,
-    *, provider: "object | None" = None,
-) -> pl.DataFrame:
-    return _to_frame(
-        _rows_pcn_co2(inp, solve_data_dir, provider=provider),
-        ("process", "commodity", "node"),
-    )
-
-
-def _compute_process_co2(inp: dict, solve_data_dir: Path,
-                          *, provider: "object | None" = None) -> pl.DataFrame:
-    seen: dict[str, None] = {}
-    for p, _, _ in _rows_pcn_co2(inp, solve_data_dir, provider=provider):
-        seen.setdefault(p, None)
-    return _to_frame([(p,) for p in seen.keys()], ("process",))
 
 
 # ---- (12) process_source_sink ----------------------------------------------
