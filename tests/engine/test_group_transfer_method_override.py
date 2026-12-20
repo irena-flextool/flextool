@@ -2,12 +2,11 @@
 
 docs/reference/groups.md: a group ``transfer_method`` other than ``use_connection_transfer_methods`` applies to the
 connections with both endpoints in the group (``dc_power_flow_with_angles``: the DC power-flow lines, one
-signed flow each).  The input derivation applied it (the ct_method overrides →
-``input/process_method``), but the engine's own classifier (``_derived._process_method._classify_process_method``) read
-``connection.transfer_method`` only, so the DB-path topology ignored it: every case14 DC line kept a second
-``v_flow`` arc in the reverse direction that is in ``nodeBalance_eq`` and ``maxFlow`` but not in
-``dc_flow_eq`` (a lossless path around the DC power-flow physics), and a group ``unidirectional`` override
-left the connection two-way.
+signed flow each).  The input derivation applies it (the ct_method overrides → ``input/process_method``), and the
+engine reads that classification (``_derived._process_method.process_methods``), so the DB-path topology follows
+it: a case14 DC line has no second ``v_flow`` arc in the reverse direction (which would be in ``nodeBalance_eq``
+and ``maxFlow`` but not in ``dc_flow_eq``, a lossless path around the DC power-flow physics), and a group
+``unidirectional`` override makes the connection one-way.
 
 Fixtures (JSON, never a checked-in .sqlite): ``case14_dc_power_flow.json`` ``dc_opf_test``; ``tests.json``
 network chain with a group ``gwe`` over west and east overriding west_east (regular) to ``unidirectional``
@@ -44,28 +43,20 @@ def cases(tmp_path_factory) -> dict:
     return out
 
 
-def _connection_methods(step, url: str, scenario: str) -> tuple[dict, dict]:
-    from flextool.engine.input._spinedb_reader import SpineDbReader
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
-
-    cls = _classify_process_method(SpineDbReader(url, scenario))
-    engine = dict(utf8(cls.filter(pl.col("klass") == "connection").select("p", "method")).iter_rows())
+def _connection_methods(step) -> dict:
+    """``{connection: method}`` of the run's ``input/process_method``."""
     pm = utf8(step.flex_data_provider.get("input/process_method"))
-    derived = {p: m for p, m in pm.select("process", "method").iter_rows() if p in engine}
-    return engine, derived
+    return dict(pm.filter(pl.col("klass") == "connection").select("process", "method").iter_rows())
 
 
 @pytest.mark.parametrize("case", ["case14", "unidirectional", "exclusive_mip"])
-def test_classifier_applies_group_override(cases, case) -> None:
-    """The engine classifier's connection methods equal the input derivation's override-aware
-    ``input/process_method``."""
-    url, scen, step = cases[case]
-    engine, derived = _connection_methods(step, url, scen)
-    assert engine == derived
+def test_classification_applies_group_override(cases, case) -> None:
+    """The run's process classification gives the connection its group's transfer method."""
+    _url, _scen, step = cases[case]
     expected = {"case14": "method_2way_1var_off", "unidirectional": "method_1way_1var_off",
                 "exclusive_mip": "method_2way_2var_MIP_exclude"}[case]
     conn = "line_10_11" if case == "case14" else "west_east"
-    assert engine[conn] == expected
+    assert _connection_methods(step)[conn] == expected
 
 
 def test_dc_lines_have_one_arc(cases) -> None:
@@ -95,17 +86,13 @@ def _two_groups(m1: str, m2: str) -> tuple[list, list]:
 
 
 def test_conflicting_group_overrides_raise(tmp_path_factory) -> None:
-    """Two groups over west and east with different overrides: both the input derivation (the run) and the engine
-    classifier raise, naming the connection and the groups."""
+    """Two groups over west and east with different overrides: the run (its input derivation) raises, naming the
+    connection and the groups."""
     from flextool.engine.input._solve_state import FlexToolConfigError
-    from flextool.engine.input._spinedb_reader import SpineDbReader
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
 
     ents, vals = _two_groups("unidirectional", "exclusive_mip")
     url, scen = make_db(tmp_path_factory, alt="gto_conflict", values=vals, base_chain=NET, entities=ents)
     with pytest.raises(FlexToolConfigError, match=r"west_east \(gwe: unidirectional, gwe2: exclusive_mip\)"):
-        _classify_process_method(SpineDbReader(url, scen))
-    with pytest.raises(FlexToolConfigError, match="west_east"):
         run(tmp_path_factory, url, scen)
 
 
@@ -114,5 +101,6 @@ def test_equal_group_overrides_agree(tmp_path_factory) -> None:
     ents, vals = _two_groups("unidirectional", "unidirectional")
     url, scen = make_db(tmp_path_factory, alt="gto_same", values=vals, base_chain=NET, entities=ents)
     step = list(run(tmp_path_factory, url, scen).values())[-1]
-    engine, derived = _connection_methods(step, url, scen)
-    assert engine == derived and engine["west_east"] == "method_1way_1var_off"
+    assert _connection_methods(step)["west_east"] == "method_1way_1var_off"
+    pss = utf8(step.flex_data.process_source_sink).filter(pl.col("p") == "west_east")
+    assert pss.select("source", "sink").rows() == [("west", "east")]

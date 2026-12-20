@@ -123,7 +123,15 @@ def co2_total_groups(provider, source) -> list[str]:
         return []
     from pathlib import Path
 
-    canonical = process_source_sink_canonical(source)
+    from flextool.engine.preprocess.params._derived._process_method import (
+        activate_process_methods,
+        deactivate_process_methods,
+    )
+    token = activate_process_methods(provider)
+    try:
+        canonical = process_source_sink_canonical(source)
+    finally:
+        deactivate_process_methods(token)
     arcs = {m: canonical.filter(pl.col("method") == m).select("p", "source", "sink").unique()
             for m in ("eff", "noEff")} if canonical.height > 0 else {"eff": None, "noEff": None}
     gcn, eff, noeff = co2_capped_emitter_arcs(capped, Path("input"), Path("solve_data"), arcs["eff"],

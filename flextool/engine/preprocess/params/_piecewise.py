@@ -262,7 +262,7 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", provider, units: 
     indirect = _names(getattr(flex_data, "process_indirect", None)) & units
     if not indirect or pss is None or pss.height == 0 or dt is None or dt.height == 0:
         return
-    classified = _drv._process_method._classify_process_method(db_reader)
+    classified = _drv._process_method.process_methods()
     lines = multi_lines if multi_lines.height > 0 else None
     cap = _drv.p_indirect_input_cap_from_source(db_reader, pss, dt, flex_data.p_slope, flex_data.p_section,
                                                 classified, lines)

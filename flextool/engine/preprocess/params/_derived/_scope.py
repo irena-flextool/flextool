@@ -70,8 +70,8 @@ _enums: "dict | None" = None
 def _min_time_methods(source: "InputSource") -> dict[str, str]:
     """``{unit: minimum_time_method}``: the explicit value, else the definition default (``source.parameter``
     broadcasts a non-null default).  A unit absent from the result reads ``none``; a ``none`` default reads the same
-    as no default.  The one reading rule of the ``startup_method`` promotion (Step 5 of
-    :func:`_classify_process_method`) and the min up / down gate (:func:`_process_min_time`)."""
+    as no default.  The engine's reading rule of the min up / down gate (:func:`_process_min_time`); the input
+    derivation's ``startup_method`` promotion (``input_derivation._process_method``) reads it the same way."""
     df = _try_param(source, "unit", "minimum_time_method")
     if df is None:
         return {}

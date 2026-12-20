@@ -30,6 +30,10 @@ from flextool.engine.input._solve_step_aggregation import (
     deactivate_solve_step_aggregation,
 )
 from flextool.engine.preprocess.params._block_layout import BlockLayout
+from flextool.engine.preprocess.params._derived._process_method import (
+    activate_process_methods,
+    deactivate_process_methods,
+)
 from flextool.engine.preprocess.params._branch import (
     activate_branch_anchor_pairs,
     deactivate_branch_anchor_pairs,
@@ -292,6 +296,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
     _branch_tok = None
     _stoch_tok = None
     _steps_tok = None
+    _methods_tok = None
     try:
         # Stochastic branch periods inherit the period-keyed input values of their anchor period:
         # arm the solve's (anchor, branch) pairs for the DB-direct readers before any of them runs
@@ -301,6 +306,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # authoring a stochastic-time map (the per-solve pbt fold).
         if db_reader is not None:
             _branch_tok = activate_branch_anchor_pairs(solve_branch_anchor_pairs(provider))
+            # The run's process classification (``input/process_method``) for the DB-direct producers.
+            _methods_tok = activate_process_methods(provider)
             # Warning dedupe kept on the run's reader: one reader serves every roll of a run.
             _memo = getattr(db_reader, "run_memo", None)
             _stoch_tok = activate_stochastic_time_source(
@@ -917,6 +924,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
         _loadflex_prof("return")
         return result
     finally:
+        if _methods_tok is not None:
+            deactivate_process_methods(_methods_tok)
         if _steps_tok is not None:
             deactivate_solve_step_aggregation(_steps_tok)
         if _stoch_tok is not None:

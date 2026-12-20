@@ -199,7 +199,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
             dt = getattr(flex_data, "dt", None)
             if dt is None or dt.height == 0:
                 return
-            classified = _drv._process_method._classify_process_method(db_reader)
+            classified = _drv._process_method.process_methods()
             if classified is None or classified.height == 0:
                 return
             flex_data.p_section = _drv.p_section_from_source(

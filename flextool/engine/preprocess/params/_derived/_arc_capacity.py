@@ -22,13 +22,13 @@ if TYPE_CHECKING:
 from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param, _try_param_explicit
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._process_method import (
-    _METHOD_INDIRECT,
-    _classify_process_method,
     _piecewise_flags,
+    process_methods,
     process_indirect_set,
     process_output_flows,
 )
 from flextool.engine.preprocess.params._derived._delay import _delay_distributions_from_source
+from flextool.input_derivation._method_constants import METHOD_INDIRECT
 
 
 # ---------------------------------------------------------------------------
@@ -412,7 +412,7 @@ def wire_arc_capacity_params(flex_data, source: "InputSource") -> None:
     _live = get_global_axis_enums()
     if _live is not None:
         pss = cast_frame_axes(pss, _live)
-    classified = _classify_process_method(source)
+    classified = process_methods()
     flex_data.p_arc_max_cap_coef = p_arc_max_cap_coef_from_source(
         source, pss, classified)
     flex_data.process_source_sink_uncapped = (
@@ -525,7 +525,7 @@ def p_flow_upper_from_source(source: "InputSource",
     # :func:`_indirect_input_cap_lf`.  p_flow_upper on those arcs is that
     # limit times the structural capacity count.
     if classified is None:
-        classified = _classify_process_method(source)
+        classified = process_methods()
     in_cap_lf = _indirect_input_cap_lf(source, pss, dt, p_slope, p_section,
                                        classified, piecewise_lines)
     process_sink_lf = _process_sink_pairs_lf(source)
@@ -703,7 +703,7 @@ def _indirect_input_cap_lf(source: "InputSource",
     keys = ["p", "source", "sink", "d", "t"]
     indirect_p = (classified.lazy()
                     .filter((pl.col("klass") == "unit")
-                            & pl.col("method").is_in(list(_METHOD_INDIRECT)))
+                            & pl.col("method").is_in(list(METHOD_INDIRECT)))
                     .select("p")
                     .unique())
     # The section term: min_load_efficiency units, and the single-line piecewise_linear units whose curve has an
@@ -825,7 +825,7 @@ def p_indirect_input_cap_from_source(source: "InputSource",
         if classified is not None:
             classified = cast_frame_axes(classified, _live)
     if classified is None:
-        classified = _classify_process_method(source)
+        classified = process_methods()
     out = (_indirect_input_cap_lf(source, pss, dt, p_slope, p_section,
                                   classified, piecewise_lines)
            .sort("p", "source", "sink", "d", "t")

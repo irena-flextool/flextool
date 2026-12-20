@@ -645,8 +645,12 @@ def _virtual_rows(
         # the ``process_method`` set; without this row the virtual
         # half-flow connection never enters ``process_source_toSink``
         # and v_flow[hf_*, ...] columns are absent from the MPS.
+        # The columns of ``input/process_method`` (``PROCESS_METHOD_COLUMNS``), by name.
         for hf in half_flows:
-            rows.append([hf.virtual_connection, "method_1way_1var_off"])
+            cells = {"process": hf.virtual_connection, "method": "method_1way_1var_off",
+                     "ct": "no_losses_no_variable_cost", "startup": "no_startup", "fork": "fork_no",
+                     "klass": "connection"}
+            rows.append([cells[h] for h in header])
     elif filename == "p_process.csv":
         # The half-flow's ``existing`` capacity gates ``p_flow_max`` at
         # zero otherwise (v_flow columns appear in the MPS but with

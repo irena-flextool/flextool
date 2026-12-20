@@ -7,8 +7,8 @@ arcs moved from ``process_source_sink_eff`` to ``_noEff`` (efficiency
 losses dropped) and a ``regular`` connection became one-way — on the
 network chain with a 3 h delay on ``west_east`` the objective fell from
 585.7 M to 507.5 M.  Now the delay is filtered out where it is read (the
-input_derivation delay tables and process-method classifier, the engine's
-``_classify_process_method``, delay distributions and ``process_delayed``),
+input_derivation delay tables and process-method classification, which the
+engine reads, the engine's delay distributions and ``process_delayed``),
 so the connection is modelled exactly as without a delay, and
 ``validate_connection_delay`` warns once per connection.
 

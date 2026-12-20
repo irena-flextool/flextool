@@ -18,6 +18,14 @@ from flextool.engine.input._axis_enums import (
     schema_dtype,
 )
 from flextool.engine.preprocess.emit._mid_sets import DEFAULT_NODE_TYPE
+from flextool.input_derivation._method_constants import (
+    METHOD_1WAY_1VAR,
+    METHOD_2WAY_1VAR,
+    METHOD_2WAY_2VAR,
+    METHOD_2WAY_NVAR,
+    METHOD_DIRECT,
+    METHOD_INDIRECT,
+)
 from flextool.engine.preprocess.params._projection._common import (
     _empty,
     _try_entities,
@@ -110,27 +118,8 @@ def nodeBalancePeriod(source: "InputSource") -> pl.DataFrame:
 #   * 1way_1var with no sink: ``(p, source, p)`` (process_source_toProcess_noConversion).
 #   * Connections: always ``(c, node_1, node_2)`` (already 1-arc form).
 #
-# Internal method comes from the classifier (input_writer.METHODS_MAPPING).
-# We reuse the classifier from ``_derived/_process_method.py``.
-
-
-_METHOD_2WAY_NVAR_LOCAL = frozenset(("method_2way_nvar_off",))
-_METHOD_2WAY_2VAR_LOCAL = frozenset((
-    "method_2way_2var_off", "method_2way_2var_exclude",
-    "method_2way_2var_MIP_exclude",
-))
-_METHOD_1WAY_1VAR_LOCAL = frozenset((
-    "method_1way_1var_off", "method_1way_1var_LP", "method_1way_1var_MIP",
-))
-_METHOD_DIRECT_LOCAL = frozenset((
-    "method_1way_1var_off", "method_1way_1var_LP", "method_1way_1var_MIP",
-    "method_2way_1var_off", "method_2way_2var_off",
-    "method_2way_2var_exclude", "method_2way_2var_MIP_exclude",
-))
-_METHOD_INDIRECT_LOCAL = frozenset((
-    "method_1way_nvar_off", "method_1way_nvar_LP", "method_1way_nvar_MIP",
-    "method_2way_nvar_off",
-))
+# The internal method is the run's classification (``_derived._process_method.process_methods``, the
+# ``input/process_method`` frame of the input derivation).
 
 
 def process_source_sink_collapsed(source: "InputSource",
@@ -193,8 +182,8 @@ def process_source_sink_canonical(source: "InputSource",
     del pss  # legacy parameter
 
     # Late import to avoid a circular reference.
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
-    classified = _classify_process_method(source)
+    from flextool.engine.preprocess.params._derived._process_method import process_methods
+    classified = process_methods()
 
     # Connections are always noEff and 1-arc.
     cnn = _try_entities(source, "connection__node__node")
@@ -215,11 +204,11 @@ def process_source_sink_canonical(source: "InputSource",
         cnn_with_method = cnn_lf.join(cls_conns, on="p", how="left")
         # Forward direction: tag eff/noEff by method.
         cnn_eff = (cnn_with_method
-            .filter(pl.col("method").is_in(list(_METHOD_DIRECT_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_DIRECT)))
             .select("p", "source", "sink",
                     pl.lit("eff").alias("method")))
         cnn_noEff = (cnn_with_method
-            .filter(~pl.col("method").is_in(list(_METHOD_DIRECT_LOCAL))
+            .filter(~pl.col("method").is_in(list(METHOD_DIRECT))
                     | pl.col("method").is_null())
             .select("p", "source", "sink",
                     pl.lit("noEff").alias("method")))
@@ -227,7 +216,7 @@ def process_source_sink_canonical(source: "InputSource",
         parts.append(cnn_noEff)
         # Reverse direction for 2way_2var connections.
         rev_eff = (cnn_with_method
-            .filter(pl.col("method").is_in(list(_METHOD_2WAY_2VAR_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_2WAY_2VAR)))
             .select("p",
                     alias_to_axis("sink", "source"),
                     alias_to_axis("source", "sink"),
@@ -236,7 +225,7 @@ def process_source_sink_canonical(source: "InputSource",
         # 2way_nvar connections — emits indirect 2-arc form.  In practice
         # connections almost never have 2way_nvar; guard via classifier.
         rev_noEff = (cnn_with_method
-            .filter(pl.col("method").is_in(list(_METHOD_2WAY_NVAR_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_2WAY_NVAR)))
             .select("p",
                     alias_to_axis("sink", "source"),
                     alias_to_axis("source", "sink"),
@@ -275,7 +264,7 @@ def process_source_sink_canonical(source: "InputSource",
 
         # ── DIRECT methods: cross-join → ``_eff`` partition ──
         direct_p = (cls_units
-            .filter(pl.col("method").is_in(list(_METHOD_DIRECT_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_DIRECT)))
             .select("p"))
         direct_arcs = (sources_lf
             .join(direct_p, on="p", how="inner")
@@ -286,7 +275,7 @@ def process_source_sink_canonical(source: "InputSource",
 
         # 2way_2var: reverse arcs → also ``_eff``.
         two_way_p = (cls_units
-            .filter(pl.col("method").is_in(list(_METHOD_2WAY_2VAR_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_2WAY_2VAR)))
             .select("p"))
         rev_arcs = (sources_lf
             .join(two_way_p, on="p", how="inner")
@@ -299,7 +288,7 @@ def process_source_sink_canonical(source: "InputSource",
 
         # ── INDIRECT methods: 2-arc form → ``_noEff`` partition ──
         indirect_p = (cls_units
-            .filter(pl.col("method").is_in(list(_METHOD_INDIRECT_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_INDIRECT)))
             .select("p"))
         indirect_inputs = (sources_lf
             .join(indirect_p, on="p", how="inner")
@@ -309,7 +298,7 @@ def process_source_sink_canonical(source: "InputSource",
 
         # 2way_nvar: process_process_toSource — (p, p, source).
         two_way_nvar_p = (cls_units
-            .filter(pl.col("method").is_in(list(_METHOD_2WAY_NVAR_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_2WAY_NVAR)))
             .select("p"))
         indirect_inputs_rev = (sources_lf
             .join(two_way_nvar_p, on="p", how="inner")
@@ -326,7 +315,7 @@ def process_source_sink_canonical(source: "InputSource",
 
         # ── 1way_1var DIRECT, missing one side: noConversion ``_noEff`` ──
         one_way_1var_p = (cls_units
-            .filter(pl.col("method").is_in(list(_METHOD_1WAY_1VAR_LOCAL)))
+            .filter(pl.col("method").is_in(list(METHOD_1WAY_1VAR)))
             .select("p"))
         sources_exist = sources_lf.select("p").unique()
         sinks_exist = sinks_lf.select("p").unique()
@@ -437,7 +426,7 @@ def single_input_curve_arc_remap(source: "InputSource") -> pl.DataFrame:
     ``params/_piecewise.remap_input_items``) and its ``input_share_max`` (an output cap
     ``min(capacity_max_coeff, input_share_max)``; the input's own share is 1 —
     ``_derived._arc_capacity._arc_max_capacity_coef_lf`` and ``_direct._process._p_side_scalar`` read it so).  The rule for the arc
-    counts is the classifier's (``_derived._process_method._classify_process_method`` step 6)."""
+    counts is the input derivation's (``input_derivation._process_method.derive_process_method``, ``fork``)."""
     from flextool.engine.input._param_shapes import _run_memo
 
     return _run_memo(source, ("single_input_curve_arc_remap",), lambda: _single_input_curve_arcs(source))
@@ -522,9 +511,6 @@ def remap_capacity_coef(source: "InputSource", frame: "pl.DataFrame | pl.LazyFra
     return out.lazy() if lazy else out
 
 
-_METHOD_2WAY_1VAR_OFF_LOCAL = frozenset(("method_2way_1var_off",))
-
-
 def process_source_sink_2way_1var(source: "InputSource") -> pl.DataFrame:
     """``{(p, source, sink) ∈ pss : method == method_2way_1var_off}``.
 
@@ -539,9 +525,9 @@ def process_source_sink_2way_1var(source: "InputSource") -> pl.DataFrame:
     Schema: ``[p, source, sink]`` in the canonical forward orientation
     (matching ``process_source_sink``).
     """
-    from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
+    from flextool.engine.preprocess.params._derived._process_method import process_methods
 
-    classified = _classify_process_method(source)
+    classified = process_methods()
     if classified is None or classified.height == 0:
         return pl.DataFrame(schema={
             "p": schema_dtype(get_global_axis_enums(), "p"),
@@ -549,7 +535,7 @@ def process_source_sink_2way_1var(source: "InputSource") -> pl.DataFrame:
             "sink": schema_dtype(get_global_axis_enums(), "sink"),
         })
     twovar_p = (classified.lazy()
-        .filter(pl.col("method").is_in(list(_METHOD_2WAY_1VAR_OFF_LOCAL)))
+        .filter(pl.col("method").is_in(list(METHOD_2WAY_1VAR)))
         .select("p")
         .unique())
     canonical = process_source_sink_canonical(source).lazy().select(

@@ -219,7 +219,8 @@ def emit_pdtProcess__source__sink__dt_varCost_pair(
     Without the one-variable connections (``method_2way_1var_off``): their cost is ignored (W-0590,
     ``_direct._process.drop_one_variable_connection_cost``), so a CSV reload does not charge it again.
     """
-    from flextool.engine.preprocess.emit._calc_params import _METHOD_2WAY_1VAR, _read_csv
+    from flextool.engine.preprocess.emit._calc_params import _read_csv
+    from flextool.input_derivation._method_constants import METHOD_2WAY_1VAR as _METHOD_2WAY_1VAR
     basic, _always = _derive_varCost_pair(
         input_dir, solve_data_dir, provider=provider,
     )

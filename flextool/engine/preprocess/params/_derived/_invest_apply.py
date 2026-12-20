@@ -44,7 +44,7 @@ from flextool.engine.preprocess.params._derived._periods import (
     _solve_periods,
     run_start_period,
 )
-from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
+from flextool.engine.preprocess.params._derived._process_method import process_methods
 from flextool.engine.preprocess.params._derived._process_flows import p_section_from_source
 from flextool.engine.preprocess.params._derived._invest_sets import (
     ed_divest_set_from_source,
@@ -664,7 +664,7 @@ def apply_derived_c(
     flex_data.process_group_inside_nonSync = process_group_inside_nonSync_from_flex(flex_data)
 
     # ─── §3.8 online / UC ─────────────────────────────────────────────
-    classified = _classify_process_method(source)
+    classified = process_methods()
     if dt_csv is not None and classified is not None and classified.height > 0:
         flex_data.p_section = p_section_from_source(source, dt_csv, classified)
 

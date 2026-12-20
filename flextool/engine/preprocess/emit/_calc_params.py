@@ -172,36 +172,16 @@ def emit_entity_total_caps(input_dir: Path, solve_data_dir: Path,
 # Family 14 — process_method_sets (legacy: preprocessing/process_method_sets.py)
 # ===========================================================================
 
-# Method-enum subsets mirrored from
-# :mod:`flextool.input_derivation._method_constants`.  Pinned here as
-# frozensets so the module has no transitive import.  If the source
-# constants change, update both sites in lockstep (the parity tests
-# would catch drift).
-
-_METHOD_LP: frozenset[str] = frozenset((
-    "method_1way_1var_LP", "method_1way_nvar_LP",
-))
-_METHOD_MIP: frozenset[str] = frozenset((
-    "method_1way_1var_MIP", "method_1way_nvar_MIP",
-))
-_METHOD_INDIRECT: frozenset[str] = frozenset((
-    "method_1way_nvar_off", "method_1way_nvar_LP",
-    "method_1way_nvar_MIP", "method_2way_nvar_off",
-))
-_METHOD_DIRECT: frozenset[str] = frozenset((
-    "method_1way_1var_off", "method_1way_1var_LP", "method_1way_1var_MIP",
-    "method_2way_1var_off", "method_2way_2var_off",
-    "method_2way_2var_exclude", "method_2way_2var_MIP_exclude",
-))
-_METHOD_2WAY_1VAR: frozenset[str] = frozenset(("method_2way_1var_off",))
-_METHOD_2WAY_2VAR: frozenset[str] = frozenset((
-    "method_2way_2var_off", "method_2way_2var_exclude",
-    "method_2way_2var_MIP_exclude",
-))
-_METHOD_2WAY_NVAR: frozenset[str] = frozenset(("method_2way_nvar_off",))
-_METHOD_1WAY_1VAR: frozenset[str] = frozenset((
-    "method_1way_1var_off", "method_1way_1var_LP", "method_1way_1var_MIP",
-))
+# The method sets are the input derivation's (:mod:`flextool.input_derivation._method_constants`).
+from flextool.input_derivation._method_constants import (  # noqa: E402
+    METHOD_1WAY_1VAR as _METHOD_1WAY_1VAR,
+    METHOD_2WAY_2VAR as _METHOD_2WAY_2VAR,
+    METHOD_2WAY_NVAR as _METHOD_2WAY_NVAR,
+    METHOD_DIRECT as _METHOD_DIRECT,
+    METHOD_INDIRECT as _METHOD_INDIRECT,
+    METHOD_LP as _METHOD_LP,
+    METHOD_MIP as _METHOD_MIP,
+)
 
 
 # ---- process-method projections (mod L1121-L1194) -------------------------

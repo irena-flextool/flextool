@@ -29,10 +29,10 @@ if TYPE_CHECKING:
 from flextool.engine.preprocess.params._derived._scope import _read_active_solve, _try_entities, _try_param
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._process_method import (
-    _classify_process_method,
     process_indirect_set,
     process_input_flows,
     process_output_flows,
+    process_methods,
 )
 from flextool.engine.preprocess.params._derived._arc_capacity import (
     p_arc_max_cap_coef_from_source,
@@ -272,7 +272,7 @@ def p_slope_from_source(source: "InputSource",
     if dt is None or dt.height == 0:
         return None
     if classified is None:
-        classified = _classify_process_method(source)
+        classified = process_methods()
     if classified.height == 0:
         return None
     # Phase 4.8f: defend axis-aware join keys on incoming frame params.
@@ -443,7 +443,7 @@ def apply_derived_b(
 ) -> None:
     """Apply Γ.3.B Derived Params, mutating ``flex_data`` in place.
 
-    The classifier (``_classify_process_method``) is the single
+    The run's classification (``process_methods``) is the single
     dependency for the reclassified ``process_indirect`` / ``flow_to_n``
     family; it's computed once per call and threaded through the
     per-Param helpers as a kwarg.
@@ -457,7 +457,7 @@ def apply_derived_b(
     # Build the classifier once.  Δ.12b: hard errors here would
     # indicate a malformed source — let them propagate instead of
     # silently producing an empty schema.
-    classified = _classify_process_method(source)
+    classified = process_methods()
 
     # Topology — already-computed CSV-side process_source_sink (a plain
     # DataFrame on FlexData; see ``flex_data/_load_topology.py::_load_process_topology``).
@@ -714,7 +714,7 @@ def p_section_from_source(source: "InputSource",
     if dt is None or dt.height == 0:
         return None
     if classified is None:
-        classified = _classify_process_method(source)
+        classified = process_methods()
     if classified.height == 0:
         return None
     # Phase 4.8f: defend axis-aware join keys on incoming frame params.
