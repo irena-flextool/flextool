@@ -39,6 +39,7 @@ from flextool.engine.solve._realized_overlap import (
     effective_realized_invest_periods,
     find_realized_invest_overlaps,
     resolve_realized_dispatch_overlap,
+    spans_of_time_index,
     split_period_hours,
     warn_realized_dispatch_overlaps,
     warn_realized_invest_overlaps,
@@ -350,9 +351,11 @@ def native_run_model(state, solver) -> int:
     # 3.5 Resolve realized-dispatch overlap across solves (LAST-WINS).
     #
     # ``realized_time_lists`` is authoritative only HERE — the stochastic
-    # pass above re-derives it.  When two solves realize the same
-    # (period, timestep), the LATER solve in cascade order wins: it keeps
-    # the cell and the earlier solve's claim is dropped.  This is the
+    # pass above re-derives it.  When two solves realize the same time of
+    # a period (compared on the base timeline), the LATER solve in cascade
+    # order wins: it keeps the cell and the earlier solve's claim is
+    # dropped (a later solve that covers only a part of an earlier step:
+    # an error).  This is the
     # maintainer-directed resolution ("the lower level / later solve
     # wins") and makes each solve's persisted realized slice disjoint, so
     # the downstream multi-solve output union stays a clean concat.
@@ -382,8 +385,18 @@ def native_run_model(state, solver) -> int:
         }
         for _s in realized_time_lists
     }
+    # The run's time index places each step on its period's base timeline, so solves with differently aggregated
+    # steps (new_stepduration) compare by time, not by step name (item 1072).
+    _time_args = dict(
+        complete_solve=complete_solve,
+        timesets_used_by_solves=state.solve.timesets_used_by_solves,
+        timesets__timeline=state.timeline.timesets__timeline,
+        timelines=state.timeline.timelines,
+        original_timeline=state.timeline.original_timeline,
+    )
+    _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
     _dispatch_overlaps = resolve_realized_dispatch_overlap(
-        realized_time_lists, _realized_period_names,
+        realized_time_lists, _realized_period_names, spans_of_time_index(_time_index),
     )
     warn_realized_dispatch_overlaps(
         _dispatch_overlaps,
@@ -599,14 +612,7 @@ def native_run_model(state, solver) -> int:
     # 4b. The run's time index and realized timeline: each sub-solve continues from the latest end state realised
     # before it at its nesting level or deeper (_realized_timeline.RealizedTimeline.state_at).
     # ------------------------------------------------------------------
-    _time_args = dict(
-        complete_solve=complete_solve,
-        timesets_used_by_solves=state.solve.timesets_used_by_solves,
-        timesets__timeline=state.timeline.timesets__timeline,
-        timelines=state.timeline.timelines,
-        original_timeline=state.timeline.original_timeline,
-    )
-    _time_index = _carry_routing.make_time_index(all_solves, active_time_lists, period__branch_lists, **_time_args)
+    # ``_time_index`` (the run's time index) is built at 3.5, where the overlap resolution places the steps.
     _step_clock = StepClock(all_solves, active_time_lists, complete_solve, _time_index)
 
     # The sub-solves whose horizon holds the last step of the entire model (fix_end / fix_start_end pin the end
