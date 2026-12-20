@@ -142,6 +142,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
   folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
+- Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has
+  `captured_vars` / `effective_solution`.  Pass the last step's `flex_data` and `solution`: a run with several solves
+  assembles its results from the per-solve slices it writes under `output_raw/`, as the `flextool` command does.
 
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)

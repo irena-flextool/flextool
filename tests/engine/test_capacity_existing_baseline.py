@@ -60,8 +60,7 @@ def multi_year_unit_capacity(test_db_url, tmp_path_factory) -> pd.DataFrame:
             write_methods=["csv"], fallback_output_location=str(work),
             raw_output_dir=str(work / "output_raw"),
             solution=last.solution, solve_name=last.solve_name,
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution)
-                         for s in steps.values()],
+            flex_data=last.flex_data,
             flex_data_provider=last.flex_data_provider,
         )
     csv = work / "output_csv" / SCENARIO / "unit_capacity__d.csv"

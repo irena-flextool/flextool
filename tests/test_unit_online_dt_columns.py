@@ -124,10 +124,7 @@ def test_process_online_dt_has_uc_unit_columns(
                 raw_output_dir=str(workdir / "output_raw"),
                 solution=last.solution,
                 solve_name=last.solve_name,
-                solve_steps=[
-                    (s.solve_name, s.flex_data, s.effective_solution)
-                    for s in steps.values()
-                ],
+                flex_data=last.flex_data,
                 # In-memory path requires a Provider; this harness has no
                 # group output, so an empty Provider keeps behaviour identical.
                 flex_data_provider=FlexDataProvider(),

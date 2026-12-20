@@ -252,7 +252,7 @@ def _write_outputs(steps, wf: Path, scen: str) -> Path:
                       write_methods=["csv"], fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
                       solution=last.solution, solve_name=last.solve_name,
                       flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-                      solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
+                      flex_data=last.flex_data)
     finally:
         os.chdir(cwd)
     return wf / "output_csv" / scen

@@ -22,15 +22,12 @@ Design (orchestrator decisions D1/D2/D3):
   per-roll write hook (it already calls every slice builder, including
   the live-solution ``entity_all_capacity``); the resulting solve-keyed
   attributes are realized-filtered and persisted.  We do NOT factor the
-  individual builders out of the 1786-line monolith — re-running it per
-  roll is runtime-equivalent to the proven ``keep_solutions`` reference
-  (which also calls ``read_parameters`` per step).
+  individual builders out of the monolith.
 * **D3** — ``entity_all_capacity`` rides the same parquet route via the
   live-solution builder, filtered to the solve's realized periods.
 
-Realized filter (per :mod:`...read_parameters` ``read_parameters_multi``
-pre-concat logic, replicated here at persist time so the stage-3 union
-is a clean disjoint concat):
+Realized filter (applied at persist time so the stage-3 union is a clean
+disjoint concat):
 
 * ``(period, time)``-keyed attrs → keep rows whose ``(period, time)`` is
   in the roll's realized dispatch set (``flex_data.realized_dispatch``).
@@ -65,8 +62,7 @@ if TYPE_CHECKING:
 _logger = logging.getLogger(__name__)
 
 
-# Attr-specific realized-filter hack families (preserved from
-# ``read_parameters_multi``).
+# Attr-specific realized-filter hack families.
 _EXISTING_ATTRS: frozenset[str] = frozenset({"entity_all_existing"})
 # Run-level attrs of the reported costs: equal in every solve that holds the period (the run-level discount
 # factors, the user's existing capacity and the fixed cost), kept over the solve's own periods, so that the union
@@ -203,8 +199,6 @@ def _solve_periods(flex_data: "FlexData") -> set[str]:
 def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
     """``entity_all_existing`` hack periods: realized-dispatch periods ∪
     the ``"d"`` values of ``ed_invest_set`` / ``ed_divest_set``.
-
-    Replicates ``read_parameters.read_parameters_multi``.
     """
     periods = _realized_dispatch_periods(flex_data)
     for src_attr in ("ed_invest_set", "ed_divest_set"):
@@ -218,7 +212,7 @@ def _existing_filter_periods(flex_data: "FlexData") -> set[str]:
 
 def _annual_carrier_empty(flex_data: "FlexData", src_attr: str) -> bool:
     """True iff the annual-NPV carrier ``src_attr`` is empty/None — i.e.
-    this is a dispatch-only step (as in ``read_parameters.read_parameters_multi``)."""
+    this is a dispatch-only step."""
     src_param = getattr(flex_data, src_attr, None)
     if isinstance(src_param, pl.DataFrame):  # a cost-line frame
         return src_param.height == 0
@@ -317,9 +311,8 @@ def _apply_realized_filter(
     # realized DISPATCH ∪ INVEST set.  A dispatch-only roll has NO
     # realized-invest period, so filtering on invest-only would drop its
     # single realized-dispatch row and the stage-3 union would then have no
-    # row for that (solve, period).  ``read_parameters_multi`` concats these raw and lets
-    # ``drop_levels`` dedup by period (no realized intersect), so keeping
-    # every realized-dispatch period here reproduces that union exactly.
+    # row for that (solve, period).  ``drop_levels`` dedups by period (no
+    # realized intersect), so every realized-dispatch period is kept here.
     if realized_dispatch_periods is None:
         realized_dispatch_periods = _realized_dispatch_periods(flex_data)
     return _filter_by_period(

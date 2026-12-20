@@ -279,7 +279,7 @@ def _outputs(case: str, unpadded: bool, folder: Path) -> Path:
     work = folder / "w"
     write_outputs(scenario_name=scenario, output_location=str(work), subdir=scenario, write_methods=["csv"],
                   solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider, raw_output_dir=str(work / "output_raw"))
     return work / "output_csv" / scenario
 

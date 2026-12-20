@@ -67,10 +67,7 @@ def test_write_final_outputs_replays_real_parquet(
         write_methods=["parquet"],
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         flex_data_provider=last_step.flex_data_provider,
     )
     parquet_dir = tmp_path / "output_parquet" / SCENARIO

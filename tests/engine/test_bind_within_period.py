@@ -134,7 +134,6 @@ def test_output_state_change_uses_the_within_period_lag(two_period):
     step, _, (steps, work) = two_period
     par, sets, v = _read_outputs(
         str(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
-        solve_steps=[(st.solve_name, st.flex_data, st.effective_solution) for st in steps.values()],
         flex_data_provider=step.flex_data_provider)
     r = post_process_results(par, sets, v)
     change = r.node_state_change_dt["battery"]

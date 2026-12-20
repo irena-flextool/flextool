@@ -139,10 +139,7 @@ def _run_scenario(
         raw_output_dir=str(workdir / "output_raw"),
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         # In-memory path requires a Provider; this harness asserts on cost
         # aggregation, not group flows, so an empty Provider keeps its
         # output (empty group sets) identical while satisfying the contract.

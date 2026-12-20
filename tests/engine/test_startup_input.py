@@ -217,7 +217,7 @@ def test_results_database_has_the_start_up_energy(tmp_path_factory) -> None:
                       write_methods=["spinedb"], fallback_output_location=str(out),
                       raw_output_dir=str(wf / "output_raw"), solution=last.solution, solve_name=last.solve_name,
                       flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-                      solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                      flex_data=last.flex_data,
                       results_db_url=db_url)
     finally:
         os.chdir(cwd)

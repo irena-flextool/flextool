@@ -58,7 +58,7 @@ def _solve_and_write(tmp_path_factory, eta: float, single: bool):
             write_methods=["parquet"], fallback_output_location=str(work),
             raw_output_dir=str(work / "output_raw"),
             solution=last.solution, solve_name=last.solve_name,
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+            flex_data=last.flex_data,
             flex_data_provider=last.flex_data_provider,
         )
     return steps, work / "output_parquet" / scen

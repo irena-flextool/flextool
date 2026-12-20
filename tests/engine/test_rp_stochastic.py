@@ -551,7 +551,6 @@ def test_within_solve_output_state_change_of_a_first_period_fan(tmp_path_factory
     assert [state[("s", "p2_low", t)] for t in ("t0003", "t0004")] == pytest.approx([1.0, 0.0], abs=TOL)
     par, sets, v = _read_outputs(
         str(work / "output_raw"), flex_data=step.flex_data, solution=step.solution, solve_name=step.solve_name,
-        solve_steps=[(st.solve_name, st.flex_data, st.effective_solution) for st in steps.values()],
         flex_data_provider=step.flex_data_provider)
     monkeypatch.setattr(dl, "_drop_unrealized_forecast_periods", lambda *_: None)
     sets.dt_realize_dispatch = sets.dt

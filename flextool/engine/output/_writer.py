@@ -540,7 +540,7 @@ def write_outputs_for_solve(
         # HERE, while the Solution is live, alongside the param writer so
         # the per-roll realized window (``flex_data.realized_dispatch``)
         # is available.  The stage-3 reader unions these per-roll set
-        # parquets, replacing the dead ``read_sets_multi`` source.
+        # parquets.
         write_all_sets_realized_slice(
             flex_data,
             sol,

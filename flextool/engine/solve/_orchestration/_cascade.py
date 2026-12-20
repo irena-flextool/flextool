@@ -38,7 +38,6 @@ from flextool.engine.autoscale import (
 )
 
 if TYPE_CHECKING:
-    import polars as pl
     from polar_high.autoscale import ScalingConfig
 
 from flextool.engine.solve._orchestration._highs_options import (
@@ -2707,33 +2706,6 @@ def _drive_cascade(
             #
             # Both blocks live at the bottom of this method, just after
             # the ``outputs_written_end`` memory checkpoint.
-            # Capture per-sub-solve decision-variable frames before the
-            # step is deposited.  Polar-high may release ``sol._vars``
-            # internally between sub-solves (a memory optimisation on
-            # the ``polar-high-opt`` branch), so the LAST iter is the
-            # only one whose live ``solution._vars`` survives to
-            # end-of-cascade.  End-of-cascade writers
-            # (``_entity_all_capacity`` and friends) need EACH sub-
-            # solve's own ``v_invest_p`` / ``v_invest_n`` /
-            # ``v_divest_p`` / ``v_divest_n`` and the built capacity
-            # retired so far ``v_divested_built_p`` / ``v_divested_built_n`` and
-            # the extended capacity ``v_extended_p`` / ``v_extended_n``;
-            # snapshot those long-form polars frames here so they survive
-            # the between-solve release.  Cost: 6 small DataFrames per
-            # sub-solve (typically a few hundred rows each).  See
-            # :class:`SnapshotSolution` for the wrapper consumers read.
-            captured_vars: "dict[str, pl.DataFrame]" = {}
-            _phase_prof("captured_vars_start")
-            if sol is not None and getattr(sol, "_vars", None):
-                for _vname in (
-                    "v_invest_p", "v_invest_n",
-                    "v_divest_p", "v_divest_n",
-                    "v_divested_built_p", "v_divested_built_n",
-                    "v_extended_p", "v_extended_n",
-                ):
-                    if _vname in sol._vars:
-                        captured_vars[_vname] = sol.value(_vname)
-            _phase_prof("captured_vars_done")
             # The final solve of a Benders solve overwrites the Benders step of the same name; it keeps the
             # Benders verdict (``optimal`` = converged, no near-optimal) for the CLI exit-code scan.
             _benders_fields = {} if _bfinal is None else {
@@ -2765,7 +2737,6 @@ def _drive_cascade(
                 flex_data_provider=getattr(
                     self.state, "current_provider", None,
                 ),
-                captured_vars=captured_vars,
             )
             # Track the just-parked step_key so the next iter can slim
             # THIS iter's Solution (see block above).
@@ -2824,11 +2795,9 @@ def _drive_cascade(
             # future concern, explicitly out of scope per the user.
             #
             # ``keep_solutions=True`` opts out of per-iter slimming
-            # entirely — callers like ``tests/_scenario_cases.py`` and
-            # any other ``solve_steps``-style end-of-cascade walker
-            # union per-step ``flex_data`` + ``solution`` after the
-            # cascade returns and would crash on the nulled fields
-            # otherwise.
+            # entirely — for callers (tests, tools) that read every
+            # step's ``flex_data`` + ``solution`` after the cascade
+            # returns and would crash on the nulled fields otherwise.
             if not _save_memory and not keep_solutions:
                 _all_level_keys = getattr(
                     self.state, "_all_level_keys", ()
@@ -2912,10 +2881,9 @@ def _drive_cascade(
                                 # per-roll floor-ratchet release.  Warm
                                 # reuse is unaffected — it runs off
                                 # ``self._warm_problem``, never off parked
-                                # step solutions; and ``handoff`` /
-                                # ``captured_vars`` (the only per-step state
-                                # later consumers need) live on the step,
-                                # not inside ``solution``.
+                                # step solutions; and ``handoff`` (the only
+                                # per-step state later consumers need) lives
+                                # on the step, not inside ``solution``.
                                 _step.solution = None
                             except Exception:  # noqa: BLE001
                                 pass
@@ -2941,8 +2909,6 @@ def _drive_cascade(
             #   / ``getLp().row_names_``) — done.
             # * ``build_handoff_from_solution`` — done; carrier stored
             #   in ``step.handoff`` survives this slim.
-            # * ``captured_vars`` snapshot — done; lives on
-            #   ``step.captured_vars`` independently of ``sol._vars``.
             #
             # On cold the cascade rebuilds the LP from scratch every
             # sub-solve (warm reuse is disabled via the

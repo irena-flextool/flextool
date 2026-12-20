@@ -87,7 +87,7 @@ def run_scenario(url: str, scenario: str, work: Path) -> tuple[Path, dict]:
             output_config_path=str(REPO / "flextool" / "schemas" / "default_plots.yaml"),
             write_methods=["csv"], fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
             solution=last.solution, solve_name=last.solve_name,
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+            flex_data=last.flex_data,
             flex_data_provider=FlexDataProvider())
     finally:
         os.chdir(cwd)

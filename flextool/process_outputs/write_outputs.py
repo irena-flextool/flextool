@@ -80,14 +80,10 @@ from flextool.process_outputs._solver_noise import without_negative_zero
 from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
-    read_parameters_multi,
     read_parameters_static,
     warn_if_run_fields_missing,
 )
-from flextool.process_outputs.read_sets import (
-    read_sets_multi,
-    read_sets_static,
-)
+from flextool.process_outputs.read_sets import read_sets_static
 from flextool.process_outputs.read_variables import read_variables
 from flextool.process_outputs.union_realized_slice import (
     has_persisted_slices,
@@ -380,13 +376,12 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     return joined.select(["group", "entity"]).to_pandas()
 
 
-def _rp_block_first(flex_data, solve_steps) -> "pd.MultiIndex | None":
-    """``(period, time)`` of the representative-block starts of the solves at hand (``None`` when unknown)."""
-    frames = [fd.rp_block_first for fd in ([st[1] for st in solve_steps] if solve_steps else [flex_data])
-              if fd is not None and getattr(fd, "rp_block_first", None) is not None]
-    if not frames:
+def _rp_block_first(flex_data) -> "pd.MultiIndex | None":
+    """``(period, time)`` of the representative-block starts of the solve at hand (``None`` when unknown)."""
+    frame = getattr(flex_data, "rp_block_first", None) if flex_data is not None else None
+    if frame is None:
         return None
-    rows = pl.concat([f.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)) for f in frames]).unique()
+    rows = frame.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique()
     return pd.MultiIndex.from_arrays([rows["d"].to_list(), rows["t"].to_list()], names=["period", "time"])
 
 
@@ -396,7 +391,6 @@ def _read_outputs(
     flex_data=None,
     solution=None,
     solve_name=None,
-    solve_steps=None,
     flex_data_provider=None,
     dispatch_required=True,
 ):
@@ -406,31 +400,23 @@ def _read_outputs(
     parameter / set reading.  Variables (parquets) are read from
     ``output_raw/`` where the polars-LP write path emits them.
 
-    ``solve_steps`` (multi-solve): an ordered list of
-    ``(solve_name, FlexData)`` pairs covering every sub-solve (roll)
-    of the orchestration cascade.  When supplied, ``par`` / ``s`` are
-    built as the union over every sub-solve's dt axis — matching the
-    ``solve``-axis union ``v`` carries from per-sub-solve parquet
-    aggregation.  Falls back to the single-``flex_data`` path when
-    not supplied (single-solve scenarios).
+    A multi-solve run (rolls, nested sub-solves) assembles ``par`` / ``s``
+    from the per-roll realized slices persisted to ``output_dir``; a
+    single solve reads ``flex_data`` directly.
     """
     # Multi-solve output union (stage 3) — when the per-roll realized
     # param/set slices have been persisted to ``output_dir`` (the
     # ``keep_solutions=False`` memory-flat normal flow,
     # ``persist_realized_slice``), assemble ``par`` / ``s`` by unioning
     # those parquets instead of holding every roll's flex_data/solution
-    # in memory.  This is byte-equivalent to the in-memory
-    # ``read_parameters_multi`` / ``read_sets_multi`` oracle (the persisted
-    # slices are already realized-filtered + post-hack), but works on the
-    # default flow where prior steps' flex_data/solution are nulled — so
-    # it replaces the broken single-flex_data last-roll fallback.  The
-    # last step's ``flex_data`` / ``solution`` supply the static
+    # in memory (the persisted slices are already realized-filtered +
+    # post-hack; prior steps' flex_data/solution are nulled on the default
+    # flow).  The last step's ``flex_data`` / ``solution`` supply the static
     # (solve-invariant) attrs + the per-attr shape template.
     # A CSV-dump reload carries no run-level fields of the reported costs: say so (once per output write).
-    warn_if_run_fields_missing([st[1] for st in solve_steps] if solve_steps is not None else [flex_data])
+    warn_if_run_fields_missing([flex_data])
     if (
-        solve_steps is None
-        and flex_data is not None
+        flex_data is not None
         and solution is not None
         and has_persisted_slices(output_dir)
     ):
@@ -442,17 +428,6 @@ def _read_outputs(
         )
         p = union_params(last_par, output_dir)
         s = union_sets(last_s, output_dir)
-        _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
-        v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
-                       dispatch_required=dispatch_required)
-        return p, s, v
-    if solve_steps is not None:
-        if solution is None:
-            raise ValueError(
-                "_read_outputs requires solution alongside solve_steps."
-            )
-        p = read_parameters_multi(solve_steps, solution)
-        s = read_sets_multi(solve_steps, solution)
         _backfill_group_indicator_sets(s, output_dir, provider=flex_data_provider)
         v = read_variables(output_dir, group_entity_invest=_group_entity_invest(flex_data_provider),
                        dispatch_required=dispatch_required)
@@ -643,7 +618,7 @@ def _note_parquet_written(parquet_dir: str) -> None:
     _note_parquet(parquet_dir, written=True)
 
 
-def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, solve_steps=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
+def write_outputs(scenario_name, output_config_path=None, active_configs=None, output_funcs=None, output_location=None, subdir=None, read_parquet_dir=False, write_methods=None, plot_rows=None, debug=False, single_result=None, settings_db_url=None, fallback_output_location=None, plot_file_format=None, raw_output_dir=None, only_first_file=False, write_plot_data=False, timing_recorder=None, flex_data=None, solution=None, solve_name=None, flex_data_provider=None, results_db_url=None, settings_warnings=True, last_solve_investment_only=False):
     """
     Write FlexTool outputs to various formats.
 
@@ -672,14 +647,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         solve_name: complete solve identifier (e.g. ``"y2020_2day_dispatch"``)
             used as the leading ``solve`` index level on the wide-format
             params / sets.  Defaults to ``scenario_name``.
-        solve_steps: optional ordered list of ``(solve_name, FlexData)``
-            pairs covering every sub-solve (roll) of the orchestration
-            cascade.  Multi-solve / rolling scenarios MUST supply this
-            so ``par`` and ``s`` are unioned across every sub-solve's
-            dt axis — otherwise they would only carry the last roll's
-            (d, t) rows while ``v`` carries the union from per-sub-
-            solve parquet aggregation, and pandas joins/muls would
-            mismatch.  Single-solve scenarios can ignore.
         flex_data_provider: optional per-sub-solve
             :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
             from the orchestration step (typically ``last_step.flex_data_provider``).
@@ -812,7 +779,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             flex_data=flex_data,
             solution=solution,
             solve_name=solve_name or scenario_name,
-            solve_steps=solve_steps,
             flex_data_provider=flex_data_provider,
             dispatch_required=not last_solve_investment_only,
         )
@@ -849,7 +815,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         from flextool.process_outputs._timeline_breaks import timeline_breaks
         break_index = timeline_breaks(
             s.dt_realize_dispatch, s.ramp_link,
-            block_first=_rp_block_first(flex_data, solve_steps), scenario=scenario_name)
+            block_first=_rp_block_first(flex_data), scenario=scenario_name)
 
         # Call the final processing functions for each category of outputs
         # and make a dict of dataframes to hold final results

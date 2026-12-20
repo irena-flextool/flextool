@@ -501,7 +501,7 @@ def test_null_prices_reach_output_writers(tmp_path_factory) -> None:
         fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
         write_methods=["parquet", "csv", "excel", "spinedb"], results_db_url=db_url,
         solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=last.flex_data_provider,
     )
     leaves: list[tuple[str, float]] = []

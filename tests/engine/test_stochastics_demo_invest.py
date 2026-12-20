@@ -80,7 +80,7 @@ def _run(fixture: Path, folder: Path, scenarios) -> dict:
                 output_config_path=str(scm.REPO / "flextool" / "schemas" / "default_plots.yaml"),
                 write_methods=["csv"], fallback_output_location=str(work), raw_output_dir=str(work / "w" / "output_raw"),
                 solution=last.solution, solve_name=last.solve_name,
-                solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                flex_data=last.flex_data,
                 flex_data_provider=FlexDataProvider())
             out[scenario] = (steps, got, work / "output_csv" / scenario)
     return out

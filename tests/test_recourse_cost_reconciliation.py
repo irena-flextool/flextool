@@ -92,10 +92,7 @@ def test_shared_reveal_investment_cost_reconciles_to_objective(
         raw_output_dir=str(wf / "output_raw"),
         solution=last.solution,
         solve_name=last.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
     csv_dir = wf / "output_csv" / "after_reveal"

@@ -123,20 +123,18 @@ def _run(tmp_path_factory, alt: str, levels: dict, *, keep_solutions: bool = Tru
     return steps, wf, scen
 
 
-def _write_outputs(steps, wf: Path, scen: str, *, in_memory: bool) -> Path:
+def _write_outputs(steps, wf: Path, scen: str) -> Path:
     from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
     from flextool.process_outputs.write_outputs import write_outputs
 
     last = list(steps.values())[-1]
-    kwargs = dict(solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()]) \
-        if in_memory else dict(flex_data=last.flex_data)
     cwd = os.getcwd()
     try:
         os.chdir(wf)
         write_outputs(scenario_name=scen, output_location=str(wf), subdir=scen, output_config_path=OUTPUT_CONFIG,
                       write_methods=["csv"], fallback_output_location=str(wf),
                       raw_output_dir=str(wf / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-                      flex_data_provider=last.flex_data_provider or FlexDataProvider(), **kwargs)
+                      flex_data=last.flex_data, flex_data_provider=last.flex_data_provider or FlexDataProvider())
     finally:
         os.chdir(cwd)
     return wf / "output_csv" / scen
@@ -156,14 +154,12 @@ def _table(out: Path, name: str, column: str) -> dict[str, float] | None:
 FUEL = {"full": -125.0, "online": -100.0}
 
 
-@pytest.mark.parametrize("in_memory", [True, False])
-def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory, in_memory) -> None:
+def test_reduced_last_solve_keeps_the_tables_of_the_full_one(tmp_path_factory) -> None:
     """sA full, sB online + reserves: the online and reserve tables keep sA's values (1 unit, 10 MW) although the
-    last solve has neither; the fuel of the min_load_efficiency unit is 125 MW in sA and 100 MW in sB (not NaN).
-    Both output paths: the in-memory steps and the persisted per-roll slices."""
-    steps, wf, scen = _run(tmp_path_factory, f"rdc_fwd_{in_memory}", {"sB": ("online", "reserves")},
+    last solve has neither; the fuel of the min_load_efficiency unit is 125 MW in sA and 100 MW in sB (not NaN)."""
+    steps, wf, scen = _run(tmp_path_factory, "rdc_fwd", {"sB": ("online", "reserves")},
                            keep_solutions=True)
-    out = _write_outputs(steps, wf, scen, in_memory=in_memory)
+    out = _write_outputs(steps, wf, scen)
     fuel = _table(out, "unit__inputNode__dt.csv", "g1")
     assert fuel == pytest.approx({"t0001": FUEL["full"], "t0002": FUEL["full"],
                                   "t0003": FUEL["online"], "t0004": FUEL["online"]}, abs=1e-6)
@@ -178,7 +174,7 @@ def test_reduced_first_solve_full_last(tmp_path_factory) -> None:
     """sA online + reserves, sB full: the full solve's tables are complete (1 unit online, 10 MW of reserve, fuel
     125 MW), sA's fuel is 100 MW."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_rev", {"sA": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen, in_memory=True)
+    out = _write_outputs(steps, wf, scen)
     assert _table(out, "unit__inputNode__dt.csv", "g1") == pytest.approx(
         {"t0001": FUEL["online"], "t0002": FUEL["online"], "t0003": FUEL["full"], "t0004": FUEL["full"]}, abs=1e-6)
     # sA's own cells are empty (not 0): _table leaves them out.
@@ -267,7 +263,7 @@ def test_every_solve_reduced_has_no_online_or_reserve_table(tmp_path_factory) ->
     """Both solves online + reserves: no solve keeps online variables or reserves, so the outputs have no g1
     column for them; fuel is 100 MW throughout."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_both", {"sA": ("online", "reserves"), "sB": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen, in_memory=True)
+    out = _write_outputs(steps, wf, scen)
     assert _table(out, "unit__inputNode__dt.csv", "g1") == pytest.approx(
         {t: FUEL["online"] for t in ("t0001", "t0002", "t0003", "t0004")}, abs=1e-6)
     for name in ("unit_online__dt.csv", "process__reserve__upDown__node__dt.csv"):
@@ -393,20 +389,18 @@ def _assert_cells(out: Path, name: str, column: str, full: str, reduced: str, va
         assert cells[key] == "", (name, key, cells)
 
 
-@pytest.mark.parametrize("in_memory", [True, False])
-def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory, in_memory) -> None:
+def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory) -> None:
     """sA full (realises p2020), sB online + reserves + inertia + non-synchronous (realises p2025), with an inertia
     limit of 50 on group electricity and a non-synchronous limit of 0.8 with g1 non-synchronous: the online,
     start-up, reserve, inertia and non-synchronous tables keep sA's values and leave sB's cells empty, per step and
     per period.  sA: 1 unit online, 0 start-ups (its first step links to its last, units.md, and 1 unit is online
     throughout); 10 MW of reserve, 0 reserve shortfall and a reserve price of 0 (50 MW of online headroom); largest
     flow 50 MW, inertia 2 s · 100 MW online = 200 MWs (all of it g1's) and 0 inertia shortfall; non-synchronous
-    shortfall 50 − 0.8 · 50 = 10 MW per step, per period 10 MW · 2 h · 8760 h / 2 h = 87600 MWh.  Fuel of the min_load_efficiency unit in p2025 is output / 0.5 = 100 MW (125 MW in p2020).
-    Both output paths: the in-memory steps and the persisted per-roll slices."""
-    steps, wf, scen = _run(tmp_path_factory, f"rdc_cells_{in_memory}",
+    shortfall 50 − 0.8 · 50 = 10 MW per step, per period 10 MW · 2 h · 8760 h / 2 h = 87600 MWh.  Fuel of the min_load_efficiency unit in p2025 is output / 0.5 = 100 MW (125 MW in p2020)."""
+    steps, wf, scen = _run(tmp_path_factory, "rdc_cells",
                            {"sB": ("online", "reserves_inertia_non_synchronous")}, periods=PERIODS2, inertia=True,
-                           non_synchronous=True, keep_solutions=in_memory)
-    out = _write_outputs(steps, wf, scen, in_memory=in_memory)
+                           non_synchronous=True, keep_solutions=False)
+    out = _write_outputs(steps, wf, scen)
     _assert_cells(out, "unit_online__dt.csv", "g1", "sA", "sB", 1.0)
     _assert_cells(out, "unit_online__d_average.csv", "g1", "sA", "sB", 1.0, per_period=True)
     _assert_cells(out, "unit_startup__d.csv", "g1", "sA", "sB", 0.0, per_period=True)
@@ -427,13 +421,12 @@ def test_left_out_cells_are_empty_after_a_full_solve(tmp_path_factory, in_memory
         {**{k: FUEL["full"] for k in DT["sA"]}, **{k: FUEL["online"] for k in DT["sB"]}}, abs=1e-6)
 
 
-@pytest.mark.parametrize("in_memory", [True, False])
-def test_left_out_cells_are_empty_before_a_full_solve(tmp_path_factory, in_memory) -> None:
+def test_left_out_cells_are_empty_before_a_full_solve(tmp_path_factory) -> None:
     """sA online + reserves first, sB full last: sB's tables are complete (1 unit online, 10 MW of reserve), sA's
-    cells are empty, its fuel is 100 MW.  Both output paths."""
-    steps, wf, scen = _run(tmp_path_factory, f"rdc_cells_rev_{in_memory}", {"sA": ("online", "reserves")},
-                           periods=PERIODS2, keep_solutions=in_memory)
-    out = _write_outputs(steps, wf, scen, in_memory=in_memory)
+    cells are empty, its fuel is 100 MW."""
+    steps, wf, scen = _run(tmp_path_factory, "rdc_cells_rev", {"sA": ("online", "reserves")},
+                           periods=PERIODS2, keep_solutions=False)
+    out = _write_outputs(steps, wf, scen)
     _assert_cells(out, "unit_online__dt.csv", "g1", "sB", "sA", 1.0)
     _assert_cells(out, "unit_online__d_average.csv", "g1", "sB", "sA", 1.0, per_period=True)
     _assert_cells(out, "process__reserve__upDown__node__dt.csv", "g1", "sB", "sA", 10.0)
@@ -446,7 +439,7 @@ def test_a_period_shared_with_a_full_solve_keeps_its_value(tmp_path_factory) -> 
     """sA full and sB online + reserves both in p2020: sB's steps are empty, the per-period cell of p2020 keeps
     its value (sA realised the period too)."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_cells_shared", {"sB": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen, in_memory=True)
+    out = _write_outputs(steps, wf, scen)
     online = _raw(out, "unit_online__dt.csv", "g1")
     assert online == {("p2020", "t0001"): "1", ("p2020", "t0002"): "1", ("p2020", "t0003"): "",
                       ("p2020", "t0004"): ""}
@@ -486,15 +479,14 @@ def test_reduced_cells_rules() -> None:
 SAME_STEPS = {"sA": "tsA", "sB": "tsA"}
 
 
-@pytest.mark.parametrize("in_memory", [True, False])
 @pytest.mark.parametrize("system", ["reserves", "non_synchronous"])
-def test_left_out_on_the_steps_of_a_full_solve(tmp_path_factory, system, in_memory) -> None:
+def test_left_out_on_the_steps_of_a_full_solve(tmp_path_factory, system) -> None:
     """sA full, then sB on sA's own steps (timeset tsA; sB realises them last) without reserves or the
     non-synchronous limit.  The output static view keeps sA's reserve and non-synchronous groups, sB's
     parameters have none: the write does not raise, and sB owns the steps, so their cells are empty."""
-    steps, wf, scen = _run(tmp_path_factory, f"rdc_same_{system}_{in_memory}", {"sB": ("none", system)},
-                           timesets=SAME_STEPS, non_synchronous=True, keep_solutions=in_memory)
-    out = _write_outputs(steps, wf, scen, in_memory=in_memory)
+    steps, wf, scen = _run(tmp_path_factory, f"rdc_same_{system}", {"sB": ("none", system)},
+                           timesets=SAME_STEPS, non_synchronous=True, keep_solutions=False)
+    out = _write_outputs(steps, wf, scen)
     tables = {"reserves": [("process__reserve__upDown__node__dt.csv", "g1"),
                            ("slack__reserve__upDown__group__dt.csv", "rsv"),
                            ("reserve_price__upDown__group__dt.csv", "rsv")],
@@ -508,7 +500,7 @@ def test_left_out_connection_online_and_dc_angles(tmp_path_factory) -> None:
     (first step linked to the last, 1 unit online throughout), the voltage angle 0 at elec (the reference) and
     −10 MW · 0.1 p.u. / 100 MVA = −0.01 rad at elec2, the angle difference 0.01 rad on c; sB's cells are empty."""
     steps, wf, scen = _run(tmp_path_factory, "rdc_dc", {"sB": ("online", "dc_power_flow")}, periods=PERIODS2, dc=True)
-    out = _write_outputs(steps, wf, scen, in_memory=True)
+    out = _write_outputs(steps, wf, scen)
     _assert_cells(out, "connection_online__dt.csv", "c2", "sA", "sB", 1.0)
     _assert_cells(out, "connection_online__d_average.csv", "c2", "sA", "sB", 1.0, per_period=True)
     _assert_cells(out, "connection_startup__d.csv", "c2", "sA", "sB", 0.0, per_period=True)

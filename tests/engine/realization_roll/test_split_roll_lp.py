@@ -248,8 +248,7 @@ def _storage_change(steps, folder):
     last = list(steps.values())[-1]
     par, sets, v = _read_outputs(
         str(folder / "w" / "output_raw"), flex_data=last.flex_data, solution=last.solution,
-        solve_name=last.solve_name, flex_data_provider=last.flex_data_provider,
-        solve_steps=[(st.solve_name, st.flex_data, st.effective_solution) for st in steps.values()])
+        solve_name=last.solve_name, flex_data_provider=last.flex_data_provider)
     return post_process_results(par, sets, v)
 
 

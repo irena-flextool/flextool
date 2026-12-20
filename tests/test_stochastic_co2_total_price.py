@@ -118,7 +118,7 @@ def _run(url: str, scenario: str, wf: Path, solver_config_dir: Path) -> tuple[pd
         scenario_name=scenario, output_location=str(wf), subdir=scenario,
         output_config_path=OUTPUT_CONFIG, write_methods=["csv"], fallback_output_location=str(wf),
         raw_output_dir=str(wf / "output_raw"), solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
     # co2_price_total_d_g is written as group_CO2_price_total__d (default_plots.yaml).

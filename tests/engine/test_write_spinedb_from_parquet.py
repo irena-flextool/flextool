@@ -187,10 +187,7 @@ def test_spinedb_parquet_replay_matches_native(
         results_db_url=native_db,
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         flex_data_provider=last_step.flex_data_provider,
     )
 
@@ -326,10 +323,7 @@ def test_spinedb_parquet_replay_matches_native_multisolve(
         results_db_url=native_db,
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (s.solve_name, s.flex_data, s.effective_solution)
-            for s in steps.values()
-        ],
+        flex_data=last_step.flex_data,
         flex_data_provider=last_step.flex_data_provider,
     )
 

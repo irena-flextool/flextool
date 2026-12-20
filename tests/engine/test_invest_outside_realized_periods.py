@@ -78,7 +78,7 @@ def test_invest_period_outside_realized_periods_has_its_rows(tmp_path, monkeypat
         output_config_path=str(repo / "flextool" / "schemas" / "default_plots.yaml"),
         write_methods=["csv"], fallback_output_location=str(wf), raw_output_dir=str(wf / "output_raw"),
         solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider(),
     )
     csv_dir = wf / "output_csv" / "out"

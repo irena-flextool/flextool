@@ -646,7 +646,7 @@ def _write_csv(tmp_path_factory, alt, values, chain, entities=None) -> tuple[dic
     write_outputs(scenario_name=scen, output_location=str(work), subdir=scen, write_methods=["csv"],
                   fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
                   solution=last.solution, solve_name=last.solve_name,
-                  solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                  flex_data=last.flex_data,
                   flex_data_provider=last.flex_data_provider)
     out_dir = work / "output_csv" / scen
     frames = []

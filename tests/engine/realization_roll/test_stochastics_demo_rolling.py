@@ -150,7 +150,7 @@ def runs(tmp_path_factory):
                 output_config_path=str(scm.REPO / "flextool" / "schemas" / "default_plots.yaml"),
                 write_methods=["csv"], fallback_output_location=str(work), raw_output_dir=str(work / "w" / "output_raw"),
                 solution=last.solution, solve_name=last.solve_name,
-                solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+                flex_data=last.flex_data,
                 flex_data_provider=FlexDataProvider())
             assert len(built) == len(steps), scenario      # one build per solve, in run order
             mps = {name: path for name, (_s, path, _o) in zip(steps, built)}

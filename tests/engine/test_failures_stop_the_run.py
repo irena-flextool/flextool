@@ -81,23 +81,6 @@ def test_a_failed_max_units_derivation_stops_the_run(test_db_url, tmp_path, monk
         run_chain_from_db(test_db_url, "network_coal_wind_battery_invest_cumulative", work_folder=tmp_path / "w")
 
 
-def test_a_failed_investment_capture_stops_the_run(test_db_url, tmp_path, monkeypatch):
-    """The snapshot of ``v_invest_*`` that later solves and the end-of-run writer read: a failed read emptied it
-    silently.  The failure is injected only in the capture (the output writers read the same variables first)."""
-    from polar_high import Solution
-
-    original = Solution.value
-
-    def value(self, name, *a, **k):
-        if name.startswith("v_invest") and sys._getframe(1).f_code.co_name == "_run_one":
-            raise _Injected(name)
-        return original(self, name, *a, **k)
-
-    monkeypatch.setattr(Solution, "value", value)
-    with pytest.raises(_Injected):
-        run_chain_from_db(test_db_url, "network_coal_wind_battery_invest_cumulative", work_folder=tmp_path / "w")
-
-
 def test_a_failed_unscale_stops_the_solve(monkeypatch):
     """A failed Layer 2 unscale left the solution in scaled units for every writer (logged, exit 0)."""
     import logging

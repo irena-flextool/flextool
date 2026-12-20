@@ -81,7 +81,6 @@ def _write_all(steps, wf: Path, scen: str) -> tuple[Path, str]:
         scen, output_location=str(out), subdir=scen, output_config_path=str(OUTPUT_CONFIG),
         write_methods=["parquet", "csv", "excel", "spinedb"], raw_output_dir=str(wf / "output_raw"),
         flex_data=last.flex_data, solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
         flex_data_provider=last.flex_data_provider, results_db_url=db_url,
     )
     return out, db_url

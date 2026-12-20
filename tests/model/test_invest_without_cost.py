@@ -79,7 +79,7 @@ def _write_outputs(steps: dict, work: Path, monkeypatch) -> Path:
         scenario_name="i218", output_location=str(work), subdir="i218", output_config_path=OUTPUT_CONFIG,
         write_methods=["csv"], fallback_output_location=str(work), raw_output_dir=str(work / "output_raw"),
         solution=last.solution, solve_name=last.solve_name,
-        solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()],
+        flex_data=last.flex_data,
         flex_data_provider=FlexDataProvider())
     return work / "output_csv" / "i218"
 

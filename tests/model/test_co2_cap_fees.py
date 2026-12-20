@@ -215,7 +215,7 @@ def test_summary_solve_lists_the_fees(tmp_path):
             write_methods=["parquet"], fallback_output_location=str(out),
             raw_output_dir=str(tmp_path / "w" / "output_raw"), solution=last.solution, solve_name=last.solve_name,
             flex_data_provider=last.flex_data_provider or FlexDataProvider(),
-            solve_steps=[(s.solve_name, s.flex_data, s.effective_solution) for s in steps.values()])
+            flex_data=last.flex_data)
     finally:
         os.chdir(cwd)
     rows = {line.split(",")[0].strip('"'): float(line.split(",")[1]) for line in text.splitlines()

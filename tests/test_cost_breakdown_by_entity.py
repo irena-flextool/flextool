@@ -97,10 +97,6 @@ def _build_namespaces(scenario: str, test_db_url: str, workdir: Path):
         flex_data=last_step.flex_data,
         solution=last_step.solution,
         solve_name=last_step.solve_name,
-        solve_steps=[
-            (st.solve_name, st.flex_data, st.effective_solution)
-            for st in steps.values()
-        ],
         # The in-memory output path REQUIRES a Provider (empty group sets
         # must be stated by an explicit Provider, not a missing one).
         flex_data_provider=provider,
