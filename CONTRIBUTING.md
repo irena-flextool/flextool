@@ -105,6 +105,14 @@ python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_new    # after
 python tools/lp_snapshot.py compare _audit_reports/lp_base _audit_reports/lp_new
 ```
 
+A persistent "current" corpus holds the most recent plain snapshot of every fixture, outside the repository (`$FLEXTOOL_LPSNAP_CURRENT`, else `<FlexTool user cache folder>/lpsnap/current`, e.g. `~/.cache/flextool/lpsnap/current`; `--current-dir` overrides both). `snapshot --update-current` installs each fixture it ran into the corpus, replacing that fixture's old entry, so a partial snapshot keeps the corpus current for the fixtures it covers. Each fixture folder has a `provenance.json`: the commit, whether the tree was dirty (and which LP paths), the hash of the fixture JSON and the polar-high / highspy versions. `compare --against-current NEW` compares NEW's fixtures with the corpus and first prints `STALE BASE` for each entry that may not be the LP of HEAD: an LP-path commit (engine, migration, fixture patches, `json_to_db`) since its commit, uncommitted LP-path changes when it was taken, a changed fixture JSON or definition, or another library version. A difference in such a fixture may come from those, not from your change. `current` shows the corpus state (commit per entry, how many are stale); `current --install OUT` installs a plain snapshot after it was compared. Take the snapshot on a committed tree: an entry taken with uncommitted LP-path changes stays flagged.
+
+```bash
+python tools/lp_snapshot.py snapshot -j 8 _audit_reports/lp_new --fixtures base,multi_year   # after committing
+python tools/lp_snapshot.py compare --against-current --canonical _audit_reports/lp_new     # no "before" run needed
+python tools/lp_snapshot.py current --install _audit_reports/lp_new                         # then keep it as current
+```
+
 ### Shape-equivalence tests for parameters
 
 A parameter that accepts more than one shape (constant, period map, time map, period×time, stochastic) must have a test that a constant and the equivalent map produce the same model — in a single solve, a rolling solve and a stochastic solve. Most shape bugs found so far (a constant silently dropped, a map on one entity wiping another entity's value, period values lost in rolls or branch periods) would have been caught by this one test type.

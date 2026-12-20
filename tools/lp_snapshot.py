@@ -44,6 +44,13 @@ Usage::
     # constraint-family coverage of a snapshot (family -> fixtures)
     python tools/lp_snapshot.py coverage _audit_reports/lp_baseline
 
+    # the current corpus (most recent plain snapshot of every fixture)
+    python tools/lp_snapshot.py snapshot OUT --fixtures base,multi_year
+    python tools/lp_snapshot.py compare --against-current OUT [--canonical]
+    python tools/lp_snapshot.py current --install OUT   # then keep OUT as current
+    python tools/lp_snapshot.py snapshot OUT --update-current   # run + install
+    python tools/lp_snapshot.py current [-v]   # commit per entry, stale ones
+
     python tools/lp_snapshot.py list        # show the fixture set
 
 How it works
@@ -118,6 +125,23 @@ How it works
   (exit 1).  A YAML without ``bound_tag`` (an older FlexTool) has the tag
   read from its ``reasoning`` string; a missing guard verdict compares as
   ``None``.
+* Current corpus: every snapshot writes ``<fixture>/provenance.json`` (the
+  commit, whether the tree was dirty and which LP paths were, the sha256 of
+  the fixture JSON, polar-high / highspy versions; not in ``manifest.json``,
+  which Tier A compares byte for byte).  ``--update-current`` also installs
+  each fixture that succeeded into the corpus folder (``--current-dir``, else
+  ``$FLEXTOOL_LPSNAP_CURRENT``, else ``<FlexTool user cache
+  folder>/lpsnap/current``), replacing its old entry; plain mode only.
+  ``current --install OUT`` does the same for a snapshot already taken
+  (typically after comparing it with the corpus).
+  ``compare --against-current NEW`` takes the corpus as BASE, compares NEW's
+  fixtures (or ``--fixtures``) and first prints ``STALE BASE`` per entry that
+  may not be the LP of HEAD: a commit since its stored commit touched an LP
+  path (``lp_snapshot_current.LP_PATHS``), its tree had uncommitted LP-path
+  changes, its fixture JSON or definition changed, or a library version
+  differs.  A difference in a stale fixture may come from those commits, not
+  from the change at hand; the warnings do not change the exit code.
+  ``current`` shows the corpus state.  Logic in ``tools/lp_snapshot_current.py``.
 * ``coverage`` greps every ``add_cstr`` name in COVERAGE_SOURCES (plus
   the hand-resolved dynamic names in DYNAMIC_CSTR_NAMES) and reports
   which fixtures emit rows of each family; UNREACHABLE lists families no
@@ -165,6 +189,7 @@ from lp_snapshot_fixtures import (  # noqa: E402
 )
 from lp_snapshot_fixtures._common import _overlay as _overlay, _pack as _pack, _pmap as _pmap  # noqa: E402
 from lp_snapshot_fixtures._ramp_aggregation import _rp_multi_base as _rp_multi_base  # noqa: E402
+import lp_snapshot_current as current_corpus  # noqa: E402
 
 ENGINE_DIR = REPO / "flextool" / "engine"
 
@@ -511,6 +536,24 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     if bad:
         print(f"unknown dirt fixtures: {bad}", file=sys.stderr)
         return 2
+    run_mode = mode.describe() + (" autoscale-plan" if args.autoscale_plan else "")
+    if args.update_current and run_mode != "plain":
+        print("--update-current takes plain snapshots only (no work-folder mode, no --autoscale-plan)",
+              file=sys.stderr)
+        return 2
+    try:
+        state = current_corpus.tree_state(REPO)
+    except (OSError, RuntimeError) as exc:
+        if args.update_current:
+            print(f"--update-current needs the git state of the checkout: {exc}", file=sys.stderr)
+            return 2
+        print(f"no provenance.json written: {exc}", file=sys.stderr)
+        state = None
+    current = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+    if args.update_current:
+        print(f"current corpus: {current} (commit {state['commit'][:12]}"
+              f"{', DIRTY LP paths: ' + ', '.join(state['dirty_lp_paths']) if state['dirty_lp_paths'] else ''})",
+              flush=True)
     print(f"mode: {mode.describe()}", flush=True)
     t0 = time.monotonic()
     failed = []
@@ -527,9 +570,18 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
             if rc != 0:
                 failed.append(name)
                 print(f"    {tail}", flush=True)
+            elif state is not None:
+                fx = by_name[name]
+                current_corpus.write_provenance(
+                    out_root / name, current_corpus.provenance(state, REPO, fx.json, fx.scenario, fx.patch, run_mode))
+                if args.update_current:
+                    current_corpus.install(out_root / name, current)
     total = sum(1 for _ in out_root.glob("*/*.mps"))
     print(f"\n{len(fixtures)} fixtures, {total} MPS files, "
           f"{time.monotonic() - t0:.1f}s wall")
+    if args.update_current:
+        print(f"{len(fixtures) - len(failed)} fixtures installed into {current}"
+              + (" (failed ones kept their old entry)" if failed else ""))
     if failed:
         print(f"FAILED: {', '.join(sorted(failed))}", file=sys.stderr)
         return 1
@@ -787,8 +839,40 @@ def renamed_model(m: MpsModel, renames: dict[str, str], dropped: set[tuple[str, 
         {rn(r): v for r, v in m.ranges.items()}, {rn(c): v for c, v in m.bounds.items() if c in keep})
 
 
+def _print_staleness(current: Path, names: list[str]) -> None:
+    """One line per corpus entry of *names* that may not be the LP of HEAD, with the reasons."""
+    checker = current_corpus.StalenessChecker(REPO)
+    by_name = _fixture_by_name()
+    n_stale = 0
+    for name in names:
+        if not (current / name / "manifest.json").is_file():
+            continue
+        fx = by_name.get(name)
+        why = checker.warnings(current_corpus.read_provenance(current / name),
+                               None if fx is None else (fx.json, fx.scenario, fx.patch))
+        if why:
+            n_stale += 1
+            print(f"STALE BASE {name}: " + " | ".join(why))
+    print(f"current corpus {current}: {n_stale} of {len(names)} compared entries may be stale\n")
+
+
 def cmd_compare(args: argparse.Namespace) -> int:
-    base, new = Path(args.base_dir), Path(args.new_dir)
+    if args.against_current:
+        if len(args.dirs) != 1:
+            print("compare --against-current NEW takes one snapshot folder", file=sys.stderr)
+            return 2
+        base = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+        new = Path(args.dirs[0])
+        if not args.fixtures and new.is_dir():
+            # a partial NEW is compared with its own fixtures only
+            args.fixtures = ",".join(sorted(p.parent.name for p in new.glob("*/manifest.json")))
+        if base.is_dir():
+            _print_staleness(base, [n.strip() for n in args.fixtures.split(",") if n.strip()])
+    elif len(args.dirs) == 2:
+        base, new = Path(args.dirs[0]), Path(args.dirs[1])
+    else:
+        print("compare takes BASE NEW (or --against-current NEW)", file=sys.stderr)
+        return 2
     if args.name_map and not args.canonical:
         print("--name-map needs --canonical", file=sys.stderr)
         return 2
@@ -1070,6 +1154,46 @@ def cmd_coverage(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_current(args: argparse.Namespace) -> int:
+    """The corpus state: each entry's commit and staleness reasons, and the fixtures it lacks."""
+    current = Path(args.current_dir) if args.current_dir else current_corpus.default_current_dir()
+    if args.install:
+        src = Path(args.install)
+        dirs = sorted(p.parent for p in src.glob("*/provenance.json"))
+        refused = [(d.name, why) for d in dirs if (why := current_corpus.installable(d))]
+        if refused or not dirs:
+            for name, why in refused:
+                print(f"not installable: {name}: {why}", file=sys.stderr)
+            if not dirs:
+                print(f"no snapshot with provenance.json in {src}", file=sys.stderr)
+            return 2
+        for d in dirs:
+            current_corpus.install(d, current)
+        print(f"{len(dirs)} fixtures installed into {current}\n")
+    names = current_corpus.corpus_fixtures(current)
+    checker = current_corpus.StalenessChecker(REPO)
+    by_name = _fixture_by_name()
+    print(f"current corpus: {current}\nHEAD {checker.head[:12]}\n")
+    commits: dict[str, int] = defaultdict(int)
+    n_stale = 0
+    for name in names:
+        record = current_corpus.read_provenance(current / name)
+        fx = by_name.get(name)
+        why = checker.warnings(record, None if fx is None else (fx.json, fx.scenario, fx.patch))
+        commit = record["commit"][:12] if record else "?"
+        commits[commit] += 1
+        n_stale += bool(why)
+        if why or args.verbose:
+            print(f"{name:45s} {commit}  {'STALE: ' + ' | '.join(why) if why else 'current'}")
+    missing = sorted(set(by_name) - set(names))
+    print(f"\n{len(names)} entries, {n_stale} stale, {len(missing)} fixtures of the set missing")
+    for commit, n in sorted(commits.items(), key=lambda kv: -kv[1]):
+        print(f"  {n:4d} at {commit}")
+    if missing and (args.verbose or len(missing) <= 20):
+        print("missing: " + ", ".join(missing))
+    return 0
+
+
 def cmd_list(_args: argparse.Namespace) -> int:
     for f in FIXTURES:
         patch = "" if f.patch == "none" else f"  patch={f.patch}"
@@ -1084,6 +1208,8 @@ def cmd_list(_args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
+    current_dir_help = (f"current corpus folder (default: ${current_corpus.CURRENT_ENV}, else "
+                        "<FlexTool user cache folder>/lpsnap/current)")
 
     sp = sub.add_parser("snapshot", help="write named MPS per fixture")
     sp.add_argument("out_dir")
@@ -1107,11 +1233,18 @@ def main(argv: list[str] | None = None) -> int:
                     help="convert the storages that qualify with "
                          "flextool-flatten-storages before the run "
                          "(<fixture>/flatten.json is its report)")
+    sp.add_argument("--update-current", action="store_true",
+                    help="also install each fixture that succeeded into the current corpus, "
+                         "replacing its old entry (plain mode only)")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
     sp.set_defaults(func=cmd_snapshot)
 
     sp = sub.add_parser("compare", help="compare two snapshots")
-    sp.add_argument("base_dir")
-    sp.add_argument("new_dir")
+    sp.add_argument("dirs", nargs="+", metavar="DIR", help="BASE NEW, or NEW with --against-current")
+    sp.add_argument("--against-current", action="store_true",
+                    help="BASE is the current corpus; compare NEW's fixtures (or --fixtures) and "
+                         "warn per fixture whose stored entry may be stale")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
     sp.add_argument("--canonical", action="store_true",
                     help="compare up to row/column permutation, by name")
     sp.add_argument("--rtol", type=float, default=0.0,
@@ -1132,6 +1265,14 @@ def main(argv: list[str] | None = None) -> int:
     sp = sub.add_parser("coverage", help="constraint family -> fixtures")
     sp.add_argument("snapshot_dir")
     sp.set_defaults(func=cmd_coverage)
+
+    sp = sub.add_parser("current", help="state of the current corpus: commit and staleness per fixture")
+    sp.add_argument("--current-dir", default="", help=current_dir_help)
+    sp.add_argument("-v", "--verbose", action="store_true", help="also list the entries that are current")
+    sp.add_argument("--install", default="", metavar="OUT",
+                    help="first install the fixtures of snapshot OUT (plain, with provenance.json) into the "
+                         "corpus, replacing their old entries")
+    sp.set_defaults(func=cmd_current)
 
     sp = sub.add_parser("list", help="list the fixture set")
     sp.set_defaults(func=cmd_list)
