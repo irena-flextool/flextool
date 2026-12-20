@@ -66,18 +66,6 @@ def _provider_read(provider: "object | None", name: str,
     raise FileNotFoundError(f"provider has no {name!r} (the loader does not read {path})")
 
 
-def _provider_pick(provider: "object | None",
-                    *candidates: "tuple[str, Path]") -> "Path | None":
-    """Return the ``Path`` of the first ``(name, path)`` candidate whose *name* the provider has; ``None`` if
-    none.  Files on disk are ignored.
-    """
-    _require_provider(provider, "_provider_pick")
-    for name, path in candidates:
-        if provider.has(name):
-            return Path(path)
-    return None
-
-
 # ---------------------------------------------------------------------------
 # CSV-shape helpers (same three shapes as before)
 
@@ -94,44 +82,32 @@ def _read_long(path: Path, *, drop=("solve",), rename=None,
     return df
 
 
-def _read_wide_per_entity(path: Path, value_col: str = "value",
+def _read_long_per_entity(path: Path, value_col: str = "value",
                           rename=None,
                           *,
                           provider: "object | None" = None) -> pl.DataFrame:
-    """Reads a wide-per-entity CSV (header: solve, period, time, e1, e2,…)
-    OR a long CSV (header: <entity_col>, period, time, value) — the new
-    Python-preprocessed format.  In the long case the entity column is
-    whatever flextool's preprocessor wrote (node / process / commodity
-    /…); the caller's ``rename={'entity': X}`` is applied either way."""
+    """Reads a long per-entity frame (header: <entity_col>, period, time, value).  The entity column is whatever
+    the emit wrote (node / process / profile /…); the caller's ``rename={'entity': X}`` is applied."""
     df = _provider_read(provider, _provider_key(path), path)
-    if "value" in df.columns and "solve" not in df.columns:
-        # Long format from new Python preprocessing.  Entity column is
-        # the first; rename to "entity" to keep the downstream contract.
-        # Use a plain ``.rename`` (not ``rename_to_axis``) for the
-        # entity column: the entity_col may carry values that belong to
-        # a non-``e`` axis (e.g. ``profile`` → ``f``-axis names like
-        # ``wind_profile``), and casting via ``rename_to_axis`` to the
-        # synonym ``entity`` would coerce the column to the e-axis Enum
-        # — nulling every value that isn't in the entity-union vocab.
-        # The caller's ``rename={"entity": <target>}`` below performs the
-        # correct axis cast in one step.
-        entity_col = df.columns[0]
-        out = (df.rename({entity_col: "entity"})
-                 .pipe(rename_to_axis, {"period": "d", "time": "t"})
-                 .with_columns(value=pl.col(value_col).cast(pl.Float64,
-                                                            strict=False))
-                 .select("entity", "d", "t", "value"))
-        out = out.with_columns(value=pl.col("value").fill_null(0.0))
-        if rename:
-            out = out.pipe(rename_to_axis, rename)
-        return out
-    # Legacy wide-per-entity format.
-    df = df.drop("solve")
-    id_cols = ["period", "time"]
-    value_cols = [c for c in df.columns if c not in id_cols]
-    out = (df.unpivot(on=value_cols, index=id_cols, variable_name="entity",
-                      value_name=value_col)
-             .pipe(rename_to_axis, {"period": "d", "time": "t"}))
+    if "value" not in df.columns:
+        raise ValueError(f"{_provider_key(path)}: expected the long (<entity>, period, time, value) frame, "
+                         f"got columns {df.columns}")
+    # The entity column is the first; rename to "entity" to keep the downstream contract.
+    # Use a plain ``.rename`` (not ``rename_to_axis``) for the
+    # entity column: the entity_col may carry values that belong to
+    # a non-``e`` axis (e.g. ``profile`` → ``f``-axis names like
+    # ``wind_profile``), and casting via ``rename_to_axis`` to the
+    # synonym ``entity`` would coerce the column to the e-axis Enum
+    # — nulling every value that isn't in the entity-union vocab.
+    # The caller's ``rename={"entity": <target>}`` below performs the
+    # correct axis cast in one step.
+    entity_col = df.columns[0]
+    out = (df.rename({entity_col: "entity"})
+             .pipe(rename_to_axis, {"period": "d", "time": "t"})
+             .with_columns(value=pl.col(value_col).cast(pl.Float64,
+                                                        strict=False))
+             .select("entity", "d", "t", "value"))
+    out = out.with_columns(value=pl.col("value").fill_null(0.0))
     if rename:
         out = out.pipe(rename_to_axis, rename)
     return out
@@ -140,23 +116,14 @@ def _read_wide_per_entity(path: Path, value_col: str = "value",
 def _read_unitsize(path: Path,
                     *,
                     provider: "object | None" = None) -> pl.DataFrame:
-    """Read ``p_entity_unitsize.csv``.  The canonical Python-preprocessing
-    output is long-format ``(entity, value)`` in ``solve_data/``.  The
-    ``.mod`` also printf's a wide-format twin to ``input/`` (one row,
-    columns are entity names) — supported as a fallback for legacy
-    fixtures."""
+    """Read ``solve_data/p_entity_unitsize``: the long ``(entity, value)`` frame."""
     df = _provider_read(provider, _provider_key(path), path)
-    if {"entity", "value"}.issubset(df.columns):
-        return (df.pipe(rename_to_axis, {"entity": "e"})
-                  .with_columns(value=pl.col("value")
-                                          .cast(pl.Float64, strict=False))
-                  .select("e", "value"))
-    # legacy wide format: drop the first column (label "entity"/"value"),
-    # then transpose so column names become rows.
-    df = df.drop(df.columns[0])
-    return (df.transpose(include_header=True, header_name="e",
-                         column_names=["value"])
-              .with_columns(value=pl.col("value").cast(pl.Float64)))
+    if not {"entity", "value"}.issubset(df.columns):
+        raise ValueError(f"{_provider_key(path)}: expected the long (entity, value) frame, got columns {df.columns}")
+    return (df.pipe(rename_to_axis, {"entity": "e"})
+              .with_columns(value=pl.col("value")
+                                      .cast(pl.Float64, strict=False))
+              .select("e", "value"))
 
 
 def _read_capacity(all_existing_path: Path,
@@ -169,22 +136,10 @@ def _read_capacity(all_existing_path: Path,
     # Provider, so the cascade always has this key available.
     df = _provider_read(
         provider, "solve_data/p_entity_all_existing", all_existing_path)
-    if "solve" in df.columns:
-        df = df.drop("solve")
-    # Long-format variant: columns are (entity, period, value).
-    if {"entity", "period", "value"}.issubset(df.columns):
-        return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
-                  .with_columns(value=pl.col("value")
-                                        .cast(pl.Float64, strict=False)
-                                        .fill_null(0.0))
-                  .select("e", "d", "value"))
-    # Wide-format variant: columns are (period, entity1, entity2, …).
-    val_cols = [c for c in df.columns if c != "period"]
-    if df.height == 0 or not val_cols:
-        return pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
-    return (df.unpivot(on=val_cols, index=["period"], variable_name="e",
-                       value_name="value")
-              .pipe(rename_to_axis, {"period": "d"})
+    if not {"entity", "period", "value"}.issubset(df.columns):
+        raise ValueError("solve_data/p_entity_all_existing: expected the long (entity, period, value) frame, "
+                         f"got columns {df.columns}")
+    return (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
               .with_columns(value=pl.col("value")
                                     .cast(pl.Float64, strict=False)
                                     .fill_null(0.0))

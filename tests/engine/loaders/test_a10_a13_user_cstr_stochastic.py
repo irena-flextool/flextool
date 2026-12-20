@@ -52,7 +52,7 @@ def test_user_constraints_blank_shortcut_gates(tmp_path: Path):
     """Covers A10-blank_when_pss_none + A10-blank_when_constraint_sense_missing; and that no stored sense at all
     is no blank shortcut.
 
-    The two blank-shortcut paths yield the canonical ``[None]*12`` so no user-cstr family fires.  A constraint
+    The two blank-shortcut paths yield ``(None, None, None, None)`` so no user-cstr family fires.  A constraint
     without a stored ``sense`` takes the schema default (``equal``, applied to ``cdt_*`` by the DB projection), so a
     header-only ``constraint__sense`` still loads the coefficients and only leaves the ``cdt_*`` seeds empty.
     """
@@ -61,15 +61,15 @@ def test_user_constraints_blank_shortcut_gates(tmp_path: Path):
 
     # (1) pss=None: earliest gate (no disk read at all).
     out1 = _load_user_constraints(inp, pss=None, dt=dt, provider=provider_from_csv_dirs(inp))
-    # Hand-calc: pss is None -> [None]*12.
-    assert out1 == [None] * 12
+    # Hand-calc: pss is None -> four Nones.
+    assert out1 == (None, None, None, None)
 
     pss = pl.DataFrame({"p": ["p1"], "source": ["n_src"], "sink": ["n_snk"]})
 
     # (2) pss populated but constraint__sense.csv absent.
     out2 = _load_user_constraints(inp, pss=pss, dt=dt, provider=provider_from_csv_dirs(inp))
-    # Hand-calc: cs_path.exists() False -> [None]*12.
-    assert out2 == [None] * 12
+    # Hand-calc: cs_path.exists() False -> four Nones.
+    assert out2 == (None, None, None, None)
 
     # (3) constraint__sense.csv present but header-only (no stored sense): c1's flow coefficient 2 on (p1, n_src)
     # loads, matched on the source side of the one process arc; no cdt_* seed.
@@ -77,7 +77,7 @@ def test_user_constraints_blank_shortcut_gates(tmp_path: Path):
     _write(inp / "p_process_node_constraint_flow_coeff.csv",
            "process,node,constraint,p_process_node_constraint_flow_coeff\np1,n_src,c1,2.0\n")
     out3 = _load_user_constraints(inp, pss=pss, dt=dt, provider=provider_from_csv_dirs(inp))
-    flow_cstr_idx, cdt = out3[0], out3[3:6]
+    flow_cstr_idx, cdt = out3[0], out3[1:4]
     assert flow_cstr_idx is not None
     assert flow_cstr_idx.select(pl.all().cast(pl.Utf8)).rows() == [("p1", "n_src", "n_snk", "c1")]
     assert list(cdt) == [None, None, None]
@@ -97,14 +97,12 @@ def test_cdt_cross_with_dt_cardinality(tmp_path: Path):
     out = _load_user_constraints(inp, pss=pss, dt=dt, provider=provider_from_csv_dirs(inp))
     # Hand-calc: cs filtered to sense=='equal' -> 1 row (c1); cross-join
     # with 3 dt rows -> height=3.  No le/ge sense rows -> those slots None.
-    cdt_eq, cdt_le, cdt_ge = out[3], out[4], out[5]
+    _fci, cdt_eq, cdt_le, cdt_ge = out
     assert cdt_eq is not None and cdt_eq.height == 3
     assert set(cdt_eq.columns) == {"cn", "d", "t"}
     assert sorted(cdt_eq.rows()) == sorted(
         [("c1", "d1", "t1"), ("c1", "d1", "t2"), ("c1", "d2", "t1")])
     assert cdt_le is None and cdt_ge is None
-    # has_user_cstr is True once the live path runs.
-    assert out[11] is True
 
 
 def test_flow_cstr_idx_source_plus_sink_dedup(tmp_path: Path):
@@ -128,13 +126,11 @@ def test_flow_cstr_idx_source_plus_sink_dedup(tmp_path: Path):
     out = _load_user_constraints(inp, pss=pss, dt=dt, provider=provider_from_csv_dirs(inp))
     # Hand-calc: src_match -> (p1,n_x,n_y,c1,2.0); sink_match ->
     # (p1,n_x,n_y,c1,3.0); concat+group_by on (p,source,sink,c) collapses
-    # the two legs into ONE index row.  flow_cstr_coef stays None
-    # (Δ.12-drop, owned by apply_derived_b).
+    # the two legs into ONE index row (the coefficient comes from apply_derived_b).
     fci = out[0]
     assert fci is not None and fci.height == 1
     assert fci.columns == ["p", "source", "sink", "cn"]
     assert fci.row(0) == ("p1", "n_x", "n_y", "c1")
-    assert out[1] is None  # flow_cstr_coef
 
 
 def test_flow_cstr_idx_via_provider_utf8_coef_column(tmp_path: Path):
@@ -202,7 +198,7 @@ def test_flow_cstr_idx_none_when_no_match(tmp_path: Path):
     # flow_cstr_idx stays at its initial None.
     assert out[0] is None
     # cdt_eq still emitted (sense row drove it).
-    assert out[3] is not None and out[3].height == 1
+    assert out[1] is not None and out[1].height == 1
 
 
 # ====================================================================

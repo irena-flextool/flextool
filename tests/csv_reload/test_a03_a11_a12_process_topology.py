@@ -13,10 +13,9 @@ two consolidated tests cover the weakest indirect spots flagged in
     ``flow_to_n`` / ``flow_from_n`` keying + ``flow_to_commodity``
     sink-side join — one minimal CSV bundle pins all of it.
   * a 3-row ``process__source__sink__profile__profile_method.csv``
-    paired with the legacy wide-format ``pdtProfile.csv`` exercises
-    A.11's three-way method partition AND the wide-to-long unpivot in
-    ``_read_wide_per_entity`` AND the ``existing_count`` rename
-    contract.
+    paired with a long ``pdtProfile.csv`` exercises A.11's three-way
+    method partition AND ``_read_long_per_entity`` AND the
+    ``existing_count`` rename contract.
 
 The base seed (``data/work_base``) is dispatch-only with no processes.
 ``load_from_dump`` without ``db_url`` builds no DB reader (it never looks
@@ -137,16 +136,15 @@ def test_chp_2in_2out_indirect_with_zero_coef_and_nondefault_sink_coef(tiny_work
 
 # --- A.11 -----------------------------------------------------------
 
-def test_profile_method_partition_with_legacy_wide_pdtProfile(tiny_workdir):
+def test_profile_method_partition_with_long_pdtProfile(tiny_workdir):
     """Covers A11-profile_lower_and_fixed_partition (direct) +
     A11-profile_upper_method_extracts_upper_only (consolidated) +
-    A11-profile_value_long_via_wide_pdt (direct) +
+    A11-profile_value_long_pdt (direct) +
     A11-existing_count_equals_cap_pd_when_no_invest (direct).
 
     Three rows in ``process__source__sink__profile__profile_method.csv``
     with disjoint methods + profiles drive the partition; a single-(d,t)
-    legacy-wide ``pdtProfile.csv`` (with the ``solve`` column header)
-    forces the unpivot branch in ``_read_wide_per_entity``; u1's
+    long ``pdtProfile.csv`` goes through ``_read_long_per_entity``; u1's
     existing capacity (200) divided by unitsize (10) pins
     ``p_process_existing_count`` at 20.
     """
@@ -165,12 +163,10 @@ def test_profile_method_partition_with_legacy_wide_pdtProfile(tiny_workdir):
         "u1,west,heat,prof_a,upper_limit\n"
         "u1,west,heat,prof_b,lower_limit\n"
         "u1,west,heat,prof_c,fixed\n")
-    # Legacy wide-format pdtProfile (header has ``solve`` column);
-    # _read_wide_per_entity must drop ``solve`` and unpivot the three
-    # profile columns.
+    # Long pdtProfile (the emit's shape): one row per profile.
     _write(tiny_workdir, "solve_data/pdtProfile.csv",
-        "solve,period,time,prof_a,prof_b,prof_c\n"
-        "s1,p2020,t0001,0.5,0.7,0.3\n")
+        "profile,period,time,value\n"
+        "prof_a,p2020,t0001,0.5\nprof_b,p2020,t0001,0.7\nprof_c,p2020,t0001,0.3\n")
     _write(tiny_workdir, "solve_data/p_entity_unitsize.csv",
         "entity,value\nwest,1000.0\nu1,10.0\n")
     _write(tiny_workdir, "solve_data/p_entity_all_existing.csv",
@@ -195,8 +191,7 @@ def test_profile_method_partition_with_legacy_wide_pdtProfile(tiny_workdir):
         d.process_profile_fixed.sort(["p", "f"]),
         pl.DataFrame({"p": ["u1"], "source": ["west"],
                       "sink": ["heat"], "f": ["prof_c"]}))
-    # A.11 wide-to-long unpivot: 1 (d,t) x 3 profile cols -> 3 rows.
-    # Hand-calc: drop solve, unpivot {prof_a:0.5,prof_b:0.7,prof_c:0.3}.
+    # A.11 profile values: 1 (d,t) x 3 profiles -> 3 rows {prof_a:0.5,prof_b:0.7,prof_c:0.3}.
     pv = d.p_profile_value.frame.sort("f")
     assert pv["f"].to_list() == ["prof_a", "prof_b", "prof_c"]
     assert pv["value"].to_list() == pytest.approx([0.5, 0.7, 0.3], rel=1e-7)

@@ -405,11 +405,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # Start-up input nodes and their CO2 groups: before the CO2 loaders, whose arc gates they widen.
         startup = _load_startup_inputs(inp, sd, dt, proc["pss"], nb, nbp, source=db_reader, provider=provider)
         startup.update(_startup_co2_sets(inp, sd, startup["process_startup_node"], provider=provider))
-        flow_co2_p, flow_co2_p_noEff, co2c, co2pr, flow_co2_p_rem = _load_co2_price(
+        flow_co2_p, flow_co2_p_noEff, flow_co2_p_rem = _load_co2_price(
             inp, sd, proc["pss_eff"], proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
             startup_emitters=startup["startup_from_co2_priced"] is not None)
-        (g_co2_max, flow_co2_cap, flow_co2_cap_noEff, co2_max_p, g_d_capped,
+        (g_co2_max, flow_co2_cap, flow_co2_cap_noEff, g_d_capped,
          flow_co2_cap_rem) = _load_co2_cap(
             inp, sd, proc["pss_eff"], dt, pss_noEff=proc.get("pss_noEff"),
             pss=proc.get("pss"), provider=provider,
@@ -431,22 +431,19 @@ def load_flextool(source: "Path | str | FlexInputSource",
         (indir_set, indir_in, indir_out, indir_dt,
          p_source_flow_coef, p_sink_flow_coef) = _load_indirect(
              sd, proc["pss"], dt, inp, provider=provider)
-        (fc_idx, fc_coef, c_const, cdt_eq, cdt_le, cdt_ge,
-         n_inv_coef, p_inv_coef,
-         n_state_coef, n_prebuilt_coef, p_prebuilt_coef,
-         _) = _load_user_constraints(inp, proc["pss"], dt, provider=provider)
+        fc_idx, cdt_eq, cdt_le, cdt_ge = _load_user_constraints(inp, proc["pss"], dt, provider=provider)
 
-        p_up, p_lo, p_fx, prof_v, exist_cnt, avail = _load_profiles(
+        p_up, p_lo, p_fx, prof_v, exist_cnt = _load_profiles(
             inp, sd, proc["pss"], proc["unitsize"], base_cap_pd,
             provider=provider)
         # existing_count is also needed by the online/UC feature even when
         # no profile features are active; fall back to base_cap_pd directly.
         if exist_cnt is None and base_cap_pd is not None:
             exist_cnt = Param(("p", "d"), base_cap_pd.rename({"base": "value"}))
-        # availability: default to 1.0 from preprocessing — also used by UC
-        # capacity bounds; if loader didn't populate (no profile data), try
-        # to read pdtProcess_availability.csv standalone.
-        if avail is None and proc["pss"] is not None:
+        # availability: the emit's pdtProcess slice (also used by the UC capacity bounds); ``params._direct``
+        # replaces it when the DB authors one.
+        avail = None
+        if proc["pss"] is not None:
             avail_long = _slice_param(sd / "pdtProcess.csv", "process", "availability",
                                        rename_entity_to="p",
                                        provider=provider)
@@ -594,14 +591,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
             flow_from_co2_priced = flow_co2_p,
             flow_from_co2_priced_noEff = flow_co2_p_noEff,
             flow_to_co2_priced = flow_co2_p_rem,
-            p_co2_content = co2c,
-            p_co2_price = co2pr,
 
             group_co2_max_period = g_co2_max,
             flow_from_co2_capped = flow_co2_cap,
             flow_from_co2_capped_noEff = flow_co2_cap_noEff,
             flow_to_co2_capped = flow_co2_cap_rem,
-            p_co2_max_period = co2_max_p,
             group_d_co2_capped = g_d_capped,
 
             group_co2_max_total = g_co2_max_total,
@@ -627,16 +621,9 @@ def load_flextool(source: "Path | str | FlexInputSource",
             p_process_sink_conversion_flow_coeff = p_sink_flow_coef,
 
             flow_constraint_idx = fc_idx,
-            p_flow_constraint_coef = fc_coef,
-            p_constraint_constant = c_const,
             cdt_eq = cdt_eq,
             cdt_le = cdt_le,
             cdt_ge = cdt_ge,
-            p_node_constraint_invested_capacity_coeff = n_inv_coef,
-            p_process_constraint_invested_capacity_coeff = p_inv_coef,
-            p_node_constraint_state_coeff = n_state_coef,
-            p_node_constraint_prebuilt_capacity_coeff = n_prebuilt_coef,
-            p_process_constraint_prebuilt_capacity_coeff = p_prebuilt_coef,
 
             process_profile_upper = p_up,
             process_profile_lower = p_lo,

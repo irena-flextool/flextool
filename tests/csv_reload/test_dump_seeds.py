@@ -331,14 +331,14 @@ _INVEST_CAP_CSVS = {
     "e_invest_max_total.csv": "entity,value\ne1,700.0\ne2,\n",
     "e_divest_max_total.csv": "entity,value\ne1,40.0\n",
     "ed_invest_max_period.csv": "entity,period,value\ne1,p1,250.0\ne1,p2,0.0\n",
-    "ed_divest_max_period.csv": "solve,period,e1,e2\ns,p1,20.0,5.0\n",
+    "ed_divest_max_period.csv": "entity,period,value\ne1,p1,20.0\ne2,p1,5.0\n",
 }
 
 
 @pytest.mark.parametrize("gate_csv", ["ed_invest.csv", "ed_divest.csv"])
 def test_invest_caps_when_an_invest_or_divest_set_has_rows(tmp_path: Path, gate_csv: str):
     """``ed_invest`` or ``ed_divest`` with a row -> the four max caps; an empty value reads 0, zero rows stay, the
-    per-period caps read long or wide CSVs."""
+    per-period caps read the long (entity, period, value) CSVs."""
     fd = _seeds(tmp_path, {**_INVEST_CAP_CSVS, gate_csv: "entity,period\ne1,p1\n"})
     assert fd.e_invest_max_total.dims == ("e",)
     assert sorted(fd.e_invest_max_total.frame.rows()) == [("e1", 700.0), ("e2", 0.0)]

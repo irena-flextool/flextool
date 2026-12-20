@@ -135,15 +135,15 @@ inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     """``startup_emitters``: a start-up draw emits in a priced group (:func:`_startup_co2_sets`), so the price
     term stays on without an emitting arc."""
     if pss_eff is None and not startup_emitters:
-        return (None, None, None, None, None)
+        return (None, None, None)
     files = ["group_co2_price.csv", "commodity_node_co2.csv", "pdtGroup.csv"]
     if not all(_provider_has(provider, f"solve_data/{Path(f).stem}", sd / f)
                 for f in files):
-        return (None, None, None, None, None)
+        return (None, None, None)
     g_price = _provider_read(provider, "solve_data/group_co2_price",
                               sd / "group_co2_price.csv").pipe(rename_to_axis, {"group": "g"})
     if g_price.height == 0:
-        return (None, None, None, None, None)
+        return (None, None, None)
     cn_co2 = _provider_read(provider, "solve_data/commodity_node_co2",
                               sd / "commodity_node_co2.csv").pipe(rename_to_axis, {"commodity":"c","node":"n"})
     g_node = _provider_read(provider, "input/group__node",
@@ -183,18 +183,9 @@ inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # still needs the price term active — don't drop it here.
     if ((flow_from_co2_priced is None or flow_from_co2_priced.height == 0) and flow_from_co2_priced_noEff is None
             and flow_to_co2_priced is None and not startup_emitters):
-        return (None, None, None, None, None)
-    # ``p_co2_content`` is written by ``apply_direct_params_a`` on every DB path (a reader-less reload seeds it in
-    # ``_csv_reload._field_seeds``), so this slot is None.
-    co2_content = None
-    # Δ.17c Gap C: ``p_co2_price`` produced authoritatively by
-    # ``params._direct`` via ``p_co2_price_from_source`` (uses the
-    # ``_param_shapes`` resolver — full scalar / 1d_map[period] /
-    # 1d_map[time] / 2d_map[period,time] cascade with explicit allow-list).
-    # Local CSV slice dropped.
-    co2_price = None
-    return (flow_from_co2_priced, flow_from_co2_priced_noEff,
-            co2_content, co2_price, flow_to_co2_priced)
+        return (None, None, None)
+    # ``p_co2_content`` and ``p_co2_price`` come from ``params._direct`` (``apply_direct_params_a``).
+    return flow_from_co2_priced, flow_from_co2_priced_noEff, flow_to_co2_priced
 
 
 def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
@@ -207,13 +198,13 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     """``startup_emitters``: a start-up draw emits in a capped group (:func:`_startup_co2_sets`), so the cap
     rows stay on without an emitting arc."""
     if pss_eff is None and pss_noEff is None and not startup_emitters:
-        return (None, None, None, None, None, None)
+        return (None, None, None, None, None)
     p = sd / "group_co2_max_period.csv"
     if not _provider_has(provider, "solve_data/group_co2_max_period", p):
-        return (None, None, None, None, None, None)
+        return (None, None, None, None, None)
     g_max = _provider_read(provider, "solve_data/group_co2_max_period", p).pipe(rename_to_axis, {"group":"g"})
     if g_max.height == 0:
-        return (None, None, None, None, None, None)
+        return (None, None, None, None, None)
     cn_co2 = _provider_read(provider, "solve_data/commodity_node_co2",
                               sd / "commodity_node_co2.csv").pipe(rename_to_axis, {"commodity":"c","node":"n"})
     g_node = _provider_read(provider, "input/group__node",
@@ -222,7 +213,7 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                 .join(cn_co2, on="n", how="inner")
                 .select("g","c","n"))
     if gcn.height == 0:
-        return (None, None, None, None, None, None)
+        return (None, None, None, None, None)
     # Cross-axis join setup (Pattern 2): up-cast gcn.n (n axis) to ``e``
     # so the join against pss.source (e axis) is a native Enum match.
     gcn_e = gcn.with_columns(cast_dim(pl.col("n"), None, "e"))
@@ -265,16 +256,12 @@ def _load_co2_cap(inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
     # active for a removal-only group; the original emitting-flow gate is
     # kept as-is.
     if flow_from_co2_capped_eff is None and flow_from_co2_capped_noEff is None and not startup_emitters:
-        return (None, None, None, None, None, None)
-    # Δ.17c Gap C: ``p_co2_max_period`` produced authoritatively by
-    # ``params._direct`` via ``p_co2_max_period_from_source`` (uses
-    # the ``_param_shapes`` resolver — scalar / 1d_map[period] cascade
-    # with explicit allow-list).  Local pd_group.csv slice dropped.
-    co2_max_period = None
+        return (None, None, None, None, None)
+    # ``p_co2_max_period`` comes from ``params._direct`` (``p_co2_max_period_from_source``).
     # The solve's periods in dt order (a plain unique() returns them in an order that changes from run to run).
     period = dt.select("d").unique(maintain_order=True)
     return (g_max, flow_from_co2_capped_eff, flow_from_co2_capped_noEff,
-            co2_max_period, g_max.join(period, how="cross"), flow_to_co2_capped)
+            g_max.join(period, how="cross"), flow_to_co2_capped)
 
 
 def co2_capped_emitter_arcs(groups: pl.DataFrame, inp: Path, sd: Path, pss_eff: "pl.DataFrame | None",

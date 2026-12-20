@@ -218,7 +218,10 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "constraint_period_total", "p_node_constraint_capacity_coeff", "p_process_constraint_capacity_coeff",
         "p_node_constraint_retired_capacity_coeff", "p_process_constraint_retired_capacity_coeff",
         "p_node_constraint_in_construction_capacity_coeff", "p_process_constraint_in_construction_capacity_coeff",
-        "p_process_constraint_online_coeff"),
+        "p_process_constraint_online_coeff", "p_flow_constraint_coef", "p_constraint_constant",
+        "p_node_constraint_invested_capacity_coeff", "p_process_constraint_invested_capacity_coeff",
+        "p_node_constraint_state_coeff", "p_node_constraint_prebuilt_capacity_coeff",
+        "p_process_constraint_prebuilt_capacity_coeff"),
     f"{_OVERLAY} (investment cohorts, lead time, salvage, extension)": (
         "dd_forward", "ed_invest_commission", "edd_invest_commission", "edd_invest_in_construction",
         "e_construction_lead_time", "ed_divest_salvage", "ed_existing_salvage_credit", "ed_existing_replacement",
@@ -229,8 +232,11 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_ramp_speed_up_source", "p_ramp_speed_down_source"),
     f"{_OVERLAY} (minimum up / down time)": (
         "pdt_uptime_set", "pdt_downtime_set", "uptime_lookback", "downtime_lookback", "uptime_carry",
-        "downtime_carry"),
-    f"{_OVERLAY} (storage blocks)": ("dtttdt_block_lag",),
+        "downtime_carry", "p_section"),
+    f"{_OVERLAY} (storage blocks)": ("dtttdt_block_lag", "period_block", "period_block_succ", "period_block_time",
+                                     "dtttdt_block_interior"),
+    f"{_OVERLAY} (CO2 period cap, node profiles)": ("p_co2_max_period", "node_profile_upper", "node_profile_lower",
+                                                    "node_profile_fixed"),
     f"{_OVERLAY} (capacity margin, inertia, non-synchronous limits)": (
         "pdGroup_capacity_margin", "pdGroup_capacity_margin_relative", "pdGroup_penalty_capacity_margin",
         "pdtGroup_inertia_limit", "pdGroup_penalty_inertia", "pdtGroup_non_synchronous_limit",
@@ -248,9 +254,9 @@ NOT_DUMPED: dict[str, tuple[str, ...]] = {
         "p_group_retire_min_period", "p_group_invest_max_total", "p_group_invest_min_total",
         "p_group_retire_max_total", "p_group_retire_min_total", "pd_group_cumulative_max_capacity",
         "pd_group_cumulative_min_capacity", "p_group_max_cumulative_flow", "p_group_min_cumulative_flow",
-        "pd_max_cumulative_flow", "pd_min_cumulative_flow"),
+        "pd_max_cumulative_flow", "pd_min_cumulative_flow", "pdt_max_instant_flow", "pdt_min_instant_flow"),
     f"{_OVERLAY} (stochastic lineage, recourse)": ("dd_same_scenario", "pd_non_anticipativity", "d_leaf",
-                                                   "recourse_invest"),
+                                                   "recourse_invest", "dt_non_anticipativity", "period_branch_full"),
 }
 
 

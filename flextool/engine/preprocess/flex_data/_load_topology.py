@@ -19,7 +19,7 @@ from flextool.engine.preprocess.flex_data._readers import (
     _read_long,
     _read_p_flow_max,
     _read_unitsize,
-    _read_wide_per_entity,
+    _read_long_per_entity,
 )
 
 
@@ -109,7 +109,7 @@ def _load_node(sd: Path, dt: pl.DataFrame,
     # TODO(Δ.18+): retire pdtNodeInflow.csv read when ``apply_derived_a``
     # extends ``p_inflow_from_source`` to cover ``inflow_method ∈ {scale_to_*}``
     # and stochastic 3d_map shapes.
-    inflow_long = _read_wide_per_entity(sd / "pdtNodeInflow.csv",
+    inflow_long = _read_long_per_entity(sd / "pdtNodeInflow.csv",
                                           rename={"entity":"n"},
                                           provider=provider)
 
@@ -184,7 +184,7 @@ def _load_inflow_unmargined(sd: Path, *, provider=None) -> "Param | None":
     path = sd / "pdtNodeInflow_unmargined.csv"
     if not _provider_has(provider, _provider_key(path), path):
         return None
-    long = _read_wide_per_entity(path, rename={"entity": "n"}, provider=provider)
+    long = _read_long_per_entity(path, rename={"entity": "n"}, provider=provider)
     return Param(("n", "d", "t"), long.select("n", "d", "t", "value"))
 
 
@@ -321,16 +321,9 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
 
     # ``p_slope`` is produced by ``apply_derived_b.p_slope_from_source``; this provider seed is kept for
     # synthetic per-sub-solve names. The DB overlay normally wins.
-    slope_long = _read_wide_per_entity(sd / "pdtProcess_slope.csv",
+    slope_long = _read_long_per_entity(sd / "pdtProcess_slope.csv",
                                          rename={"entity":"p"},
                                          provider=provider)
-    # Δ.17c Gap C: ``p_commodity_price`` produced authoritatively by
-    # ``params._direct`` via ``p_commodity_price_from_source``
-    # (uses the ``_param_shapes`` resolver — scalar / 1d_map[period] /
-    # 1d_map[time] cascade with explicit allow-list).  Local
-    # pdtCommodity.csv slice dropped.
-    cp_long = None
-
     # flow_upper is the canonical ``p_flow_max.csv`` long-format file
     # the .mod reads via ``table data IN`` (`[process, source, sink,
     # period, time], p_flow_max~value`).
@@ -356,19 +349,8 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         unitsize = Param(("p",), unitsize_p.select("p","value")),
         flow_upper = Param(("p","source","sink","d","t"), flow_upper_psskdt),
         slope = Param(("p","d","t"), slope_long.select("p","d","t","value")),
-        # Δ.17c Gap C: ``p_commodity_price`` populated authoritatively by
-        # ``params._direct``.  The seed used to materialise a fully-
-        # zero-filled (c, d, t) Param for fixtures with no explicit price
-        # (preprocessed pdtCommodity.csv emits 0.0 rows for every cell);
-        # the model/core/ ``PROCESSES`` invariant requires the field non-None.
-        # We satisfy it with an empty Param as a placeholder; ``Sum(Where(
-        # ..., ...) * d.p_commodity_price * ...)`` joins yield no rows
-        # which is the same behaviour as zero-filled rows in the LP.
-        commodity_price = (Param(("c","d","t"), cp_long)
-                            if cp_long is not None
-                            else Param(("c","d","t"),
-                                        pl.DataFrame(schema={
-                                            "c": pl.Utf8, "d": pl.Utf8,
-                                            "t": pl.Utf8,
-                                            "value": pl.Float64}))),
+        # ``p_commodity_price`` comes from ``params._direct``; the model/core ``PROCESSES`` invariant needs the
+        # field non-None, so the seed is an empty Param (its joins give no rows, as zero prices would).
+        commodity_price = Param(("c","d","t"), pl.DataFrame(schema={
+            "c": pl.Utf8, "d": pl.Utf8, "t": pl.Utf8, "value": pl.Float64})),
     )

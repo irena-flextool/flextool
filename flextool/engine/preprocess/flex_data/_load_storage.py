@@ -90,7 +90,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     blank = dict(
         nodeState = None, nodeState_dt = None, nodeState_first_dt = None,
         p_state_upper = None, p_state_unitsize = None,
-        p_state_self_discharge = None, p_state_start = None,
         p_state_existing_capacity = None,
         storage_bind_within_timeblock = None,
         storage_bind_forward_only = None,
@@ -106,10 +105,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         dtttdt = dtttdt,
         dtttdt_forward_only = None,
         nodeStateBlock = None,
-        period_block = None,
-        period_block_succ = None,
-        period_block_time = None,
-        dtttdt_block_interior = None,
         period_block_chain = None,
         nodeState_rp = None,
         rp_base_period_set = None,
@@ -136,10 +131,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         period_branch = None,
         period_last = None,
         nodeState_last_dt = None,
-        node_profile_upper = None,
-        node_profile_lower = None,
-        node_profile_fixed = None,
-        p_node_availability = None,
     )
     ns_path = sd / "nodeState.csv"
     if not _provider_has(provider, "solve_data/nodeState", ns_path):
@@ -223,12 +214,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     else:
         state_unitsize = state_existing_capacity = state_upper = None
 
-    # Δ.12-drop: ``state_self_discharge`` (``p_state_self_discharge``) and
-    # ``state_start`` (``p_state_start``) seeds dropped — both are now
-    # produced authoritatively by ``params._direct`` via
-    # ``p_state_self_discharge_from_source`` / ``p_state_start_from_source``.
-    state_self_discharge = None
-    state_start = None
+    # ``p_state_self_discharge`` / ``p_state_start`` come from ``params._direct``.
 
     # Binding methods (sd-level, per node).
     # NOTE: the .mod attaches a (v_state[t] - v_state[t-1]) term in
@@ -439,14 +425,8 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if use_reference_value.height == 0:
             use_reference_value = None
 
-    # Δ.17c Gap C: ``p_storage_state_reference_value`` produced
-    # authoritatively by ``params._direct`` via
-    # ``p_storage_state_reference_value_from_source`` (uses the
-    # ``_param_shapes`` resolver — full scalar / 1d_map[period] /
-    # 1d_map[time] / 2d_map[period,time] cascade).  The
-    # ``use_reference_value`` consumer-side filter runs in params._direct
-    # — kept here as None so the override path takes ownership.
-    p_ssrv = None
+    # ``p_storage_state_reference_value`` comes from ``params._direct`` (which also applies the
+    # ``use_reference_value`` filter).
 
     # B1a — load ``p_storage_state_reference_price`` (n, d) from the canonical
     # ``solve_data/p_storage_state_reference_price.csv`` emitted by
@@ -489,10 +469,8 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         nsb_df_seed = _provider_read(provider, "solve_data/nodeStateBlock", nsb_path_seed)
         if nsb_df_seed.height > 0 and "node" in nsb_df_seed.columns:
             nodeStateBlock = nsb_df_seed.pipe(rename_to_axis, {"node": "n"}).select("n").unique()
-    period_block = None
-    period_block_succ = None
-    period_block_time = None
-    dtttdt_block_interior = None
+    # ``period_block`` / ``period_block_succ`` / ``period_block_time`` / ``dtttdt_block_interior`` come from
+    # ``apply_derived_e`` (``_derived._storage``) and, on a synthetic sub-solve, ``_db_overrides``.
 
     # ─── RP-blended-weights (bind_within_solve_blended_weights) sets / params ───
     # Eight per-solve frames driving the .mod's intra-period state-change
@@ -787,19 +765,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if nodeState_last_dt.height == 0:
             nodeState_last_dt = None
 
-    # Δ.17 — ``node_profile_upper`` / ``node_profile_lower`` /
-    # ``node_profile_fixed`` produced authoritatively by
-    # ``apply_projection_params`` (Γ.2 SIMPLE_PROJECTIONS).  Verified
-    # row-by-row parity across all 72 work_* fixtures with
-    # node__profile__profile_method.csv.  Seed dropped (1
-    # ``_read_csv_file`` call retired).
-    node_profile_upper_df = node_profile_lower_df = node_profile_fixed_df = None
-
-    # Δ.17c Gap C: ``p_node_availability`` produced authoritatively by
-    # ``params._direct`` via ``p_node_availability_from_source``
-    # (uses the ``_param_shapes`` resolver — full broadcast cascade with
-    # explicit allow-list).  Local pdtNode.csv slice dropped.
-    p_node_avail = None
+    # ``node_profile_*`` come from ``apply_projection_params``, ``p_node_availability`` from ``params._direct``.
 
     return dict(
         nodeState = nodeState,
@@ -809,8 +775,6 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         nodeState_first_dt = first_dt,
         p_state_upper = state_upper,
         p_state_unitsize = state_unitsize,
-        p_state_self_discharge = state_self_discharge,
-        p_state_start = state_start,
         p_state_existing_capacity = state_existing_capacity,
         storage_bind_within_timeblock = binding_within_timeblock,
         storage_bind_forward_only = binding_forward_only,
@@ -833,17 +797,12 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         rp_storage_window = rp_storage_window,
         storage_roll_end = roll_end,
         storage_use_reference_value = use_reference_value,
-        p_storage_state_reference_value = p_ssrv,
         p_storage_state_reference_price = p_storage_state_reference_price,
         dtttdt = dtttdt,
         dtttdt_forward_only = dtttdt_forward_only_df,
         dtttdt_within_solve = dtttdt_within_solve_df,
         dtttdt_within_period = dtttdt_within_period_df,
         nodeStateBlock = nodeStateBlock,
-        period_block = period_block,
-        period_block_succ = period_block_succ,
-        period_block_time = period_block_time,
-        dtttdt_block_interior = dtttdt_block_interior,
         period_block_chain = period_block_chain,
         nodeState_rp = nodeState_rp,
         rp_base_period_set = rp_base_period_set,
@@ -870,8 +829,4 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         period_branch = period_branch,
         period_last = period_last_df,
         nodeState_last_dt = nodeState_last_dt,
-        node_profile_upper = node_profile_upper_df,
-        node_profile_lower = node_profile_lower_df,
-        node_profile_fixed = node_profile_fixed_df,
-        p_node_availability = p_node_avail,
     )
