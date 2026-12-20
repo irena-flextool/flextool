@@ -850,7 +850,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         # at the SAME overlay point the subproblems used
         # (:meth:`_BendersMaster.native_cost_at`), so the UB is scored at one
         # consistent feasible primal — a valid L-shaped feasible-point bound.
-        # With polar-high >= 3.10.0 every in-out UB is scored this way (a
+        # Every in-out UB is scored this way (a
         # coupling connection's flow / online / startup cost also makes the
         # master's cost flow-dependent), and a coupling column shared by an
         # exporter and an importer region is pinned at one value in both.

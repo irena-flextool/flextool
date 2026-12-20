@@ -712,7 +712,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                 source.db_url, source.scenario, logger=logger
             )
         raise NotImplementedError(
-            f"SolveConfig.load_from_source does not yet support "
+            f"SolveConfig.load_from_source does not support "
             f"{type(source).__name__!r} sources.  Use load_from_db / "
             f"load_from_db_url with a Spine DB."
         )

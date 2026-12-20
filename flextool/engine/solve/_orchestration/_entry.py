@@ -434,23 +434,20 @@ def _run_chain_from_db(
     # solve loop selects one.  See ``specs/flextool-multi-solver-handoff.md``
     # Step 4b.  Cached at module level so repeat cascade runs don't
     # re-probe.
-    try:
-        from flextool.engine.solve._solver_dispatch import (
-            probe_solver_licenses,
-        )
-        statuses = probe_solver_licenses()
-        # HiGHS is an open-source dependency that's always present and
-        # always usable -- nothing to opt in to.  Drop it from the
-        # "Available solvers" line so it only reports the commercial
-        # adapters whose installation status actually varies.
-        statuses = {n: s for n, s in (statuses or {}).items() if n != "highs"}
-        if statuses:
-            formatted = ", ".join(f"{n}={s}" for n, s in statuses.items())
-            # Trailing blank line so the mem-checkpoint table that
-            # follows visually separates from the header block.
-            logger.info("Solvers: %s\n", formatted)
-    except ImportError:  # pragma: no cover — older polar_high without dispatch
-        pass
+    from flextool.engine.solve._solver_dispatch import (
+        probe_solver_licenses,
+    )
+    statuses = probe_solver_licenses()
+    # HiGHS is an open-source dependency that's always present and
+    # always usable -- nothing to opt in to.  Drop it from the
+    # "Available solvers" line so it only reports the commercial
+    # adapters whose installation status actually varies.
+    statuses = {n: s for n, s in (statuses or {}).items() if n != "highs"}
+    if statuses:
+        formatted = ", ".join(f"{n}={s}" for n, s in statuses.items())
+        # Trailing blank line so the mem-checkpoint table that
+        # follows visually separates from the header block.
+        logger.info("Solvers: %s\n", formatted)
 
     db_url = str(input_db_url)
     if "://" not in db_url:

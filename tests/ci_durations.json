@@ -458,7 +458,6 @@
  "tests/engine/test_profile_cluster.py": 251.0,
  "tests/engine/test_profile_dump_period_tiers.py": 6.0,
  "tests/engine/test_provider_carrier_round_trip.py": 0.1,
- "tests/engine/test_provider_lifetime.py": 0.1,
  "tests/engine/test_pss_canonical.py": 33.5,
  "tests/engine/test_ramp_cost.py": 103.0,
  "tests/engine/test_ramp_limit_sets_authoritative.py": 2.0,

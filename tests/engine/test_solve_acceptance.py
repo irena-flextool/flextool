@@ -266,7 +266,7 @@ def test_no_diagnostics_rejected_honestly() -> None:
 
 
 def test_missing_solve_diagnostics_method_degrades_not_crashes() -> None:
-    """A polar-high too old to expose ``solve_diagnostics`` must degrade to the
+    """A result object without ``solve_diagnostics`` (a solver shim's stand-in) must degrade to the
     honest 'cannot diagnose → reject' path, never AttributeError the cascade."""
 
     class _OldSolution:

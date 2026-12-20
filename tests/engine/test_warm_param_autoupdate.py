@@ -2,7 +2,7 @@
 
 Targeted tests for the :meth:`polar_high.WarmProblem.declare_mutable` /
 :meth:`update_param` plumbing introduced for handoff #2.  The wider
-``run_chain``-level equivalence tests live in
+``run_chain_from_db``-level equivalence tests live in
 ``test_warm_chain_runner.py`` — these verify the engine-level
 primitives with synthetic LPs where:
 

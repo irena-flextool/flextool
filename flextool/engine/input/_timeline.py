@@ -288,7 +288,7 @@ class TimelineConfig:
                 source.db_url, source.scenario, logger=logger
             )
         raise NotImplementedError(
-            f"TimelineConfig.load_from_source does not yet support "
+            f"TimelineConfig.load_from_source does not support "
             f"{type(source).__name__!r} sources.  Use load_from_db / "
             f"load_from_db_url with a Spine DB."
         )

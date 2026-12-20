@@ -1,4 +1,4 @@
-"""Diagnostic for drop-levels uniqueness through ``run_chain`` +
+"""Diagnostic for drop-levels uniqueness through ``run_chain_from_db`` +
 ``apply_handoff``.
 
 Mirrors flextool's ``test_drop_levels_rolling.py`` (a regression test

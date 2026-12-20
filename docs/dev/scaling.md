@@ -33,8 +33,7 @@ Both readouts (the Layer 1 ranges and the Layer 2 magnitude buckets)
 are **memory-bounded**. Rather than materialise the whole coefficient
 product just to read a statistic, they walk the constraint / column
 spine in fixed row-batches — only one batch's coefficients are ever
-held in memory at once. This requires `polar-high >= 2.4.0`, which
-FlexTool now depends on; on the large RETO-Africa DES scenario it cuts
+held in memory at once. On the large RETO-Africa DES scenario this cuts
 the autoscale peak working set roughly in half. There is no longer a
 size cap that skips very large families: every family's coefficients are
 read and folded into the scaling decision, so no family is silently

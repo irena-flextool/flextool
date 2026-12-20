@@ -547,8 +547,8 @@ class _BendersMaster:
         flows are coupling flows, so the master's own cost (penalty slack,
         storage terms, the unit's fuel and variable costs) is a genuine
         function of the coupling flow.  The flag does not cover a coupling connection's own
-        flow / online / startup cost, which also depends on the flows; with
-        polar-high >= 3.10.0 that does not matter, because the in-out upper
+        flow / online / startup cost, which also depends on the flows; that
+        does not matter, because the in-out upper
         bound then always reads the cost at the overlay point via
         :meth:`native_cost_at` (this master implements it)."""
         return bool(self._master_hosted_nodes or self._master_units)
