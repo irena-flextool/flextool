@@ -24,7 +24,7 @@ import polars as pl
 from polar_high import Param, Sum, Where
 from polar_high.engine import Expr
 
-from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned, utf8_select
+from flextool.engine.input._axis_enums import align_join_dtypes, frame_of, join_aligned, utf8_select
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.preprocess._provider_io import _provider_get
@@ -399,7 +399,7 @@ def capacity_margin_unit_arcs(d) -> pl.DataFrame | None:
         inputs = inputs.join(zero_in, on=["p", "source"], how="anti")
         uncapped_arcs = out.join(uncapped, on=["p", "source", "sink"], how="semi").select("g", "p", "source", "sink")
     state = _names(getattr(d, "nodeState", None), "n")
-    share = utf8_select(_param_frame(getattr(d, "p_process_source_input_share_max", None)), ("p", "source"))
+    share = utf8_select(frame_of(getattr(d, "p_process_source_input_share_max", None)), ("p", "source"))
     shares = inputs.with_columns(share=pl.lit(1.0))
     if share is not None:
         values = getattr(d, "p_process_source_input_share_max").frame
@@ -483,12 +483,12 @@ def _lossy_internal_units(d, nodes: pl.DataFrame, pss: pl.DataFrame,
     cand = cand.join(outside, on=["g", "p"], how="anti")
     if cand.height == 0:
         return None
-    slope = _param_frame(getattr(d, "p_slope", None))
+    slope = frame_of(getattr(d, "p_slope", None))
     if slope is None or slope.height == 0:
         return None
     full = slope.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8),
                         pl.col("value").cast(pl.Float64).alias("slope"))
-    section = _param_frame(getattr(d, "p_section", None))
+    section = frame_of(getattr(d, "p_section", None))
     if section is not None and section.height > 0:
         full = (full.join(section.select(pl.col("p").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                                          pl.col("t").cast(pl.Utf8), pl.col("value").cast(pl.Float64).alias("sec")),
@@ -563,10 +563,6 @@ def capacity_margin_storage_slack_nodes(d) -> pl.DataFrame | None:
     return out if out.height > 0 else None
 
 
-def _param_frame(param) -> "pl.DataFrame | None":
-    return None if param is None else param.frame
-
-
 def resolve_capacity_margin(d) -> None:
     """The margin of the ``relative_of_peak_demand`` groups into ``pdGroup_capacity_margin`` [MW]:
 
@@ -581,10 +577,10 @@ def resolve_capacity_margin(d) -> None:
     :func:`capacity_margin_rows`), whatever the peak.  Idempotent: a group's rows are replaced, not added to.  A roll
     has no capacity margin (:func:`_capacity_margin_periods`): nothing is resolved and nothing is warned.
     """
-    share = _param_frame(getattr(d, "pdGroup_capacity_margin_relative", None))
+    share = frame_of(getattr(d, "pdGroup_capacity_margin_relative", None))
     if share is None or share.height == 0 or getattr(d, "solve_is_rolling", False):
         return
-    peak = _param_frame(getattr(d, "pdGroup_peak_demand", None))
+    peak = frame_of(getattr(d, "pdGroup_peak_demand", None))
     share_u = share.select(pl.col("g").cast(pl.Utf8), pl.col("d").cast(pl.Utf8),
                            pl.col("value").cast(pl.Float64).alias("share"))
     if peak is None:
@@ -609,7 +605,7 @@ def resolve_capacity_margin(d) -> None:
                                   .otherwise(pl.col("share") * pl.col("peak")))
               .filter(pl.col("value") != 0.0).select("g", "d", "value"))
     groups = sorted(set(share_u["g"].to_list()))
-    current = _param_frame(getattr(d, "pdGroup_capacity_margin", None))
+    current = frame_of(getattr(d, "pdGroup_capacity_margin", None))
     if current is not None:
         g_dtype, d_dtype = current.schema["g"], current.schema["d"]
         keep = current.filter(~pl.col("g").cast(pl.Utf8).is_in(groups))
@@ -779,7 +775,7 @@ def _slack_energy_term(b: _Build, dt_inv: pl.DataFrame) -> "Expr | None":
     gs = _capacity_margin_slack_pairs(b.d)
     if e is None or gs is None:
         return None
-    sd = _param_frame(b.d.p_step_duration)
+    sd = frame_of(b.d.p_step_duration)
     inv_dt = (sd.join(dt_inv.select("d", "t"), on=["d", "t"], how="semi")
               .with_columns(value=1.0 / pl.col("value")).select("d", "t", "value"))
     return Sum(Where(e, gs) * Param(("d", "t"), inv_dt), over=("n",))
@@ -893,7 +889,7 @@ def _counted_coefficient(d, arcs: pl.DataFrame, dt_inv: pl.DataFrame, prof_val: 
         base = base.with_columns(av=pl.lit(1.0))
     coef = getattr(d, "p_arc_max_cap_coef", None)
     if coef is not None:
-        cf = _param_frame(coef)
+        cf = frame_of(coef)
         base = (base.join(cf.select(pl.col("p").cast(pl.Utf8).alias("_p"), pl.col("source").cast(pl.Utf8).alias("_s"),
                                     pl.col("sink").cast(pl.Utf8).alias("_k"), pl.col("value").alias("c")),
                           on=["_p", "_s", "_k"], how="left")
@@ -907,7 +903,7 @@ def _counted_coefficient(d, arcs: pl.DataFrame, dt_inv: pl.DataFrame, prof_val: 
     if vre.height > 0:
         if prof_val is None:
             raise ValueError("capacityMargin: profile-limited arcs without p_profile_value")
-        pf = _param_frame(prof_val)
+        pf = frame_of(prof_val)
         vre = (vre.join(pf.select(pl.col("f").cast(pl.Utf8).alias("_f"), pl.col("d").cast(pl.Utf8).alias("_d"),
                                   pl.col("t").cast(pl.Utf8).alias("_t"), pl.col("value").alias("prof")),
                         on=["_f", "_d", "_t"], how="inner")

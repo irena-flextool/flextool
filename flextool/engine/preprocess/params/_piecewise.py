@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
+from flextool.engine.input._axis_enums import frame_of
 from flextool.engine.input._solve_state import FlexToolConfigError
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ def _names(frame, col: str = "p") -> set[str]:
     """The ``col`` values of a set frame (or a Param's frame) as Utf8; empty for None."""
     if frame is None:
         return set()
-    f = frame.frame if isinstance(frame, Param) else frame
+    f = frame_of(frame)
     if f.height == 0 or col not in f.columns:
         return set()
     return set(f.get_column(col).cast(pl.Utf8).to_list())
@@ -400,12 +401,6 @@ def _set_sections(flex_data, values: pl.DataFrame, rising: set[str]) -> None:
 _ARC = ("p", "source", "sink")
 
 
-def _frame_of(x) -> "pl.DataFrame | None":
-    if x is None:
-        return None
-    return x.frame if isinstance(x, Param) else x
-
-
 def _arc_map(remap: pl.DataFrame) -> pl.DataFrame:
     """``(__p, __source, __sink, __to_source, __to_sink)`` Utf8: each remapped unit's input arc ``(p, s, p)`` and
     its output arc ``(p, p, o)``."""
@@ -476,10 +471,10 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
         src_name, sink_name = (f"process_source_sink_ramp_limit_source_{dir_}",
                                f"process_source_sink_ramp_limit_sink_{dir_}")
         src_speed_name, sink_speed_name = f"p_ramp_speed_{dir_}_source", f"p_ramp_speed_{dir_}_sink"
-        src_set, sink_set = _frame_of(getattr(fd, src_name)), _frame_of(getattr(fd, sink_name))
+        src_set, sink_set = frame_of(getattr(fd, src_name)), frame_of(getattr(fd, sink_name))
         rest, moved = _move_arcs(src_set, remap, sink_set)
         src_speed = getattr(fd, src_speed_name)
-        sf = _frame_of(src_speed)
+        sf = frame_of(src_speed)
         if sf is not None and sf.height > 0:
             # The input's speed rows of the remapped units: moved to the output (below), the rest dropped.
             mine = sf.with_columns(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("source").cast(pl.Utf8)
@@ -508,7 +503,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
             raise ValueError(f"piecewise_linear: a ramp-limited input arc without a {src_speed_name} row: "
                              f"{speeds.filter(pl.col('__in').is_null()).rows()}.")
         sink_speed = getattr(fd, sink_speed_name)
-        kf = _frame_of(sink_speed)
+        kf = frame_of(sink_speed)
         if kf is not None and kf.height > 0:
             old = kf.select(pl.col("p").cast(pl.Utf8).alias("__p"), pl.col("sink").cast(pl.Utf8).alias("__o"),
                             pl.col("value").cast(pl.Float64).alias("__out"))
@@ -536,7 +531,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
 
     # Ramp cost.
     cost = getattr(fd, "p_ramp_cost_arc", None)
-    cf = _frame_of(cost)
+    cf = frame_of(cost)
     if cf is not None and cf.height > 0:
         rest, moved = _move_arcs(cf, remap)
         if moved.height > 0:
@@ -545,21 +540,21 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
                       .sort(list(_ARC)))
             fd.p_ramp_cost_arc = Param(cost.dims, summed.select(cf.columns), name=cost.name)
             arcs = summed.filter(pl.col("value") > 0.0).select(_ARC)
-            rc = _frame_of(getattr(fd, "process_source_sink_ramp_cost", None))
+            rc = frame_of(getattr(fd, "process_source_sink_ramp_cost", None))
             if rc is not None and rc.width > 0:
                 arcs = arcs.with_columns(pl.col(c).cast(rc.schema[c]) for c in _ARC)
             fd.process_source_sink_ramp_cost = _none_if_empty(arcs)
 
     # Profiles.
     for name in ("process_profile_upper", "process_profile_lower", "process_profile_fixed"):
-        prof = _frame_of(getattr(fd, name))
+        prof = frame_of(getattr(fd, name))
         rest, moved = _move_arcs(prof, remap)
         if moved.height > 0:
             setattr(fd, name, _union(rest, moved, [*_ARC, "f"]))
 
     # User-constraint flow coefficients.
     coef = getattr(fd, "p_flow_constraint_coef", None)
-    kf = _frame_of(coef)
+    kf = frame_of(coef)
     if kf is not None and kf.height > 0:
         rest, moved = _move_arcs(kf, remap)
         if moved.height > 0:
@@ -567,7 +562,7 @@ def remap_input_items(flex_data, remap: pl.DataFrame) -> None:
                       .group_by([*_ARC, "cn"], maintain_order=True).agg(pl.col("value").sum())
                       .sort([*_ARC, "cn"]))
             fd.p_flow_constraint_coef = Param(coef.dims, summed.select(kf.columns), name=coef.name)
-    idx = _frame_of(getattr(fd, "flow_constraint_idx", None))
+    idx = frame_of(getattr(fd, "flow_constraint_idx", None))
     rest, moved = _move_arcs(idx, remap)
     if moved.height > 0:
         fd.flow_constraint_idx = _union(rest, moved, [*_ARC, "cn"])

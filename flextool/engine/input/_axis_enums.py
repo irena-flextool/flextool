@@ -28,6 +28,7 @@ import dataclasses
 from typing import TYPE_CHECKING
 
 import polars as pl
+from polar_high import Param
 
 if TYPE_CHECKING:
     # Avoid a circular import at module-load time — FlexData lives in
@@ -414,6 +415,15 @@ def keys_utf8(frame: "pl.DataFrame | pl.LazyFrame", cols=None) -> "pl.DataFrame 
     return frame.with_columns(pl.col(c).cast(pl.Utf8) for c in cols)
 
 
+def frame_of(x: "Param | pl.DataFrame | None", *, nonempty: bool = False) -> "pl.DataFrame | None":
+    """The rows of a Param (its ``frame``) or of a frame given as is; None stays None, and with ``nonempty`` an
+    empty frame is None too."""
+    if x is None:
+        return None
+    f = x.frame if isinstance(x, Param) else x
+    return None if nonempty and f.height == 0 else f
+
+
 def non_value_utf8(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
     """``frame`` with every column but ``value`` cast to Utf8 (a numeric non-value column too); None stays None."""
     if frame is None:
@@ -689,9 +699,6 @@ def cast_value_axes(value, enums: dict[str, pl.Enum], *, strict: bool = False,
     so callers can protect name-collides-axis-but-different-vocabulary
     columns from being nulled on cast.
     """
-    # Late import to avoid circular dependency.
-    from polar_high import Param
-
     if value is None:
         return value
     if isinstance(value, Param):
@@ -763,8 +770,6 @@ def cast_flexdata_axes(flex_data: "FlexData",
     name-collides-but-different-vocabulary label columns (``b`` / ``r``)
     are left untouched — see that constant for the full rationale.
     """
-    from polar_high import Param
-
     for f in dataclasses.fields(flex_data):
         val = getattr(flex_data, f.name, None)
         if val is None:

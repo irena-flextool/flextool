@@ -48,7 +48,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import keys_utf8
+from flextool.engine.input._axis_enums import frame_of, keys_utf8
 
 if TYPE_CHECKING:
     from flextool.engine.preprocess.flex_data._container import FlexData
@@ -59,10 +59,6 @@ _ARC = ["p", "source", "sink"]
 _FLOW = [*_ARC, "d", "t"]
 _ONLINE = ["p", "d", "t"]
 _RESERVE = ["p", "r", "ud", "n", "d", "t"]
-
-
-def _rows(param: "Param | None") -> "pl.DataFrame | None":
-    return None if param is None or param.frame.height == 0 else param.frame
 
 
 def _set(frame: "pl.DataFrame | None") -> "pl.DataFrame | None":
@@ -454,8 +450,8 @@ def market_fixes_yield_to_stage_data(fd: "FlexData", roll: str, stage: str,
     {"flow": [process, source, sink, period, step], "online": [process, period, step]}}`` (``RealizedTimeline.lower``;
     ``RealizedTimeline.release``: the storage fixes released for the rest of their window, at their first released step),
     ``None`` when nothing is lowered or released.  A cell released below a profile floor is in neither (the next roll judges it again)."""
-    flow0, online0 = _rows(getattr(fd, "p_fix_flow", None)), _rows(getattr(fd, "p_fix_online", None))
-    reserve0 = _rows(getattr(fd, "p_fix_reserve", None))
+    flow0, online0 = frame_of(getattr(fd, "p_fix_flow", None), nonempty=True), frame_of(getattr(fd, "p_fix_online", None), nonempty=True)
+    reserve0 = frame_of(getattr(fd, "p_fix_reserve", None), nonempty=True)
     if flow0 is None and online0 is None and reserve0 is None:
         return None
     log = _Lowering()
@@ -509,7 +505,7 @@ def market_min_time_rows_between_fixes(fd: "FlexData") -> None:
     at the online predecessor of each of them (``dt_ramp_link``, ``dt_online_wrap``; a carried or free start is a
     known value): the row's start-ups / shut-downs follow from fixed values only.  A row where a fixed step meets a
     free step stays."""
-    fixed = _rows(getattr(fd, "p_fix_online", None))
+    fixed = frame_of(getattr(fd, "p_fix_online", None), nonempty=True)
     if fixed is None:
         return
     fixed = keys_utf8(fixed.select(_ONLINE)).with_columns(__fixed=pl.lit(True))

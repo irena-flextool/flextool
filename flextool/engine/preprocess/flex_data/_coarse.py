@@ -8,7 +8,7 @@ import polars as pl
 from polar_high import Param
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData, structural_group_node
-from flextool.engine.input._axis_enums import utf8_select
+from flextool.engine.input._axis_enums import frame_of, utf8_select
 
 
 def _realized_steps(sd: Path, flex_data: "FlexData", *, provider: "object | None" = None) -> "pl.DataFrame | None":
@@ -74,10 +74,6 @@ def coarse_process_exclusions(flex_data: "FlexData") -> dict[str, str]:
     return out
 
 
-def _param_frame(param: "Param | None") -> "pl.DataFrame | None":
-    return None if param is None else param.frame
-
-
 def coarse_process_reasons(flex_data: "FlexData", steps: pl.DataFrame) -> dict[str, list[str]]:
     """Coarse process -> why its results can differ from flows at the solve's step (the behaviour notice).
 
@@ -108,7 +104,7 @@ def coarse_process_reasons(flex_data: "FlexData", steps: pl.DataFrame) -> dict[s
     cost: set[str] = set()
     for param, keys in ((d.p_pssdt_varCost, ("p", "source", "sink")), (d.p_pdt_varCost_source, ("p", "source")),
                         (d.p_pdt_varCost_sink, ("p", "sink")), (d.p_pdt_varCost_process, ("p",))):
-        cost |= varies(_param_frame(param), steps, keys)
+        cost |= varies(frame_of(param), steps, keys)
     add(cost, "its variable cost varies within a coarse step")
     price: set[str] = set()
     for pairs, param, key in ((d.flow_from_commodity_eff, d.p_commodity_price, "c"),
@@ -116,16 +112,16 @@ def coarse_process_reasons(flex_data: "FlexData", steps: pl.DataFrame) -> dict[s
                               (d.flow_to_commodity, d.p_commodity_price, "c"),
                               (d.flow_from_co2_priced, d.p_co2_price, "g"),
                               (getattr(d, "flow_to_co2_priced", None), d.p_co2_price, "g")):
-        frame = _param_frame(param)
+        frame = frame_of(param)
         if pairs is None or pairs.height == 0 or frame is None or key not in pairs.columns:
             continue
         by_p = (pairs.select(pl.col("p").cast(pl.Utf8), pl.col(key).cast(pl.Utf8)).unique()
                 .join(frame.with_columns(pl.col(key).cast(pl.Utf8)), on=key, how="inner"))
         price |= varies(by_p, steps, ("p", key))
     add(price, "the price of a commodity or CO2 it buys or sells varies within a coarse step")
-    add(varies(_param_frame(d.p_slope), steps, ("p",)), "its efficiency varies within a coarse step")
-    limits: dict[str, int] = {p: 1 for p in varies(_param_frame(d.p_process_availability), steps, ("p",))}
-    profile = _param_frame(d.p_profile_value)
+    add(varies(frame_of(d.p_slope), steps, ("p",)), "its efficiency varies within a coarse step")
+    limits: dict[str, int] = {p: 1 for p in varies(frame_of(d.p_process_availability), steps, ("p",))}
+    profile = frame_of(d.p_profile_value)
     for idx in (d.process_profile_upper, d.process_profile_lower, d.process_profile_fixed):
         if idx is None or idx.height == 0 or profile is None:
             continue
@@ -147,14 +143,14 @@ def coarse_process_reasons(flex_data: "FlexData", steps: pl.DataFrame) -> dict[s
     add((_frame_values(getattr(d, "pdt_uptime_set", None), "p") | _frame_values(getattr(d, "pdt_downtime_set", None),
                                                                                "p")) & coarse,
         "its minimum up / down time counts whole coarse steps")
-    add(varies(_param_frame(getattr(d, "p_min_load", None)), steps, ("p",))
+    add(varies(frame_of(getattr(d, "p_min_load", None)), steps, ("p",))
         & _frame_values(getattr(d, "process_minload", None), "p") & _frame_values(d.process_online, "p"),
         "its minimum load varies within a coarse step")
     add(ramp & _frame_values(d.process_online, "p") & coarse,
         "its start-up / shut-down capacity reduction uses the coarse step")
     reserve = _frame_values(getattr(d, "prundt", None), "p") & coarse
     add(reserve, "it holds one reserve per coarse step (the requirement is checked at every time step)")
-    headroom = varies(_param_frame(d.p_process_availability), steps, ("p",))
+    headroom = varies(frame_of(d.p_process_availability), steps, ("p",))
     for idx in (d.process_profile_upper, d.process_profile_lower, d.process_profile_fixed):
         if idx is None or idx.height == 0 or profile is None:
             continue
@@ -185,7 +181,7 @@ def _spread_keys(part: pl.DataFrame, frame: "pl.DataFrame | None", key: str) -> 
 
 def _node_param_by_group(gn: "pl.DataFrame | None", param: "Param | None") -> "pl.DataFrame | None":
     """``(g, n, d, t, value)`` (Utf8 keys) of a node parameter ``(n, d, t)`` at the nodes of each group."""
-    frame = _param_frame(param)
+    frame = frame_of(param)
     if gn is None or frame is None or not {"n", "d", "t"}.issubset(frame.columns):
         return None
     f = frame.select(*(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")), pl.col("value").cast(pl.Float64))
@@ -196,7 +192,7 @@ def _time_varying_groups(part: pl.DataFrame, param: "Param | None") -> set[str]:
     """The groups of ``part`` ``(g, d, b_first, t)`` whose group limit ``param`` (authored dims ⊆ ``(g, d, t)``)
     takes more than one value within a coarse step; a limit without a time axis never does.  A time step the
     limit leaves out (a dropped zero) is not counted."""
-    cap = _param_frame(param)
+    cap = frame_of(param)
     if cap is None or "t" not in cap.columns:
         return set()
     keys = [c for c in ("g", "d", "t") if c in cap.columns]
@@ -239,7 +235,7 @@ def _row_rule_reasons(flex_data: "FlexData", coarse: set[str]) -> list[tuple[str
                 ~pl.col("n").is_in(sorted(_frame_values(getattr(d, "nodeState", None), "n"))))
             varying |= _spread_keys(part, _node_param_by_group(nodes, getattr(d, "pdtNodeInflow_per_step", None)),
                                     "g")
-            profile = _param_frame(d.p_profile_value)
+            profile = frame_of(d.p_profile_value)
             pss = utf8_select(d.process_source_sink, ("p", "source", "sink"))
             if nodes is not None and profile is not None and pss is not None:
                 for idx in (d.process_profile_upper, d.process_profile_fixed):
@@ -379,7 +375,7 @@ def coarse_pin_varies(flex_data: "FlexData", steps: pl.DataFrame) -> set[str]:
     for name, keys in (("p_fix_online", ("p",)), ("p_fix_flow", ("p", "source", "sink")),
                        ("p_fix_reserve", ("p", "r", "ud", "n")), ("reserve_released_dt", ("p", "r", "ud", "n"))):
         pin = (_released_awards(flex_data) if name == "reserve_released_dt"
-               else _param_frame(getattr(flex_data, name, None)))
+               else frame_of(getattr(flex_data, name, None)))
         if pin is None or pin.height == 0:
             continue
         pins = pin.select(*(pl.col(c).cast(pl.Utf8) for c in (*keys, "d", "t")), pl.col("value").cast(pl.Float64))
@@ -545,18 +541,18 @@ def coarse_row_members(flex_data: "FlexData", family: str) -> pl.DataFrame:
                 at = at.join(inside, on=["p", "g"], how="anti")
             procs(at)
     elif family == "instant_flow":
-        gs = (_frame_values(_param_frame(getattr(d, "pdt_max_instant_flow", None)), "g")
-              | _frame_values(_param_frame(getattr(d, "pdt_min_instant_flow", None)), "g"))
+        gs = (_frame_values(frame_of(getattr(d, "pdt_max_instant_flow", None)), "g")
+              | _frame_values(frame_of(getattr(d, "pdt_min_instant_flow", None)), "g"))
         gpn = utf8_select(getattr(d, "group_process_node", None), ("g", "p"))
         if gpn is None or not gs:
             return empty
         procs(gpn.filter(pl.col("g").is_in(sorted(gs))))
     elif family == "user_constraint":
         procs(utf8_select(getattr(d, "flow_constraint_idx", None), ("cn", "p")))
-        online = utf8_select(_param_frame(getattr(d, "p_process_constraint_online_coeff", None)), ("cn", "p"))
+        online = utf8_select(frame_of(getattr(d, "p_process_constraint_online_coeff", None)), ("cn", "p"))
         if online is not None and pss is not None:
             procs(online.join(pss.select("p").unique(), on="p", how="semi"))
-        state = utf8_select(_param_frame(getattr(d, "p_node_constraint_state_coeff", None)), ("cn", "n"))
+        state = utf8_select(frame_of(getattr(d, "p_node_constraint_state_coeff", None)), ("cn", "n"))
         if state is not None:
             parts.append(state.select("cn", kind=pl.lit("n"), e=pl.col("n")))
     else:
