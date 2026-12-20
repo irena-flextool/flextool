@@ -12,8 +12,9 @@ level for a warning, INFO for a note), so the console, the run log and the run r
 stores the code and the number of cases with the line) all get them.  The full list of names, and the
 per-name *details*, go to the same logger at DEBUG level (a ``run_log=True`` call also writes its details to the
 run's ``_run.log`` when the debug log is off).  When nothing configured ``logging`` (the engine used
-as a library, e.g. from a notebook), Python's last-resort handler prints the warnings to stderr; the notes are
-printed there too (to see the debug lines, configure ``logging``).
+as a library, e.g. from a notebook), ``run_chain_from_db`` attaches a stderr handler for the run
+(:func:`attach_library_handler`) that prints the warnings, coded and uncoded; the notes are printed there too (to
+see the debug lines, configure ``logging``).
 
 Emitting
 --------
@@ -116,11 +117,51 @@ class _UncodedCounter(logging.Handler):
 _counter = _UncodedCounter()
 
 
+class _LibraryStderrHandler(logging.StreamHandler):
+    """On the root logger for the duration of a run whose caller configured no logging (the engine used as a
+    library): the run's warnings (coded and uncoded) go to stderr, as Python's last-resort handler would show them
+    if the uncoded counter did not count as a handler."""
+
+    def __init__(self) -> None:
+        super().__init__(sys.stderr)
+        self.setLevel(logging.WARNING)
+        self.setFormatter(logging.Formatter("%(message)s"))
+
+
+def attach_library_handler() -> logging.Handler | None:
+    """Attach a :class:`_LibraryStderrHandler` to the root logger when neither the root (but for the uncoded
+    counter) nor the ``flextool`` logger has a handler (a library caller of the engine); return it, or ``None`` when
+    the caller configured logging (the CLI, the GUI, pytest, a handler of its own on ``flextool``), whose handlers
+    show the warnings already.  Remove it with :func:`detach_library_handler`."""
+    root = logging.getLogger()
+    if any(h is not _counter for h in root.handlers) or logging.getLogger("flextool").handlers:
+        return None
+    handler = _LibraryStderrHandler()
+    root.addHandler(handler)
+    return handler
+
+
+def detach_library_handler(handler: logging.Handler | None) -> None:
+    """Remove the handler :func:`attach_library_handler` returned, and the uncoded counter :func:`start_run` put on
+    the root logger, so that Python's last-resort handler shows the caller's later warnings again (``None``: the
+    caller configured logging; nothing to do)."""
+    if handler is not None:
+        root = logging.getLogger()
+        root.removeHandler(handler)
+        root.removeHandler(_counter)
+
+
+def _is_output_handler(handler: logging.Handler) -> bool:
+    """A handler that shows a note: neither the uncoded counter nor the library handler (WARNING and up only)."""
+    return handler is not _counter and not isinstance(handler, _LibraryStderrHandler)
+
+
 def _has_output_handler() -> bool:
-    """Whether a handler (other than the uncoded counter) would get a record of ``flextool.warnings``."""
+    """Whether a handler (other than the uncoded counter and the library handler) would get a record of
+    ``flextool.warnings``."""
     logger: logging.Logger | None = _logger
     while logger is not None:
-        if any(h is not _counter for h in logger.handlers):
+        if any(_is_output_handler(h) for h in logger.handlers):
             return True
         if not logger.propagate:
             return False

@@ -370,6 +370,43 @@ def run_chain_from_db(
         When ``scenario_name`` is missing, or the input database cannot be
         opened for that scenario.
     """
+    # A library caller (no logging configured) sees the run's warnings on stderr (D6); the CLI and the GUI
+    # configure their own handlers.
+    from flextool import run_warnings
+    library_handler = run_warnings.attach_library_handler()
+    try:
+        return _run_chain_from_db(
+            input_db_url, scenario_name, work_folder,
+            flextool_dir=flextool_dir,
+            solver_config_dir=solver_config_dir,
+            logger=logger,
+            warm=warm,
+            keep_solutions=keep_solutions,
+            csv_dump=csv_dump,
+            override_provider=override_provider,
+            run_options=run_options,
+            solver_config_source=solver_config_source,
+        )
+    finally:
+        run_warnings.detach_library_handler(library_handler)
+
+
+def _run_chain_from_db(
+    input_db_url: str | Path,
+    scenario_name: str | None = None,
+    work_folder: Path | str | None = None,
+    *,
+    flextool_dir: Path | str | None = None,
+    solver_config_dir: Path | str | Sequence[Path | str] | None = None,
+    logger: logging.Logger | None = None,
+    warm: bool = True,
+    keep_solutions: bool = False,
+    csv_dump: bool = False,
+    override_provider: "Callable[[], dict[str, pl.DataFrame]] | None" = None,
+    run_options: "RunOptions | None" = None,
+    solver_config_source: "SolverConfigSource | None" = None,
+) -> dict[str, OrchestrationStep]:
+    """The body of :func:`run_chain_from_db` (its warning handler set up)."""
     if not scenario_name:
         raise FlexToolConfigError(
             f"run_chain_from_db needs scenario_name (got {scenario_name!r}) for the input database "

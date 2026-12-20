@@ -54,9 +54,9 @@ def write_all_variables(
 ) -> list[Path]:
     """Iterate :data:`VARIABLE_SPECS` (or a custom list) and write parquets.
 
-    Returns the list of paths written, one per variable.  Each variable
-    is independent — failure on one is logged and does not abort the
-    remaining ones, so one bad variable can't lose the whole run.
+    Returns the list of paths written, one per variable.  A writer that
+    fails stops the run: a missing variable would leave its solve's steps
+    out of (or zero in) the unioned result tables.
     ``obj_offset``: the objective constant ``h.getObjectiveValue()`` leaves
     out (``Solution.obj_offset``; see :func:`write_v_obj`).
     ``custom_writers``: the labels of the custom writers to run (``"v_obj"``, ``"v_divest_built"``, ...); ``None``
@@ -94,28 +94,22 @@ def write_all_variables(
         col_value = snapped_value
 
     for spec in specs:
-        try:
-            path = write_variable_parquet(
-                h, spec,
-                solve_name=solve_name,
-                output_dir=output_dir,
-                realized_dispatch_csv=realized_dispatch_csv,
-                realized_periods_csv=realized_periods_csv,
-                flex_data=flex_data,
-                scale_the_objective=scale_the_objective,
-                provider=provider,
-                col_names_cache=col_names_cache,
-                row_names_cache=row_names_cache,
-                col_value=col_value,
-                col_dual=col_dual,
-                row_dual=row_dual,
-            )
-            written.append(path)
-        except Exception as exc:
-            _logger.warning(
-                "parquet extraction failed for %s (solve '%s'): %s",
-                spec.output_name or spec.name, solve_name, exc,
-            )
+        path = write_variable_parquet(
+            h, spec,
+            solve_name=solve_name,
+            output_dir=output_dir,
+            realized_dispatch_csv=realized_dispatch_csv,
+            realized_periods_csv=realized_periods_csv,
+            flex_data=flex_data,
+            scale_the_objective=scale_the_objective,
+            provider=provider,
+            col_names_cache=col_names_cache,
+            row_names_cache=row_names_cache,
+            col_value=col_value,
+            col_dual=col_dual,
+            row_dual=row_dual,
+        )
+        written.append(path)
 
     # Custom writers for outputs that don't fit a plain VariableSpec.  period_node_prices and noise_floor_writer
     # import this module's helpers, so they are imported here, not at the top.
@@ -216,17 +210,11 @@ def write_all_variables(
     for label, fn in _custom_writers:
         if custom_writers is not None and label not in custom_writers:
             continue
-        try:
-            result = fn()
-            if isinstance(result, list):
-                written.extend(result)
-            elif result is not None:
-                written.append(result)
-        except Exception as exc:
-            _logger.warning(
-                "custom writer failed for %s (solve '%s'): %s",
-                label, solve_name, exc,
-            )
+        result = fn()
+        if isinstance(result, list):
+            written.extend(result)
+        elif result is not None:
+            written.append(result)
     _logger.info(
         "Wrote %d output variables for solve '%s' -> %s",
         len(written), solve_name, output_dir,

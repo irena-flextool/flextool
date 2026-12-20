@@ -103,6 +103,20 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   the autoscaler the unclamped value: `6` reached HiGHS as 6 and `0` let the autoscaler choose, a `highs.opt` value
   won over the flag, and with `--scaling off` or `solver_only` a value outside [-10, 0] was clamped silently.  The
   value now also applies to the Benders master problem, as to every HiGHS solve of the run.
+- A failure while writing the results of a solve stops the run with the error.  Before, it was logged and the run
+  went on: a result table or a solve's steps could be missing (or read as 0 in the combined tables), the Benders
+  investment results or the solve order of the rolls could be lost, and the run still ended without an error.  The
+  same holds for a failed unscaling of an autoscaled solution (the results were written in scaled units), a failed
+  read of the investments a solve carries on (later solves saw none), and a failed read of
+  `construction_lead_time` (read as "no lead time").  `flextool-write-outputs --debug` writes
+  `namespace_structure.txt` beside the scenario's parquet results, not into the current folder.
+- A commercial solver's result file with a value that is not a number, without some of the LP's columns (Gurobi
+  and COPT text solutions, CPLEX), or naming a column the LP does not have, stops the solve as on the HiGHS path.
+  Before, the missing values were 0 and the unknown names were skipped with a warning.
+- `run_chain_from_db` called from Python without logging configured shows the run's warnings on stderr.  Before, they
+  were counted for the end-of-run tally but not shown.
+- Note W-0710 names the storages whose `storage_binding_method` `storage_start_end_method` *fix_start_end* replaces
+  (once per solve); this line was not shown before.
 
 ### Fixes
 - With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded

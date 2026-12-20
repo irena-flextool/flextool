@@ -193,8 +193,9 @@ def test_output_writer_state_starts_empty() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_write_outputs_for_solve_skips_when_no_highs(tmp_path) -> None:
-    """``Solution.highs is None`` → adapter logs and returns; no crash."""
+def test_write_outputs_for_solve_refuses_a_solution_without_a_handle(tmp_path) -> None:
+    """``Solution.highs is None``: the results cannot be written, so the run stops (before: a warning and no
+    results for the solve)."""
     import numpy as np
     from polar_high.engine import Solution
 
@@ -204,14 +205,11 @@ def test_write_outputs_for_solve_skips_when_no_highs(tmp_path) -> None:
         col_names=[], row_names=[], vars={},
         # No ``highs`` kwarg → defaults to None.
     )
-    # Adapter must no-op gracefully (logs a warning).
     (tmp_path / "solve_data").mkdir()
-    write_outputs_for_solve(
-        sol, work_folder=tmp_path, solve_name="probe",
-    )
-    # Nothing should be written.
-    output_raw = tmp_path / "output_raw"
-    assert not output_raw.exists() or not any(output_raw.iterdir())
+    with pytest.raises(RuntimeError, match="no solver handle"):
+        write_outputs_for_solve(
+            sol, work_folder=tmp_path, solve_name="probe",
+        )
 
 
 # ---------------------------------------------------------------------------

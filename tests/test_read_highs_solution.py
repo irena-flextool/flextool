@@ -28,7 +28,6 @@ from flextool.process_outputs.read_highs_solution import (
     VariableSpec,
     _name_regex,
     extract_variable,
-    write_all_variables,
     write_v_dual_invest_by_class,
     write_v_dual_node_balance,
     write_v_obj,
@@ -610,25 +609,5 @@ def test_write_v_dual_reserve_balance_divides_by_step_and_weights(tmp_path: Path
     write_v_dual_reserve_balance(h, solve_name="s1", output_dir=tmp_path / "output_raw", flex_data=fd)
     df = read_lean_parquet(tmp_path / "output_raw" / "v_dual_reserve__upDown__group__period__t__s1.parquet")
     assert df.iloc[0, 0] == pytest.approx(0.5)
-
-
-def test_write_all_variables_isolates_failures(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A broken spec must not abort the rest."""
-    h = _fake_highs(variable_names=["v_flow[a,b,c,d1,t1]"], col_values=[1.0])
-    # Custom list including one bad spec (wrong arity).
-    specs = [
-        VariableSpec("v_flow", ("process", "source", "sink")),
-        VariableSpec("v_flow", ("WRONG", "ARITY")),  # arity mismatch
-    ]
-    with caplog.at_level("WARNING"):
-        paths = write_all_variables(
-            h, solve_name="s1", output_dir=tmp_path, specs=specs,
-        )
-    # The good one succeeded — the bad one was skipped (the mismatch warning
-    # is logged from extract_variable, not from write_all_variables' except
-    # clause, so both may be 'written' as empty parquets).
-    assert len(paths) >= 1
 
 

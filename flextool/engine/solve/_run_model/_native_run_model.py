@@ -664,7 +664,6 @@ def native_run_model(state, solver) -> int:
     _warned_rolling_blocks: set = set()
     # The once-per-solve notices of the CO2 plan of an upper solve (_nested_co2.co2_plan_quota).
     _co2_plan_warned: set = set()
-    _logged_fix_start_end_blocks: set = set()
 
     # Pre-compute per-iter level keys.  Same-key consecutive iters are
     # rolling continuations of one base solve; a key change marks a
@@ -1106,7 +1105,7 @@ def native_run_model(state, solver) -> int:
 
         matching_rows: list[tuple[str, str, str]] = []
         if storage_fix_values_exist:
-            state.logger.info("Nested timeline matching")
+            state.logger.debug("Nested timeline matching")
             matching_map = stochastic_solver.write_timeline_matching_map(
                 active_time_lists[parent_roll[solve]],
                 active_time_lists[solve],
@@ -1246,8 +1245,8 @@ def native_run_model(state, solver) -> int:
                                           active_timeset_names=active_timeset_names,
                                           rp_weights=state.timeline.rp_weights, provider=sub_solve_provider)
         # fix_start_end ignores a cyclic binding method: after the downgrades, on the same frame.
-        _fix_start_end_chains_forward(solve=solve, provider=sub_solve_provider, logger=state.logger,
-                                      complete_solve_name=complete_solve[solve], logged=_logged_fix_start_end_blocks,
+        _fix_start_end_chains_forward(solve=solve, provider=sub_solve_provider,
+                                      complete_solve_name=complete_solve[solve],
                                       rp=any(ts in state.timeline.rp_weights for ts in active_timeset_names),
                                       mixed=not all(ts in state.timeline.rp_weights for ts in active_timeset_names))
         # A rolling solve uses bind_within_timeblock as bind_within_period (each period is one timeblock there).
@@ -1476,7 +1475,7 @@ def native_run_model(state, solver) -> int:
                 _provider_translators.translate_overrides_to_provider(
                     overrides, sub_solve_provider,
                 )
-                state.logger.info(
+                state.logger.debug(
                     f"[override] applied {len(overrides)} keys at "
                     f"iter={i} solve={complete_solve[solve]}"
                 )

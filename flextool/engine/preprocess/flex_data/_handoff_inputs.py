@@ -89,15 +89,9 @@ def _read_unitsize_long(work_folder: Path,
     key = "solve_data/p_entity_unitsize"
     if not _provider_has(provider, key, src):
         return out
-    try:
-        df = _read_unitsize(src, provider=provider)
-    except Exception:  # noqa: BLE001 — best-effort fallback
-        return out
+    df = _read_unitsize(src, provider=provider)
     for r in df.iter_rows(named=True):
-        try:
-            out[str(r["e"])] = float(r["value"])
-        except (TypeError, ValueError):
-            continue
+        out[str(r["e"])] = float(r["value"])
     return out
 
 

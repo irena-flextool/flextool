@@ -256,10 +256,9 @@ def _build_commission_lf(source: "InputSource",
     when there are no in-use periods or no decision has a lead time.  ``provider`` gives only the run calendar;
     the solve's year calendar is resolved as the availability walks resolve it.
 
-    A :class:`CommissioningLagError` from the helper propagates unchanged.  Any other helper failure is
-    swallowed to ``None`` only when the model configures no construction lead time (byte-parity for models
-    without one); on a lag-configured model it is re-raised as :class:`CommissioningLagError`, so a
-    misconfiguration never turns into a silently unlagged solve.
+    A failure of the helper propagates: a :class:`CommissioningLagError` unchanged, any other on a model with a
+    construction lead time as a :class:`CommissioningLagError` (so the message names the lead time), on a model
+    without one as it is.
     """
     if not period_in_use:
         return None
@@ -280,7 +279,7 @@ def _build_commission_lf(source: "InputSource",
                 "Finding the start of operation of investments with a construction_lead_time failed; refusing "
                 "to solve the model without the lead time."
             ) from exc
-        return None
+        raise
 
 
 def _offer_invest_set(flex_data: object,
@@ -852,19 +851,12 @@ def apply_derived_c(
             source, _with_built_options(ed_div_for_partition, built.options), (_ed_divest_period_lf,))[0]
 
     # p_entity_max_units uses ed_invest plus the per-period-in-use grid
-    # and the unitsize cascade.
-    try:
-        pae_for_max_units = getattr(flex_data, "p_entity_all_existing", None)
-        pemu_db = p_entity_max_units_from_source(
-            source, ed_inv_used, active_solve, workdir=workdir,
-            p_entity_all_existing=pae_for_max_units, ctx=ctx,
-            commission=getattr(flex_data, "ed_invest_commission", None))
-    except FlexToolConfigError:
-        # A shape error from the resolver: keeping the legacy CSV seed would hide it
-        # behind a wrong p_entity_max_units (the seed misses recourse branch periods).
-        raise
-    except Exception:
-        pemu_db = None
+    # and the unitsize cascade.  A failure propagates: the emit seed misses
+    # recourse branch periods, so keeping it would give a wrong bound.
+    pemu_db = p_entity_max_units_from_source(
+        source, ed_inv_used, active_solve, workdir=workdir,
+        p_entity_all_existing=getattr(flex_data, "p_entity_all_existing", None), ctx=ctx,
+        commission=getattr(flex_data, "ed_invest_commission", None))
     if pemu_db is not None:
         flex_data.p_entity_max_units = pemu_db
     if built is not None:

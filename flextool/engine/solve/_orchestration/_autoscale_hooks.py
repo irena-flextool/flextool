@@ -670,14 +670,8 @@ def _autoscale_unscale_post_solve(
     if sol is None:
         return
     if plan is not None:
-        try:
-            _autoscale_unscale_solution(sol, plan)
-        except Exception:  # pragma: no cover
-            logger.exception(
-                "autoscale Layer 2 unscale failed for %s; downstream output "
-                "values are still in scaled units — re-run with autoscale off",
-                solve_name,
-            )
+        # A failure stops the run: the solution would stay in scaled units for every reader.
+        _autoscale_unscale_solution(sol, plan)
     from flextool.engine.output._solution_noise import snap_solution, zero_capacity_operation
 
     snap_solution(sol, problem, solve_name=solve_name, logger=logger)

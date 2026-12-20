@@ -1304,16 +1304,13 @@ def _push_unscaled_to_highs(
     if h is None:
         return
 
-    try:
-        sv = h.getSolution()
-    except Exception:
-        sv = None
+    sv = h.getSolution()
 
     # Shim path: the ``_SolHighsShim._SolutionView`` is a tiny class
     # whose ``__slots__`` advertise ``col_value`` / ``col_dual`` /
     # ``row_dual``.  Direct assignment makes ``h.getSolution()`` return
     # the unscaled arrays on the next call.
-    sv_slots = getattr(sv, "__slots__", None) if sv is not None else None
+    sv_slots = getattr(sv, "__slots__", None)
     if sv_slots is not None and "col_value" in sv_slots:
         if new_col_value is not None:
             sv.col_value = new_col_value
@@ -1338,81 +1335,69 @@ def _push_unscaled_to_highs(
     # the three ``test_commodity_ladder_rolling`` failures in v56).  Stash
     # the pre-setSolution objective on the handle so the writer can
     # prefer it over the zeroed-out cache.
-    try:
-        import highspy
-    except ImportError:  # pragma: no cover — highspy is a hard dep
-        return
-    try:
-        # Capture HiGHS's post-run objective BEFORE setSolution wipes it.
-        # ``sol.obj`` may already be the unscaled-by-Layer-2 value
-        # (Layer 2 cost-side substitution is c -> c / cf, x -> cf · x,
-        # so c^T x is invariant; ``sol.obj`` is left untouched by
-        # ``unscale_solution``).  Read straight off the handle so the
-        # rescue path captures whatever the live HiGHS just reported,
-        # including HiGHS's own user_bound_scale unscale.
-        # Plus the objective constant the handle leaves out (polar-high
-        # >= 3.14.0 keeps it out of HiGHS; ``Solution.obj_offset``, absent
-        # on an older polar-high whose handle includes it).
-        pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
-        # ``setSolution`` also resets the model status to ``kNotset`` and the
-        # info counters (infeasibilities, primal-dual objective error) to "not
-        # computed".  Keep a snapshot of the solve's diagnostics on the
-        # Solution, so the accept/reject gate (``classify_acceptance``) judges
-        # the solve that ran, not the wiped handle.
-        _diag_fn = getattr(sol, "solve_diagnostics", None)
-        if callable(_diag_fn):
-            try:
-                sol.pre_unscale_diagnostics = _diag_fn()
-            except Exception:  # pragma: no cover — Solution may forbid setattr
-                pass
-        # And the HiGHS info + tolerances the solver-outcome note reads.
-        from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
+    import highspy
+    # Capture HiGHS's post-run objective BEFORE setSolution wipes it.
+    # ``sol.obj`` may already be the unscaled-by-Layer-2 value
+    # (Layer 2 cost-side substitution is c -> c / cf, x -> cf · x,
+    # so c^T x is invariant; ``sol.obj`` is left untouched by
+    # ``unscale_solution``).  Read straight off the handle so the
+    # rescue path captures whatever the live HiGHS just reported,
+    # including HiGHS's own user_bound_scale unscale.
+    # Plus the objective constant the handle leaves out (polar-high
+    # >= 3.14.0 keeps it out of HiGHS; ``Solution.obj_offset``, absent
+    # on an older polar-high whose handle includes it).
+    pre_obj = float(h.getObjectiveValue()) + float(getattr(sol, "obj_offset", 0.0) or 0.0)
+    # ``setSolution`` also resets the model status to ``kNotset`` and the
+    # info counters (infeasibilities, primal-dual objective error) to "not
+    # computed".  Keep a snapshot of the solve's diagnostics on the
+    # Solution, so the accept/reject gate (``classify_acceptance``) judges
+    # the solve that ran, not the wiped handle.
+    _diag_fn = getattr(sol, "solve_diagnostics", None)
+    if callable(_diag_fn):
         try:
-            sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
+            sol.pre_unscale_diagnostics = _diag_fn()
         except Exception:  # pragma: no cover — Solution may forbid setattr
             pass
-        # The basis of the solve that ran (statuses of the scaled LP on the
-        # handle).  Only a valid one is restored: a crossover-off IPM solve
-        # has none worth keeping.
-        try:
-            basis = h.getBasis()
-            basis_valid = bool(basis.valid)
-        except Exception:  # pragma: no cover — handle without a basis API
-            basis, basis_valid = None, False
-        hs = highspy.HighsSolution()
-        cv_push = new_col_value if new_col_value is not None else sol.col_value
-        hs.col_value = np.asarray(cv_push, dtype=np.float64).tolist()
-        hs.value_valid = True
-        rd_push = new_row_dual if new_row_dual is not None else getattr(sol, "row_dual", None)
-        if rd_push is not None and np.asarray(rd_push).size > 0:
-            hs.row_dual = np.asarray(rd_push, dtype=np.float64).tolist()
-            hs.dual_valid = True
-        h.setSolution(hs)
-        if basis is not None and basis_valid:
-            try:
-                basis.valid = True
-                h.setBasis(basis)
-            except Exception as exc:  # pragma: no cover — version-specific
-                _logger.debug("Layer 2 unscale: basis not restored on the handle: %s", exc)
-        # The unscaled reduced costs, which HiGHS cannot hold (it recomputed
-        # ``col_dual`` in scaled coordinates inside ``setSolution``).
-        cd_push = new_col_dual if new_col_dual is not None else getattr(sol, "col_dual", None)
-        if cd_push is not None:
-            cd_arr = np.asarray(cd_push, dtype=np.float64)
-            if cd_arr.shape[0] == len(hs.col_value):
-                try:
-                    h._flextool_unscaled_col_dual = cd_arr  # type: ignore[attr-defined]
-                except Exception:  # pragma: no cover — handle may forbid setattr
-                    pass
-        # Re-attach the captured objective so writers (see
-        # ``process_outputs.read_highs_solution.write_v_obj``) can
-        # bypass the zeroed ``getObjectiveValue()`` cache.
-        try:
-            h._flextool_unscaled_objective = pre_obj  # type: ignore[attr-defined]
-        except Exception:  # pragma: no cover — handle may forbid setattr
-            pass
-    except Exception:  # pragma: no cover — version-specific highspy quirk
+    # And the HiGHS info + tolerances the solver-outcome note reads.
+    from flextool.engine.solve._solver_outcome import snapshot_highs_outcome
+    try:
+        sol.pre_unscale_highs_outcome = snapshot_highs_outcome(h)
+    except Exception:  # pragma: no cover — Solution may forbid setattr
         pass
+    # The basis of the solve that ran (statuses of the scaled LP on the
+    # handle).  Only a valid one is restored: a crossover-off IPM solve
+    # has none worth keeping.
+    try:
+        basis = h.getBasis()
+        basis_valid = bool(basis.valid)
+    except Exception:  # pragma: no cover — handle without a basis API
+        basis, basis_valid = None, False
+    hs = highspy.HighsSolution()
+    cv_push = new_col_value if new_col_value is not None else sol.col_value
+    hs.col_value = np.asarray(cv_push, dtype=np.float64).tolist()
+    hs.value_valid = True
+    rd_push = new_row_dual if new_row_dual is not None else getattr(sol, "row_dual", None)
+    if rd_push is not None and np.asarray(rd_push).size > 0:
+        hs.row_dual = np.asarray(rd_push, dtype=np.float64).tolist()
+        hs.dual_valid = True
+    h.setSolution(hs)
+    if basis is not None and basis_valid:
+        try:
+            basis.valid = True
+            h.setBasis(basis)
+        except Exception as exc:  # pragma: no cover — version-specific
+            _logger.debug("Layer 2 unscale: basis not restored on the handle: %s", exc)
+    # The unscaled reduced costs, which HiGHS cannot hold (it recomputed
+    # ``col_dual`` in scaled coordinates inside ``setSolution``).
+    cd_push = new_col_dual if new_col_dual is not None else getattr(sol, "col_dual", None)
+    if cd_push is not None:
+        cd_arr = np.asarray(cd_push, dtype=np.float64)
+        if cd_arr.shape[0] == len(hs.col_value):
+            h._flextool_unscaled_col_dual = cd_arr  # type: ignore[attr-defined]
+    # Re-attach the captured objective so writers (see
+    # ``process_outputs.read_highs_solution.write_v_obj``) can
+    # bypass the zeroed ``getObjectiveValue()`` cache.
+    h._flextool_unscaled_objective = pre_obj  # type: ignore[attr-defined]
 
 
 __all__ = [

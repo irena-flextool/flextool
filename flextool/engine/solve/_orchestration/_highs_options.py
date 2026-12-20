@@ -96,15 +96,15 @@ def _print_solver_args(line: str | None) -> None:
 
 def _log_cold_rebuild(logger: logging.Logger, logged: set, solve: str, reason: str) -> None:
     """The warm LP reuse of a roll fell back to a cold rebuild (*reason*: the first FlexData field that differs).
-    The normal outcome for every roll of a rolling solve (``dt`` shifts), so one INFO line per complete solve and
-    reason; the other rolls go to the debug log."""
+    The normal outcome for every roll of a rolling solve (``dt`` shifts): debug lines only, the first per complete
+    solve and reason as a summary, the others per roll."""
     base = run_warnings.complete_solve(solve)
     key = (base, reason)
     if key in logged:
         logger.debug("warm reuse fell back to a cold rebuild for %s: %s", solve, reason)
         return
     logged.add(key)
-    logger.info("No warm LP reuse in solve '%s': %s", base, reason)
+    logger.debug("No warm LP reuse in solve '%s': %s", base, reason)
 
 
 def _highs_echo_translations(

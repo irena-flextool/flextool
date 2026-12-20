@@ -893,23 +893,18 @@ def _drive_cascade(
             """The investment-only results of Benders solve *complete_solve_name* (no final solve result):
             its investment decisions, their costs and its objective (the upper bound) go to ``output_raw/``
             (:func:`~flextool.engine.output._benders_slice.write_benders_invest_slice`); its step gets
-            ``benders_results = "invest_slice"``.  A failed write is logged and leaves the step at ``"none"``."""
+            ``benders_results = "invest_slice"``.  A failed write stops the run."""
             from flextool.engine.output._benders_slice import write_benders_invest_slice
 
             _user = (state.solve.scale_the_objective.get(complete_solve_name)
                      or state.solve.scale_the_objective.get(re.sub(r"_roll_\d+$", "", complete_solve_name)))
-            try:
-                write_benders_invest_slice(
-                    bres.invest_solution_vars, bres.total_objective,
-                    work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
-                    flex_data=data, provider=getattr(self.state, "current_provider", None),
-                    scale_the_objective=_resolve_effective_obj_scale(_user),
-                    noise_floors=bres.invest_noise_floors,
-                )
-            except Exception as exc:  # noqa: BLE001 - as the monolithic writer: the run goes on, loudly
-                self.state.logger.error(
-                    f"writing the investment results of Benders solve {complete_solve_name} failed: {exc!r}")
-                return
+            write_benders_invest_slice(
+                bres.invest_solution_vars, bres.total_objective,
+                work_folder=self.state.paths.work_folder, solve_name=complete_solve_name,
+                flex_data=data, provider=getattr(self.state, "current_provider", None),
+                scale_the_objective=_resolve_effective_obj_scale(_user),
+                noise_floors=bres.invest_noise_floors,
+            )
             step = self._all_steps.get(complete_solve_name)
             if step is not None:
                 step.benders_results = "invest_slice"
@@ -1436,7 +1431,7 @@ def _drive_cascade(
                 )
                 if tried_warm and self._prior_solver_key != solver_key:
                     tried_warm = False
-                    state.logger.info(
+                    state.logger.debug(
                         "warm reuse fell back to COLD REBUILD for %s: the "
                         "solver configuration differs from the previous "
                         "sub-solve (solver options / scaling / "
@@ -1450,7 +1445,7 @@ def _drive_cascade(
                         warm_used = True
                     except _IncompatibleUpdate as _warm_exc:
                         # The normal outcome for every roll (``dt`` shifts),
-                        # so INFO, not WARNING.  The message names the first
+                        # so a debug line.  The message names the first
                         # differing FlexData field.
                         _log_cold_rebuild(
                             state.logger, self.__dict__.setdefault("_cold_rebuild_logged", set()),
@@ -1721,7 +1716,7 @@ def _drive_cascade(
                                     self._warm_problem.set_named_basis(
                                         nb, policy="exact",
                                     )
-                                    self.state.logger.info(
+                                    self.state.logger.debug(
                                         "in-process warm-basis cache hit "
                                         "%s", fresh_fp,
                                     )
@@ -1890,7 +1885,7 @@ def _drive_cascade(
                         os.replace(
                             _tmp, _bc_dir / f"{fresh_fp}.nbasis",
                         )
-                        self.state.logger.info(
+                        self.state.logger.debug(
                             "in-process warm-basis cache captured %s",
                             fresh_fp,
                         )
@@ -2510,7 +2505,8 @@ def _drive_cascade(
                     _acc.message, extra={run_record.IN_SOLVE_RECORD: True},
                 )
             elif _acc.near_optimal:
-                self.state.logger.info(_acc.message)
+                # The user-visible note is W-0542 (note_solver_outcome below).
+                self.state.logger.debug(_acc.message)
             # One ``Note:`` on what a not-clean HiGHS outcome means for the
             # results (W-0540..W-0542), once per complete solve.  Diagnostic
             # only: a failure in it must not fail a run that has solved.
@@ -2568,43 +2564,33 @@ def _drive_cascade(
             # reads those refreshed files for the in-memory handoff.
             _t_wofs_start = time.perf_counter() if _phase_timing else 0.0
             _phase_prof("write_outputs_start")
-            try:
-                # Phase G — pass in-memory FlexData and the cascade-known
-                # ``is_first_solve`` boolean so handoff writers + extractors
-                # can short-circuit ~12 + ~10 per-iter CSV reads (audit:
-                # specs/in_memory_carriers_audit.md).  CSV fallback paths
-                # remain in place for callers that synthesize a Solution
-                # without a FlexData (e.g. unit tests).
-                _is_first = (
-                    self.state.last_captured_solve is None
-                    or len(self.state.handoffs or {}) == 0
-                )
-                # A roll of a planning stage of a market design writes no outputs: the result tables are the
-                # realization's (_run_model._market_clock).
-                if not is_planning_stage(self.state.solve, complete_solve_name):
-                    write_outputs_for_solve(
-                        sol,
-                        work_folder=self.state.paths.work_folder,
-                        solve_name=complete_solve_name,
-                        prior_handoff=prior,
-                        writer_state=writer_state,
-                        flex_data=data,
-                        is_first_solve=_is_first,
-                        scale_the_objective=effective_obj_scale,
-                        provider=getattr(
-                            self.state, "current_provider", None,
-                        ),
-                        csv_dump=getattr(self.state, "csv_dump", False),
-                        horizon_cstr_keys=_horizon_keys,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                # item 163 §3.5 / owner Q3: ERROR, not WARNING — the runner
-                # logger is pinned at ERROR (see RunnerState construction),
-                # so a WARNING here was invisible and a partial/missing
-                # output set went unnoticed. The run still continues.
-                self.state.logger.error(
-                    f"write_outputs_for_solve failed for "
-                    f"{complete_solve_name}: {exc}"
+            # Phase G — pass in-memory FlexData and the cascade-known
+            # ``is_first_solve`` boolean so handoff writers + extractors
+            # can short-circuit ~12 + ~10 per-iter CSV reads (audit:
+            # specs/in_memory_carriers_audit.md).  CSV fallback paths
+            # remain in place for callers that synthesize a Solution
+            # without a FlexData (e.g. unit tests).
+            _is_first = (
+                self.state.last_captured_solve is None
+                or len(self.state.handoffs or {}) == 0
+            )
+            # A roll of a planning stage of a market design writes no outputs: the result tables are the
+            # realization's (_run_model._market_clock).
+            if not is_planning_stage(self.state.solve, complete_solve_name):
+                write_outputs_for_solve(
+                    sol,
+                    work_folder=self.state.paths.work_folder,
+                    solve_name=complete_solve_name,
+                    prior_handoff=prior,
+                    writer_state=writer_state,
+                    flex_data=data,
+                    is_first_solve=_is_first,
+                    scale_the_objective=effective_obj_scale,
+                    provider=getattr(
+                        self.state, "current_provider", None,
+                    ),
+                    csv_dump=getattr(self.state, "csv_dump", False),
+                    horizon_cstr_keys=_horizon_keys,
                 )
             if _phase_timing:
                 _tr.record(
@@ -2750,14 +2736,7 @@ def _drive_cascade(
                     "v_extended_p", "v_extended_n",
                 ):
                     if _vname in sol._vars:
-                        try:
-                            captured_vars[_vname] = sol.value(_vname)
-                        except Exception:  # noqa: BLE001
-                            # Best-effort: if a variable can't be
-                            # materialised here, the end-of-cascade
-                            # writer's empty-fallback branch handles
-                            # it (see ``_entity_all_capacity._try_value``).
-                            pass
+                        captured_vars[_vname] = sol.value(_vname)
             _phase_prof("captured_vars_done")
             # The final solve of a Benders solve overwrites the Benders step of the same name; it keeps the
             # Benders verdict (``optimal`` = converged, no near-optimal) for the CLI exit-code scan.

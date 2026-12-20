@@ -402,7 +402,7 @@ through to the monolithic path** under the same solve name and the same
 |---|---|---|
 | `full` | Final solve accepted | Every table, the full handoff |
 | `invest_slice` | Final solve off (W-0571) or not accepted (W-0572) | `write_benders_invest_slice` (`engine/output/_benders_slice.py`): `_solve_order` entry, `v_obj` = UB, the invest / divest / extend parquets, `cohort_capacity`, the per-solve realized param / set slices, through the read-only `_FrameHighs` view of `invest_solution_vars`. No dispatch, duals, investment marginals, reserve / capacity-margin reports or handoff CSVs. TIER-1 handoff. |
-| `none` | No incumbent, or the slice write failed (logged at ERROR) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
+| `none` | No incumbent (a failed slice write stops the run) | Nothing. As the last step, the CLI records `outputs_skipped` (`parquet_state = "skipped"`), exit 0 |
 
 The slice and, as the last step, the step's `flex_data` realize no dispatch
 (`_benders_slice.without_dispatch`: `realized_dispatch` emptied), so the

@@ -41,10 +41,7 @@ def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "
     path = Path(workdir) / "solve_data" / "rp_block_first.csv"
     if not _provider_has_key(provider, path):
         return None
-    try:
-        df = _provider_read(provider, path)
-    except Exception:
-        return None
+    df = _provider_read(provider, path)
     if df.height == 0:
         return None
     return df.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
@@ -156,10 +153,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     if pbf is None and workdir is not None:
         pb_path = Path(workdir) / "solve_data" / "period__branch.csv"
         if _provider_has_key(provider, pb_path):  # Phase E-j — seed-aware
-            try:
-                pbf = _provider_read(provider, pb_path)
-            except Exception:
-                pbf = None
+            pbf = _provider_read(provider, pb_path)
     if pbf is not None and pbf.height > 0:
         pb_rows = list(zip(pbf[period_col].to_list(),
                               pbf[branch_col].to_list()))
@@ -185,11 +179,8 @@ def dtttdt_with_jump_from_source(source: "InputSource",
         sbtb_path = (Path(workdir) / "solve_data"
                      / "solve_branch__time_branch.csv")
         if _provider_has_key(provider, sbtb_path):  # Phase E-j — seed-aware
-            try:
-                sbtb_df = _provider_read(provider, sbtb_path)
-            except Exception:
-                sbtb_df = None
-            if (sbtb_df is not None and sbtb_df.height > 0
+            sbtb_df = _provider_read(provider, sbtb_path)
+            if (sbtb_df.height > 0
                     and "period" in sbtb_df.columns
                     and "branch" in sbtb_df.columns):
                 time_branch_of = dict(zip(sbtb_df["period"].to_list(),

@@ -99,13 +99,11 @@ def handle_col_dual(h: "object", solution: "object | None" = None) -> "object":
     sol = solution if solution is not None else h.getSolution()
     stashed = getattr(h, "_flextool_unscaled_col_dual", None)
     if stashed is not None:
-        try:
-            import highspy
+        # Only the in-process HiGHS handle carries the stash (the unscale sets it there only).
+        import highspy
 
-            if h.getModelStatus() == highspy.HighsModelStatus.kNotset and len(stashed) == len(sol.col_dual):
-                return stashed
-        except Exception:  # pragma: no cover — duck-typed handle without a model status
-            pass
+        if h.getModelStatus() == highspy.HighsModelStatus.kNotset and len(stashed) == len(sol.col_dual):
+            return stashed
     return sol.col_dual
 
 

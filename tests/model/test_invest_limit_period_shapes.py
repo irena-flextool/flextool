@@ -275,7 +275,7 @@ def test_constant_invest_max_period_on_synthetic_sub_solves(tmp_path_factory):
 
 
 # ---------------------------------------------------------------------------
-# apply_derived_c: a configuration error from the producer is not hidden behind the CSV seed
+# apply_derived_c: an error from the producer is not hidden behind the CSV seed (which misses recourse branch periods)
 
 
 @pytest.mark.parametrize("exc", ["config", "other"])
@@ -293,15 +293,10 @@ def test_p_entity_max_units_config_error_propagates(tmp_path_factory, monkeypatc
     values = [method("peaker", "invest_period"), ["unit", "peaker", "invest_max_period", M(20)]]
     url, scen = make_db(tmp_path_factory, alt=f"c7_raise_{exc}", values=values, base_chain=DET,
                         fixture_json=RECOURSE_JSON)
-    if exc == "config":
-        with pytest.raises(FlexToolConfigError, match="bad shape"):
-            run(tmp_path_factory, url, scen)
-        assert calls
-    else:
-        steps = run(tmp_path_factory, url, scen)
-        assert calls
-        # The generic handler keeps the CSV seed (correct for a deterministic period map).
-        assert _rows(_last(steps).flex_data, "p_entity_max_units", "e", "peaker") == {d: 20.0 for d in DET_PERIODS}
+    with pytest.raises(FlexToolConfigError if exc == "config" else RuntimeError,
+                       match="bad shape" if exc == "config" else "legacy path"):
+        run(tmp_path_factory, url, scen)
+    assert calls
 
 
 # ---------------------------------------------------------------------------

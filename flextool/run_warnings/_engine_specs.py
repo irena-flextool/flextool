@@ -14,6 +14,7 @@ the registry merges them.
 * W-058x W-0580..W-0583 storage notes (continued from W-053x); from W-0584 (and W-059x) the overflow of the full
   sub-ranges (W-050x solves, W-051x inputs, W-052x lifetimes: the topic of each code says which)
 * W-0700, W-0701 the last-resort slack of the market-stage fixes: :mod:`flextool.run_warnings._market_specs`
+* W-071x storage notes (continued from W-058x)
 * W-06xx behaviour-change notices (their texts: :mod:`flextool.run_warnings._behaviour_specs`)
 * W-0660, W-0663, W-0664, W-0667, W-0668 the time windows: :mod:`flextool.run_warnings._window_specs`
 """
@@ -1410,6 +1411,27 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "**How to fix:** nothing, unless the periods are meant to follow each other in time: then use "
             "*bind_forward_only* or *bind_within_solve* in the storage solve so that its plan continues from the "
             "level realised before it."
+        ),
+    ),
+    WarningSpec(
+        code="W-0710",
+        message="storage_binding_method not used with fix_start_end in '{solve}'",
+        title="Storage binding method replaced under fix_start_end",
+        topic=_STORAGE,
+        severity=NOTE,
+        body=(
+            "These storages have `storage_start_end_method` *fix_start_end*, which pins the start and the end "
+            "separately, so their `storage_binding_method` is not used (except *bind_forward_only*): a cyclic method "
+            "(*bind_within_timeblock*, *bind_within_period*, *bind_within_solve*) chains forward instead "
+            "(*bind_forward_only*; a *_blended_weights* method, and in a solve on representative periods every "
+            "cyclic method, as *bind_forward_only_blended_weights*; in a solve that mixes periods with and without "
+            "representative periods it cycles within each timeblock), and the timeset blocks of "
+            "*bind_intraperiod_blocks* chain forward from period to period instead of looping within each period (on "
+            "representative periods it takes the base-period chain, and in a mixed solve it cycles within each "
+            "timeblock, as the cyclic methods). "
+            "The debug log gives the method each storage uses.\n\n"
+            "**How to fix:** nothing, if the start and the end should be pinned. To keep the binding method, use "
+            "*fix_start* or *fix_end* (or *fix_nothing*)."
         ),
     ),
 ) + WINDOW_SPECS + BEHAVIOUR_SPECS + MARKET_SPECS

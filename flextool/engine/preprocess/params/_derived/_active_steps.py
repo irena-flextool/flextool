@@ -79,10 +79,7 @@ def _dt_period_active_steps_from_workdir(
         siu_path = sd / "steps_in_use.csv"
         if not _provider_has_key(provider, siu_path):  # Phase E-j — seed-aware
             return None
-        try:
-            siu_raw = _provider_read(provider, siu_path)
-        except Exception:
-            return None
+        siu_raw = _provider_read(provider, siu_path)
         if siu_raw.height == 0:
             return None
         period_col = next((c for c in ("period", "d") if c in siu_raw.columns),
@@ -110,15 +107,12 @@ def _dt_period_active_steps_from_workdir(
     else:
         piu_path = sd / "period_in_use_set.csv"
         if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-            try:
-                piu_df = _provider_read(provider, piu_path)
-                if piu_df.height > 0 and "period" in piu_df.columns:
-                    for d in piu_df["period"].to_list():
-                        if d and d not in seen:
-                            period_order.append(d)
-                            seen.add(d)
-            except Exception:
-                pass
+            piu_df = _provider_read(provider, piu_path)
+            if piu_df.height > 0 and "period" in piu_df.columns:
+                for d in piu_df["period"].to_list():
+                    if d and d not in seen:
+                        period_order.append(d)
+                        seen.add(d)
     for d in siu["d"].to_list():
         if d and d not in seen:
             period_order.append(d)
@@ -201,10 +195,7 @@ def _solve_step_positions(timeline_for_period: dict[str, str], workdir: "Path | 
     path = Path(workdir) / "solve_data" / "steps_in_timeline.csv"
     if not _provider_has_key(provider, path):
         return None
-    try:
-        df = _provider_read(provider, path)
-    except Exception:
-        return None
+    df = _provider_read(provider, path)
     if df.height == 0 or len(df.columns) < 2:
         return None
     steps_of: dict[str, list[str]] = {}
@@ -279,10 +270,7 @@ def _dt_period_active_steps(source: "InputSource",
     # active-step list, breaking storage state-coupling rows in the LP.
     steps_in_use_available = False
     if ctx is not None:
-        try:
-            steps_in_use_available = ctx.steps_in_use.height > 0
-        except Exception:
-            steps_in_use_available = False
+        steps_in_use_available = ctx.steps_in_use.height > 0
     if not steps_in_use_available and workdir is not None:
         steps_in_use_available = (
             _provider_has_key(provider,   # Phase E-j — seed-aware
@@ -328,19 +316,13 @@ def _dt_period_active_steps(source: "InputSource",
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-                try:
-                    piu_df = _provider_read(provider, piu_path)
-                    if piu_df.height > 0:
-                        in_use = set(piu_df["period"].to_list())
-                except Exception:
-                    in_use = set()
+                piu_df = _provider_read(provider, piu_path)
+                if piu_df.height > 0:
+                    in_use = set(piu_df["period"].to_list())
         if pbf is None:
             pb_path = Path(workdir) / "solve_data" / "period__branch.csv"
             if _provider_has_key(provider, pb_path):  # Phase E-j — seed-aware
-                try:
-                    pbf = _provider_read(provider, pb_path)
-                except Exception:
-                    pbf = None
+                pbf = _provider_read(provider, pb_path)
     if pbf is not None and pbf.height > 0:
         for row in pbf.iter_rows(named=True):
             anchor = row["period"]
@@ -427,12 +409,9 @@ def _dt_period_active_steps(source: "InputSource",
         if canonical is None and workdir is not None:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-                try:
-                    piu_df = _provider_read(provider, piu_path)
-                    if piu_df.height > 0:
-                        canonical = piu_df["period"].to_list()
-                except Exception:
-                    canonical = None
+                piu_df = _provider_read(provider, piu_path)
+                if piu_df.height > 0:
+                    canonical = piu_df["period"].to_list()
         if canonical is not None:
             # Re-order period_order to match canonical, keeping
             # only periods present in BOTH (and any extra

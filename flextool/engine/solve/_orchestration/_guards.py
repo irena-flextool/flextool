@@ -221,7 +221,7 @@ def _spawn_realized_dispatch_siblings(
                 )
             solve_cfg.register_realization_solve(configured, p)
             if logger is not None:
-                logger.info(
+                logger.debug(
                     "registered author-declared realization solve '%s' for "
                     "stochastic solve '%s'", configured, p,
                 )
@@ -338,7 +338,7 @@ def _spawn_realized_dispatch_siblings(
         reader_solves.add(sibling)
         top_level.add(sibling)
         if logger is not None:
-            logger.info(
+            logger.debug(
                 "registered engine-automatic realization solve '%s' for "
                 "solve '%s' (%s)", sibling, parent, why,
             )

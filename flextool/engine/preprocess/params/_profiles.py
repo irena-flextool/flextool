@@ -559,12 +559,7 @@ def _profile_stochastic_lf(workdir: Path | None,
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
-    try:
-        pbt = _provider_read(provider, pbt_path)
-    except Exception:
-        return pl.LazyFrame(schema={
-            "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
-        })
+    pbt = _provider_read(provider, pbt_path)
     if pbt.height == 0:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -713,19 +708,16 @@ def _read_pairs(path: Path, key_col: str, val_col: str,
     if not _provider_has_key(provider, path):
         return {}
     out: dict[str, list[str]] = {}
-    try:
-        df = _provider_read(provider, path)
-        # The frame carries the header names as ``df.columns``; map by
-        # name exactly as the legacy ``header.index(...)`` lookup did.
-        if key_col not in df.columns or val_col not in df.columns:
-            return out
-        for k_cell, v_cell in df.select(key_col, val_col).iter_rows():
-            k = _cell_str(k_cell)
-            v = _cell_str(v_cell)
-            if k and v:
-                out.setdefault(k, []).append(v)
-    except Exception:
-        return {}
+    df = _provider_read(provider, path)
+    # The frame carries the header names as ``df.columns``; map by
+    # name exactly as the legacy ``header.index(...)`` lookup did.
+    if key_col not in df.columns or val_col not in df.columns:
+        return out
+    for k_cell, v_cell in df.select(key_col, val_col).iter_rows():
+        k = _cell_str(k_cell)
+        v = _cell_str(v_cell)
+        if k and v:
+            out.setdefault(k, []).append(v)
     return out
 
 
@@ -739,63 +731,48 @@ def _read_stoch_profiles(inp: Path,
     groups_stoch: set[str] = set()
     p = inp / "groupIncludeStochastics.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            col = df.columns[0] if df.columns else None
-            if col is not None and df.height > 0:
-                groups_stoch = set(df[col].cast(pl.Utf8).to_list())
-        except Exception:
-            pass
+        df = _provider_read(provider, p)
+        col = df.columns[0] if df.columns else None
+        if col is not None and df.height > 0:
+            groups_stoch = set(df[col].cast(pl.Utf8).to_list())
     if not groups_stoch:
         return set()
 
     stoch_processes: set[str] = set()
     p = inp / "group__process.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
-                    stoch_processes.add(row[df.columns[1]])
-        except Exception:
-            pass
+        df = _provider_read(provider, p)
+        for row in df.iter_rows(named=True):
+            if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
+                stoch_processes.add(row[df.columns[1]])
     # A built-in storage's state node is stochastic with its node (stochastic_members).
     stoch_nodes = stochastic_members(inp / "group__node.csv", inp / "groupIncludeStochastics.csv", provider=provider)
 
     stoch_profile: set[str] = set()
     p = inp / "process__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                process = row.get("process")
-                profile = row.get("profile")
-                if process in stoch_processes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_read(provider, p)
+        for row in df.iter_rows(named=True):
+            process = row.get("process")
+            profile = row.get("profile")
+            if process in stoch_processes and profile:
+                stoch_profile.add(profile)
     p = inp / "node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                node = row.get("node")
-                profile = row.get("profile")
-                if node in stoch_nodes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_read(provider, p)
+        for row in df.iter_rows(named=True):
+            node = row.get("node")
+            profile = row.get("profile")
+            if node in stoch_nodes and profile:
+                stoch_profile.add(profile)
     p = inp / "process__node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        try:
-            df = _provider_read(provider, p)
-            for row in df.iter_rows(named=True):
-                process = row.get("process")
-                profile = row.get("profile")
-                if process in stoch_processes and profile:
-                    stoch_profile.add(profile)
-        except Exception:
-            pass
+        df = _provider_read(provider, p)
+        for row in df.iter_rows(named=True):
+            process = row.get("process")
+            profile = row.get("profile")
+            if process in stoch_processes and profile:
+                stoch_profile.add(profile)
     return stoch_profile
 
 

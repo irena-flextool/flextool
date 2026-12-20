@@ -62,7 +62,7 @@ def _seed_storage_binding_method_provider(
 
 def _make_logger() -> logging.Logger:
     log = logging.getLogger("test_blended_weights_silent_degrade")
-    log.setLevel(logging.INFO)
+    log.setLevel(logging.DEBUG)
     return log
 
 
@@ -90,7 +90,7 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
     """A node carrying ``bind_within_solve_blended_weights`` in a solve
     whose active timeset has no ``representative_period_weights`` is
     silently rewritten to ``bind_within_solve``.  No exception; one
-    info-level log line per (old, new) downgrade pair."""
+    debug-level log line per (old, new) downgrade pair."""
     provider = _seed_storage_binding_method_provider(
         rows=[
             ("ARG_H2", "bind_within_solve_blended_weights"),
@@ -101,7 +101,7 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
         ],
     )
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
     # No exception expected.
     _downgrade_rp_methods_for_non_rp_solve(
@@ -125,10 +125,10 @@ def test_blended_weights_node_in_non_rp_solve_downgrades_silently(
     # naming the count, the old name and the new name.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert len(info_msgs) == 1, (
-        f"expected one info-level downgrade line, got {info_msgs!r}"
+        f"expected one debug-level downgrade line, got {info_msgs!r}"
     )
     msg = info_msgs[0]
     assert "3 node(s)" in msg, f"missing node count: {msg!r}"
@@ -154,7 +154,7 @@ def test_blended_weights_node_in_rp_solve_unchanged(
         rows=[("ARG_H2", "bind_within_solve_blended_weights")],
     )
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
     # Active timeset has an entry in rp_weights → RP path is correct,
     # do nothing.
@@ -174,7 +174,7 @@ def test_blended_weights_node_in_rp_solve_unchanged(
     # No info log line should have been emitted.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert info_msgs == [], (
         f"expected no downgrade log line on RP-active solve, got {info_msgs!r}"
@@ -201,7 +201,7 @@ def test_multi_solve_same_node_drives_both_paths(
     the non-RP provider does NOT mutate the RP provider's frame.
     """
     logger = _make_logger()
-    caplog.set_level(logging.INFO,
+    caplog.set_level(logging.DEBUG,
                      logger="test_blended_weights_silent_degrade")
 
     # (a) RP-active solve: expect no-op.
@@ -250,7 +250,7 @@ def test_multi_solve_same_node_drives_both_paths(
     # Exactly one downgrade log line — from the non-RP solve only.
     info_msgs = [
         rec.getMessage() for rec in caplog.records
-        if rec.levelno == logging.INFO
+        if rec.levelno == logging.DEBUG
     ]
     assert len(info_msgs) == 1, (
         f"expected one downgrade line (from non-RP solve), got {info_msgs!r}"

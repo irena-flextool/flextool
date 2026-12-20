@@ -286,10 +286,7 @@ def _p_years_d_lf(source: "InputSource",
             for r in sub.iter_rows(named=True):
                 d = str(r["period"])
                 rows.append((d, cum))
-                try:
-                    cum += float(r["value"])
-                except Exception:
-                    pass
+                cum += float(r["value"])
             if rows:
                 return pl.LazyFrame({
                     "d": [r[0] for r in rows],
@@ -389,21 +386,15 @@ def _expand_branch_periods(period_order: list[str],
         p = Path(workdir) / "solve_data" / "period__branch.csv"
         if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
             return list(period_order)
-        try:
-            df = _provider_read(provider, p)
-        except Exception:
-            return list(period_order)
+        df = _provider_read(provider, p)
         if df.height == 0:
             return list(period_order)
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-                try:
-                    piu = _provider_read(provider, piu_path)
-                    if piu.height > 0:
-                        in_use = set(piu["period"].to_list())
-                except Exception:
-                    in_use = set()
+                piu = _provider_read(provider, piu_path)
+                if piu.height > 0:
+                    in_use = set(piu["period"].to_list())
         pb_df = df.rename({"period": "anchor", "branch": "br"})
     anchor_to_branches: dict[str, list[str]] = {}
     for row in pb_df.iter_rows(named=True):

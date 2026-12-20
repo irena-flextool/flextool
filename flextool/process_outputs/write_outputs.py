@@ -488,47 +488,40 @@ def log_time(log_string, start, timing_recorder=None):
     return time.perf_counter()
 
 
-def print_namespace_structure(namespace, name='r', max_items=3, output_file='namespace_structure.txt'):
+def print_namespace_structure(namespaces, output_file):
+    """Write the structure of each ``(name, namespace)`` of *namespaces* (its frames, series and indexes: type, shape,
+    index, a few columns or values, dtypes) to *output_file* (the ``debug`` dump of :func:`write_outputs`)."""
     import pandas as pd
-    import sys
 
-    def format_list(items, max_n=max_items):
+    def format_list(items, max_n=3):
         items_list = list(items)
         if len(items_list) <= max_n:
             return items_list
         return items_list[:max_n] + [f'... ({len(items_list)} total)']
 
-    with open(output_file, 'a', encoding='utf-8') as f:
-        original_stdout = sys.stdout
-        sys.stdout = f
-
-        for attr_name in dir(namespace):
-            if attr_name.startswith('_'):
-                continue
-
-            obj = getattr(namespace, attr_name)
-            print(f"\n{name}.{attr_name}")
-
-            if isinstance(obj, pd.DataFrame):
-                print("Type: DataFrame")
-                print(f"Shape: {obj.shape}")
-                print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}")
-                print(f"Columns: {format_list(obj.columns)}")
-                print(f"Dtypes:\n{obj.dtypes}")
-
-            elif isinstance(obj, pd.Series):
-                print("Type: Series")
-                print(f"Shape: {obj.shape}")
-                print(f"Index: {obj.index.name or 'default'}")
-                print(f"Dtype: {obj.dtype}")
-
-            elif isinstance(obj, pd.Index):
-                print("Type: Index")
-                print(f"Name: {obj.name}")
-                print(f"Values: {format_list(obj)}")
-                print(f"Dtype: {obj.dtype}")
-
-        sys.stdout = original_stdout
+    with open(output_file, 'w', encoding='utf-8') as f:
+        for name, namespace in namespaces:
+            for attr_name in dir(namespace):
+                if attr_name.startswith('_'):
+                    continue
+                obj = getattr(namespace, attr_name)
+                print(f"\n{name}.{attr_name}", file=f)
+                if isinstance(obj, pd.DataFrame):
+                    print("Type: DataFrame", file=f)
+                    print(f"Shape: {obj.shape}", file=f)
+                    print(f"Index: {obj.index.names if hasattr(obj.index, 'names') else 'default'}", file=f)
+                    print(f"Columns: {format_list(obj.columns)}", file=f)
+                    print(f"Dtypes:\n{obj.dtypes}", file=f)
+                elif isinstance(obj, pd.Series):
+                    print("Type: Series", file=f)
+                    print(f"Shape: {obj.shape}", file=f)
+                    print(f"Index: {obj.index.name or 'default'}", file=f)
+                    print(f"Dtype: {obj.dtype}", file=f)
+                elif isinstance(obj, pd.Index):
+                    print("Type: Index", file=f)
+                    print(f"Name: {obj.name}", file=f)
+                    print(f"Values: {format_list(obj)}", file=f)
+                    print(f"Dtype: {obj.dtype}", file=f)
 
 
 # List of all output functions
@@ -892,15 +885,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         results = all_results
         start = log_time("Formatted for output", start, timing_recorder)
 
-    # Write files for debugging purposes
-    if debug:
-        open('namespace_structure.txt', 'w', encoding='utf-8').close()
-        print_namespace_structure(r, 'r')
-        print_namespace_structure(s, 's')
-        print_namespace_structure(v, 'v')
-        print_namespace_structure(par, 'par')
-        start = log_time("Wrote debugging files", start, timing_recorder)
-
     # Write to parquet
     if 'parquet' in write_methods and not read_parquet_dir:
         os.makedirs(parquet_dir, exist_ok=True)
@@ -975,12 +959,17 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # top-level cleanup above removes files only), under the same
     # single-result guard.  Not on the parquet-replay path (no raw parts).
     if not read_parquet_dir:
-        try:
-            from flextool.engine.output._horizon_dump import assemble_horizon_dump
-            assemble_horizon_dump(raw_output_dir or 'output_raw', parquet_dir,
-                                  clear_stale=not single_result)
-        except Exception as exc:  # noqa: BLE001
-            logging.error("Raw horizon dump assembly failed: %s", exc)
+        from flextool.engine.output._horizon_dump import assemble_horizon_dump
+        assemble_horizon_dump(raw_output_dir or 'output_raw', parquet_dir,
+                              clear_stale=not single_result)
+
+    # The debug dump: the structure of the result namespaces (not on the parquet replay path, which has none),
+    # beside the scenario's parquets (after their cleanup).
+    if debug and not read_parquet_dir:
+        os.makedirs(parquet_dir, exist_ok=True)
+        print_namespace_structure((('r', r), ('s', s), ('v', v), ('par', par)),
+                                  os.path.join(parquet_dir, 'namespace_structure.txt'))
+        start = log_time("Wrote debugging files", start, timing_recorder)
 
     # Compute plot plans for the viewer (always, when parquets exist)
     if 'parquet' in write_methods or read_parquet_dir:

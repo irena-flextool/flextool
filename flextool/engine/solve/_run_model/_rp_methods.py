@@ -254,10 +254,7 @@ def _reject_plain_forward_in_rp_solve(*, complete_solve_name: str, active_timese
         return
     from pathlib import Path
     from flextool.engine.preprocess.emit._mid_sets import derive_node_effective_type
-    try:
-        types = derive_node_effective_type(Path("input"), provider=provider)
-    except Exception:  # noqa: BLE001 — no node data: nothing to check, the loaders report it
-        return
+    types = derive_node_effective_type(Path("input"), provider=provider)
     storage = sorted(str(n) for n in types.filter(pl.col("type") == "storage")["node"].to_list())
     if not storage:
         return
@@ -399,7 +396,7 @@ def _downgrade_rp_methods_for_non_rp_solve(
         ", ".join(active_timeset_names) if active_timeset_names else "(none)"
     )
     for (old, new), n in per_pair_counts.items():
-        logger.info(
+        logger.debug(
             f"Solve '{solve}' has no representative_period_weights "
             f"for active timeset {ts_summary}; downgrading {n} node(s) "
             f"from {old} to {new}."
@@ -446,8 +443,8 @@ _FIX_START_END_MIXED_RP: dict[str, str] = {
 }
 
 
-def _fix_start_end_chains_forward(*, solve: str, provider, logger, complete_solve_name: str | None = None,
-                                  logged: set | None = None, rp: bool = False, mixed: bool = False) -> None:
+def _fix_start_end_chains_forward(*, solve: str, provider, complete_solve_name: str | None = None,
+                                  rp: bool = False, mixed: bool = False) -> None:
     """Map the cyclic storage_binding_method of fix_start_end nodes to its forward-only equivalent, per solve.
 
     With ``storage_start_end_method`` *fix_start_end* the binding method is ignored (exception bind_forward_only,
@@ -462,9 +459,8 @@ def _fix_start_end_chains_forward(*, solve: str, provider, logger, complete_solv
     bind_within_timeblock fix_start_end node there becomes bind_forward_only_blended_weights, so its start and end
     are pinned on the weighted chronological level, not on a chain through the representative periods.  In a solve
     that also has periods without representative periods (``mixed``) such a node cycles within each timeblock
-    instead (:data:`_FIX_START_END_MIXED_RP`).  One info line per mapping (the
-    shared frame is mapped once, so later rolls log nothing); the bind_intraperiod_blocks line keeps its method, so
-    it is logged once per (complete solve, node) through ``logged``.
+    instead (:data:`_FIX_START_END_MIXED_RP`).  Note W-0710 names the nodes, once per complete solve (the rolls
+    share the frame, mapped once; a bind_intraperiod_blocks node keeps its method and is named by the first roll).
     """
     sbm_key, sse_key = "input/node__storage_binding_method", "input/node__storage_start_end_method"
     if not (provider.has(sbm_key) and provider.has(sse_key)):
@@ -490,19 +486,16 @@ def _fix_start_end_chains_forward(*, solve: str, provider, logger, complete_solv
             .then(pl.col(sbm_col).replace_strict(mapping, default=pl.col(sbm_col)))
             .otherwise(pl.col(sbm_col))
             .alias(sbm_col)))
-        for node, method in hit.iter_rows():
-            logger.info(f"Solve '{solve}': storage node '{node}' has storage_start_end_method fix_start_end, so its "
-                        f"storage_binding_method {method} is ignored; it "
-                        + ("cycles within each timeblock" if mapping[method] == "bind_within_timeblock"
-                           else "chains forward") + f" ({mapping[method]}).")
+    details: dict[str, str] = {
+        node: f"storage_binding_method {method} is not used; the storage "
+              + ("cycles within each timeblock" if mapping[method] == "bind_within_timeblock" else "chains forward")
+              + f" ({mapping[method]})"
+        for node, method in hit.iter_rows()}
     blocks = (sbm.filter(pl.col("node").cast(pl.Utf8).is_in(nodes) & (pl.col(sbm_col) == "bind_intraperiod_blocks")
                          & pl.lit("bind_intraperiod_blocks" not in mapping))
               ["node"].cast(pl.Utf8).unique().sort().to_list())
-    for node in blocks:
-        if logged is not None:
-            key = (complete_solve_name or solve, node)
-            if key in logged:
-                continue
-            logged.add(key)
-        logger.info(f"Solve '{solve}': storage node '{node}' has storage_start_end_method fix_start_end, so its "
-                    "bind_intraperiod_blocks blocks chain forward instead of looping within each period.")
+    details |= {node: "its bind_intraperiod_blocks blocks chain forward instead of looping within each period"
+                for node in blocks}
+    if details:
+        from flextool import run_warnings
+        run_warnings.note("W-0710", sorted(details), solve=complete_solve_name or solve, details=details)

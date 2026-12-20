@@ -529,19 +529,13 @@ def commissioning_year_lf(source: "InputSource",
 def _construction_lag_configured(source: "InputSource") -> bool:
     """True when some entity carries a ``construction_lead_time > 0``: the model configures a lag.
 
-    Decides whether a :func:`commissioning_year_lf` failure must be loud (a lag-configured model) or is
+    Decides whether a calendar problem in :func:`commissioning_year_lf` is an error (a lag-configured model) or
     harmless (no lag anywhere: the helper returns ``None`` and the walk keeps ``yr_d``).  Any
     ``construction_lead_time > 0`` counts, even with an explicit ``immediate`` method, so a misconfiguration is
-    never masked.
+    never masked.  A failure to read the parameter propagates.
     """
-    try:
-        lead = _per_entity_param_lf(source, "construction_lead_time")
-        return bool(
-            lead.select((pl.col("value") > 0.0).any().alias("has"))
-                .collect()
-                .item())
-    except Exception:  # pragma: no cover — defensive: absence == no lag
-        return False
+    lead = _per_entity_param_lf(source, "construction_lead_time")
+    return bool(lead.select((pl.col("value") > 0.0).any().alias("has")).collect().item())
 
 
 def offered_invest_set(ed_invest: pl.DataFrame,
