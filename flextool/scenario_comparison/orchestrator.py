@@ -11,6 +11,7 @@ import yaml
 
 from flextool import project_paths
 from flextool.lean_parquet import write_lean_parquet
+from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
 
@@ -316,6 +317,20 @@ def run(
     """
     with open(output_config_path, 'r', encoding='utf-8') as f:
         settings = yaml.safe_load(f)
+    rename_raw: dict = {}
+    if write_to_xlsx:
+        # The sheet names: the comparison YAML's rename section if present, otherwise default_plots.yaml's;
+        # checked before anything is read or drawn (a display name is an Excel sheet name).
+        rename_raw = settings.get('rename')
+        rename_path = output_config_path
+        if not rename_raw:
+            rename_path = os.path.join(os.path.dirname(output_config_path), 'default_plots.yaml')
+            try:
+                with open(rename_path, 'r', encoding='utf-8') as f_dp:
+                    rename_raw = yaml.safe_load(f_dp).get('rename', {})
+            except Exception:
+                rename_raw = {}
+        check_rename_names(rename_raw, rename_path)
 
     # The member folders first (from the database when not given), then the runs they hold before any of their
     # files is read (see settled_members).
@@ -537,24 +552,6 @@ def run(
 
     # Write to Excel (combined results)
     if write_to_xlsx:
-        # Load rename/export config: use the comparison YAML's rename section
-        # if present, otherwise fall back to default_plots.yaml.
-        rename_raw = settings.get('rename')
-        if not rename_raw:
-            try:
-                default_plots_path = os.path.join(
-                    os.path.dirname(output_config_path), 'default_plots.yaml',
-                )
-                with open(default_plots_path, 'r', encoding='utf-8') as f_dp:
-                    rename_raw = yaml.safe_load(f_dp).get('rename', {})
-            except Exception:
-                rename_raw = {}
-
-        def _parse_rename(entry):
-            if isinstance(entry, list) and len(entry) >= 2:
-                return str(entry[0]), bool(entry[1])
-            return str(entry), True
-
         filename = 'compare_' + str(len(scenario_folders)) + '_scens.xlsx'
         target_dir = excel_dir if excel_dir is not None else plot_dir
         excel_path = os.path.join(target_dir, filename)
@@ -562,7 +559,7 @@ def run(
         sheets: list[tuple[str, str, pd.DataFrame]] = []
         used_names: set[str] = reserved_sheet_names()
         for name, df in combined_dfs.items():
-            display_name, export = _parse_rename(rename_raw.get(name, name))
+            display_name, export = _parse_rename_entry(rename_raw.get(name, name))
             if not export:
                 continue
             if (not df.empty) & (len(df) > 0):

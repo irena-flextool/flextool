@@ -828,13 +828,16 @@ def load_flextool(source: "Path | str | FlexInputSource",
             # Reader-less CSV reload: the reload's own seeds of the fields the overlay above writes.
             _dump_hooks.field_seeds(flex_data, sd, inp, provider)
 
-        # A sub-solve that continues a handoff: the investment-chain carriers from the provider's handoff keys
-        # (:func:`_overlay_handoff`, override first), then the chain-carried constants of :func:`apply_existing_chain`
-        # (db_reader is required for that path).
-        if handoff is not None:
-            sd_dir = workdir_for_db / "solve_data" if workdir_for_db is not None else None
+        # The investment-chain carriers from the provider's handoff keys (:func:`_overlay_handoff`, override first):
+        # the divested capacity on every database-read sub-solve (an override can reach the first one too), the
+        # carried cohorts and the chain-carried constants of :func:`apply_existing_chain` on a sub-solve that
+        # continues a handoff (db_reader is required for that path).
+        if handoff is not None or db_reader is not None:
+            sd_dir = (workdir_for_db / "solve_data"
+                      if workdir_for_db is not None and handoff is not None else None)
             _overlay_handoff(flex_data, sd_dir, provider=provider)
             _loadflex_prof("after_overlay_handoff")
+        if handoff is not None:
             if db_reader is not None and workdir_for_db is not None:
                 from flextool.engine.preprocess.params import _existing as _ex
                 _ex.apply_existing_chain(flex_data, db_reader, workdir_for_db,
@@ -1154,7 +1157,8 @@ def _overlay_handoff(flex_data: "FlexData", solve_data_dir: Path | None = None,
 
     * ``p_entity_previously_invested_capacity (e, d)`` / ``p_entity_invested (e,)`` ← the frames the solve emitted
       from the handoff's ``realized_cohort`` (``solve_data/p_entity_previously_invested_capacity`` /
-      ``solve_data/p_entity_invested``); *solve_data_dir* ``None`` leaves them as loaded.
+      ``solve_data/p_entity_invested``); *solve_data_dir* ``None`` (a sub-solve that continues no handoff) leaves
+      them as loaded.
     * ``p_entity_divested (e,)`` ← ``handoff/divest_cumulative`` (an ``override/`` value first,
       :func:`~flextool.engine.preprocess._provider_translators.read_handoff_frame`).
 

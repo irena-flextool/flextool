@@ -72,3 +72,14 @@ def test_a_bad_rename_name_stops_the_run_before_the_solve(tmp_path, monkeypatch)
     monkeypatch.setattr(settings, "_resolve_settings", resolved(["parquet"]))
     assert settings.resolve_output_settings(write_methods=None, output_location=None, settings_db_url=None,
                                             fallback_output_location=str(tmp_path))[1] == ["parquet"]
+
+
+def test_the_output_config_of_the_command_line_is_checked_before_the_solve(tmp_path) -> None:
+    """``flextool-run --output-config my.yaml`` passes its file to ``resolve_output_settings``."""
+    from flextool.process_outputs._output_settings import resolve_output_settings
+
+    config = tmp_path / "my.yaml"
+    config.write_text("rename:\n  node_balance: [node/balance, true]\n", encoding="utf-8")
+    with pytest.raises(FlexToolConfigError, match="node/balance"):
+        resolve_output_settings(write_methods=["csv"], output_location=str(tmp_path), settings_db_url=None,
+                                fallback_output_location=str(tmp_path), output_config_path=str(config))

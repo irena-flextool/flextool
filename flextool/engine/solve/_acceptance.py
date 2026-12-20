@@ -285,6 +285,7 @@ _SHIM_MODEL_STATUS = {
     "CUTOFF": "kObjectiveBound",           # Gurobi Cutoff: no solution better than the cutoff
     "MEM_LIMIT": "kMemoryLimit",
     "INTERRUPTED": "kInterrupt",
+    "HIGHS_INTERRUPT": "kHighsInterrupt",
     "UNKNOWN": "kUnknown",
     "NOT_SET": "kNotset",
     "LOAD_ERROR": "kLoadError",

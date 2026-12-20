@@ -1,6 +1,6 @@
 """An ``override_provider`` value of ``handoff/divest_cumulative`` shadows the cascade's own handoff
 (``docs/dev/inject_between_solves.md``: "a non-empty override shadows the cascade-produced handoff for that key"):
-the sub-solves after the first read ``p_entity_divested`` = the override, on a solve declared in the database and on
+every sub-solve reads ``p_entity_divested`` = the override, on a solve declared in the database and on
 the nested and rolling sub-solves (``invest_5weeks_<period>``, ``storage_fullYear_6h_<period>``,
 ``dispatch_fullYear_roll_roll_<n>``, which skip the per-solve passes).  Before, the loader read the
 override and then the handoff overlay replaced it with the predecessor's in-memory ``divest_cumulative``.
@@ -47,13 +47,13 @@ def _run(tmp_path_factory, alt: str, chain: list[str], values: list) -> dict:
 
     def override() -> dict[str, pl.DataFrame]:
         calls.append(len(calls))
-        if len(calls) == 1:
-            return {}
         return {K.HANDOFF_DIVEST_CUMULATIVE: pl.DataFrame({"entity": ["coal_plant"], "value": [OVERRIDE]})}
 
     steps = run_chain_from_db(url, scen, work_folder=tmp_path_factory.mktemp(f"{alt}_w"), keep_solutions=True,
                               override_provider=override)
     assert len(calls) == len(steps) >= 2
+    # Every sub-solve, the first one too (a rolling or nested first sub-solve skips the per-solve passes and
+    # continues no handoff).
     return steps
 
 
@@ -66,7 +66,7 @@ def test_divest_override_reaches_the_later_solves_of_a_sequence(tmp_path_factory
     steps = _run(tmp_path_factory, "divest_override_seq", _chain("multi_year"), RETIRING)
     names = list(steps)
     assert names == ["y2020_5week", "y2025_5week", "y2030_5week", "y2035_5week"]
-    for name in names[1:]:
+    for name in names:
         assert _divested(steps[name]) == {"coal_plant": OVERRIDE}, name
 
 
@@ -74,5 +74,5 @@ def test_divest_override_reaches_the_nested_and_rolling_sub_solves(tmp_path_fact
     steps = _run(tmp_path_factory, "divest_override_nested", _chain("multi_fullYear_battery_nested_multi_invest"), [])
     names = list(steps)
     assert names[:3] == ["invest_5weeks_p2020", "storage_fullYear_6h_p2020", "dispatch_fullYear_roll_roll_0"], names
-    for name in names[1:]:
+    for name in names:
         assert _divested(steps[name]) == {"coal_plant": OVERRIDE}, name

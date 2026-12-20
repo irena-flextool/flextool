@@ -393,7 +393,7 @@ _HIGHS_SOL_STATUSES = {
     "Unbounded": "UNBOUNDED",
     "Primal infeasible or unbounded": "INF_OR_UNBD",
     "Interrupted by user": "INTERRUPTED",
-    "Interrupted by HiGHS": "INTERRUPTED",
+    "Interrupted by HiGHS": "HIGHS_INTERRUPT",
     "Unknown": "UNKNOWN",
     "Not Set": "NOT_SET",
     "Load error": "LOAD_ERROR",

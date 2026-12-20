@@ -100,3 +100,13 @@ def test_existing_plant_with_lifetime_of_the_first_period_solves(tmp_path_factor
     values = [["unit", "coal_plant", "lifetime_technical", _life({"p2020": 30.0})]]
     url, scen = make_db(tmp_path_factory, alt="start_full", base_chain=CHAIN, values=values)
     assert run(tmp_path_factory, url, scen)
+
+
+def test_scheduled_existing_reads_no_first_period_lifetime(tmp_path_factory) -> None:
+    """A period map of ``existing`` is a schedule that never ends; with ``reinvest_choice`` it reads no lifetime at
+    the first period (only ``no_reinvestment``'s investment window does), so ``{p2025: 30}`` is no error."""
+    values = [["unit", "coal_plant", "existing", _life({"p2020": 100.0, "p2025": 50.0})],
+              ["unit", "coal_plant", "lifetime_technical", _life({"p2025": 30.0})],
+              ["unit", "coal_plant", "lifetime_method", b64("reinvest_choice", "str")]]
+    url, scen = make_db(tmp_path_factory, alt="start_schedule", base_chain=CHAIN, values=values)
+    assert run(tmp_path_factory, url, scen)

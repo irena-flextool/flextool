@@ -62,9 +62,10 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   `lifetime_technical` period map has no value for the period it comes online in (it was free and never ended); a
   period map key that is no period on `construction_lead_time` (unit, connection, storage) and on the storage's
   `fixed_cost_energy` and `storage_state_reference_price` (the period took the default); a line in several DC
-  power-flow groups with different `base_MVA` (the last group's value was taken); existing capacity whose
-  `lifetime_technical` period map has no value for the first period of the run (a bounded `lifetime_method` took it
-  out of service at once, `reinvest_automatic` kept it to the end of the run without a price).
+  power-flow groups with different `base_MVA` (the last group's value was taken); a constant existing capacity
+  whose `lifetime_technical` period map has no value for the first period of the run (a bounded `lifetime_method`
+  took it out of service at once, `reinvest_automatic` kept it to the end of the run without a price), and the same
+  for a period map of `existing` with `no_reinvestment` (its investment window ended at the run start).
 - Names the model cannot carry stop the run when it reads its input, all named in one message: an entity name with
   a comma or starting or ending with `'` (its results were lost or renamed when read back from the solver), and a
   solve name that cannot be part of a file name on every system (`/`, `\`, `< > : " | ? *`, a control character, a
@@ -77,7 +78,8 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   `user_bound_scale` in `highs.opt` and in `solver_arguments`, with every `--scaling` mode.  A value outside
   [-10, 0] is clamped with a warning naming both values; `0` pins 0 (no bound scaling).  Before, a second path gave
   the autoscaler the unclamped value: `6` reached HiGHS as 6 and `0` let the autoscaler choose, a `highs.opt` value
-  won over the flag, and with `--scaling off` or `solver_only` a value outside [-10, 0] was clamped silently.
+  won over the flag, and with `--scaling off` or `solver_only` a value outside [-10, 0] was clamped silently.  The
+  value now also applies to the Benders master problem, as to every HiGHS solve of the run.
 
 ### Fixes
 - With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded

@@ -181,11 +181,12 @@ def _resolve_settings(write_methods, output_config_path, active_configs, plot_ro
 
 
 def resolve_output_settings(*, write_methods, output_location, settings_db_url, fallback_output_location,
-                            results_db_url=None, warn=logging.warning):
+                            results_db_url=None, warn=logging.warning, output_config_path=None):
     """Where a run's outputs land and which write methods run: ``(absolute output location, write methods)``.
 
-    When CSV or Excel is written, the ``rename`` display names of the output settings file are checked here, before
-    the solve (:func:`check_rename_names`).
+    When CSV or Excel is written, the ``rename`` display names of the output settings file (*output_config_path*,
+    the caller's ``--output-config``, else the settings database's or the default) are checked here, before the solve
+    (:func:`check_rename_names`).
 
     The same rule as :func:`write_outputs` (explicit argument > settings DB > default), so a caller that resolves
     once can name the output folder before the solve (the run record) and pass both values on.  A results-database
@@ -193,8 +194,8 @@ def resolve_output_settings(*, write_methods, output_location, settings_db_url, 
     *results_db_url* (the command line's) is not given.  *warn* gets the warnings (see :func:`_resolve_settings`).
     """
     write_methods, output_config_path, _, _, output_location, _, _ = _resolve_settings(
-        write_methods, None, None, None, output_location, None, settings_db_url, fallback_output_location,
-        results_db_url, warn,
+        write_methods, output_config_path, None, None, output_location, None, settings_db_url,
+        fallback_output_location, results_db_url, warn,
     )
     if "csv" in write_methods or "excel" in write_methods:
         with open(output_config_path, encoding="utf-8") as f:

@@ -491,6 +491,7 @@ def test_save_memory_child_lp_at_its_iteration_limit_is_rejected(tmp_path: Path)
     ("Infeasible", "None", ("INFEASIBLE", False)),
     ("Unbounded", "Feasible", ("UNBOUNDED", True)),
     ("Primal infeasible or unbounded", "None", ("INF_OR_UNBD", False)),
+    ("Interrupted by HiGHS", "None", ("HIGHS_INTERRUPT", False)),
     ("Unknown", "None", ("UNKNOWN", False)),
     ("Solve error", "None", ("SOLVE_ERROR", False)),
     ("Something HiGHS adds later", "None", ("OTHER", False)),

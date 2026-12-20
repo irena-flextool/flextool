@@ -538,8 +538,9 @@ def _require_start_lifetime(source: "InputSource", lifetime: Mapping[tuple[str, 
     """:class:`FlexToolConfigError` naming the entities with existing capacity (``existing`` above 0 in a period)
     whose ``lifetime_technical`` is given but has no value above 0 for the run's first period ``start`` (a period map
     without it; *lifetime* is ``{(e, start): value}``): the existing plant takes the lifetime of the first period, and
-    without one it would be out of service at once, or (``reinvest_automatic``) never end and be priced 0.  A
-    ``reinvest_automatic`` entity whose existing is a schedule (:func:`scheduled_existing`) reads no lifetime there."""
+    without one it would be out of service at once, or (``reinvest_automatic``) never end and be priced 0.  An entity
+    whose existing is a schedule (:func:`scheduled_existing`) never ends; it reads that lifetime only for the
+    investment window of ``no_reinvestment`` (the first lifetime from the run start)."""
     from flextool.engine.preprocess.params._existing import _per_entity_param_lf
     with_life = set(_per_entity_param_lf(source, LIFETIME_TECHNICAL).filter(pl.col("value").is_not_null())
                     .select(pl.col("e").cast(pl.Utf8)).unique().collect()["e"].to_list())
@@ -550,7 +551,7 @@ def _require_start_lifetime(source: "InputSource", lifetime: Mapping[tuple[str, 
     missing = sorted(e for e in with_life & existing if not lifetime.get((e, start), 0.0) > 0.0)
     if missing:
         methods, scheduled = _entity_methods(source), scheduled_existing(source)
-        missing = [e for e in missing if not (e in scheduled and methods.get(e) == REINVEST_AUTOMATIC)]
+        missing = [e for e in missing if e not in scheduled or methods.get(e) == NO_REINVESTMENT]
     if not missing:
         return
     from flextool.engine.input._solve_state import FlexToolConfigError

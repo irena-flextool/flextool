@@ -1116,8 +1116,9 @@ def main():
             fallback_output_location=str(output_path),
             results_db_url=args.results_db_url,
             warn=lambda *msg: settings_warnings.append(msg),
+            output_config_path=args.output_config,
         )
-    except FlexToolConfigError as exc:  # a results-database server URL in the settings database
+    except FlexToolConfigError as exc:  # a results-database server URL or a bad rename name in the output settings
         for msg in settings_warnings:
             logging.warning(*msg)
         logging.error("%s", exc)
