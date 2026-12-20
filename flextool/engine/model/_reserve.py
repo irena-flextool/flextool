@@ -24,9 +24,9 @@ from polar_high.engine import Var
 
 from flextool.engine.input._axis_enums import rename_to_axis, schema_dtype
 from flextool.engine.preprocess._provider_io import _provider_get
-from flextool.engine.model import _coarse_flows, _dc_power_flow, _extend, _reserve_market, _retire_built
+from flextool.engine.model import _capacity, _coarse_flows, _dc_power_flow, _reserve_market
 from flextool.engine.model._common import (
-    _drop_uncapped, _entity_rows, _flow_node_view, _has_rows, _indirect_input_cap, _utf8_keys, _var_view,
+    _drop_uncapped, _flow_node_view, _has_rows, _indirect_input_cap, _utf8_keys, _var_view,
 )
 from flextool.engine.model._reserve_connection import _add_connection_reserve_constraints
 from flextool.engine.input._param_shapes import promote_param_to_dt
@@ -919,8 +919,6 @@ def add_constraints(b: "_Build") -> None:
                           d.prundt.select("p", "r", "ud", "n").unique().with_columns(pl.lit(0.0).alias("value")))
     existing = b.cap.existing_count_p
     if max_share is not None and d.prundt.height > 0 and existing is not None:
-        edd_inv_set = b.cap.alive
-        edd_div_act = b.cap.retired_frame("p")
         for ud_filter, name in (("up", "reserve_process_upward"), ("down", "reserve_process_downward")):
             idx = d.prundt.filter(pl.col("ud") == ud_filter)
             if idx.height == 0:
@@ -931,27 +929,11 @@ def add_constraints(b: "_Build") -> None:
             if c is not None:
                 rhs_param = share * existing
             lhs: dict = {"reserve": v_reserve}
-            p_in_idx = idx.select("p").unique()
-            if b.v_invest_p is not None and edd_inv_set is not None and edd_inv_set.height > 0:
-                edd_p = edd_inv_set.pipe(rename_to_axis, {"e": "p"}).join(p_in_idx, on="p", how="inner")
-                if edd_p.height > 0:
-                    v_inv_at = _var_view(b.v_invest_p, f"__at_{name}", {"d": "d_invest"}, to_axis=True)
-                    lhs["invest_neg"] = -(Sum(Where(v_inv_at, edd_p), over=("d_invest",)) * share)
-            if b.v_divest_p is not None and edd_div_act is not None and edd_div_act.height > 0:
-                edd_p_div = edd_div_act.join(p_in_idx, on="p", how="inner")
-                if edd_p_div.height > 0:
-                    v_div_at = _var_view(b.v_divest_p, f"__at_{name}", {"d": "d_divest"}, to_axis=True)
-                    lhs["divest"] = Sum(Where(v_div_at, edd_p_div), over=("d_divest",)) * share
-            built = _retire_built.retired(b, "p")
-            if built is not None:
-                # The model-built capacity retired so far (_retire_built).
-                built_rows = _retire_built.retired_frame(b, "p").join(p_in_idx, on="p", how="inner")
-                if built_rows.height > 0:
-                    lhs["divest_built"] = Where(built, built_rows) * share
-            ext = _extend.capacity_term(b, "p", p_in_idx)
-            if ext is not None:
-                # The extended capacity in service (_extend).
-                lhs["extended_neg"] = -(ext * share)
+            invested, retired = _capacity.process_in_service(b, idx.select("p").unique(), f"_{name}")
+            if invested is not None:
+                lhs["invest_neg"] = -(invested * share)
+            if retired is not None:
+                lhs["divest"] = retired * share
             _coarse_flows.add_cstr(b, name, over=idx, sense="<=", lhs_terms=lhs, rhs_terms={"max": rhs_param})
 
     _add_connection_reserve_constraints(b)
@@ -1327,26 +1309,11 @@ def _add_storage_energy_constraints(b: "_Build") -> None:
             join_dn = join_dn.drop("__conv")
         e_dn = Sum(Where(energy_dn, join_dn), over=("p", "r", "ud", "nb", "g"))
         state_lhs: dict = {"state": v_state * us_n, "energy": e_dn}
-        if b.v_divest_n is not None:
-            v_div_n_at = _var_view(b.v_divest_n, "__at_reserve_down_divest", {"d": "d_divest"}, to_axis=True)
-            edd_div_n = _entity_rows(b.cap.retired_frame("n"), "n", d.nodeState, "n")
-            if edd_div_n.height > 0:
-                state_lhs["divest"] = Sum(Where(v_div_n_at, edd_div_n), over=("d_divest",)) * us_n
-        built_n = _retire_built.retired(b, "n")
-        if built_n is not None:
-            # The model-built storage capacity retired so far (_retire_built).
-            built_rows = _entity_rows(_retire_built.retired_frame(b, "n"), "n", d.nodeState, "n")
-            if built_rows.height > 0:
-                state_lhs["divest_built"] = Where(built_n, built_rows) * us_n
-        ext_n = _extend.capacity_term(b, "n", d.nodeState, us_n)
-        if ext_n is not None:
-            # The extended storage capacity in service (_extend).
-            state_lhs["extended_neg"] = -ext_n
-        if b.v_invest_n is not None:
-            v_inv_n_at = _var_view(b.v_invest_n, "__at_reserve_down_invest", {"d": "d_invest"}, to_axis=True)
-            edd_inv_n = _entity_rows(b.cap.alive, "e", d.nodeState, "n")
-            if edd_inv_n.height > 0:
-                state_lhs["invest_neg"] = -(Sum(Where(v_inv_n_at, edd_inv_n), over=("d_invest",)) * us_n)
+        invested_n, retired_n = _capacity.node_in_service(b, d.nodeState, "_reserve_down", coef=us_n)
+        if retired_n is not None:
+            state_lhs["divest"] = retired_n
+        if invested_n is not None:
+            state_lhs["invest_neg"] = -invested_n
         over_dn = join_dn.select("n").unique().join(dt, how="cross")
         _coarse_flows.add_cstr(b, "reserve_storage_down_headroom", over=over_dn, sense="<=", lhs_terms=state_lhs,
                                rhs_terms={"upper": d.p_state_upper * us_n},

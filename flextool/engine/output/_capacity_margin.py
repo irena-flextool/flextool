@@ -80,7 +80,7 @@ def _param_utf8(param, cols: tuple[str, ...], alias: str) -> "pl.DataFrame | Non
 
 def _invest_units(d, sol, var: str, edd: "pl.DataFrame | None", d_col: str) -> "pl.DataFrame | None":
     """``(p, d, value)``: Σ_{d′} ``var``[p,d′] over ``edd`` (p | e, d′ = ``d_col``, d) at the solution (the
-    Σ_{d′} v_invest_p / v_divest_p of the row, :func:`_invest_change`); None without either."""
+    Σ_{d′} v_invest_p / v_divest_p of the row, :func:`~flextool.engine.model._capacity.process_in_service`); None without either."""
     if edd is None or edd.height == 0 or var not in getattr(sol, "_vars", {}):
         return None
     edd = _as_utf8(edd.rename({"e": "p"}) if "e" in edd.columns else edd)

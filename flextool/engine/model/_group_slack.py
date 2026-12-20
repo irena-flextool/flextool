@@ -28,8 +28,8 @@ from flextool.engine.input._axis_enums import align_join_dtypes, join_aligned
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.input._limit_coverage import drop_no_limit_rows, without_no_limit_rows
 from flextool.engine.preprocess._provider_io import _provider_get
-from flextool.engine.model import _balance_terms, _coarse_flows, _dc_power_flow, _extend, _retire_built
-from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs, _var_view
+from flextool.engine.model import _balance_terms, _capacity, _coarse_flows, _dc_power_flow
+from flextool.engine.model._common import _availability_factor, _has_rows, _indirect_sum_arcs
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -323,39 +323,6 @@ def _arcs_at_group(arcs: pl.DataFrame, side: str, group_nodes: pl.DataFrame) -> 
     Enum, so ``side`` keeps its dtype.
     """
     return join_aligned(arcs.rename({side: "n"}), group_nodes, on="n", how="inner").rename({"n": side})
-
-
-def _invest_change(b: _Build, procs: pl.DataFrame, tag: str) -> tuple[Expr | None, Expr | None]:
-    """``(invested[p,d], retired[p,d])`` (``_capacity``) restricted to the processes in ``procs``; each None when
-    absent.  Indexed (p, d)."""
-    procs_p = procs.select("p").unique()
-    invest = divest = None
-    edd_inv = b.cap.alive
-    if b.has_invest_p and b.v_invest_p is not None and _has_rows(edd_inv):
-        e = edd_inv.rename({"e": "p"}) if "e" in edd_inv.columns else edd_inv
-        e, pp = align_join_dtypes(e, procs_p, ("p",))
-        e = e.join(pp, on="p", how="inner")
-        if e.height > 0:
-            invest = Sum(Where(_var_view(b.v_invest_p, f"__{tag}_inv", {"d": "d_invest"}), e), over=("d_invest",))
-    edd_div = b.cap.retired_frame("p")
-    if b.has_divest_p and b.v_divest_p is not None and _has_rows(edd_div):
-        e, pp = align_join_dtypes(edd_div, procs_p, ("p",))
-        e = e.join(pp, on="p", how="inner")
-        if e.height > 0:
-            divest = Sum(Where(_var_view(b.v_divest_p, f"__{tag}_div", {"d": "d_divest"}), e), over=("d_divest",))
-    built = _retire_built.retired(b, "p")
-    if built is not None:
-        # The model-built capacity retired so far (_retire_built).
-        rows, pp = align_join_dtypes(_retire_built.retired_frame(b, "p"), procs_p, ("p",))
-        rows = rows.join(pp, on="p", how="inner")
-        if rows.height > 0:
-            term = Where(built, rows)
-            divest = term if divest is None else divest + term
-    ext = _extend.capacity_term(b, "p", procs_p)
-    if ext is not None:
-        # The extended capacity in service (_extend): capacity, carried with the retirements (never an investment).
-        divest = -ext if divest is None else divest - ext
-    return invest, divest
 
 
 def _utf8(frame: "pl.DataFrame | None", cols: tuple[str, ...]) -> "pl.DataFrame | None":
@@ -744,7 +711,7 @@ def _eq_capacity_margin(b: _Build) -> None:
     arcs, kappa = _counted_terms(d, gn, dt_inv)
 
     if arcs is not None:
-        invest, divest = _invest_change(b, arcs, "cap_margin")
+        invest, divest = _capacity.process_in_service(b, arcs.select("p").unique(), "_cap_margin")
         if invest is not None:
             lhs["cap_invest"] = Sum(Where(invest, arcs) * p_us * kappa, over=("p", "source", "sink"))
         if divest is not None:

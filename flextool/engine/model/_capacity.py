@@ -102,6 +102,32 @@ def build_capacity(b: "_Build") -> CapacityInService:
     return cap
 
 
+def process_in_service(b: "_Build", procs: pl.DataFrame, tag: str) -> tuple:
+    """``(invested[p,d], retired[p,d])`` of the processes ``procs`` (``[p]``), dims (p, d); each ``None`` without the
+    variable or without a period in service.  ``tag`` keeps the variable-view names of different callers apart."""
+    invested = retired = None
+    if b.has_invest_p:
+        alive = _entity_rows(b.cap.alive, "e", procs, "p")
+        if alive.height > 0:
+            view = _var_view(b.v_invest_p, "__at_invest" + tag, {"d": "d_invest"}, to_axis=True)
+            invested = Sum(Where(view, alive), over=("d_invest",))
+    if b.has_divest_p:
+        active = _entity_rows(b.cap.retired_frame("p"), "p", procs, "p")
+        if active.height > 0:
+            view = _var_view(b.v_divest_p, "__at_divest" + tag, {"d": "d_divest"}, to_axis=True)
+            retired = Sum(Where(view, active), over=("d_divest",))
+    built = _retire_built.retired(b, "p")
+    if built is not None:
+        rows = _entity_rows(_retire_built.retired_frame(b, "p"), "p", procs, "p")
+        if rows.height > 0:
+            term = Where(built, rows)
+            retired = term if retired is None else retired + term
+    ext = _extend.capacity_term(b, "p", procs)
+    if ext is not None:
+        retired = -ext if retired is None else retired - ext
+    return invested, retired
+
+
 def node_in_service(b: "_Build", nodes: pl.DataFrame, tag: str, coef: "Param | None" = None) -> tuple:
     """``(invested[n,d], retired[n,d])`` of the storage nodes ``nodes``, dims (n, d), each multiplied by ``coef``
     inside the sum; each ``None`` without the variable or without a period in service.  ``tag`` keeps the
