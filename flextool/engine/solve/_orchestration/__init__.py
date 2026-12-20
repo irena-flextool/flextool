@@ -40,8 +40,6 @@ Design choices
   ``model_solve`` or more-than-one model raises
   :class:`FlexToolConfigError`.
 
-* **``run_chain``** is a thin compat shim that always delegates here.
-
 Modules
 -------
 

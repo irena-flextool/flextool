@@ -9,12 +9,6 @@ produces objective values matching flextool's reference at
 2. ``build_handoff_from_solution`` populates all 9 carriers when the
    underlying CSVs / variables are present.
 
-Δ.12e — the four feature-flag tests guarding the legacy
-file-symlink ``run_chain(native=False)`` driver were retired with
-the legacy code path.  ``run_chain`` is now a thin compat shim that
-always delegates to native; tests for legacy driver semantics no
-longer apply.
-
 The parity sweep uses the same fixture-discovery pattern as
 ``test_solve_config_parity._discover_fixtures`` so adding a new
 ``work_<S>/`` automatically extends coverage.

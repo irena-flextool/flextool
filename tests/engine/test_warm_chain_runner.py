@@ -1,7 +1,6 @@
 """Warm chain runner — equivalence, cold-fallback, and speedup tests.
 
-Three lightweight tests covering ``run_chain(..., warm=True)`` /
-``run_chain_from_db(..., warm=True)``, which wires
+Three lightweight tests covering ``run_chain_from_db(..., warm=True)``, which wires
 :class:`polar_high.WarmProblem` into the chain orchestrator:
 
 1. **Equivalence** — for every standard chain fixture, ``warm=True``
@@ -21,12 +20,6 @@ Three lightweight tests covering ``run_chain(..., warm=True)`` /
    path is not markedly slower (< 2x) than the cold subprocess path.  Every roll builds
    its own LP (``dt`` labels shift, and ``p_profile_value`` differs
    between rolls), so this bounds the cost of the in-process build.
-
-Δ.12d — these tests now exercise the **native cascade**
-(``_orchestration.run_chain_from_db``) by passing ``native=True``.
-The legacy file-symlink path in ``chain.run_chain(native=False)`` is
-on its way out (Δ.12e) and the tests follow the canonical native
-entry point.
 """
 from __future__ import annotations
 

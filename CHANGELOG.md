@@ -138,6 +138,10 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   that the interior point method without crossover leaves "Unknown" is accepted as near-optimal on the same
   conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.
   Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
+- Python library: `flextool.engine.run_chain` and `flextool.engine.ChainStep` are removed, with the development
+  variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
+  folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
+  which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
 
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)

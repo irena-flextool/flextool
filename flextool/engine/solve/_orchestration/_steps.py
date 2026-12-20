@@ -62,9 +62,8 @@ class SnapshotSolution:
 class OrchestrationStep:
     """Per-solve result of :func:`run_orchestration`.
 
-    Mirrors :class:`flextool.engine.solve.chain.ChainStep` but produced
-    by the native orchestrator path.  ``handoff`` is the carrier used to
-    seed the *next* solve's preprocessing.
+    ``handoff`` is the carrier used to seed the *next* solve's
+    preprocessing.
 
     Attributes
     ----------

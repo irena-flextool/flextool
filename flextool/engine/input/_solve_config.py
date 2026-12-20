@@ -698,12 +698,10 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
     ) -> "SolveConfig":
         """Load via the :class:`InputSource` Protocol.
 
-        Currently only :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
+        Only :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
         sources are supported — they expose the underlying ``db_url`` and
         ``scenario`` so the canonical :meth:`load_from_db_url` path can
-        be reused.  In-memory and CSV-backed sources for solve-class
-        parameters are out of Γ.8.A scope; Γ.8.D wires those once the
-        chain.run_chain integration needs them.
+        be reused.
         """
         # Late import: SpineDbReader brings spinedb_api into the import
         # graph, but we only need it for the isinstance check.
@@ -716,8 +714,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         raise NotImplementedError(
             f"SolveConfig.load_from_source does not yet support "
             f"{type(source).__name__!r} sources.  Use load_from_db / "
-            f"load_from_db_url with a Spine DB for now; the in-memory and "
-            f"CSV adapters land in Gamma.8.D when chain.run_chain is rewired."
+            f"load_from_db_url with a Spine DB."
         )
 
     # ------------------------------------------------------------------

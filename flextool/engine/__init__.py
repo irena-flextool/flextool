@@ -88,7 +88,6 @@ from flextool.engine.preprocess.flex_data import (  # noqa: E402  # see determin
     FlexData, load_flextool,
 )
 from flextool.engine.model.core import build_flextool  # noqa: E402  # see determinism note above
-from flextool.engine.solve.chain import run_chain, ChainStep  # noqa: E402  # see determinism note above
 from flextool.engine.input._input_source import FlexInputSource, CsvSource, InputSource  # noqa: E402  # see determinism note above
 from flextool.engine.input._spinedb_reader import SpineDbReader  # noqa: E402  # see determinism note above
 from flextool.engine.input._inmemory_reader import InMemoryReader  # noqa: E402  # see determinism note above
@@ -101,10 +100,9 @@ from flextool.engine.solve._orchestration import (  # noqa: E402  # see determin
 
 __all__ = [
     "FlexData", "load_flextool", "build_flextool",
-    "run_chain", "ChainStep",
     "FlexInputSource", "CsvSource",
     "InputSource", "SpineDbReader", "InMemoryReader",
-    # Γ.8.D — native orchestrator + handoff carrier.
+    # Native orchestrator + handoff carrier.
     "SolveHandoff",
     "OrchestrationStep", "run_chain_from_db", "run_orchestration",
 ]

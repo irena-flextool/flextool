@@ -1829,7 +1829,6 @@ API of the other packages is in architecture.md
 | `run_chain_from_db(input_db_url, scenario_name, work_folder, ...)` | The usual entry point: a DB scenario end to end. Fills the Provider and the `RunnerState` from the DB, then calls `run_orchestration`. |
 | `run_orchestration(state, work_folder, ...)` | One layer below: takes a pre-built `RunnerState` (with `SolveConfig` and `TimelineConfig` resolved), drives the rolling / nested / stochastic cascade and returns one `OrchestrationStep` per solve. |
 | `OrchestrationStep` | Per-solve result: `solve_name`, `solution`, `handoff`, `warm_used`, `obj`, `optimal`. |
-| `run_chain(steps, ...)` / `ChainStep` | Compat wrapper around `run_chain_from_db` for callers that hand-construct `ChainStep` lists (`solve/chain.py`); `ChainStep` has the shape of `OrchestrationStep`. |
 | `SolveHandoff` | The cross-solve carrier ([Solve-to-solve handoff](#solve-to-solve-handoff)); `is_empty()` is True when no carrier is set. |
 | `FlexInputSource` / `CsvSource` | The work-folder source protocol family ([Data sources](#data-sources)). |
 | `InputSource` / `SpineDbReader` / `InMemoryReader` | The per-parameter-frame source protocol family. |
