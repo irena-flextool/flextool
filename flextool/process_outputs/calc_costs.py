@@ -228,7 +228,8 @@ def _ladder_cost_by_process(cost_node_d: pd.DataFrame, taken: pd.DataFrame, flow
 
     (the period's average tier price times the process's net purchase; a process selling to the node gets a credit),
     ``share`` the step's part of the period (as the system line).  The processes of a period add up to the system
-    ladder cost.  A node with no net purchase in a period has no ladder cost to split."""
+    ladder cost.  A node with no net purchase in a period (within 1e-9 of the processes' draws) has no ladder cost to
+    split."""
     nodes = cost_node_d.columns
     buy = taken[taken.columns[taken.columns.get_level_values(1).isin(nodes)]]
     buy = buy.T.groupby(level=[0, 1]).sum().T
@@ -239,7 +240,9 @@ def _ladder_cost_by_process(cost_node_d: pd.DataFrame, taken: pd.DataFrame, flow
     total = net.T.groupby(level='node').sum().T
     node_of = net.columns.get_level_values('node')
     price = cost_node_d.reindex(index=net.index, columns=nodes).div(total.reindex(columns=nodes))
-    price = price.where(total.reindex(columns=nodes).ne(0.0))
+    # A net purchase within the noise of the gross draws (buy and sell cancel) has no price: 0, not a ratio of noise.
+    gross = net.abs().T.groupby(level='node').sum().T.reindex(columns=nodes)
+    price = price.where(total.reindex(columns=nodes).abs().gt(1e-9 * gross))
     cost_d = net.mul(price.reindex(columns=node_of).to_numpy()).fillna(0.0)
     cost_d = cost_d.T.groupby(level='process').sum().T
     cost_dt = cost_d.reindex(share.index.get_level_values('period'))
