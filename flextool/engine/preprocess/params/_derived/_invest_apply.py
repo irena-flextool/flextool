@@ -45,7 +45,6 @@ from flextool.engine.preprocess.params._derived._periods import (
     _solve_periods,
     run_start_period,
 )
-from flextool.engine.preprocess.params._derived._inflation import p_inflation_op_multi_year_from_source
 from flextool.engine.preprocess.params._derived._process_method import _classify_process_method
 from flextool.engine.preprocess.params._derived._process_flows import p_section_from_source
 from flextool.engine.preprocess.params._derived._invest_sets import (
@@ -610,11 +609,10 @@ def apply_derived_c(
     """Apply Γ.3.C Derived Params, mutating ``flex_data`` in place.
 
     Order:
-      1. Multi-year inflation (extends Γ.3.A's default-rate path).
-      2. §3.12 group slack (smallest, foundational for cap_margin).
-      3. §3.8 online/UC.
-      4. §3.7 invest/divest cascade.
-      5. §3.11 (capped by §3.7.5/6 — no separate Params).
+      1. §3.12 group slack (smallest, foundational for cap_margin).
+      2. §3.8 online/UC.
+      3. §3.7 invest/divest cascade.
+      4. §3.11 (capped by §3.7.5/6 — no separate Params).
 
     Δ.3 replaced the previous ``derived_overrides_c`` dict-return;
     Δ.4 deleted the deprecated wrapper alias.
@@ -654,20 +652,7 @@ def apply_derived_c(
         _c_lineage = None
 
     # Δ.12b — assignment is unconditional except for fields with
-    # documented helper-coverage gaps (multi-year cascade extends
-    # apply_derived_a's path; fall-throughs noted inline).
-
-    # ─── Multi-year inflation cascade ─────────────────────────────────
-    # TODO(Δ.12b helper-fix): the multi-year helper EXTENDS rather than
-    # replaces apply_derived_a's p_inflation_op (single-year path) — when
-    # the multi-year cascade isn't applicable (single-year fixture) the
-    # helper returns None and we want to retain apply_derived_a's value.
-    # Keep the conditional assignment.
-    if active_solve is not None and dt_csv is not None:
-        infl_my = p_inflation_op_multi_year_from_source(
-            source, active_solve, dt_csv)
-        if infl_my is not None:
-            flex_data.p_inflation_op = infl_my
+    # documented helper-coverage gaps (fall-throughs noted inline).
 
     # Group-accounting inflow frames — from the real inflow (before the invest-solve energy margin; the
     # CSV-loaded or override-set p_inflow when no solve has a margin).  Helpers return None when it is None.

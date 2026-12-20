@@ -46,10 +46,7 @@ from flextool.engine.preprocess.params._derived._scope import (
     _try_param,
     _try_param_explicit,
 )
-from flextool.engine.preprocess.params._derived._inflation import (
-    _years_for_period_from_source,
-    p_inflation_op_from_source,
-)
+from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
 from flextool.engine.preprocess.params._derived._existing_capacity import p_process_existing_count_from_source
 
 
@@ -698,7 +695,7 @@ def apply_derived_a(
     in place.
 
     Δ.12b — assignment is unconditional for the helpers that are
-    authoritative producers (``p_inflation_op``, ``p_timestep_weight``,
+    authoritative producers (``p_timestep_weight``,
     ``pd_branch_weight``, ``pdt_branch_weight``, ``p_penalty_up``,
     ``p_penalty_down``).  ``p_inflow`` and ``p_process_existing_count``
     retain a conditional assignment because the helpers have known
@@ -708,7 +705,7 @@ def apply_derived_a(
     site for the helper-extension scope.
 
     Dependency order:
-        dt / p_step_duration → p_period_share, p_inflation_op,
+        dt / p_step_duration → p_period_share,
         p_timestep_weight, pd_branch_weight, pdt_branch_weight, p_inflow
         → p_process_existing_count, p_profile_value (high-risk, last).
     """
@@ -786,12 +783,6 @@ def apply_derived_a(
     flex_data.p_years_represented_d = p_years_represented_d_from_source(
         source, active_solve, bookkeeping_periods(usable_dt, workdir, ctx=ctx, provider=provider),
         provider=provider)
-
-    # 3. p_inflation_op — Δ.12b: unconditional.  None == no inflation
-    #    declared; the multi-year cascade in apply_derived_c overlays
-    #    this with the full per-period inflation later.
-    flex_data.p_inflation_op = p_inflation_op_from_source(
-        source, usable_dt, active_solve)
 
     # 4. p_timestep_weight — GUARDED (narrow inversion of Δ.12b for THIS
     #    helper).  None now means "no override — keep the CSV-loaded

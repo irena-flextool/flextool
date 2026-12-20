@@ -25,8 +25,9 @@ solve, mirroring the established hand-off used by the CSV path.
 Modules (this package re-exports the public names; private helpers are imported from their module):
 
 * ``_scope`` — Provider access, the ``source`` readers, the active solve, the recourse flag; ``_unitsize`` — the
-  unit size cascades; ``_periods`` — the solve's periods, ``period_in_use`` and branch periods.
-* ``_time`` — Γ.3.A time and weighting, :func:`apply_derived_a`; ``_inflation`` — inflation and the year cascade.
+  unit size cascades; ``_periods`` — the solve's periods, ``period_in_use``, branch periods,
+  the represented years and ``periodAll``.
+* ``_time`` — Γ.3.A time and weighting, :func:`apply_derived_a`.
 * ``_process_method`` — the process method classification; ``_process_flows`` — flow, conversion and minimum
   load params, :func:`apply_derived_b`; ``_arc_capacity`` — per-arc capacity and the indirect input-arc limit.
 * ``_existing_capacity`` — existing counts and capacity, :func:`apply_derived_d`; ``_invest_sets`` — the
@@ -42,10 +43,6 @@ from __future__ import annotations
 
 from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT, unitsize_cascade
 from flextool.engine.preprocess.params._derived._periods import run_start_period
-from flextool.engine.preprocess.params._derived._inflation import (
-    p_inflation_op_from_source,
-    p_inflation_op_multi_year_from_source,
-)
 from flextool.engine.preprocess.params._derived._process_method import (
     process_indirect_set,
     process_input_flows,
@@ -164,8 +161,6 @@ __all__ = [
     "UNITSIZE_DEFAULT",
     "unitsize_cascade",
     "run_start_period",
-    "p_inflation_op_from_source",
-    "p_inflation_op_multi_year_from_source",
     "process_indirect_set",
     "process_input_flows",
     "process_output_flows",

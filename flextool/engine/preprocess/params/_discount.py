@@ -86,14 +86,14 @@ def _years_for_period_lf(source: "InputSource",
                               ) -> pl.LazyFrame:
     """Build the per-(d, year_label, width) frame from
     ``solve.years_represented`` mirroring
-    :func:`._derived._inflation._years_for_period_from_source` in lazy form.
+    :func:`._derived._periods._years_for_period_from_source` in lazy form.
 
     Returns columns ``[d, y, width]`` where ``y`` is a string label.
     Empty if no rows.  ``provider`` (Slice D α-1) revives the canonical
     ``p_years_represented.csv`` arm carrying fan-member year rows.
     """
     # Materialise scalars eagerly — they're solve-level, tiny.
-    from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
     yfp = _years_for_period_from_source(
         source, active_solve, period_universe, provider=provider)
     rows: list[tuple[str, str, float]] = []
@@ -440,7 +440,7 @@ def _period_history_years(workdir: Path | None, provider: "object | None") -> di
 
 def _split_years(represented: float) -> list[float]:
     """Year widths of a period that represents ``represented`` years: ⌈R⌉ years of min(1, remaining), as the
-    solve's own ``years_represented`` is split (:func:`._derived._inflation._years_for_period_from_source`)."""
+    solve's own ``years_represented`` is split (:func:`._derived._periods._years_for_period_from_source`)."""
     import math
     out: list[float] = []
     remaining = float(represented)
@@ -465,7 +465,7 @@ def run_years(source: "InputSource",
 
     ``None`` when the solve's own fields are the run fields: no run calendar or no period history, or every run
     period is in use by the solve and the solve starts the run."""
-    from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+    from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
     from flextool.engine.preprocess.params._run_calendar import YEAR_TOL, read_run_calendar
     calendar = read_run_calendar(provider)
     history = _period_history_years(workdir, provider)
@@ -659,7 +659,7 @@ def solve_year_rows(workdir: Path | None,
         return None
     also = None
     if source is not None and period_universe:
-        from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+        from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
         also = _years_for_period_from_source(source, active_solve, list(period_universe))
     return year_rows_from_history(history, years, solve=active_solve, also_counted=also)
 

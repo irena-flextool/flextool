@@ -13,7 +13,7 @@ from __future__ import annotations
 import polars as pl
 
 from flextool.engine.preprocess.params._derived._periods import _p_years_d_lf
-from flextool.engine.preprocess.params._derived._inflation import _years_for_period_from_source
+from flextool.engine.preprocess.params._derived._periods import _years_for_period_from_source
 
 
 def _emit(prov, key, df):

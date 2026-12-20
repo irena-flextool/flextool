@@ -55,7 +55,7 @@ def apply_run_fields_of_synthetic_solve(flex_data: object,
         _period_in_use_set,
         _solve_periods,
     )
-    from flextool.engine.preprocess.params._derived._inflation import _periodAll_from_source
+    from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
     from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read, _read_active_solve
     from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
     active_solve = _read_active_solve(workdir, provider=provider)
@@ -150,7 +150,7 @@ def apply_npv(flex_data: object,
         _period_in_use_set,
         _expand_invest_branch_periods,
     )
-    from flextool.engine.preprocess.params._derived._inflation import _periodAll_from_source
+    from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
     from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
     from flextool.engine.preprocess.params._derived._invest_apply import (
         _enter_recourse_anchor_scope,
