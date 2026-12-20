@@ -51,6 +51,7 @@ from flextool.input_derivation._method_constants import MIN_TIME_ENABLES, STARTU
 from flextool.input_derivation._piecewise import parse_piecewise_curves
 from flextool.input_derivation._specs import METHODS_MAPPING
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._solve_state import FlexToolConfigError
 
 
 def write_startup_classes(provider) -> None:
@@ -231,6 +232,7 @@ def derive_process_method(
 
     # --- Resolve method for each process ---
     rows: list[tuple[str, str]] = []
+    without_online: list[str] = []  # min_load_efficiency units without online variables
     for process_name, process_class in all_processes.items():
         # ct_method defaults must match flextool_base.dat:
         #   ct_method_constant (units) = "constant_efficiency"
@@ -258,10 +260,20 @@ def derive_process_method(
             run_warnings.warn("W-0227", process_name, details={
                 process_name: f"ct_method {ct}, startup_method {startup}, fork_method {fork}"})
             continue
+        if method == "not_applicable" and ct == "min_load_efficiency":
+            without_online.append(process_name)
+            continue
         if method == "not_applicable":
             run_warnings.warn("W-0228", process_name, details={
                 process_name: f"ct_method {ct}, startup_method {startup}, fork_method {fork}"})
         rows.append((process_name, method))
+
+    if without_online:
+        raise FlexToolConfigError(
+            "conversion_method min_load_efficiency needs online variables, but these units have none (no "
+            "startup_method, or no_startup, and no minimum_time_method): "
+            + ", ".join(f"'{u}'" for u in sorted(without_online))
+            + ".  Set their startup_method to linear or integer, or use constant_efficiency.")
 
     # ------------------------------------------------------------------
     # process_method frame → Provider
