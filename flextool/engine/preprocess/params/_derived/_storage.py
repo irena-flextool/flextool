@@ -515,7 +515,7 @@ def apply_derived_e(
         from flextool.engine.preprocess._step_relations import null_split_dtttdt
         from flextool.engine.preprocess.params._branch import period_branch_full_df
         split_pb = period_branch_full_df(workdir, provider=provider) if workdir is not None else None
-        dtttdt_db = null_split_dtttdt(dtttdt_db, split_pb)
+        dtttdt_db = null_split_dtttdt(dtttdt_db, split_pb, flex_data.dt)
         flex_data.dtttdt = dtttdt_db
         # Ramp predecessors: the adjacent (jump == 1) rows, without representative-block starts; the online
         # stretch wrap is derived from them (ramp_link_fields sets both).
@@ -545,7 +545,7 @@ def apply_derived_e(
     # 1b. dtttdt-derived lag frames (storage-only). ------------------
     if has_state:
         fwd = dtttdt_forward_only_from_dtttdt(
-            dtttdt_db, read_period_first_of_solve(Path(workdir) / "solve_data", provider=provider)
+            dtttdt_db, flex_data.dt, read_period_first_of_solve(Path(workdir) / "solve_data", provider=provider)
             if workdir is not None else None)
         if fwd is not None:
             # The per-solve forward-only set counts too: it holds the fix_start_end nodes whose cyclic method the
@@ -565,14 +565,14 @@ def apply_derived_e(
         ws_nodes = getattr(flex_data, "storage_bind_within_solve", None)
         flex_data.dtttdt_within_solve = (
             dtttdt_within_solve_from_dtttdt(
-                getattr(flex_data, "dtttdt", None),
+                getattr(flex_data, "dtttdt", None), flex_data.dt,
                 read_period_first_of_solve(Path(workdir) / "solve_data", provider=provider)
                 if workdir is not None else None)
             if ws_nodes is not None and ws_nodes.height > 0 else None)
         flex_data.dtttdt_block_interior = dtttdt_block_interior_from_dtttdt(
-            dtttdt_db, period_block_time_for_arc)
+            dtttdt_db, flex_data.dt, period_block_time_for_arc)
         flex_data.dtttdt_block_lag = dtttdt_block_lag_from_dtttdt(
-            getattr(flex_data, "dtttdt", None), period_block_time_for_arc,
+            getattr(flex_data, "dtttdt", None), flex_data.dt, period_block_time_for_arc,
             getattr(flex_data, "period_block_chain", None), getattr(flex_data, "period_branch_full", None))
 
     # 3. nodeStateBlock = the bind_intraperiod_blocks nodes (storage-only) -

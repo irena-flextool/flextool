@@ -172,8 +172,8 @@ def _last_realized_step(sd: Path, flex_data: "FlexData | None", *,
                         provider: "object | None" = None) -> "tuple[str, str] | None":
     """The last realized ``(d, t)`` of a solve in time: the last row of ``solve_data/realized_dispatch`` in its
     emitted (solve-step) order — the committed jump-end of the realized trunk.  Only when that key is absent
-    (unit-test synthesis without a real solve) the ``(d, t)``-sorted last row of ``flex_data.realized_dispatch``
-    (the forecast-expanded set, whose sort order need not be chronological).  The carriers of the next roll
+    (unit-test synthesis without a real solve) the last step in solve order (``flex_data.dt``) of
+    ``flex_data.realized_dispatch`` (the forecast-expanded set).  The carriers of the next roll
     (``roll_end_state``, ``roll_end_online``, ``roll_end_flow``) are read at this step."""
     frame = None
     emitted = False
@@ -193,7 +193,10 @@ def _last_realized_step(sd: Path, flex_data: "FlexData | None", *,
     t_col = "step" if "step" in cols else "t"
     pairs = frame.select(pl.col(d_col).cast(pl.Utf8).alias("d"), pl.col(t_col).cast(pl.Utf8).alias("t"))
     if not emitted:
-        pairs = pairs.unique().sort(["d", "t"])
+        from flextool.engine.preprocess._step_relations import step_position
+        pairs = pairs.unique().join(step_position(flex_data.dt), on=["d", "t"], how="inner").sort("pos")
+        if pairs.height == 0:
+            return None
     return pairs["d"][-1], pairs["t"][-1]
 
 

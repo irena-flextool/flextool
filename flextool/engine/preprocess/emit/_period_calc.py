@@ -295,12 +295,8 @@ def emit_period_calculated_params(
     for years_list in years_for_period.values():
         for y in years_list:
             global_years_set.setdefault(y, None)
-    try:
-        sorted_global_years = sorted(
-            global_years_set.keys(), key=lambda y: float(y),
-        )
-    except ValueError:
-        sorted_global_years = sorted(global_years_set.keys())
+    # A year label is the year count from the solve start (``derive_years_represented``), a number.
+    sorted_global_years = sorted(global_years_set.keys(), key=float)
 
     pyy_invest: list[tuple[str, str, float]] = []
     pyy_dispatch: list[tuple[str, str, float]] = []
@@ -348,10 +344,7 @@ def emit_period_calculated_params(
 
     for d in ([] if year_rows is not None else periodAll):
         years_for_d = years_for_period.get(d, ())
-        try:
-            sorted_d_years = sorted(years_for_d, key=lambda y: float(y))
-        except ValueError:
-            sorted_d_years = sorted(years_for_d)
+        sorted_d_years = sorted(years_for_d, key=float)
 
         cumulative = 0.0
         global_pos: dict[str, float] = {}

@@ -436,7 +436,7 @@ def block_forward_lag(d) -> "pl.DataFrame | None":
     pbt = getattr(d, "period_block_time", None)
     if not (_has_rows(getattr(d, "dtttdt", None)) and _has_rows(pbt)):
         return None
-    return dtttdt_block_lag_from_dtttdt(d.dtttdt, pbt, pbt.select("d").unique(maintain_order=True))
+    return dtttdt_block_lag_from_dtttdt(d.dtttdt, d.dt, pbt, pbt.select("d").unique(maintain_order=True))
 
 
 def block_open_nodes(d) -> "pl.DataFrame | None":

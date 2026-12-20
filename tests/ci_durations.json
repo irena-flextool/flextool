@@ -377,6 +377,7 @@
  "tests/engine/test_invest_na_window.py": 61.8,
  "tests/engine/test_invest_outside_realized_periods.py": 7.0,
  "tests/engine/test_invest_solve_branching.py": 12.4,
+ "tests/engine/test_label_order_invariance.py": 300.0,
  "tests/engine/test_ladder_by_shape.py": 99.0,
  "tests/engine/test_ladder_tier_labels.py": 129.6,
  "tests/engine/test_life_extension.py": 93.3,

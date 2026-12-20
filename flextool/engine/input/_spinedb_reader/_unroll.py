@@ -955,14 +955,17 @@ class _ValueUnroll:
     # ------------------------------------------------------------------
     # Materialisation
 
-    def _finalize(self, lf: pl.LazyFrame, sort_cols: list[str]) -> pl.DataFrame:
+    def _finalize(self, lf: pl.LazyFrame, sort_cols: list[str], *,
+                  maintain_order: bool = False) -> pl.DataFrame:
         """Sort by ``sort_cols`` (deterministic row order — §4.3) and
         collect.  Single materialisation point per :meth:`parameter`
-        call so the polars optimiser can fuse the chain.
+        call so the polars optimiser can fuse the chain.  With
+        ``maintain_order`` the sort is stable: rows with equal keys keep
+        their unrolled order (a value's own Map / Array order).
         """
         # Only sort by columns actually present (defensive).
         cols_present = lf.collect_schema().names()
         keep = [c for c in sort_cols if c in cols_present]
         if keep:
-            lf = lf.sort(keep)
+            lf = lf.sort(keep, maintain_order=maintain_order)
         return lf.collect()

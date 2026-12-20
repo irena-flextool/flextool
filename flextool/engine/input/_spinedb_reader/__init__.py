@@ -797,6 +797,15 @@ class SpineDbReader(_ValueUnroll):
         return self._parameter_frame(cls_id, pdef, rows, entity_class,
                                      parameter_name)
 
+    def parameter_in_map_order(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
+        """:meth:`parameter` with each entity's rows in the order of its own value (the keys of a Map, the items of
+        an Array) instead of sorted by the index columns.  An ordered index (the steps of a timeline, the periods
+        of a solve's map) is a list: its labels need not sort as text in that order (``t9`` before ``t10``)."""
+        cls_id, pdef = self._class_and_pdef(entity_class, parameter_name)
+        rows = self._param_rows.get((cls_id, pdef["id"]), [])
+        return self._parameter_frame(cls_id, pdef, rows, entity_class,
+                                     parameter_name, map_order=True)
+
     def parameter_for_entities(self, entity_class: str, parameter_name: str,
                                entity_names: Iterable[str], *,
                                cache: bool = False) -> pl.DataFrame:
@@ -843,10 +852,12 @@ class SpineDbReader(_ValueUnroll):
                          rows: list[tuple[int, Any]], entity_class: str,
                          parameter_name: str, *,
                          entity_names: "frozenset[str] | None" = None,
+                         map_order: bool = False,
                          ) -> pl.DataFrame:
         """Assemble the :meth:`parameter` frame from *rows*; a scalar
         default is broadcast over the class's entities, or over
-        *entity_names* only when given."""
+        *entity_names* only when given.  With *map_order* an indexed
+        value keeps its own order (:meth:`parameter_in_map_order`)."""
         ent_cols = self._entity_columns(cls_id)
         default = pdef["default_value"]
 
@@ -875,9 +886,10 @@ class SpineDbReader(_ValueUnroll):
             ).lazy()
 
         # Step 3 — apply the §4.5 default policy lazily.
+        index_sort = ent_cols if map_order else ent_cols + index_cols
         if default is None:
             # None-skip: return rows as-is.
-            frame = self._finalize(v_lf, ent_cols + index_cols)
+            frame = self._finalize(v_lf, index_sort, maintain_order=map_order)
             return self._maybe_cast_frame(
                 frame,
                 entity_class=entity_class,
@@ -902,7 +914,7 @@ class SpineDbReader(_ValueUnroll):
 
         # Scalar-default + indexed-parameter → return overrides only;
         # the default is consumed via parameter_default() upstream.
-        frame = self._finalize(v_lf, ent_cols + index_cols)
+        frame = self._finalize(v_lf, index_sort, maintain_order=map_order)
         return self._maybe_cast_frame(
             frame,
             entity_class=entity_class,

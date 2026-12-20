@@ -25,6 +25,7 @@ from flextool.engine.preprocess.params._branch import (
 )
 from flextool.engine.preprocess.params._per_solve_sets import (
     solve_period_timeset_frame,
+    timeline_steps_lf,
     timeset_duration_lf,
     timeset_timeline_lf,
 )
@@ -92,13 +93,13 @@ def dt_and_step_duration_from_source(
     # union of realized_periods + invest_periods.
     realized_p = None
     if ctx is not None and ctx.period_in_use.height > 0:
-        realized_p = ctx.period_in_use.lazy().select("d").unique()
+        realized_p = ctx.period_in_use.lazy().select("d").unique(maintain_order=True)
     elif workdir is not None:
         piu = _ctx_read(ctx, workdir, "period_in_use_set.csv", provider=provider)
         if piu is not None and piu.height > 0 and "period" in piu.columns:
             realized_p = (piu.lazy()
                             .select(alias_to_axis("period", "d"))
-                            .unique())
+                            .unique(maintain_order=True))
     if realized_p is None:
         parts: list[pl.LazyFrame] = []
         _live = get_global_axis_enums()
@@ -112,7 +113,9 @@ def dt_and_step_duration_from_source(
                            .select(alias_to_axis("value", "d")))
         if not parts:
             return None
-        realized_p = pl.concat(parts).unique()
+        realized_p = pl.concat(parts).unique(maintain_order=True)
+    # The periods in solve order (period_in_use_set, else the solve's period arrays): dt's row order below.
+    realized_p = realized_p.with_row_index("__dpos")
 
     # period → timeset of the active solve: ``solve.period_timeset``, or the
     # Rule 1 / 5b default of ``create_assumptive_parts`` (item #175).
@@ -166,24 +169,10 @@ def dt_and_step_duration_from_source(
         if labels:
             realized_p = realized_p.filter(~pl.col("d").cast(pl.Utf8).is_in(sorted(labels)))
 
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
-    if tl_dur is None:
+    # The timeline's steps in list order, ``rank`` their position (never sorted by name).
+    tl = timeline_steps_lf(source)
+    if tl is None:
         return None
-    # timeline.timestep_duration: name=timeline, <step_col>, value=duration.
-    tl_cols = tl_dur.columns
-    tl_step_col = next((c for c in ("t", "step", "timestep", "x")
-                          if c in tl_cols and c != "name" and c != "value"),
-                        None)
-    if tl_step_col is None:
-        return None
-    tl = (tl_dur.lazy()
-                .select(pl.col("name").alias("timeline"),
-                        alias_to_axis(tl_step_col, "t"),
-                        pl.col("value").cast(pl.Float64).alias("step_duration")))
-    # Determine step rank within each timeline (sort by t lex order, which
-    # matches t0001 < t0002 < ... in flextool's canonical naming).
-    tl = tl.sort(["timeline", "t"]) \
-            .with_columns(rank=pl.col("t").cum_count().over("timeline"))
 
     # ``timeset.timeline`` / ``timeset.timeset_duration``, through the
     # shared single-timeline defaults (item #171, Rules 2/3 — see
@@ -233,11 +222,12 @@ def dt_and_step_duration_from_source(
                   .filter((pl.col("rank") >= pl.col("start_rank"))
                           & (pl.col("rank") < pl.col("start_rank")
                               + pl.col("count").cast(pl.Int64))))
+    # Rows in solve order: periods in order, each period's steps in timeline order (``FlexData.dt``'s row order).
     out = (expanded
+            .sort("__dpos", "rank")
             .select("d", pl.col("t"),
                     pl.col("step_duration").alias("value"))
-            .unique()
-            .sort("d", "t")
+            .unique(maintain_order=True)
             .collect())
     if out.height == 0:
         return None

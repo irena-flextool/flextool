@@ -80,6 +80,11 @@ class InMemoryReader:
                 f"({entity_class!r}, {parameter_name!r})"
             ) from None
 
+    def parameter_in_map_order(self, entity_class: str, parameter_name: str) -> pl.DataFrame:
+        """Mirror of :meth:`SpineDbReader.parameter_in_map_order`: the frame as given (the caller's row order is
+        the values' own order)."""
+        return self.parameter(entity_class, parameter_name)
+
     def parameter_default(self, entity_class: str, parameter_name: str) -> Any:
         return self._defaults.get((entity_class, parameter_name))
 

@@ -357,13 +357,14 @@ def _within_period_lag(dtttdt: pl.DataFrame,
 
 
 def _read_step_previous(path: Path,
+                         dt: pl.DataFrame | None,
                          *,
                          provider: "object | None" = None) -> pl.DataFrame | None:
     """Read flextool's canonical ``solve_data/step_previous.csv`` (the
     same file .mod reads as the ``dtttdt`` set, see flextool.mod:786).
     Renames columns to the names the downstream ``Lag`` call sites
     expect (``t_previous``, ``t_previous_within_timeset``, ``d_previous``,
-    ``t_previous_within_solve``)."""
+    ``t_previous_within_solve``).  ``dt``: the solve's steps in solve order (``null_split_dtttdt``)."""
     name = "solve_data/step_previous"
     if not _provider_has(provider, name, path):
         return None
@@ -378,7 +379,7 @@ def _read_step_previous(path: Path,
     out = df.pipe(rename_to_axis, {k: v for k, v in rename.items() if k in df.columns})
     keep = [v for v in rename.values() if v in out.columns]
     from flextool.engine.preprocess._step_relations import null_split_dtttdt
-    return null_split_dtttdt(out.select(keep), _split_period_branch(path.parent, provider))
+    return null_split_dtttdt(out.select(keep), _split_period_branch(path.parent, provider), dt)
 
 
 def _active_solve_name(sd: Path, provider: "object | None") -> str | None:

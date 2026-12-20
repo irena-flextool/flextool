@@ -459,7 +459,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # solves).  p_process_existing_count (= capacity/unitsize per (p, d))
         # is needed by online + profile features — always load when processes
         # exist.
-        dtttdt = _read_step_previous(sd / "step_previous.csv", provider=provider)
+        dtttdt = _read_step_previous(sd / "step_previous.csv", dt, provider=provider)
 
         online = _load_online(inp, sd, dt, proc["pss"], source=db_reader,
                               provider=provider)
@@ -955,7 +955,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
 def reference_start_shares(flex_data: "FlexData") -> dict:
     """``{node: share}``: the storage_state_reference_value at the first step each use_reference_value storage node
     (and each storage node a max holding time acts on) starts from in this solve (not carried from an earlier solve; the model's first step in the first solve).  With
-    several first steps (a stochastic fan) the first in sorted order.  Empty when there are none.
+    several first steps (a stochastic fan) the first in solve order (``FlexData.dt``).  Empty when there are none.
 
     The reference value of a step is the level at its end, so the start level (before the first step) would be the
     reference of the step before; at the model start no such step exists (and a solve's data holds only its own
@@ -979,7 +979,8 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
     values = values.collect() if isinstance(values, pl.LazyFrame) else values
     values = values.select(pl.col(c).cast(pl.Utf8) for c in ("n", "d", "t")).with_columns(
         value=values["value"].cast(pl.Float64))
-    hit = steps.join(values, on=["n", "d", "t"], how="inner").sort("n", "d", "t").unique("n", keep="first")
+    from flextool.engine.preprocess._step_relations import first_steps
+    hit = first_steps(steps.join(values, on=["n", "d", "t"], how="inner"), flex_data.dt, by=("n",))
     return {str(n): float(v) for n, v in hit.select("n", "value").iter_rows() if v is not None}
 
 

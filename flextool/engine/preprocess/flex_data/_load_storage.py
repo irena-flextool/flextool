@@ -85,7 +85,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
             .collect())
 
     # dtttdt — needed for ramps and online dynamics regardless of storage.
-    dtttdt = _read_step_previous(sd / "step_previous.csv", provider=provider)
+    dtttdt = _read_step_previous(sd / "step_previous.csv", dt, provider=provider)
 
     blank = dict(
         nodeState = None, nodeState_dt = None, nodeState_first_dt = None,
@@ -160,7 +160,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # term (mod:2196).  ``period_first.csv`` is the legacy single-solve
     # source (often empty in nested / rolling-horizon fixtures), so we
     # prefer ``period_first_of_solve.csv`` when it has rows; otherwise
-    # fall back to ``period_first.csv``; otherwise the first dt period.
+    # fall back to ``period_first.csv``; otherwise the first dt period (solve order).
     # TODO(Δ.18+): no canonical helper yet for ``nodeState_first_dt`` —
     # the override-chain produces ``period_branch`` / ``dtt_timeline_matching``
     # but not the simple per-(n, d) first timestep.  ``_read_period_first``
@@ -178,19 +178,17 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         if df.height > 0:
             first_period = df.pipe(rename_to_axis, {"period": "d"}).select("d").unique()
     if first_period is None:
-        # Fallback: take the lexicographically smallest period.
-        first_period = (dt.select("d").unique()
-                          .sort("d").head(1))
-    # Phase E.3: build ``first_dt`` lazily from ``nodeState`` × ``dt``
-    # without persisting the full cross-product on ``flex_data``.
+        # Fallback: the solve's first period (the first row of dt, solve order).
+        first_period = dt.select("d").head(1)
+    # The first step (in solve order) of each first period, for every state node.
+    from flextool.engine.preprocess._step_relations import first_steps
+    first_names = [str(x) for x in first_period["d"].cast(pl.Utf8).to_list()]
+    first_of_period = first_steps(dt.filter(pl.col("d").cast(pl.Utf8).is_in(first_names)), dt)
     first_dt = (
         nodeState.lazy()
-        .join(dt.lazy(), how="cross")
-        .join(first_period.lazy(), on="d", how="inner")
-        .group_by("n", "d")
-        .agg(pl.col("t").min().alias("t"))
+        .join(first_of_period.lazy(), how="cross")
         .select("n", "d", "t")
-        .sort("n", "d")  # group_by order varies run to run
+        .sort("n", "d")
         .collect()
     )
 
@@ -310,16 +308,14 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
     # ``t_previous_within_solve`` lag column) BUT the .mod omits the
     # state-change term at the very first timestep of the first period
     # (flextool.mod:2188).  We model that exemption by dropping the
-    # corresponding row from the lag frame — the wrap row whose
-    # ``t_previous_within_solve`` jumps backwards.  Sorting by (d, t)
-    # and dropping the first row is equivalent for single-solve fixtures
-    # (the native engine is single-solve per build).
+    # corresponding row from the lag frame: the row of the solve's first
+    # step (the first step of dt, solve order).
     dtttdt_forward_only_df = None
     if binding_forward_only is not None and dtttdt is not None and dtttdt.height > 0:
         from flextool.engine.preprocess.params._derived import (
             dtttdt_forward_only_from_dtttdt, read_period_first_of_solve)
         dtttdt_forward_only_df = dtttdt_forward_only_from_dtttdt(
-            dtttdt, read_period_first_of_solve(sd, provider=provider))
+            dtttdt, dt, read_period_first_of_solve(sd, provider=provider))
 
     # The seed value of the bind_within_solve lag.  _derived.apply_derived_e recomputes it from the source dtttdt
     # with the same dtttdt_within_solve_from_dtttdt and overwrites this one: that value is authoritative, and the
@@ -329,7 +325,7 @@ def _load_storage(inp: Path, sd: Path, dt: pl.DataFrame,
         from flextool.engine.preprocess.params._derived import (
             dtttdt_within_solve_from_dtttdt, read_period_first_of_solve)
         dtttdt_within_solve_df = dtttdt_within_solve_from_dtttdt(
-            dtttdt, read_period_first_of_solve(sd, provider=provider))
+            dtttdt, dt, read_period_first_of_solve(sd, provider=provider))
 
     dtttdt_within_period_df = None
     if binding_within_period is not None and dtttdt is not None and dtttdt.height > 0:

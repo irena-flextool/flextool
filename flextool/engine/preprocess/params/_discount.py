@@ -173,13 +173,8 @@ def _inflation_year_rows_lf(source: "InputSource",
     period_lf = pl.LazyFrame({"d": period_universe}).with_columns(
         alias_to_axis("d", "d"))
 
-    # Build the global year set with numerical sort when possible.
-    try:
-        global_years = sorted(
-            yfp_eager["y"].unique().to_list(), key=lambda y: float(y)
-        )
-    except ValueError:
-        global_years = sorted(yfp_eager["y"].unique().to_list())
+    # The global year set in year order (a year label is the year count from the solve start, a number).
+    global_years = sorted(yfp_eager["y"].unique().to_list(), key=float)
 
     # Cross-join (d, y_global) so missing rows default to width=1.0
     # (mirrors flextool's default of p_years_represented).
@@ -549,10 +544,7 @@ def _years_by_label_bases(years: dict[str, list[tuple[str, float]]]) -> dict[str
     for rows in years.values():
         for y, _ in rows:
             labels.setdefault(y, None)
-    try:
-        ordered = sorted(labels, key=float)
-    except ValueError:
-        ordered = sorted(labels)
+    ordered = sorted(labels, key=float)   # a year label is the year count from the solve start, a number
     out: dict[str, list[float]] = {}
     for d, rows in years.items():
         width = dict(rows)
@@ -566,10 +558,7 @@ def _years_by_label_bases(years: dict[str, list[tuple[str, float]]]) -> dict[str
 
 
 def _sorted_years(rows: list[tuple[str, float]]) -> list[tuple[str, float]]:
-    try:
-        return sorted(rows, key=lambda r: float(r[0]))
-    except ValueError:
-        return sorted(rows, key=lambda r: r[0])
+    return sorted(rows, key=lambda r: float(r[0]))
 
 
 def year_rows_from_history(history: dict[str, float] | None,

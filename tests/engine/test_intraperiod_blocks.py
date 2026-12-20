@@ -327,7 +327,7 @@ def test_rolling_blocks_stochastic_follow_forward_only(tmp_path_factory) -> None
         fd = step.flex_data
         assert fd.solve_is_rolling and fd.period_block_chain is not None
         lag = _lag(fd)
-        fwd = {(d, t): (dp, tp) for d, t, dp, tp in utf8(dtttdt_forward_only_from_dtttdt(fd.dtttdt))
+        fwd = {(d, t): (dp, tp) for d, t, dp, tp in utf8(dtttdt_forward_only_from_dtttdt(fd.dtttdt, fd.dt))
                .select("d", "t", "d_previous", "t_previous_within_solve").iter_rows()}
         block_steps = set(utf8(fd.period_block_time).select("d", "t").iter_rows())
         assert lag == {k: v for k, v in fwd.items() if k in block_steps}

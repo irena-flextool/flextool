@@ -43,14 +43,14 @@ def _load_time(sd: Path,
     # ``arithmetic on string and numeric not allowed`` error.
     if "value" in siu.columns and siu.schema["value"] != pl.Float64:
         siu = siu.with_columns(value=pl.col("value").cast(pl.Float64, strict=False))
-    # Sort dt canonically by (d, t) so it is pinned chronologically (d, t
-    # are pl.Enum with chronological category order).  dt is tiny, so this
-    # sort is negligible — and because the big (entity, d, t) grids are
-    # built as ``entity_frame.join(dt, how="cross")`` (left-major /
-    # right-minor), a pre-sorted dt makes those grids ALREADY globally
-    # lex-sorted by the declared dim order, letting the add_var/add_cstr
-    # determinism wrapper skip its O(n log n) boundary sort.
-    dt = siu.select("d", "t").sort(["d", "t"])
+    # dt keeps the emitted order of ``steps_in_use``: the solve order (periods in order, each period's steps in
+    # timeline order).  Its row order is the step position every positional reader takes
+    # (``_step_relations.step_position``); step and period names need not sort as text in that order (``t9``
+    # before ``t10``, ``p2`` before ``p10``), so dt is never sorted by name.  Where the names do sort in solve
+    # order, the (entity, d, t) grids cross-joined from dt are already sorted by their dims and the add_var /
+    # add_cstr determinism wrapper (``flextool.engine.__init__``) skips its sort; otherwise it sorts, and the LP
+    # is the same.
+    dt = siu.select("d", "t")
     step_dur = Param(("d","t"), siu.select("d", "t", "value"))
     # timestep_weight: canonical ``timestep_weight.csv``
     # (.mod's ``p_rp_cost_weight.csv`` is a printf debug-export).

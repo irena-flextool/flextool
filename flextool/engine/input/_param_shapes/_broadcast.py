@@ -442,21 +442,35 @@ def _broadcast_with_stochastic_entities(
 
 def solve_years_represented(source: "InputSource") -> "pl.DataFrame | None":
     """``[name, period, value]`` of ``solve.years_represented`` (Utf8 ``name``, ``period`` in the source's dtype,
-    Float64 ``value``) in the source's row order, whatever the map's index name (``period`` or Spine's silent ``x``); ``None`` when no
-    solve has a value.
+    Float64 ``value``), each solve's periods in the order of its map, whatever the map's index name (``period`` or
+    Spine's silent ``x``); ``None`` when no solve has a value.
 
     The one reader of the parameter for the DB-direct consumers.  It resolves the index through
     :func:`resolve_param_shape` (allow-list ``{MAP_PERIOD}``), so a map left with the default index name counts
     the same as one named ``period``; a level named something else stops the run with the resolver's message.
+    The map lists the solve's periods in time order (the consumers count the years along it), which their names
+    need not sort as (``p2`` before ``p10``): the rows follow the map (the reader's ``parameter_in_map_order``).
     """
     resolved = resolve_param_shape(source, "solve", "years_represented")
     if resolved is None or resolved.frame is None or resolved.period_index_column is None:
         return None
-    return resolved.frame.select(
+    out = resolved.frame.select(
         pl.col("name").cast(pl.Utf8),
         pl.col(resolved.period_index_column).alias("period"),
         pl.col("value").cast(pl.Float64, strict=False),
     )
+    in_order = getattr(source, "parameter_in_map_order", None)
+    if in_order is None:
+        return out
+    ordered = in_order("solve", "years_represented")
+    if ordered.height == 0 or len(ordered.columns) != 3:
+        return out
+    position = (ordered.select(pl.col("name").cast(pl.Utf8), pl.col(ordered.columns[1]).cast(pl.Utf8).alias("__p"))
+                .with_row_index("__pos"))
+    return (out.with_columns(__p=pl.col("period").cast(pl.Utf8))
+               .join(position, on=["name", "__p"], how="left", maintain_order="left")
+               .sort("__pos", nulls_last=True, maintain_order=True)
+               .select(out.columns))
 
 
 def broadcast_to_period(

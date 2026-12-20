@@ -398,9 +398,9 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
             flex_data.period_block_succ = null_split_block_wraps(family["period_block_succ"], pbf, flex_data.dt)
             flex_data.period_block_time = family["period_block_time"]
             flex_data.dtttdt_block_interior = _drv.dtttdt_block_interior_from_dtttdt(
-                getattr(flex_data, "dtttdt", None), family["period_block_time"])
+                getattr(flex_data, "dtttdt", None), flex_data.dt, family["period_block_time"])
             flex_data.dtttdt_block_lag = _drv.dtttdt_block_lag_from_dtttdt(
-                getattr(flex_data, "dtttdt", None), family["period_block_time"],
+                getattr(flex_data, "dtttdt", None), flex_data.dt, family["period_block_time"],
                 getattr(flex_data, "period_block_chain", None), pbf)
         _loadflex_prof("apply_db_overrides:pass_synthetic_blocks")
         _timed("c.synth blocks", _wire_blocks_for_synthetic_solve)

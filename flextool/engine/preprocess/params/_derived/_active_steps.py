@@ -11,6 +11,7 @@ from flextool.engine.input._axis_enums import alias_to_axis, axis_lazyframe, cas
 from flextool.engine.preprocess.params._branch import period_branch_pairs_lf
 from flextool.engine.preprocess.params._per_solve_sets import (
     solve_period_timeset_frame,
+    timeline_steps_lf,
     timeset_duration_lf,
     timeset_timeline_lf,
 )
@@ -133,24 +134,9 @@ def _dt_period_active_steps_from_workdir(
     # contains the period's first step (per the Spine
     # ``timeline.timestep_duration`` rank).  When multiple timelines
     # match (rare; only for ambiguous step naming) pick the first.
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
-    if tl_dur is None:
+    tl_lf = timeline_steps_lf(source)
+    if tl_lf is None:
         return None
-    tl_step_col = next((c for c in ("t", "step", "timestep", "x")
-                          if c in tl_dur.columns
-                          and c not in ("name", "value")),
-                         None)
-    if tl_step_col is None:
-        return None
-    tl_lf = (tl_dur.lazy()
-                    .select(pl.col("name").alias("timeline"),
-                            alias_to_axis(tl_step_col, "t"),
-                            pl.col("value").cast(pl.Float64)
-                                            .alias("step_duration"))
-                    .sort("timeline", "t")
-                    .with_columns(rank=pl.col("t").cum_count()
-                                                  .over("timeline")
-                                                  .cast(pl.Int64)))
     # Pick a single timeline per period via the first step of that period.
     # Mirrors flextool's preprocessing: a period maps to exactly one
     # timeset, which maps to exactly one timeline.  When the timeline
@@ -269,7 +255,7 @@ def _dt_period_active_steps(source: "InputSource",
     "block_starts_per_period": {d -> [t_block_first ordered by rank]},
     "step_space": bool}``, where ``global_rank`` is the step's position in
     the solve's own timeline (:func:`_to_solve_step_space`; ``step_space``
-    True), else the raw timeline rank (cum_count over the timeline).  The
+    True), else the raw timeline rank (the list position, ``timeline_steps_lf``).  The
     block-first list is derived from
     ``timeset.timeset_duration`` block start_steps cross-joined with
     ``period_timeset`` for the active solve.
@@ -377,23 +363,9 @@ def _dt_period_active_steps(source: "InputSource",
         "d": list(anchor_to_ts.keys()),
         "ts": list(anchor_to_ts.values()),
     })
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
-    if tl_dur is None:
+    tl_lf = timeline_steps_lf(source)
+    if tl_lf is None:
         return None
-    tl_step_col = next((c for c in ("t", "step", "timestep", "x")
-                          if c in tl_dur.columns and c not in ("name", "value")),
-                         None)
-    if tl_step_col is None:
-        return None
-    tl_lf = (tl_dur.lazy()
-                    .select(pl.col("name").alias("timeline"),
-                            alias_to_axis(tl_step_col, "t"),
-                            pl.col("value").cast(pl.Float64)
-                                            .alias("step_duration"))
-                    .sort("timeline", "t")
-                    .with_columns(rank=pl.col("t").cum_count()
-                                                  .over("timeline")
-                                                  .cast(pl.Int64)))
 
     # ``timeset.timeline`` / ``timeset.timeset_duration``, through the
     # shared single-timeline defaults (item #171, Rules 2/3 — see

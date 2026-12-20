@@ -33,6 +33,20 @@ def _try_param(source: "InputSource", entity_class: str,
     return df
 
 
+def _try_param_in_map_order(source: "InputSource", entity_class: str,
+                            parameter_name: str) -> pl.DataFrame | None:
+    """:func:`_try_param` with each entity's rows in its value's own order (the reader's
+    ``parameter_in_map_order``; a source without it gives its frames in that order)."""
+    fn = getattr(source, "parameter_in_map_order", None) or source.parameter
+    try:
+        df = fn(entity_class, parameter_name)
+    except KeyError:
+        return None
+    if df.height == 0:
+        return None
+    return df
+
+
 def _try_entities(source: "InputSource", entity_class: str) -> pl.DataFrame | None:
     try:
         df = source.entities(entity_class)

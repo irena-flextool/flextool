@@ -66,7 +66,8 @@ def _dt(fd) -> list[tuple[str, str]]:
 def _csv_step_previous(step) -> pl.DataFrame:
     from flextool.engine.preprocess.flex_data._readers import _read_step_previous
 
-    return utf8(_read_step_previous(Path("solve_data") / "step_previous.csv", provider=step.flex_data_provider))
+    return utf8(_read_step_previous(Path("solve_data") / "step_previous.csv", step.flex_data.dt,
+                                    provider=step.flex_data_provider))
 
 
 _LAG_COLS = ["d", "t", "t_previous", "t_previous_within_timeset", "d_previous", "t_previous_within_solve"]

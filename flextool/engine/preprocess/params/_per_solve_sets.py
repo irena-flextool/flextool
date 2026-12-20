@@ -51,7 +51,7 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._timeline_rules import TimeStructure, solve_period_timesets
-from flextool.engine.preprocess.params._projection._common import _try_param
+from flextool.engine.preprocess.params._projection._common import _try_param, _try_param_in_map_order
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -62,6 +62,7 @@ __all__ = [
     "derive_per_solve_aggregates",
     "solve_period_timeset_frame",
     "time_structure_from_source",
+    "timeline_steps_lf",
     "timeset_duration_lf",
     "timeset_timeline_lf",
 ]
@@ -108,17 +109,21 @@ class PerSolveAggregates:
 # ---------------------------------------------------------------------------
 
 
-def _timeline_step_duration_lf(source: "InputSource"
-                                ) -> pl.LazyFrame | None:
-    """Lazy ``[timeline, t, step_duration]`` from
-    ``timeline.timestep_duration``.
+def timeline_steps_lf(source: "InputSource") -> pl.LazyFrame | None:
+    """Lazy ``[timeline, t, step_duration, rank]`` from ``timeline.timestep_duration``, each timeline's steps in
+    its list order with ``rank`` (Int64, from 1) their position in it.
+
+    A timeline is the ordered list of its steps (``entities_and_time.md``: step names are free labels); the order
+    of the list is the order of time, whatever the names sort as text (``t9`` before ``t10``), so the steps are
+    read in the value's own order (:func:`_try_param_in_map_order`), never sorted by name.  The one rank of a raw
+    timeline for the DB-direct readers (the timeset blocks ``start_step, count`` count along it).
 
     Returns ``None`` when the parameter is absent or has an unexpected
     schema.  The Spine source emits the index column under
     ``t`` / ``step`` / ``timestep`` / ``x`` depending on the underlying
     Map index_name; the helper auto-discovers the column.
     """
-    tl_dur = _try_param(source, "timeline", "timestep_duration")
+    tl_dur = _try_param_in_map_order(source, "timeline", "timestep_duration")
     if tl_dur is None:
         return None
     cols = tl_dur.columns
@@ -133,7 +138,7 @@ def _timeline_step_duration_lf(source: "InputSource"
         pl.col("name").alias("timeline"),
         alias_to_axis(step_col, "t"),
         pl.col("value").cast(pl.Float64).alias("step_duration"),
-    ))
+    ).with_columns(rank=pl.int_range(1, pl.len() + 1, dtype=pl.Int64).over("timeline")))
 
 
 def _names(source: "InputSource", entity_class: str) -> list[str]:
@@ -258,12 +263,12 @@ def timeset_duration_lf(
                               pl.col(step_col).cast(pl.Utf8).alias("start_step"),
                               pl.col("value").cast(pl.Float64).alias("count")))
     # Rule 2: no timeset_duration value anywhere in the scenario.
-    tl_sorted = tl_lf.select("timeline", "t").sort("timeline", "t").collect()
-    timeline_names = tl_sorted.select("timeline").unique()
+    tl_steps = tl_lf.select("timeline", "t", "rank").collect()
+    timeline_names = tl_steps.select("timeline").unique()
     if timeline_names.height != 1:
         return None
     sole_timeline = timeline_names.item(0, "timeline")
-    tl_sole = tl_sorted.filter(pl.col("timeline") == sole_timeline)
+    tl_sole = tl_steps.filter(pl.col("timeline") == sole_timeline).sort("rank")
     first_step = str(tl_sole.row(0)[1])
     step_count = float(tl_sole.height)
     return (timesets.select(pl.col("ts").cast(pl.Utf8))
@@ -326,21 +331,17 @@ def _expand_active_steps_lf(
     pt_lf: pl.LazyFrame,        # [d, ts]
     ts_tl_lf: pl.LazyFrame,     # [ts, timeline]
     ts_dur_lf: pl.LazyFrame,    # [ts, start_step, count]
-    tl_lf: pl.LazyFrame,        # [timeline, t, step_duration]
+    tl_lf: pl.LazyFrame,        # [timeline, t, step_duration, rank]
 ) -> pl.LazyFrame:
     """Expand (d, ts) → (d, t, step_duration) by walking the timeline
     starting at each block's ``start_step`` for ``count`` steps.
 
     Mirrors :func:`flextool.engine.input._timeline.get_active_time`'s
     procedural expansion: for each timeset block, find the rank of
-    ``start_step`` within the timeline's lex-ordered timestep list,
+    ``start_step`` in the timeline's list (:func:`timeline_steps_lf`),
     then emit timesteps with ranks in ``[start_rank, start_rank+count)``.
     """
-    # Rank timeline timesteps in lex order (matches t0001 < t0002 < ...).
-    tl_ranked = (tl_lf.sort("timeline", "t")
-                       .with_columns(rank=pl.col("t").cum_count()
-                                                      .over("timeline")
-                                                      .cast(pl.Int64)))
+    tl_ranked = tl_lf
     # Resolve start_rank by joining timeline ranks on (timeline, t=start_step).
     blocks = (pt_lf
                 .join(ts_tl_lf, on="ts", how="inner")
@@ -393,7 +394,7 @@ def derive_per_solve_aggregates(
     if pt is None:
         return None
     pt_lf = pt.lazy().select(alias_to_axis("d", "d"), pl.col("ts"))
-    tl_lf = _timeline_step_duration_lf(source)
+    tl_lf = timeline_steps_lf(source)
     if tl_lf is None:
         return None
     timesets_lf = pt_lf.select("ts").unique()

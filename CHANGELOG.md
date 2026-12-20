@@ -1,5 +1,15 @@
 ## Unreleased
 
+### Behaviour changes — read before upgrading
+- Time step and period names no longer need to sort as text in time order.  FlexTool takes the order of the
+  timeline for steps and the order of the solve for periods everywhere it looked for a first, last or next step
+  or period.  Before, step names without leading zeros (`t1` … `t48`, where `t10` sorts before `t9`) stopped every
+  solve with 11 or more steps with a false "steps that are not consecutive" error (and a timeset block could
+  cover the wrong steps), and period names like `p2` / `p10` or `winter` / `spring` tied a `bind_forward_only`
+  storage cyclically at the wrong first step, stopped `reinvest_automatic` investment runs with "the replacement
+  generations … do not cover the periods", and counted the years of `years_represented` in the wrong order.
+  Models whose names sort in time order (such as `t0001` and `p2020`) solve the same LP as before.
+
 ### Fixes
 - The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
 - The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).

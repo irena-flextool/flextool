@@ -343,9 +343,11 @@ def test_split_roll_lags_agree_on_both_paths() -> None:
     ]
     pb = pl.DataFrame({"d": [a for a, _ in SPLIT_PB], "b": [b for _, b in SPLIT_PB]})
     cols = ["d", "t", "t_previous", "t_previous_within_timeset", "d_previous", "t_previous_within_solve"]
-    seed = null_split_dtttdt(pl.DataFrame([r[:6] for r in rows], schema=cols, orient="row"), pb)
+    dt = pl.DataFrame([r[:2] for r in rows], schema=["d", "t"], orient="row")   # the roll's steps in solve order
+    seed = null_split_dtttdt(pl.DataFrame([r[:6] for r in rows], schema=cols, orient="row"), pb, dt)
     frames = _frames(_steps(SPLIT_ATL), ["p", "p_b", "p_c"], SPLIT_PB, SPLIT_SBTB)
-    mirror = null_split_dtttdt(dtttdt_from_source(StubSource(TL), "split", WD, provider=StubProvider(frames)), pb)
+    mirror = null_split_dtttdt(dtttdt_from_source(StubSource(TL), "split", WD, provider=StubProvider(frames)), pb,
+                               dt)
     expected = [
         ("p", "t0001", None, None, "p_c", "t0004"),
         ("p", "t0002", "t0001", "t0001", "p", "t0001"),

@@ -72,7 +72,10 @@ class InputSource(Protocol):
 
     Frames are deterministic in row order (sorted by entity dim columns
     first, then index columns) so per-Param parity assertions are
-    stable across runs.
+    stable across runs.  The index sort is text order, which is not the
+    order of an ordered index (``t9`` sorts after ``t10``); a reader that
+    can keep a value's own order offers ``parameter_in_map_order`` (read
+    through ``_derived._scope._try_param_in_map_order``).
     """
 
     def entities(self, entity_class: str) -> pl.DataFrame:
