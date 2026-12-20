@@ -41,7 +41,7 @@ from flextool.engine.preprocess.params._derived._scope import (
     _ctx_read,
     _labels_of_pairs,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _try_param,
     _try_param_explicit,
@@ -802,7 +802,7 @@ def _read_period_branch_pairs(workdir: Path | None,
     p = Path(workdir) / "solve_data" / "period__branch.csv"
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return []
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return []
     cols = df.columns

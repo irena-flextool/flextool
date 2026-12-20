@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
 
 
 # ---------------------------------------------------------------------------
@@ -35,7 +35,7 @@ def _read_handoff_e_d_from_workdir(workdir: Path,
     p = Path(workdir) / "solve_data" / f"{name}.csv"
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return None
     df = (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})
@@ -58,7 +58,7 @@ def _read_handoff_e_from_workdir(workdir: Path, name: str,
     p = Path(workdir) / "solve_data" / f"{name}.csv"
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return None
     if value_col is None:
@@ -158,7 +158,7 @@ def _read_period_with_history(workdir: Path | None, *, provider: "object | None"
     p = Path(workdir) / "solve_data" / "period_with_history.csv"
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return []
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0 or "period" not in df.columns:
         return []
     return df["period"].cast(pl.Utf8, strict=False).to_list()

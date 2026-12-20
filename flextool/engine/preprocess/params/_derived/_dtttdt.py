@@ -13,7 +13,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._derived._active_steps import _dt_period_active_steps
 from flextool.engine.preprocess.params._per_solve_sets import timeline_steps_lf
 
@@ -31,7 +31,7 @@ def _roll_first_step_link(workdir: "Path | None", provider: "object | None") -> 
     path = Path(workdir) / "solve_data" / "roll_first_step_link.csv"
     if not _provider_has_key(provider, path):
         return None
-    return _provider_read(provider, path)
+    return _provider_frame(provider, path)
 
 
 def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "pl.DataFrame | None":
@@ -41,7 +41,7 @@ def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "
     path = Path(workdir) / "solve_data" / "rp_block_first.csv"
     if not _provider_has_key(provider, path):
         return None
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0:
         return None
     return df.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
@@ -141,7 +141,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     if pbf is None and workdir is not None:
         pb_path = Path(workdir) / "solve_data" / "period__branch.csv"
         if _provider_has_key(provider, pb_path):  # Phase E-j — seed-aware
-            pbf = _provider_read(provider, pb_path)
+            pbf = _provider_frame(provider, pb_path)
     if pbf is not None and pbf.height > 0:
         pb_rows = list(zip(pbf[period_col].to_list(),
                               pbf[branch_col].to_list()))
@@ -167,7 +167,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
         sbtb_path = (Path(workdir) / "solve_data"
                      / "solve_branch__time_branch.csv")
         if _provider_has_key(provider, sbtb_path):  # Phase E-j — seed-aware
-            sbtb_df = _provider_read(provider, sbtb_path)
+            sbtb_df = _provider_frame(provider, sbtb_path)
             if (sbtb_df.height > 0
                     and "period" in sbtb_df.columns
                     and "branch" in sbtb_df.columns):
@@ -515,7 +515,7 @@ def read_period_first_of_solve(sd: Path, *, provider: "object | None" = None) ->
     p = Path(sd) / "period_first_of_solve.csv"
     if not _provider_has_key(provider, p):
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0 or "period" not in df.columns:
         return None
     return [str(x) for x in df["period"].to_list()]

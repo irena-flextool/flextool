@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import polars as pl
-from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_read
+from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._branch import fan_period_labels
 from flextool.engine.preprocess.params._projection._common import _try_param, _try_entities
 
@@ -47,7 +47,7 @@ def _recourse_invest_active(
     )
     if not _provider_has_key(provider, path):
         return False
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df is None or df.height == 0 or "method" not in df.columns:
         return False
     val = df["method"].cast(pl.Utf8, strict=False).to_list()[0]
@@ -175,7 +175,7 @@ def _ctx_read(
     if not _provider_has_key(provider, path):
         return None
     try:
-        return _provider_read(provider, path)
+        return _provider_frame(provider, path)
     except pl.exceptions.NoDataError:
         return pl.DataFrame()
 

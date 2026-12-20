@@ -161,24 +161,6 @@ def _frame_axes(df) -> tuple[list, list]:
     return index_names, list(df.columns)
 
 
-def _provider_lookup_df(provider, parent: str, stem: str):
-    """Return the polars frame for ``<parent>/<stem>`` from *provider*,
-    or ``None`` when the Provider doesn't carry it.
-
-    Provider key convention matches the emit_* writers' ``_emit(...)``
-    callsites — ``"<parent>/<basename-without-csv>"`` (see
-    :mod:`flextool.engine.preprocess._provider_io`).  The cascade keeps
-    these frames in memory only (no on-disk fallback), so a ``None``
-    *provider* yields ``None`` for every key.
-    """
-    if provider is None:
-        return None
-    name = f"{parent}/{stem}" if parent else stem
-    if provider.has(name):
-        return provider.get(name)
-    return None
-
-
 def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     """Populate ``nodeGroupDispatch`` / ``*Indicators`` from cascade outputs.
 
@@ -226,6 +208,8 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     stay empty without any error, which is the correct tolerant
     behaviour for a genuinely group-less model.
     """
+    from flextool.engine.preprocess._provider_io import _provider_get
+
     if provider is None:
         raise ValueError(
             "_backfill_group_indicator_sets: no flex_data_provider was "
@@ -243,7 +227,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
         ('flowAggregator', 'flowAggregator.csv'),
     ):
         stem = fname[:-4]
-        df_pl = _provider_lookup_df(provider, "input", stem)
+        df_pl = _provider_get(provider, f"input/{stem}")
         if df_pl is None:
             continue
         if df_pl.is_empty() or df_pl.width == 0:
@@ -262,7 +246,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     # ``solve_data/group_process_node`` is ABSENT on the cascade path.  A
     # missing key yields ``None`` here → the set stays empty, which is the
     # correct tolerant behaviour for a group-less model.
-    gpn_pl = _provider_lookup_df(provider, "input", "flowGroup__process__node")
+    gpn_pl = _provider_get(provider, "input/flowGroup__process__node")
     if gpn_pl is not None and not gpn_pl.is_empty() and gpn_pl.width >= 3:
         gpn = gpn_pl.to_pandas()
         gpn.columns = ['group', 'process', 'node']
@@ -334,7 +318,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     )
     for attr, fname, col_map in dispatch_specs:
         stem = fname[:-4]
-        df_pl = _provider_lookup_df(provider, "solve_data", stem)
+        df_pl = _provider_get(provider, f"solve_data/{stem}")
         if df_pl is None or df_pl.is_empty():
             continue
         df = df_pl.to_pandas()
@@ -359,11 +343,12 @@ def _group_entity_invest(provider) -> pd.DataFrame:
     (``group``) are the in-memory equivalents the cascade already builds every run. An absent key on
     either side gives an empty ``(group, entity)`` frame.
     """
+    from flextool.engine.preprocess._provider_io import _provider_get
     empty = pd.DataFrame(columns=["group", "entity"])
-    ge = _provider_lookup_df(provider, "solve_data", "group_entity")
+    ge = _provider_get(provider, "solve_data/group_entity")
     if ge is None or ge.is_empty() or ge.width < 2:
         return empty
-    gi = _provider_lookup_df(provider, "solve_data", "group_invest")
+    gi = _provider_get(provider, "solve_data/group_invest")
     if gi is None or gi.is_empty() or gi.width < 1:
         return empty
     ge = ge.rename({ge.columns[0]: "group", ge.columns[1]: "entity"}).with_columns(

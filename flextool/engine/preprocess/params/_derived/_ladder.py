@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import (
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _try_param,
 )
@@ -102,7 +102,7 @@ def p_f_d_k_from_source(
     sd = Path(workdir) / "solve_data"
     cwl_path = sd / "commodity_with_ladder.csv"
     if _provider_has_key(provider, cwl_path):  # Phase E-j — seed-aware (no-op: writer not in expected_basenames)
-        cwl = _provider_read(provider, cwl_path)
+        cwl = _provider_frame(provider, cwl_path)
         if cwl.height == 0:
             return None
     else:
@@ -130,7 +130,7 @@ def p_f_d_k_from_source(
         siu = sd / "steps_in_use.csv"
         if not _provider_has_key(provider, siu):  # Phase E-j — seed-aware
             return None
-        df = _provider_read(provider, siu)
+        df = _provider_frame(provider, siu)
         if df.height == 0 or "period" not in df.columns:
             return None
         sum_step = (df.lazy()
@@ -150,7 +150,7 @@ def p_f_d_k_from_source(
             csy_path = sd / "complete_period_share_of_year.csv"
         if not _provider_has_key(provider, csy_path):  # Phase E-j — seed-aware (no-op for non-_calc variant)
             return None
-        csy = (_provider_read(provider, csy_path).lazy()
+        csy = (_provider_frame(provider, csy_path).lazy()
                   .pipe(rename_to_axis, {"period": "d"})
                   .with_columns(pl.col("value").cast(pl.Float64, strict=False)
                                       .alias("share")))
@@ -186,7 +186,7 @@ def p_f_d_k_from_source(
         piu_path = sd / "period_in_use_set.csv"
         if not _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
             return None
-        piu_lf = (_provider_read(provider, piu_path).lazy()
+        piu_lf = (_provider_frame(provider, piu_path).lazy()
                     .pipe(rename_to_axis, {"period": "d"})
                     .select("d"))
     # Phase 4.8f: ctx-side (period_in_use, period_share_of_year,

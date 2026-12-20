@@ -56,7 +56,7 @@ def apply_run_fields_of_synthetic_solve(flex_data: object,
         _solve_periods,
     )
     from flextool.engine.preprocess.params._derived._periods import _periodAll_from_source
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read, _read_active_solve
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame, _read_active_solve
     from flextool.engine.preprocess.params._derived._handoff_state import _read_period_with_history
     active_solve = _read_active_solve(workdir, provider=provider)
     period_in_use = list(_period_in_use_set(source, active_solve, workdir, provider=provider))
@@ -65,7 +65,7 @@ def apply_run_fields_of_synthetic_solve(flex_data: object,
     seed_inv = None
     path = Path(workdir) / "solve_data" / "p_inflation_factor_investment_yearly.csv"
     if years is None and _provider_has_key(provider, path):
-        df = _provider_read(provider, path)
+        df = _provider_frame(provider, path)
         if df.height > 0 and "period" in df.columns:
             col = "value" if "value" in df.columns else df.columns[-1]
             seed = (df.lazy()

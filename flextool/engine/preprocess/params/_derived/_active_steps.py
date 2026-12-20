@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 from flextool.engine.preprocess.params._derived._scope import (
     _labels_of_pairs,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
 )
 
 
@@ -64,7 +64,7 @@ def _dt_period_active_steps_from_workdir(
         siu_path = sd / "steps_in_use.csv"
         if not _provider_has_key(provider, siu_path):  # Phase E-j — seed-aware
             return None
-        siu_raw = _provider_read(provider, siu_path)
+        siu_raw = _provider_frame(provider, siu_path)
         if siu_raw.height == 0:
             return None
         period_col = next((c for c in ("period", "d") if c in siu_raw.columns),
@@ -92,7 +92,7 @@ def _dt_period_active_steps_from_workdir(
     else:
         piu_path = sd / "period_in_use_set.csv"
         if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-            piu_df = _provider_read(provider, piu_path)
+            piu_df = _provider_frame(provider, piu_path)
             if piu_df.height > 0 and "period" in piu_df.columns:
                 for d in piu_df["period"].to_list():
                     if d and d not in seen:
@@ -180,7 +180,7 @@ def _solve_step_positions(timeline_for_period: dict[str, str], workdir: "Path | 
     path = Path(workdir) / "solve_data" / "steps_in_timeline.csv"
     if not _provider_has_key(provider, path):
         return None
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0 or len(df.columns) < 2:
         return None
     steps_of: dict[str, list[str]] = {}

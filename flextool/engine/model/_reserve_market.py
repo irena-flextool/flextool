@@ -22,6 +22,7 @@ from polar_high import Param, Sum, Where
 from flextool.engine.model import _coarse_flows
 from flextool.engine.preprocess import _provider_keys as K
 from flextool.engine.model._common import _utf8_keys
+from flextool.engine.preprocess._provider_io import _provider_get
 
 if TYPE_CHECKING:
     from flextool.engine.model.core._context import _Build
@@ -32,19 +33,12 @@ RELEASE_INPUT = "input/reserve__release_method"
 RELEASE = "release"
 
 
-def _get(provider, key: str) -> "pl.DataFrame | None":
-    if provider is None or not provider.has(key):
-        return None
-    frame = provider.get(key)
-    return frame if frame is not None and frame.height > 0 else None
-
-
 def load_release(provider) -> "pl.DataFrame | None":
     """``reserve_released_dt`` ``(r, d, t)`` (Utf8): the reserves with ``realization_release_method`` ``release`` at
     the realized steps of a roll of a market design's realization stage (``solve_data/market_reserve_release``);
     ``None`` when there are none."""
-    steps = _get(provider, K.SOLVE_DATA_MARKET_RESERVE_RELEASE)
-    methods = _get(provider, RELEASE_INPUT)
+    steps = _provider_get(provider, K.SOLVE_DATA_MARKET_RESERVE_RELEASE, nonempty=True)
+    methods = _provider_get(provider, RELEASE_INPUT, nonempty=True)
     if steps is None or methods is None:
         return None
     released = (methods.select(pl.col("reserve").cast(pl.Utf8).alias("r"), pl.col("method").cast(pl.Utf8))
@@ -60,7 +54,7 @@ def load_fix(provider, released: "pl.DataFrame | None") -> "Param | None":
     """``p_fix_reserve`` ``(p, r, ud, n, d, t)`` (MW, Utf8 keys): the reserve awards a roll of a market stage holds
     (``solve_data/market_fix_reserve``, the fix ledger's duration-weighted mean over each step), without the cells of
     *released* ``(r, d, t)``; ``None`` when there are none."""
-    frame = _get(provider, K.SOLVE_DATA_MARKET_FIX_RESERVE)
+    frame = _provider_get(provider, K.SOLVE_DATA_MARKET_FIX_RESERVE, nonempty=True)
     if frame is None:
         return None
     frame = frame.select(pl.col("process").cast(pl.Utf8).alias("p"), pl.col("reserve").cast(pl.Utf8).alias("r"),

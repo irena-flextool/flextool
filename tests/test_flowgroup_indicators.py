@@ -260,7 +260,7 @@ def test_flowgroup_gd_t_signed_net_flow() -> None:
 
 class _FakeProvider:
     """Minimal stand-in for the cascade FlexDataProvider — only the ``has``
-    / ``get`` keyed-frame interface used by ``_provider_lookup_df``."""
+    / ``get`` keyed-frame interface used by ``_provider_io._provider_get``."""
 
     def __init__(self, frames: dict[str, pl.DataFrame]):
         self._frames = frames

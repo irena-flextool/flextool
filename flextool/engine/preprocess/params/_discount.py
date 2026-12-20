@@ -420,13 +420,13 @@ def p_inflation_op_from_source(source: "InputSource",
 def _period_history_years(workdir: Path | None, provider: "object | None") -> dict[str, float] | None:
     """``{period: years from the start of the run}`` of the solve's ``period_with_history`` (history first, then the
     solve's own periods; a branch period carries its anchor's year); ``None`` when the solve has none."""
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
     if workdir is None:
         return None
     path = Path(workdir) / "solve_data" / "period_with_history.csv"
     if not _provider_has_key(provider, path):
         return None
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0 or "period" not in df.columns:
         return None
     col = "param" if "param" in df.columns else df.columns[-1]
@@ -629,11 +629,11 @@ def notice_discount_from_run_start(solve: str | None, rate: float) -> None:
 
 def _represented_years(provider: "object | None") -> dict[str, list[tuple[str, float]]]:
     """``{d: [(year label, width)]}`` of the solve's ``solve_data/p_years_represented.csv`` (``{}`` without)."""
-    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_read
+    from flextool.engine.preprocess.params._derived._scope import _provider_has_key, _provider_frame
     path = Path("solve_data") / "p_years_represented.csv"
     if provider is None or not _provider_has_key(provider, path):
         return {}
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     if df.height == 0 or not {"period", "years_from_solve", "p_years_represented"} <= set(df.columns):
         return {}
     out: dict[str, list[tuple[str, float]]] = {}

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import polars as pl
-from flextool.engine.preprocess._provider_io import _provider_key
+from flextool.engine.preprocess._provider_io import _provider_key, _read_singles
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read, _read_unitsize
 from flextool.engine.preprocess.flex_data._container import FlexData
 
@@ -19,45 +19,16 @@ def _load_handoff_aux_pair(path: Path, expected: tuple[str, str],
     anything else.  Returns ``None`` when the file is missing, empty,
     or doesn't carry the expected columns.
     """
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    name = _provider_key(path)
     if not _provider_has(provider, name, path):
         return None
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return None
+    df = _provider_read(provider, name, path)
     if df.height == 0:
         return None
     a, b = expected
     if a not in df.columns or b not in df.columns:
         return None
     return df.select(a, b)
-
-
-def _read_period_set(path: Path,
-                       *,
-                       provider: "object | None" = None) -> set[str]:
-    """Read a single-column period CSV (header row, then one period per row)."""
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    name = _provider_key(path)
-    if not _provider_has(provider, name, path):
-        return set()
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return set()
-    out: set[str] = set()
-    if df.width == 0:
-        return out
-    col0 = df.columns[0]
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.add(c0)
-    return out
 
 
 def _read_realize_invest_periods(path: Path,
@@ -68,7 +39,7 @@ def _read_realize_invest_periods(path: Path,
 
     Empty file or missing → empty set (treat as: nothing realized this solve).
     """
-    return _read_period_set(path, provider=provider)
+    return set(_read_singles(path, provider=provider))
 
 
 def _read_unitsize_long(work_folder: Path,
@@ -95,31 +66,6 @@ def _read_unitsize_long(work_folder: Path,
     return out
 
 
-def _read_singles_csv(path: Path,
-                       *,
-                       provider: "object | None" = None) -> list[str]:
-    """Read a single-column CSV (header row, then one value per row)."""
-    def _cell_str(value: "object | None") -> str:
-        return "" if value is None else str(value)
-
-    name = _provider_key(path)
-    if not _provider_has(provider, name, path):
-        return []
-    try:
-        df = _provider_read(provider, name, path)
-    except pl.exceptions.NoDataError:
-        return []
-    if df.width == 0:
-        return []
-    col0 = df.columns[0]
-    out: list[str] = []
-    for value in df.get_column(col0):
-        c0 = _cell_str(value)
-        if c0:
-            out.append(c0)
-    return out
-
-
 def _step_duration_frame(
     sd: Path, flex_data: "FlexData | None",
     *,
@@ -137,10 +83,7 @@ def _step_duration_frame(
     p = sd / "p_step_duration.csv"
     if not _provider_has(provider, "solve_data/p_step_duration", p):
         return None
-    try:
-        return _provider_read(provider, "solve_data/p_step_duration", p)
-    except pl.exceptions.NoDataError:
-        return None
+    return _provider_read(provider, "solve_data/p_step_duration", p)
 
 
 def _realized_dispatch_frame(

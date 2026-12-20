@@ -8,10 +8,10 @@ import polars as pl
 from flextool.engine.input._axis_enums import alias_to_axis
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read
 from flextool.engine.preprocess.flex_data._container import FlexData
+from flextool.engine.preprocess._provider_io import _read_singles
 from flextool.engine.preprocess.flex_data._handoff_inputs import (
     _label_tied_cohorts,
     _read_realize_invest_periods,
-    _read_singles_csv,
     _read_unitsize_long,
     _tied_copy_labels,
 )
@@ -257,8 +257,7 @@ def build_handoff_from_solution(
             )
 
     # ---- divest_cumulative: prior + sum_d v_divest * unitsize ----
-    entity_divest = set(_read_singles_csv(sd / "entityDivest.csv",
-                                            provider=provider))
+    entity_divest = set(_read_singles(sd / "entityDivest.csv", provider=provider))
     div_rows: list[tuple[str, float]] = []
     for e in sorted(entity_divest):
         cum = prior_divested.get(e, 0.0) + divest_by_e.get(e, 0.0) * unitsize.get(e, 1.0)

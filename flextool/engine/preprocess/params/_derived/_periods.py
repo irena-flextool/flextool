@@ -20,7 +20,7 @@ from flextool.engine.preprocess.params._derived._scope import (
     _enums,
     _labels_of_pairs,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _recourse_invest_active,
     _try_param,
 )
@@ -179,7 +179,7 @@ def _read_period_first(source: "InputSource",
         p = Path(workdir) / "solve_data" / "period_first.csv"
         if _provider_has_key(provider, p):  # Phase E-j — seed-aware
             try:
-                df = _provider_read(provider, p)
+                df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
                     return df["period"].cast(pl.Utf8, strict=False).to_list()
             except Exception:
@@ -241,7 +241,7 @@ def _p_years_d_lf(source: "InputSource",
         p = Path(workdir) / "solve_data" / "p_years_d.csv"
         if _provider_has_key(provider, p):  # Phase E-j — seed-aware
             try:
-                df = _provider_read(provider, p)
+                df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
                     val_col = ("value" if "value" in df.columns
                                 else df.columns[-1])
@@ -255,7 +255,7 @@ def _p_years_d_lf(source: "InputSource",
         p2 = Path(workdir) / "solve_data" / "period_with_history.csv"
         if _provider_has_key(provider, p2):  # Phase E-j — seed-aware
             try:
-                df = _provider_read(provider, p2)
+                df = _provider_frame(provider, p2)
                 if df.height > 0 and "period" in df.columns:
                     val_col = ("param" if "param" in df.columns
                                 else df.columns[-1])
@@ -335,7 +335,7 @@ def _period_in_use_set(source: "InputSource",
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period_in_use_set.csv"
         if _provider_has_key(provider, p):  # Phase E-j — seed-aware
-            df = _provider_read(provider, p)
+            df = _provider_frame(provider, p)
             if df.height > 0 and "period" in df.columns:
                 return df["period"].cast(pl.Utf8, strict=False).to_list()
     if active_solve is None:
@@ -387,13 +387,13 @@ def _expand_branch_periods(period_order: list[str],
         p = Path(workdir) / "solve_data" / "period__branch.csv"
         if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
             return list(period_order)
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         if df.height == 0:
             return list(period_order)
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
-                piu = _provider_read(provider, piu_path)
+                piu = _provider_frame(provider, piu_path)
                 if piu.height > 0:
                     in_use = set(piu["period"].to_list())
         pb_df = df.rename({"period": "anchor", "branch": "br"})
@@ -489,7 +489,7 @@ def _years_for_period_from_source(source: "InputSource",
     if provider is not None:
         p = Path("solve_data") / "p_years_represented.csv"
         if _provider_has_key(provider, p):
-            df = _provider_read(provider, p)
+            df = _provider_frame(provider, p)
             need = {"period", "years_from_solve", "p_years_represented"}
             if df.height > 0 and need.issubset(df.columns):
                 canon: dict[str, list[tuple[str, float]]] = {}

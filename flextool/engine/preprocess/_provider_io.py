@@ -59,14 +59,26 @@ def _provider_key(path: "Path | str") -> str:
     return stem
 
 
-def _provider_get(provider, path: "Path | str") -> "pl.DataFrame | None":
-    """The provider's frame for ``path``, or None when the provider is missing or lacks it."""
-    if provider is None:
-        return None
+def _provider_get(provider, path: "Path | str", *, nonempty: bool = False) -> "pl.DataFrame | None":
+    """The provider's frame for ``path``, or None when the provider is missing or lacks it — and, with
+    ``nonempty``, when the frame has no rows."""
     key = _provider_key(path)
-    if not provider.has(key):
+    if provider is None or not provider.has(key):
         return None
-    return provider.get(key)
+    df = provider.get(key)
+    if df is None or (nonempty and df.height == 0):
+        return None
+    return df
+
+
+def _provider_column(provider, path: "Path | str", col_in: str, col_out: str) -> "pl.DataFrame | None":
+    """The one-column frame of ``path``'s ``col_in`` renamed to ``col_out``; None when missing or empty."""
+    df = _provider_get(provider, path, nonempty=True)
+    if df is None:
+        return None
+    if col_in in df.columns and col_in != col_out:
+        df = df.rename({col_in: col_out})
+    return df.select(col_out)
 
 
 def _provider_has_key(provider, path: "Path | str") -> bool:
@@ -81,7 +93,7 @@ def _provider_has_key(provider, path: "Path | str") -> bool:
     return provider.has(_provider_key(path))
 
 
-def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
+def _provider_frame(provider, path: "Path | str") -> "pl.DataFrame":
     """Provider-only read.  Returns the frame for *path* (under its
     canonical key) from the Provider.  Caller must guard with
     :func:`_provider_has_key` first; calling with ``provider=None``
@@ -89,7 +101,7 @@ def _provider_read(provider, path: "Path | str") -> "pl.DataFrame":
     """
     if provider is None:
         raise ValueError(
-            "_provider_read requires a FlexDataProvider; guard with "
+            "_provider_frame requires a FlexDataProvider; guard with "
             "_provider_has_key first."
         )
     return provider.get(_provider_key(path))

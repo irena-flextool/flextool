@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 from flextool.engine.preprocess.params._derived._scope import (
     _entity_classes_lookup,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _try_param,
     _try_param_explicit,
@@ -58,7 +58,7 @@ def _read_p_entity_all_existing_csv(workdir: Path | None,
     if not _provider_has_key(provider, p):
         return None
     try:
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
     except Exception:
         return None
     if (df.height == 0 or "entity" not in df.columns
@@ -273,7 +273,7 @@ def _fallback_period_in_use(source: "InputSource",
     if workdir is not None:
         piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
         if _provider_has_key(provider, piu_path):  # Step 1-g-5 — Provider-first
-            piu_df = _provider_read(provider, piu_path)
+            piu_df = _provider_frame(provider, piu_path)
             if piu_df.height > 0 and "period" in piu_df.columns:
                 return [str(d) for d in piu_df.get_column("period").unique(maintain_order=True).to_list()]
     periods: list[str] = []
@@ -367,7 +367,7 @@ def p_entity_all_existing_from_source(source: "InputSource",
         pae_path = Path(workdir) / "solve_data" / "p_entity_all_existing.csv"
         if _provider_has_key(provider, pae_path):  # Phase E-j — seed-aware
             try:
-                df = _provider_read(provider, pae_path)
+                df = _provider_frame(provider, pae_path)
                 if df.height > 0 and "entity" in df.columns \
                         and "period" in df.columns and "value" in df.columns:
                     df2 = (df.pipe(rename_to_axis, {"entity": "e", "period": "d"})

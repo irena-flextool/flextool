@@ -41,6 +41,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._axis_enums import schema_dtype
+from flextool.engine.preprocess._provider_io import _provider_key
 
 
 # ---------------------------------------------------------------------------
@@ -344,17 +345,8 @@ def _carrier_miss(path: Path, consumer: str) -> "FlexDataError":
         f"(consumer: {consumer}).  This per-solve frame must be "
         f"populated by its emitter before SolveContext consumes it.  "
         f"Check that the producer ran and registered under the canonical "
-        f"key '{_provider_key_for(path)}'."
+        f"key '{_provider_key(path)}'."
     )
-
-
-def _provider_key_for(path: Path) -> str:
-    """Return the canonical Provider key for *path* (parent/stem)."""
-    parent = path.parent.name
-    stem = path.stem
-    if parent:
-        return f"{parent}/{stem}"
-    return stem
 
 
 class FlexDataError(RuntimeError):
@@ -370,7 +362,6 @@ def _provider_fetch_or_raise(
     provider: "object", path: Path, consumer: str,
 ) -> pl.DataFrame:
     """Fetch *path*'s carrier from *provider* strictly; raise on miss."""
-    from flextool.engine.preprocess._provider_io import _provider_key
     key = _provider_key(path)
     if provider.has(key):
         df = provider.get(key)
@@ -402,7 +393,6 @@ def _read_active_solve(workdir: Path,
     Reads ``solve_data/solve_current`` from *provider* (required:
     ``None`` raises ``ValueError``).  Key absent or empty → ``None``.
     """
-    from flextool.engine.preprocess._provider_io import _provider_key
     _require_provider(provider, "SolveContext._read_active_solve")
     p = workdir / "solve_data" / "solve_current.csv"
     if not provider.has(_provider_key(p)):
@@ -563,7 +553,6 @@ def _load_period_share(solve_data_dir: Path,
     gives every consumer the same semantics.  *provider* is required
     (``None`` raises ``ValueError``); no disk read.
     """
-    from flextool.engine.preprocess._provider_io import _provider_key
     _require_provider(provider, "SolveContext._load_period_share")
     empty = pl.DataFrame(schema={"d": pl.Utf8, "value": pl.Float64})
     cand_paths = (

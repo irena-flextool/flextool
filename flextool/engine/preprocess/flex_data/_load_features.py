@@ -7,6 +7,7 @@ from pathlib import Path
 import polars as pl
 from polar_high import Param
 from flextool.engine.input._axis_enums import cast_dim, rename_to_axis
+from flextool.engine.preprocess._provider_io import _provider_key
 from flextool.engine.preprocess.flex_data._readers import _provider_has, _provider_read, _read_long_per_entity
 
 
@@ -181,8 +182,7 @@ def _read_long_e_d(path: Path,
                     provider: "object | None" = None) -> pl.DataFrame:
     """Read a long ``(entity, period, value)`` frame as ``(e, d, value)``; an absent or empty frame gives an empty
     one."""
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    name = _provider_key(path)
     empty = pl.DataFrame(schema={"e": pl.Utf8, "d": pl.Utf8, "value": pl.Float64})
     if not _provider_has(provider, name, path):
         return empty

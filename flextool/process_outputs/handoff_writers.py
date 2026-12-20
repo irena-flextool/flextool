@@ -85,25 +85,6 @@ RETIRED_MIRROR_FILES: tuple[str, ...] = (
 )
 
 # ---------------------------------------------------------------------------
-# Provider-aware lookup helper — Provider-first, then ``None`` (caller
-# falls back to its own disk read).  Provider key uses the
-# parent-qualified convention (``"<parent>/<basename>"`` without
-# ``.csv``).
-
-def _provider_lookup_df(provider: "object | None", path: "Path | str"):
-    """Return the polars frame for *path* sourced from the Provider, or
-    ``None`` when the Provider doesn't carry it.
-    """
-    p = Path(path)
-    parent = p.parent.name
-    stem = p.stem
-    name = f"{parent}/{stem}" if parent else stem
-    if provider is not None and provider.has(name):
-        return provider.get(name)
-    return None
-
-
-# ---------------------------------------------------------------------------
 # Parameter / set loaders
 #
 # Parameter CSVs come from ``input/`` (write-once) or ``solve_data/``

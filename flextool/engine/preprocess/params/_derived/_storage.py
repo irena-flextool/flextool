@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 from flextool.engine.preprocess.params._derived._scope import (
     _enums,
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _try_entities,
     _try_param,
@@ -215,7 +215,7 @@ def _branch_anchor(branch: str, workdir: Path | None,
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return None
     try:
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
     except Exception:
         return None
     if df.height == 0:
@@ -401,7 +401,7 @@ def dtt_timeline_matching_from_workdir(workdir: Path | None,
     p = Path(workdir) / "solve_data" / "timeline_matching_map.csv"
     if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
         return None
-    df = _provider_read(provider, p)
+    df = _provider_frame(provider, p)
     if df.height == 0:
         return None
     return (df
@@ -442,7 +442,7 @@ def period_branch_from_source(source: "InputSource",
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period__branch.csv"
         if _provider_has_key(provider, p):  # Phase E-h — seed-aware
-            df = _provider_read(provider, p)
+            df = _provider_frame(provider, p)
             if df.height > 0:
                 return (df
                         .pipe(rename_to_axis, {"period": "d", "branch": "d_upper"})

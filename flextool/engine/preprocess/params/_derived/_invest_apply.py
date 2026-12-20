@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import (
     _provider_has_key,
-    _provider_read,
+    _provider_frame,
     _read_active_solve,
     _recourse_invest_active,
     _try_param,
@@ -157,13 +157,13 @@ def _fan_branch_pairs(
         p = Path(workdir) / "solve_data" / "period__branch.csv"
         if not _provider_has_key(provider, p):
             return None
-        pb_df = _provider_read(provider, p)
+        pb_df = _provider_frame(provider, p)
         if pb_df.height == 0:
             return None
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
             if _provider_has_key(provider, piu_path):
-                piu = _provider_read(provider, piu_path)
+                piu = _provider_frame(provider, piu_path)
                 if piu.height > 0:
                     in_use = set(piu["period"].to_list())
         pb_df = pb_df.rename({"period": "anchor", "branch": "br"})

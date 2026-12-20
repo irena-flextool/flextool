@@ -13,10 +13,10 @@ from pathlib import Path
 
 import polars as pl
 
+from flextool.engine.preprocess._provider_io import _read_singles
 from flextool.engine.preprocess.flex_data._handoff_inputs import (
     _committed_fan_online_cells,
     _last_realized_step,
-    _read_singles_csv,
     _read_unitsize_long,
     _roll_end_flow,
     _step_duration_at,
@@ -53,7 +53,7 @@ def realized_end(sol, work_folder: Path, solve_name: str, *, flex_data=None, pro
     # Using the horizon-end variant breaks rolling storage handoff: the next
     # roll starts from a wrong initial v_state.
     roll_end_state_df = None
-    nodes_state = _read_singles_csv(sd / "nodeState.csv", provider=provider)
+    nodes_state = _read_singles(sd / "nodeState.csv", provider=provider)
     # Carry the COMMITTED JUMP-END storage state of the realized TRUNK
     # (restores GMPL value parity).  Prefer the Provider anchor
     # ``solve_data/realized_dispatch`` (trunk-only, committed jump-end —

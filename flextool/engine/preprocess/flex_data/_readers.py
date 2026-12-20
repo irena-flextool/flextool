@@ -160,8 +160,7 @@ def _slice_param(path: Path, entity_col: str, param_value: str,
     ``has_time=False``) or ``None`` if the file is missing or the slice
     is empty.  ``rename_entity_to`` renames the entity column for
     downstream consumers (e.g. ``"node" -> "n"``)."""
-    _p = Path(path)
-    name = f"{_p.parent.name}/{_p.stem}" if _p.parent.name else _p.stem
+    name = _provider_key(path)
     if not _provider_has(provider, name, path):
         return None
     df = _provider_read(provider, name, path)

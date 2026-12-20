@@ -71,7 +71,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_read
+from flextool.engine.preprocess._provider_io import _cell_str, _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._branch import inherit_active_branch_periods
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -334,7 +334,7 @@ def _profile_time_lf(source: "InputSource",
         csv_path = Path(workdir) / "solve_data" / "pt_profile.csv"
         if _provider_has_key(provider, csv_path):
             try:
-                csv_df = _provider_read(provider, csv_path)
+                csv_df = _provider_frame(provider, csv_path)
                 csv_lf = (csv_df.lazy()
                           .filter(pl.col("profile").is_in(time_profiles))
                           .select(
@@ -559,7 +559,7 @@ def _profile_stochastic_lf(workdir: Path | None,
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
         })
-    pbt = _provider_read(provider, pbt_path)
+    pbt = _provider_frame(provider, pbt_path)
     if pbt.height == 0:
         return pl.LazyFrame(schema={
             "f": schema_dtype(_enums, "f"), "d": schema_dtype(_enums, "d"), "t": schema_dtype(_enums, "t"), "value": pl.Float64,
@@ -708,7 +708,7 @@ def _read_pairs(path: Path, key_col: str, val_col: str,
     if not _provider_has_key(provider, path):
         return {}
     out: dict[str, list[str]] = {}
-    df = _provider_read(provider, path)
+    df = _provider_frame(provider, path)
     # The frame carries the header names as ``df.columns``; map by
     # name exactly as the legacy ``header.index(...)`` lookup did.
     if key_col not in df.columns or val_col not in df.columns:
@@ -731,7 +731,7 @@ def _read_stoch_profiles(inp: Path,
     groups_stoch: set[str] = set()
     p = inp / "groupIncludeStochastics.csv"
     if _provider_has_key(provider, p):
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         col = df.columns[0] if df.columns else None
         if col is not None and df.height > 0:
             groups_stoch = set(df[col].cast(pl.Utf8).to_list())
@@ -741,7 +741,7 @@ def _read_stoch_profiles(inp: Path,
     stoch_processes: set[str] = set()
     p = inp / "group__process.csv"
     if _provider_has_key(provider, p):
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         for row in df.iter_rows(named=True):
             if row.get(df.columns[0]) in groups_stoch and row.get(df.columns[1]):
                 stoch_processes.add(row[df.columns[1]])
@@ -751,7 +751,7 @@ def _read_stoch_profiles(inp: Path,
     stoch_profile: set[str] = set()
     p = inp / "process__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         for row in df.iter_rows(named=True):
             process = row.get("process")
             profile = row.get("profile")
@@ -759,7 +759,7 @@ def _read_stoch_profiles(inp: Path,
                 stoch_profile.add(profile)
     p = inp / "node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         for row in df.iter_rows(named=True):
             node = row.get("node")
             profile = row.get("profile")
@@ -767,7 +767,7 @@ def _read_stoch_profiles(inp: Path,
                 stoch_profile.add(profile)
     p = inp / "process__node__profile__profile_method.csv"
     if _provider_has_key(provider, p):
-        df = _provider_read(provider, p)
+        df = _provider_frame(provider, p)
         for row in df.iter_rows(named=True):
             process = row.get("process")
             profile = row.get("profile")
