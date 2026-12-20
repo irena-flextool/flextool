@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import alias_to_axis, schema_dtype
+from flextool.engine.input._axis_enums import alias_to_axis, keys_utf8, schema_dtype
 from flextool.engine.input._lifetime_roles import (
     LIFETIME_METHOD_DEFAULT,
     LIFETIME_TECHNICAL,
@@ -389,7 +389,8 @@ def _all_entities_lf(source: "InputSource") -> pl.LazyFrame:
 
 
 def _utf8_ed(lf: pl.LazyFrame, cols: tuple[str, ...] = ("e", "d")) -> pl.DataFrame:
-    return lf.with_columns(pl.col(c).cast(pl.Utf8) for c in cols).collect()
+    """``lf`` collected with ``cols`` as Utf8."""
+    return keys_utf8(lf, cols).collect()
 
 
 def _ed_param(df: pl.DataFrame) -> "Param | None":

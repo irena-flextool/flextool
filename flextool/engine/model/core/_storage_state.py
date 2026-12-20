@@ -8,6 +8,7 @@ from flextool.engine.model import _self_discharge
 from flextool.engine.preprocess._step_relations import (in_solve_order, labels_with_steps, period_position,
                                                          scope_end_pairs)
 from flextool.engine.model._common import _availability_factor, _has_rows, _var_view
+from flextool.engine.input._axis_enums import keys_utf8
 from flextool.engine.input._param_shapes import promote_param_to_dt
 from flextool.engine.model.core import _profile_fees
 from flextool.engine.model.core._context import _Build, _LOG
@@ -256,7 +257,7 @@ def _utf8_cells(frame: "pl.DataFrame | None", cols=("n", "d", "t")) -> pl.DataFr
     """``frame``'s ``cols`` as Utf8 (an empty frame for None)."""
     if frame is None:
         return pl.DataFrame(schema={c: pl.Utf8 for c in cols})
-    return frame.select([pl.col(c).cast(pl.Utf8) for c in cols])
+    return keys_utf8(frame.select(cols), cols)
 
 
 def _state_cells_typed(b: _Build, frame: pl.DataFrame, rename: dict) -> pl.DataFrame:
