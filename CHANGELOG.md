@@ -117,6 +117,22 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   were counted for the end-of-run tally but not shown.
 - Note W-0710 names the storages whose `storage_binding_method` `storage_start_end_method` *fix_start_end* replaces
   (once per solve); this line was not shown before.
+- Two solves that realize the same hours of a period with time steps of different lengths (`new_stepduration`) are
+  compared by time: the later solve keeps the hours it realizes and the earlier one drops every step those hours
+  cover.  Before, they were compared by step name, so an hourly solve kept the hours inside a later solve's longer
+  step except the first: those hours counted twice in the period's length, in the CO2, commodity-ladder, flow-group
+  and user-constraint totals carried to the later solves, and in the results.  A later solve that realizes only a
+  part of an earlier solve's step is an error before any solve: that step's results cannot be split by hour.
+- A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a period)
+  is reported as the sum of what each roll realized: each roll counts its tier purchase in proportion to the hours it
+  realizes of its hours of the period, as the purchase carried to the next roll does.  Before, the results kept the
+  purchase of the last roll of the period only, so the system `commodity_cost` and its split over the units were too
+  low (for a period of four hourly rolls, a quarter of the cost), and an upper solve that only planned the period
+  could replace what the rolls below it bought.
+- A solve run by the `--save-memory` HiGHS child (and the final solve of a Benders solve, which always runs there)
+  that the interior point method without crossover leaves "Unknown" is accepted as near-optimal on the same
+  conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.
+  Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
 
 ### Fixes
 - With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded

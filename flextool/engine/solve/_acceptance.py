@@ -73,7 +73,10 @@ replaces the derived relative ceiling outright, tighter or looser; a
 malformed or non-positive value is ignored and the derived ceiling applies.
 
 All policy and thresholds live here; polar-high only supplies the facts
-(:meth:`polar_high.Solution.solve_diagnostics`).
+(:meth:`polar_high.Solution.solve_diagnostics`).  A ``--save-memory`` HiGHS child
+that ends ``kUnknown`` sends the same facts from its live handle
+(``Solution.shim_diagnostics`` and ``shim_primal_feasibility_tolerance``,
+``cmd_solve_mps --diagnostics``), judged here as the in-process ones.
 """
 
 from __future__ import annotations
@@ -552,6 +555,13 @@ class _PrimalCounters:
     bound_scale: int | None
 
 
+def _primal_feasibility_tolerance(sol: Any) -> float:
+    """The ``primal_feasibility_tolerance`` the solve ran with: the HiGHS child's (``shim_primal_feasibility_tolerance``,
+    sent with its diagnostics), else the live handle's."""
+    child = getattr(sol, "shim_primal_feasibility_tolerance", None)
+    return float(child) if child is not None else float(sol.primal_feasibility_tolerance)
+
+
 def _primal_counters(diag: Any) -> _PrimalCounters:
     """The primal counters in the space HiGHS solved (see the module
     docstring).  With user scaling, the solved-space count and maximum from
@@ -598,7 +608,7 @@ def _classify_variable_free_model(sol: "Solution", solve_name: str) -> Acceptanc
         return None
     lower = np.asarray(lp.row_lower_, dtype=np.float64)
     upper = np.asarray(lp.row_upper_, dtype=np.float64)
-    tol = float(sol.primal_feasibility_tolerance) or 1e-7
+    tol = _primal_feasibility_tolerance(sol) or 1e-7
     failing = np.flatnonzero((lower > tol) | (upper < -tol))
     n_rows = int(lp.num_row_)
     if failing.size == 0:
@@ -666,7 +676,10 @@ def classify_acceptance(
     # HiGHS with ``setSolution``, which resets the live model status to
     # ``kNotset`` and clears the info counters; it keeps the solve's own
     # diagnostics as ``pre_unscale_diagnostics``, so read those first.
+    # A ``--save-memory`` HiGHS child that ended Unknown sends its own diagnostics (``shim_diagnostics``).
     diag = getattr(sol, "pre_unscale_diagnostics", None)
+    if diag is None:
+        diag = getattr(sol, "shim_diagnostics", None)
     if diag is None:
         diag_fn = getattr(sol, "solve_diagnostics", None)
         diag = diag_fn() if callable(diag_fn) else None
@@ -788,7 +801,7 @@ def classify_acceptance(
             model_status=status,
         )
 
-    primal_tol = float(sol.primal_feasibility_tolerance)
+    primal_tol = _primal_feasibility_tolerance(sol)
     primal_rel_tol = primal_rel_ceiling(primal_tol)
     primal_abs_margin = _env_float(
         "FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", _ACCEPT_PRIMAL_ABS_MARGIN_DEFAULT

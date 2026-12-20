@@ -167,3 +167,53 @@ def test_gate_reads_the_tolerance_highs_ran_with_after_the_unscale() -> None:
     )
     unscale_solution(sol, plan)
     assert sol.primal_feasibility_tolerance == 1e-3
+
+
+def test_interior_point_solve_left_unknown_is_accepted_in_process_and_in_the_child(tmp_path, monkeypatch) -> None:
+    """The three-region LH2 investment model as one LP (``decomposition`` none), solved by the interior point
+    method without crossover or presolve at ``ipm_optimality_tolerance`` 1e-4: HiGHS leaves it Unknown with a
+    feasible primal and a primal-dual objective error of about 3e-5 (below the accepted 1 %).  The run accepts it as
+    near-optimal in process and in the ``--save-memory`` HiGHS child, with the same objective.  (Before, the child
+    sent no diagnostics and the run stopped: "no solver diagnostics are available".)"""
+    import importlib.util
+    import json
+    import sys
+    from pathlib import Path
+
+    from flextool.update_flextool.db_migration import migrate_database
+    from tests.db_utils import json_to_db
+
+    repo = Path(__file__).resolve().parents[2]
+    name = "_lp_snapshot_for_tests"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, repo / "tools" / "lp_snapshot.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    data = json.loads((repo / "tests" / "fixtures" / "lh2_three_region_trade_invest.json").read_text(encoding="utf-8"))
+    arguments = [["solver", "ipm"], ["run_crossover", "off"], ["presolve", "off"], ["ipm_optimality_tolerance", 1e-4]]
+    data = sys.modules[name]._overlay(data, name="custom", base="lh2_three_region_trade_invest", values=[
+        ["solve", "lh2_trade_invest", "decomposition", "none"],
+        ["solve", "lh2_trade_invest", "solver_arguments", {"index_type": "str", "index_name": "x", "data": arguments}]])
+    (tmp_path / "f.json").write_text(json.dumps(data), encoding="utf-8")
+    url = json_to_db(tmp_path / "f.json", tmp_path / "f.sqlite")
+    migrate_database(url)
+    verdicts: list = []
+
+    def recording(sol, **kw):
+        acc = _real_classify(sol, **kw)
+        verdicts.append((acc.accepted, acc.near_optimal, acc.model_status))
+        return acc
+
+    monkeypatch.setattr("flextool.engine.solve._orchestration._cascade.classify_acceptance", recording)
+    objectives = []
+    for save_memory in (False, True):
+        if save_memory:
+            monkeypatch.setenv("FLEXTOOL_SAVE_MEMORY", "1")
+        else:
+            monkeypatch.delenv("FLEXTOOL_SAVE_MEMORY", raising=False)
+        steps = run_chain_from_db(url, "custom", work_folder=tmp_path / f"w{int(save_memory)}", keep_solutions=True)
+        (step,) = steps.values()
+        objectives.append(step.solution.obj)
+    assert verdicts == [(True, True, "kUnknown")] * 2
+    assert objectives[1] == pytest.approx(objectives[0], rel=1e-9)
