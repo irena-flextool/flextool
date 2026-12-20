@@ -151,7 +151,12 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   that bound.  The bound sizes the big-M of an `exclusive_mip` connection and the shortfall of a dynamic or n-1
   reserve: the optimum stays the same, but the LP is tighter (a 200 MW `exclusive_mip` connection with
   `invest_no_limit` had a big-M of 5001 units in each roll, now 1), which can change solve times and, in a MIP, which
-  of equally good solutions is reported.
+  of equally good solutions is reported.  The same holds for a solve that only retires capacity.
+- A solve that invests in several periods bounds a unit's or connection's flow in a period by the existing capacity
+  plus the investment limits of all its investments in service then.  Before, it counted only the limit of that
+  period's investment: with `invest_max_period` 100 MW in 2020 and 2025, an `exclusive_mip` connection could carry
+  at most existing + 100 MW in 2025 although 200 MW could be built, and a dynamic or n-1 reserve shortfall was sized
+  too small.
 
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)

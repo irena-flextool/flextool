@@ -180,3 +180,26 @@ def test_sub_solve_that_invests_keeps_its_investment_limit(tmp_path_factory) -> 
     upper = _ll_upper(step)
     assert upper and all(v == pytest.approx(expected) for v in upper.values()), upper
     assert all(m == pytest.approx(expected) for m in _exact_big_m(step))
+
+
+def test_solve_investing_in_two_periods_counts_both_decisions(tmp_path_factory) -> None:
+    """(d) One solve invests in p2020 and p2025 (ll ``invest_period``, ``invest_max_period`` 100 MW, lifetime 20
+    years, so the p2020 decision is still in service in p2025): p_flow_upper of ll in p2025 = existing + both
+    decisions' limits = (200 + 100 + 100) / 200 = 2, in p2020 = (200 + 100) / 200 = 1.5.  Before: 1.5 in p2025
+    (only the decision of that period), below the 400 MW maxFlow allows."""
+    two = b64({"index_type": "str", "index_name": "period",
+               "data": [["p2020", "lossless2step"], ["p2025", "lossless2step"]]}, "map")
+    values = [v for v in EXACT_INVESTABLE if v[2] != "invest_method"] + [
+        ["connection", "ll", "invest_method", _s("invest_period")],
+        ["connection", "ll", "invest_max_period", _f(100.0)],
+        ["solve", SOLVE, "period_timeset", two],
+        ["solve", SOLVE, "realized_periods", _arr(["p2020", "p2025"])],
+        ["solve", SOLVE, "invest_periods", _arr(["p2020", "p2025"])],
+        ["solve", SOLVE, "realized_invest_periods", _arr(["p2020", "p2025"])],
+    ]
+    steps = list(_steps(tmp_path_factory, "fu_two_periods", values).values())
+    assert [s.solve_name for s in steps] == [SOLVE]
+    by_period: dict[str, set[float]] = {}
+    for (_s_, _k, d, _t), v in _ll_upper(steps[0]).items():
+        by_period.setdefault(d, set()).add(round(v, 9))
+    assert by_period == {"p2020": {1.5}, "p2025": {2.0}}

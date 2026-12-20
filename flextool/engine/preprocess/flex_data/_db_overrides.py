@@ -271,9 +271,11 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # ``p_indirect_input_cap`` (apply_derived_d) are skipped on the
         # synthetic path, so roll sub-solves lost the output
         # ``capacity_max_coeff``, the ``conversion_flow_coeff = 0``
-        # uncapped edges and the indirect input-arc limits.  All three
-        # producers are solve-agnostic; runs after the section wiring
-        # because the input-arc limit reads ``p_section``.
+        # uncapped edges and the indirect input-arc limits.  The three
+        # producers are solve-agnostic; ``p_flow_upper`` (apply_derived_d)
+        # comes from the same producer, over this sub-solve's own capacity
+        # frames and cohorts (D16).  Runs after the section wiring because
+        # the input-arc limit reads ``p_section``.
         _loadflex_prof("apply_db_overrides:pass_synthetic_arc_capacity")
         _timed("c.synth arc capacity", _drv.wire_arc_capacity_params,
                flex_data, db_reader)

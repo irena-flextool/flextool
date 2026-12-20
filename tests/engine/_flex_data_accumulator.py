@@ -128,7 +128,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "p_entity_all_existing.csv",
     "p_entity_previously_invested_capacity.csv",
     "p_entity_retired_carried.csv",
-    # — 2-CSV capacity max chain (max_capacity/invest_cumulative_max pruned — dead)
+    # — the capacity max chain
     "p_entity_max_units.csv",
     # _co2_accumulators — Phase E-b lifted.  ``co2_cum_realized_tonnes.csv``
     # used to live here as a guaranteed empty-seed contract; Phase 1b of

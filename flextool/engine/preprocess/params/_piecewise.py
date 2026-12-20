@@ -4,7 +4,7 @@
 and stochastic sub-solves), right after ``_apply_db_overrides`` and its completion block, before the handoff
 overlay, the coarse frames, ``process_minload`` and ``apply_reduce_detail``.  It is the one place that turns the
 curves (``unit.piecewise_linear_efficiency``) into model parameters; the producers before it (``p_slope`` /
-``p_section`` seeds, the rolling emit) treat a ``piecewise_linear`` unit as a constant-efficiency unit and their
+``p_section`` seeds, ``p_flow_upper``) treat a ``piecewise_linear`` unit as a constant-efficiency unit and their
 values are overwritten here:
 
 1. the points ``(p, d, load, eff)`` of the solve's periods (:func:`solve_points`): one curve for every period is
@@ -227,10 +227,10 @@ def _recompute_input_caps(flex_data, db_reader: "InputSource", units: set[str],
     if cap is None or flex_data.p_flow_upper is None:
         return
     arcs = cap.frame.filter(pl.col("p").cast(pl.Utf8).is_in(sorted(indirect)))
+    from flextool.engine.preprocess.params._derived._arc_capacity import capacity_count_inputs
     full = _drv.p_flow_upper_from_source(
-        db_reader, pss, dt, p_slope=flex_data.p_slope, p_section=flex_data.p_section,
-        p_unitsize=flex_data.p_unitsize, p_entity_max_units=flex_data.p_entity_max_units,
-        p_entity_all_existing=flex_data.p_entity_all_existing, classified=classified, piecewise_lines=lines)
+        db_reader, pss, dt, p_slope=flex_data.p_slope, p_section=flex_data.p_section, classified=classified,
+        piecewise_lines=lines, **capacity_count_inputs(flex_data))
     if full is None:
         raise ValueError("piecewise_linear: p_flow_upper could not be recomputed for the input arcs of "
                          f"{sorted(indirect)}.")

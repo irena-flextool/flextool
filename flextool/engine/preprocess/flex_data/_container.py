@@ -882,9 +882,8 @@ class FlexData:
 
     # ─── Stochastic / multi-branch operational data (A6) ─────────────────
     # All fields populated only when the active solve actually runs a
-    # multi-branch stochastic dispatch (signalled by ``solve_data/
-    # pdt_branch_weight.csv`` containing rows where the cohort
-    # (anchor period d) has multiple sibling periods b).  When stochastics
+    # multi-branch stochastic dispatch (a cohort, anchor period d, with
+    # multiple sibling periods b in ``period__branch``).  When stochastics
     # is inactive every (d, t) carries weight 1.0 and these fields stay
     # ``None`` (the model layer falls back to the deterministic path).
     #
