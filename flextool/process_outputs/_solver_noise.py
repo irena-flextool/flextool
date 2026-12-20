@@ -35,6 +35,25 @@ def snap_within(value, floor):
     return np.where(np.abs(value) <= np.nan_to_num(np.asarray(floor, dtype=float)), 0.0, value) + 0.0
 
 
+def without_negative_zero(frame):
+    """*frame* (a result table: DataFrame or Series) with every ``-0.0`` of its float columns written as ``0.0``;
+    anything else unchanged.  A sum of ``-0.0`` cells (a negated or clipped zero) keeps or loses its sign depending
+    on the aggregation path pandas takes (``groupby`` on an index already in order or not), so without this a table
+    could print ``-0`` or ``0`` depending on how the period names sort."""
+    if isinstance(frame, pd.Series):
+        return frame + 0.0 if pd.api.types.is_float_dtype(frame.dtype) else frame
+    if not isinstance(frame, pd.DataFrame):
+        return frame
+    floats = [i for i, dtype in enumerate(frame.dtypes) if pd.api.types.is_float_dtype(dtype)]
+    if not floats:
+        return frame
+    if len(floats) == frame.shape[1]:
+        return frame + 0.0
+    out = frame.copy()
+    out.iloc[:, floats] = out.iloc[:, floats] + 0.0
+    return out
+
+
 def snap_within_expr(value: pl.Expr, floor: pl.Expr) -> pl.Expr:
     """The polars form of :func:`snap_within` (a null floor is 0; a null value stays null)."""
     return pl.when(value.abs() <= floor.fill_null(0.0)).then(0.0).otherwise(value) + 0.0

@@ -140,6 +140,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
 
 ### Fixes
+- Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
+  of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended
+  on how the period names sort.
 - With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded
   model, or one HiGHS stopped with an error, is reported by its cause ("is infeasible: no assignment of the
   variables satisfies all constraints", ...) and its HiGHS status is in the run record, as without `--save-memory`.

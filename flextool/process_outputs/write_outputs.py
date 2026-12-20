@@ -76,6 +76,7 @@ from flextool.process_outputs.out_storage import (
     storage_state_rp,
     storage_usage,
 )
+from flextool.process_outputs._solver_noise import without_negative_zero
 from flextool.process_outputs.drop_levels import in_period_order
 from flextool.process_outputs.process_results import post_process_results
 from flextool.process_outputs.read_parameters import (
@@ -867,8 +868,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
             for result_df, table_name in func_results:
                 # Use excel_sheet as the key to allow multiple outputs per function.  Period rows in the run's
-                # order, not by name (``p5`` before ``p10``).
-                all_results[table_name] = in_period_order(result_df, s)
+                # order, not by name (``p5`` before ``p10``); a zero is written without a sign.
+                all_results[table_name] = without_negative_zero(in_period_order(result_df, s))
                 if func in INVESTMENT_ONLY_OUTPUTS:
                     investment_tables.add(table_name)
 
