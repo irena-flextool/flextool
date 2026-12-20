@@ -353,7 +353,7 @@ def _payment_rows(source: "InputSource",
 
 def _walk_ops_factor(source: "InputSource", active_solve: str | None, period_universe: list[str],
                      year_rows: pl.DataFrame | None) -> pl.LazyFrame:
-    """``[d_all, factor]``: the operations factor the walks of :func:`._lifetime_inputs.period_walk_iterator` sum (the
+    """``[d_all, factor]``: the operations factor the walks of :func:`._walks.period_walk_iterator` sum (the
     same factors, with the boundary's walker Provider of a solve with branch periods)."""
     from flextool.engine.preprocess.params._derived._invest_apply import _fan_walk_provider
     return (_inflation_factors_lf(source, active_solve, period_universe, provider=_fan_walk_provider(),

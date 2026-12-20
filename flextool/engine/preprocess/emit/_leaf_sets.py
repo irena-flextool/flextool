@@ -257,23 +257,6 @@ def derive_reserve_upDown_group(input_dir: Path,
     )
 
 
-def derive_def_optional_yes(input_dir: Path,
-                             *, provider: "object | None" = None,
-                             ) -> pl.DataFrame:
-    """def_optional_outputs filtered to 'yes' and not overridden 'no'."""
-    explicit = _read_csv(input_dir / "optional_outputs.csv",
-                         ["output", "value"], provider=provider)
-    explicit_no = explicit.filter(pl.col("value") == "no").select("output")
-    defaults = _read_csv(input_dir / "def_optional_outputs.csv",
-                          ["output", "value"], provider=provider)
-    return (
-        defaults.filter(pl.col("value") == "yes")
-                .join(explicit_no, on="output", how="anti")
-                .select("output")
-                .unique(maintain_order=True)
-    )
-
-
 def derive_process_delayed(solve_data_dir: Path,
                             *, provider: "object | None" = None,
                             ) -> pl.DataFrame:
@@ -319,14 +302,12 @@ def derive_time_set(input_dir: Path,
 def derive_enable_optional_outputs(solve_data_dir: Path,
                                     *, provider: "object | None" = None,
                                     ) -> pl.DataFrame:
-    """Union of optional_yes and def_optional_yes (order: optional first)."""
+    """The optional outputs set to 'yes' (``optional_yes``; the only optional output, ``model.output_horizon``,
+    defaults to 'no')."""
     a = _read_csv(solve_data_dir / "optional_yes.csv", ["output"],
                   provider=provider)
-    b = _read_csv(solve_data_dir / "def_optional_yes.csv", ["output"],
-                  provider=provider)
     return (
-        pl.concat([a, b], how="vertical")
-          .filter(pl.col("output") != "")
+        a.filter(pl.col("output") != "")
           .select("output")
           .unique(maintain_order=True)
     )
@@ -425,14 +406,6 @@ def emit_reserve_upDown_group(input_dir: Path, solve_data_dir: Path,
     del solve_data_dir
     _emit(provider, "solve_data/reserve__upDown__group.csv",
           derive_reserve_upDown_group(input_dir, provider=provider))
-
-
-def emit_def_optional_yes(input_dir: Path, solve_data_dir: Path,
-                           *, provider) -> None:
-    """Emit ``def_optional_yes`` to the Provider."""
-    del solve_data_dir
-    _emit(provider, "solve_data/def_optional_yes.csv",
-          derive_def_optional_yes(input_dir, provider=provider))
 
 
 def emit_process_delayed(input_dir: Path, solve_data_dir: Path,

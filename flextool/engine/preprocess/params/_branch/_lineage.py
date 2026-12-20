@@ -1,4 +1,4 @@
-"""Scenario-lineage frames: ``dd_same_scenario`` (and its annuity-window variant), ``d_leaf``, the forecast
+"""Scenario-lineage frames: ``dd_same_scenario`` (and the annuity-window pairs), ``d_leaf``, the forecast
 star and ``pd_non_anticipativity``.
 
 Part of :mod:`flextool.engine.preprocess.params._branch` (see the package docstring).
@@ -135,7 +135,7 @@ def _classify_lineage(
     * ``anchor_of`` — synthetic member → its anchor (from the fan rows
       ``d != b``).
 
-    Failure semantics (design §3.1.1, mirroring ``dtttdt_from_source``
+    Failure semantics (design §3.1.1, mirroring ``dtttdt_with_jump_from_source``
     in ``_derived/_dtttdt.py``): a synthetic ``period_in_use``
     member without a ``period__branch`` fan row, with an anchor that
     has no in-use self-row, or without an SBTB time-branch entry means
@@ -324,55 +324,6 @@ def dd_same_scenario_df(
                                ctx=ctx, provider=provider).collect()
 
 
-def dd_same_scenario_annuity_lf(
-    workdir: Path | None,
-    source: "InputSource | None" = None,
-    active_solve: str | None = None,
-    *,
-    ctx: "object | None" = None,
-    provider: "object | None" = None,
-) -> pl.LazyFrame:
-    """``dd_same_scenario`` for the NPV ANNUITY / fixed-cost window walks
-    — the capacity frame :func:`dd_same_scenario_lf` with branch copies
-    of the SAME calendar slot collapsed to one representative on the
-    ``d_other`` side, per anchor ``d`` (Slice E design §4.1 vs §8.1
-    reconciliation).
-
-    The capacity lineage (``dd_same_scenario``, consumed by the ``edd``
-    walks) must put a shared pre-reveal trunk period on EVERY branch
-    leaf's path — e.g. ``(p2035, p2040_low)`` present — so the shared
-    first-stage capacity is alive in every scenario's dispatch.  But the
-    ANNUITY window sums an inflation factor over the leaf's periods: if
-    the shared trunk's window kept BOTH ``p2040`` and ``p2040_low`` (the
-    same calendar year 2040 under two mutually-exclusive scenarios) it
-    would charge the first-stage capacity THREE period-annuities instead
-    of two — the latent NPV over-count.  The capacity is physically alive
-    for ONE second-stage calendar period; the scenario only affects
-    dispatch, not the certain capacity payment.  So for the annuity we
-    keep one member per CALENDAR anchor (preferring the real-named
-    anchor, whose inflation factor is authoritative), giving the shared
-    trunk the window ``{p2035, p2040}`` → Σ = 2.
-
-    Byte-parity: deterministic / fan-at-first / single-period solves have
-    no shared trunk — no anchor's leaf-union carries two members with the
-    same calendar anchor — so the dedup is a no-op and the frame equals
-    :func:`dd_same_scenario_lf`.  Deterministic periods that happen to
-    share a calendar year are DISTINCT anchors, so they are never
-    collapsed (the dedup keys on the anchor, not the year).
-    """
-    schema = {"d": schema_dtype(_enums, "d"),
-              "d_other": schema_dtype(_enums, "d")}
-    pb_rows, piu, tb_of = _lineage_inputs(
-        workdir, source, active_solve, ctx=ctx, provider=provider)
-    if not piu:
-        return _empty_lf(schema)
-    seen = _annuity_lineage_pairs(*_classify_lineage(pb_rows, piu, tb_of), tb_of)
-    if not seen:
-        return _empty_lf(schema)
-    return _finalize_lineage_frame(seen, "d", "d", "d_other",
-                                   "d_other", "dd_same_scenario_annuity")
-
-
 def _annuity_lineage_pairs(
     anchors: list[str],
     pos: dict[str, int],
@@ -380,9 +331,15 @@ def _annuity_lineage_pairs(
     anchor_of: dict[str, str],
     tb_of: dict[str, str],
 ) -> list[tuple[str, str]]:
-    """The ``(d, d_other)`` pairs of :func:`dd_same_scenario_annuity_lf`, from a :func:`_classify_lineage`
-    result: every ``d_other`` on a lineage leaf through ``d``, one member per calendar anchor (the real-named
-    anchor when it is reachable, otherwise the first-seen copy)."""
+    """The annuity-window ``(d, d_other)`` pairs, from a :func:`_classify_lineage` result: every ``d_other`` on
+    a lineage leaf through ``d``, one member per calendar anchor (the real-named anchor when it is reachable,
+    otherwise the first-seen copy).
+
+    The capacity lineage (:func:`dd_same_scenario_lf`) puts a shared pre-reveal trunk period on every branch
+    leaf's path, so the shared first-stage capacity is alive in every scenario's dispatch.  An annuity window
+    sums a per-period factor over the leaf's periods: keeping both ``p2040`` and ``p2040_low`` (the same calendar
+    year under two exclusive scenarios) would charge the trunk's capacity three period-annuities instead of two.
+    Deterministic periods that share a calendar year are distinct anchors and are never collapsed."""
     leaves = _lineage_leaves(anchors, pos, synthetic, anchor_of, tb_of)
     # Calendar anchor of every in-use period (anchors map to themselves).
     calendar_anchor = {a: a for a in anchors}
@@ -426,8 +383,7 @@ def annuity_window_pairs(
     the period label and one copy per forecast.  The sum must count each calendar period once along a
     lineage, whatever the invest method: under recourse the branch's own path; under ``none`` the period
     label's path, which is the bookkeeping walk over the calendar periods (the label stands for its
-    forecasts, and every forecast copy shares the label's years).  These are exactly the pairs of
-    :func:`dd_same_scenario_annuity_lf`.
+    forecasts, and every forecast copy shares the label's years) (:func:`_annuity_lineage_pairs`).
 
     None (no filtering) when no ``period_in_use`` member is a forecast copy: deterministic and rolling
     solves, where every pair is on the one path and the filter would be a no-op.
@@ -455,19 +411,6 @@ def annuity_window_lineage_df(
         return None
     return _finalize_lineage_frame(pairs, "d", "d", "d_other", "d_other",
                                    "annuity_window_lineage").collect()
-
-
-def dd_same_scenario_annuity_df(
-    workdir: Path | None,
-    source: "InputSource | None" = None,
-    active_solve: str | None = None,
-    *,
-    ctx: "object | None" = None,
-    provider: "object | None" = None,
-) -> pl.DataFrame:
-    """Collect wrapper for :func:`dd_same_scenario_annuity_lf`."""
-    return dd_same_scenario_annuity_lf(workdir, source, active_solve,
-                                       ctx=ctx, provider=provider).collect()
 
 
 def d_leaf_lf(

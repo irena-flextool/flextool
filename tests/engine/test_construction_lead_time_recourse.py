@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import polars as pl
 
+from pathlib import Path
+
+from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
 from flextool.engine.preprocess.params._cohorts import invest_alive, invest_cohorts
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
 
@@ -25,6 +28,15 @@ from flextool.engine.preprocess.params._existing import commissioning_year_lf
 VOCAB = ["h2020", "p2035", "p2035_low", "p2040", "p2040_low"]
 YEARS = [0.0, 15.0, 15.0, 20.0, 20.0]
 PIU = ["p2035", "p2035_low", "p2040", "p2040_low"]
+# The years come as the canonical ``solve_data/p_years_d`` frame (the ``_p_years_d_lf`` provider arm, which gives
+# a branch period its label's year; ``years_represented``'s running sum cannot give two siblings one year).
+WORKDIR = Path("lead_time_recourse_workdir")
+
+
+def _years_provider() -> FlexDataProvider:
+    prov = FlexDataProvider()
+    prov.put("solve_data/p_years_d", pl.DataFrame({"period": VOCAB, "value": YEARS}))
+    return prov
 
 
 class _StubSource:
@@ -52,10 +64,6 @@ def _source(method="next_seam", lead=3.0, entity="nuke"):
     return _StubSource(
         {"unit": pl.DataFrame({"name": [entity]})},
         {
-            ("solve", "years_from_start"): pl.DataFrame({
-                "name": ["s"] * len(VOCAB),
-                "period": VOCAB, "value": YEARS,
-            }),
             ("unit", "lifetime_method"): pl.DataFrame(
                 {"name": [entity], "value": ["reinvest_automatic"]}),
             ("unit", "construction_lead_time"): pl.DataFrame(
@@ -67,15 +75,21 @@ def _source(method="next_seam", lead=3.0, entity="nuke"):
 
 def _yr_c(src, order):
     out = commissioning_year_lf(
-        src, "s", pl.LazyFrame({"e": ["nuke"], "d": [order]}), PIU)
+        src, "s", pl.LazyFrame({"e": ["nuke"], "d": [order]}), PIU, workdir=WORKDIR, provider=_years_provider())
     df = out.collect()
     return df.filter(pl.col("d") == order)["yr_c"][0]
 
 
-def _alive(src, order):
+def _alive(src, order, monkeypatch):
+    """The availability walk inside ``invest_cohorts`` reads the years through the walker Provider a solve with
+    branch periods arms (``_invest_apply._enter_recourse_anchor_scope``); armed here with the years frame."""
+    from flextool.engine.preprocess.params._derived import _invest_apply
     ed = pl.DataFrame({"e": ["nuke"], "d": [order]})
-    commission_lf = commissioning_year_lf(src, "s", ed.lazy(), PIU)
-    _, alive = invest_cohorts(src, "s", ed, PIU, commission_lf=commission_lf)
+    prov = _years_provider()
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_PROVIDER", prov)
+    monkeypatch.setattr(_invest_apply, "_FAN_WALK_WORKDIR", WORKDIR)
+    commission_lf = commissioning_year_lf(src, "s", ed.lazy(), PIU, workdir=WORKDIR, provider=prov)
+    _, alive = invest_cohorts(src, "s", ed, PIU, WORKDIR, provider=prov, commission_lf=commission_lf)
     edd = invest_alive(alive)
     return sorted(edd.filter(pl.col("d_invest") == order)["d"].to_list())
 
@@ -86,11 +100,11 @@ def test_branch_copy_order_gets_same_commissioning_year() -> None:
     assert _yr_c(src, "p2035_low") == _yr_c(src, "p2035")
 
 
-def test_branch_copy_order_gets_same_alive_set() -> None:
+def test_branch_copy_order_gets_same_alive_set(monkeypatch) -> None:
     """The alive (order -> available) set for the branch order equals its
     byte-copied anchor's — the calendar-identity guarantee (§7i)."""
     src = _source()
-    anchor_alive = _alive(src, "p2035")
-    branch_alive = _alive(src, "p2035_low")
+    anchor_alive = _alive(src, "p2035", monkeypatch)
+    branch_alive = _alive(src, "p2035_low", monkeypatch)
     # order yr 15, L=3 -> t*=18, next_seam -> yr_c=20 -> alive p2040 siblings.
     assert branch_alive == anchor_alive == ["p2040", "p2040_low"]

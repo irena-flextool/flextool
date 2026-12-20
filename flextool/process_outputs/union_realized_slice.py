@@ -28,11 +28,6 @@ Contract (identical to the in-memory multi readers):
   in-memory namespace (``read_parameters`` / ``read_sets`` on the last
   roll's ``flex_data`` / ``solution``).  These carry no ``solve`` level
   and are identical across rolls; they are NOT persisted per-roll.
-* **Output-dead solve-keyed params** (``flow_min``, ``flow_max``,
-  ``years_from_start_d``, ``entity_max_units``, ``node_annual_flow``,
-  ``group_capacity_margin``) are not persisted (``persist_realized_slice
-  ._DEAD_PARAMS``) and have no consumer; the last step's value is kept so
-  the namespace stays shape-complete.
 
 Per-roll parquets are unioned in solve CREATION order
 (:func:`...solve_order.load_solve_order`) — the same order the oracle's

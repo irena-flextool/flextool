@@ -40,36 +40,6 @@ def _provider_lookup(provider: "object | None", path: "Path | str"):
 # ---------------------------------------------------------------------------
 
 
-def _load_realized_set(
-    realized_dispatch_csv: Path | str | None,
-    *,
-    provider: "object | None" = None,
-) -> set[tuple[str, str]] | None:
-    """Return ``{(period, time), …}`` from the provider's ``realized_dispatch`` frame, or None.
-
-    Used for O(1) membership checks in :func:`extract_variable`.  For
-    synthesis of empty-frame row order (which must match the canonical
-    iteration order in phase-1 printfs), use
-    :func:`_load_realized_list` instead — an ordered variant.
-
-    Item 163: ``realized_dispatch_csv`` is a key selector only (its
-    ``<parent>/<stem>`` names the provider key) — no disk read.  A
-    ``None`` provider or a missing key gives ``None`` (caller treats
-    every (period, time) as realized).
-    """
-    if realized_dispatch_csv is None:
-        return None
-    seeded = _provider_lookup(provider, realized_dispatch_csv)
-    if seeded is None:
-        return None
-    period_col = "period"
-    time_col = "step" if "step" in seeded.columns else "time"
-    return set(zip(
-        seeded[period_col].cast(str).to_list(),
-        seeded[time_col].cast(str).to_list(),
-    ))
-
-
 def _load_realized_list(
     realized_dispatch_csv: Path | str | None,
     *,
@@ -82,7 +52,9 @@ def _load_realized_list(
     dt-indexed phase-1 printf used — so synthesizing empty-frame rows
     in this order reproduces the CSV-read parameter's row order exactly.
 
-    Item 163: key selector only, no disk read (see :func:`_load_realized_set`).
+    Item 163: ``realized_dispatch_csv`` is a key selector only (its ``<parent>/<stem>`` names the provider key) —
+    no disk read.  A ``None`` provider or a missing key gives ``None`` (caller treats every (period, time) as
+    realized).
     """
     if realized_dispatch_csv is None:
         return None

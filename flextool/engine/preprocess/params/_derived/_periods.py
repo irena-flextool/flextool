@@ -227,12 +227,10 @@ def _p_years_d_lf(source: "InputSource",
          cumulative year offset.
       2. ``solve_data/period_with_history.csv`` (column ``param`` holds
          the cumulative year value).
-      3. ``solve.years_from_start`` 1d_map(period) on the active solve
-         (rare; not in current SpineDB schema but kept as a safety net).
-      4. ``solve.years_represented`` — cumulative-sum the per-period
+      3. ``solve.years_represented`` — cumulative-sum the per-period
          year-count to derive the offset (matches
          ``emit_period_years``).
-      5. Integer-indexed fallback ``[0, 1, 2, ...]`` over period_in_use.
+      4. Integer-indexed fallback ``[0, 1, 2, ...]`` over period_in_use.
 
     Returns lazy frame ``[d, yr]`` or None when nothing usable exists.
     """
@@ -266,15 +264,6 @@ def _p_years_d_lf(source: "InputSource",
                     )
             except Exception:
                 pass
-    # 2 — explicit years_from_start (rare; not present in current schema).
-    yfs = _try_param(source, "solve", "years_from_start")
-    if yfs is not None and "period" in yfs.columns:
-        sub = yfs.filter(pl.col("name") == active_solve)
-        if sub.height > 0:
-            return sub.lazy().select(
-                alias_to_axis("period", "d"),
-                pl.col("value").cast(pl.Float64).alias("yr"),
-            )
     # 3 — cumulative-sum from years_represented.
     yrp = solve_years_represented(source)
     if yrp is not None and active_solve is not None:

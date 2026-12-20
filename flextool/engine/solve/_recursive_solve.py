@@ -571,7 +571,6 @@ class RecursiveSolveBuilder:
         solves: list[str] = [solve]
         complete_solves: dict = dict()
         active_time_lists: dict = dict()
-        invest_time_lists: dict = dict()
         plan_time_lists: dict = dict()
         realized_time_lists: dict = dict()
         parent_roll_lists: dict = dict()
@@ -581,9 +580,6 @@ class RecursiveSolveBuilder:
         active_time_lists[solve] = full_active_time_list
 
         # Period-shaped subsets of the full active time list.
-        invest_time_lists[solve] = self._filter_time_list_by_periods(
-            full_active_time_list, self.state.solve.invest_periods, solve
-        )
         plan_time_lists[solve] = self._filter_time_list_by_periods(
             full_active_time_list, self.state.solve.plans_to_lower_solve_periods, solve
         )

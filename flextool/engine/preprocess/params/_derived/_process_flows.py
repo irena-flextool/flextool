@@ -1,4 +1,4 @@
-"""Γ.3.B — process flow parameters: ``flow_to_n`` / ``flow_from_n``, ``p_flow_constraint_coef``, the
+"""Γ.3.B — process flow parameters: ``p_flow_constraint_coef``, the
 conversion slope, section and minimum load, and :func:`apply_derived_b`."""
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from flextool.engine.input._axis_enums import (
     cast_dim,
     cast_frame_axes,
     get_global_axis_enums,
-    schema_dtype,
 )
 from flextool.engine.input._param_shapes import (
     broadcast_to_period_time,
@@ -27,7 +26,7 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
-from flextool.engine.preprocess.params._derived._scope import _enums, _read_active_solve, _try_entities, _try_param
+from flextool.engine.preprocess.params._derived._scope import _read_active_solve, _try_entities, _try_param
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._process_method import (
     _classify_process_method,
@@ -40,45 +39,6 @@ from flextool.engine.preprocess.params._derived._arc_capacity import (
     process_source_sink_uncapped_from_source,
 )
 from flextool.engine.preprocess.params._derived._existing_capacity import p_flow_upper_existing_from_source
-
-
-# ---------------------------------------------------------------------------
-# §3.3.1 — flow_to_n / flow_from_n (block-aware filter on top of pss)
-# ---------------------------------------------------------------------------
-
-
-def flow_to_n(source: "InputSource",
-              pss: pl.DataFrame) -> pl.DataFrame:
-    """Augment pss with ``n = sink``.  Schema ``[p, source, sink, n]``.
-
-    Every arc enters the balance of its sink node (a node of a coarse
-    new_stepduration group sums its fine flows, nodeBalanceCoarse_eq).
-    """
-    if pss is None or pss.height == 0:
-        return pl.DataFrame(schema={"p": schema_dtype(_enums, "p"),
-                                      "source": schema_dtype(_enums, "source"),
-                                      "sink": schema_dtype(_enums, "sink"),
-                                      "n": schema_dtype(_enums, "n")})
-    return (pss.lazy()
-              .with_columns(n=pl.col("sink"))
-              .select("p", "source", "sink", "n")
-              .sort("p", "source", "sink", "n")
-              .collect())
-
-
-def flow_from_n(source: "InputSource",
-                pss: pl.DataFrame) -> pl.DataFrame:
-    """Augment pss with ``n = source``.  Schema ``[p, source, sink, n]``."""
-    if pss is None or pss.height == 0:
-        return pl.DataFrame(schema={"p": schema_dtype(_enums, "p"),
-                                      "source": schema_dtype(_enums, "source"),
-                                      "sink": schema_dtype(_enums, "sink"),
-                                      "n": schema_dtype(_enums, "n")})
-    return (pss.lazy()
-              .with_columns(n=pl.col("source"))
-              .select("p", "source", "sink", "n")
-              .sort("p", "source", "sink", "n")
-              .collect())
 
 
 # ---------------------------------------------------------------------------

@@ -1,9 +1,8 @@
 """A solve's active time and step structure: :func:`get_active_time` (periods to timeline entries),
-:func:`make_step_jump`, :func:`make_period_block`, :func:`make_steps`, :func:`make_timeset_timeline`, and
+:func:`make_step_jump`, :func:`make_period_block`, and
 :func:`separate_period_and_timeseries_data` (the ``pdt_*`` period / time shards).  Re-exported by ``_timeline``."""
 from __future__ import annotations
 
-import math
 from collections import defaultdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -427,31 +426,6 @@ def make_period_block(
             )
 
     return period_block_time
-
-
-def make_steps(steplist: list, start: int, stop: int) -> list:
-    """Return a slice of *steplist* from *start* to *stop* (inclusive)."""
-    active_step = start
-    steps: list = []
-    while active_step <= stop:
-        steps.append(steplist[active_step])
-        active_step += 1
-    return steps
-
-
-def make_timeset_timeline(
-    steplist: list, start: str, length: float
-) -> list:
-    """Build a timeset timeline from a steplist.
-
-    Returns a slice of *steplist* starting at *start* and continuing
-    for ``ceil(length)`` steps.
-    """
-    result: list = []
-    startnum = steplist.index(start)
-    for i in range(startnum, math.ceil(startnum + float(length))):
-        result.append(steplist[i])
-    return result
 
 
 def separate_period_and_timeseries_data(

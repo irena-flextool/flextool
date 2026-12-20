@@ -66,7 +66,7 @@ solve, carried in the handoff ``realized_cohort``: ``_cohort_handoff``) is in se
 Where two solves give a period different years (the run calendar's ``conflicts``), the run calendar's year (the
 first solve's) decides.
 
-Views (the only lifetime-gate code): :func:`existing_eol`, :func:`existing_expired`,
+Views (the only lifetime-gate code): :func:`existing_ends`, :func:`existing_expired`,
 :func:`no_reinvestment_closed`, :func:`invest_alive`, :func:`invest_prebuilt`, :func:`retire_active`; the test
 whether a year lies in a life ``[y_on, y_eol)``, with its tolerance, is :func:`within_life`.
 
@@ -1272,16 +1272,6 @@ def existing_ends(cohort: pl.DataFrame) -> dict[str, ExistingEnd]:
             for e, y, y_eol, d_eol, age in rows.iter_rows()}
 
 
-def existing_eol(cohort: pl.DataFrame) -> dict[str, float]:
-    """``{entity: y_end}``: the end of life (unrounded) of the existing capacity of the ``reinvest_choice`` /
-    ``no_reinvestment`` entities (``reinvest_automatic`` capacity is renewed and a schedule never ends: neither has
-    one)."""
-    rows = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(BOUNDED_METHODS))
-                          & pl.col("y_end").is_not_null() & pl.col("y_end").is_finite())
-                  .select("e", "y_end"))
-    return {str(e): float(y) for e, y in rows.iter_rows()}
-
-
 def _expired_where(cohort: pl.DataFrame, years: Mapping[str, float], periods: Iterable[str],
                    methods: Iterable[str], end_col: str) -> set[tuple[str, str]]:
     ends = (cohort.filter((pl.col("kind") == KIND_EXISTING) & pl.col("method").is_in(list(methods))
@@ -1423,7 +1413,6 @@ __all__ = [
     "eol_methods_of",
     "existing_ages",
     "existing_ends",
-    "existing_eol",
     "existing_generations",
     "existing_expired",
     "InService",

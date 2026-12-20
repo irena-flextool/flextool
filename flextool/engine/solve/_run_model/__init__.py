@@ -21,8 +21,8 @@ Design decisions
   built by ``build_handoff_from_solution`` directly from the polar_high
   ``Solution`` object — no CSV round-trip.
 * **Optional state fields tolerated.**  Native :class:`RunnerState`
-  may lack ``timing_recorder`` / ``auto_scale``.  Callers that consume
-  those guard with ``getattr(state, name, default)``.
+  may lack ``timing_recorder``.  Callers that consume it
+  guard with ``getattr(state, name, default)``.
 
 Modules
 -------

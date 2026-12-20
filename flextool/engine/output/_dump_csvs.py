@@ -21,7 +21,7 @@ and lives in ``flextool.engine._csv_reload`` (``copy_runner_meta`` +
 direct-rename (the bulk of the surface).  A handful of Params today
 read from sliced wide-by-param files (``pdtNode.csv``,
 ``pdtCommodity.csv``, ``pdtGroup.csv``, ``pdtProcess.csv``,
-``pd_group.csv``, ``p_commodity.csv``, ``p_node.csv``, ``p_process.csv``,
+``p_commodity.csv``, ``p_node.csv``,
 ``p_group.csv``) — those slice files we reconstruct by writing the
 sliced rows back into a wide-by-param file (one row per (entity,
 param, …)).  Where flextool emits both an ``input/`` and a
@@ -438,7 +438,7 @@ def dump_csvs(data: "FlexData", workdir: Path | str,
     # multiple FlexData Params: penalty_up, penalty_down, availability,
     # storage_state_reference_value.  Same pattern for pdtProcess.csv,
     # pdtCommodity.csv, pdtGroup.csv (period+time keys), and
-    # pdProcess.csv / pdGroup.csv (period only).
+    # pdProcess.csv (period only).
     _write_pdt_sliced(data, sd_dir, heavy_on=heavy_on)
     _write_pd_sliced(data, sd_dir)
     _write_p_input_sliced(data, inp_dir)
@@ -706,9 +706,6 @@ _PD_PROCESS_SLICES = {
     "startup_cost": "p_startup_cost",
 }
 
-# pdGroup.csv columns: group, param, period, value (1d_map period)
-_PD_GROUP_SLICES: dict[str, str] = {}
-
 
 def _write_pd_sliced(data: "FlexData", sd_dir: Path) -> None:
     """Write wide-by-param ``pd*.csv`` files (period only, no time)."""
@@ -738,12 +735,6 @@ _P_NODE_SLICES = {
     "storage_state_start": "p_state_start",
     "storage_state_end": "p_state_end",
 }
-
-# p_process.csv columns: process, processParam, p_process
-# NOTE: ``min_load`` moved to ``_PDT_PROCESS_SLICES`` (pdtProcess.csv) when
-# ``p_min_load`` became a shape-correct (p, d, t) Param — see
-# ``specs/fix_map_reading.md`` §5.
-_P_PROCESS_SLICES: dict[str, str] = {}
 
 
 def _merge_param_slice(path: Path, new_rows: pl.DataFrame,
@@ -846,18 +837,3 @@ def _write_p_input_sliced(data: "FlexData", inp_dir: Path) -> None:
                                        param_col="nodeParam")
         merged.write_csv(inp_dir / "p_node.csv")
 
-    rows = []
-    for param_value, field in _P_PROCESS_SLICES.items():
-        f = _frame_of(getattr(data, field, None))
-        if f is None:
-            continue
-        rec = (f.pipe(rename_to_axis, {"p": "process", "value": "p_process"})
-                .with_columns(processParam=pl.lit(param_value))
-                .select("process", "processParam", "p_process"))
-        rows.append(rec)
-    if rows:
-        new_rows = pl.concat(rows, how="vertical_relaxed")
-        merged = _merge_param_slice(inp_dir / "p_process.csv", new_rows,
-                                       entity_col="process",
-                                       param_col="processParam")
-        merged.write_csv(inp_dir / "p_process.csv")

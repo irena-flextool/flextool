@@ -31,6 +31,7 @@ from flextool.engine.preprocess.params._existing import (
 PERIODS = ["p1", "p2", "p3", "p4"]
 YEARS = [0.0, 5.0, 8.0, 20.0]
 YR = dict(zip(PERIODS, YEARS))
+REPRESENTED = [5.0, 3.0, 12.0, 1.0]   # years_represented: the running sum before each period is YEARS; horizon 21
 
 
 class _StubSource:
@@ -61,7 +62,7 @@ def _years_df() -> pl.DataFrame:
     return pl.DataFrame({
         "name": ["s"] * len(PERIODS),
         "period": PERIODS,
-        "value": YEARS,
+        "value": REPRESENTED,
     })
 
 
@@ -69,7 +70,7 @@ def _source(*, entity="nuke", lifetime_method="reinvest_automatic",
             life=None, lead=None, method=None) -> _StubSource:
     entities = {"unit": pl.DataFrame({"name": [entity]})}
     params: dict[tuple[str, str], pl.DataFrame] = {
-        ("solve", "years_from_start"): _years_df(),
+        ("solve", "years_represented"): _years_df(),
         ("unit", "lifetime_method"): pl.DataFrame(
             {"name": [entity], "value": [lifetime_method]}),
     }

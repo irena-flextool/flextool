@@ -57,7 +57,7 @@ _V_SOLVE_ONLY = [
 # investments — the LAST roll covering a given period carries the
 # post-decision value).
 _PAR_DROP = [
-    'step_duration', 'timestep_weight', 'flow_min', 'flow_max',
+    'step_duration', 'timestep_weight',
     'process_availability', 'process_source_sink_varCost',
     'process_slope', 'process_section',
     # The weighted input of the multi-line piecewise_linear units and its part above the curve (W5): the
@@ -91,7 +91,7 @@ _PAR_DROP = [
     # realize the period's dispatch persist it, so the realizing solve's
     # value is the one kept (its rolls carry the same factor).
     'inflation_factor_operations_solve',
-    'group_penalty_capacity_margin', 'group_capacity_margin',
+    'group_penalty_capacity_margin',
     # entity_all_existing carries the cumulative existing-capacity
     # chain (existing + Σ prior invest − Σ prior divest).  The last roll
     # covering a given period writes the post-decision value; the
@@ -119,12 +119,10 @@ _PAR_DROP = [
 # bucket for params whose value evolves across rolls — see _PAR_DROP
 # above and the comment there.
 _PAR_DEDUP = [
-    'years_from_start_d', 'years_represented_d',
-    'entity_max_units',
+    'years_represented_d',
     'process_startup_cost',
     'process_ramp_cost',
     'entity_fixed_cost',
-    'node_annual_flow',
     'group_penalty_inertia', 'group_penalty_non_synchronous',
 ]
 
@@ -455,9 +453,6 @@ def drop_levels(par: SimpleNamespace, s: SimpleNamespace, v: SimpleNamespace):
     dtttdt_pt = s.dtttdt.droplevel(['t_previous', 't_previous_within_timeset', 'd_previous', 't_previous_within_solve'])
     s.dtttdt = s.dtttdt[dtttdt_pt.isin(s.dt_realize_dispatch) & ~dtttdt_pt.duplicated(keep='last')]
     s.ed_invest = s.ed_invest.droplevel('solve').unique().join(s.d_realize_invest, how='inner')
-    s.edd_invest = s.edd_invest.droplevel('solve').unique()
-    s.edd_invest.names = ['entity', 'period_invest', 'period']
-    s.edd_invest = s.edd_invest.join(s.d_realize_invest, how='inner')
     s.ed_divest = s.ed_divest.droplevel('solve').unique().join(s.d_realize_invest, how='inner')
     # The period labels of the stochastic fans (the investment costs inside a fan are reported at its labels).
     s.fan_label_period = s.fan_label_period.droplevel('solve').unique()

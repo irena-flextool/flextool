@@ -286,7 +286,7 @@ class SolveContext:
         (rename ``period`` → ``d``, ``branch`` → ``time_branch``).
         Empty when the file is missing.
 
-        Continuation fan-out: ``dtttdt_from_source`` walks this map so
+        Continuation fan-out: ``dtttdt_with_jump_from_source`` walks this map so
         a continuation branch period wraps to the nearest earlier
         period sharing the same time-branch instead of self-wrapping.
         Columns stay ``Utf8`` — the ``time_branch`` vocabulary (DB
@@ -436,7 +436,7 @@ def _load_period_in_use(path: Path,
 
     Preserves CSV row order (``unique(maintain_order=True)``) so callers
     that consume the frame as an ordered list of periods (e.g. the
-    canonical-order reorder in ``_dt_period_active_steps``) get the
+    period order of ``_dt_period_active_steps_from_workdir``) get the
     same active_time_list ordering the workdir CSV exposes.
 
     Phase 4.6 — cast the renamed ``d`` column to the canonical axis

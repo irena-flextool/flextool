@@ -429,21 +429,6 @@ def read_sets(
     s.node = pd.Index(nodes, name="node")
     s.process = pd.Index(processes, name="process")
 
-    # entityInvest / entityDivest — entities with a non-empty invest/divest set.
-    invest_entities = []
-    if (flex_data.ed_invest_set is not None
-            and flex_data.ed_invest_set.height > 0):
-        invest_entities = (flex_data.ed_invest_set.select("e")
-                           .unique().to_pandas()["e"].tolist())
-    s.entityInvest = pd.Index(invest_entities, name="entity")
-
-    divest_entities = []
-    if (flex_data.ed_divest_set is not None
-            and flex_data.ed_divest_set.height > 0):
-        divest_entities = (flex_data.ed_divest_set.select("e")
-                           .unique().to_pandas()["e"].tolist())
-    s.entityDivest = pd.Index(divest_entities, name="entity")
-
     # process_unit / process_connection — partition of processes.
     unit_set = set()
     if (flex_data.process_unit is not None
@@ -611,17 +596,11 @@ def read_sets(
     else:
         s.process__ct_method = empty_multi_index(["process", "method"])
 
-    # method_1var_per_way / method_nvar — flextool's known-method names.
+    # method_1var_per_way — flextool's 1var-per-way method names.
     s.method_1var_per_way = pd.Index(
         ["method_1way_1var_off", "method_1way_1var_LP",
          "method_1way_1var_MIP", "method_2way_1var_off",
          "method_2way_1var_LP", "method_2way_1var_MIP"],
-        name="method",
-    )
-    s.method_nvar = pd.Index(
-        ["method_1way_nvar_off", "method_1way_nvar_LP",
-         "method_1way_nvar_MIP", "method_2way_nvar_off",
-         "method_2way_nvar_LP", "method_2way_nvar_MIP"],
         name="method",
     )
 
@@ -782,8 +761,7 @@ def read_sets(
         names=["solve", "period"],
     )
 
-    # ed_invest / ed_divest / edd_invest — (entity, period) /
-    # (entity, period_invest, period).
+    # ed_invest / ed_divest — (entity, period).
     s.ed_invest = _multi_index_with_solve(
         ed_invest_rows, solve_name=solve_name,
         dims=("e", "d"), names=["entity", "period"],
@@ -792,21 +770,6 @@ def read_sets(
         ed_divest_rows, solve_name=solve_name,
         dims=("e", "d"), names=["entity", "period"],
     )
-
-    # edd_invest — (e, d_invest, d): the periods each investment is in service (the cohort table's view).
-    from flextool.engine.preprocess.params._cohorts import invest_alive
-    edd_invest = invest_alive(getattr(flex_data, "cohort_alive", None))
-    if edd_invest.height > 0:
-        pdf = edd_invest.with_columns(
-            pl.lit(solve_name).alias("solve")
-        ).select("solve", "e", "d_invest", "d").to_pandas()
-        s.edd_invest = pd.MultiIndex.from_frame(
-            pdf, names=["solve", "entity", "period_invest", "period"],
-        )
-    else:
-        s.edd_invest = empty_multi_index(
-            ["solve", "entity", "period_invest", "period"]
-        )
 
     # edd_invest_commission / edd_invest_in_construction — (entity,
     # period_invest, period): the period in which the capacity of an
@@ -1045,19 +1008,6 @@ def read_sets(
         [n for n, t in node_types.items() if t == "balance_within_period"],
         name="node",
     )
-    s.node_commodity = pd.Index([], name="node", dtype="object")
-    if (flex_data.flow_to_commodity is not None
-            and flex_data.flow_to_commodity.height > 0):
-        # flow_to_commodity rows imply the sink node is a commodity node
-        cols = flex_data.flow_to_commodity.columns
-        sink_col = "sink" if "sink" in cols else None
-        if sink_col is not None:
-            s.node_commodity = pd.Index(
-                flex_data.flow_to_commodity.select(sink_col).unique()
-                    .to_pandas()[sink_col].tolist(),
-                name="node",
-            )
-
     # node_self_discharge — nodes with non-zero self-discharge.
     if (flex_data.p_state_self_discharge is not None
             and flex_data.p_state_self_discharge.frame.height > 0):
@@ -1108,7 +1058,6 @@ def read_sets(
     else:
         s.node__storage_binding_method = empty_multi_index(["node", "method"])
 
-    s.node__storage_start_end_method = empty_multi_index(["node", "method"])
     s.node__inflow_method = empty_multi_index(["node", "method"])
     # The node parameter storage_nested_method (the same in every solve; the storage usage output).
     nsm = getattr(flex_data, "node__storage_nested_method", None)
@@ -1161,11 +1110,6 @@ def read_sets(
         s.process_sink = pd.MultiIndex.from_frame(snk_df, names=["process", "sink"])
     else:
         s.process_sink = empty_multi_index(["process", "sink"])
-
-    # process__source__sink__profile__profile_method — DataFrame for VRE etc.
-    s.process__source__sink__profile__profile_method = pd.DataFrame(
-        columns=["process", "source", "sink", "profile", "profile_method"],
-    )
 
     # ─── Commodity-related sets ───────────────────────────────────────────
     # Recover the four sets that the legacy CSV path obtained from
@@ -1360,13 +1304,6 @@ def read_sets(
     s.connection_dc_power_flow = _index_or_empty(
         flex_data.connection_dc_power_flow, dim="p", name="connection",
     )
-    if (flex_data.p_connection_susceptance is not None
-            and flex_data.p_connection_susceptance.frame.height > 0):
-        df = flex_data.p_connection_susceptance.frame.to_pandas()
-        s.connection_susceptance = df.set_index("p")["value"].astype(float)
-        s.connection_susceptance.index.name = "connection"
-    else:
-        s.connection_susceptance = pd.Series(dtype=float)
 
     return s
 

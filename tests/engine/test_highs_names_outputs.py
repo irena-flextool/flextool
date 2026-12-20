@@ -151,11 +151,8 @@ def _run_twins(url: str, scenario: str, tmp_path: Path, monkeypatch, solver_conf
 
 
 @pytest.mark.solver
-@pytest.mark.parametrize("hoist", ["on", "off"])
 def test_outputs_equal_with_names_kept_out_space_names(
-        hoist, tmp_path, tmp_path_factory, monkeypatch, test_solver_config_dir) -> None:
-    if hoist == "off":
-        monkeypatch.setenv("FLEXTOOL_DISABLE_OUTPUT_HOIST", "1")
+        tmp_path, tmp_path_factory, monkeypatch, test_solver_config_dir) -> None:
     url, scenario = _space_name_db(tmp_path_factory)
     _run_twins(url, scenario, tmp_path, monkeypatch, test_solver_config_dir)
 

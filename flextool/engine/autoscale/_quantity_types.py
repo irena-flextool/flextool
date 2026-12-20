@@ -753,16 +753,6 @@ def _storage_parameter_types() -> dict[tuple[str, str], QuantityType]:
 PARAMETER_TYPES.update(_storage_parameter_types())
 
 
-def lookup(parameter_name: str, entity_class: str) -> QuantityType:
-    """Return the QuantityType for a (parameter_name, entity_class) key.
-
-    Raises KeyError if no type is registered.  The autoscaler MUST refuse to run
-    on a parameter whose type is not declared here — silently defaulting risks
-    rescaling currency as energy or vice-versa.
-    """
-    return PARAMETER_TYPES[(parameter_name, entity_class)]
-
-
 #: The unit brackets a parameter description may start with, per quantity
 #: (the bracket is the description up to its first ``]``).  The units are the
 #: default convention (MW, MWh, CUR, tCO2); FlexTool does not check them.

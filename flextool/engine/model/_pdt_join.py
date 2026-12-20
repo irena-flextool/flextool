@@ -1,8 +1,7 @@
 """Phase E.3 — on-demand cross-join helpers for the persistent scratch
 frames ``pss_dt`` / ``nodeBalance_dt`` / ``nodeState_dt`` /
-``nodeState_first_dt`` / ``process_indirect_dt`` (plus the
-RP-blended-weights ``nodeState_rp_dt`` / ``nodeState_rp_block_first_dt``
-helpers added by Phase 4 of the RP-blended-weights restoration).
+``process_indirect_dt`` (plus the RP-blended-weights
+``nodeState_rp_block_first_dt``).
 
 Pre-E.3, :class:`FlexData` carried these as eager DataFrames built
 up-front in :mod:`flextool.engine.preprocess.flex_data`.  On y2050-scale
@@ -36,8 +35,6 @@ __all__ = (
     "compute_pss_dt",
     "compute_nodeBalance_dt",
     "compute_nodeState_dt",
-    "compute_nodeState_first_dt",
-    "compute_nodeState_rp_dt",
     "compute_nodeState_rp_block_first_dt",
     "compute_process_indirect_dt",
 )
@@ -99,55 +96,6 @@ def compute_nodeState_dt(flex_data: "FlexData") -> pl.DataFrame | None:
     if ns is None or dt is None or ns.height == 0 or dt.height == 0:
         return None
     return _cross(ns, dt)
-
-
-def compute_nodeState_first_dt(flex_data: "FlexData") -> pl.DataFrame | None:
-    """Lazy-build the first-(d, t)-per-node slice used by the storage
-    ``state_start`` / ``roll_continue`` boundary constraints.
-
-    Mirrors the pre-E.3 eager build in
-    :func:`flextool.engine.preprocess.flex_data._load_storage._load_storage` (which sometimes
-    sourced ``first_period`` from
-    ``solve_data/period_first_of_solve.csv`` / ``period_first.csv``).
-    Here we take the lexicographically smallest ``d`` in ``dt`` — the
-    same fallback those callsites use when no explicit first-period CSV
-    is present.  Tests:
-    ``tests/engine/test_storage_first_period_fallback.py`` covers
-    the agreement.
-
-    Returns ``None`` when ``nodeState`` / ``dt`` are missing or empty.
-    """
-    ns_dt = compute_nodeState_dt(flex_data)
-    if ns_dt is None or ns_dt.height == 0:
-        return None
-    dt = flex_data.dt
-    first_period = dt.lazy().select("d").unique().sort("d").head(1)
-    return (
-        ns_dt.lazy()
-        .join(first_period, on="d", how="inner")
-        .group_by("n", "d")
-        .agg(pl.col("t").min().alias("t"))
-        .select("n", "d", "t")
-        .collect()
-    )
-
-
-def compute_nodeState_rp_dt(flex_data: "FlexData") -> pl.DataFrame | None:
-    """Lazy-build the ``(n, d, t)`` cross-product from
-    ``flex_data.nodeState_rp`` × ``flex_data.dt``.
-
-    Index frame for the RP-blended-weights ``v_state_inter``-family
-    variables (Phase 5+) and the intra-period state-change branch
-    (Phase 6).  Mirrors :func:`compute_nodeState_dt` but restricted to
-    nodes participating in ``bind_within_solve_blended_weights``.
-
-    Returns ``None`` when either constituent is missing / empty.
-    """
-    nsrp = getattr(flex_data, "nodeState_rp", None)
-    dt = getattr(flex_data, "dt", None)
-    if nsrp is None or dt is None or nsrp.height == 0 or dt.height == 0:
-        return None
-    return _cross(nsrp, dt)
 
 
 def compute_nodeState_rp_block_first_dt(

@@ -286,7 +286,7 @@ def run(
         # holds); read before the parameter specs because ``pd_node`` precedes ``timeline.csv`` among them.
         # The steps are ``str(key)`` of the timeline map keys, the form the spec frames carry.  A
         # ``time_series``-typed ``timestep_duration`` (its steps would be date-time stamps) is unreachable today:
-        # the timeline reader (``_solve_config.params_to_dict``) keeps only Map / Array / scalar values, so such a
+        # the timeline reader (``_db_reader.params_to_dict``) keeps only Map / Array / scalar values, so such a
         # timeline is never built and none of its steps reaches the model.
         timesteps = sorted(set().union(*time_vocab[1].values()))
         timestep_keyed_drops = _timestep_keyed_drops()
@@ -359,7 +359,6 @@ def run(
         _mid.emit_reserve_partitions(input_dir, solve_data_dir, provider=provider)
         _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
         _mid.emit_process_coeff_zero_sets(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_def_optional_yes(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
         _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
         # emit_period_solve depends on solve_data outputs from

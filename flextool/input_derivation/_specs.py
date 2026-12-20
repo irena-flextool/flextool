@@ -332,7 +332,6 @@ _PARAMETER_SPECS: list[dict] = [
                     ("node", "peak_inflow"),
                     ("node", "invest_max_period"),
                     ("node", "invest_min_period"),
-                    ("node", "retire_forced"),
                     ("node", "retire_max_period"),
                     ("node", "retire_min_period"),
                     ("node", "invest_cost"),
@@ -785,7 +784,6 @@ _PARAMETER_SPECS: list[dict] = [
     {
         "cl_pars": [("unit", "invest_max_period"),
                     ("unit", "invest_min_period"),
-                    ("unit", "retire_forced"),
                     ("unit", "retire_max_period"),
                     ("unit", "retire_min_period"),
                     ("unit", "invest_cost"),
@@ -801,7 +799,6 @@ _PARAMETER_SPECS: list[dict] = [
                     ("unit", "cumulative_min_capacity"),
                     ("connection", "invest_max_period"),
                     ("connection", "invest_min_period"),
-                    ("connection", "retire_forced"),
                     ("connection", "retire_max_period"),
                     ("connection", "retire_min_period"),
                     ("connection", "invest_cost"),

@@ -240,36 +240,6 @@ def connect_two_timelines(
     return first_timeline_duration_from_start, second_timeline_duration_from_start
 
 
-def find_previous_timestep(
-    state: "RunnerState",
-    from_active_time_list: dict[str, list[tuple[str, ...]]],
-    period_timestamp: tuple[str, str],
-    this_solve: str,
-    from_solve: str,
-    period__branch: list[tuple[str, str]],
-) -> str:
-    """Find the previous timestep in *from_solve* matching *period_timestamp* in *this_solve*."""
-    this_timeline_duration_from_start, from_timeline_duration_from_start = (
-        connect_two_timelines(
-            state, period_timestamp[0], this_solve, from_solve, period__branch
-        )
-    )
-
-    real_period: str | None = None
-    for row in period__branch:
-        if row[1] == period_timestamp[0]:
-            real_period = row[0]
-    from_start = this_timeline_duration_from_start[period_timestamp[1]]
-    last_timestep = from_active_time_list[real_period][0].timestep
-    previous_timestep = from_active_time_list[real_period][-1].timestep
-    for timestep in from_active_time_list[real_period]:
-        if from_timeline_duration_from_start[timestep.timestep] > from_start:
-            previous_timestep = last_timestep
-            break
-        last_timestep = timestep.timestep
-    return previous_timestep
-
-
 def find_next_timestep(
     state: "RunnerState",
     from_active_time_list: dict[str, list[tuple[str, ...]]],
@@ -383,8 +353,7 @@ class StochasticSolver:
 
     See :meth:`create_stochastic_periods` for the entry point.  The
     standalone helpers above (``connect_two_timelines``,
-    ``find_previous_timestep``, ``find_next_timestep``,
-    ``write_timeline_matching_map``) are kept as module-level functions
+    ``find_next_timestep``, ``write_timeline_matching_map``) are kept as module-level functions
     so callers don't need a ``StochasticSolver`` instance for read-only
     queries.
     """
@@ -393,38 +362,7 @@ class StochasticSolver:
         self.state = state
         self.logger: logging.Logger = state.logger
 
-    # ------------------------------------------------------------------
-    # Convenience instance wrappers (kept for backwards compatibility).
-    # The underlying logic lives in module-level helpers above.
-    # ------------------------------------------------------------------
-
-    def connect_two_timelines(
-        self,
-        period: str,
-        first_solve: str,
-        second_solve: str,
-        period__branch: list[tuple[str, str]],
-    ) -> tuple[dict[str, float], dict[str, float]]:
-        return connect_two_timelines(
-            self.state, period, first_solve, second_solve, period__branch
-        )
-
-    def find_previous_timestep(
-        self,
-        from_active_time_list: dict[str, list[tuple[str, ...]]],
-        period_timestamp: tuple[str, str],
-        this_solve: str,
-        from_solve: str,
-        period__branch: list[tuple[str, str]],
-    ) -> str:
-        return find_previous_timestep(
-            self.state,
-            from_active_time_list,
-            period_timestamp,
-            this_solve,
-            from_solve,
-            period__branch,
-        )
+    # Instance wrappers; the logic lives in the module-level helpers above.
 
     def find_next_timestep(
         self,
@@ -1304,7 +1242,6 @@ __all__ = [
     "connect_two_timelines",
     "fan_start",
     "realized_branch_rows",
-    "find_previous_timestep",
     "find_next_timestep",
     "write_timeline_matching_map",
 ]

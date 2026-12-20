@@ -547,27 +547,6 @@ def process_output_flows(source: "InputSource",
     return out_lf.sort("p", "source", "sink").collect()
 
 
-def process_indirect_dt(source: "InputSource",
-                          dt: pl.DataFrame,
-                          classified: pl.DataFrame | None = None
-                          ) -> pl.DataFrame:
-    """``process_indirect × dt`` cross-product.  Schema ``[p, d, t]``."""
-    pi = process_indirect_set(source, classified)
-    if pi.height == 0 or dt is None or dt.height == 0:
-        return pl.DataFrame(schema={"p": schema_dtype(_enums, "p"),
-                                      "d": schema_dtype(_enums, "d"),
-                                      "t": schema_dtype(_enums, "t")})
-    # Defensive re-cast: ensure d/t are canonical Enum so the cross-join
-    # against pi (Enum p) keeps Enum dtype on the output (p, d, t) Param.
-    return (pi.lazy()
-              .join(dt.lazy()
-                       .with_columns(alias_to_axis(pl.col("d"), "d"),
-                                     alias_to_axis(pl.col("t"), "t")),
-                    how="cross")
-              .sort("p", "d", "t")
-              .collect())
-
-
 def one_variable_efficiency_ignored(source: "InputSource", classified: pl.DataFrame | None = None) -> set[str]:
     """The one-variable connections (``method_2way_1var_off``) whose ``efficiency`` is ignored (W-0591).
 

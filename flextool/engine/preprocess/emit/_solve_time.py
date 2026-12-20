@@ -110,8 +110,6 @@ def run(
     _ck("commodity_node_co2")
     _mid.emit_process_coeff_zero_sets(input_dir, solve_data_dir, provider=provider)
     _ck("process_coeff_zero_sets")
-    _leaf.emit_def_optional_yes(input_dir, solve_data_dir, provider=provider)
-    _ck("def_optional_yes")
     _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
     _ck("process_delayed")
     _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)

@@ -498,14 +498,7 @@ def apply_derived_e(
     # "feature inactive / no handoff state" signal.
 
     # 1. dtttdt -------------------------------------------------------
-    # Δ.12c-fix2 gap #5 close — ``_dt_period_active_steps`` now falls
-    # back to reading ``solve_data/steps_in_use.csv`` for synthetic
-    # rolling-horizon / nested-invest sub-solves whose names aren't in
-    # the Spine DB.  The fallback uses ``timeline.timestep_duration``
-    # for rank/timeline assignment.  Conditional assignment is retained
-    # because fixtures genuinely lacking timeline data on the source AND
-    # the workdir CSV (very rare; not present in the engine
-    # corpus) still need to fall through to the seed-loaded value.
+    # Built from the solve's steps_in_use (``_active_steps._dt_period_active_steps``), also for synthetic sub-solves.
     dtttdt_jump = dtttdt_with_jump_from_source(source, active_solve, workdir, ctx=ctx, provider=provider,
                                                step_duration=getattr(flex_data, "p_step_duration", None))
     dtttdt_db = None if dtttdt_jump is None else dtttdt_jump.drop("jump")

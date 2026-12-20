@@ -47,18 +47,6 @@ def _rp_block_first_utf8(workdir: "Path | None", provider: "object | None") -> "
     return df.select(pl.col("period").cast(pl.Utf8).alias("d"), pl.col("step").cast(pl.Utf8).alias("t"))
 
 
-def dtttdt_from_source(source: "InputSource",
-                          active_solve: str | None,
-                          workdir: Path | None = None,
-                          *,
-                          ctx: "SolveContext | None" = None,
-                          provider: "object | None" = None,
-                          ) -> pl.DataFrame | None:
-    """The ``dtttdt`` lag frame of :func:`dtttdt_with_jump_from_source` without its ``jump`` column."""
-    df = dtttdt_with_jump_from_source(source, active_solve, workdir, ctx=ctx, provider=provider)
-    return None if df is None else df.drop("jump")
-
-
 def _timeline_start_hours(source: "InputSource") -> "dict[tuple[str, str], float]":
     """``{(timeline, t): start hour}`` of every raw timeline step (cumulative ``timestep_duration`` along the
     timeline's list, :func:`._per_solve_sets.timeline_steps_lf`)."""
@@ -193,7 +181,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
         # periods from their own branch chain — the exact silent
         # truncation bug this walk repairs — so raise instead.
         raise ValueError(
-            "dtttdt_from_source: period__branch declares branch periods "
+            "dtttdt_with_jump_from_source: period__branch declares branch periods "
             f"({sorted(branch_anchor)}) but solve_branch__time_branch is "
             "missing or empty — cannot resolve cross-period wrap "
             "predecessors for branch periods.  The per-solve emitter "

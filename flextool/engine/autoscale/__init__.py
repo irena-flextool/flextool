@@ -70,7 +70,7 @@ from ._guard import (
 )
 from ._guard import enforce as enforce_scaling_guard
 from ._guard import warn_could_not_run as warn_guard_could_not_run
-from ._quantity_types import QuantityType, lookup, resolve_group_capacity_type
+from ._quantity_types import QuantityType, resolve_group_capacity_type
 from ._report import format_console_summary, format_nonoptimal_hint, render_guard, write_report
 
 __all__ = [
@@ -101,7 +101,6 @@ __all__ = [
     "format_nonoptimal_hint",
     "get_explicit_option",
     "has_explicit_option",
-    "lookup",
     "lookup_cstr",
     "lookup_var",
     "mode_enables_layer1",

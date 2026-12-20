@@ -52,7 +52,6 @@ from flextool.process_outputs._derived_params import (
     ramp_envelope_params,
 )
 from flextool.process_outputs._param_pivots import (
-    _empty_pdtX_multi_col,
     _empty_pdtX_per_entity,
     _lines_per_entity,
     _pdX_multi_col,
@@ -254,8 +253,7 @@ def _build_entity_universe(flex_data: "FlexData") -> list[str]:
             universe.extend(extra)
     # Every invest / divest variable entity.  ``ed_invest_set`` /
     # ``ed_divest_set`` carry the (e, d) variable index that becomes the
-    # ``v_invest`` / ``v_divest`` column set (read_sets.py:267-280 builds
-    # ``s.entityInvest`` / ``s.entityDivest`` from the same frames).  An
+    # ``v_invest`` / ``v_divest`` column set.  An
     # entity can be invest-eligible (``invest_method`` set) without
     # appearing in ``process_source_sink`` — e.g. a connection that has
     # invest parameters but no ``connection__node__node`` endpoints, so it
@@ -459,20 +457,6 @@ def read_parameters(
         flex_data.p_timestep_weight, solve_name=solve_name,
     )
 
-    # flow_min / flow_max — multi-column DataFrames.  FlexData has
-    # ``p_flow_upper`` ((p, source, sink, d, t)).  The legacy CSV's
-    # ``flow_min`` is structurally distinct; populate as empty
-    # (consumers tolerate empty), and fill flow_max from p_flow_upper.
-    p.flow_min = _empty_pdtX_multi_col(
-        col_names=("process", "source", "sink"),
-    )
-    p.flow_max = _pdtX_multi_col(
-        flex_data.p_flow_upper,
-        solve_name=solve_name,
-        col_dims=("p", "source", "sink"),
-        col_names=("process", "source", "sink"),
-        flex_data=flex_data,
-    )
 
     # process_source / process_sink — wide rows-by-param frames.
     p.process_source = _build_p_process_per_arc(flex_data, side="source")
@@ -604,12 +588,8 @@ def read_parameters(
     )
 
     # ─── Per-(solve, period) scalar params ──────────────────────────────────
-    # years_from_start_d / years_represented_d — Series.  FlexData
-    # carries ``p_years_represented_d`` (Param, (d,) → R width sum;
-    # populated by ``_derived.apply_derived_a`` from
-    # ``solve.years_represented``).  ``years_from_start_d`` is still
-    # defaulted to 0.0 (used only for divest carry-forward; the active
-    # divest cascade uses the retirement periods of ``_cohorts.in_service``).
+    # years_represented_d — Series.  FlexData carries ``p_years_represented_d`` (Param, (d,) → R width sum;
+    # populated by ``_derived.apply_derived_a`` from ``solve.years_represented``).
     if (flex_data.p_period_share is not None
             and flex_data.p_period_share.frame.height > 0):
         # p_period_share is (d,) → use d set as the period axis.
@@ -620,7 +600,6 @@ def read_parameters(
         idx = pd.MultiIndex.from_arrays(
             [[solve_name] * len(periods), periods], names=["solve", "period"],
         )
-        p.years_from_start_d = pd.Series([0.0] * len(periods), index=idx, name="value")
         # Per-period R width sum from FlexData when populated; fall back
         # to 1.0 per period when the source carries no
         # ``solve.years_represented`` rows (single-year fixtures).
@@ -638,17 +617,10 @@ def read_parameters(
         p.years_represented_d = pd.Series(yr_widths, index=idx, name="value")
     else:
         empty_idx = pd.MultiIndex.from_arrays([[], []], names=["solve", "period"])
-        p.years_from_start_d = pd.Series(dtype=float, index=empty_idx, name="value")
         p.years_represented_d = pd.Series(dtype=float, index=empty_idx, name="value")
 
-    # entity_max_units / entity_all_existing / entity_pre_existing —
-    # (solve, period) × entity.  Densify across the entity universe
+    # entity_all_existing / entity_pre_existing — (solve, period) × entity.  Densify across the entity universe
     # so downstream lookups by ``v.invest.columns`` find every entity.
-    p.entity_max_units = _pdX_per_entity(
-        flex_data.p_entity_max_units, solve_name=solve_name,
-        entity_dim="e", col_name="entity", flex_data=flex_data,
-        densify_entities=_entity_universe,
-    )
     p.entity_all_existing = _pdX_per_entity(
         flex_data.p_entity_all_existing, solve_name=solve_name,
         entity_dim="e", col_name="entity", flex_data=flex_data,
@@ -752,13 +724,8 @@ def read_parameters(
         densify_entities=_entity_universe,
     )
 
-    # node_annual_flow — Series((solve, period), node).
-    p.node_annual_flow = _empty_solve_period_per_entity(
-        col_name="node",
-    )
-
     # group_penalty_inertia / group_penalty_non_synchronous /
-    # group_penalty_capacity_margin / group_inertia_limit (per time step) / group_capacity_margin.
+    # group_penalty_capacity_margin / group_inertia_limit (per time step).
     #
     # SCEN-6: ``calc_slacks.py`` indexes ``par.group_penalty_capacity_margin
     # [s.groupCapacityMargin]`` and raises ``KeyError`` on a group of
@@ -792,10 +759,6 @@ def read_parameters(
     # The inertia limit is per (period, time step): constant, period, time or period + time map.
     p.group_inertia_limit = _pdtX_per_entity(
         flex_data.pdtGroup_inertia_limit, solve_name=solve_name,
-        entity_dim="g", col_name="group", flex_data=flex_data,
-    )
-    p.group_capacity_margin = _pdX_per_entity(
-        flex_data.pdGroup_capacity_margin, solve_name=solve_name,
         entity_dim="g", col_name="group", flex_data=flex_data,
     )
 
@@ -846,24 +809,7 @@ def read_parameters(
         flex_data.p_period_share, solve_name=solve_name,
     )
 
-    # nested_model — DataFrame indexed by ``param`` with ``value`` column.
-    # Reflects ``solveFirst`` / ``solveLast`` / ``contains_solve``.
-    rows = {"solveFirst": 1.0 if (flex_data.p_nested_solve_first is None
-                                   or bool(flex_data.p_nested_solve_first)) else 0.0}
-    p.nested_model = pd.DataFrame(
-        {"value": list(rows.values())},
-        index=pd.Index(list(rows.keys()), name="param"),
-    )
-
     return p
-
-
-def _empty_solve_period_per_entity(*, col_name: str) -> pd.DataFrame:
-    """Empty ``(solve, period)``-indexed DataFrame with named empty columns."""
-    idx = pd.MultiIndex.from_arrays([[], []], names=["solve", "period"])
-    out = pd.DataFrame(index=idx, dtype=float)
-    out.columns = pd.Index([], dtype="object", name=col_name)
-    return out
 
 
 def _build_entity_unitsize_series(
@@ -1021,10 +967,8 @@ def read_parameters_multi(
     # realized dispatch and investment periods, every other attribute over its realized (d, t) / periods).  So
     # this in-memory union and the persisted union cannot drift apart.  The realized investment periods are the
     # ones the output writer reads (``solve_data/realized_invest_periods_of_current_solve``, carried as
-    # ``flex_data.realized_invest_periods``; without them the realized dispatch periods).  The output-dead
-    # parameters the writer does not persist are left as they are.
+    # ``flex_data.realized_invest_periods``; without them the realized dispatch periods).
     from flextool.process_outputs.persist_realized_slice import (
-        _DEAD_PARAMS,
         _apply_realized_filter,
         _realized_dispatch_periods,
         _realized_dt_set,
@@ -1039,7 +983,7 @@ def read_parameters_multi(
         invest = getattr(flex_data, "realized_invest_periods", None)
         invest_periods = set(dispatch_periods) if invest is None else {str(d) for d in invest}
         for attr, obj in list(vars(ns).items()):
-            if attr in _DEAD_PARAMS or not _has_solve_level(obj):
+            if not _has_solve_level(obj):
                 continue
             setattr(ns, attr, _apply_realized_filter(
                 attr, obj, flex_data, realized_dt=realized_dt, realized_invest_periods=invest_periods,

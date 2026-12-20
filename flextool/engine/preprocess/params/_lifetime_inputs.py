@@ -2,8 +2,8 @@
 
 The entity classes and the per-entity readers of a parameter (scalar or period map, with its default), the
 ``invest_method`` / ``lifetime_method`` of each entity, the entities that may invest or retire, the lifetime at the
-period a decision comes online and the raw fixed cost; the per-period accumulation walk of the lifetime costs
-(:func:`period_walk_iterator`) and its window to the end of life (:func:`_window_life_to_end_of_life`); the
+period a decision comes online and the raw fixed cost; the window of the lifetime-cost walk
+(:func:`._walks.period_walk_iterator`) to the end of life (:func:`_window_life_to_end_of_life`); the
 registration of the investment and retirement lumps set as values (:func:`_register_invest_lumps`).
 """
 from __future__ import annotations
@@ -250,53 +250,6 @@ def _lifetime_method_with_default_lf(
 
 
 # ---------------------------------------------------------------------------
-# period_walk_iterator — the shared NPV walk
-# ---------------------------------------------------------------------------
-
-
-def period_walk_iterator(
-        source: "InputSource",
-        active_solve: str | None,
-        ed_lf: pl.LazyFrame,
-        period_in_use: list[str],
-        period_universe: list[str],
-        *,
-        bounded: bool,
-        life_lf: pl.LazyFrame,
-        factor_side: str,
-        lineage: pl.DataFrame | None = None,
-        commission_lf: pl.LazyFrame | None = None,
-        year_rows: pl.DataFrame | None = None,
-        ) -> pl.LazyFrame:
-    """Δ.5-era public alias delegating to :mod:`._walks`.
-
-    Δ.6 lifted the canonical implementation into ``_walks`` so
-    Cluster B's invest-history walk could re-use it.  This wrapper
-    preserves the boolean ``bounded`` signature for the existing NPV
-    callers while internally dispatching the new
-    :class:`._walks.WindowMethod` enum.
-
-    See :func:`._walks.period_walk_iterator` for the canonical
-    semantics.  ``bounded`` and ``lineage`` are orthogonal — the bool
-    selects the window predicate, ``lineage`` restricts the
-    ``(d, d_all)`` pair domain (Slice B; always ``None`` until the
-    recourse flag lands, Slice C/D); the keyword is forwarded verbatim, as is
-    ``year_rows`` (:func:`._discount.solve_year_rows`).
-    """
-    from flextool.engine.preprocess.params._walks import (
-        period_walk_iterator as _walk,
-        WindowMethod,
-    )
-    method = WindowMethod.BOUNDED if bounded else WindowMethod.UNBOUNDED_FORWARD
-    return _walk(
-        source, active_solve, ed_lf,
-        period_in_use, period_universe,
-        window_method=method, life_lf=life_lf,
-        factor_side=factor_side, lineage=lineage, commission_lf=commission_lf,
-        year_rows=year_rows)
-
-
-# ---------------------------------------------------------------------------
 # Helper: per-(e, d) lifetime
 # ---------------------------------------------------------------------------
 
@@ -473,5 +426,4 @@ def _register_invest_lumps(flex_data: object, provider: "object | None",
 
 
 __all__ = [
-    "period_walk_iterator",
 ]

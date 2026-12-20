@@ -1,7 +1,7 @@
 """Solver-free unit tests for the two step-lag producers (design
 ``specs/step05_continuation_fanout_design.md`` §5.5).
 
-``make_step_jump`` (``_timeline.py``) and ``dtttdt_from_source``
+``make_step_jump`` (``_timeline.py``) and ``dtttdt_with_jump_from_source``
 (``_derived/_dtttdt.py``) must share the same cross-period wrap
 semantics.  Byte-parity for pre-existing shapes is enforced with
 hard-coded literals CAPTURED FROM PRE-CHANGE HEAD (main 643a8fb8):
@@ -19,7 +19,7 @@ from pathlib import Path
 import polars as pl
 import pytest
 
-from flextool.engine.preprocess.params._derived import dtttdt_from_source, dtttdt_with_jump_from_source
+from flextool.engine.preprocess.params._derived import dtttdt_with_jump_from_source
 from flextool.engine.input._solve_state import ActiveTimeEntry
 from flextool.engine.input._timeline import make_step_jump
 
@@ -142,7 +142,7 @@ def test_make_step_jump_multi_period_stochastic_continuation() -> None:
 
 
 # ---------------------------------------------------------------------------
-# dtttdt_from_source (stub provider + stub source)
+# dtttdt_with_jump_from_source (stub provider + stub source)
 # ---------------------------------------------------------------------------
 
 
@@ -210,13 +210,18 @@ def _steps(atl):
     return [(p, e.timestep) for p, entries in atl.items() for e in entries]
 
 
+def _lags(*args, **kwargs) -> pl.DataFrame:
+    """The ``dtttdt`` lag frame without its ``jump`` column."""
+    return dtttdt_with_jump_from_source(*args, **kwargs).drop("jump")
+
+
 def test_dtttdt_deterministic_two_period_byte_parity() -> None:
     """The rows of ``make_step_jump`` (step_previous.csv) on the same shape: a period's first step has
     ``t_previous`` = the period's own last step (cyclic within the period), and the cross-period predecessor only in
     ``d_previous`` / ``t_previous_within_solve``.  Before, the first-of-period ``t_previous`` was the previous
     period's last step (t0006 at p2035 t0001, t0003 at p2040 t0004)."""
     frames = _frames(_steps(DET_ATL), ["p2035", "p2040"], DET_PB, DET_SBTB)
-    df = dtttdt_from_source(StubSource(TL), "det", WD,
+    df = _lags(StubSource(TL), "det", WD,
                             provider=StubProvider(frames))
     assert df.rows() == [r[:6] for r in make_step_jump(DET_ATL, DET_PB, DET_SBTB)]
     # All seven columns, the jump too: the frame with the jump is the CSV step_previous row for row.
@@ -239,7 +244,7 @@ def test_dtttdt_single_period_stochastic_byte_parity() -> None:
     lexicographic.)"""
     piu = ["period1", "period1_upper", "period1_lower", "period1_mid"]
     frames = _frames(_steps({k: v for k, v in SP_ATL.items() if k != "period1"}), piu, SP_PB, SP_SBTB)
-    df = dtttdt_from_source(StubSource(TL), "sp", WD,
+    df = _lags(StubSource(TL), "sp", WD,
                             provider=StubProvider(frames))
     assert df.rows() == [
         ("period1_lower", "t0001", "t0003", "t0003",
@@ -270,7 +275,7 @@ def test_dtttdt_multi_period_stochastic_continuation() -> None:
     piu = ["p2035", "p2035_low", "p2040", "p2040_low"]
     frames = _frames(_steps({k: v for k, v in MP_ATL.items() if k not in ("p2035", "p2040")}),
                      piu, MP_PB, MP_SBTB)
-    df = dtttdt_from_source(StubSource(TL), "mp", WD,
+    df = _lags(StubSource(TL), "mp", WD,
                             provider=StubProvider(frames))
     # The period labels p2035 / p2040 have no steps, so no rows.
     assert df.rows() == [
@@ -292,7 +297,7 @@ def test_dtttdt_midhorizon_branches_link_to_pre_reveal_period_without_the_period
     pb = [("p2035", "p2035"), ("p2040", "p2040"), ("p2040", "p2040_high"), ("p2040", "p2040_low")]
     sbtb = [("p2040_high", "high"), ("p2040_low", "low"), ("p2035", "high")]
     frames = _frames(_steps(atl), ["p2035", "p2040", "p2040_high", "p2040_low"], pb, sbtb)
-    df = dtttdt_from_source(StubSource(TL), "mh", WD, provider=StubProvider(frames))
+    df = _lags(StubSource(TL), "mh", WD, provider=StubProvider(frames))
     first = {(r[0], r[1]): r for r in df.rows() if r[1] == "t0004"}
     for branch in ("p2040_high", "p2040_low"):
         assert first[(branch, "t0004")][4:] == ("p2035", "t0003"), branch
@@ -308,7 +313,7 @@ def test_dtttdt_raises_when_time_branch_map_missing() -> None:
     frames = _frames(_steps(MP_ATL), piu, MP_PB, MP_SBTB)
     del frames["solve_data/solve_branch__time_branch"]
     with pytest.raises(ValueError, match="solve_branch__time_branch"):
-        dtttdt_from_source(StubSource(TL), "mp", WD,
+        _lags(StubSource(TL), "mp", WD,
                            provider=StubProvider(frames))
 
 
@@ -328,7 +333,7 @@ def test_split_roll_lags_agree_on_both_paths() -> None:
     jump 1; the label's first step keeps the first-period wrap to the last key's last step (p_c, t0004), jump
     0 − 3; every first step's t_previous / t_previous_within_timeset is the period's own last step.  After the D9
     null (null_split_dtttdt) those two columns are null at (p, t0001), (p_b, t0003), (p_c, t0003), and the mirror
-    dtttdt_from_source (the non-synthetic path, apply_derived_e) gives the same frame: its own placeholders at
+    dtttdt_with_jump_from_source (the non-synthetic path, apply_derived_e) gives the same frame: its own placeholders at
     those cells (the cross-period predecessor, a pre-existing divergence) are nulled too."""
     from flextool.engine.preprocess._step_relations import null_split_dtttdt
 
@@ -346,7 +351,7 @@ def test_split_roll_lags_agree_on_both_paths() -> None:
     dt = pl.DataFrame([r[:2] for r in rows], schema=["d", "t"], orient="row")   # the roll's steps in solve order
     seed = null_split_dtttdt(pl.DataFrame([r[:6] for r in rows], schema=cols, orient="row"), pb, dt)
     frames = _frames(_steps(SPLIT_ATL), ["p", "p_b", "p_c"], SPLIT_PB, SPLIT_SBTB)
-    mirror = null_split_dtttdt(dtttdt_from_source(StubSource(TL), "split", WD, provider=StubProvider(frames)), pb,
+    mirror = null_split_dtttdt(_lags(StubSource(TL), "split", WD, provider=StubProvider(frames)), pb,
                                dt)
     expected = [
         ("p", "t0001", None, None, "p_c", "t0004"),

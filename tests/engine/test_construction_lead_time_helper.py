@@ -6,8 +6,8 @@ hand-built stub source on the design §2.3 uneven calendar (seams
 period represents one year), pinning ``c = snap(yr(o) + L, method)`` for every
 method (§7d) and the two-level default (§7e).
 
-The stub feeds the seam calendar through ``solve.years_from_start``
-(``_p_years_d_lf`` arm 3), exactly like ``test_period_walk_lineage``.
+The stub feeds the seam calendar through ``solve.years_represented`` (period lengths 5, 3, 12, 1: the starts are
+their running sum 0, 5, 8, 20, and the last period represents one year, so the horizon ends at 21).
 """
 from __future__ import annotations
 
@@ -18,9 +18,9 @@ import pytest
 
 from flextool.engine.preprocess.params._existing import commissioning_year_lf
 
-# §2.3 calendar: p1 [0,5), p2 [5,8), p3 [8,20), p4 [20, 21) (no years_represented: p4 represents one year).
+# §2.3 calendar: p1 [0,5), p2 [5,8), p3 [8,20), p4 [20, 21).
 PERIODS = ["p1", "p2", "p3", "p4"]
-YEARS = [0.0, 5.0, 8.0, 20.0]
+REPRESENTED = [5.0, 3.0, 12.0, 1.0]   # years_represented: the running sum before each period is 0, 5, 8, 20
 
 
 class _StubSource:
@@ -44,14 +44,14 @@ def _years_df() -> pl.DataFrame:
     return pl.DataFrame({
         "name": ["s"] * len(PERIODS),
         "period": PERIODS,
-        "value": YEARS,
+        "value": REPRESENTED,
     })
 
 
 def _source(lead: float | None, method: str | None,
             entity: str = "nuke", ec: str = "unit") -> _StubSource:
     params: dict[tuple[str, str], pl.DataFrame] = {
-        ("solve", "years_from_start"): _years_df(),
+        ("solve", "years_represented"): _years_df(),
     }
     if lead is not None:
         params[(ec, "construction_lead_time")] = pl.DataFrame(
@@ -96,8 +96,7 @@ def _yr_c(lead, method, order_period):
     (10.0, "previous_seam", "p2", 8.0),
     (10.0, "next_seam", "p2", 20.0),
     (10.0, "closest_seam", "p2", 20.0),  # |15-8|=7 > |15-20|=5 -> hi
-    # order p3 (yr 8), L=15 -> t*=23.  No years_represented: each period represents one year, so the horizon
-    # ends at 20 + 1 = 21 (a seam); 23 > 21: hi absent, lo = 21, the end of the horizon: the capacity would start
+    # order p3 (yr 8), L=15 -> t*=23.  p4 represents one year, so the horizon ends at 20 + 1 = 21 (a seam); 23 > 21: hi absent, lo = 21, the end of the horizon: the capacity would start
     # to operate after the model, yr_c = inf (not offered).
     (15.0, "previous_seam", "p3", math.inf),
     (15.0, "closest_seam", "p3", math.inf),
@@ -132,7 +131,7 @@ def test_zero_lead_returns_none() -> None:
 
 def test_no_lead_param_returns_none() -> None:
     """No construction_lead_time param at all -> L=0 everywhere -> None."""
-    src = _StubSource({("solve", "years_from_start"): _years_df()})
+    src = _StubSource({("solve", "years_represented"): _years_df()})
     assert commissioning_year_lf(src, "s", _anchor("p1"), PERIODS) is None
 
 

@@ -11,11 +11,6 @@ who writes what.  It provides:
   ``output_processed`` here is the logical category covering
   ``output_parquet/``, ``output_csv/``, ``output_excel/`` and
   ``output_plots/`` produced by :mod:`flextool.process_outputs.write_outputs`).
-* :func:`write_parquet` — typed write path.  Validates a frame's column
-  set against its REGISTRY entry, then writes via polars
-  ``DataFrame.write_parquet`` to ``work_folder / category / filename``.
-  Existing writers can opt in by calling this; the existing writers are
-  NOT migrated in this phase.
 * :func:`write_manifest` — walks REGISTRY, checks file presence on disk,
   emits ``manifest.json`` at ``work_folder / "output_raw" / "manifest.json"``.
   Idempotent.
@@ -81,10 +76,8 @@ class ParquetSpec:
         directory listing at manifest-write time so per-solve shards
         like ``v_flow__<solve>.parquet`` enumerate cleanly.
     columns
-        Canonical column list.  Validated by :func:`write_parquet`
-        against the frame.  Empty tuple = "any columns" (skip
-        validation; appropriate for wide formats whose column set is
-        scenario-dependent).
+        Canonical column list.  Empty tuple = "any columns" (wide formats
+        whose column set is scenario-dependent).
     indices
         Subset of ``columns`` that form the row index in the canonical
         wide-format DataFrame.  Empty tuple if rows are positional /
@@ -536,84 +529,6 @@ REGISTRY["timeline_breaks"] = _proc(
 # ---------------------------------------------------------------------------
 
 
-def write_parquet(spec_key: str, frame, work_folder: Path | str) -> Path:
-    """Validate ``frame`` against ``REGISTRY[spec_key]`` and write parquet.
-
-    Parameters
-    ----------
-    spec_key
-        Registry key.  Must be present in :data:`REGISTRY`.
-    frame
-        ``polars.DataFrame``-like object exposing ``.columns`` and
-        ``.write_parquet(path)``.  We accept duck-typed input so the
-        function works for both polars frames and any future writer
-        adapter.
-    work_folder
-        Bundle root.  File lands at
-        ``work_folder / spec.category / spec.filename``.  When the
-        spec's ``filename`` is a glob (contains ``*``), we error: the
-        typed write path is for single files only; per-solve shards are
-        managed by their existing writers.
-
-    Returns
-    -------
-    Path
-        Destination path written.
-
-    Raises
-    ------
-    KeyError
-        ``spec_key`` not in REGISTRY.
-    ValueError
-        ``frame``'s columns don't match ``spec.columns`` (when
-        ``spec.columns`` is non-empty).  Also raised when the spec's
-        ``filename`` is a glob pattern.
-    """
-    if spec_key not in REGISTRY:
-        raise KeyError(
-            f"write_parquet: unknown spec key {spec_key!r}; add an entry "
-            f"to REGISTRY in flextool/engine/output/_parquet_bundle.py.",
-        )
-    spec = REGISTRY[spec_key]
-    if "*" in spec.filename:
-        raise ValueError(
-            f"write_parquet: spec {spec_key!r} uses a glob filename "
-            f"({spec.filename!r}); per-shard writes belong to their existing "
-            f"writers (e.g. read_highs_solution.write_all_variables).  "
-            f"Use this typed path only for single-file outputs.",
-        )
-
-    if spec.columns:
-        # Tolerate polars (``.columns`` is a list[str]) and pandas
-        # (``.columns`` is an Index).  Normalise to a tuple of strings.
-        actual = tuple(str(c) for c in frame.columns)
-        if set(actual) != set(spec.columns):
-            raise ValueError(
-                f"write_parquet: frame columns {actual!r} do not match "
-                f"spec {spec_key!r} columns {spec.columns!r}.",
-            )
-
-    work_folder = Path(work_folder)
-    # Use the FIRST configured directory for that category (canonical
-    # write target).  ``write_manifest`` searches all configured dirs.
-    subdirs = CATEGORY_DIRS.get(spec.category, (spec.category,))
-    out_dir = work_folder / subdirs[0]
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / spec.filename
-
-    # Best-effort polars-style write; fall back to pandas-style.
-    if hasattr(frame, "write_parquet"):
-        frame.write_parquet(str(out_path))
-    elif hasattr(frame, "to_parquet"):
-        frame.to_parquet(str(out_path))
-    else:
-        raise TypeError(
-            f"write_parquet: frame of type {type(frame).__name__} exposes "
-            f"neither .write_parquet nor .to_parquet.",
-        )
-    return out_path
-
-
 def _enumerate_files(work_folder: Path) -> list[dict]:
     """Walk REGISTRY, resolve each spec to zero-or-more on-disk files.
 
@@ -859,4 +774,4 @@ def write_manifest(work_folder: Path | str) -> Path:
     return manifest_path
 
 
-__all__ = ["ParquetSpec", "REGISTRY", "write_parquet", "write_manifest"]
+__all__ = ["ParquetSpec", "REGISTRY", "write_manifest"]

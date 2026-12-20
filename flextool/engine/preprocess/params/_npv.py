@@ -53,7 +53,7 @@ Per the user-locked decisions for derived clusters (audit handoff at
    shallow: ``period_walk_iterator`` → 4 NPV helpers; ``p_ed_fixed_cost``
    feeds the 2 lifetime-fixed-cost helpers.  Plain function calls.
 3. **4 NPV variants split into 4 helpers** sharing
-   :func:`._lifetime_inputs.period_walk_iterator` for the per-period accumulation walk.
+   :func:`._walks.period_walk_iterator` for the per-period accumulation walk.
 
 Algorithm:
 
@@ -145,8 +145,8 @@ from flextool.engine.preprocess.params._lifetime_inputs import (
     _register_invest_lumps,
     _utf8_ed,
     _window_life_to_end_of_life,
-    period_walk_iterator,
 )
+from flextool.engine.preprocess.params._walks import WindowMethod, period_walk_iterator
 from flextool.engine.preprocess.params._fixed_costs import ed_lifetime_fixed_cost_from_source
 
 # Substrate handle for the cascade-wide axis enum vocabulary.
@@ -662,12 +662,12 @@ def npv_invest_discounted_lf(
     bounded = period_walk_iterator(
         source, active_solve, ed_anchor_lf,
         period_in_use, period_universe,
-        bounded=True, life_lf=life_lf, factor_side="inv",
+        window_method=WindowMethod.BOUNDED, life_lf=life_lf, factor_side="inv",
         lineage=lineage, commission_lf=commission_lf, year_rows=year_rows)
     unbounded = period_walk_iterator(
         source, active_solve, ed_anchor_lf,
         period_in_use, period_universe,
-        bounded=False, life_lf=life_lf, factor_side="inv",
+        window_method=WindowMethod.UNBOUNDED_FORWARD, life_lf=life_lf, factor_side="inv",
         lineage=lineage, commission_lf=commission_lf, year_rows=year_rows)
 
     # Combine.
@@ -725,7 +725,7 @@ def npv_invest_discounted_lf(
         combined.join(has_choice_or_no.select("e"), on="e", how="semi")
                 .select("e", "d", value=pl.col("a_cap") * pl.col("factor_b")),
         lambda: (period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                      bounded=True, life_lf=technical_lf, factor_side="inv", lineage=lineage,
+                                      window_method=WindowMethod.BOUNDED, life_lf=technical_lf, factor_side="inv", lineage=lineage,
                                       commission_lf=commission_lf, year_rows=year_rows)
                  .join(ann_lf, on=["e", "d"], how="left")
                  .select("e", "d", value=pl.col("factor") * pl.col("ann").fill_null(0.0))))
@@ -759,7 +759,7 @@ def _automatic_chain_lumps(source: "InputSource",
     from flextool.engine.preprocess.params._cohorts import salvage_periods
     from flextool.engine.preprocess.params._derived._invest_apply import _fan_walk_provider
     walk = _utf8_ed(period_walk_iterator(source, active_solve, ed_anchor_lf, period_in_use, period_universe,
-                                         bounded=False, life_lf=life_lf, factor_side=None, lineage=lineage,
+                                         window_method=WindowMethod.UNBOUNDED_FORWARD, life_lf=life_lf, factor_side=None, lineage=lineage,
                                          commission_lf=commission_lf, year_rows=year_rows),
                     ("e", "d", "d_all"))
     factor = _utf8_ed(_inflation_factors_lf(source, active_solve, period_universe, provider=_fan_walk_provider(),

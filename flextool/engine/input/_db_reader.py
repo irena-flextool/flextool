@@ -13,6 +13,8 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 
 
 class DictMode(Enum):
+    """Output container shape for :func:`params_to_dict`."""
+
     DICT = "dict"
     DEFAULTDICT = "defaultdict"
     LIST = "list"
@@ -124,31 +126,6 @@ def get_single_entities(db: api.DatabaseMapping, entity_class_name: str) -> list
     return [entity["entity_byname"][0] for entity in db.find_entities(entity_class_name=entity_class_name)]
 
 
-def entities_to_dict(
-    db: api.DatabaseMapping, cl: str, mode: DictMode
-) -> dict | defaultdict:
-    """
-    Read multi-dimension entities of class *cl* and return as a dict.
-
-    mode="defaultdict" → defaultdict(list)
-    mode="dict"        → plain dict
-    Each entity maps entity_byname[0] → list of remaining byname elements.
-    """
-    entities = db.find_entities(entity_class_name=cl)
-    if mode == DictMode.DEFAULTDICT:
-        result: dict | defaultdict = defaultdict(list)
-    else:
-        result = dict()
-    for entity in entities:
-        if len(entity["entity_byname"]) > 1:
-            result[entity["entity_byname"][0]] = list(entity["entity_byname"][1:])
-        else:
-            raise ValueError(
-                "Only one dimension in the entity, cannot make into a dict in entities_to_dict"
-            )
-    return result
-
-
 def params_to_dict(
     db: api.DatabaseMapping,
     cl: str,
@@ -164,6 +141,10 @@ def params_to_dict(
     mode="dict"        → plain dict
     mode="list"        → list of [entity_name, value] pairs
     str_to_list        → wrap string values in a list (only for dict/defaultdict modes)
+
+    Value-type dispatch (dict modes): Map of float / str → list of (index, value) tuples; Map of Map →
+    :func:`spinedb_api.convert_map_to_table`; Array → ``values``; float scalar → its ``str``; str scalar → the
+    string (or ``[string]`` with *str_to_list*).
     """
     all_params = db.find_parameter_values(
         entity_class_name=cl, parameter_definition_name=par

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import polars as pl
 from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_read
@@ -96,18 +96,6 @@ def _try_param_explicit(source: "InputSource", entity_class: str,
     if df.height == 0:
         return None
     return df
-
-
-def _scalar_default(source: "InputSource", entity_class: str,
-                     parameter_name: str, fallback: Any) -> Any:
-    """Look up the scalar Spine default; fall back to *fallback* when
-    the source returns ``None`` (None-default policy).
-    """
-    try:
-        d = source.parameter_default(entity_class, parameter_name)
-    except KeyError:
-        return fallback
-    return fallback if d is None else d
 
 
 def _read_active_solve(workdir: Path, *, provider) -> str | None:

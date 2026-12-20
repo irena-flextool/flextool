@@ -44,10 +44,6 @@ is a clean disjoint concat):
   costs (discount factors, user existing capacity, fixed cost) are kept
   over the solve's own periods; the solve's own operations factor over
   its realized dispatch periods.
-
-The 6 output-dead solve-keyed params (``flow_min``, ``flow_max``,
-``years_from_start_d``, ``entity_max_units``, ``node_annual_flow``,
-``group_capacity_margin``) are NOT persisted (spec §2a / Resolved C).
 """
 from __future__ import annotations
 
@@ -68,19 +64,6 @@ if TYPE_CHECKING:
 
 _logger = logging.getLogger(__name__)
 
-
-# Solve-keyed params that are built but read by no ``out_*`` / ``calc_*``
-# consumer — not persisted (spec §2a / Resolved C).
-_DEAD_PARAMS: frozenset[str] = frozenset(
-    {
-        "flow_min",
-        "flow_max",
-        "years_from_start_d",
-        "entity_max_units",
-        "node_annual_flow",
-        "group_capacity_margin",
-    }
-)
 
 # Attr-specific realized-filter hack families (preserved from
 # ``read_parameters_multi``).
@@ -184,7 +167,7 @@ def _realized_dt_set(flex_data: "FlexData") -> set[tuple[str, str]]:
 
     Source is the in-memory ``flex_data.realized_dispatch`` ``(period,
     step)`` frame — the same carrier the variable writer prefers
-    (``read_highs_solution._index._load_realized_set``).  Empty / absent →
+    (``read_highs_solution._index._load_realized_list``).  Empty / absent →
     empty set (this roll realized nothing on the dispatch axis).
     """
     rd = getattr(flex_data, "realized_dispatch", None)
@@ -395,8 +378,6 @@ def write_all_params_realized_slice(
 
     written: list[Path] = []
     for attr, obj in vars(par).items():
-        if attr in _DEAD_PARAMS:
-            continue
         if not _has_solve_level(obj):
             # Static / invariant — taken once at union time (stage 3).
             continue
@@ -448,8 +429,7 @@ def write_all_params_realized_slice(
 #   intersects the ``(period, time)`` projection against
 #   ``dt_realize_dispatch`` and never touches the ``t_previous*`` /
 #   ``d_previous`` levels).
-# * ``ed_invest`` / ``ed_divest`` / ``edd_invest`` ((entity, period[,
-#   period_invest])) → keep rows whose ``period`` is in this roll's
+# * ``ed_invest`` / ``ed_divest`` ((entity, period)) → keep rows whose ``period`` is in this roll's
 #   realized-INVEST periods (mirrors ``drop_levels`` :162-166, the inner
 #   join against ``d_realize_invest``).
 # * Every other ``(period)``-keyed set → keep rows whose ``period`` is
@@ -464,7 +444,7 @@ def write_all_params_realized_slice(
 # Invest-keyed sets — realized filter is on realized-INVEST periods
 # (mirrors the ``d_realize_invest`` inner join in ``drop_levels``).
 _INVEST_SETS: frozenset[str] = frozenset(
-    {"ed_invest", "ed_divest", "edd_invest"}
+    {"ed_invest", "ed_divest"}
 )
 
 # Lead-time sets ((entity, period_invest, period)) — realized filter is on

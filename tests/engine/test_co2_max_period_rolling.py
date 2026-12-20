@@ -260,24 +260,6 @@ def test_rolls_across_a_period_boundary(boundary_runs) -> None:
         assert hot[_roll(i)].solution.obj == pytest.approx(cold[_roll(i)].solution.obj, rel=1e-9), i
 
 
-def test_co2_cap_without_window_fraction_fails_clearly(boundary_runs) -> None:
-    """A co2-capped build without the fraction, with a period missing, or with a fraction <= 0 or not finite
-    raises instead of dropping or zeroing that period's cap."""
-    fd = boundary_runs[False][_roll(5)].flex_data
-    assert "co2_max_period" in set(build(fd).cstr_names())
-    with pytest.raises(ValueError, match=r"'co2_max_period'.*p_window_fraction"):
-        build(dataclasses.replace(fd, p_window_fraction=None))
-    frame = fd.p_window_fraction.frame
-    one = type(fd.p_window_fraction)(("d",), frame.filter(pl.col("d").cast(pl.Utf8) == "p2020"))
-    with pytest.raises(ValueError, match=r"p_window_fraction lacks periods \['p2025'\]"):
-        build(dataclasses.replace(fd, p_window_fraction=one))
-    for bad in (0.0, -0.5, float("nan"), float("inf")):
-        p = type(fd.p_window_fraction)(("d",), frame.with_columns(
-            value=pl.when(pl.col("d").cast(pl.Utf8) == "p2025").then(pl.lit(bad)).otherwise(pl.col("value"))))
-        with pytest.raises(ValueError, match=r"p_window_fraction must be finite and above 0"):
-            build(dataclasses.replace(fd, p_window_fraction=p))
-
-
 # ---------------------------------------------------------------------------
 # Outside rolls the fraction is exactly 1.0
 

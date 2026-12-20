@@ -377,7 +377,6 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _dev("FLEXTOOL_COLD_KEEP_PROVIDER", "under --save-memory keep the data provider across cold solves"),
         _dev("FLEXTOOL_WARM_AB_MARGIN", "warm start is kept when within this fraction of the cold time (0.10)"),
         _dev("FLEXTOOL_DISABLE_AUTOSCALE_CACHE", "recompute the autoscale plan in every roll"),
-        _dev("FLEXTOOL_DISABLE_OUTPUT_HOIST", "fetch solution arrays per output instead of once per solve"),
         # --- dev: profiling -------------------------------------------------------------------------------
         _dev("FLEXTOOL_MEMORY_DIAGNOSTICS", "memory recorder with tracemalloc and memory_diagnostics.csv"),
         _dev("FLEXTOOL_MEMORY_VERBOSE", "print every phase of the memory table"),

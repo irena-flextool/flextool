@@ -21,7 +21,6 @@ from flextool.engine.preprocess.params._cohorts import (
     cohort_years,
     existing_cohorts,
     existing_ends,
-    existing_eol,
     invest_alive,
     retire_active,
 )
@@ -497,8 +496,8 @@ def _end_of_life_notice(source: "InputSource",
     later_in_chain = bool(first) and start is not None and years.get(first[0], 0.0) > years.get(start, 0.0)
     if not (later_in_chain or len(first) > 1):
         return
-    names = sorted(e for e, y_end in existing_eol(existing_cohorts(source, active_solve, workdir, provider=provider,
-                                                                   years=years)).items() if y_end > 0.0)
+    names = sorted(e for e, end in existing_ends(existing_cohorts(source, active_solve, workdir, provider=provider,
+                                                                  years=years)).items() if end.y_end > 0.0)
     if names:
         _behaviour_changes.notice("retirement_of_existing_capacity_only", "entities", names)
 

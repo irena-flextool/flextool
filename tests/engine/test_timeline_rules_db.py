@@ -268,15 +268,13 @@ def test_synthetic_sub_solve_names_get_no_mapping(tmp_path_factory) -> None:
 
 @pytest.mark.parametrize("patch, case", [(_rule1_twin_data, "rule1"), (_rule5b_with_twin, "rule5b")])
 def test_db_producers_match_the_authored_twin(tmp_path_factory, patch, case) -> None:
-    """``dt_and_step_duration_from_source``, ``_dt_period_active_steps`` (period order included),
-    ``derive_per_solve_aggregates`` and ``p_timestep_weight_from_source`` give the twin's result.  Before the
+    """``dt_and_step_duration_from_source``, ``derive_per_solve_aggregates`` and ``p_timestep_weight_from_source`` give the twin's result.  Before the
     fix each returned ``None`` (or the 1.0 default) for the case."""
     from flextool.engine.preprocess.params._derived import (
         dt_and_step_duration_from_source,
         p_timestep_weight_from_source,
         solve_has_rp_timeset,
     )
-    from flextool.engine.preprocess.params._derived._active_steps import _dt_period_active_steps
     from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_aggregates
     from tests._support.fields import field_diff
 
@@ -289,10 +287,6 @@ def test_db_producers_match_the_authored_twin(tmp_path_factory, patch, case) -> 
     assert case_r[0].height == (72 if case == "rule1" else 48)
     assert case_r[0].equals(twin_r[0])
     assert field_diff(case_r[1], twin_r[1]) is None
-
-    case_steps = _dt_period_active_steps(case_src, ACTIVE_SOLVE)
-    twin_steps = _dt_period_active_steps(twin_src, ACTIVE_SOLVE)
-    assert case_steps is not None and case_steps == twin_steps
 
     case_agg = derive_per_solve_aggregates(case_src, ACTIVE_SOLVE)
     twin_agg = derive_per_solve_aggregates(twin_src, ACTIVE_SOLVE)

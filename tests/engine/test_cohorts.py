@@ -30,7 +30,7 @@ import pytest
 
 from flextool.engine.preprocess.params._cohorts import (
     build_cohort_frames,
-    existing_eol,
+    existing_ends,
     existing_expired,
     forward_pairs,
     invest_alive,
@@ -195,11 +195,11 @@ def test_existing_capacity_end_of_life(tmp_path_factory, alt, method, life, y_eo
     gone = {(PLANT, d) for d in PERIODS if d not in alive}
     assert {p for p in existing_expired(frames.cohort, YEARS, PERIODS) if p[0] == PLANT} == (
         gone if method != "reinvest_automatic" else set())
-    eol = existing_eol(frames.cohort)
+    eol = existing_ends(frames.cohort)
     if method == "reinvest_automatic":
         assert PLANT not in eol
     else:
-        assert eol[PLANT] == (life or 0.0)
+        assert eol[PLANT].y_end == (life or 0.0)
     pre = (p_entity_pre_existing_lf(reader, SOLVE, PERIODS)
            .filter(pl.col("e").cast(pl.Utf8) == PLANT).sort("d").collect())
     assert pre["value"].to_list() == capacity

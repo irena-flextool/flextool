@@ -6,7 +6,6 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from pathlib import Path
 
 from flextool.engine.input._db_reader import check_version, schema_version_message
-from flextool.input_derivation import run as _input_derivation_run
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._timeline import TimelineConfig
 from flextool.engine.input._solve_state import PathConfig, RunnerState, FlexToolConfigError
@@ -17,10 +16,8 @@ from flextool.run_options import RunOptions
 class FlexToolRunner:
     """Thin coordinator that builds RunnerState for the native cascade.
 
-    Public API:
-        write_input()  — reads DB, writes input/ CSV files (delegates to input_writer)
-
-    See the engine cascade modules for the full input-writing flow.
+    The cascade derives the input itself (``engine.solve._orchestration``); this class only assembles the
+    run state.
 
     A database that cannot be run (no scenario, an empty scenario, a version older than the tool) raises
     :class:`FlexToolConfigError` with the reason; the CLI logs it and records it as the run's error.
@@ -36,7 +33,6 @@ class FlexToolRunner:
         root_dir=None,
         work_folder=None,
         highs_threads=None,
-        auto_scale=False,
         timing_recorder: "TimingRecorder | None" = None,
         run_options: "RunOptions | None" = None,
         timeset_warned: "set[tuple] | None" = None,
@@ -131,8 +127,6 @@ class FlexToolRunner:
         self.state.run_options = run_options
         # HiGHS thread count (CLI override; solver_runner defaults to 4 when None).
         self.state.highs_threads = highs_threads
-        # Opt-in flag of the run state; scaling itself is driven by the ``--scaling`` CLI flag.
-        self.state.auto_scale = auto_scale
         # Phase-timing recorder.  The CLI constructs one earlier and
         # passes it in; direct callers (tests) get a fresh recorder
         # bootstrapped here so timings.csv coverage is consistent
@@ -148,35 +142,3 @@ class FlexToolRunner:
                 work_folder=resolved_work_folder,
                 scenario=scenario_name,
             )
-
-    def write_input(
-        self,
-        input_db_url,
-        scenario_name=None,
-        *,
-        provider=None,
-    ) -> None:
-        """Write input/ CSVs to the runner's workdir.
-
-        Used by the regional-decomposition wrapper and a handful of
-        debug callers that want a freshly-staged ``input/`` directory.
-        When *provider* is None an ephemeral
-        :class:`flextool.engine.preprocess._flex_data_provider.FlexDataProvider`
-        is constructed; the cascade itself constructs its own Provider in
-        ``_drive_cascade``.
-        """
-        if provider is None:
-            from flextool.engine.preprocess._flex_data_provider import FlexDataProvider
-            provider = FlexDataProvider()
-        _input_derivation_run(
-            input_db_url,
-            provider,
-            self.state.logger,
-            scenario_name=scenario_name,
-            work_folder=self.state.paths.work_folder,
-        )
-        # Persist the cascade-input Provider on ``self.state`` so the
-        # native cascade picks up the seeded ``input/<class>`` frames.
-        # Mirrors the same handoff that
-        # ``engine.solve._orchestration.run_orchestration`` performs.
-        self.state.cascade_input_provider = provider

@@ -64,18 +64,12 @@ from flextool.engine.input._active_time import (
     get_active_time,
     make_period_block,
     make_step_jump,
-    make_steps,
-    make_timeset_timeline,
     separate_period_and_timeseries_data,
 )
 from flextool.engine.input._constants import HOURS_PER_YEAR
 from flextool.engine.input._market_config import stages_of_designs
 from flextool.engine.input._timeline_rules import SYNTHETIC_TIMESET
-from flextool.engine.input._solve_config import (
-    DictMode,
-    get_single_entities,
-    params_to_dict,
-)
+from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
 )
@@ -268,30 +262,6 @@ class TimelineConfig:
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             return cls.load_from_db(db, logger)
-
-    @classmethod
-    def load_from_source(
-        cls,
-        source: object,
-        logger: logging.Logger | None = None,
-    ) -> "TimelineConfig":
-        """Load via the :class:`InputSource` Protocol .
-
-        Only :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
-        sources are supported — they expose ``db_url`` and ``scenario`` so
-        the canonical :meth:`load_from_db_url` path can be reused.
-        """
-        from flextool.engine.input._spinedb_reader import SpineDbReader
-
-        if isinstance(source, SpineDbReader):
-            return cls.load_from_db_url(
-                source.db_url, source.scenario, logger=logger
-            )
-        raise NotImplementedError(
-            f"TimelineConfig.load_from_source does not support "
-            f"{type(source).__name__!r} sources.  Use load_from_db / "
-            f"load_from_db_url with a Spine DB."
-        )
 
     # ------------------------------------------------------------------
     # Methods
@@ -1354,7 +1324,5 @@ __all__ = [
     "get_active_time",
     "make_step_jump",
     "make_period_block",
-    "make_steps",
-    "make_timeset_timeline",
     "separate_period_and_timeseries_data",
 ]

@@ -3,18 +3,9 @@ from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from dataclasses import dataclass
 
 
 from flextool.engine.input._solve_config import SolverSettings, SolveConfig
-
-
-@dataclass
-class _HiGHS:
-    """Minimal stand-in matching the fields derive_solve accesses."""
-    presolve: dict
-    method: dict
-    parallel: dict
 
 
 def _make_solve_config(**overrides) -> SolveConfig:
@@ -24,7 +15,6 @@ def _make_solve_config(**overrides) -> SolveConfig:
         model_solve=defaultdict(list, {"flexTool": ["invest"]}),
         solve_modes={"invest": "single_solve", "dispatch": "single_solve"},
         rolling_times=defaultdict(list),
-        highs=_HiGHS(presolve={}, method={}, parallel={}),
         solver_settings=SolverSettings(solvers={}, precommand={}, arguments=defaultdict(list)),
         solve_period_years_represented=defaultdict(list),
         contains_solves=defaultdict(list, {"invest": ["dispatch"]}),

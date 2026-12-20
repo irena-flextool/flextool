@@ -158,9 +158,6 @@ class RunnerState:
     # importing :class:`RunnerState` doesn't pull a non-existent module
     # into the import graph.
     timeline: object | None = None
-    # Opt-in flag of the run state (always False in the default path); scaling itself is driven by the
-    # ``--scaling`` CLI flag.
-    auto_scale: bool = False
     # Roll-loop scratch — set by the orchestration loop just before
     # ``solver.run`` so per-roll diagnostics / handoff capture can find
     # the correct row.  ``None`` outside an active solve iteration.

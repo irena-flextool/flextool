@@ -27,7 +27,7 @@ Modules
 
 * here: the DB-reader helpers, :class:`SolveConfig` (its fields, the factories, the checks run while loading,
   the period readers and the realization solve) and :func:`apply_deterministic_realization`;
-* ``_solver_settings``: ``HiGHSConfig``, ``SolverSettings``, ``SolverConfig``;
+* ``_solver_settings``: ``SolverSettings``, ``SolverConfig``;
 * ``_derived_solves``: the per-solve field registry and the ``_DerivedSolves`` mixin (``derive_solve``);
 * ``_solve_copies``: the ``_SolveCopies`` mixin (the 2-D period map split) and ``register_solve_copies``;
 * ``_solve_accessors``: ``is_investment_solve``, the value lists the accessors accept, and the
@@ -40,7 +40,6 @@ from __future__ import annotations
 import copy
 import logging
 from collections import defaultdict
-from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 import spinedb_api as api
@@ -71,95 +70,12 @@ from flextool.engine.input._solve_accessors import (
 )
 from flextool.engine.input._solve_copies import _SolveCopies, register_solve_copies
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.engine.input._solver_settings import HiGHSConfig, SolverConfig, SolverSettings
+from flextool.engine.input._solver_settings import SolverConfig, SolverSettings
 from flextool.sqlite_url import sqlite_url_string
-from flextool.engine.input._db_reader import get_single_entities
+from flextool.engine.input._db_reader import DictMode, get_single_entities, params_to_dict
 
 if TYPE_CHECKING:
     from spinedb_api import DatabaseMapping
-
-
-# ---------------------------------------------------------------------------
-# DB-reader helpers used by the solve-config factory.
-# ---------------------------------------------------------------------------
-
-
-class DictMode(Enum):
-    """Output container shape for :func:`params_to_dict`."""
-
-    DICT = "dict"
-    DEFAULTDICT = "defaultdict"
-    LIST = "list"
-
-
-def params_to_dict(
-    db: "DatabaseMapping",
-    cl: str,
-    par: str,
-    mode: DictMode,
-    str_to_list: bool = False,
-) -> dict | defaultdict | list:
-    """Read parameter values of *par* on entity class *cl*.
-
-    Value-type dispatch:
-
-    * Map of float → list of (index, float) tuples.
-    * Map of str → list of (index, str) tuples.
-    * Map of Map → :func:`spinedb_api.convert_map_to_table` flattening.
-    * Array → ``param_value.values`` (the raw numpy-string-typed list).
-    * Float scalar → :class:`str` of the float (preserved verbatim).
-    * String scalar → either the bare string or ``[string]`` when
-      *str_to_list* is set.
-    """
-    all_params = db.find_parameter_values(
-        entity_class_name=cl, parameter_definition_name=par
-    )
-    result: dict | defaultdict | list
-    if mode == DictMode.DEFAULTDICT:
-        result = defaultdict(list)
-    elif mode == DictMode.DICT:
-        result = dict()
-    elif mode == DictMode.LIST:
-        result = []
-    else:  # pragma: no cover — exhaustive enum
-        raise ValueError(f"Unknown DictMode: {mode!r}")
-    for param in all_params:
-        param_value = api.from_database(param["value"], param["type"])
-        if mode in (DictMode.DEFAULTDICT, DictMode.DICT):
-            if isinstance(param_value, api.Map):
-                if isinstance(param_value.values[0], float):
-                    result[param["entity_name"]] = list(
-                        zip(
-                            list(param_value.indexes),
-                            list(map(float, param_value.values)),
-                        )
-                    )
-                elif isinstance(param_value.values[0], str):
-                    result[param["entity_name"]] = list(
-                        zip(list(param_value.indexes), param_value.values)
-                    )
-                elif isinstance(param_value.values[0], api.Map):
-                    result[param["entity_name"]] = api.convert_map_to_table(
-                        param_value
-                    )
-                else:
-                    raise TypeError(
-                        "params_to_dict function does not handle other "
-                        "values than floats and strings"
-                    )
-            elif isinstance(param_value, api.Array):
-                result[param["entity_name"]] = param_value.values
-            elif isinstance(param_value, float):
-                result[param["entity_name"]] = str(param_value)
-            elif isinstance(param_value, str):
-                if str_to_list:
-                    result[param["entity_name"]] = [param_value]
-                else:
-                    result[param["entity_name"]] = param_value
-        elif mode == DictMode.LIST:
-            if isinstance(param_value, (float, str)):
-                result.append([param["entity_name"], param_value])  # type: ignore[union-attr]
-    return result
 
 
 # ---------------------------------------------------------------------------
@@ -182,7 +98,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         model_solve: defaultdict,
         solve_modes: dict,
         rolling_times: defaultdict,
-        highs: HiGHSConfig,
         solver_settings: SolverSettings,
         solve_period_years_represented: defaultdict,
         contains_solves: defaultdict,
@@ -208,7 +123,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         self.model_solve = model_solve
         self.solve_modes = solve_modes
         self.rolling_times = rolling_times
-        self.highs = highs
         self.solver_settings = solver_settings
         self.solve_period_years_represented = solve_period_years_represented
         self.contains_solves = contains_solves
@@ -381,16 +295,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         solve_modes: dict = params_to_dict(
             db=db, cl="solve", par="solve_mode", mode=DictMode.DICT
         )
-        # Batch C.5 — ``highs_presolve`` shortcut removed; override
-        # is now keyed as ``presolve`` inside ``solver_arguments``.
-        highs_presolve: dict = {}
-        # Batch C.3 — ``highs_method`` shortcut removed; the equivalent
-        # override is now keyed as ``solver`` inside
-        # ``solver_arguments``.
-        highs_method: dict = {}
-        # Batch C.4 — ``highs_parallel`` shortcut removed; override
-        # is now keyed as ``parallel`` inside ``solver_arguments``.
-        highs_parallel: dict = {}
         solve_period_years_represented: defaultdict = params_to_dict(
             db=db,
             cl="solve",
@@ -559,11 +463,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             },
         )
 
-        highs = HiGHSConfig(
-            presolve=highs_presolve,
-            method=highs_method,
-            parallel=highs_parallel,
-        )
         solver_settings = SolverSettings(
             solvers=solvers,
             precommand=solver_precommand,
@@ -603,7 +502,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             model_solve=model_solve,
             solve_modes=solve_modes,
             rolling_times=rolling_times,
-            highs=highs,
             solver_settings=solver_settings,
             solve_period_years_represented=solve_period_years_represented,
             contains_solves=contains_solves,
@@ -689,33 +587,6 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
             db.fetch_all("entity")
             db.fetch_all("parameter_value")
             return cls.load_from_db(db, logger)
-
-    @classmethod
-    def load_from_source(
-        cls,
-        source: object,
-        logger: logging.Logger | None = None,
-    ) -> "SolveConfig":
-        """Load via the :class:`InputSource` Protocol.
-
-        Only :class:`flextool.engine.input._spinedb_reader.SpineDbReader`
-        sources are supported — they expose the underlying ``db_url`` and
-        ``scenario`` so the canonical :meth:`load_from_db_url` path can
-        be reused.
-        """
-        # Late import: SpineDbReader brings spinedb_api into the import
-        # graph, but we only need it for the isinstance check.
-        from flextool.engine.input._spinedb_reader import SpineDbReader
-
-        if isinstance(source, SpineDbReader):
-            return cls.load_from_db_url(
-                source.db_url, source.scenario, logger=logger
-            )
-        raise NotImplementedError(
-            f"SolveConfig.load_from_source does not support "
-            f"{type(source).__name__!r} sources.  Use load_from_db / "
-            f"load_from_db_url with a Spine DB."
-        )
 
     # ------------------------------------------------------------------
     # Methods
@@ -1152,7 +1023,6 @@ def apply_deterministic_realization(cfg) -> None:
 
 __all__ = [
     "DictMode",
-    "HiGHSConfig",
     "SolverConfig",
     "SolverSettings",
     "SolveConfig",

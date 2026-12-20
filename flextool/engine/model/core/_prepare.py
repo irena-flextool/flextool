@@ -167,7 +167,6 @@ def _prepare(b: _Build) -> None:
         b.has_co2_price = False
     if b.has_co2_cap:
         _check(d, CO2_CAP, "co2_max_period")
-        _check_covers_dt(d, "p_window_fraction", "co2_max_period", positive=True)
     if b.has_co2_cap_total:
         _check(d, CO2_CAP_TOTAL, "co2_max_total")
         _check_covers_dt(d, "p_years_represented_d", "co2_max_total")

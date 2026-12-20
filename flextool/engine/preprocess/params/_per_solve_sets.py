@@ -16,12 +16,7 @@ emits to ``solve_data/*.csv``.  Specifically:
   year fraction, restricted to dt_complete.
 
 The authoritative caller is :func:`derive_per_solve_aggregates`
-which returns a typed :class:`PerSolveAggregates` dataclass.  A
-downstream consumer benefits:
-
-* :mod:`flextool.engine.preprocess.params._derived` —
-  ``_dt_period_active_steps_from_workdir`` can fall through to native
-  derivation when the workdir CSVs are absent.
+which returns a typed :class:`PerSolveAggregates` dataclass.
 
 When a fixture has a ``solve.period_timeset`` filter for the active
 solve in the source DB, the helpers no longer need ``solve_data/``
@@ -382,8 +377,7 @@ def derive_per_solve_aggregates(
 
     The derivation is lazy until each field's eager ``.collect()`` —
     five collects total per call.  Caller is expected to materialise
-    once per per-solve iteration and reuse across the override chain
-    (``_dt_period_active_steps``).
+    once per per-solve iteration and reuse across the override chain.
     """
     pt = solve_period_timeset_frame(source, active_solve)
     if pt is None:

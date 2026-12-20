@@ -130,30 +130,6 @@ _AXIS_SYNONYMS: dict[str, str] = {
 }
 
 
-# Canonical axis short names — the set of values that ``_resolve_axis``
-# may return.  Kept as a separate constant (rather than self-references
-# in :data:`_AXIS_SYNONYMS`) so cluster-conversion tooling and ad-hoc
-# membership tests can ask "is this name axis-aware?" via
-# ``is_axis_aware(name)`` below.
-_CANONICAL_AXES: frozenset[str] = frozenset({
-    "n", "p", "c", "g", "f", "d", "e", "t", "i", "seg",
-    "branch", "block", "constraint", "side", "klass", "ud", "r",
-    "d_anchor",
-})
-
-
-def is_axis_aware(name: str) -> bool:
-    """Return ``True`` iff ``name`` resolves to a canonical axis.
-
-    Used by cluster-conversion tooling and any "should I cast this
-    column?" callsite to decide whether ``name`` references an
-    axis-typed dim.  A name is axis-aware iff it appears in
-    :data:`_AXIS_SYNONYMS` or matches a member of
-    :data:`_CANONICAL_AXES` directly.
-    """
-    return name in _AXIS_SYNONYMS or name in _CANONICAL_AXES
-
-
 def _resolve_axis(name: str) -> str:
     """Resolve a column name to its canonical axis name.
 
@@ -842,5 +818,4 @@ __all__ = [
     "set_global_axis_enums",
     "reset_global_axis_enums",
     "get_global_axis_enums",
-    "is_axis_aware",
 ]

@@ -130,7 +130,7 @@ def wide_multi_col(
     """Pivot a polars long-form frame to a wide-column pandas DataFrame
     where the columns are a MultiIndex of ``col_dims``.
 
-    Used for ``flow_min`` / ``flow_max`` / ``process_source_sink_varCost`` /
+    Used for ``process_source_sink_varCost`` /
     ``reserve_upDown_group_reservation`` (column MultiIndex of 3 levels).
     """
     pdf = _to_pandas(frame_pl)

@@ -87,7 +87,6 @@ from polar_high.autoscale._coef_walk import ArrayClassifier as _ArrayClassifier
 
 from ._config import ScalingConfig
 from ._layer2_types import (
-    VarFamily,
     lookup_var,
     resolve_cstr_rhs_type,
 )
@@ -177,41 +176,6 @@ class Layer2Plan:
 # Bucketing
 
 
-def _effective_matrix_type(
-    var_family: VarFamily,
-    row_type: QuantityType | None,
-) -> QuantityType:
-    """Return the bucket key for a matrix entry sitting in ``row_type``'s
-    row and feeding ``var_family``'s column.
-
-    Layer 2 buckets by the matrix entry's effective physical type — the
-    product of the column type and the row's multiplier param's type —
-    so ``v_flow``-times-``p_unitsize`` rows land in POWER even though
-    the column itself is DIMENSIONLESS.
-
-    Heuristic:
-
-    * If the column carries a ``multiplier_param``, the matrix entry's
-      type is *whichever of POWER / ENERGY the row demands*.  We trust
-      the row's ``rhs_type`` for this — every flextool family
-      multiplies the dimensionless column by exactly the row's units.
-    * Otherwise the column's own type is the entry type.
-    * When ``row_type`` is ``None`` (skip-per-row family), we fall
-      back to the column's own type so the matrix entry still
-      contributes to its column-side bucket.
-    """
-    if var_family.multiplier_param is not None and row_type is not None:
-        # User constraints (rhs_type=None) hit the column-type branch
-        # below; for them we don't push a multiplied effective type
-        # because the multiplier param IS the user's coefficient.
-        return row_type
-    return var_family.column_type
-
-
-def _per_var_column_type(name: str) -> QuantityType:
-    return lookup_var(name).column_type
-
-
 # Per-type accumulator value: ``(log2_sum, count, abs_min, abs_max)``.
 #
 # Layer 2 only needs ``(log2_sum, count)`` to compute the geometric mean
@@ -290,9 +254,9 @@ def _build_col_id_classification(problem: Any) -> pl.DataFrame:
 
     Built once per :func:`bucket_coefficients` call and joined into
     every objective / constraint term's lazy plan.  ``has_multiplier_param``
-    drives :func:`_effective_matrix_type`'s branch — when set *and* the
-    constraint family has a ``rhs_type``, the matrix entry is bucketed
-    against the row's type rather than the column's.  Rows follow
+    drives the matrix-entry bucket (:func:`_matrix_classifier`) — when set
+    *and* the constraint family has a ``rhs_type``, the matrix entry is
+    bucketed against the row's type rather than the column's.  Rows follow
     ``problem._vars`` order, each Var's ``col_id`` in frame order.
     """
     per_var = _var_col_ids(problem)
@@ -539,9 +503,12 @@ def _matrix_classifier(
 ) -> Any:
     """``ArrayClassifier`` for a matrix family with row type ``rhs_t``.
 
-    Reproduces :func:`_effective_matrix_type`'s branch per column: when the
-    column carries a multiplier param AND the family has an ``rhs_type`` the
-    entry buckets against the row's type, else against the column's own type.
+    Layer 2 buckets a matrix entry by its effective physical type — the column type times the row's multiplier
+    param — so ``v_flow``-times-``p_unitsize`` rows land in POWER although the column is DIMENSIONLESS.  Per
+    column: when the column carries a multiplier param AND the family has an ``rhs_type`` the entry buckets
+    against the row's type (every family multiplies the dimensionless column by exactly the row's units; user
+    constraints have no ``rhs_type``: their multiplier is the user's coefficient), else against the column's own
+    type.
     A ``col_id`` with no registered family has no bucket (the reducer drops
     it — same as the old inner-join missing the row).
     """
@@ -819,43 +786,6 @@ def bucket_coefficients(
                     )
 
     return matrix_acc, cost_acc, bound_acc, (type_idx, col_types)
-
-
-# ---------------------------------------------------------------------------
-# Small helpers
-
-
-def _col_id_cache(problem: Any) -> dict[int, str]:
-    cache: dict[int, str] = {}
-    for name, var in problem._vars.items():
-        for cid in var.frame["col_id"].to_numpy().tolist():
-            cache[int(cid)] = name
-    return cache
-
-
-# Memoised per-problem; rebuilt by ``_col_id_to_var_name``'s first call.
-_COL_ID_CACHE_ATTR = "_autoscale_col_id_cache"
-
-
-def _col_id_to_var_name(problem: Any, col_id: int) -> str:
-    cache = getattr(problem, _COL_ID_CACHE_ATTR, None)
-    if cache is None:
-        cache = _col_id_cache(problem)
-        try:
-            setattr(problem, _COL_ID_CACHE_ATTR, cache)
-        except Exception:
-            # If the Problem doesn't permit dynamic attrs, fall back
-            # to per-call recomputation.  polar-high's Problem has a
-            # regular __dict__, so this branch should not fire.
-            pass
-    return cache[col_id]
-
-
-def _bucket_range(values: list[float]) -> tuple[float, float]:
-    if not values:
-        return (math.nan, math.nan)
-    arr = np.asarray(values)
-    return (float(arr.min()), float(arr.max()))
 
 
 # ---------------------------------------------------------------------------

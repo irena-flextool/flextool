@@ -1,4 +1,4 @@
-"""The solver configuration of a solve: HiGHS option overrides, the solver selection and invocation settings, and
+"""The solver configuration of a solve: the solver selection and invocation settings, and
 the per-solve multi-solver dispatch configuration.  Held by :class:`~flextool.engine.input._solve_config.SolveConfig`
 (re-exported there)."""
 from __future__ import annotations
@@ -10,20 +10,6 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # Solver-config dataclasses
 # ---------------------------------------------------------------------------
-
-
-@dataclass
-class HiGHSConfig:
-    """HiGHS solver option overrides — solve-level dispatch.
-
-    Each field is keyed by solve name; values are the raw strings stored
-    in Spine (e.g. ``"on"`` / ``"off"`` / ``"choose"``).  ``HiGHSProblem``
-    converts them at solve time.
-    """
-
-    presolve: dict[str, str]
-    method: dict[str, str]
-    parallel: dict[str, str]
 
 
 @dataclass

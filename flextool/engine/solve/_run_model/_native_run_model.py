@@ -128,8 +128,8 @@ def native_run_model(state, solver) -> int:
         state: ``RunnerState`` carrier — paths, solve config, timeline,
             handoffs, logger.  Either the flextool ``RunnerState`` or
             the native :class:`flextool.engine.input._solve_state.RunnerState`
-            shape; optional fields (``timing_recorder``, ``auto_scale``)
-            are tolerated via ``getattr``.
+            shape; the optional field ``timing_recorder`` is
+            tolerated via ``getattr``.
         solver: A :class:`SolverRunner` subclass.  In the native cascade
             this is ``_PolarHighCascadeSolver`` defined inside
             :func:`._orchestration._cascade._drive_cascade`.

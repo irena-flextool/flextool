@@ -41,8 +41,7 @@ def _co2_period_cap_with_carry(d) -> Param:
     f_d_k[d] -- ``p_co2_f_d_k``, the raw ``solve_data/f_d_k.csv`` Param, 1.0 when it has no row for
     ``d`` or is absent entirely (the old, full-cap-every-roll behaviour) -- is the per-period "share of
     d's hours reached by the end of this roll's horizon": CUMULATIVE across rolls (folds a finished
-    period in at 1.0, #143), unlike ``p_window_fraction`` (still validated for dt-completeness, no
-    longer used here), which only measures this roll's OWN window and is not safe to subtract a
+    period in at 1.0, #143), unlike ``p_window_fraction`` (not used here), which only measures this roll's OWN window and is not safe to subtract a
     cross-roll realized carrier against (it can shrink roll-to-roll independent of what was realized,
     driving the remainder negative). Dividing the realized carrier by period_share clears the same
     /period_share the EQ's own LHS carries, so the row is, after that cancels, "this roll's own raw

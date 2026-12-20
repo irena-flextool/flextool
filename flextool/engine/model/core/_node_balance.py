@@ -258,11 +258,6 @@ def _state_lag_cross_period(v_state: Var, lag_frame: pl.DataFrame):
     return Sum(Where(v_state_back, lag), over=("d_back", "t_back"))
 
 
-def _cyclic_nodes(b: _Build) -> "pl.DataFrame | None":
-    """Storage nodes whose chain closes on itself within the solve (_self_discharge.cyclic_nodes)."""
-    return _self_discharge.cyclic_nodes(b.d)
-
-
 def _open_start_nodes(b: _Build) -> "pl.DataFrame | None":
     """Storage nodes whose chain starts open at the solve's first step (_self_discharge.open_start_nodes)."""
     return _self_discharge.open_start_nodes(b.d)
@@ -380,11 +375,12 @@ def _roll_continue_terms(b: _Build) -> dict:
     # A node continues from the latest state realised before this solve at its own or a lower nesting level (the
     # previous roll, the previous solve of a sequence, the dispatch below a storage solve; roll_continue_state, MWh,
     # carried by the cascade: RealizedTimeline.state_at).  α, β: the self-discharge weights of an open-start node
-    # (_self_discharge).  A cyclic node (_cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
+    # (_self_discharge).  A cyclic node (_self_discharge.cyclic_nodes) cycles within the solve and takes no carry (how_to/solve_sequences.md
     # rolling notes); a bind_within_solve node of a rolling roll that continues from a carried state is bind_forward_only
     # in that roll (_run_model._rolling_storage._anchor_cyclic_in_rolling) and takes the carry here, its horizon end in
-    # storage_state_roll_anchor / _close; a representative-period node starts each block from v_state_rp_start (no carry).  Nodes of
-    # neither kind outside the open-start set take the unweighted form.
+    # storage_state_roll_anchor / _close; a representative-period node starts each block from v_state_rp_start (no carry).  Every carried
+    # node is an open-start node (each node has one per-solve binding method, so carried − cyclic − rp ⊆
+    # bind_forward_only ∪ block_open ∪ scope_carry); without self-discharge the weights are 1.
     d = b.d
     first = _self_discharge.roll_first(d)
     if first is None:
@@ -394,23 +390,16 @@ def _roll_continue_terms(b: _Build) -> dict:
     handed_over = (d.p_roll_continue_state.frame
                    .join(first, on="n", how="inner")
                    .select("n", "d", "t", "value"))
-    open_start = _open_start_nodes(b)
-    if loss is None or open_start is None:
+    if loss is None:
         terms: dict = {"roll_continue_state": -(Where(b.v_state, first) * su)}
         if handed_over.height > 0:
             terms["roll_continue_value"] = Param(("n", "d", "t"), handed_over)
         return terms
-    weighted = first.join(open_start, on="n", how="semi")
-    plain = first.join(open_start, on="n", how="anti")
     terms = {}
-    if weighted.height > 0:
-        terms["roll_continue_state"] = -(Where(b.v_state, weighted) * loss.keep_now * su)
-    if plain.height > 0:
-        terms["roll_continue_state_rp"] = -(Where(b.v_state, plain) * su)
+    if first.height > 0:
+        terms["roll_continue_state"] = -(Where(b.v_state, first) * loss.keep_now * su)
     if handed_over.height > 0:
-        value = pl.concat([_keep_prev_values(b, handed_over.join(weighted.select("n"), on="n", how="semi")),
-                           handed_over.join(weighted.select("n"), on="n", how="anti")], how="vertical")
-        terms["roll_continue_value"] = Param(("n", "d", "t"), value)
+        terms["roll_continue_value"] = Param(("n", "d", "t"), _keep_prev_values(b, handed_over))
     return terms
 
 

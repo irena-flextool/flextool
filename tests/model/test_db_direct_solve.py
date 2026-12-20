@@ -383,9 +383,8 @@ def test_load_flextool_with_db_reader_solves_correctly(scenario_run):
 # _audit_reports/v56_default_audit.md and commit 10d9a21f) committed to
 # a "None-default" policy: spinedb_schema.json carries
 # ``default_value = None`` for every such row, and consumers fall back
-# to the engine's hard-coded substitute at read time (see
-# ``_scalar_default`` in _derived/_scope.py and the min_load projections in
-# params/_projection/_process.py).  Regression here would mean a vendored
+# to the engine's hard-coded substitute at read time (e.g. the min_load
+# projections in params/_projection/_process.py).  Regression here would mean a vendored
 # JSON drifted *to* a non-None default — silently bypassing the
 # engine-side fallback and breaking the contract that the schema only
 # declares user-overridable defaults.
@@ -413,7 +412,7 @@ def test_resolved_default_landed(entity_class, param_name, expected,
     truth.  The fixture (``test_a_lot``) descends from ``tests.json``,
     one of the three JSON sources that participate in the policy.  A
     future JSON edit that bakes a default back into the schema breaks
-    here rather than silently bypassing ``_scalar_default``'s fallback.
+    here rather than silently bypassing the engine's fallback.
     """
     reader = scenario_run("test_a_lot").reader()
     actual = reader.parameter_default(entity_class, param_name)

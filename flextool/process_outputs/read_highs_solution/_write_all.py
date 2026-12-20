@@ -4,7 +4,6 @@ Part of :mod:`flextool.process_outputs.read_highs_solution` (see the package doc
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Collection, Mapping, Sequence, TYPE_CHECKING
 
@@ -72,27 +71,14 @@ def write_all_variables(
     specs = specs if specs is not None else VARIABLE_SPECS
     written: list[Path] = []
     # Hoist the expensive HiGHS bulk fetches (``allVariableNames()``, ``getSolution()``, ``getLp().row_names_``: a
-    # full copy each) out of the per-spec loop: one fetch per solve, shared by every spec.  Output content is
-    # unchanged.  ``FLEXTOOL_DISABLE_OUTPUT_HOIST=1`` keeps the old per-spec fetch (A/B comparison / quick revert).
-    col_names_cache: Sequence[str] | None = None
-    row_names_cache: Sequence[str] | None = None
+    # full copy each) out of the per-spec loop: one fetch per solve, shared by every spec.
     snapped_value = col_value
-    col_value = col_dual = row_dual = None
-    if os.environ.get("FLEXTOOL_DISABLE_OUTPUT_HOIST") != "1":
-        try:
-            col_names_cache = h.allVariableNames()
-            _sol = h.getSolution()
-            col_value = _sol.col_value
-            col_dual = handle_col_dual(h, _sol)
-            row_dual = _sol.row_dual
-            row_names_cache = h.getLp().row_names_
-        except Exception as exc:  # pragma: no cover - defensive fallback
-            _logger.warning(
-                "output-hoist pre-fetch failed (solve '%s'): %s — "
-                "falling back to per-spec fetch", solve_name, exc,
-            )
-            col_names_cache = row_names_cache = None
-            col_value = col_dual = row_dual = None
+    col_names_cache: Sequence[str] | None = h.allVariableNames()
+    _sol = h.getSolution()
+    col_value = _sol.col_value
+    col_dual = handle_col_dual(h, _sol)
+    row_dual = _sol.row_dual
+    row_names_cache: Sequence[str] | None = h.getLp().row_names_
     if snapped_value is not None:
         col_value = snapped_value
 

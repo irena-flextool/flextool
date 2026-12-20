@@ -243,10 +243,3 @@ class InMemoryReader:
             f"defaults={len(self._defaults)})"
         )
 
-    @property
-    def known_classes(self) -> list[str]:
-        return sorted(self._entities)
-
-    @property
-    def known_parameters(self) -> list[tuple[str, str]]:
-        return sorted(self._parameters)
