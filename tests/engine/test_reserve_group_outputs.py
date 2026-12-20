@@ -373,7 +373,7 @@ def test_steps_of_a_solve_without_reserves_are_empty_and_not_averaged(tmp_path_f
     from tests.engine.test_reduce_detail_chains import _run as run_chain, _write_outputs
 
     steps, wf, scen = run_chain(tmp_path_factory, "r234_reduced", {"sB": ("online", "reserves")})
-    out = _write_outputs(steps, wf, scen, in_memory=False)
+    out = _write_outputs(steps, wf, scen)
     run = {"csv": out}
     dt = _csv(run, "reserve__upDown__group__dt")[("rsv", "up", "electricity")]
     times = dt.index.get_level_values(-1).tolist()
