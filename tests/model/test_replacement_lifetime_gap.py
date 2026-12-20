@@ -38,7 +38,7 @@ def _values(life: dict[str, float], invest_method: str | None = None) -> list:
     return values
 
 
-MESSAGE = "lifetime_technical is missing or not above 0 for the reinvest_automatic replacement .*'coal_plant' in period p2025"
+MESSAGE = "lifetime_technical is missing or not above 0 for the reinvest_automatic replacement .*unit 'coal_plant' in period p2025"
 
 
 @pytest.mark.parametrize("invest_method", [None, "not_allowed"], ids=["retire_total", "not_allowed"])
@@ -65,3 +65,16 @@ def test_replacement_without_lifetime_of_its_period_nested(tmp_path_factory) -> 
     url, scen = make_db(tmp_path_factory, alt="gap_nested", base_chain=NESTED_CHAIN, values=values)
     with pytest.raises(FlexToolConfigError, match=MESSAGE):
         run(tmp_path_factory, url, scen)
+
+
+def test_replacement_gap_names_a_storage_once(tmp_path_factory) -> None:
+    """A built-in storage is replaced as its internal parts; the error names the storage, once."""
+    values = [["storage", "battery_built_in", "age_at_model_start", b64(25.0, "float")],
+              ["storage", "battery_built_in", "lifetime_method", b64("reinvest_automatic", "str")],
+              ["storage", "battery_built_in", "lifetime_technical", _life({"p2020": 30.0})]]
+    url, scen = make_db(tmp_path_factory, alt="gap_storage", values=values,
+                        base_chain=["init", "west", "coal", "battery_round_trip", "5weeks"])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    msg = str(err.value)
+    assert ": storage 'battery_built_in' in period p2025.  A replacement" in msg, msg

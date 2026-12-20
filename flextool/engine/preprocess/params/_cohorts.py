@@ -514,7 +514,9 @@ def chain_rows(source: "InputSource", starts: Iterable[_ChainStart], cal: _Calen
                           if d_on is not None and (life is None or not life > 0.0)})
         if missing:
             from flextool.engine.input._solve_state import FlexToolConfigError
-            shown = ", ".join(f"'{e}' in period {d}" for e, d in missing)
+            names = _message_names(source)
+            named = sorted({(*names.get(e, ("", e)), d) for e, d in missing})
+            shown = ", ".join(f"{cls} '{e}' in period {d}".lstrip() for cls, e, d in named)
             raise FlexToolConfigError(
                 f"{LIFETIME_TECHNICAL} is missing or not above 0 for the reinvest_automatic replacement that comes "
                 f"online in a period: {shown}.  A replacement takes the {LIFETIME_TECHNICAL} of the period it comes "
