@@ -365,7 +365,7 @@ def _nested_end_rows(*, solve: str, parent: "str | None", parent_handoff, active
         value_col = "p_fix_storage_usage" if "p_fix_storage_usage" in usage.columns else "value"
         upper_usage = usage.select(
             pl.col("node").cast(pl.Utf8), pl.col("period").cast(pl.Utf8), pl.col("step").cast(pl.Utf8),
-            pl.col(value_col).cast(pl.Float64)).rows()
+            pl.col(value_col).cast(pl.Float64)).sort("node", "period", "step").rows()   # fixed summation order
 
         def cumulative(base: str, first_at, end_at) -> dict:
             """``{node: (whole, cumulative)}``: the upper usage of the windows of the period (rank ``end_at[0]``)

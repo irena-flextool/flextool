@@ -229,8 +229,11 @@ def _storage_usage_mwh(sol, flex_data, nodes: set, steps_df: "pl.DataFrame | Non
                 .select("n", "d", "t", "contrib"))
             contrib_sides.append(source_side)
 
+        # Fixed summation order: the joins above leave the row order hash-dependent, which changes the float sum
+        # in the last bits between runs (a step's terms are summed in ascending order, the steps in key order).
         net = (pl.concat(contrib_sides, how="vertical")
-            .group_by(["n", "d", "t"])
+            .sort(["n", "d", "t", "contrib"])
+            .group_by(["n", "d", "t"], maintain_order=True)
             .agg(pl.col("contrib").sum().alias("net")))
 
         if net.height > 0:

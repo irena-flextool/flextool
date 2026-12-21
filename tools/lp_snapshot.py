@@ -147,13 +147,11 @@ How it works
   which fixtures emit rows of each family; UNREACHABLE lists families no
   production build can emit.
 
-Known non-determinism (production, not the harness): the RHS of
-``node_storage_usage_fix_le`` sums several coarse-window usages with a
-polars ``group_by().sum()`` whose input order follows an unordered
-``.unique()`` (model/core/_node_balance.py, storage usage fix block), so
-``nested_fix_usage/dispatch_fullYear_roll.mps`` can differ in the last
-bits between processes.  Byte compare flags it; canonical compare with
-``--rtol 1e-12`` accepts it.
+Every fixture's LP is deterministic across processes: a sum over rows whose
+order a join or group_by leaves hash-dependent is sorted first (e.g. the
+fix_usage hand-off, ``preprocess/flex_data/_handoff_storage.py``), so two
+snapshots of the same commit are byte-identical.  A Tier A difference between
+them is a determinism bug.
 """
 from __future__ import annotations
 

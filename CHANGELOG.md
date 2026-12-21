@@ -21,6 +21,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
 
 ### Fixes
+- A nested lower solve capped by `fix_usage` gets the same cap in every run: the upper solve's usage is summed in
+  a fixed order (before, the cap could differ in the last digits between two runs of the same model).
 - With representative periods and a `*_blended_weights` storage, `storage_state_rp__dt` no longer carries a `solve`
   column (one row per period and time step; where two solves write a step, the last one is kept, as in
   `storage_state__dt`), so its plots are drawn.  `storage_plan__dt` keeps its `solve` column (two rolls can plan the
