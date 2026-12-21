@@ -90,7 +90,7 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     total_cost_realized = total_cost_d[total_cost_d.index.isin(realized_periods)].sum(axis=0) / 1000000
 
     if not investment_only:
-        f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Annualized operational, penalty and investment costs"\n')
+        f.write(f'"Total cost (calculated) full horizon (M CUR)",{total_cost_full:.12g},"Discounted total of operational, penalty, fee, investment and fixed costs"\n')
         f.write(f'"Total cost (calculated) realized periods (M CUR)",{total_cost_realized:.12g}\n')
         # The total the objectives count: the calculated total without the objective constants of existing
         # capacity (its fixed cost, the replacement of reinvest_automatic capacity and its salvage credits), which
@@ -128,8 +128,9 @@ def summary_solve_text(par, s, v, r, timestamp=None, *, investment_only: bool = 
     if not investment_only:
         penalty_costs = r.costPenalty_d.sum(axis=0) / 1000000
         f.write(f'"Penalty (slack) costs for realized periods (M CUR)",{penalty_costs:.12g}\n')
-        # The compliance fees of every priced-limit family (part of the operational total above, not of the slack
-        # penalties); a line only in a run with a fee, so the summaries of the other runs keep their lines.
+        # The compliance fees of every priced-limit family (in the total cost above, not in the operational costs
+        # line nor in the slack penalties); a line only in a run with a fee, so the summaries of the other runs
+        # keep their lines.
         fee_d = getattr(r, "costFee_d", None)
         if fee_d is not None and len(fee_d):
             f.write(f'"Compliance fees for realized periods (M CUR)",{fee_d.sum(axis=0) / 1000000:.12g}\n')
