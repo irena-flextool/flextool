@@ -378,6 +378,7 @@
  "tests/engine/test_indirect_fuel_arc_bound.py": 27.6,
  "tests/engine/test_indirect_minload_efficiency.py": 40.3,
  "tests/engine/test_inflow_scaling_diagnostics.py": 0.1,
+ "tests/engine/test_run_memo_keys.py": 0.1,
  "tests/engine/test_inflow_scaling_weight_consistency.py": 0.0,
  "tests/engine/test_inmemory_readers.py": 39.3,
  "tests/engine/test_input_share.py": 108.6,

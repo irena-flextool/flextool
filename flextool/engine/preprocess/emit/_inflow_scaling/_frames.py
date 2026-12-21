@@ -689,7 +689,7 @@ def _compute_inflow_scaling_frames(
 
 def emit_node_inflow_scaling_params(
     input_dir: Path, solve_data_dir: Path,
-    *, provider,
+    *, provider, source: "object | None" = None,
 ) -> None:
     """Emit ``node_inflow_scaling_params`` to the Provider.
 
@@ -702,20 +702,81 @@ def emit_node_inflow_scaling_params(
     scaling node/period whose non-uniform ``timeset_weights`` imply an
     annualisation that differs from an even-sample one by ``|f - 1| > 1%``.
     The diagnostic is NOT part of the scaling-frame dict.
+
+    With ``source`` (the run's reader), the frames of the last call are kept on the reader's run memo with the
+    Provider frames that call read, and given again while every one of those frames is unchanged
+    (:func:`_inflow_scaling_outputs`): the rolls of a solve read the same solve-level data, so the scaling is
+    computed once per solve.
     """
+    for key, df in _inflow_scaling_outputs(input_dir, solve_data_dir, provider, source).items():
+        _emit(provider, key, df)
+
+
+class _ReadRecorder:
+    """A read-only view of a Provider that records what it was asked (``has`` / ``get``) and answered."""
+
+    def __init__(self, provider) -> None:
+        self._provider = provider
+        self.reads: dict[tuple[str, str], object] = {}
+
+    def has(self, name: str) -> bool:
+        answer = self._provider.has(name)
+        self.reads.setdefault(("has", name), answer)
+        return answer
+
+    def get(self, name: str) -> "pl.DataFrame | None":
+        answer = self._provider.get(name)
+        self.reads.setdefault(("get", name), answer)
+        return answer
+
+
+def _same_reads(provider, reads: dict[tuple[str, str], object]) -> bool:
+    """True when ``provider`` answers every recorded read as recorded (frames equal in schema and values)."""
+    for (op, name), was in reads.items():
+        now = provider.has(name) if op == "has" else provider.get(name)
+        if now is was:
+            continue
+        if not (isinstance(now, pl.DataFrame) and isinstance(was, pl.DataFrame)
+                and now.schema == was.schema and now.equals(was, null_equal=True)):
+            return False
+    return True
+
+
+def _inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path, provider,
+                            source: "object | None") -> dict[str, pl.DataFrame]:
+    """``{provider key: frame}`` of :func:`emit_node_inflow_scaling_params`.
+
+    The computation reads the Provider only (no reader value, no solve state), so its result is a function of the
+    frames it reads: with ``source`` the last call's reads and result are kept on the run memo, and a call whose
+    Provider answers every one of those reads alike (:func:`_same_reads`) gets that result.  The warnings of
+    the computation are once per run, so a call that reuses the result has none to give."""
+    from flextool.engine.input._param_shapes import _run_memo
+    last = _run_memo(source, ("inflow_scaling_last_call",), dict) if source is not None else {}
+    hit = last.get("entry")
+    if hit is not None and _same_reads(provider, hit[0]):
+        return hit[1]
+    recorder = _ReadRecorder(provider)
+    out = _compute_inflow_scaling_outputs(input_dir, solve_data_dir, recorder)
+    last["entry"] = (recorder.reads, out)
+    return out
+
+
+def _compute_inflow_scaling_outputs(input_dir: Path, solve_data_dir: Path,
+                                    provider) -> dict[str, pl.DataFrame]:
+    """:func:`_inflow_scaling_outputs`, computed (checks and warnings included)."""
     frames = _compute_inflow_scaling_frames(
         input_dir, solve_data_dir, provider=provider)
     from flextool import run_warnings
     with run_warnings.collecting():  # one line per code for the nodes of this pass
         check_inflow_scaling_inputs(input_dir, solve_data_dir, provider=provider, frames=frames)
-    for basename, df in frames.items():
-        _emit(provider, f"solve_data/{basename}", df)
+    out = {f"solve_data/{basename}": df for basename, df in frames.items()}
 
     diag, diag_warnings = _compute_inflow_scaling_diagnostics(
         input_dir, solve_data_dir, provider=provider)
-    _emit(provider, "solve_data/inflow_scaling_diagnostics.csv", diag)
+    out["solve_data/inflow_scaling_diagnostics.csv"] = diag
     if diag_warnings:
         run_warnings.warn_grouped(
             "W-0512", [(n, d) for n, d, _f in diag_warnings], per_run=True,
             details={(n, d): f"timeset_weights give f={f_val:.5f} (demand level {100.0 * (f_val - 1.0):+.2f}%)"
                      for n, d, f_val in diag_warnings})
+    return out

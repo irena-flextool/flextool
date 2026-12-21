@@ -607,6 +607,9 @@ def native_run_model(state, solver) -> int:
         state.timeline.original_timeline,
         provider=cascade_input_provider,
     )
+    # The sets the run's input frames alone determine, after the writes above (the timesets, the pd / pt split):
+    # every level Provider is seeded from these, and no sub-solve emits them again.
+    preprocessing_solve_time.emit_run_sets(wf / "input", wf / "solve_data", provider=cascade_input_provider)
 
     # ------------------------------------------------------------------
     # 4b. The run's time index and realized timeline: each sub-solve continues from the latest end state realised

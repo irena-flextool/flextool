@@ -282,9 +282,8 @@ def _arc_method_inputs(input_dir: Path,
                         ) -> dict:
     """Shared scan for the 10 process_*_to_* derives.
 
-    Returns the bundle of in-memory sets/lists used by every
-    ``derive_process_*`` below.  Each public derive_X also calls this
-    helper directly so it remains standalone for accumulator capture.
+    Returns the bundle of in-memory sets/lists every ``derive_process_*`` below takes;
+    :func:`emit_process_arc_method_joins` scans once for all ten.
     """
     pm = _drop_blank_rows(
         _read_csv(input_dir / "process_method.csv", ["process", "method"],
@@ -339,11 +338,8 @@ def _to_frame(rows: list[tuple[str, ...]],
 
 # ---- 10 derive_X for the process_*_to_* family ----
 
-def derive_process_sink_toProcess(input_dir: Path,
-                                    *, provider: "object | None" = None,
-                                    ) -> pl.DataFrame:
+def derive_process_sink_toProcess(inp: dict) -> pl.DataFrame:
     """``process_sink_toProcess`` — METHOD_2WAY_NVAR filter on (p, sink)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, sink, p)
         for p, sink in inp["sink_rows"]
@@ -352,11 +348,8 @@ def derive_process_sink_toProcess(input_dir: Path,
     return _to_frame(rows, ("process", "sink", "process_aux"))
 
 
-def derive_process_process_toSource(input_dir: Path,
-                                      *, provider: "object | None" = None,
-                                      ) -> pl.DataFrame:
+def derive_process_process_toSource(inp: dict) -> pl.DataFrame:
     """``process_process_toSource`` — METHOD_2WAY_NVAR filter on (p, source)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, p, source)
         for p, source in inp["source_rows"]
@@ -365,12 +358,9 @@ def derive_process_process_toSource(input_dir: Path,
     return _to_frame(rows, ("process_outer", "process", "source"))
 
 
-def derive_process_source_toSink(input_dir: Path,
-                                   *, provider: "object | None" = None,
-                                   ) -> pl.DataFrame:
+def derive_process_source_toSink(inp: dict) -> pl.DataFrame:
     """``process_source_toSink`` — METHOD_DIRECT cross-product
     of source rows and sinks_by_process."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, source, sink)
         for p, source in inp["source_rows"]
@@ -380,11 +370,8 @@ def derive_process_source_toSink(input_dir: Path,
     return _to_frame(rows, ("process", "source", "sink"))
 
 
-def derive_process_source_toProcess_direct(input_dir: Path,
-                                              *, provider: "object | None" = None,
-                                              ) -> pl.DataFrame:
+def derive_process_source_toProcess_direct(inp: dict) -> pl.DataFrame:
     """``process_source_toProcess_direct`` — METHOD_DIRECT on (p, source)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, source, p)
         for p, source in inp["source_rows"]
@@ -393,11 +380,8 @@ def derive_process_source_toProcess_direct(input_dir: Path,
     return _to_frame(rows, ("process", "source", "process_aux"))
 
 
-def derive_process_process_toSink_direct(input_dir: Path,
-                                            *, provider: "object | None" = None,
-                                            ) -> pl.DataFrame:
+def derive_process_process_toSink_direct(inp: dict) -> pl.DataFrame:
     """``process_process_toSink_direct`` — METHOD_DIRECT on (p, sink)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, p, sink)
         for p, sink in inp["sink_rows"]
@@ -406,11 +390,8 @@ def derive_process_process_toSink_direct(input_dir: Path,
     return _to_frame(rows, ("process_outer", "process", "sink"))
 
 
-def derive_process_sink_toProcess_direct(input_dir: Path,
-                                            *, provider: "object | None" = None,
-                                            ) -> pl.DataFrame:
+def derive_process_sink_toProcess_direct(inp: dict) -> pl.DataFrame:
     """``process_sink_toProcess_direct`` — METHOD_2WAY_2VAR on (p, sink)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, sink, p)
         for p, sink in inp["sink_rows"]
@@ -419,12 +400,9 @@ def derive_process_sink_toProcess_direct(input_dir: Path,
     return _to_frame(rows, ("process", "sink", "process_aux"))
 
 
-def derive_process_sink_toSource(input_dir: Path,
-                                   *, provider: "object | None" = None,
-                                   ) -> pl.DataFrame:
+def derive_process_sink_toSource(inp: dict) -> pl.DataFrame:
     """``process_sink_toSource`` — METHOD_2WAY_2VAR cross-product
     of sink rows and sources_by_process."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, sink, source)
         for p, sink in inp["sink_rows"]
@@ -434,11 +412,8 @@ def derive_process_sink_toSource(input_dir: Path,
     return _to_frame(rows, ("process", "sink", "source"))
 
 
-def derive_process_process_toSink_noConversion(input_dir: Path,
-                                                  *, provider: "object | None" = None,
-                                                  ) -> pl.DataFrame:
+def derive_process_process_toSink_noConversion(inp: dict) -> pl.DataFrame:
     """``process_process_toSink_noConversion`` — METHOD_1WAY_1VAR ∧ no source."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, p, sink)
         for p, sink in inp["sink_rows"]
@@ -447,11 +422,8 @@ def derive_process_process_toSink_noConversion(input_dir: Path,
     return _to_frame(rows, ("process_outer", "process", "sink"))
 
 
-def derive_process_source_toProcess_noConversion(input_dir: Path,
-                                                    *, provider: "object | None" = None,
-                                                    ) -> pl.DataFrame:
+def derive_process_source_toProcess_noConversion(inp: dict) -> pl.DataFrame:
     """``process_source_toProcess_noConversion`` — METHOD_1WAY_1VAR ∧ no sink."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, source, p)
         for p, source in inp["source_rows"]
@@ -460,11 +432,8 @@ def derive_process_source_toProcess_noConversion(input_dir: Path,
     return _to_frame(rows, ("process", "source", "process_aux"))
 
 
-def derive_process_process_toSource_direct(input_dir: Path,
-                                              *, provider: "object | None" = None,
-                                              ) -> pl.DataFrame:
+def derive_process_process_toSource_direct(inp: dict) -> pl.DataFrame:
     """``process_process_toSource_direct`` — METHOD_2WAY_2VAR on (p, source)."""
-    inp = _arc_method_inputs(input_dir, provider=provider)
     rows = [
         (p, p, source)
         for p, source in inp["source_rows"]
@@ -475,31 +444,28 @@ def derive_process_process_toSource_direct(input_dir: Path,
 
 def emit_process_arc_method_joins(input_dir: Path,
                                    *, provider) -> None:
-    """Emit the three process×arc method-join derivations."""
+    """Emit the ten process×arc method-join derivations from one scan of their inputs."""
+    inp = _arc_method_inputs(input_dir, provider=provider)
     _emit(provider, "solve_data/process_sink_toProcess.csv",
-          derive_process_sink_toProcess(input_dir, provider=provider))
+          derive_process_sink_toProcess(inp))
     _emit(provider, "solve_data/process_process_toSource.csv",
-          derive_process_process_toSource(input_dir, provider=provider))
+          derive_process_process_toSource(inp))
     _emit(provider, "solve_data/process_source_toSink.csv",
-          derive_process_source_toSink(input_dir, provider=provider))
+          derive_process_source_toSink(inp))
     _emit(provider, "solve_data/process_source_toProcess_direct.csv",
-          derive_process_source_toProcess_direct(input_dir,
-                                                   provider=provider))
+          derive_process_source_toProcess_direct(inp))
     _emit(provider, "solve_data/process_process_toSink_direct.csv",
-          derive_process_process_toSink_direct(input_dir, provider=provider))
+          derive_process_process_toSink_direct(inp))
     _emit(provider, "solve_data/process_sink_toProcess_direct.csv",
-          derive_process_sink_toProcess_direct(input_dir, provider=provider))
+          derive_process_sink_toProcess_direct(inp))
     _emit(provider, "solve_data/process_sink_toSource.csv",
-          derive_process_sink_toSource(input_dir, provider=provider))
+          derive_process_sink_toSource(inp))
     _emit(provider, "solve_data/process_process_toSink_noConversion.csv",
-          derive_process_process_toSink_noConversion(input_dir,
-                                                       provider=provider))
+          derive_process_process_toSink_noConversion(inp))
     _emit(provider, "solve_data/process_source_toProcess_noConversion.csv",
-          derive_process_source_toProcess_noConversion(input_dir,
-                                                         provider=provider))
+          derive_process_source_toProcess_noConversion(inp))
     _emit(provider, "solve_data/process_process_toSource_direct.csv",
-          derive_process_process_toSource_direct(input_dir,
-                                                   provider=provider))
+          derive_process_process_toSource_direct(inp))
 
 
 # ---- profile-method joins (mod L961, L969) --------------------------------
@@ -514,9 +480,7 @@ def _profile_method_inputs(input_dir: Path,
 ]:
     """Shared scan for both profile-method join derives.
 
-    Each public ``derive_*`` calls this so it is standalone for
-    accumulator capture; the wrapper :func:`write_process_profile_method_joins`
-    calls it once and feeds the same scan to both derives.
+    :func:`emit_process_profile_method_joins` scans once and gives the result to both derives.
     """
     pm = _drop_blank_rows(
         _read_csv(input_dir / "process_method.csv", ["process", "method"],
@@ -567,10 +531,7 @@ def _profile_method_inputs(input_dir: Path,
     )
 
 
-def derive_process_profileProcess_toSink_profile_profile_method(
-    input_dir: Path,
-    *, provider: "object | None" = None,
-) -> pl.DataFrame:
+def derive_process_profileProcess_toSink_profile_profile_method(inp: tuple) -> pl.DataFrame:
     """``process__profileProcess__toSink__profile__profile_method``:
     join profile rows against (process, sink) arcs, gated by
     "process has any indirect method OR process has no source rows".
@@ -581,7 +542,7 @@ def derive_process_profileProcess_toSink_profile_profile_method(
     (_pm, _sources, _sinks, _profiles, processes,
      p_with_indirect, has_sources, _has_sinks,
      sinks_by_process, _sources_by_process,
-     profiles_rows) = _profile_method_inputs(input_dir, provider=provider)
+     profiles_rows) = inp
 
     rows_to_sink: list[tuple[str, str, str, str, str]] = []
     for p in processes:
@@ -607,17 +568,14 @@ def derive_process_profileProcess_toSink_profile_profile_method(
     )
 
 
-def derive_process_source_toProfileProcess_profile_profile_method(
-    input_dir: Path,
-    *, provider: "object | None" = None,
-) -> pl.DataFrame:
+def derive_process_source_toProfileProcess_profile_profile_method(inp: tuple) -> pl.DataFrame:
     """``process__source__toProfileProcess__profile__profile_method``:
     join profile rows against (process, source) arcs, gated by
     "process has any indirect method OR process has no sink rows"."""
     (_pm, sources, _sinks, _profiles, _processes,
      p_with_indirect, _has_sources, has_sinks,
      _sinks_by_process, _sources_by_process,
-     profiles_rows) = _profile_method_inputs(input_dir, provider=provider)
+     profiles_rows) = inp
 
     rows_to_source: list[tuple[str, str, str, str, str]] = []
     for p, source in sources.iter_rows():
@@ -646,16 +604,15 @@ def emit_process_profile_method_joins(
     input_dir: Path,
     *, provider,
 ) -> None:
-    """Emit the process×profile-method join frames."""
+    """Emit the process×profile-method join frames from one scan of their inputs."""
+    inp = _profile_method_inputs(input_dir, provider=provider)
     _emit(
         provider,
         "solve_data/process__profileProcess__toSink__profile__profile_method.csv",
-        derive_process_profileProcess_toSink_profile_profile_method(
-            input_dir, provider=provider),
+        derive_process_profileProcess_toSink_profile_profile_method(inp),
     )
     _emit(
         provider,
         "solve_data/process__source__toProfileProcess__profile__profile_method.csv",
-        derive_process_source_toProfileProcess_profile_profile_method(
-            input_dir, provider=provider),
+        derive_process_source_toProfileProcess_profile_profile_method(inp),
     )

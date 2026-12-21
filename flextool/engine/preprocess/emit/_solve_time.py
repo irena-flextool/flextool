@@ -29,7 +29,12 @@ Handoff-aware preprocessing sub-emitters read the prior carrier via
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from flextool.engine.input._solve_state import RunnerState
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def run(
@@ -61,7 +66,6 @@ def run(
 
     # Native emit modules.
     from flextool.engine.preprocess.emit import _arc_unions as _arc
-    from flextool.engine.preprocess.emit import _calc_params as _calc
     from flextool.engine.preprocess.emit import _dispatchers as _disp
     from flextool.engine.preprocess.emit import _inflow_scaling
     from flextool.engine.preprocess.emit import _leaf_sets as _leaf
@@ -71,63 +75,13 @@ def run(
     from flextool.engine.preprocess.emit import _period_params as _period
     from flextool.engine.preprocess.emit import _reserve_sets as _reserve
 
-    # ── Refresh write_input-scope outputs (idempotent, no-DB) ─────────
-    # The mod's ``if p_model['solveFirst']`` printf blocks may have
-    # overwritten these on a previous solve.
-    _leaf.emit_period_param_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("period_param_sets")
-    _leaf.emit_invest_method_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("invest_method_sets")
-    _leaf.emit_co2_method_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("co2_method_sets")
-    _leaf.emit_optional_yes(input_dir, solve_data_dir, provider=provider)
-    _ck("optional_yes")
-    _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
-    _ck("reserve_upDown_group")
-    _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("node_type_sets")
-    _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
-    _ck("process_ct_method")
-    _mid.emit_node_inflow_method(input_dir, solve_data_dir, provider=provider)
-    _ck("node_inflow_method")
+    # ── The storage sets of the solve's binding methods ─────────────────
+    # The cascade rewrites ``input/node__storage_binding_method`` per sub-solve (the rp downgrade, the rolling
+    # and nested storage chains); the rest of the input sets are emitted once per run (:func:`emit_run_sets`).
     _mid.emit_node_storage_binding_method(input_dir, solve_data_dir, provider=provider)
     _ck("node_storage_binding_method")
-    _mid.emit_node_storage_nested_method(input_dir, solve_data_dir, provider=provider)
-    _ck("node_storage_nested_method")
-    _mid.emit_group_entity(input_dir, solve_data_dir, provider=provider)
-    _ck("group_entity")
-    _mid.emit_process_delayed__duration(input_dir, solve_data_dir, provider=provider)
-    _ck("process_delayed__duration")
-    _calc.emit_process_method_projections(input_dir, provider=provider)
-    _ck("process_method_projections")
-    _calc.emit_process_arc_method_joins(input_dir, provider=provider)
-    _ck("process_arc_method_joins")
-    _calc.emit_process_profile_method_joins(input_dir, provider=provider)
-    _ck("process_profile_method_joins")
-    _mid.emit_reserve_partitions(input_dir, solve_data_dir, provider=provider)
-    _ck("reserve_partitions")
-    _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
-    _ck("commodity_node_co2")
-    _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
-    _ck("process_delayed")
-    _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
-    _ck("simple_setof_projections")
-    _leaf.emit_period_solve(solve_data_dir, provider=provider)
-    _ck("period_solve")
-    _leaf.emit_time_set(input_dir, solve_data_dir, provider=provider)
-    _ck("time_set")
-    _leaf.emit_enable_optional_outputs(solve_data_dir, provider=provider)
-    _ck("enable_optional_outputs")
     _leaf.emit_node_state_subsets(solve_data_dir, provider=provider)
     _ck("node_state_subsets")
-    _mid.emit_invest_total_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("invest_total_sets")
-    _mid.emit_ci_ladder_cumulative(input_dir, solve_data_dir, provider=provider)
-    _ck("ci_ladder_cumulative")
-    _disp.emit_process_arc_unions(input_dir, solve_data_dir, provider=provider)
-    _ck("process_arc_unions")
-    _arc.emit_param_in_use_sets(input_dir, solve_data_dir, provider=provider)
-    _ck("param_in_use_sets")
 
     # ── Per-solve sets (must run BEFORE period_calculated_params) ─────
     # The solve's operational non-anticipativity window (None: the committed window; []: nothing tied) and its
@@ -149,7 +103,8 @@ def run(
     _disp.emit_entity_period_calc_params(input_dir, solve_data_dir, provider=provider)
     _ck("entity_period_calc_params")
     # ── L1 batch 17: node-inflow scaling family ───────────────────────
-    _inflow_scaling.emit_node_inflow_scaling_params(input_dir, solve_data_dir, provider=provider)
+    _inflow_scaling.emit_node_inflow_scaling_params(input_dir, solve_data_dir, provider=provider,
+                                                    source=state.input_source)
     _ck("node_inflow_scaling_params")
     # ── the existing capacity from the cohorts (the retirement options of the investment sets below read it) ──
     from flextool.engine.preprocess.emit import _chain_params as _chain
@@ -272,3 +227,46 @@ def run(
     # ── L1 batch 66: storage state reference price ────────────────────
     _arc.emit_p_storage_state_reference_price(input_dir, solve_data_dir, provider=provider)
     _ck("p_storage_state_reference_price")
+
+
+def emit_run_sets(input_dir: "Path", solve_data_dir: "Path", *, provider: object) -> None:
+    """Emit the sets that the input frames of the run alone determine (methods, arc unions, period and parameter
+    sets), once per run, onto the cascade input Provider that seeds every level Provider.
+
+    ``native_run_model`` calls it after its own once-per-run writes (``input/timesets_in_use``,
+    ``input/timesets__timeline``, the ``input/pd_*`` / ``input/pt_*`` split), which the input derivation's emit of
+    the same sets precedes.  No sub-solve rewrites an input these read: the one per-sub-solve input of this family,
+    ``input/node__storage_binding_method``, is emitted per sub-solve by :func:`run`.
+    """
+    from flextool.engine.preprocess.emit import _arc_unions as _arc
+    from flextool.engine.preprocess.emit import _calc_params as _calc
+    from flextool.engine.preprocess.emit import _dispatchers as _disp
+    from flextool.engine.preprocess.emit import _leaf_sets as _leaf
+    from flextool.engine.preprocess.emit import _mid_sets as _mid
+
+    _leaf.emit_period_param_sets(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_invest_method_sets(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_co2_method_sets(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_optional_yes(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_node_inflow_method(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_node_storage_nested_method(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_group_entity(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_process_delayed__duration(input_dir, solve_data_dir, provider=provider)
+    _calc.emit_process_method_projections(input_dir, provider=provider)
+    _calc.emit_process_arc_method_joins(input_dir, provider=provider)
+    _calc.emit_process_profile_method_joins(input_dir, provider=provider)
+    _mid.emit_reserve_partitions(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
+    # emit_period_solve reads the solve_data outputs of emit_simple_setof_projections.
+    _leaf.emit_period_solve(solve_data_dir, provider=provider)
+    _leaf.emit_time_set(input_dir, solve_data_dir, provider=provider)
+    _leaf.emit_enable_optional_outputs(solve_data_dir, provider=provider)
+    _mid.emit_invest_total_sets(input_dir, solve_data_dir, provider=provider)
+    _mid.emit_ci_ladder_cumulative(input_dir, solve_data_dir, provider=provider)
+    _disp.emit_process_arc_unions(input_dir, solve_data_dir, provider=provider)
+    _arc.emit_param_in_use_sets(input_dir, solve_data_dir, provider=provider)

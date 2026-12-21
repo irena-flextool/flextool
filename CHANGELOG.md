@@ -173,6 +173,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   node blocks, inflation factors that a later step replaced, about 60 per-solve sets and input tables), so the
   `solve_data/` folder of a `--csv-dump` run has fewer files, and `solve_data/period_capacity.csv` (always
   header-only) is no longer written.  The model and the results do not change.
+- Runs with many solves or rolls are faster: preprocessing that depends only on the input data (the method and arc
+  sets, the existing capacity's replacement prices, the lifetime and coefficient readers) is done once per run, and
+  the inflow scaling once per solve instead of once per roll.  The model and the results do not change.
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
