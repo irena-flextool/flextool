@@ -82,8 +82,8 @@ def _stream_concat_parts(parts: list[Path], *, zero_fill: bool = True) -> pd.Dat
     all at once.
 
     The previous implementation built ``frames = [read_lean_parquet(p)
-    for p in parts]`` then ``pd.concat(frames).fillna(0.0)``.  On 72-roll
-    SouthAfrica that peaked at ~50 GB for ``v_flow`` alone — the Python
+    for p in parts]`` then ``pd.concat(frames).fillna(0.0)``.  On a 72-roll
+    national model that peaked at ~50 GB for ``v_flow`` alone — the Python
     list held every per-solve frame simultaneously, then ``pd.concat``
     produced a second dense copy of the union.
 
@@ -120,7 +120,7 @@ def _stream_concat_parts(parts: list[Path], *, zero_fill: bool = True) -> pd.Dat
                                              + pandas frame during
                                              column-by-column convert)
 
-    Concretely: the spec-cited 50 GB SouthAfrica peak (dominated by
+    Concretely: the 50 GB peak of that model (dominated by
     the N-frame list term) drops to roughly ``2 × F`` — the read-back
     floor.  When ``F ≈ N × per_part`` (parts share most columns) the
     win is ~halving peak; when parts share *no* columns (each part

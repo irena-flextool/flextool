@@ -398,8 +398,8 @@ def resolve_output_path(input_db_url, flextool_location, output_location, cwd,
        RELATIVE it is resolved against the file's repo anchor —
        ``file.resolve().parent.parent`` — the SAME anchor the legacy
        ``--flextool-location`` walk uses, so a ``templates/
-       project_folder.txt`` line of ``projects/Rivendell`` lands the
-       output at ``<repo>/projects/Rivendell``.
+       project_folder.txt`` line of ``projects/my_project`` lands the
+       output at ``<repo>/projects/my_project``.
 
        **A supplied ``--project-folder-file`` is a COMPLETE replacement
        for the legacy ``--flextool-location`` and therefore NEVER falls
@@ -484,8 +484,8 @@ def _read_project_folder_file(project_folder_file):
     line is returned verbatim; a RELATIVE line is resolved against the
     file's repo anchor (``file.resolve().parent.parent``, the same anchor
     the legacy ``--flextool-location`` walk uses), so a ``templates/
-    project_folder.txt`` line of ``projects/Rivendell`` maps to
-    ``<repo>/projects/Rivendell``.
+    project_folder.txt`` line of ``projects/my_project`` maps to
+    ``<repo>/projects/my_project``.
 
     Returns a :class:`~pathlib.Path` when the file's CONTENTS name a
     usable project folder, or ``None`` when the path arg is empty, the

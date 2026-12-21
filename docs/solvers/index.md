@@ -833,10 +833,12 @@ JSON result, CPLEX) or from its console log (COPT, Xpress; Gurobi when it
 writes a text result file). With COPT's log turned off (`Logging 0` or
 `LogToConsole 0`), or a text Gurobi result with `LogToConsole 0`, a finished
 solve cannot be told from one stopped by a limit, so the run stops and says
-so: keep the log on (the shipped option files do). Xpress: FlexTool knows
-only its time limit and an unfinished solve, from the console and the print
-solution; another Xpress limit with a solution is not told apart (FlexTool's
-Xpress driver solves LPs only).
+so: keep the log on (the shipped option files do). Xpress: for an LP FlexTool
+knows its time limit and an unfinished solve, from the console and the print
+solution; for a MIP it reads the log, which tells a finished search, an
+integer-infeasible or unbounded problem and the time (`MAXTIME`), node
+(`MAXNODE`) and solution-count (`MAXMIPSOL`) limits apart, and uses the
+solution only when the log shows an integer solution.
 
 FlexTool also stops a solver that has not finished well after its limit
 (after twice the limit plus 10 minutes), which only guards against a solver

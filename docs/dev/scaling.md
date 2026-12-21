@@ -33,7 +33,7 @@ Both readouts (the Layer 1 ranges and the Layer 2 magnitude buckets)
 are **memory-bounded**. Rather than materialise the whole coefficient
 product just to read a statistic, they walk the constraint / column
 spine in fixed row-batches — only one batch's coefficients are ever
-held in memory at once. On the large RETO-Africa DES scenario this cuts
+held in memory at once. On a large continental-scale scenario this cuts
 the autoscale peak working set roughly in half. There is no longer a
 size cap that skips very large families: every family's coefficients are
 read and folded into the scaling decision, so no family is silently
@@ -206,9 +206,9 @@ The autoscaler is a numerical tool, not a model fixer. Some things it
   run.  The guard reads the LP as built: a later roll of a rolling solve
   is rechecked, but a solve that reuses an already built LP (warm reuse)
   is not.
-- **Help when the Rivendell guard fires.** Layer 2 has a guard that
+- **Help when the mixed-magnitude guard fires.** Layer 2 has a guard that
   refuses to over-shrink columns carrying mixed-magnitude coefficients
-  on a single row (the *Rivendell case*). When the guard activates,
+  on a single row. When the guard activates,
   Layer 2 leaves those columns alone — the YAML records that the
   scaler was clamped.
 
