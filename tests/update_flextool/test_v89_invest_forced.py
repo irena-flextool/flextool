@@ -1,13 +1,16 @@
 """Data version 89 (FlexTool 4.8.1): ``storage.invest_forced`` removed, its values moved to ``invest_min_period`` and
 ``invest_max_period``.
 
-One database at 88 (alternatives A, B):
+One database at 88 (alternatives A, B; scenarios S = [A, B] and SA = [A], lowest rank first):
 
 * storage s1 invest_forced 5 [A]                                        → min 5, max 5 in A
 * storage s2 invest_forced {p1: 3, p2: 4} [A], invest_max_period 10 [A] → min the map, max 10 kept; the notice names s2
 * storage s3 invest_forced 7 [B], invest_min_period 1 [A]               → min 7 and max 7 in B; min 1 in A stays
-  (another alternative: the scenario ranking decides, nothing to report)
+  (A ranks below B in S, so S reads 7 and 7: nothing to report)
 * storage s4 invest_max_period 2 [A], no invest_forced                  → unchanged
+* storage s5 invest_forced 5 [A], invest_max_period 3 [B]               → nothing moved: S would read min 5 (A) and
+  max 3 (B), a contradiction; before, S read max 3 and no min (invest_forced was read by nothing).  The notice names
+  s5 [A], S and B; max 3 in B stays
 
 After the step no ``invest_forced`` definition is left; a second run changes nothing.
 
@@ -38,7 +41,11 @@ _VALUES = (
     ("s3", "invest_forced", "B", 7.0),
     ("s3", "invest_min_period", "A", 1.0),
     ("s4", "invest_max_period", "A", 2.0),
+    ("s5", "invest_forced", "A", 5.0),
+    ("s5", "invest_max_period", "B", 3.0),
 )
+#: ``{scenario: [alternative, ...]}`` lowest rank first.
+_SCENARIOS = {"S": ["A", "B"], "SA": ["A"]}
 #: The description a user wrote for ``group.transfer_method`` before the upgrade.
 _EDITED = "My own note on the transfer method."
 
@@ -57,6 +64,10 @@ def v88_url(tmp_path_factory) -> str:
     with open_database_mapping(url) as db:
         for alt in ("A", "B"):
             db.add_item("alternative", name=alt)
+        for scenario, alts in _SCENARIOS.items():
+            db.add_item("scenario", name=scenario)
+            for rank, alt in enumerate(alts, start=1):
+                db.add_item("scenario_alternative", scenario_name=scenario, alternative_name=alt, rank=rank)
         for storage in sorted({s for s, *_ in _VALUES}):
             db.add_item("entity", entity_class_name="storage", name=storage)
         for storage, name, alt, value in _VALUES:
@@ -100,6 +111,7 @@ def test_invest_forced_moves_to_the_period_limits(migrated) -> None:
             ("s3", "invest_min_period", "B"): 7.0,
             ("s3", "invest_max_period", "B"): 7.0,
             ("s4", "invest_max_period", "A"): 2.0,
+            ("s5", "invest_max_period", "B"): 3.0,
         }
         assert not db.get_item("parameter_definition", entity_class_name="storage", name="invest_forced")
         version = db.get_item("parameter_definition", entity_class_name="model", name="version")
@@ -114,6 +126,10 @@ def test_notice_names_each_moved_storage_and_the_kept_limit(migrated) -> None:
             "  storage s1 [A]\n"
             "  storage s2 [A]: its invest_max_period kept\n"
             "  storage s3 [B]\n") in printed
+    assert ("v89: storage invest_forced is removed; these values are not moved to invest_min_period and "
+            "invest_max_period, because a higher alternative sets one of the two in these scenarios (the moved "
+            "value would pair with that limit); set the limits yourself where the value should apply:\n"
+            "  storage s5 [A]: scenario S takes invest_max_period from B\n") in printed
 
 
 def test_step_is_idempotent(migrated) -> None:

@@ -6,8 +6,9 @@ builder of ``tests/update_flextool/_raw_seed.py`` (entities and values dropped),
 ``initialize_database``, a canonical examples JSON cut to its definitions first.  Each one is migrated as it is and
 with data: a shipped ``.sqlite`` with its own example data kept (nothing opens it before the migration, as for a
 user's file), a JSON source with the synthetic seed data of ``seed_data`` in ``tests/update_flextool/_rerun.py``
-(and ``Base`` where it has none).  Sources that are the same git
-blob in several tags are run once.
+(and ``Base`` where it has none) and the seeds of ``tests/update_flextool/_scenario_seeds.py`` valid at its version (a
+lower alternative overridden by a higher one, read by scenarios without ``Base``).  Sources that are the same git
+blob in several tags are run once; :data:`EXCLUDED_BLOBS` are skipped with their reason.
 
 Reported per source: an error; *drift*, the differences between the one-shot migration and the step-by-step one;
 the ``_already_applied`` records of both (a clean migration has none); the definitions whose description at the
@@ -50,6 +51,12 @@ EXAMPLES_JSON = "flextool/textual_templates/canonical_databases/templates_exampl
 MASTER_JSON = "version/flextool_template_master.json"
 EXAMPLES_SQLITE = "templates/examples.sqlite"
 INIT_SQLITE = "Init.sqlite"
+#: Shipped sources the sweep skips, by git blob id: ``{blob: reason}``.
+EXCLUDED_BLOBS = {
+    "8a0523a9a3b7f6cd930cd1ff961af0c1fff40736": "templates/examples.sqlite of v3.24.0 and v3.25.0 is stamped 25 but "
+                                                "has the content of data version 35 and later (a defect of that "
+                                                "release file; the migration does not special-case it)",
+}
 #: Data sections of a canonical examples JSON: dropped, so that only the definitions are migrated.
 EXAMPLES_DATA_KEYS = ("entities", "entity_alternatives", "parameter_values", "entity_groups", "entity_metadata",
                       "parameter_value_metadata")
@@ -178,6 +185,7 @@ def run_source(job: tuple) -> dict:
 
     from tests.update_flextool._rerun import (already_applied_records, copy_db, diff, migrate, seed_data, snapshot,
                                               url_of, version_of)
+    from tests.update_flextool._scenario_seeds import add_scenario_seeds
 
     result = {"tag": tag, "tags": list(tags), "kind": source.kind, "path": source.path, "with_data": with_data}
     with tempfile.TemporaryDirectory() as work:
@@ -189,6 +197,7 @@ def run_source(job: tuple) -> dict:
                 with open_database_mapping(url_of(seed)) as db:
                     has_base = bool(db.get_item("alternative", name="Base"))
                 seed_data(seed, base=not has_base)
+                result["scenario_seeds"] = add_scenario_seeds(seed)
             one_shot = copy_db(seed, folder / "one_shot.sqlite")
             started = time.perf_counter()
             with already_applied_records() as records:
@@ -263,6 +272,10 @@ def main(argv: list[str] | None = None) -> int:
     for tag in tags:
         for source, blob in tag_sources(tag):
             by_blob[(source, blob)].append(tag)
+    for (source, blob), tags_of in list(by_blob.items()):
+        if blob in EXCLUDED_BLOBS:
+            print(f"skipped {source.path} of {', '.join(tags_of)}: {EXCLUDED_BLOBS[blob]}", flush=True)
+            del by_blob[(source, blob)]
     jobs = [(tuple(tags_of), source, with_data, args.triangle) for (source, _blob), tags_of in by_blob.items()
             for with_data in (False, True)]
     print(f"{len(tags)} release tags, {len(by_blob)} distinct sources, {len(jobs)} migrations", flush=True)

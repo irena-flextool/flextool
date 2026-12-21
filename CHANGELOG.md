@@ -3,7 +3,8 @@
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
 value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
 `invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
-the upgrade prints each storage it changed.  Without `invest_forced` values a database solves the same model.  The
+where a scenario takes one of the two from a higher alternative, the value is not moved (the two limits would
+contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database solves the same model.  The
 upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node` and `group.transfer_method`
 (where they are the shipped text) to state the DC power-flow input checks below.
 
@@ -172,6 +173,16 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   (`docs/excel_interface.md`).  An export that Excel could not open (a dropdown list over 255 characters, a sheet
   over 1 048 576 rows or 16 384 columns), or that would lose a null or empty commodity price ladder, stops with a
   message naming the sheet or the value.
+- Upgrading an older database keeps what each scenario read where a value set in one alternative is overridden in
+  a higher one.  An explicit `has_capacity_margin` no (data versions 56–64) becomes `capacity_margin_method` none;
+  before, it was dropped and a lower alternative's yes switched the capacity margin on.  `flow_aggregator` and
+  `output_flowGroup_indicators` (data versions 42–57) are combined along each scenario's alternatives into
+  `flowGroup.flow_aggregator` (before: per alternative, so a higher no or a single flag lost to the lower one).  A
+  `separate_dispatch` solve (FlexTool 4.7, data version 84) whose `solve_mode` comes from a higher alternative
+  becomes the market design in that scenario too, and its stages get `single_solve` where the scenario had no
+  `solve_mode`; before, it became a deterministic solve that ignored its forecasts while the upgrade printed
+  "Results are the same".  Where one alternative cannot give every scenario its old value, the upgrade names the
+  scenarios.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

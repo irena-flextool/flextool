@@ -3,8 +3,11 @@ this much new storage capacity in a period but no part of the model read it.  On
 :func:`_migrate_v89_schema_batch`: each value of ``invest_forced`` (a constant or a period map, as stored) is written
 to ``invest_min_period`` and ``invest_max_period`` of the same storage and alternative, which say the same thing
 (the storage's ``invest_method`` needs period limits for them to apply).  Where that alternative already has a value
-of one of the two, the value there is kept and a printed notice names the storage.  Then the definition is removed
-with its values.  The descriptions of ``connection.reactance``, ``group.reference_node`` and ``group.transfer_method``
+of one of the two, the value there is kept and a printed notice names the storage.  Where a scenario holding the
+alternative takes one of the two from an alternative ranked above it, the pair would mix the moved value with that
+limit (a higher maximum below the moved minimum stops the run): nothing is moved for that storage and alternative, and
+the notice names the scenarios and the alternatives (``invest_forced`` was read by nothing, so those scenarios keep
+their results).  Then the definition is removed with its values.  The descriptions of ``connection.reactance``, ``group.reference_node`` and ``group.transfer_method``
 state the DC power-flow input checks (:data:`V89_TEXTS`).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
@@ -13,6 +16,9 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _remove_items_bounded,
     _replace_text_pairs,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
 
 #: The removed definition and the definitions that take its value.
@@ -65,16 +71,25 @@ def _v89_invest_forced(db) -> None:
     if pdef is None:
         return
     targets = [t for t in V89_TARGETS if _pdef_or_none(db, cls, t) is not None]
-    taken = {target: {(tuple(pv["entity_byname"]), pv["alternative_name"])
-                      for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=target)}
-             for target in targets}
+    held: dict[str, dict[tuple, set[str]]] = {target: {} for target in targets}
+    for target in targets:
+        for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=target):
+            held[target].setdefault(tuple(pv["entity_byname"]), set()).add(pv["alternative_name"])
+    scenarios = scenario_alternatives(db)
     moved: list[str] = []
+    not_moved: list[str] = []
     for pv in sorted(db.find_parameter_values(entity_class_name=cls, parameter_definition_name=name),
                      key=lambda pv: (pv["entity_byname"], pv["alternative_name"])):
         key = (tuple(pv["entity_byname"]), pv["alternative_name"])
+        above = _v89_limits_above(key, held, scenarios)
+        if above:
+            not_moved.append(f"  storage {'/'.join(key[0])} [{key[1]}]: " + "; ".join(
+                f"{scenarios_text(scens)} {'takes' if len(scens) == 1 else 'take'} {target} from {alt}"
+                for (target, alt), scens in above.items()))
+            continue
         notes = []
         for target in targets:
-            if key in taken[target]:
+            if key[1] in held[target].get(key[0], ()):
                 notes.append(f"its {target} kept")
                 continue
             db.add_parameter_value(entity_class_name=cls, entity_byname=key[0], parameter_definition_name=target,
@@ -86,7 +101,29 @@ def _v89_invest_forced(db) -> None:
               "except where the same alternative already had a value there, which is kept:")
         for line in moved:
             print(line)
+    if not_moved:
+        print("v89: storage invest_forced is removed; these values are not moved to invest_min_period and "
+              "invest_max_period, because a higher alternative sets one of the two in these scenarios (the moved "
+              "value would pair with that limit); set the limits yourself where the value should apply:")
+        for line in not_moved:
+            print(line)
     _remove_items_bounded(db, "parameter_definition", [pdef["id"]], "v89: removed storage.invest_forced")
+
+
+def _v89_limits_above(key: tuple, held: dict, scenarios: dict) -> dict[tuple[str, str], list[str]]:
+    """``{(target, alternative): [scenario, ...]}``: the scenarios holding the alternative of *key* ``(storage byname,
+    alternative)`` that take a target of *held* ``{target: {byname: {alternative, ...}}}`` from an alternative ranked
+    above it.  Pure."""
+    byname, alternative = key
+    out: dict[tuple[str, str], list[str]] = {}
+    for scenario, alts in sorted(scenarios.items()):
+        if alternative not in alts:
+            continue
+        for target, by_entity in held.items():
+            winner = winning_alternative(alts, by_entity.get(byname, ()))
+            if winner is not None and alts.index(winner) > alts.index(alternative):
+                out.setdefault((target, winner), []).append(scenario)
+    return out
 
 
 def _migrate_v89_schema_batch(db) -> None:

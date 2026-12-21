@@ -1001,6 +1001,8 @@
  "tests/update_flextool/test_repair_early_examples.py": 60.0,
  "tests/update_flextool/test_rerun_convergence.py": 424.5,
  "tests/update_flextool/test_run_migrate_flag.py": 39.9,
+ "tests/update_flextool/test_scenario_ranked_steps.py": 45.0,
+ "tests/update_flextool/test_scenario_write_plan.py": 2.0,
  "tests/update_flextool/test_settings_param_sync.py": 3.0,
  "tests/update_flextool/test_stale_generated_dbs.py": 4.0,
  "tests/update_flextool/test_v56_ensure_base.py": 115.1,
