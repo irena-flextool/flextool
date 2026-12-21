@@ -53,8 +53,8 @@ EXAMPLES_SQLITE = "templates/examples.sqlite"
 INIT_SQLITE = "Init.sqlite"
 #: Shipped sources the sweep skips, by git blob id: ``{blob: reason}``.
 EXCLUDED_BLOBS = {
-    "8a0523a9a3b7f6cd930cd1ff961af0c1fff40736": "templates/examples.sqlite of v3.24.0 and v3.25.0 is stamped 25 but "
-                                                "has the content of data version 35 and later (a defect of that "
+    "8a0523a9a3b7f6cd930cd1ff961af0c1fff40736": "templates/examples.sqlite shipped by v3.24.0 - v3.30.0 is stamped 25 "
+                                                "but has the content of data version 35 and later (a defect of that "
                                                 "release file; the migration does not special-case it)",
 }
 #: Data sections of a canonical examples JSON: dropped, so that only the definitions are migrated.

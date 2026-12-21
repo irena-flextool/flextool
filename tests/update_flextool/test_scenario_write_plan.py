@@ -4,6 +4,7 @@ alternative with a row wins.  Expected values by hand from that rule."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.update_flextool.db_migration.v88_separate_dispatch import plan_design_modes
 from flextool.update_flextool.db_migration.common import (
     add_floor_alternative,
     plan_scenario_writes,
@@ -59,3 +60,14 @@ def test_the_floor_goes_below_every_scenario_once(tmp_path) -> None:
         ranks = {(sa["scenario_name"], sa["alternative_name"]): sa["rank"] for sa in db.get_items("scenario_alternative")}
         assert ranks == {("S1", "a"): 1, ("S1", "b"): 2, ("S1", "floor"): 0, ("S2", "b"): 3, ("S2", "floor"): 2}
         assert scenario_alternatives(db) == {"S1": ["floor", "a", "b"], "S2": ["floor", "b"], "S3": []}
+
+
+def test_v88_stages_keep_their_rolling_where_another_method_runs_the_design() -> None:
+    """Solve with solve_mode rolling_window in X, separate_dispatch in A, within_solve in Z; S1 = [A], S3 = [X, A, Z].
+    S1 is a design scenario without solve_mode: its stages ask for single_solve in A.  S3 takes its method from Z but
+    reads A's market_design, so it runs the stages, which read X's rolling_window: single_solve in A would change
+    that, so it is not written and S1 is named."""
+    design, stages = plan_design_modes({"A": "separate_dispatch", "Z": "within_solve"}, {"X": "rolling_window"},
+                                       ["A"], {"S1": ["A"], "S3": ["X", "A", "Z"]})
+    assert design.writes == {} and design.unmet == {}
+    assert stages.writes == {} and stages.unmet == {"S1": ("A", "single_solve")}

@@ -981,9 +981,9 @@ def _v58_flow_aggregator_plan(aggregator: dict, indicators: dict, scenarios: dic
 
     In each scenario the two flags resolve along the ranking (no row: ``no``) and give the enum, written in the
     higher-ranked of the two winning alternatives; ``none`` too (an explicit ``no`` overrides a lower ``yes``).  An
-    alternative that decides no scenario gets the enum of its own flags (as a database without scenarios reads it);
-    where scenarios need different values in one alternative it keeps its own and those scenarios are unmet
-    (:func:`~.common.plan_scenario_writes`)."""
+    alternative that decides no scenario gets the enum of its own flags; where scenarios need different values in one
+    alternative it keeps its own and those scenarios are unmet (:func:`~.common.plan_scenario_writes`).  A database
+    without scenarios is read as one scenario of all its alternatives (:func:`~.common.scenario_alternatives`)."""
     def enum(agg, ind) -> str:
         return _V58_ENUM_FROM_BOOLS.get((agg, ind), "none")
 

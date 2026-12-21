@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from spinedb_api import Array, Map, to_database
+from spinedb_api import Array, Map, from_database, to_database
 
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from tests.update_flextool._rerun import url_of, version_of
+from tests.update_flextool._rerun import url_of
 
 #: The overridden alternative and the overriding one.
 LO, HI = "lo", "hi"
@@ -96,8 +96,11 @@ STEP_SEEDS = {
 def add_scenario_seeds(path: Path) -> list[int]:
     """Add to the database file *path* the seeds of :data:`STEP_SEEDS` whose window holds its data version and that it
     does not have yet, with the alternatives and scenarios of :data:`SCENARIOS` (added once); returns their steps."""
-    version = int(version_of(path))
     with open_database_mapping(url_of(path)) as db:
+        stamp = db.get_item("parameter_definition", entity_class_name="model", name="version")
+        if not stamp or stamp["default_value"] is None:
+            return []  # no data version (the oldest templates): no seed applies
+        version = int(from_database(stamp["default_value"], stamp["default_type"]))
         steps = [step for step, (first, last, _seed, (cls, name)) in STEP_SEEDS.items()
                  if first <= version <= last and not db.get_item("entity", entity_class_name=cls, name=name)]
         if not steps:

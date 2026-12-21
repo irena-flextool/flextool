@@ -46,6 +46,7 @@ from flextool.update_flextool.db_migration.common import (
     scenario_alternatives,
     scenarios_text,
     winning_alternative,
+    winning_value,
 )
 from flextool.update_flextool.db_migration.v83 import (
     V83_SEPARATE_DISPATCH_MARKER,
@@ -219,17 +220,20 @@ def plan_design_modes(methods: dict, modes: dict, alternatives: list[str], scena
     *alternatives*; where a design scenario takes ``solve_mode`` from an alternative above them, that alternative is
     asked for ``market_design`` as well (a write that would change a scenario without the design is dropped).  The
     stages copy the solve's ``solve_mode`` rows; a design scenario without one asks for ``single_solve`` in its method's
-    alternative (a stage without ``solve_mode`` rolls), other scenarios do not run the stages.  A solve without any
-    ``solve_mode`` row gets ``single_solve`` in every alternative of *alternatives*, as a database without scenarios
-    reads it.  Returns ``(design plan, stage plan)`` (:class:`~.common.ScenarioWritePlan`)."""
+    alternative (a stage without ``solve_mode`` rolls); a scenario that reads ``market_design`` on the planned rows
+    without being a design scenario (another method wins over the design's alternative there) runs the stages too and
+    keeps their ``solve_mode``; the other scenarios do not run them.  A solve without any ``solve_mode`` row gets
+    ``single_solve`` in every alternative of *alternatives*.  Returns ``(design plan, stage plan)``
+    (:class:`~.common.ScenarioWritePlan`)."""
     design = {s: m for s, alts in scenarios.items() if (m := winning_alternative(alts, methods)) in alternatives}
     after = {**modes, **{alternative: "market_design" for alternative in alternatives}}
     design_plan = plan_scenario_writes(
         scenarios, {s: (winning_alternative(scenarios[s], after), "market_design") for s in design}, current=after)
+    planned = {**after, **design_plan.writes}
     stage_plan = plan_scenario_writes(
         scenarios, {s: (m, "single_solve") for s, m in design.items()
                     if winning_alternative(scenarios[s], modes) is None},
-        current=modes, ignored=set(scenarios) - set(design),
+        current=modes, ignored={s for s, alts in scenarios.items() if winning_value(alts, planned) != "market_design"},
         fallback=None if modes else {alternative: "single_solve" for alternative in alternatives})
     return design_plan, stage_plan
 
