@@ -355,10 +355,12 @@ def emit_per_solve_sets(
                  ("commodity", "node", "period", "tier"),
                  list(union4.keys()))
 
-    proc_online = frozenset(
+    # The online processes in their process_online row order (not a set's hash order): the frame's rows are the
+    # same in every process.
+    proc_online = list(dict.fromkeys(
         v for v in _read_csv(solve_data_dir / "process_online.csv",
                              ["process"], provider=provider)["process"].to_list() if v
-    )
+    ))
     # Online variables live on every step of the solve, like the flows they bound (a unit or connection in a
     # coarse new_stepduration group too: membership has no effect on time resolution).
     su_df = _read_csv(solve_data_dir / "steps_in_use.csv",
