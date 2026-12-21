@@ -33,7 +33,8 @@ from flextool.engine.input._solve_state import CommissioningLagError
 # Numeric period labels so an Int64 commission key string-matches the
 # Enum labels while casting to null against the Enum.
 PERIODS = ["1", "2", "3", "4"]
-YEARS = [0.0, 5.0, 8.0, 20.0]
+# The periods start at 0, 5, 8 and 20 years.
+YEARS_REPRESENTED = [5.0, 3.0, 12.0, 1.0]
 D_ENUM = pl.Enum(PERIODS)
 
 
@@ -58,10 +59,10 @@ class _StubSource:
 
 def _source() -> _StubSource:
     return _StubSource({
-        ("solve", "years_from_start"): pl.DataFrame({
+        ("solve", "years_represented"): pl.DataFrame({
             "name": ["s"] * len(PERIODS),
             "period": PERIODS,
-            "value": YEARS,
+            "value": YEARS_REPRESENTED,
         }),
     })
 
