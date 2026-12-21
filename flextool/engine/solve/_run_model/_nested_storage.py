@@ -5,6 +5,7 @@ from __future__ import annotations
 import polars as pl
 from flextool.engine.solve import _carry_routing
 
+from flextool.engine.solve._run_model._rolling_storage import _path_steps
 from flextool.engine.solve._run_model._storage_frames import (
     _MODULE_LOGGER,
     _RollingStorage,
@@ -514,12 +515,19 @@ def _later_period_starts(*, lower: dict, upper: list, parent_handoff, provider, 
     anchor = {str(b): str(p) for p, b in period_branch or () if b != p}
     rows: list = []
     periods = [(p, steps) for p, steps in lower.items() if steps]
+    if not periods:
+        return []
+    first_base = anchor.get(str(periods[0][0]), str(periods[0][0]))
     for period, steps in periods[1:]:
         base = anchor.get(str(period), str(period))
         full = complete_active_time_list.get(base) or []
-        if base not in handed or not full or str(full[0].timestep) != str(steps[0].timestep):
+        # The roll's first period (also its forecast branch periods, when a fan opens at the roll's first step)
+        # starts from the carry or its own wrap (_borrow_upper_start, _rolling_storage._scope_rows).
+        if base == first_base or base not in handed or not full or str(full[0].timestep) != str(steps[0].timestep):
             continue
-        if str(full[-1].timestep) in {str(s.timestep) for s in steps}:
+        # The roll holds the period to its last step (on its path through a split realization roll): it keeps
+        # its cycle.
+        if str(full[-1].timestep) in {str(t) for t in _path_steps(lower, period_branch or [], period)}:
             continue
         at = time_index.position(str(period), str(steps[0].timestep))
         if at is None:

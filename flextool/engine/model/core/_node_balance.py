@@ -50,8 +50,10 @@ def _eq_node_balance(b: _Build) -> None:
     #   h = Δt·ln(1 + self_discharge_loss[n,d,t]),  α = h/(1 − e^{−h}) − 1,  β = 1 − h/(e^{h} − 1)
     #   S⁻ = the state the step starts from: v_state[n,d′,t⁻] by the binding method, v_state_rp_start at a
     #        representative block's first step, the fix_start start state / the roll carry at an open chain's
-    #        first step, v_state[n,d,t] where the chain is open with neither
-    #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves)
+    #        first step, the upper plan's start of a later period of a roll (period_start_first), v_state[n,d,t]
+    #        where the chain is open with neither
+    #   + start terms of open-start nodes (fix_start in the first solve, the roll carry in continuation solves) and
+    #     of a later period of a roll that starts from the upper plan (_period_start_terms)
     #   + (B[n,d] − B_prev[n])·(1 − β[n,d,t])   at the seams of a max holding time (_storage_holding.seam_terms)
     #   = −inflow[n,d,t]
     #   ∀ (n,d,t) ∈ nodeBalance_dt, n ∉ nodeStateBlock ∪ nodeCoarse;   Δt = step_duration[d,t]

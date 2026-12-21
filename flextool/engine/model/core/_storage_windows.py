@@ -5,8 +5,9 @@ The windows are :mod:`flextool.engine.model._windows` (user docs: reference/stor
 window starts from, S⁻, is the state before the window's first step f, as the storage balance sees it
 (:func:`start_sources`): the state of the step f continues from (``_self_discharge.state_links``: the previous
 step, or the wrap of a cyclic binding method), ``v_state_rp_start`` at a representative block's first step, the
-carried state (``p_roll_continue_state``) or the fix_start energy at the solve's first step, or the state of f
-itself at an open first step (no state change there).  A window that began in an earlier solve (a roll, a solve
+carried state (``p_roll_continue_state``) or the fix_start energy at the solve's first step, the upper plan's
+start of a later period of a roll (``_self_discharge.period_start_first``) at that period's first step, or the state
+of f itself at an open first step (no state change there).  A window that began in an earlier solve (a roll, a solve
 of a chain) starts from the state that solve handed over (``FlexData.window_start_state``, a point of the realized timeline
 read through the ends the solve continues from, ``solve._realized_windows``; ``window_start_handoff`` is the
 producer).
@@ -334,6 +335,8 @@ def _eq_storage_balance_window(b: _Build) -> None:
     #     v_state_rp_start[n,d,f] at a representative block's first step, v_state[n,d,f] at an open first step;
     #     the carried state roll_continue_state[n] / the fix_start energy storage_state_start[n]·(existing[n,d] +
     #     invested·su − retired·su) at the solve's first step (constants and capacity terms, MWh);
+    #     the upper plan's start period_start[n,d] (MWh) at the first step of a later period of a roll
+    #     (_self_discharge.period_start_first);
     #     the carried window start (window_start_state, MWh) when w began in an earlier solve;
     #     + B[n,d_f] − B_prev[n] where f is a max holding time's seam (the first step of a period whose state continues
     #     from another period, as in nodeBalance_eq: _storage_holding.seam_terms)

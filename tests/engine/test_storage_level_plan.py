@@ -508,3 +508,32 @@ def test_follow_price_of_a_forecast_branch():
     target = pl.DataFrame({"n": ["S", "S"], "d": ["p1", "p1_b"], "t": ["t0030", "t0030"], "value": [90.0, 90.0]})
     price = _follow_price(SimpleNamespace(d=d, solve_name="disp"), target)
     assert dict(zip(price["d"].to_list(), price["value"].to_list())) == {"p1": 50.0, "p1_b": 50.0}
+
+
+def test_later_period_rows_skip_the_first_period_and_a_period_held_whole(monkeypatch):
+    """Which periods of a roll get a ``period_start`` row (``_later_period_starts``), on stub inputs: p2 begins in
+    the roll and its last step is beyond the horizon: a row at the plan's start (stub 120).  Not: the forecast branch
+    periods of the roll's first period (a fan at the roll's first step; they continue from the carry), an unhanded
+    period, and a period whose path through a split realization roll (label p4, branch p4_f) reaches its last step.
+    """
+    from types import SimpleNamespace as NS
+
+    from flextool.engine.solve._run_model import _nested_storage as ns
+
+    def steps(*names):
+        return [NS(timestep=n) for n in names]
+
+    monkeypatch.setattr(ns, "_restart_nodes", lambda *_a: {"s"})
+    monkeypatch.setattr(ns, "_node_methods", lambda *_a: {"s": "bind_within_period"})
+    monkeypatch.setattr(ns, "plan_nodes", lambda _h: {"s"})
+    monkeypatch.setattr(ns, "_upper_restart_level", lambda **_k: 120.0)
+    time_index = NS(position=lambda period, step: (period, step))
+    complete = {"p1": steps("a1", "a2", "a3"), "p2": steps("b1", "b2", "b3"), "p3": steps("c1", "c2"),
+                "p4": steps("d1", "d2", "d3")}
+    lower = {"p1_f1": steps("a1"), "p1_f2": steps("a1"), "p2": steps("b1", "b2"), "p3": steps("c1"),
+             "p4": steps("d1"), "p4_f": steps("d2", "d3")}
+    branch = [("p1", "p1_f1"), ("p1", "p1_f2"), ("p4", "p4_f")]
+    rows = ns._later_period_starts(lower=lower, upper=[], parent_handoff=None, provider=None,
+                                   time_index=time_index, store=None, period_branch=branch,
+                                   complete_active_time_list=complete, handed=frozenset({"p1", "p2", "p4"}))
+    assert rows == [("s", "period_start", 120.0, "p2")]
