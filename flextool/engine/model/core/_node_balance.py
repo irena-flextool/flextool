@@ -582,9 +582,9 @@ def _eq_storage_usage_fix(b: _Build) -> None:
     # the solve instance to the horizon end, each window pro rata to its hours
     # in that span, less the usage the instance's earlier rolls realised in the
     # period — so a rolling lower level uses at most what the upper planned.
-    # The section term exists for min_load_efficiency units only.  The
-    # process sink/source coefficient ratio is not applied (nor in the
-    # source-side variable cost); it is 1 in every current dataset.
+    # The section term exists for min_load_efficiency units only.  On a direct
+    # unit slope and section carry the unit's sink/source conversion_flow_coeff
+    # ratio (k_sink/k_src, 1/k_src), as in nodeBalance_eq.
     nodes = d.n_fix_storage_usage.select("n")
 
     def _arcs_at_node(arcs: pl.DataFrame, side: str) -> pl.DataFrame:

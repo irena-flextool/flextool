@@ -27,14 +27,16 @@ Cluster D fields (per
   ``realized_periods ∪ stochastic_branches ∪ invest_periods ∪
   plans_to_lower_solve_periods``.
 * ``dd_same_scenario`` — (d, d_other) scenario-lineage pairs: some
-  scenario leaf-path contains both periods (recourse plan §6b
-  Slice A; ``specs/sliceA_lineage_frames_design.md`` §2.2).
-  All-pairs over ``period_in_use`` for deterministic solves.
-  Consumed by nothing until Slice B.
-* ``pd_non_anticipativity`` — (d, b) period pairs whose INVEST
-  decisions must be tied when the ``non_anticipativity_invest_p/n``
-  families land (Slice E).  Provably empty for every currently
-  constructible solve (design §2.3).
+  scenario leaf-path contains both periods.  All-pairs over
+  ``period_in_use`` for deterministic solves.  The NPV window walks of
+  a recourse fan read the pairs on demand (``dd_same_scenario_df``,
+  ``annuity_window_lineage_df``); the FlexData field is not read.
+* ``d_leaf`` — the leaf period of each scenario path; keys the
+  per-path total caps (investment, CO2, commodity ladder) and the cost
+  outputs.
+* ``pd_non_anticipativity`` — (d, b) period pairs whose investment
+  decisions are tied under ``investments_after_reveal_period``
+  (``model/_non_anticipativity.py``).
 
 All helpers are lazy ``pl.LazyFrame`` chains; the public
 ``apply_branch_cluster`` entry collects once per emitted Param.

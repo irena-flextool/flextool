@@ -122,22 +122,26 @@ def run(
     """Populate *provider* with the canonical ``input/`` + derivation
     frames produced from the Spine database.
 
+    Runs once per run, before the first solve; the per-solve work is
+    :mod:`flextool.engine.preprocess.emit._solve_time`.
+
     Pipeline
     --------
 
-    1. **SpineDBBackend spec loops** — three loops over the canonical
-       spec lists (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``,
-       ``_PARAMETER_SPECS``) materialise ~120 EAV frames into the
-       Provider under their canonical ``input/<stem>`` key.
-    2. **Validators** (timeline timestep duration, ladder methods,
-       capacity margin storage exclusion, group output memberships).
-    3. **DB-driven derivations** (DC power flow, process method,
-       commodity ladder cumulative + annual + sets).
-    4. **Native preprocessing emitters** — the dozen modules under
-       :mod:`flextool.engine._emit_*` that produce the
-       ``solve_data/*.csv`` artefacts the cascade consumes pre-solve.
-       Each is invoked directly with ``provider=`` so its frames flow
-       into the Provider and disk emission is skipped.
+    1. **Spec loops and input checks** — the default-value and entity
+       spec loops (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their
+       frames under ``input/<stem>``; the checks of the user's data
+       (timeline durations, time-series and period keys, names, profile
+       links, basic sanity) run next and report together; then the
+       parameter spec loop (``_PARAMETER_SPECS``).
+    2. **DB-driven derivations** (DC power flow, process method, commodity
+       ladder cumulative + annual + sets), with the checks that need the
+       process method.
+    3. **Input-frame emitters** — the run's sets and the few frames only
+       the input derivation emits
+       (:mod:`flextool.engine.preprocess.emit`), each into the Provider.
+    4. **Remaining checks** that read the database (capacity margin
+       groups, group flags and memberships, units of measure).
 
     Parameters
     ----------
@@ -153,10 +157,9 @@ def run(
         Scenario filter applied to the DB mapping.  ``None`` runs
         without a filter.
     work_folder
-        Workdir for the (still-disk) batches that have not yet been
-        ported to Provider-only operation.  When ``None`` defaults to
-        :func:`pathlib.Path.cwd`.  Becomes optional in a later step
-        once every writer is Provider-only.
+        The run's work folder (the emitters' ``input`` and ``solve_data``
+        folders are under it).  When ``None`` defaults to
+        :func:`pathlib.Path.cwd`.
     """
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.input_derivation._specs import (

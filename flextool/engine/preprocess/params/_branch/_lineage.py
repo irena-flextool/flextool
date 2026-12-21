@@ -27,10 +27,13 @@ if TYPE_CHECKING:
 
 
 # ---------------------------------------------------------------------------
-# Scenario-lineage frames — Slice A of the recourse-investment plan
-# (``specs/recourse_investment_plan.md`` §6b; design
-# ``specs/sliceA_lineage_frames_design.md``).  Consumed by NOTHING at
-# HEAD — pure bookkeeping registered on FlexData for Slices B/D/E.
+# Scenario-lineage frames.  ``d_leaf`` keys the per-path total caps of the
+# model (investment, CO2, commodity ladder) and the cost outputs;
+# ``pd_non_anticipativity`` ties the investments under
+# ``investments_after_reveal_period``; the ``dd_same_scenario`` pairs filter
+# the NPV window walks of a recourse fan (built on demand through
+# :func:`dd_same_scenario_df`; the ``flex_data.dd_same_scenario`` field
+# itself is not read).
 # ---------------------------------------------------------------------------
 
 

@@ -87,10 +87,8 @@ Algorithm:
     :func:`._existing_salvage.existing_salvage`.
   * ``inflation_factor[d_all]``:
       - investment side → ``p_inflation_factor_investment_yearly[d_all]``.
-      - operations side (``ed_lifetime_fixed_cost`` only) →
+      - operations side (``ed_lifetime_fixed_cost`` and ``ed_lifetime_fixed_cost_divest``) →
         ``p_inflation_factor_operations_yearly[d_all]``.
-      - ``ed_lifetime_fixed_cost_divest`` is asymmetric and uses the
-        investment factor (mirrors flextool.mod L1651).
 
 The annuity formula and the discount-window walk are 1:1 ports of the
 flextool source; deviations are documented inline.

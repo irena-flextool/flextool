@@ -235,8 +235,8 @@ def _obj_variable_cost(b: _Build) -> Expr | None:
     #     period × time, stochastic time).
     # O&M cost on the input side of units with an efficiency, priced on the input energy (flow times
     # slope, plus the section input of min_load_efficiency units).  Added like the other O&M terms
-    # (GMPL subtracted it).  The sink/source coefficient ratio of the input is not applied (refactor
-    # bug 10).
+    # (GMPL subtracted it).  On a direct unit slope and section carry the unit's sink/source
+    # conversion_flow_coeff ratio (k_sink/k_src, 1/k_src), as in nodeBalance_eq.
     if (_has_rows(d.pssdt_varCost_eff_unit_source)
             and d.p_pdt_varCost_source is not None):
         flow_term = Where(v_flow * d.p_unitsize * d.p_slope,

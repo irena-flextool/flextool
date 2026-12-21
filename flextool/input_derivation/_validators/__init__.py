@@ -15,12 +15,8 @@ The validators live as their own package because:
 2. They are called from :func:`flextool.input_derivation.run` early
    enough that a hard failure surfaces before the cascade builds any
    frames against malformed input.
-3. They share the :func:`_get_commodity_price_methods` helper but are
-   otherwise unrelated to the EAV → tabular materialiser specs in
+3. They are unrelated to the EAV → tabular materialiser specs in
    :mod:`flextool.input_derivation._specs`.
-
-Pre-Step-2.5 these functions lived in the 2356-LOC ``input_writer.py``
-monolith; Step 2.5 item 6 extracted them here.
 
 Modules, by topic:
 

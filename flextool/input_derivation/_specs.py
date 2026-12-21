@@ -1,19 +1,19 @@
-"""Specification tables + validators for the SpineDB → Provider pipeline.
+"""Specification tables for the SpineDB → Provider pipeline.
 
 This module holds the canonical EAV → tabular materialiser
 specifications (``_ENTITY_SPECS``, ``_PARAMETER_SPECS``,
-``_DEFAULT_VALUES_SPECS``), the ``METHODS_MAPPING`` lookup, plus a
-handful of validators that gate :func:`flextool.input_derivation.run`.
+``_DEFAULT_VALUES_SPECS``) that :func:`flextool.input_derivation.run`
+loops over, and the ``METHODS_MAPPING`` lookup.
 
 Related modules:
 
 * :mod:`flextool.input_derivation` — the run-time entry point;
-* this module — declarative specs + validators;
+* :mod:`flextool.input_derivation._validators` — the input checks;
 * :mod:`flextool.spinedb_backend` — the EAV → polars materialisers
   (``SpineDBBackend.entities`` / ``parameter_values`` /
   ``parameter_defaults``);
-* :mod:`flextool.engine._emit_*` — the native polars writers
-  that consume the materialised frames and emit derived ``solve_data/``
+* :mod:`flextool.engine.preprocess.emit` — the polars writers that
+  consume the materialised frames and emit derived ``solve_data/``
   frames.
 """
 from __future__ import annotations
