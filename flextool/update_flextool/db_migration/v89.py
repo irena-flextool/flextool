@@ -4,14 +4,57 @@ this much new storage capacity in a period but no part of the model read it.  On
 to ``invest_min_period`` and ``invest_max_period`` of the same storage and alternative, which say the same thing
 (the storage's ``invest_method`` needs period limits for them to apply).  Where that alternative already has a value
 of one of the two, the value there is kept and a printed notice names the storage.  Then the definition is removed
-with its values.  The step is run by ``db_migration``."""
+with its values.  The descriptions of ``connection.reactance``, ``group.reference_node`` and ``group.transfer_method``
+state the DC power-flow input checks (:data:`V89_TEXTS`).  The step is run by ``db_migration``."""
 from __future__ import annotations
 
-from flextool.update_flextool.db_migration.common import _commit_step, _pdef_or_none, _remove_items_bounded
+from flextool.update_flextool.db_migration.common import (
+    _commit_step,
+    _pdef_or_none,
+    _remove_items_bounded,
+    _replace_text_pairs,
+)
 
 #: The removed definition and the definitions that take its value.
 V89_REMOVED = ("storage", "invest_forced")
 V89_TARGETS: tuple[str, ...] = ("invest_min_period", "invest_max_period")
+
+_TRANSFER_METHOD_HEAD = (
+    "[choice] Transfer method of all connections between the group's nodes, over their own.\n"
+    "- `use_connection_transfer_methods` (default): the group sets **no override**.\n"
+    "- `regular`, `exclusive_mip`, `variable_cost_only`, `no_losses_no_variable_cost`: **every** member uses it.\n"
+    "- `unidirectional`: every member flows **one way**, from the first node to the second.\n")
+_REACTANCE_HEAD = (
+    "[p.u.] Per-unit reactance of the line for DC power flow.\n"
+    "- **Works only** in a group with `transfer_method` `dc_power_flow_with_angles`.\n"
+    "- The susceptance in the flow equation is `base_MVA` **divided by** the reactance.\n")
+_REFERENCE_NODE_HEAD = "[name] Reference node of DC power flow, whose angle is fixed to zero.\n"
+#: The DC power-flow descriptions as the user docs state the input checks: ``{(class, name): (old shipped text, new
+#: text)}`` (a description the user edited is kept).
+V89_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
+    ("connection", "reactance"): (
+        _REACTANCE_HEAD + "- Constant.",
+        _REACTANCE_HEAD
+        + "- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n"
+          "- Constant."),
+    ("group", "reference_node"): (
+        _REFERENCE_NODE_HEAD
+        + "- **No value** picks the node with the largest existing capacity in each connected part of the network.\n"
+          "- Constant.",
+        _REFERENCE_NODE_HEAD
+        + "- Each **connected network** of DC power-flow lines has one reference node.\n"
+          "- Groups that share a node are one network: two reference nodes named in one network are an error.\n"
+          "- **No value** picks the node with the largest existing capacity in the network.\n"
+          "- A node outside the group is ignored with a warning.\n"
+          "- Constant."),
+    ("group", "transfer_method"): (
+        _TRANSFER_METHOD_HEAD
+        + "- `dc_power_flow_with_angles`: the members use **DC power flow**, and each needs a `reactance`.",
+        _TRANSFER_METHOD_HEAD
+        + "- `dc_power_flow_with_angles`: the members use **DC power flow**, each with a `reactance` above 0.\n"
+          "- `is_DC` connections keep their own method.\n"
+          "- Groups that set different overrides for one connection are an input error."),
+}
 
 
 def _v89_invest_forced(db) -> None:
@@ -48,6 +91,9 @@ def _v89_invest_forced(db) -> None:
 
 def _migrate_v89_schema_batch(db) -> None:
     """All schema changes of database version 88 -> 89, committed at the end: ``storage.invest_forced`` moved to
-    ``invest_min_period`` / ``invest_max_period`` and removed (:func:`_v89_invest_forced`).  Idempotent."""
+    ``invest_min_period`` / ``invest_max_period`` and removed (:func:`_v89_invest_forced`); the DC power-flow
+    descriptions (:data:`V89_TEXTS`).  Idempotent."""
     _v89_invest_forced(db)
-    _commit_step(db, "v89: storage.invest_forced moved to invest_min_period / invest_max_period and removed")
+    _replace_text_pairs(db, V89_TEXTS)
+    _commit_step(db, "v89: storage.invest_forced moved to invest_min_period / invest_max_period and removed; "
+                     "DC power-flow descriptions")

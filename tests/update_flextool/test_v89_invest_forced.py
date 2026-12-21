@@ -10,6 +10,9 @@ One database at 88 (alternatives A, B):
 * storage s4 invest_max_period 2 [A], no invest_forced                  → unchanged
 
 After the step no ``invest_forced`` definition is left; a second run changes nothing.
+
+The step also replaces the shipped descriptions of ``connection.reactance`` and ``group.reference_node`` with the
+texts of :data:`V89_TEXTS`; ``group.transfer_method``, whose description the database's user edited, keeps the edit.
 """
 from __future__ import annotations
 
@@ -24,7 +27,7 @@ from spinedb_api import Map, to_database
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
-from flextool.update_flextool.db_migration.v89 import _migrate_v89_schema_batch
+from flextool.update_flextool.db_migration.v89 import V89_TEXTS, _migrate_v89_schema_batch
 
 _MAP = Map(["p1", "p2"], [3.0, 4.0], index_name="period")
 #: ``(storage, parameter, alternative, value)`` of the v88 database.
@@ -36,6 +39,8 @@ _VALUES = (
     ("s3", "invest_min_period", "A", 1.0),
     ("s4", "invest_max_period", "A", 2.0),
 )
+#: The description a user wrote for ``group.transfer_method`` before the upgrade.
+_EDITED = "My own note on the transfer method."
 
 
 @pytest.fixture(scope="module")
@@ -58,6 +63,10 @@ def v88_url(tmp_path_factory) -> str:
             raw, typ = to_database(value)
             db.add_item("parameter_value", entity_class_name="storage", entity_byname=(storage,),
                         parameter_definition_name=name, alternative_name=alt, value=raw, type=typ)
+        for (cls, name), (old, _new) in V89_TEXTS.items():
+            assert db.get_item("parameter_definition", entity_class_name=cls, name=name)["description"] == old
+        pdef = db.get_item("parameter_definition", entity_class_name="group", name="transfer_method")
+        db.update_item("parameter_definition", id=pdef["id"], description=_EDITED)
         db.commit_session("v88 test data")
     return url
 
@@ -116,3 +125,17 @@ def test_step_is_idempotent(migrated) -> None:
             _migrate_v89_schema_batch(db)
         assert _values(db) == before
     assert "v89" not in out.getvalue()
+
+
+def test_dc_power_flow_descriptions_state_the_checks(migrated) -> None:
+    url, _printed = migrated
+    with open_database_mapping(url) as db:
+        def text(cls: str, name: str) -> str:
+            return db.get_item("parameter_definition", entity_class_name=cls, name=name)["description"]
+
+        assert text("connection", "reactance").endswith(
+            "- A DC power-flow line needs a value **above 0**: no value, 0 or a negative value is an input error.\n"
+            "- Constant.")
+        assert "Each **connected network** of DC power-flow lines has one reference node." in text(
+            "group", "reference_node")
+        assert text("group", "transfer_method") == _EDITED
