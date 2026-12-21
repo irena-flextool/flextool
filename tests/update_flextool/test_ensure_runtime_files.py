@@ -12,6 +12,7 @@ tests chdir into a throwaway workspace.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -354,7 +355,8 @@ def test_first_start_with_verbose_reports_what_it_builds(workspace, capfd):
         "Export complete: templates/example_input_template.xlsx",
         "Export complete: templates/empty_input_template.xlsx",
         "Result database initialized",
-        "Seeding solver_config/highs.opt",
+        # The solver file is reported by its path, so the separator is the platform's.
+        f"Seeding {Path('solver_config') / 'highs.opt'}",
     ):
         assert line in out, line
 

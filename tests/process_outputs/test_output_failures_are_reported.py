@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 import sys
 import textwrap
@@ -263,8 +264,9 @@ def _cli_run(test_db_url: str, tmp_path: Path, inject: str) -> subprocess.Comple
                     "--write-methods", "parquet", "csv"]
         main()
     """)
+    # PYTHONIOENCODING: the child writes in its console's encoding (cp1252 on a Windows runner), read here as utf-8.
     return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, encoding="utf-8",
-                          cwd=str(tmp_path), timeout=600)
+                          cwd=str(tmp_path), timeout=600, env=dict(os.environ, PYTHONIOENCODING="utf-8"))
 
 
 def _status(tmp_path: Path) -> dict:
