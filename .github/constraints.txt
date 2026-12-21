@@ -1,0 +1,10 @@
+# The versions CI tests with (pip install -e ".[dev]" -c .github/constraints.txt), so a result that depends on a
+# library version shows the same in CI and in a development environment installed the same way (CONTRIBUTING.md,
+# "Development setup").  Only the libraries whose versions change results or row order are pinned; pyproject.toml
+# keeps the ranges users install from.  The weekly canary (canary.yml) installs the newest versions without this
+# file: when it passes with a newer one, raise the pin here in its own commit.
+polars==2.2.0
+pandas==3.1.2
+# numpy 2.5 needs Python 3.12; the 3.11 job tests the newest 2.4.
+numpy==2.5.5; python_version >= "3.12"
+numpy==2.4.6; python_version < "3.12"

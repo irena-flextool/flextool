@@ -11,13 +11,24 @@
    venv\Scripts\activate     # Windows
    ```
 
-2. Install in editable mode with dev dependencies:
+2. Install in editable mode with dev dependencies, with the library versions CI tests:
    ```bash
-   pip install -e ".[dev]"
+   pip install -e ".[dev]" -c .github/constraints.txt
    ```
    The `[dev]` extra pulls in `pytest` (pinned to the 9.x series), `pytest-xdist`,
    `pytest-timeout`, `ruff` and `setuptools`. The CI workflows install the same
-   `.[dev]` extra, so a local run uses the test tools CI uses.
+   `.[dev]` extra with the same constraints file, so a local run uses the test tools
+   and the polars / pandas / numpy versions CI uses (a result can depend on them:
+   row order, `-0` in a written table). `pyproject.toml` keeps the wider ranges users
+   install from. When the constraints file changes (`git pull`), run the command again.
+
+   A venv shared with other tools that cannot move to these versions: make a second
+   venv for CI's versions and run a version-dependent test there:
+   ```bash
+   python -m venv ~/venv-flextool-ci
+   ~/venv-flextool-ci/bin/pip install -e ".[dev]" -c .github/constraints.txt
+   ~/venv-flextool-ci/bin/python -m pytest tests/<module>.py
+   ```
 
 3. Verify the setup by running the tests:
    ```bash
@@ -506,3 +517,9 @@ updates) the single issue **"canary: dependency drift"** (label `canary`);
 a later clean run closes it. To raise a cap: wait for (or trigger) a green
 canary with the new version installed, bump the cap in `pyproject.toml`, and
 mention it in the CHANGELOG.
+
+CI's other workflows install with `.github/constraints.txt`, which pins the
+versions of polars, pandas and numpy CI tests (the canary ignores it), so CI
+does not move to a new release between two commits. To move CI to a newer
+version: a green canary with it installed, then raise the pin in its own
+commit and reinstall the development venv with the constraints file.
