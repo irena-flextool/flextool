@@ -2220,8 +2220,8 @@ def _drive_cascade(
                 _t_solve_start = (
                     time.perf_counter() if _phase_timing else 0.0
                 )
-                # Pre-solve range capture: every cold path now goes
-                # subprocess, and the subprocess Solution carries no
+                # Pre-solve range capture: a subprocess (cold) solve's
+                # Solution carries no
                 # ``streamed_lp_ranges`` (polar-high populates that
                 # during its in-process streaming solve, which the
                 # subprocess child doesn't share with us).  Re-use the
@@ -2284,7 +2284,8 @@ def _drive_cascade(
                     from flextool.engine.solve._solver_dispatch import FlexToolSolveOutcomeError
                     from flextool.engine.solve._subprocess_solve import SolveOutcomeError
                     if isinstance(_solve_exc, MemoryError):
-                        # Writing the MPS of the whole model ran out of memory.
+                        # The whole model ran out of memory on its way to the solver (the in-process
+                        # HiGHS model or, with --save-memory, the MPS file).
                         pb = None
                         return self._benders_final_out_of_memory(complete_solve_name, _solve_exc,
                                                                  bres=_bfinal, data=data)

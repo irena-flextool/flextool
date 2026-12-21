@@ -6,6 +6,11 @@ value moves to `invest_min_period` and `invest_max_period` of the same storage a
 the upgrade prints each storage it changed.  Without `invest_forced` values a database solves the same model.
 
 ### Behaviour changes — read before upgrading
+- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with `--save-memory`
+  in a separate HiGHS process.  Before, it always ran in a separate HiGHS process, whose start-up took longer than
+  the solve on small models.  A HiGHS final solve that the operating system stops for lack of memory now stops the
+  run (it was a failed final solve, warning W-0572): if the whole model is close to the memory available, use
+  `--save-memory`.  Results can differ in the last digits (the solver reads the model from memory, not from a file).
 - `use_reference_price` on a `*_blended_weights` storage in a solve with representative periods values the stored
   level at the end of the storage's base-period chain (a `bind_forward_only_blended_weights` storage), per MWh as
   without representative periods, as `use_reference_value` does, and no level for a storage whose chain closes on
@@ -179,10 +184,6 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 - Reading the input database is faster: a parameter's time series and maps are unrolled about five times faster and
   each parameter once per run instead of once per read; the solve and timeline settings are read once per run; the
   per-step variable-cost inputs are filtered in one pass.  The model and the results do not change.
-- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with `--save-memory`
-  in a separate HiGHS process.  Before, it always ran in a separate HiGHS process, whose start-up took longer than
-  the solve on small models.  If the whole model is close to the memory available, use `--save-memory` (a solver
-  process that runs out of memory is then a failed final solve, warning W-0572, not a stopped run).
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

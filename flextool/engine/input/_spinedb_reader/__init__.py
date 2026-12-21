@@ -22,6 +22,7 @@ The value unrolling (parsed value -> rows, period / time placement, the axis cas
 from __future__ import annotations
 
 import copy
+import weakref
 from collections import defaultdict
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -109,6 +110,9 @@ class SpineDbReader(_ValueUnroll):
         # memoised frame stays valid for the reader's lifetime (one reader serves every roll of a run).  Callers
         # share the frame: never mutate it in place.
         self._frame_memo: dict[tuple, pl.DataFrame] = {}
+        # The :meth:`without_entities` views of this reader: they share its row and entity caches, so a change
+        # of those drops the affected frames of every view too (:meth:`_forget_class_frames`).
+        self._views: "weakref.WeakSet[SpineDbReader]" = weakref.WeakSet()
         # Memo of :meth:`run_memo` (solve-agnostic derived values, same lifetime argument).
         self._run_memo: dict[tuple, Any] = {}
 
@@ -682,6 +686,8 @@ class SpineDbReader(_ValueUnroll):
         """Drop the memoised parameter frames of class *cls_id* (its entities or values are about to change)."""
         for key in [k for k in self._frame_memo if k[1] == cls_id]:
             del self._frame_memo[key]
+        for view in list(self._views):
+            view._forget_class_frames(cls_id)
 
     def without_entities(self, entity_class: str, parameter_name: str,
                          entities: "Iterable[tuple[str, ...]]") -> "SpineDbReader":
@@ -702,6 +708,8 @@ class SpineDbReader(_ValueUnroll):
                                  if dims_of.get(eid) not in drop]
         view._run_memo = {}
         view._frame_memo = {}
+        view._views = weakref.WeakSet()
+        self._views.add(view)
         return view
 
     def run_memo(self, key: tuple, factory: Callable[[], Any]) -> Any:

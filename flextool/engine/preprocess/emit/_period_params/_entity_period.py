@@ -48,7 +48,7 @@ def _value_lookup(df: "pl.DataFrame | None", key_cols: tuple[int, ...], val_col:
 
     out = df.select(
         *[text(c).alias(n) for c, n in zip(key_cols, names)],
-        pl.col(cols[val_col]).cast(pl.Utf8).cast(pl.Float64, strict=False).alias(value_col),
+        pl.col(cols[val_col]).cast(pl.Utf8).str.strip_chars().cast(pl.Float64, strict=False).alias(value_col),
         *([text(param[0]).alias("__param")] if param is not None else []),
     )
     if param is not None:

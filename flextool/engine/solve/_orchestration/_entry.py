@@ -180,11 +180,11 @@ def run_orchestration(
         Directory the snapshot tree lives under.  Created if missing.
         Per-solve preprocessing CSVs are emitted under
         ``work_folder/solve_data/``.
-    runner_factory : callable | None
-        Optional override for constructing the underlying
-        :class:`FlexToolRunner` — used by tests that want to short-
-        circuit flextool's preprocessing.  Default uses the canonical
-        constructor.
+    runner_factory : callable
+        Returns the :class:`FlexToolRunner` that drives the solves (required; ``None`` raises).  Its
+        ``state.solve`` / ``state.timeline`` must be ``state``'s own objects (one configuration per run;
+        :func:`run_chain_from_db` builds the runner first and the state from it), else
+        :class:`FlexToolConfigError`.
     warm : bool, default True
         When True, solve in-process through :class:`polar_high.WarmProblem`
         and reuse the built LP for the next sub-solve only when that

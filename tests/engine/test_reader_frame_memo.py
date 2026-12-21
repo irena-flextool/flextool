@@ -138,3 +138,13 @@ def test_without_entities_view_has_its_own_frames(url) -> None:
     view = r.without_entities("node", "flat", [("a",)])
     assert _rows(view.parameter("node", "flat")) == [("b", "k1", 5.0)]
     assert r.parameter("node", "flat") is full
+
+
+def test_view_sees_a_solve_registered_after_it(url) -> None:
+    """A view shares the reader's row and entity caches: a solve registered on the reader after the view read the
+    ``solve`` frame shows in the view's next read too (its frames of that class are dropped with the reader's)."""
+    r = SpineDbReader(url, "s")
+    view = r.without_entities("node", "flat", [("a",)])
+    assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve")]
+    r.register_derived_solve("y1", "y1__copy")
+    assert _rows(view.parameter("solve", "solve_mode")) == [("y1", "single_solve"), ("y1__copy", "single_solve")]
