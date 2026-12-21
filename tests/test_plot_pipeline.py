@@ -686,17 +686,18 @@ class TestColorTemplateForwardedToBuildFigures:
     """
 
     def _spy(self, monkeypatch):
-        """Install a spy on build_shared_color_map in plot_lines + plot_bars.
+        """Install a spy on build_shared_color_map in plot_lines + legend_helpers (the bar legend colours,
+        ``bar_legend_color_map``).
 
         Returns a list that will receive the kwargs each call used.
         """
-        from flextool.plot_outputs import plot_lines, plot_bars
+        from flextool.plot_outputs import plot_lines, legend_helpers
         from flextool.plot_outputs.legend_helpers import build_shared_color_map as real
 
         calls: list[dict] = []
 
         def _spy_fn(labels, *, color_template=None, category=None,
-                    entity_class=None):
+                    entity_class=None, scenario=False):
             calls.append({
                 "labels": list(labels),
                 "color_template": color_template,
@@ -708,10 +709,11 @@ class TestColorTemplateForwardedToBuildFigures:
                 color_template=color_template,
                 category=category,
                 entity_class=entity_class,
+                scenario=scenario,
             )
 
         monkeypatch.setattr(plot_lines, "build_shared_color_map", _spy_fn)
-        monkeypatch.setattr(plot_bars, "build_shared_color_map", _spy_fn)
+        monkeypatch.setattr(legend_helpers, "build_shared_color_map", _spy_fn)
         return calls
 
     def test_line_chart_forwards_kwargs(self, monkeypatch):

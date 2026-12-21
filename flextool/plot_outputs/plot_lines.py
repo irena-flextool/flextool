@@ -109,17 +109,18 @@ def _group_items_by_magnitude(
 
 def _build_effective_plots(df_plot, sub_levels, item_level_names,
                            max_items_per_plot, subplots_by_magnitudes=False,
-                           subs_out: list | None = None):
+                           subs_out: list | None = None, subplot_order: list | None = None):
     """Pre-expand subplots into effective_plots with item splitting.
 
     When *subplots_by_magnitudes* is True the columns are first grouped
     by order-of-magnitude of their max absolute value (within each 'u'
     subplot group) and each magnitude bucket becomes its own subplot.
     When *subs_out* is a list, the subplot value each effective plot was
-    extracted from is appended to it (one entry per effective plot).
+    extracted from is appended to it (one entry per effective plot).  *subplot_order*: the plot's
+    ``subplot_order`` (:func:`~flextool.plot_outputs.subplot_helpers._sort_subs`).
     """
     from flextool.plot_outputs.subplot_helpers import _sort_subs
-    subs = _sort_subs(_get_unique_levels(df_plot.columns, sub_levels))
+    subs = _sort_subs(_get_unique_levels(df_plot.columns, sub_levels), subplot_order)
     effective_plots = []
     for sub in subs:
         n_before = len(effective_plots)
@@ -569,6 +570,7 @@ def build_line_figures(
     entity_class: str | None = None,
     keep_plot_data: bool = False,
     axis_units=None,
+    subplot_order: list | None = None,
 ) -> tuple[list[tuple[str, 'plt.Figure']], int]:
     """Build line-plot Figures and return them without saving or closing.
 
@@ -600,7 +602,7 @@ def build_line_figures(
     plot_subs: list = []
     effective_plots = _build_effective_plots(
         df_plot, sub_levels, line_level_names, max_items_per_plot,
-        subplots_by_magnitudes=subplots_by_magnitudes, subs_out=plot_subs,
+        subplots_by_magnitudes=subplots_by_magnitudes, subs_out=plot_subs, subplot_order=subplot_order,
     )
     if not effective_plots:
         return [], 0
@@ -1027,6 +1029,7 @@ def build_stack_figures(
     keep_plot_data: bool = False,
     axis_units=None,
     bars: bool = False,
+    subplot_order: list | None = None,
 ) -> tuple[list[tuple[str, 'plt.Figure']], int]:
     """Build stacked-area Figures and return them without saving or closing.
 
@@ -1058,7 +1061,7 @@ def build_stack_figures(
     plot_subs: list = []
     effective_plots = _build_effective_plots(
         df_plot, sub_levels, stack_level_names, max_items_per_plot,
-        subs_out=plot_subs,
+        subs_out=plot_subs, subplot_order=subplot_order,
     )
     if not effective_plots:
         return [], 0

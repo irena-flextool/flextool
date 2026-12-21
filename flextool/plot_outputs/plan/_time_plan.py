@@ -80,7 +80,7 @@ def _compute_time_plan(
     # later (see _encode_column_selector).
     from flextool.plot_outputs.subplot_helpers import _get_unique_levels, _sort_subs
     if fm_subplot_levels:
-        subs_for_iter = _sort_subs(_get_unique_levels(df_fm.columns, fm_subplot_levels))
+        subs_for_iter = _sort_subs(_get_unique_levels(df_fm.columns, fm_subplot_levels), cfg.subplot_order)
     else:
         subs_for_iter = [None]
     effective_plots = []

@@ -849,6 +849,7 @@ def prepare_plot_data(
                 entity_class=color_entity_class,
                 keep_plot_data=keep_plot_data,
                 axis_units=fm_labeler,
+                subplot_order=cfg.subplot_order,
             )
             total_file_count += count
             figures.extend(figs)
@@ -874,6 +875,7 @@ def prepare_plot_data(
                     keep_plot_data=keep_plot_data,
                     axis_units=fm_labeler,
                     bars=time_chunked(cfg),
+                    subplot_order=cfg.subplot_order,
                 )
             else:
                 figs, count = build_line_figures(
@@ -895,6 +897,7 @@ def prepare_plot_data(
                     entity_class=color_entity_class,
                     keep_plot_data=keep_plot_data,
                     axis_units=fm_labeler,
+                    subplot_order=cfg.subplot_order,
                 )
             total_file_count += count
             figures.extend(figs)
@@ -961,6 +964,7 @@ def prepare_plot_data(
                         keep_plot_data=keep_plot_data,
                         axis_units=fm_labeler,
                         bars=time_chunked(cfg),
+                        subplot_order=cfg.subplot_order,
                     )
                 else:
                     chunk_figs, _count = build_line_figures(
@@ -977,6 +981,7 @@ def prepare_plot_data(
                         entity_class=color_entity_class,
                         keep_plot_data=keep_plot_data,
                         axis_units=fm_labeler,
+                        subplot_order=cfg.subplot_order,
                     )
                 figures.extend(chunk_figs)
 

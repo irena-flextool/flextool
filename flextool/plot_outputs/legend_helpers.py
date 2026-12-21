@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import matplotlib.pyplot as plt
+import pandas as pd
 
 
 def estimate_legend_width(labels, title: str = '', base_width: float = 1.5) -> float:
@@ -154,6 +155,71 @@ def build_shared_color_map(
         result[label] = cmap_colors[palette_idx % len(cmap_colors)]
         palette_idx += 1
     return result
+
+
+#: The first member of the levels grouped with a scenario: the scenario's colour times this (darker).
+SCENARIO_SHADE_DARK = 0.7
+#: The last member: the scenario's colour this far towards white (lighter).
+SCENARIO_SHADE_LIGHT = 0.6
+
+
+def _scenario_shades(base: tuple, n: int) -> list[tuple]:
+    """*n* shades of *base*, linearly from dark (``base`` × :data:`SCENARIO_SHADE_DARK`) to light (``base`` +
+    (1 − ``base``) × :data:`SCENARIO_SHADE_LIGHT`); one member keeps *base*."""
+    if n <= 1:
+        return [tuple(base)]
+    dark = [c * SCENARIO_SHADE_DARK for c in base]
+    light = [c + (1 - c) * SCENARIO_SHADE_LIGHT for c in base]
+    return [tuple(d + (lt - d) * i / (n - 1) for d, lt in zip(dark, light)) for i in range(n)]
+
+
+def bar_legend_color_map(
+    effective_plots, grouped_bar_level_names: list, stack_level_names: list, legend_position: str, *,
+    color_template: dict | None, category: str | None, entity_class: str | None,
+) -> dict | None:
+    """The colour of each legend item of a grouped- or stacked-bar plot over all its subplots (*effective_plots*,
+    ``(title, frame)``), or ``None`` when the plot colours each subplot on its own (no shared legend, colour category,
+    entity class or scenario in the legend; or neither grouped nor stacked bars).  The grouped levels are coloured
+    when there are any, else the stacked levels.
+
+    * The scenario as the only coloured level: the ``scenarios`` colours of the plot settings.
+    * The scenario with other grouped levels (e.g. ``scenario | period``): each scenario its colour, the members of
+      the other levels shaded from dark (first) to light (last) (:func:`_scenario_shades`).
+    * Otherwise the colour category / entity class, then the palette (:func:`build_shared_color_map`).
+    """
+    from flextool.plot_outputs.color_template import order_labels_by_template
+
+    names = list(grouped_bar_level_names or stack_level_names or [])
+    with_scenario = 'scenario' in [str(n) for n in names]
+    if not names or not (legend_position == 'shared' or category or entity_class or with_scenario):
+        return None
+    items: list = []
+    for _, df_sub in effective_plots:
+        multi = isinstance(df_sub.columns, pd.MultiIndex)
+        if len(names) == 1:
+            values = (df_sub.columns.get_level_values(names[0]) if multi else df_sub.columns).unique().tolist()
+        else:
+            values = [tuple(row) for row in df_sub.columns.to_frame()[names].drop_duplicates().values]
+        items.extend(v for v in values if v not in items)
+    template = color_template or {}
+    if with_scenario and len(names) > 1:
+        k = [str(n) for n in names].index('scenario')
+        scenarios = order_labels_by_template(list(dict.fromkeys(str(item[k]) for item in items)), template,
+                                             scenario=True)
+        base = build_shared_color_map(scenarios, color_template=template, scenario=True)
+        result: dict = {}
+        for scen in scenarios:
+            members = [item for item in items if str(item[k]) == scen]
+            for item, color in zip(members, _scenario_shades(base[scen], len(members))):
+                result[_format_legend_labels([item])[0]] = color
+        return result
+    cat = None if with_scenario else category
+    ent = None if with_scenario else entity_class
+    # Listed labels first in file order; unlisted appended alphabetically.
+    labels = order_labels_by_template(list(dict.fromkeys(_format_legend_labels(items))), template,
+                                      category=cat, entity_class=ent, scenario=with_scenario)
+    return build_shared_color_map(labels, color_template=template, category=cat, entity_class=ent,
+                                  scenario=with_scenario)
 
 
 # Two colors closer than this (CIE76 colour difference in CIELAB) read as one in a stacked plot.  tab20's closest
