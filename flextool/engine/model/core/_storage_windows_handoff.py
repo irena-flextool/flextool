@@ -48,6 +48,10 @@ def _source_values(d, sol, src: pl.DataFrame) -> pl.DataFrame:
     roll = src.filter(pl.col("src") == "roll")
     if roll.height > 0:
         parts.append(roll.join(keys_utf8(d.p_roll_continue_state.frame.select("n", "value")), on="n", how="inner"))
+    planned = src.filter(pl.col("src") == "period_start")
+    if planned.height > 0:
+        parts.append(planned.join(_self_discharge.period_start_first(d).rename({"d": "d_f", "t": "t_f"}),
+                                  on=["n", "d_f", "t_f"], how="inner"))
     fixed = src.filter(pl.col("src") == "fix_start")
     if fixed.height > 0:
         energy = _self_discharge.fix_start_energy(d, chosen(sol))

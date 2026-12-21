@@ -369,6 +369,10 @@ def write_v_self_discharge(
         carry = (roll.join(open_start.select(pl.col("n").cast(pl.Utf8)), on="n", how="semi")
                  .join(fd.p_roll_continue_state.frame.select(pl.col("n").cast(pl.Utf8), "value"), on="n",
                        how="inner"))
+    # A later period of a roll that starts from its upper solve's plan (a given level, MWh, like the carry).
+    period_start = sd.period_start_first(fd)
+    if period_start is not None:
+        carry = period_start if carry is None else pl.concat([carry.select("n", "d", "t", "value"), period_start])
     energy = sd.self_discharge_energy(fd, state=state, rp_start=rp_start, start=start, carry=carry,
                                       open_first=at(sd.open_first(fd)), chosen=chosen)
 

@@ -69,7 +69,8 @@ def _rp_weights(prefix: str) -> api.Map:
 def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unrealized: bool = False,
            second_period: bool = False, swapped: bool = False, cloudy: tuple[int, int] | None = None,
            gas: float = 20.0, price: float | None = None, node_storage_off: bool = False, flow: float = 20.0,
-           upper_full: bool = False, plans: bool = True, user_end: float | None = None):
+           upper_full: bool = False, plans: bool = True, user_end: float | None = None, horizon: float = 30.0,
+           jump: float = 24.0):
     """The toy U database; returns its URL and work folder."""
     from flextool.update_flextool.db_handle import open_database_mapping
     from flextool.update_flextool.initialize_database import initialize_database
@@ -118,8 +119,8 @@ def _build(tmp_path_factory, *, method: str = "fix_quantity", stochastic_unreali
         ("solve", "inv", "plans_to_lower_solve_periods", api.Array(["p1"])),
         ("solve", "inv", "contains_solves", api.Array(["disp"])),
         ("solve", "disp", "solve_mode", "rolling_window"),
-        ("solve", "disp", "rolling_solve_horizon", 30.0),
-        ("solve", "disp", "rolling_solve_jump", 24.0),
+        ("solve", "disp", "rolling_solve_horizon", horizon),
+        ("solve", "disp", "rolling_solve_jump", jump),
         ("solve", "disp", "period_timeset", _m({"p1": "ts_full"}, "period")),
         ("solve", "disp", "years_represented", _m({"p1": 1.0}, "period")),
         ("solve", "disp", "realized_periods", api.Array(["p1"])),
@@ -235,9 +236,10 @@ def test_dispatch_follows_the_plan(fix_quantity_run):
             assert sum(_values(roll, var).values()) == pytest.approx(0.0, abs=1e-6), var
 
 
-def _realised(roll, var: str, node: str) -> float:
-    """The sum of ``var`` of ``node`` (the first key) over the realised steps of a roll: the first 24 of its horizon."""
-    order = sorted({(d, t) for (_n, d, t) in _values(roll, "v_state")})[:24]
+def _realised(roll, var: str, node: str, jump: int = 24) -> float:
+    """The sum of ``var`` of ``node`` (the first key) over the realised steps of a roll: the first ``jump`` of its
+    horizon."""
+    order = sorted({(d, t) for (_n, d, t) in _values(roll, "v_state")})[:jump]
     keep = set(order)
     return sum(v for k, v in _values(roll, var).items() if k[0] == node and (k[-2], k[-1]) in keep)
 
@@ -256,6 +258,50 @@ def test_second_period_starts_from_its_plan(tmp_path_factory):
         117.5, abs=1e-5)
     for roll in rolls:
         assert _realised(roll, "v_flow", "gas") == pytest.approx(0.0, abs=1e-6)
+
+
+def _roll_from(rolls, step: str):
+    return next(r for r in rolls if min((d, t) for (_n, d, t) in _values(r, "v_state")) == ("p1", step))
+
+
+def test_lookahead_period_starts_from_its_plan(tmp_path_factory):
+    """Two periods, horizon 30 h, jump 24 h.  Roll 4 (t0073-u0006) closes p1 and looks 6 h into p2.  p2 begins in
+    the look-ahead: it starts from the plan's start of p2 (120 MWh), not by wrapping to its own end in the roll (the
+    horizon end, fixed at the plan's 105 MWh).  Deficit 2.5 MWh/h: u0001 = 117.5, u0006 = 120 - 6*2.5 = 105, so
+    the roll needs no gas.  The balance row of u0001 has no term of the state at u0006 and the constant start 120
+    on its right-hand side (prev - now = -inflow, the storage state node has no inflow: -120).  p1 is closed at its
+    start (0 MWh) at t0096."""
+    from tests.engine._lp_rows import row_bounds, row_terms
+    from tests.engine._unit_db import build
+
+    steps = _run(tmp_path_factory, second_period=True)
+    roll = _roll_from(_rolls(steps), "t0073")
+    state, su = _values(roll, "v_state"), _state_unitsize(roll)
+    assert state[(STATE, "p2", "u0001")] * su == pytest.approx(117.5, abs=1e-5)
+    assert state[(STATE, "p2", "u0006")] * su == pytest.approx(105.0, abs=1e-5)
+    assert state[(STATE, "p1", "t0096")] * su == pytest.approx(0.0, abs=1e-5)
+    assert sum(v for k, v in _values(roll, "v_flow").items() if k[0] == "gas") == pytest.approx(0.0, abs=1e-6)
+    pb = build(roll.flex_data)
+    row = f"nodeBalance_eq[{STATE},p2,u0001]"
+    cols = row_terms(pb, "nodeBalance_eq", f"{STATE},p2,u0001")[row]
+    assert f"v_state[{STATE},p2,u0006]" not in cols
+    assert cols[f"v_state[{STATE},p2,u0001]"] == pytest.approx(-su, rel=1e-12)
+    lower, upper = row_bounds(pb, "nodeBalance_eq", f"{STATE},p2,u0001")[row]
+    assert lower == upper == pytest.approx(-120.0, abs=1e-9)
+
+
+def test_period_begun_in_the_realised_part_starts_from_its_plan(tmp_path_factory):
+    """Horizon 36 h, jump 30 h: roll 4 (t0091-u0030) realises t0091-u0024, so it realises p2's first steps.  p2
+    starts there from the plan's start (120 MWh): realised u0001 = 117.5, u0024 = 120 - 24*2.5 = 60.  The plan is
+    feasible without gas and every horizon end follows it, so no realised step burns gas."""
+    steps = _run(tmp_path_factory, second_period=True, horizon=36.0, jump=30.0)
+    rolls = _rolls(steps)
+    roll = _roll_from(rolls, "t0091")
+    state, su = _values(roll, "v_state"), _state_unitsize(roll)
+    assert state[(STATE, "p2", "u0001")] * su == pytest.approx(117.5, abs=1e-5)
+    assert state[(STATE, "p2", "u0024")] * su == pytest.approx(60.0, abs=1e-5)
+    for each in rolls:
+        assert _realised(each, "v_flow", "gas", jump=30) == pytest.approx(0.0, abs=1e-6)
 
 
 def test_plan_target_clipped_to_the_capacity():

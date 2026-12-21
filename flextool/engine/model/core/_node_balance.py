@@ -108,6 +108,7 @@ def _node_balance_terms(b: _Build) -> dict:
         terms.update(_state_change_terms(b))
         terms.update(_fix_start_terms(b))
         terms.update(_roll_continue_terms(b))
+        terms.update(_period_start_terms(b))
         terms.update(_open_start_loss_terms(b))
     return terms
 
@@ -227,7 +228,10 @@ def _state_change_terms(b: _Build) -> dict:
         else:
             prev = Lag(v_state, link.lag, "t", link.col)
         now = v_state if link.all_steps else Where(v_state, link.lag.select("d", "t").unique())
-        terms[link.key] = _weighted_change(b, Where(prev, link.nodes), Where(now, link.nodes))
+        # A binding method's nodes may come in several links (bind_within_period nodes with a period start,
+        # _self_discharge.period_start_first): each its own term.
+        key = link.key if link.key not in terms else f"{link.key}_{len(terms)}"
+        terms[key] = _weighted_change(b, Where(prev, link.nodes), Where(now, link.nodes))
     if b.has_rp:
         nodes = d.nodeState_rp
         first_dt = d.rp_block_first.select("d", "t").unique()
@@ -396,6 +400,30 @@ def _roll_continue_terms(b: _Build) -> dict:
     if handed_over.height > 0:
         terms["roll_continue_value"] = Param(("n", "d", "t"), _keep_prev_values(b, handed_over))
     return terms
+
+
+def _period_start_terms(b: _Build) -> dict:
+    """nodeBalance_eq start terms of a later period of a rolling roll that starts from the upper solve's plan."""
+    # ─── period-start terms (in nodeBalance_eq) ──────────────────────────────
+    #   − v_state[n,d,t]·(1 + α[n,d,t])·state_unitsize[n] + (1 − β[n,d,t])·period_start[n,d]
+    #   ∀ (n,d,t) ∈ period_start_first: n ∈ bind_within_period, d a period that the roll begins after its first
+    #     period and does not hold to its last step (it ends at the horizon end), t = d's first step
+    # Where an upper solve fixes the node by quantity or usage (a representative-period level plan, fix_quantity,
+    # fix_usage, follow_quantity) and hands its plans for d, the period starts from the level the upper's plan
+    # restarts from there (period_start, MWh; _run_model._nested_storage._later_period_starts), as a roll that
+    # begins d does (the borrowed carry, _roll_continue_terms).  The step has no wrap to d's own last step in the
+    # roll (_self_discharge.state_links): that is the horizon end, which the upper solve fixes, so the wrap would
+    # start d from the upper's level at the horizon end.  α, β: the self-discharge weights (1 and 0 without a loss).
+    cells = _self_discharge.period_start_first(b.d)
+    if cells is None:
+        return {}
+    schema = b.v_state.frame.schema
+    cells = cells.with_columns([pl.col(c).cast(schema[c], strict=False) for c in ("n", "d", "t")])
+    keys = cells.select("n", "d", "t")
+    loss = b.self_discharge
+    state = Where(b.v_state, keys) if loss is None else Where(b.v_state, keys) * loss.keep_now
+    return {"period_start_state": -(state * b.d.p_state_unitsize),
+            "period_start_value": Param(("n", "d", "t"), _keep_prev_values(b, cells))}
 
 
 def _open_start_loss_terms(b: _Build) -> dict:

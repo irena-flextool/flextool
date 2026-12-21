@@ -99,11 +99,10 @@ from flextool.engine.solve._run_model._nested_storage import (
     _check_borrowed_start,
     _nested_end_rows,
     check_plan_periods,
-    follow_nodes,
     log_plan_shortfall,
     note_long_duration,
-    plan_nodes,
     _record_model_start,
+    _restart_nodes,
     _sequence_match_rows,
 )
 from flextool.engine.solve._run_model._run_timelines import (
@@ -1345,9 +1344,8 @@ def native_run_model(state, solver) -> int:
         _handed = (state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve])
                    if parent_roll.get(solve) is not None else frozenset())
         if parent_handoff is not None:
-            _upper_fixed = {str(n) for _f in ("fix_storage_quantity", "fix_storage_usage", "fix_storage_price")
-                            for n in (_frame_nodes(getattr(parent_handoff, _f, None)))} | plan_nodes(parent_handoff)
-            _upper_fixed |= follow_nodes(parent_handoff, sub_solve_provider, _handed)
+            _upper_fixed = (_restart_nodes(parent_handoff, sub_solve_provider, _handed)
+                            | _frame_nodes(getattr(parent_handoff, "fix_storage_price", None)))
             note_long_duration(state=state, complete_solve_name=complete_solve[solve],
                                parent_complete=complete_solve.get(parent_roll.get(solve)),
                                parent_handoff=parent_handoff, store=_rolling_storage)
@@ -1394,10 +1392,8 @@ def native_run_model(state, solver) -> int:
             state=state, solve=solve, complete_solve_name=complete_solve[solve], instance=_instance_of[solve],
             level_key=_level_key, provider=sub_solve_provider, routed_state=_routed_state,
             closing=storage_solve_at_solve_end[i], instance_at_model_end=_instance_at_model_end[_instance_of[solve]],
-            nested_fixed=(_frame_nodes(getattr(parent_handoff, "fix_storage_quantity", None))
-                          | _frame_nodes(getattr(parent_handoff, "fix_storage_usage", None))
-                          | plan_nodes(parent_handoff) | follow_nodes(parent_handoff, sub_solve_provider, _handed))
-            if parent_handoff is not None else set(),
+            nested_fixed=(_restart_nodes(parent_handoff, sub_solve_provider, _handed)
+                          if parent_handoff is not None else set()),
             store=_rolling_storage, is_rp=_is_rp_solve, active_time_list=active_time_lists[solve],
             complete_active_time_list=complete_active_time_lists, period_branch=period__branch_lists[solve],
             extra_rows=_nested_rows, nested_any=_upper_fixed, level=realized_timeline.nesting_level(solve))

@@ -1012,7 +1012,9 @@ def _holding_owns_its_ends(flex_data: "FlexData") -> None:
     held = sorted(holding_nodes(flex_data))
     if not held:
         return
-    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in(list(ROLL_END_CONDITIONS))
+    # A later period's start from the upper plan (period_start) goes too: such a storage starts each period at
+    # its baseline.
+    drop = pl.col("n").cast(pl.Utf8).is_in(held) & pl.col("kind").is_in([*ROLL_END_CONDITIONS, "period_start"])
     kept = sre.filter(~drop)
     flex_data.storage_roll_end = kept if kept.height > 0 else None
 

@@ -117,7 +117,9 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
     """``firsts`` (any row columns, ``n``, ``d_f``, ``t_f``: a node and the first step of a window) with ``src`` and
     ``(d_s, t_s)``: where the state before that step lies.  ``src``: ``state`` (v_state at (d_s, t_s): the linked
     previous step, or f itself at an open first step), ``rp_start`` (v_state_rp_start at f), ``roll`` (the carried
-    state) or ``fix_start`` (the fix_start energy); (d_s, t_s) null for the last two.  Raises when a step has no
+    state), ``period_start`` (the upper plan's start of a later period of a roll,
+    :func:`_self_discharge.period_start_first`) or ``fix_start`` (the fix_start energy); (d_s, t_s) null for the
+    last three.  Raises when a step has no
     previous state (an internal error)."""
     has_rp = _has_rows(getattr(d, "nodeState_rp", None))
     has_nsb = _has_rows(getattr(d, "nodeStateBlock", None))
@@ -142,6 +144,7 @@ def start_sources(d, firsts: pl.DataFrame) -> pl.DataFrame:
         take(keys_utf8(d.nodeState_rp.select("n")).join(keys_utf8(d.rp_block_first.select("d", "t")), how="cross"),
              "rp_start", True)
     take(_self_discharge.roll_first(d), "roll", False)
+    take(_self_discharge.period_start_first(d), "period_start", False)
     take(_self_discharge.fix_start_first(d), "fix_start", False)
     take(_self_discharge.open_first(d), "state", True)
     if rest.height > 0:
@@ -236,6 +239,11 @@ def _start_terms(b: _Build, rows: pl.DataFrame, row_keys: list[str], g_dtype) ->
         const = const.join(roll, on="n", how="inner").select(*row_keys, "value")
     else:
         const = pl.DataFrame(schema={**{k: pl.Utf8 for k in row_keys}, "value": pl.Float64})
+    planned = rows.filter(pl.col("src") == "period_start")
+    if planned.height > 0:
+        planned = planned.join(_self_discharge.period_start_first(d).rename({"d": "d_f", "t": "t_f"}),
+                               on=["n", "d_f", "t_f"], how="inner").select(*row_keys, "value")
+        const = pl.concat([const, planned], how="vertical")
     carried = rows.filter(pl.col("carried").is_not_null()).select(*row_keys, pl.col("carried").alias("value"))
     seam_terms, seam_const = _seam_start_terms(b, rows, row_keys, g_dtype)
     terms.update(seam_terms)

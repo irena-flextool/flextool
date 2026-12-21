@@ -171,6 +171,12 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   too small.
 
 ### Fixes
+- In a rolling solve nested under a solve that hands storage plans (`plans_to_lower_solve_periods`), a
+  *bind_within_period* storage that the upper solve fixes (a level plan, *fix_quantity*, *fix_usage*,
+  *follow_quantity*) now starts a period that begins inside a roll after the roll's first period (in its
+  look-ahead, or in its realised part when `rolling_solve_jump` does not end at a period end) from the plan's start
+  of that period, as a roll that begins the period already did.  Before, the period wrapped to its own end in the
+  roll, the horizon end the upper solve fixes, so it started from the plan's level at the horizon end.
 - Writing the results of a scenario with a `piecewise_linear` unit (a curve of two or more segments) that has a
   `delay` no longer fails: the check of input used above the part-load curve (warning W-0531) stopped with a
   polars error.  It now measures the delayed input at the step it arrives.

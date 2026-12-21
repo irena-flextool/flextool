@@ -1393,6 +1393,13 @@ plan restarts — the first step of a period for `bind_within_period`
 `bind_within_solve` in a rolling solve (`cycle_start_state`); the nodes go
 to `_RollingStorage.restarted`, so `_rolling_storage._scope_rows` gives
 the roll `scope_carry`, and a step in the level is noted (W-0651).
+A period that begins later in a roll (not its first period) and whose
+last step the roll does not hold starts from the same restart level:
+`_nested_storage._later_period_starts` writes `storage_roll_end` kind
+`period_start` (node, MWh, period), and the model drops that period's
+wrap (`_self_discharge.period_start_first` / `state_links`) and adds the
+start term (`_node_balance._period_start_terms`); its end is the horizon
+end the upper solve fixes.
 `SolveConfig.hands_plans(upper, period, lower)` says
 whether a solve hands its plans for a period to a solve it contains.
 `_run_model._rp_methods._check_nested_storage_plan` checks a solve that
