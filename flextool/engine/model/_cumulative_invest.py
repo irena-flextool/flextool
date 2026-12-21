@@ -768,6 +768,13 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
              for axis in ("p", "n")]
     parts[0], parts[1] = align_join_dtypes(parts[0], parts[1], ["g", "d"])
     base_over = pl.concat(parts).unique()
+    # Investment periods only (D20): a later period, where an investment or retirement is still in service but
+    # nothing is decided, has no row.  ``period_invest`` holds the branch periods of a stochastic fan too.
+    invest_periods = d.period_invest
+    if invest_periods is None or invest_periods.height == 0:
+        return
+    base_over, invest_periods = align_join_dtypes(base_over, invest_periods.select("d").unique(), ["d"])
+    base_over = base_over.join(invest_periods, on="d", how="semi")
     if base_over.height == 0:
         return
 
@@ -783,19 +790,20 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     #     (storage_group_scale: its state node is in its node's unit, a group counts each storage in its own
     #     unit), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
     #     and carried capacity take it
-    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits), d with a cap value
+    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits), d ∈ period_invest with a cap value
     #   and some member whose capacity in d carries a decision (_capacity.decision_cells: an investment alive, a
     #   retirement counted, an extension; a retire-only group too); a max row is left out where
     #   cumulative_max_capacity is inf (no limit in that period).  A period with only fixed existing capacity
     #   has no row (the row would be a constant).
     # Keeps the capacity of a group in a period (existing + invested and still alive − every
     # retirement up to and including d) within its cumulative limits (schema
-    # "[MW or MWh]"); processes and storage nodes share one row.  "A cap value": a period map
-    # must cover the investment periods of the solve (pass 1b refuses it otherwise,
-    # ``require_period_coverage``); a later period it leaves out has no row, no limit there
-    # (a limit the user did not give could make the model infeasible against a period-based
-    # existing).  A min of 0 has no row (no floor; the reader drops it).  Capacity invested by
-    # earlier solves of a chain is not counted (pre-existing, separate item).
+    # "[MW or MWh]"); processes and storage nodes share one row.  The limits apply in the investment periods
+    # of the solve only (period_invest, with the branch periods of a stochastic fan; the periods in which the
+    # members' investments and retirements are decided): a later period, where capacity decided earlier is
+    # still in service, has no row, as for the entity rows.  "A cap value": a period map must cover the
+    # investment periods (pass 1b refuses it otherwise, ``require_period_coverage``).  A min of 0 has no row
+    # (no floor; the reader drops it).  Capacity invested by earlier solves of a chain is not counted
+    # (pre-existing, separate item).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
     for name, sense, cap in (
@@ -805,8 +813,8 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
         if cap is None:
             continue
         cap_frame, over = align_join_dtypes(cap.frame, base_over, ("g",))
-        # The periods with a value: an investment period always has one (pass 1b, ``require_period_coverage``); a
-        # later period without one has no row (no limit there).
+        # The periods with a value: a period map gives every investment period one (pass 1b,
+        # ``require_period_coverage``); a group without this side's parameter (or with a min of 0) has none.
         over = over.join(cap_frame.select("g", "d").unique(), on=["g", "d"], how="semi")
         if over.height == 0:
             continue
