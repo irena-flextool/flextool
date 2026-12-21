@@ -207,22 +207,28 @@ def test_stoch_period_bookkeeping_consistent(stoch_wf) -> None:
     )
 
 
-def test_stoch_branch_weights(stoch_wf) -> None:
+def test_stoch_branch_weights(stoch_run) -> None:
     """§5.3-3, R3 re-grounded: forecasts-only per-cohort normalization —
     period label → 0, forecasts {high:0.25, low:0.75}, constant along
     each branch chain; pdt dense over the 12 (d, t) cells (the labels
-    have none)."""
-    pdw = pl.read_csv(stoch_wf / "solve_data" / "pd_branch_weight.csv")
-    got = {r[0]: float(r[1]) for r in pdw.rows()}
+    have none).  The weights are read from the FlexData the cascade solved
+    (``params/_branch/_weights.py`` is their one producer); the input
+    weights from the provider's ``solve_branch_weight`` snapshot."""
+    fd = stoch_run.last_flex_data
+    assert fd is not None
+    pdw = fd.pd_branch_weight.frame
+    got = {r["d"]: float(r["value"]) for r in pdw.rows(named=True)}
+    assert pdw.height == len(got)
     assert set(got) == set(EXPECTED_PD_BRANCH_WEIGHT)
     for p, w in EXPECTED_PD_BRANCH_WEIGHT.items():
         assert got[p] == pytest.approx(w, abs=1e-12)
-    pdtw = pl.read_csv(stoch_wf / "solve_data" / "pdt_branch_weight.csv")
+    pdtw = fd.pdt_branch_weight.frame
     assert pdtw.height == 12
     for r in pdtw.rows(named=True):
         assert float(r["value"]) == pytest.approx(
-            EXPECTED_PD_BRANCH_WEIGHT[r["period"]], abs=1e-12
+            EXPECTED_PD_BRANCH_WEIGHT[r["d"]], abs=1e-12
         )
+    stoch_wf = stoch_run.work_folder
     sbw = pl.read_csv(stoch_wf / "solve_data" / "solve_branch_weight.csv")
     got_input = {r[0]: float(r[1]) for r in sbw.rows()}
     assert got_input == {
