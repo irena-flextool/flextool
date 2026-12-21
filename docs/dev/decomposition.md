@@ -193,7 +193,9 @@ terms in the master, which keeps it (`_master_side_constraint_ids`). An arc of a
 process (`_classify_arcs`): with one region end it is a region↔master coupling, with both ends in regions it gets two
 half-flows (both in one region for a process inside a region, coupled to the same master `v_flow`), with none it is
 master-local; the master keeps every such arc whole, its CO2 rows included (`held_arc_split`). A per-step constraint
-couples each step's flows, so convergence can need many iterations. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
+couples each step's flows, so convergence can need many iterations (a 168-step test case: gap 4.4 % at 50
+iterations, 1.4 % at 400; as `period_total` it converges in one); the user docs recommend a period total or one
+constraint per region. It counts as a master-side endpoint in `_classify_arcs`: each of its arcs at a region node is a
 region↔master coupling (one half-flow in that region, keeping the arc's unitsize and eff/noEff class, pinned per
 `(d, t)` to the master's `v_flow`), its other arcs are master-local, it joins the master-local processes (no region
 carries its rows; `master_network_data` keeps its arcs, conversion, capacity, invest, costs and online rows), and its

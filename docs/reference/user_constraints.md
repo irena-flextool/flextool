@@ -83,6 +83,9 @@ A fee is a cost the modelled actor would pay. It is not a slack penalty (`penalt
 
 **Period total.** With `constraint_period_method` *period_total*, the constraint is written once per period, over the sum of all the time steps of the period. Use it for limits on energy over a period, such as "gas covers at most 15 % of the CSP output over the year" or "a unit runs at most 30 % of the year at full capacity". The `max_cumulative_flow` parameters of a group are a simpler choice for a limit on the flow of a group alone; they take the limit as an average MW.
 
+!!! warning "Per-time-step constraints across Benders regions"
+    Under spatial Benders decomposition, a constraint with flow, capacity or online terms of units and connections in more than one region is solved in the master (see [Groups](groups.md#decomposition-spatial-benders)). Written per time step, it ties every time step's flows to the master and the Benders loop converges slowly: in a one-week test case the gap was still 4.4 % after 50 iterations and 1.4 % after 400. The bounds stay valid and the final solve writes the whole-model optimum, but the loop may stop at `benders_max_iter` first. Prefer a *period_total* constraint (the same test case converged in one iteration), or one constraint per region, each with the terms of that region only.
+
 ## Period total: units and weighting
 
 **Annual equivalent.** A *period_total* row is per year, like `co2_max_period`. Each time step's terms are multiplied by its duration (hours) and its timestep weight, summed over the period, and divided by the period's share of a year. So a flow term is in MWh per year, and the `constant` is per year too (for example MWh/yr). For a solve that covers a whole year, this is the plain total of the period. For representative periods, the timestep weights scale each modelled step to the time it stands for, so the row counts the whole year. A share constraint (`constant` 0) is the same whatever the scaling.
