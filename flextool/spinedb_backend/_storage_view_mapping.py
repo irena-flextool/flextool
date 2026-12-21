@@ -4,11 +4,10 @@
 the :class:`~flextool.spinedb_backend.SpineDBBackend` and to the validators.  ``find_entities``,
 ``find_parameter_values`` and ``find_parameter_definitions`` also return the node vocabulary the view projects the
 storages into; every other attribute is the mapping's own.  The projected items are plain mappings with the fields
-the readers use (and a ``mapped_item`` for the backend's parsed-value eviction).
+the readers use.
 """
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 from spinedb_api import to_database
@@ -38,11 +37,7 @@ from flextool.engine.input._storage_view import (
 
 
 class _Item(dict):
-    """A projected item: a dict with a ``mapped_item`` whose cached parse the backend may drop (a no-op here)."""
-
-    def __init__(self, *args, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
-        self.mapped_item = SimpleNamespace(_parsed_value=None)
+    """A projected item: a plain dict of the fields the readers use (its own class, see :func:`is_projected`)."""
 
 
 def is_projected(item) -> bool:

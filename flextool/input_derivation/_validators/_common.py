@@ -1,6 +1,6 @@
 """Row access and value readers the validators share: parameter-value rows (:func:`_pv_rows`), explicit
 values of a class or an arc, string values, the numeric screens (:func:`_first_bad`, :func:`_raw_numbers`,
-:func:`_bad_hit`) and the message helper :func:`_where`.
+:func:`_bad_hit`, :func:`_has_hit`) and the message helper :func:`_where`.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -226,6 +226,16 @@ def _bad_hit(pv, bad, numbers=_UNREAD) -> tuple[str | None, float] | None:
     if numbers is not None and not any(arr.size and np.any(bad(arr)) for arr in numbers):
         return None
     return _first_bad(_parsed_then_evict(pv), bad)
+
+
+def _has_hit(pv, bad, numbers=_UNREAD) -> bool:
+    """Whether ``bad`` holds for an element of ``pv``'s value (:func:`_bad_hit` without naming the key): the
+    numeric screen decides when it can read the value, and the value is parsed only when it cannot."""
+    if numbers is _UNREAD:
+        numbers = _raw_numbers(pv["value"], pv["type"])
+    if numbers is not None:
+        return any(arr.size and np.any(bad(arr)) for arr in numbers)
+    return _first_bad(_parsed_then_evict(pv), bad) is not None
 
 
 def _where(alt: str, key: str | None) -> str:

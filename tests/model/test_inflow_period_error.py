@@ -63,7 +63,7 @@ def _validate(url: str, scenario: str) -> None:
 
     with SpineDBBackend(url, scenario) as backend:
         validate_node_inflow_not_period(backend)
-        # the validator evicts every parse it makes (Track A memory contract)
+        # the validator leaves no parse cached on the items (the memory contract for large series)
         for pv in backend.parameter_value_items("node", "inflow"):
             assert pv.mapped_item._parsed_value is None
 

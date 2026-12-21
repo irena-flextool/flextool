@@ -163,6 +163,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   also list 2 (a frozen database) and say that 1 is any run that stopped before its results.
 
 ### Improvements
+- Reading the input database before a run is faster on models with long time series (on a model with 200
+  hourly series of a year, a quarter to a third of the time it took): each parameter is read once for every
+  table that uses it, each value is decoded once, and the tables are built column by column.
 - The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show
   a subplot per capacity kind (existing, invested, in_construction, divested, total: those with data, in that
   order) and the periods as side-by-side bars in each entity's row, one colour per period, so the change between

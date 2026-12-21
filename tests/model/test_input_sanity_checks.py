@@ -292,6 +292,18 @@ def test_profile_entered_as_percent_warns(tmp_path_factory) -> None:
     assert got.detail("W-0307", "wind_profile") == "35 (alternative 'b170_wind_pct', at t0002)"
 
 
+def test_period_profile_entered_as_percent_warns(tmp_path_factory) -> None:
+    """A profile map named ``period`` is read through ``pd_profile`` (an unnamed one through ``pt_profile``):
+    35 in p2020 is a percent, so W-0307 names the profile, its alternative and the period."""
+    with capture_coded() as got:
+        run(tmp_path_factory, *make_db(tmp_path_factory, alt="b170_wind_pct_period", base_chain=["init", "west", "wind"],
+                                       values=[["profile", "wind_profile", "profile", b64(
+                                           {"index_type": "str", "index_name": "period", "data": [["p2020", 35.0]]},
+                                           "map")]]))
+    assert got.names("W-0307") == ["wind_profile"]
+    assert got.detail("W-0307", "wind_profile") == "35 (alternative 'b170_wind_pct_period', at p2020)"
+
+
 def test_shares_slightly_above_one_are_silent(tmp_path_factory) -> None:
     """Measured or reanalysis capacity factors reach a little above 1 (rounding, over-performance)."""
     with capture_coded() as got:

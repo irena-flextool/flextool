@@ -293,9 +293,10 @@ def run(
         # timeline is never built and none of its steps reaches the model.
         timesteps = sorted(set().union(*time_vocab[1].values()))
         timestep_keyed_drops = _timestep_keyed_drops()
-        for spec in _PARAMETER_SPECS:
-            kwargs = {k: v for k, v in spec.items() if k != "filename"}
-            frame = backend.parameter_values(**kwargs)
+        spec_kwargs = [{k: v for k, v in spec.items() if k != "filename"} for spec in _PARAMETER_SPECS]
+        # One pass per (class, parameter) for all the specs that read it.
+        spec_frames = backend.parameter_values_many(spec_kwargs)
+        for spec, kwargs, frame in zip(_PARAMETER_SPECS, spec_kwargs, spec_frames):
             drop = timestep_keyed_drops.get(spec["filename"])
             if drop is not None:
                 key_cols, param_col, drop_keys = drop

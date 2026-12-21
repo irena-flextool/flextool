@@ -13,6 +13,7 @@ import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
+from flextool.spinedb_backend._backend import decode_value
 from flextool.input_derivation._validators._common import _RowsView, _first_bad, _parsed_then_evict, _pv_rows, _where
 from flextool.input_derivation._validators._time_facts import (
     DatabaseTimeFacts,
@@ -128,15 +129,14 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
     (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``plans_to_lower_solve_periods``) and the index
     keys at every level of their Map variants (never Map values: nested-investment variants map period to a Map).
     Timestep names: the keys of every ``timeline.timestep_duration``.  Both sets are built first (only when some
-    inflow is a map), then each map is classified right after its parse, which is evicted at once: the rank is
-    read without parsing, rank-1 and rank-2 maps are parsed (rank 2 for its first-level keys only), and only the
-    first 3 keys of an offending map are kept.
+    inflow is a map), then each map is classified right after its one decode (:func:`decode_value`, nothing cached
+    on the item): the stored rank comes with the decode, only rank-1 and rank-2 maps are built (rank 2 for its
+    first-level keys only), and only the first 3 keys of an offending map are kept.
 
     ``src`` is the ``SpineDBBackend`` of ``input_derivation.run`` (or a scenario-filtered ``DatabaseMapping``);
     ``vocab`` the ``(periods, timelines)`` of :func:`_scenario_time_vocab`, shared with
     :func:`validate_time_series_keys` (built here when not given).
     """
-    to_rank = api.parameter_value.from_database_to_dimension_count
     inflow_maps = [pv for pv in _pv_rows(src, "node", "inflow") if pv["type"] == "map"]
     if not inflow_maps:
         return
@@ -148,10 +148,9 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
 
     problems: list[str] = []
     for pv in inflow_maps:
-        rank = to_rank(pv["value"], pv["type"])
+        value, rank = decode_value(pv["value"], pv["type"], map_ranks=(1, 2))
         if rank not in (1, 2):
             continue
-        value = _parsed_then_evict(pv)
         indexes = value.indexes
         if rank == 2:
             reason = "a 2-D map"

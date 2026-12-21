@@ -36,6 +36,7 @@ from flextool.input_derivation._validators._common import (
     _bad_hit,
     _entity_names,
     _first_bad,
+    _has_hit,
     _parsed_then_evict,
     _pv_rows,
     _raw_numbers,
@@ -222,7 +223,7 @@ def _nonzero_names(src, cls: str, param: str, bad=lambda v: v != 0.0) -> set[str
     for pv in _pv_rows(src, cls, param):
         if pv["type"] is None:
             continue
-        if _bad_hit(pv, bad) is not None:
+        if _has_hit(pv, bad):
             out.add(pv["entity_byname"][0])
     return out
 

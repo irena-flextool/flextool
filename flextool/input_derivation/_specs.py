@@ -475,7 +475,9 @@ _PARAMETER_SPECS: list[dict] = [
         "header": "profile,period,pd_profile",
         "filename": "input/pd_profile.csv",
         "filter_in_type": ["1d_map"],
-        "filter_out_index": "time",
+        # Only a map named ``period``: an unnamed one is in ``pt_profile`` already (its only reader, W-0307, reads
+        # both), and copying every time series here as "periods" cost a second frame of the whole series.
+        "filter_in_index": "period",
     },
     {
         "cl_pars": [("profile", "profile")],

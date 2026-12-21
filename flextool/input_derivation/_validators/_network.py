@@ -19,7 +19,7 @@ from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _arc_values,
     _arcs,
-    _bad_hit,
+    _has_hit,
     _entities_with_value,
     _entity_names,
     _explicit_values,
@@ -418,7 +418,7 @@ def _node_flow_sides(db) -> tuple[set[str], set[str]]:
     supplied: set[str] = set()
     drained: set[str] = set()
     anti_energy = {pv["entity_byname"][0] for pv in _pv_rows(db, "unit", "existing")
-                   if pv["type"] is not None and _bad_hit(pv, lambda v: v < 0.0) is not None}
+                   if pv["type"] is not None and _has_hit(pv, lambda v: v < 0.0)}
     for cls, side in (("unit__outputNode", supplied), ("unit__inputNode", drained)):
         for ent in db.find_entities(entity_class_name=cls):
             byname = ent["entity_byname"]
@@ -487,10 +487,10 @@ def warn_node_connections(db) -> None:
         if methods.get(name, default_method) == "no_inflow":
             continue
         numbers = _raw_numbers(pv["value"], pv["type"])
-        if _bad_hit(pv, lambda v: v > 0.0, numbers) is not None:
+        if _has_hit(pv, lambda v: v > 0.0, numbers):
             inflow_in.add(name)
             inflow_alt.setdefault(name, pv["alternative_name"])
-        if _bad_hit(pv, lambda v: v < 0.0, numbers) is not None:
+        if _has_hit(pv, lambda v: v < 0.0, numbers):
             inflow_out.add(name)
             inflow_alt.setdefault(name, pv["alternative_name"])
     for (name, *_rest), method in _str_values(db, "node", "energy_margin_method").items():
