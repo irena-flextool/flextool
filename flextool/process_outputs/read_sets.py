@@ -1088,7 +1088,8 @@ def read_sets(
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        pss_pl = flex_data.process_source_sink
+        from flextool.engine.input._axis_enums import keys_utf8
+        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
         src_df = (pss_pl.filter(pl.col("source") != pl.col("p"))
                   .select("p", "source").unique().to_pandas())
         s.process_source = pd.MultiIndex.from_frame(src_df, names=["process", "source"])
@@ -1103,7 +1104,8 @@ def read_sets(
         )
     elif (flex_data.process_source_sink is not None
             and flex_data.process_source_sink.height > 0):
-        pss_pl = flex_data.process_source_sink
+        from flextool.engine.input._axis_enums import keys_utf8
+        pss_pl = keys_utf8(flex_data.process_source_sink, ["p", "source", "sink"])
         snk_df = (pss_pl.filter(pl.col("sink") != pl.col("p"))
                   .select("p", "sink").unique().to_pandas())
         s.process_sink = pd.MultiIndex.from_frame(snk_df, names=["process", "sink"])

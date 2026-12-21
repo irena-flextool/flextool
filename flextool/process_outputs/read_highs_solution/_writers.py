@@ -791,7 +791,8 @@ def _write_cohort_decisions(
         write_lean_parquet(out, path)
         written.append(path)
     if lines is not None and lines.height > 0:
-        amounts = (mw.select(*keys, "mw").join(lines, on=keys, how="inner")
+        from flextool.engine.input._axis_enums import keys_utf8
+        amounts = (mw.select(*keys, "mw").join(keys_utf8(lines, keys), on=keys, how="inner")
                      .group_by("e", "d", "line", "d_report", maintain_order=True)
                      .agg((pl.col("mw") * pl.col("value")).sum().alias("value")))
         amounts = at_fan_labels(amounts, flex_data, "d", ("d_report",)).filter(pl.col("d").is_in(rows))
