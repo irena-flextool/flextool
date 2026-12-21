@@ -66,9 +66,14 @@ from flextool.update_flextool._flatten_limits import (
     carry_limits,
     check_limits,
 )
-from flextool.update_flextool.db_migration.common import _same, _values
-from flextool.update_flextool.db_migration.v77 import _scenario_alternatives, _v77_winner
-from flextool.update_flextool.db_migration.v85 import _fmt, _is_active, _old_size, _scenarios_text
+from flextool.update_flextool.db_migration.common import (
+    _same,
+    _values,
+    scenario_alternatives,
+    scenarios_text,
+    winning_value,
+)
+from flextool.update_flextool.db_migration.v85 import _fmt, _old_size
 
 #: The capacity coefficients of a part (in service, invested, retired): the built-in storage's
 #: ``constraint_flow_capacity_coeff`` / ``_invested_`` / ``_retired_`` (:data:`FLOW_CAPACITY_COEFFS`), which the
@@ -257,7 +262,7 @@ class _Data:
     """Everything the plan reads, from one pass over the database."""
 
     def __init__(self, db) -> None:
-        self.scenarios = _scenario_alternatives(db)
+        self.scenarios = scenario_alternatives(db)
         classes = db.get_items("entity_class")
         self.dims = {c["name"]: tuple(c["dimension_name_list"] or ()) for c in classes}
         self.active_default = {c["name"]: bool(c["active_by_default"]) for c in classes}
@@ -288,16 +293,14 @@ class _Data:
         table = dict(self.by_alt(cls, byname, param))
         if writes:
             table.update({alt: v for (c, b, p, alt), v in writes.items() if (c, b, p) == (cls, byname, param)})
-        w = _v77_winner(alternatives, {(None, alt): v for alt, v in table.items()}, None)
-        return None if w is None else table[w]
+        return winning_value(alternatives, table)
 
     def resolve(self, cls: str, byname: tuple, param: str, alternatives: list[str], writes: dict | None = None):
         value = self.explicit(cls, byname, param, alternatives, writes)
         return self.defaults.get((cls, param)) if value is None else value
 
     def active(self, cls: str, byname: tuple, alternatives: list[str]) -> bool:
-        rows = {(byname, alt): v for alt, v in self.activity.get((cls, byname), {}).items()}
-        return _is_active(alternatives, self.active_default.get(cls, True), rows, byname)
+        return winning_value(alternatives, self.activity.get((cls, byname), {}), self.active_default.get(cls, True))
 
     def non_default(self, cls: str, byname: tuple, param: str) -> bool:
         default = self.defaults.get((cls, param))
@@ -515,7 +518,7 @@ class _Plan:
                 ratios.setdefault(p, set()).add(ratio[p])
             energy_sizes.add(float(energy))
         for reason, scens in problems.items():
-            self.refuse(f"{reason} ({_scenarios_text(scens)})")
+            self.refuse(f"{reason} ({scenarios_text(scens)})")
         self.stop()
         if len(energy_sizes) > 1 or any(len(found) > 1 for found in ratios.values()):
             self.refuse("the tie ratio or unit_size_energy differs between scenarios (one unit size per part)")
@@ -1001,9 +1004,9 @@ class _Plan:
                     if not _same(d.resolve(cls, b, name, alts), d.resolve("storage", (s,), name, alts)):
                         note(f"{cls} {b[0]} has another {name} than the storage (a built-in storage has one lifecycle)",
                              scen)
-                vu = {(None, a): v for a, v in d.by_alt(cls, b, "virtual_unitsize").items()
+                vu = {a: v for a, v in d.by_alt(cls, b, "virtual_unitsize").items()
                       if isinstance(v, (int, float)) and v > 0}
-                ex = {(None, a): v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
+                ex = {a: v for a, v in d.by_alt(cls, b, "existing").items() if v is not None}
                 unit, cap = _old_size(alts, vu, ex)
                 count = d.explicit("storage", (s,), "number_of_existing_storages", alts)
                 if any(x != 0.0 for v in (cap, count) if v is not None for x in _values(v)):
@@ -1029,7 +1032,7 @@ class _Plan:
             for side in new - old:
                 slack.setdefault(("added", side), []).append(scen)
         for reason, scens in problems.items():
-            self.refuse(f"{reason} ({_scenarios_text(scens)})")
+            self.refuse(f"{reason} ({scenarios_text(scens)})")
         carried = {(self.invest_parts()[p][1][0], limit) for p, limit in self.carried}
         for cls, name, limit in sorted(seen):
             if (name, limit) in carried:
@@ -1049,11 +1052,11 @@ class _Plan:
             what = "adds energy" if side == "up" else "dumps energy"
             if kind == "dropped":
                 conv.dropped_slack.add(side)
-                conv.notes.append(f"the slack of node {x} that {what} is dropped ({_scenarios_text(scens)}): the results "
+                conv.notes.append(f"the slack of node {x} that {what} is dropped ({scenarios_text(scens)}): the results "
                                   "change only if it was used")
             else:
                 self.refuse(f"node {x} has penalty_method off and an inflow: the built-in storage would get a slack "
-                            f"that {what} ({_scenarios_text(scens)})")
+                            f"that {what} ({scenarios_text(scens)})")
         self.stop()
         conv.notes = list(dict.fromkeys(conv.notes))
 
@@ -1160,7 +1163,7 @@ class _Plan:
                     problems.setdefault(f"its flow would be invested {'together with' if tied else 'apart from'} the "
                                         "energy", []).append(scen)
         for reason, scens in problems.items():
-            self.refuse(f"{reason} ({_scenarios_text(scens)}): the values cannot be written per alternative")
+            self.refuse(f"{reason} ({scenarios_text(scens)}): the values cannot be written per alternative")
         self.stop()
 
     def run(self) -> Converted:

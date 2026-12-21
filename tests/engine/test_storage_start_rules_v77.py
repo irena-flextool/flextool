@@ -28,7 +28,7 @@ from spinedb_api import from_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool.engine.input._solve_state import FlexToolConfigError
-from flextool.update_flextool.db_migration import v77, v78
+from flextool.update_flextool.db_migration import common, v77, v78
 from flextool.update_flextool.db_migration import migrate_database
 from tests.db_utils import as_node_storage_data, json_to_db
 from tests.engine._unit_db import b64, build, run
@@ -469,4 +469,4 @@ def test_database_without_scenarios_is_one_scenario_of_all_alternatives(tmp_path
     with open_database_mapping(url) as db:
         _methods, _starts, _ends, scenarios, _inactive = v77._v77_storage_inputs(db)
         alternatives = [a["name"] for a in db.get_items("alternative")]
-    assert scenarios == {v77._V77_NO_SCENARIO: alternatives}
+    assert scenarios == {common.NO_SCENARIO: alternatives}

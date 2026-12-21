@@ -17,16 +17,12 @@ from flextool.update_flextool.db_migration.common import (
     _replace_text_pairs,
     BEHAVIOUR_CHANGE_MARKER_PREFIX,
     FlexToolMigrationError,
+    inactive_in_scenarios,
+    keyed_winner,
+    NO_SCENARIO,
+    scenario_alternatives,
 )
-from flextool.update_flextool.db_migration.v77 import (
-    _inactive_in_scenarios,
-    _merge_marker_lists,
-    _scenario_alternatives,
-    _unit_count_vu_text,
-    _V77_NO_SCENARIO,
-    _v77_set_marker,
-    _v77_winner,
-)
+from flextool.update_flextool.db_migration.v77 import _merge_marker_lists, _unit_count_vu_text, _v77_set_marker
 from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 
 
@@ -72,9 +68,9 @@ def _v83_write_values(db, entity_class: str, name: str, writes) -> None:
 
 
 def _v83_scenarios_text(scenarios) -> str:
-    """``scenario S``, ``scenarios S1, S2`` or, without scenarios (:data:`_V77_NO_SCENARIO`), ``the database``
+    """``scenario S``, ``scenarios S1, S2`` or, without scenarios (:data:`NO_SCENARIO`), ``the database``
     (the v83 prints)."""
-    if tuple(scenarios) == (_V77_NO_SCENARIO,):
+    if tuple(scenarios) == (NO_SCENARIO,):
         return "the database"
     return f"scenario{'s' if len(scenarios) > 1 else ''} {', '.join(scenarios)}"
 
@@ -113,7 +109,7 @@ def _v83_read(alternatives, table, key, default=None) -> tuple:
     ``_parameter_frame`` fills in the definition default (``engine/input/_spinedb_reader/``); the solve reader
     ``params_to_dict`` (``engine/input/_solve_config.py``) skips it, and
     ``SolveConfig.dispatch_realization_method_for`` reads the absent value as within_solve."""
-    where = _v77_winner(alternatives, table, key)
+    where = keyed_winner(alternatives, table, key)
     value = table[(key, where)] if where is not None else None
     return (default if value is None else value), where
 
@@ -168,9 +164,9 @@ def _v83_unit_writes(unit, method, candidates, before, values, held, scenarios, 
     undecided.  *held*: the ``(unit, alternative)`` holding any value of the unit."""
     planned: dict[str, str] = {}
     for s in candidates:
-        target = _v77_winner(scenarios[s], values.get("startup_method", {}), unit)
+        target = keyed_winner(scenarios[s], values.get("startup_method", {}), unit)
         if target is None:
-            target = _v77_winner(scenarios[s], held, unit)
+            target = keyed_winner(scenarios[s], held, unit)
         null_row = before[s].where  # a winning null method row (a candidate resolves no method), None without one
         if null_row is not None and (target is None or scenarios[s].index(null_row) > scenarios[s].index(target)):
             target = null_row  # it reads as not set and would hide a write below it: the write goes into it
@@ -180,7 +176,7 @@ def _v83_unit_writes(unit, method, candidates, before, values, held, scenarios, 
     own = values.get("minimum_time_method", {})
     for s, state in before.items():
         alts = scenarios[s]
-        winner = _v77_winner(alts, {**own, **{(unit, a): m for a, m in planned.items()}}, unit)
+        winner = keyed_winner(alts, {**own, **{(unit, a): m for a, m in planned.items()}}, unit)
         if not state.online and winner in planned and planned[winner] != "none":
             # The switch-off: none into the alternative that keeps u off in s, else (it ranks too low to win, or
             # there is none) into the highest alternative of s.
@@ -263,8 +259,8 @@ def _v83_unit_inputs(db) -> tuple:
         pdef = _pdef_or_none(db, "unit", name)
         if name != "piecewise_linear_efficiency" and pdef is not None and pdef["default_value"] is not None:
             defaults[name] = from_database(pdef["default_value"], pdef["default_type"])
-    scenarios = _scenario_alternatives(db)
-    return units, values, scenarios, defaults, _inactive_in_scenarios(db, "unit", units, scenarios)
+    scenarios = scenario_alternatives(db)
+    return units, values, scenarios, defaults, inactive_in_scenarios(db, "unit", units, scenarios)
 
 
 def _v83_minimum_time_method(db) -> None:
@@ -486,7 +482,7 @@ def plan_dispatch_realization_method(branches, methods, scenarios) -> tuple[tupl
         before = {s: _v83_read(alts, methods, solve) for s, alts in sorted(scenarios.items())}
         candidates, targets = [], set()
         for s, alts in sorted(scenarios.items()):
-            where = _v77_winner(alts, branches, solve)
+            where = keyed_winner(alts, branches, solve)
             if where is not None and branches[(solve, where)] and before[s][0] is None:
                 candidates.append(s)
                 null_row = before[s][1]  # a winning null method row (None without one)
@@ -520,7 +516,7 @@ def _v83_solve_inputs(db) -> tuple:
     for pv in db.find_parameter_values(entity_class_name="solve",
                                        parameter_definition_name="dispatch_realization_method"):
         methods[(pv["entity_byname"][0], pv["alternative_name"])] = pv["parsed_value"]
-    return branches, methods, _scenario_alternatives(db)
+    return branches, methods, scenario_alternatives(db)
 
 
 def _v83_dispatch_realization_method(db) -> None:
@@ -583,7 +579,7 @@ def plan_realization_notices(branches, modes, methods, scenarios) -> tuple[tuple
     within, separate = set(), set()
     for solve in sorted({key[0] for key in branches}):
         for alts in scenarios.values():
-            where = _v77_winner(alts, branches, solve)
+            where = keyed_winner(alts, branches, solve)
             if where is None or not branches[(solve, where)]:
                 continue
             method = _v83_read(alts, methods, solve)[0]

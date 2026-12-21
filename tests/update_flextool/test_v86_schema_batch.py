@@ -234,8 +234,8 @@ def test_rerun_changes_nothing(migrated, tmp_path) -> None:
 def test_plan_without_scenarios_and_null_rows() -> None:
     """Without scenarios the alternatives in their order are one pseudo-scenario; a pair already holding a method
     gets nothing; an alternative ranked above a method's alternative is written."""
-    from flextool.update_flextool.db_migration.v77 import _V77_NO_SCENARIO
-    scenarios = {_V77_NO_SCENARIO: ["base", "high"]}
+    from flextool.update_flextool.db_migration.common import NO_SCENARIO
+    scenarios = {NO_SCENARIO: ["base", "high"]}
     plan = plan_lifetime_method({("u", "base"), ("v", "high"), ("w", "high")}, {("u", "high"), ("w", "base"),
                                                                                  ("w", "high")}, scenarios)
     # u: lifetime in base, method in high (above base): written in base.  v: no method anywhere: written.
@@ -243,7 +243,7 @@ def test_plan_without_scenarios_and_null_rows() -> None:
     assert plan.writes == (("u", "base"), ("v", "high"))
     assert plan.undecided == ()
     plan = plan_lifetime_method({("u", "high")}, {("u", "base")}, scenarios)
-    assert plan.writes == () and plan.undecided == (("u", "high", (_V77_NO_SCENARIO,), ("base",)),)
+    assert plan.writes == () and plan.undecided == (("u", "high", (NO_SCENARIO,), ("base",)),)
 
 
 def test_repair_tool_knows_the_renamed_list_default() -> None:

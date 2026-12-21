@@ -19,13 +19,11 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _rename_or_drop_parameter_definition,
+    keyed_winner,
+    NO_SCENARIO,
+    scenario_alternatives,
 )
-from flextool.update_flextool.db_migration.v77 import (
-    _V77_NO_SCENARIO,
-    _merge_marker_lists,
-    _scenario_alternatives,
-    _v77_set_marker,
-)
+from flextool.update_flextool.db_migration.v77 import _merge_marker_lists, _v77_set_marker
 from flextool.update_flextool.db_migration.v83 import _v83_write_values
 
 
@@ -99,7 +97,7 @@ def _keys(db, cls: str, name: str) -> tuple[set[tuple[str, str]], set[tuple[str,
 
 def _scenarios_text(scenarios) -> str:
     """``scenario S takes`` / ``scenarios S1, S2 take`` / ``the database (it has no scenarios) takes``."""
-    if tuple(scenarios) == (_V77_NO_SCENARIO,):
+    if tuple(scenarios) == (NO_SCENARIO,):
         return "the database (it has no scenarios) takes"
     return f"scenario {scenarios[0]} takes" if len(scenarios) == 1 else f"scenarios {', '.join(scenarios)} take"
 
@@ -126,7 +124,7 @@ def _v86_lifetime_method_written(db) -> None:
             continue
         processed = True
         if scenarios is None:
-            scenarios = _scenario_alternatives(db)
+            scenarios = scenario_alternatives(db)
         lifetimes = (_keys(db, cls, "lifetime_technical")[0]
                      if _pdef_or_none(db, cls, "lifetime_technical") is not None else set())
         methods, nulls = _keys(db, cls, "lifetime_method")
@@ -344,10 +342,8 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
     winning nested method is in :data:`V86_RESTART_METHODS`, the winning binding method (else the default) in
     :data:`V86_RESTART_BINDINGS`, and a solve that hands plans contains a rolling_window solve: the engine restarts
     only in a rolling lower solve (``_nested_storage._route_nested_start``)."""
-    from flextool.update_flextool.db_migration.v77 import _v77_winner
-
     def win(table, key, alts, default=None):
-        where = _v77_winner(alts, table, key)
+        where = keyed_winner(alts, table, key)
         return table[(key, where)] if where is not None else default
 
     storages = sorted({e for e, _a in nested})
@@ -355,7 +351,7 @@ def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
     out: set[str] = set()
     for alts in scenarios.values():
         hands_to_rolling = any(
-            _v77_winner(alts, {k: True for k in handed}, u) is not None
+            keyed_winner(alts, {k: True for k in handed}, u) is not None
             and any(win(modes, low, alts, mode_default) == "rolling_window" for low in win(contains, u, alts, ()))
             for u in solves)
         if not hands_to_rolling:
@@ -388,7 +384,7 @@ def _v86_plan_start_marker(db) -> None:
     handed = {k for k, v in table("solve", "plans_to_lower_solve_periods").items() if len(getattr(v, "values", [v]))}
     storages = plan_start_storages(
         table("storage", V86_NESTED_LIST), table("storage", "storage_binding_method"), contains,
-        table("solve", "solve_mode"), handed, _scenario_alternatives(db),
+        table("solve", "solve_mode"), handed, scenario_alternatives(db),
         binding_default=default("storage", "storage_binding_method", "bind_forward_only"),
         mode_default=default("solve", "solve_mode", "single_solve"))
     if storages:

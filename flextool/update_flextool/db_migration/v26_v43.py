@@ -12,6 +12,7 @@ from flextool.update_flextool.db_migration.common import (
     _rename_or_drop_parameter_definition,
     _reused_later,
     _upsert_definition,
+    add_floor_alternative,
     add_value_list_manual,
     remove_parameters_manual,
 )
@@ -486,36 +487,13 @@ def _migrate_v38(db) -> None:
                        for name in ("has_balance", "has_storage"))
                    or not _already_applied(38, "node.has_balance and has_storage are removed"))
     if write_floor:
-        db.add_update_item(
-            "alternative",
-            name=floor_alt,
-            description=(
-                "Auto-created by the v38 migration: carries the "
-                "'commodity' fallback node_type (pre-v38 'no "
-                "balance' default).  Pinned to the lowest rank of "
-                "every scenario so any explicit 'balance'/'storage'/"
-                "'balance_within_period' overrides it."
-            ),
-        )
-
-    # Add the floor alternative to every scenario at a rank
-    # strictly below the scenario's current minimum.
-    scen_name_by_id = {
-        s["id"]: s["name"] for s in db.find_scenarios()
-    }
-    min_rank_by_scenario: dict = {}
-    for sa in db.find_scenario_alternatives():
-        sid = sa["scenario_id"]
-        r = sa["rank"]
-        if sid not in min_rank_by_scenario or r < min_rank_by_scenario[sid]:
-            min_rank_by_scenario[sid] = r
-    for sid, min_rank in min_rank_by_scenario.items() if write_floor else ():
-        db.add_update_item(
-            "scenario_alternative",
-            scenario_name=scen_name_by_id[sid],
-            alternative_name=floor_alt,
-            rank=min_rank - 1,
-        )
+        add_floor_alternative(
+            db, floor_alt,
+            "Auto-created by the v38 migration: carries the "
+            "'commodity' fallback node_type (pre-v38 'no "
+            "balance' default).  Pinned to the lowest rank of "
+            "every scenario so any explicit 'balance'/'storage'/"
+            "'balance_within_period' overrides it.")
 
     # Write the 'commodity' floor for every node.  Nodes that
     # got 'balance'/'storage' from the flags (or carry
