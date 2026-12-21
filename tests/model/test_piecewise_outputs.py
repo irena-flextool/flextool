@@ -13,6 +13,10 @@ results written (parquet) the way the run does.  Expected values are the oracle'
   one flow per 2-h step (60 MW in, 30 MW out, a rate over the step).  The excess 60 − 3400/77 = 1220/77 MW is in
   each of the 4 fine steps: W5 counts 4 steps, the largest 1220/77 MWh (1 h), the total 4 × 1220/77 = 4880/77 MWh.
   Read at the coarse steps' first fine steps only, it would count 2 steps and a total of 2440/77.
+* O3 delayed: O3 with ``delay`` 1 h on E and the power surplus 60 / 50 / 55 MW in t01 / t02 / t03, all of it
+  taken by E (curtailment costs 1000).  The period is held whole, so the delay wraps: the sink steps t01 / t02 / t03
+  get the input of t03 / t01 / t02, q = 55 / 60 / 50 MW, against the need 3400/77 MW of the 30 MW output.  The
+  excess 835/77, 1220/77, 450/77 MW: W5 counts 3 steps, the largest 1220/77 MWh at t02, the total 2505/77 MWh.
 """
 from __future__ import annotations
 
@@ -44,7 +48,16 @@ def _o3_coarse() -> tuple:
                  unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=scalar(100.0))))
 
 
-_CASES = {**CASES, "O3-coarse": _o3_coarse}
+def _o3_delayed() -> tuple:
+    """O3 on three 1-h steps with a 1-h ``delay`` on E and the surplus 60 / 50 / 55 MW (module docstring)."""
+    return merge(time_settings(3, ["p2030"]),
+                 balance_node("power_bal", {"t01": 60.0, "t02": 50.0, "t03": 55.0},
+                              penalty_down=1000.0, penalty_up=10000.0),
+                 balance_node("h2", -30.0, penalty_down=1000.0, penalty_up=10000.0),
+                 unit("E", ["power_bal"], ["h2"], _pw(E_CURVE, existing=scalar(100.0), delay=scalar(1.0))))
+
+
+_CASES = {**CASES, "O3-coarse": _o3_coarse, "O3-delayed": _o3_delayed}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -141,6 +154,15 @@ def test_W5_coarse_unit_counts_every_fine_step(tmp_path_factory, caplog) -> None
     f = found[0]
     assert f.steps == 4
     _close([f.largest, f.total], [Fr(1220, 77), Fr(4880, 77)], what="largest, total [MWh]")
+
+
+def test_W5_delayed_unit_measures_the_input_at_the_sink_step(tmp_path_factory, caplog) -> None:
+    _steps, _out, found, _messages = _write(tmp_path_factory, "O3-delayed", caplog=caplog)
+    assert [f.unit for f in found] == ["E"]
+    f = found[0]
+    assert f.steps == 3
+    assert f.at == ("p2030", "t02")
+    _close([f.largest, f.total], [Fr(1220, 77), Fr(2505, 77)], what="largest, total [MWh]")
 
 
 def test_W5_not_for_the_flat_curve_O3_c(tmp_path_factory, caplog) -> None:

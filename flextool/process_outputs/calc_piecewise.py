@@ -185,10 +185,13 @@ def _invest_units(solution, var: str, edd, d_col: str, units: pl.DataFrame,
 def _delayed_input(flex_data: "FlexData", flow: pl.DataFrame, units: pl.DataFrame) -> "pl.DataFrame | None":
     """``(p, d, t, q)``: the delayed inputs of the delayed units at their sink-side step t (``_delay``):
     Σ_s Σ_δ v_flow[p,s,p,d_s,t_s] · unitsize · delay_weight[p,δ] · conv_in[p,s] · share + the realized history H."""
-    from flextool.engine.input._axis_enums import non_value_utf8
+    from flextool.engine.input._axis_enums import keys_utf8, non_value_utf8
     arcs = non_value_utf8(getattr(flex_data, "process_source_sink_delayed", None))
     durations = non_value_utf8(getattr(flex_data, "process_delayed__duration", None))
-    shifts = non_value_utf8(getattr(flex_data, "dtt__delay_duration", None))
+    shifts = getattr(flex_data, "dtt__delay_duration", None)
+    # The keys Utf8 as in the frames it joins (td too: Float64 there, Utf8 in ``durations`` and ``weight``); the
+    # share stays a number.
+    shifts = None if shifts is None else keys_utf8(shifts, ("d_source", "t_source", "d", "t_sink", "td"))
     weight = _param(getattr(flex_data, "p_process_delay_weight", None), ("p", "td"), "w")
     if units.height == 0 or any(f is None or f.height == 0 for f in (arcs, durations, shifts)) or weight is None:
         return None

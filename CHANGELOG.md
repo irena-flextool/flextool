@@ -192,6 +192,9 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   results do not change.
 
 ### Fixes
+- Writing the results of a scenario with a `piecewise_linear` unit (a curve of two or more segments) that has a
+  `delay` no longer fails: the check of input used above the part-load curve (warning W-0531) stopped with a
+  polars error.  It now measures the delayed input at the step it arrives.
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
   of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended
   on how the period names sort.
