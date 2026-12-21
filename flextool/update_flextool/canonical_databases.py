@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -105,7 +106,7 @@ def _stale_version(sqlite_abs: Path) -> int | None:
     return version
 
 
-def _build(json_abs: Path, sqlite_abs: Path) -> None:
+def _build(json_abs: Path, sqlite_abs: Path, *, verbose: bool = True) -> None:
     """Build *sqlite_abs* from *json_abs* next to it and move it in place in one step.
 
     Parallel callers (pytest-xdist workers) each build their own file, so none of them reads a half-written one.
@@ -113,18 +114,19 @@ def _build(json_abs: Path, sqlite_abs: Path) -> None:
     staging = sqlite_abs.with_name(f".{sqlite_abs.stem}.{os.getpid()}.staging.sqlite")
     staging.unlink(missing_ok=True)
     try:
-        initialize_database(str(json_abs), str(staging))
+        initialize_database(str(json_abs), str(staging), verbose=verbose)
         os.replace(staging, sqlite_abs)
     finally:
         staging.unlink(missing_ok=True)
 
 
-def rebuild_if_stale(json_abs: Path, sqlite_abs: Path) -> bool:
+def rebuild_if_stale(json_abs: Path, sqlite_abs: Path, *, verbose: bool = True) -> bool:
     """Rebuild the FlexTool-owned *sqlite_abs* from *json_abs* when it is not this FlexTool's.
 
     Stale is :func:`_stale_version`: an older or newer data version, or the current one with another schema; a frozen
     file, or one whose version cannot be read, is left as it is.  The old file, edits included, is kept as
     ``<name>.v<version>.bak`` (an existing backup of that version is not overwritten).  Returns whether it rebuilt.
+    The rebuild is printed with *verbose*, else logged as a warning (the user learns where the old file went).
     """
     old_version = _stale_version(sqlite_abs)
     if old_version is None:
@@ -134,12 +136,16 @@ def rebuild_if_stale(json_abs: Path, sqlite_abs: Path) -> bool:
         staging = backup.with_name(f".{backup.name}.{os.getpid()}")
         shutil.copy2(sqlite_abs, staging)
         os.replace(staging, backup)
-    _build(json_abs, sqlite_abs)
-    print(f"Rebuilt {sqlite_abs.name} (data version {old_version}) from {json_abs.name}; old file: {backup.name}")
+    _build(json_abs, sqlite_abs, verbose=verbose)
+    message = f"Rebuilt {sqlite_abs.name} (data version {old_version}) from {json_abs.name}; old file: {backup.name}"
+    if verbose:
+        print(message)
+    else:
+        logging.warning(message)
     return True
 
 
-def materialize(overwrite: bool = False) -> None:
+def materialize(overwrite: bool = False, *, verbose: bool = True) -> None:
     """Create every canonical SQLite from its JSON source.
 
     With ``overwrite=False`` (the default), an existing ``.sqlite`` file
@@ -155,7 +161,8 @@ def materialize(overwrite: bool = False) -> None:
 
     Destination paths are interpreted relative to the current working
     directory; the canonical JSON sources are read from the installed
-    ``flextool`` package via :mod:`importlib.resources`.
+    ``flextool`` package via :mod:`importlib.resources`.  *verbose* prints each database made (as
+    :func:`rebuild_if_stale`).
     """
     for db in CANONICAL_DATABASES:
         json_abs = _json_source(db)
@@ -164,12 +171,12 @@ def materialize(overwrite: bool = False) -> None:
             print(f"!! canonical JSON missing in package: {db.json_name}")
             continue
         if sqlite_abs.exists() and not overwrite:
-            rebuild_if_stale(json_abs, sqlite_abs)
+            rebuild_if_stale(json_abs, sqlite_abs, verbose=verbose)
             continue
         if sqlite_abs.exists():
             sqlite_abs.unlink()
         sqlite_abs.parent.mkdir(parents=True, exist_ok=True)
-        initialize_database(str(json_abs), str(sqlite_abs))
+        initialize_database(str(json_abs), str(sqlite_abs), verbose=verbose)
 
 
 def migrate_canonical(json_abs: Path, out_path: Path | None = None) -> None:

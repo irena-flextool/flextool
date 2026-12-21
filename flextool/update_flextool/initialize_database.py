@@ -18,14 +18,14 @@ from flextool.update_flextool.extensions import (
 )
 
 
-def initialize_database(json_template, database_name="new_database.sqlite", extensions=None):
+def initialize_database(json_template, database_name="new_database.sqlite", extensions=None, *, verbose=True):
     """Create the database *database_name* from the JSON template *json_template*.
 
     The shipped schema (a template with the ``extensions`` section) gets core and the extensions *extensions* (and
     the ones they depend on; ``None``: every extension, ``()``: core only), and its installed list.  Any other
     template (a canonical or fixture JSON, an old template) is imported as it is: its metadata carries its installed
     list, or the migration through data version 88 marks every extension installed; a selection for it is a
-    ``ValueError``."""
+    ``ValueError``.  *verbose* prints the number of imports and the database made."""
     if not database_name.endswith(".sqlite"):
         print("Give a name with .sqlite file extension")
         exit(-1)
@@ -47,12 +47,12 @@ def initialize_database(json_template, database_name="new_database.sqlite", exte
     # otherwise keeps the file open (Windows then cannot delete or replace it).
     new_db = database_mapping(sqlite_url(database_name), create=True)
     try:
-        _initialize(new_db, template, database_name, installed)
+        _initialize(new_db, template, database_name, installed, verbose)
     finally:
         new_db.close()
 
 
-def _initialize(new_db, template, database_name, installed):
+def _initialize(new_db, template, database_name, installed, verbose):
     with new_db:
         # Remove any default alternatives created by spinedb_api (e.g. 'Base')
         # so they don't conflict with the template's own alternatives.
@@ -73,8 +73,9 @@ def _initialize(new_db, template, database_name, installed):
             if log:  # the schema with a selection of its extensions must import cleanly
                 raise ValueError(f"Creating {database_name} failed: " + "; ".join(str(e) for e in log))
             write_installed(new_db, installed)
-        print(str(num) + " imports made")
-        print("Initialized " + database_name)
+        if verbose:
+            print(str(num) + " imports made")
+            print("Initialized " + database_name)
         new_db.commit_session("Initialized")
 
 

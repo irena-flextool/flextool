@@ -151,6 +151,8 @@ def export_to_excel(
     include_groups: list[str] | None = None,
     units_row: bool = False,
     omit_empty_columns: bool = False,
+    *,
+    verbose: bool = True,
 ) -> None:
     """Export a FlexTool Spine DB to an Excel (.xlsx) file.
 
@@ -171,12 +173,14 @@ def export_to_excel(
         omit_empty_columns: When True, a parameter column with no value on its constant or periodic sheet is
             left out (the reference block to the right still lists it).  A sheet whose parameter columns are all
             empty keeps them.
+        verbose: When True, print the progress and the summary of the written workbook.  A warning prints always.
     """
     if include_stochastics:
         include_advanced = True
 
     # 1. Read all data from the database
-    print(f"Reading database: {db_url}")
+    if verbose:
+        print(f"Reading database: {db_url}")
     db_contents: DatabaseContents = read_database(db_url)
 
     # 1b. Build index classifier and entity alternatives index
@@ -184,7 +188,8 @@ def export_to_excel(
     _common._build_entity_alts_index(db_contents)
 
     # 2. Load settings and build ordered sheet specifications
-    print("Building sheet specifications...")
+    if verbose:
+        print("Building sheet specifications...")
     settings = load_settings()
 
     # 2b. Load data type overrides and width settings
@@ -284,6 +289,8 @@ def export_to_excel(
     _save_workbook(wb, output_path)
 
     # 7. Print summary
+    if not verbose:
+        return
     total = len(specs)
     print(f"\nExport complete: {output_path}")
     print(f"  Total sheets: {total}")

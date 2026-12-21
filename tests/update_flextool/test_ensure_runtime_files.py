@@ -329,3 +329,49 @@ def test_frozen_input_template_of_an_older_version_is_not_replaced(workspace):
 
     assert fz.sha256_of(sqlite) == digest
     assert not list(sqlite.parent.glob("input_data_template.sqlite.v*.bak"))
+
+
+# ---------------------------------------------------------------------------
+# The FlexTool window's start (``verbose`` off) seeds an empty workspace without printing; ``flextool-update``
+# (``verbose`` on) still reports each database and workbook it makes.
+# ---------------------------------------------------------------------------
+
+
+def test_first_start_into_an_empty_workspace_prints_nothing(workspace, capfd):
+    ensure_runtime_files()
+    out, err = capfd.readouterr()
+    assert (out, err) == ("", "")
+    assert (workspace / "templates" / "example_input_template.xlsx").is_file()
+
+
+def test_first_start_with_verbose_reports_what_it_builds(workspace, capfd):
+    ensure_runtime_files(verbose=True)
+    out, _ = capfd.readouterr()
+    for line in (
+        "Seeding input_data.sqlite",
+        "Initialized input_data.sqlite",
+        "imports made",
+        "Export complete: templates/example_input_template.xlsx",
+        "Export complete: templates/empty_input_template.xlsx",
+        "Result database initialized",
+        "Seeding solver_config/highs.opt",
+    ):
+        assert line in out, line
+
+
+def test_rebuilt_template_is_a_warning_when_quiet(workspace, capfd, caplog):
+    import logging
+
+    from tests.update_flextool.test_frozen_guard import OLD, _set_version
+
+    ensure_runtime_files()
+    sqlite, _ = _input_template(workspace)
+    _set_version(sqlite, OLD)
+    capfd.readouterr()
+
+    with caplog.at_level(logging.WARNING):
+        ensure_runtime_files()
+
+    assert capfd.readouterr().out == ""
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and f"input_data_template.sqlite.v{OLD}.bak" in warnings[0]

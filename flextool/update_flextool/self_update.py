@@ -320,7 +320,8 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     overwritten, so this is safe to call on every GUI launch *and* as the
     seeding step of :func:`update_flextool` (which passes *warn*, so a
     file it cannot replace is a warning there and an INFO line at the
-    GUI start).  Each group is wrapped
+    GUI start, and *verbose*, so each file it makes is printed; the GUI
+    start prints nothing but warnings and errors).  Each group is wrapped
     so that one failure (e.g. a locked DB) logs a warning and the rest
     still run — a seeding hiccup must never block GUI startup.
 
@@ -375,8 +376,9 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
             if not os.path.exists(sqlite_rel):
                 if verbose:
                     print(f"Seeding {sqlite_rel}")
-                initialize_database(json_src, sqlite_rel)
-        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute())
+                initialize_database(json_src, sqlite_rel, verbose=verbose)
+        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute(),
+                                             verbose=verbose)
     except Exception as exc:
         logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
 
@@ -384,7 +386,7 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     #    rebuilt when older than their SQLite), and the user-facing
     #    example_input.xlsx (create-if-missing).
     try:
-        canonical_databases.materialize(overwrite=False)
+        canonical_databases.materialize(overwrite=False, verbose=verbose)
         from flextool.export_to_tabular import export_to_excel
         for sqlite_rel, xlsx_rel in (
             ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
@@ -394,7 +396,7 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
             # and its workbook must follow (the binaries are generated, never edited by users).
             if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
                                                or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel)):
-                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel)
+                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel, verbose=verbose)
         if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
             shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
     except Exception as exc:
@@ -431,7 +433,7 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     try:
         result_template_path = str(package_data_path("schemas/spinedb_results_schema.json"))
         if not os.path.exists("templates/results_template.sqlite"):
-            initialize_result_database("templates/results_template.sqlite", result_template_path)
+            initialize_result_database("templates/results_template.sqlite", result_template_path, verbose=verbose)
         if not os.path.exists("results.sqlite") and os.path.exists("templates/results_template.sqlite"):
             shutil.copy("templates/results_template.sqlite", "results.sqlite")
     except Exception as exc:
@@ -470,8 +472,9 @@ def update_flextool(skip_git):
     # results.sqlite).  Shared with the GUI startup path, so "an update
     # brought a new file to copy" is handled by the same create-if-missing
     # logic in both places — no duplication.  ``warn``: a solver_config/*.opt
-    # that cannot be brought to the current default is a warning here.
-    ensure_runtime_files(warn=True)
+    # that cannot be brought to the current default is a warning here;
+    # ``verbose``: each file made is printed (the window's start is quiet).
+    ensure_runtime_files(verbose=True, warn=True)
 
     # ----- Update-only refresh of EXISTING artifacts (after a git pull) ---
     # These differ from the seeding above: they bring already-present files
@@ -600,13 +603,14 @@ def _report_skipped_databases(skipped_frozen: list[str], not_migrated: list[str]
         return 1
     return 0
 
-def initialize_result_database(filename,json_path):
+def initialize_result_database(filename, json_path, *, verbose=True):
 
     with open (json_path, encoding="utf-8") as json_file:
         template = json.load(json_file)
     with open_database_mapping(sqlite_url_string(filename), create = True) as db:
         (num,log) = import_data(db,**template)
-        print("Result database initialized")
+        if verbose:
+            print("Result database initialized")
         db.commit_session("Result database initialized")
 
 def migrate_project(old_path, new_path):

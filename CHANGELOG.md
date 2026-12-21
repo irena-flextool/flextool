@@ -129,6 +129,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   template's group_c columns since 3.17): they become the group's `cumulative_max_capacity` and
   `cumulative_min_capacity`, and the `invest_method` `invest_cumulative` becomes `cumulative_limits`.  Before, the
   import reported errors for them and dropped the values.
+- The first start of the FlexTool window in a new folder no longer prints about 70 lines while it creates the
+  databases and Excel templates of the workspace ("N imports made", "Initialized …", "Export complete …").  Only
+  warnings and errors show; a template or example database rebuilt from an earlier FlexTool's version is a warning
+  that names where the old file was kept.  `flextool-update` still lists each file it makes.
 
 ### Improvements
 - `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no
