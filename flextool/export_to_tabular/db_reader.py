@@ -20,7 +20,7 @@ class DatabaseContents:
     """Each has 'name', 'dimension_name_list'."""
 
     entities: dict[str, list[dict]] = field(default_factory=dict)
-    """Keyed by entity_class_name -> list of entity dicts."""
+    """Keyed by entity_class_name -> list of entity dicts ('name', 'entity_byname', 'description')."""
 
     parameter_definitions: dict[str, list] = field(default_factory=dict)
     """Keyed by entity_class_name -> list of param def dicts."""
@@ -35,7 +35,7 @@ class DatabaseContents:
     """Alternative name -> description (only the alternatives that have one)."""
 
     scenarios: list[dict] = field(default_factory=list)
-    """Each: {'name': str, 'alternatives': [(alt_name, rank), ...]}."""
+    """Each: {'name': str, 'description': str | None, 'alternatives': [(alt_name, rank), ...]}."""
 
     entity_alternatives: dict[tuple, bool] = field(default_factory=dict)
     """(class_name, entity_byname, alt_name) -> active (bool)."""
@@ -124,6 +124,7 @@ def _read_entities(db: DatabaseMapping, dc: DatabaseContents) -> None:
             {
                 "name": item["name"],
                 "entity_byname": entity_byname,
+                "description": item["description"] or None,
             }
         )
     dc.entities = dict(groups)
@@ -184,7 +185,7 @@ def _read_scenarios(db: DatabaseMapping, dc: DatabaseContents) -> None:
     for sc in db.get_scenario_items():
         name = sc["name"]
         alts = sorted(scenario_alts.get(name, []), key=lambda x: x[1])
-        dc.scenarios.append({"name": name, "alternatives": alts})
+        dc.scenarios.append({"name": name, "description": sc["description"] or None, "alternatives": alts})
 
 
 def _read_entity_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:

@@ -74,6 +74,12 @@ EMPTY_MARKER = "(empty)"
 _MARKERS = (NULL_MARKER, EMPTY_MARKER)
 
 
+def _description_record(entity_class: str, entity_byname: tuple[str, ...], description: str) -> dict[str, Any]:
+    """The record of an entity's description (an ``entity description`` cell)."""
+    return {"alternative": None, "entity_class": entity_class, "entity_byname": entity_byname,
+            "param_name": ENTITY_DESCRIPTION, "value": description, "index_value": None, "index_name": None}
+
+
 def _record_index(val: str, index_val: str | None) -> str | None:
     """The index of the record of the value cell *val* on a row with the index *index_val*.
 
@@ -166,6 +172,7 @@ class SheetMetadata:
 
     # Entity existence column index
     entity_existence_col: int | None = None
+    entity_description_col: int | None = None
 
     # Data start row (0-based, first row after all metadata rows)
     data_start_row: int = 0
@@ -522,6 +529,8 @@ def parse_sheet_metadata(ws: SheetGrid) -> SheetMetadata | None:
         if vl == ENTITY_EXISTENCE:
             meta.entity_existence_col = c
             meta.param_cols[c] = ENTITY_EXISTENCE
+        elif vl == ENTITY_DESCRIPTION:
+            meta.entity_description_col = c
         else:
             meta.param_cols[c] = val
 
@@ -611,6 +620,8 @@ def parse_link_sheet_metadata(ws: SheetGrid) -> SheetMetadata | None:
                     meta.alt_col = c
                 elif label == ENTITY_EXISTENCE:
                     meta.entity_existence_col = c
+                elif label == ENTITY_DESCRIPTION:
+                    meta.entity_description_col = c
             return meta
 
     return None
@@ -728,6 +739,8 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
         Row 3: base_alternative | alt_for_s1 | alt_for_s2 | ...
         Row 4: alternative_1   | alt_for_s1 | alt_for_s2 | ...
         Row 5: alternative_2   | (empty)    | alt_for_s2 | ...
+        ...
+        Row N: description     | text       | text       | ...  (optional, below the alternative rows)
 
     Produces records with:
         entity_class = "scenario"
@@ -735,6 +748,7 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
         param_name = row label (e.g. "base_alternative", "alternative_1")
         alternative = the alternative name in that cell
         value = the rank (row index - 2, i.e. base_alternative=0, alternative_1=1, ...)
+    and, for the description row, param_name = ``description``, alternative None and value the text.
     """
     meta = SheetMetadata(sheet_name=ws.title)
     meta.entity_classes = [EntityClassDef("scenario", ["scenario"])]
@@ -760,10 +774,17 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
             continue
 
         rank = r - 2  # base_alternative (row 2, 0-based) = rank 0
+        is_description = row_label.lower() == SCENARIO_DESCRIPTION
 
         for c, scenario_name in scenario_names.items():
             alt_name = _cell_value(ws, r, c)
             if not alt_name:
+                continue
+            if is_description:
+                data.records.append({
+                    "entity_class": "scenario", "entity_byname": (scenario_name,), "param_name": SCENARIO_DESCRIPTION,
+                    "alternative": None, "value": alt_name, "index_value": None, "index_name": None,
+                })
                 continue
 
             data.records.append({
@@ -1158,6 +1179,9 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
 
         # Read parameter values
         row_has_data = False
+        description = _cell_value(ws, r, meta.entity_description_col) if meta.entity_description_col is not None else ""
+        if description:
+            data.records.append(_description_record(entity_class.class_name, entity_byname, description))
         for c, pname in meta.param_cols.items():
             if pname == ENTITY_EXISTENCE:
                 continue  # already handled
@@ -1243,7 +1267,8 @@ def _extract_link(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
     max_row = ws.max_row
     max_col = ws.max_column
-    activity_cols = {c for c in (meta.alt_col, meta.entity_existence_col) if c is not None}
+    activity_cols = {c for c in (meta.alt_col, meta.entity_existence_col, meta.entity_description_col)
+                     if c is not None}
     entity_class = meta.entity_classes[0].class_name if meta.entity_classes else None
     linked: set[tuple[str, ...]] = set()
 
@@ -1261,6 +1286,9 @@ def _extract_link(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         if byname not in linked:  # an entity has one row per alternative that sets its activity
             linked.add(byname)
             data.link_entities.append(byname)
+        description = _cell_value(ws, r, meta.entity_description_col) if meta.entity_description_col is not None else ""
+        if description and entity_class:
+            data.records.append(_description_record(entity_class, byname, description))
         if meta.alt_col is not None and meta.entity_existence_col is not None and entity_class:
             alt = _cell_value(ws, r, meta.alt_col)
             existence = _cell_value(ws, r, meta.entity_existence_col)

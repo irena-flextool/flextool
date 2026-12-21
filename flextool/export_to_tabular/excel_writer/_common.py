@@ -77,6 +77,15 @@ def home_marker(spec: SheetSpec, db_contents: DatabaseContents, key: tuple) -> s
     return value_marker(db_contents.parameter_values[key])
 
 
+def add_entity_description(data_rows: list[list[tuple[int, Any]]], first_row: int, col: int,
+                           entity: dict) -> None:
+    """Put the description of *entity* in column *col* of its first row, ``data_rows[first_row]``, when it has
+    one and a row.  The rows are later sorted by alternative and entity, stably, and an entity's alternatives come
+    in sorted order, so that row stays the entity's first."""
+    if entity.get("description") and first_row < len(data_rows):
+        data_rows[first_row].append((col, entity["description"]))
+
+
 def merge_orders(sequences: Sequence[Sequence[Hashable]]) -> tuple[list[Any], list[int]]:
     """One row order for the indexes of *sequences* (each a value's indexes in its own order) that keeps the order
     of every sequence, and the positions of the sequences that cannot keep theirs in it.

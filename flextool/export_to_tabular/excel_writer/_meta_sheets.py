@@ -22,6 +22,7 @@ from flextool.export_to_tabular.formatting import (
     FONT_NAVIGATE_LINK,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import SCENARIO_DESCRIPTION
 
 
 # ---------------------------------------------------------------------------
@@ -41,6 +42,7 @@ def write_scenario_sheet(
         Row 2: index:   | scenario_1 | scenario_2 | ...
         Row 3: base_alternative | alt | alt | ...
         Row 4-33: alternative_1..30 | ...
+        Row 34: description | description of scenario_1 | ...  (below the last alternative row)
     """
     scenarios = db_contents.scenarios
     font_dark = Font(color=Color(theme=1, tint=0.0))
@@ -80,6 +82,15 @@ def write_scenario_sheet(
             if alt_idx < len(alts):
                 cell = ws.cell(row=row, column=col_idx, value=alts[alt_idx][0])
                 cell.font = font_dark
+
+    # The description row, below the alternative rows (the import ranks the alternatives by their rows)
+    row = 4 + total_alt_rows
+    cell_label = ws.cell(row=row, column=1, value=SCENARIO_DESCRIPTION)
+    cell_label.fill = FILL_PARAM_HEADER
+    cell_label.font = font_dark
+    for col_idx, sc in enumerate(scenarios, start=2):
+        if sc.get("description"):
+            ws.cell(row=row, column=col_idx, value=sc["description"]).font = font_dark
 
     add_navigate_link(ws)
     columns: dict[int, tuple[str, int]] = {1: ("key", 1)}

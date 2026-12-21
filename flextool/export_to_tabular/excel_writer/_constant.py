@@ -19,6 +19,7 @@ from flextool.export_to_tabular.formatting import (
     finish_standard_sheet,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import ENTITY_DESCRIPTION, ENTITY_EXISTENCE
 from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
     _get_direction,
@@ -29,10 +30,12 @@ from flextool.export_to_tabular.excel_writer._common import (
     _is_scalar,
     _leaf,
     _to_native,
+    add_entity_description,
     home_marker,
     merge_orders,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
+    ENTITY_COLUMNS_METADATA,
     _add_data_validation,
     _build_entity_def_label,
     _build_filter_label,
@@ -65,7 +68,8 @@ def write_constant_sheet_v2(
     Layout:
         Row 1: navigate | (empty) | description | desc/param descriptions...
         Row 2: (empty)  | (empty) | data type   | string/float...
-        Row 3: alternative | entity: X | [filter:] [index:] parameter | [entity existence] | param names...
+        Row 3: alternative | entity: X | [filter:] [index:] parameter | [entity existence | entity description]
+               | param names...
         Row 4+: data
     """
     # Determine the definition column position
@@ -106,14 +110,14 @@ def write_constant_sheet_v2(
     # Build right-side columns (from def_col onward)
     right_cols: list[str] = ["parameter"]
     if spec.has_entity_alternative:
-        right_cols.append("entity existence")
+        right_cols.extend((ENTITY_EXISTENCE, ENTITY_DESCRIPTION))
     # All parameters (pre_ea_params + parameter_names)
     all_params = list(spec.pre_ea_params) + list(spec.parameter_names)
     right_cols.extend(all_params)
 
     ws.cell(row=1, column=1, value="navigate")
-    ea_offset = 1 if spec.has_entity_alternative else 0
-    ea_meta = [("Entity existence", "string", None)] if spec.has_entity_alternative else []
+    ea_offset = 2 if spec.has_entity_alternative else 0
+    ea_meta = ENTITY_COLUMNS_METADATA if spec.has_entity_alternative else []
     def_row = _write_metadata_rows(ws, def_col, ea_meta + [
         (_param_description(spec, db_contents, pname),
          _get_param_data_type(pname, spec.entity_classes, db_contents, layout="constant"),
@@ -162,7 +166,7 @@ def write_constant_sheet_v2(
     param_data_start = def_col + 1
     if spec.has_entity_alternative:
         ea_data_col = def_col + 1
-        param_data_start = def_col + 2
+        param_data_start = def_col + 3
 
     param_col_map: dict[str, int] = {}
     for i, pname in enumerate(all_params):
@@ -293,6 +297,7 @@ def _collect_constant_rows_v2(
             alts = _find_alternatives_for_entity(
                 entity_class, entity_byname, spec, db_contents
             )
+            first_row = len(data_rows)
 
             for alt in alts:
                 cells: list[tuple[int, Any]] = []
@@ -368,6 +373,9 @@ def _collect_constant_rows_v2(
                         if param_values[pname] is not None:
                             cells.append((param_col_map[pname], param_values[pname]))
                     data_rows.append(cells)
+
+            if ea_data_col is not None:
+                add_entity_description(data_rows, first_row, ea_data_col + 1, entity)
 
 
 def _collect_unpack_rows_v2(
@@ -484,18 +492,18 @@ def write_link_sheet_v2(
 
     Layout:
         Row 1: navigate
-        Row 2: 'entity: X, Y' | dim1_name | dim2_name [| alternative | entity existence]
-        Row 3+: (empty)       | dim1_val  | dim2_val  [| alt       | TRUE / FALSE]
+        Row 2: 'entity: X, Y' | dim1_name | dim2_name [| alternative | entity existence | entity description]
+        Row 3+: (empty)       | dim1_val  | dim2_val  [| alt       | TRUE / FALSE     | text]
 
     With the entity existence columns, an entity whose activity is set in some alternatives has one row per such
-    alternative; any other entity has one row without them.
+    alternative; any other entity has one row without them.  The entity's description is on its first row.
     """
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
     entity_class = spec.entity_classes[0] if spec.entity_classes else None
     n_dims = len(spec.entity_columns)
-    n_cols = n_dims + (2 if spec.has_entity_alternative else 0)
+    n_cols = n_dims + (3 if spec.has_entity_alternative else 0)
 
     # Row 1: navigate
     ws.cell(row=1, column=1, value="navigate")
@@ -507,7 +515,8 @@ def write_link_sheet_v2(
         ws.cell(row=2, column=col_idx, value=col_name)
     if spec.has_entity_alternative:
         ws.cell(row=2, column=2 + n_dims, value="alternative")
-        ws.cell(row=2, column=3 + n_dims, value="entity existence")
+        ws.cell(row=2, column=3 + n_dims, value=ENTITY_EXISTENCE)
+        ws.cell(row=2, column=4 + n_dims, value=ENTITY_DESCRIPTION)
 
     if not entity_class:
         format_link_sheet_v2(ws)
@@ -521,11 +530,14 @@ def write_link_sheet_v2(
             if cls == entity_class:
                 activity.setdefault(tuple(byname), []).append((alt, active))
 
-    # Collect and sort entity rows
+    # Collect and sort entity rows; the description (on sheets with the existence columns) on an entity's first
     rows: list[tuple] = []
+    descriptions: dict[tuple, str] = {}
     for entity in db_contents.entities.get(entity_class, []):
         byname = tuple(entity["entity_byname"])
         names = tuple(str(_to_native(v)) for v in byname)
+        if spec.has_entity_alternative and entity.get("description"):
+            descriptions[names] = entity["description"]
         alts = sorted(activity.get(byname, []))
         if alts:
             rows.extend(names + (alt, "TRUE" if active else "FALSE") for alt, active in alts)
@@ -537,6 +549,9 @@ def write_link_sheet_v2(
     for row_idx, row_data in enumerate(rows, start=3):
         for col_idx, value in enumerate(row_data, start=2):
             ws.cell(row=row_idx, column=col_idx, value=value)
+        description = descriptions.pop(row_data[:n_dims], None)
+        if description:
+            ws.cell(row=row_idx, column=4 + n_dims, value=description)
 
     format_link_sheet_v2(ws)
     add_navigate_link(ws)

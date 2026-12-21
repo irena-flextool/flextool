@@ -25,6 +25,7 @@ from flextool.export_to_tabular.index_names import (
     sheet_index_names,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import ENTITY_DESCRIPTION, ENTITY_EXISTENCE
 from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
     _get_direction,
@@ -35,10 +36,13 @@ from flextool.export_to_tabular.excel_writer._common import (
     _is_time_indexed_map,
     _leaf,
     _to_native,
+    add_entity_description,
     home_marker,
     merge_orders,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
+    ENTITY_COLUMNS_METADATA,
+    _add_data_validation,
     _build_entity_def_label,
     _build_filter_label,
     _get_param_data_type,
@@ -268,17 +272,20 @@ def write_periodic_sheet_v2(
 
     def_col = len(left_cols) + 1
 
-    # Right-side columns
+    # Right-side columns: the entity existence and description columns when the class has no constant sheet
     right_cols: list[str] = ["parameter"]
+    entity_cols = [ENTITY_EXISTENCE, ENTITY_DESCRIPTION] if spec.has_entity_alternative else []
+    right_cols.extend(entity_cols)
     right_cols.extend(spec.parameter_names)
 
     ws.cell(row=1, column=1, value="navigate")
-    def_row = _write_metadata_rows(ws, def_col, [
+    def_row = _write_metadata_rows(ws, def_col, (ENTITY_COLUMNS_METADATA if entity_cols else []) + [
         (_param_description(spec, db_contents, pname),
          _get_param_data_type(pname, spec.entity_classes, db_contents, layout="periodic"),
          _get_param_default_string(pname, spec.entity_classes, db_contents))
         for pname in spec.parameter_names
-    ], index_names=[param_index_names.get(p) for p in spec.parameter_names] if param_index_names else None)
+    ], index_names=[None] * len(entity_cols) + [param_index_names.get(p) for p in spec.parameter_names]
+       if param_index_names else None)
     data_start_row = def_row + 1
 
     # --- Definition row ---
@@ -307,7 +314,8 @@ def write_periodic_sheet_v2(
 
     assert next_col == def_col, f"Column mismatch: expected def_col={def_col}, got {next_col}"
 
-    param_data_start = def_col + 1
+    ea_data_col = def_col + 1 if entity_cols else None
+    param_data_start = def_col + 1 + len(entity_cols)
     param_col_map: dict[str, int] = {}
     for i, pname in enumerate(spec.parameter_names):
         param_col_map[pname] = param_data_start + i
@@ -324,6 +332,7 @@ def write_periodic_sheet_v2(
             alts = _find_alternatives_for_entity(
                 entity_class, entity_byname, spec, db_contents
             )
+            first_row = len(data_rows)
 
             for alt in alts:
                 # Each Map's and Array's index texts and cells, in the value's own order; the scalars and the
@@ -373,6 +382,10 @@ def write_periodic_sheet_v2(
                         cells.append((index_data_col, idx_val))
                     return cells
 
+                if ea_data_col is not None:
+                    active = db_contents.entity_alternatives.get((entity_class, entity_byname, alt))
+                    if active is not None:
+                        unindexed.insert(0, (ea_data_col, "TRUE" if active else "FALSE"))
                 if unindexed:
                     data_rows.append(_build_left_cells(None) + unindexed)
 
@@ -391,6 +404,14 @@ def write_periodic_sheet_v2(
                     pname, texts, values = indexed[n]
                     for idx_val, value in zip(texts, values):
                         data_rows.append(_build_left_cells(idx_val) + [(param_col_map[pname], value)])
+
+            if ea_data_col is not None:
+                if len(data_rows) == first_row:
+                    # The existence sheet has a row for every entity, so that one without values (or with its
+                    # description only) survives.
+                    data_rows.append([(col_alt, alts[0]),
+                                      *((col, str(_to_native(e))) for col, e in zip(entity_data_cols, entity_byname))])
+                add_entity_description(data_rows, first_row, ea_data_col + 1, entity)
 
     # --- Sort rows by alternative and entity (stable: an entity-alternative's rows keep their order) ---
     data_rows.sort(key=lambda r: tuple(str(v) for col, v in r if col < index_data_col))
@@ -424,12 +445,13 @@ def write_periodic_sheet_v2(
         label_only_cols.add(index_col_pos - 1)
     finish_standard_sheet(
         ws, def_row=def_row, def_col=def_col, last_data_col=last_data_col,
-        notes=_param_notes(spec, db_contents,
-                           {def_col + 1 + i: p for i, p in enumerate(spec.parameter_names)}),
+        notes=_param_notes(spec, db_contents, {c: p for p, c in param_col_map.items()}),
         label_only_cols=label_only_cols,
     )
-    _outline_parameter_groups(ws, spec, db_contents,
-                              {def_col + 1 + i: p for i, p in enumerate(spec.parameter_names)}, def_row)
+    _outline_parameter_groups(ws, spec, db_contents, {c: p for p, c in param_col_map.items()}, def_row)
+    if ea_data_col is not None:  # the TRUE / FALSE dropdown of the entity existence column
+        _add_data_validation(ws, [], def_col, len(entity_cols), spec, db_contents,
+                             max_data_rows=max(len(data_rows), 1) + 3, data_start_row=data_start_row)
 
     # --- Lock metadata ---
     _lock_metadata_cells(

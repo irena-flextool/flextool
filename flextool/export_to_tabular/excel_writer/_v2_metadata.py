@@ -52,6 +52,11 @@ def _param_description(spec: SheetSpec, db_contents: DatabaseContents, pname: st
     return spec.descriptions.get(pname) or _get_param_description(pname, spec.entity_classes, db_contents)
 
 
+# (description, data type, default) of the entity existence and entity description columns of a sheet with them.
+ENTITY_COLUMNS_METADATA: list[tuple[str | None, str, str | None]] = [
+    ("Entity existence", "string", None), ("Entity description", "string", None)]
+
+
 def _write_metadata_rows(
     ws: Worksheet, def_col: int, columns: list[tuple[str | None, str, str | None]],
     index_names: list[str | None] | None = None,

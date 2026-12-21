@@ -430,7 +430,7 @@ def test_empty_parameter_groups_start_collapsed(tmp_path: Path) -> None:
     try:
         ws = book["unit_c"]
         groups: dict[str, list[int]] = {}
-        for col in range(5, ws.max_column + 1):  # D is entity existence
+        for col in range(6, ws.max_column + 1):  # D is entity existence, E entity description
             name = ws.cell(row=4, column=col).value
             if not name:
                 break
@@ -492,8 +492,11 @@ def test_omit_empty_columns(compact_path: Path, wb: openpyxl.Workbook, workbook_
             full_ws, compact_ws = wb[sheet], compact[sheet]
             full_row, compact_row = _definition_row(full_ws), _definition_row(compact_ws)
             full_params = _parameter_columns(full_ws, full_row)
-            # The compact sheet keeps exactly the columns of the full export that hold a value.
-            assert set(_parameter_columns(compact_ws, compact_row)) == _columns_with_values(full_ws, full_row), sheet
+            # The compact sheet keeps exactly the columns of the full export that hold a value, and the entity
+            # existence and description columns, which are not parameter columns.
+            entity_columns = {"entity existence", "entity description"} & set(full_params)
+            assert set(_parameter_columns(compact_ws, compact_row)) == \
+                _columns_with_values(full_ws, full_row) | entity_columns, sheet
             assert len(_parameter_columns(compact_ws, compact_row)) < len(full_params), sheet
             # The reference block still names every parameter of the sheet.
             reference = {compact_ws.cell(row=r, column=c).value

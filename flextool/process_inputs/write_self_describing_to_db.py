@@ -25,8 +25,10 @@ from spinedb_api.exception import NothingToCommit
 from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
 from flextool.process_inputs.read_self_describing_excel import (
     EMPTY_MARKER,
+    ENTITY_DESCRIPTION,
     ENTITY_EXISTENCE,
     LADDER_ROW,
+    SCENARIO_DESCRIPTION,
     SheetData,
 )
 
@@ -692,9 +694,20 @@ def _write_sheet(
                     ec_name, byname, alt, exc,
                 )
 
+    # -- Entity descriptions ------------------------------------------------
+    for rec in scalars:
+        if rec["param_name"] != ENTITY_DESCRIPTION:
+            continue
+        try:  # also an entity the template already has
+            db.update_entity(entity_class_name=rec["entity_class"], entity_byname=rec["entity_byname"],
+                             description=rec["value"])
+        except SpineDBAPIError as exc:
+            logger.warning("Could not set the description of %s %s: %s",
+                           rec["entity_class"], rec["entity_byname"], exc)
+
     # -- Scalar parameter values --------------------------------------------
     for rec in scalars:
-        if rec["param_name"] == ENTITY_EXISTENCE:
+        if rec["param_name"] in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
             continue
         if not rec["param_name"]:
             continue  # entity-only record — no param to write
@@ -837,8 +850,9 @@ def _write_scenarios(
     if not sheet.records:
         return
 
-    # Group records by scenario name → list of (alternative_name, rank)
+    # Group records by scenario name → list of (alternative_name, rank); the description row's texts
     scenario_alts: dict[str, list[tuple[str, int]]] = defaultdict(list)
+    descriptions: dict[str, str] = {}
 
     for rec in sheet.records:
         scenario_name = rec.get("entity_byname")
@@ -846,6 +860,11 @@ def _write_scenarios(
             scenario_name = scenario_name[0]
 
         if not scenario_name:
+            continue
+
+        if rec.get("param_name") == SCENARIO_DESCRIPTION:
+            descriptions[scenario_name] = rec["value"]
+            scenario_alts.setdefault(scenario_name, [])
             continue
 
         # The 'alternative' field holds the actual alternative name
@@ -865,7 +884,7 @@ def _write_scenarios(
     # Write scenarios and their alternatives
     for scenario_name, alt_ranks in scenario_alts.items():
         try:
-            db.add_scenario(name=scenario_name)
+            db.add_scenario(name=scenario_name, description=descriptions.get(scenario_name))
         except SpineDBAPIError as exc:
             logger.warning("Could not add scenario '%s': %s", scenario_name, exc)
 
@@ -990,7 +1009,7 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
             if not cls:
                 continue
             classes.add(cls)
-            if record.get("param_name") and record["param_name"] != ENTITY_EXISTENCE:
+            if record.get("param_name") and record["param_name"] not in (ENTITY_EXISTENCE, ENTITY_DESCRIPTION):
                 definitions.add((cls, record["param_name"]))
                 if isinstance(record.get("value"), str):
                     choices.add((cls, record["param_name"], record["value"]))

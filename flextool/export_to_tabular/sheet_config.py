@@ -768,6 +768,14 @@ def build_sheet_specs(
             ladder_spec._all_param_defs = remaining_param_defs  # type: ignore[attr-defined]
             specs.append(ladder_spec)
 
+    # ---- 4b. A class without a constant sheet (timeline) has its entity existence on its first periodic sheet ----
+    with_existence = {cls for spec in specs if spec.has_entity_alternative for cls in spec.entity_classes}
+    for spec in specs:
+        if (spec.layout == "periodic" and len(spec.entity_classes) == 1
+                and spec.entity_classes[0] not in with_existence):
+            spec.has_entity_alternative = True
+            with_existence.add(spec.entity_classes[0])
+
     # ---- 5. Add special sheets ----
     specs.append(SheetSpec(
         sheet_name="scenario",
