@@ -113,9 +113,9 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                            "where the ramp envelope row is empty.",
     "storage_state_dt_e": "Stored energy of each storage at each time step.",
     "storage_plan_dt_ep": "What the plan of an upper solve set for each storage at the horizon ends and period ends "
-                          "of the solves it contains (the target, the floor of follow_quantity, the level reached, "
+                          "of each solve it contains (the target, the floor of follow_quantity, the level reached, "
                           "the shortfall below the target and the part above the solve's capacity), at those steps "
-                          "only, most of them look-ahead steps of a roll.",
+                          "only, most of them look-ahead steps of a roll (a row per solve: two rolls can plan the same step).",
     "storage_state_rp_dt_e": "Stored energy of each *_blended_weights storage of a solve on representative periods "
                              "on the timeline steps of its base periods: the base period's level plus the weighted "
                              "deviation of its representative blocks (storage_state_dt_e holds each block's own "

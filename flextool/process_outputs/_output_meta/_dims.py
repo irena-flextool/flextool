@@ -147,7 +147,8 @@ OUTPUT_DIMS: dict[str, OutputDims] = {
     "node_d_ep": OutputDims(_D, ("node", "category"), "node_dt_ep", _NODE_CATEGORY),
     "storage_state_dt_e": OutputDims(_DT, ("storage",)),
     "storage_state_rp_dt_e": OutputDims(_DT, ("storage",)),
-    "storage_plan_dt_ep": OutputDims(_DT, ("storage", "parameter"), kinds=_PARAMETER_QUANTITY),
+    # ``solve`` is the solve that met the plan: two rolls can plan the same step (mostly look-ahead steps).
+    "storage_plan_dt_ep": OutputDims(("solve", "period", "time"), ("storage", "parameter"), kinds=_PARAMETER_QUANTITY),
     "storage_flow_dt_ep": OutputDims(_DT, ("storage", "parameter"), "storage_flow_d_ep", _PARAMETER_QUANTITY),
     "storage_flow_d_ep": OutputDims(_D, ("storage", "parameter"), "storage_flow_dt_ep", _PARAMETER_QUANTITY),
     "storage_node_flow_dt_ee": OutputDims(_DT, ("storage", "node"), "storage_node_flow_d_eep"),

@@ -21,6 +21,11 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
 
 ### Fixes
+- With representative periods and a `*_blended_weights` storage, `storage_state_rp__dt` no longer carries a `solve`
+  column (one row per period and time step; where two solves write a step, the last one is kept, as in
+  `storage_state__dt`), so its plots are drawn.  `storage_plan__dt` keeps its `solve` column (two rolls can plan the
+  same step) and its plot now reads it: one point per solve and step.  Before, both plots were missing and the run
+  ended as failed (exit code 1).
 - A failure while writing the result viewer's files (the plot plans of a result, their list, the dispatch metadata)
   is no longer only a warning line in a run that ends as successful: every other output is still written, then the
   run ends as failed (exit code 1) with each failed file and its error in the log.  The same in

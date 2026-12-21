@@ -431,7 +431,10 @@ def test_plan_table_and_run_log(tmp_path_factory, caplog):
     folder = write_run_outputs(steps, work / "w", "s", tmp_path_factory.mktemp("storage_plan_out"))
     plan = read_lean_parquet(folder / "storage_plan_dt_ep.parquet")
     plan = plan.droplevel(0, axis=1) if plan.columns.nlevels > 2 else plan
-    by_time = plan.droplevel([0, 1], axis=0) if plan.index.nlevels > 1 else plan
+    # A row per solve: each roll of 'disp' reports the step it was planned to reach.
+    assert list(plan.index.names) == ["solve", "period", "time"]
+    assert [str(x) for x in plan.index.get_level_values("solve")] == [f"disp_p1_roll_{i}" for i in range(4)]
+    by_time = plan.droplevel(["solve", "period"])
     expected = {"t0030": (90.0, 60.0, 30.0), "t0054": (105.0, 45.0, 60.0), "t0078": (45.0, 0.0, 45.0)}
     for time, (target, level, short) in expected.items():
         row = by_time.loc[time]
@@ -441,8 +444,13 @@ def test_plan_table_and_run_log(tmp_path_factory, caplog):
     assert by_time.loc["t0096"][("S", "floor")] == pytest.approx(0.0, abs=1e-5)
     rp = read_lean_parquet(folder / "storage_state_rp_dt_e.parquet")
     rp = rp.droplevel(0, axis=1) if rp.columns.nlevels > 1 else rp
-    at = rp.droplevel([0, 1], axis=0) if rp.index.nlevels > 1 else rp
-    assert float(at.loc["t0030", "S"]) == pytest.approx(90.0, abs=1e-5)
+    # The level of the plan, one row per step of the timeline (the solve level is dropped, as for storage_state).
+    assert list(rp.index.names) == ["period", "time"]
+    assert len(rp) == 96 and not rp.index.duplicated().any()
+    assert float(rp.loc[("p1", "t0030"), "S"]) == pytest.approx(90.0, abs=1e-5)
+    # The result viewer's plot plans of both tables build from their declared row levels.
+    for table in ("storage_plan_dt_ep", "storage_state_rp_dt_e"):
+        assert (folder / "plot_plans" / f"{table}__default_plan.json").is_file(), table
 
 
 def test_long_duration_storage_without_plan_noted(tmp_path_factory, coded_log):

@@ -378,8 +378,8 @@ an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool]
   `plans_to_lower_solve_periods`: the level plan the solves it contains follow, also in an investment solve that
   realises no dispatch.
 - `storage_plan__dt.csv` (table `storage_plan_dt_ep`, not in the results database) — [MWh] what the plan of an upper
-  solve set for each storage at the horizon ends and period ends of the solves it contains, one row per such step
-  (most of them look-ahead steps of a roll, so not realised): `target` (the planned level that *fix_quantity* from a
+  solve set for each storage at the horizon ends and period ends of the solves it contains, one row per solve and such
+  step (most of them look-ahead steps of a roll, so not realised; two rolls can plan the same step): `target` (the planned level that *fix_quantity* from a
   solve with representative periods fixes, or that *follow_quantity* reaches or pays a shortfall for), `floor` (the
   hard floor of *follow_quantity* at the end of the model and at period ends), `level` (the level reached),
   `shortfall` (below the target, *follow_quantity*) and `clipped` (the part of the plan above the solve's storage

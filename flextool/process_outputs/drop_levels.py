@@ -6,6 +6,9 @@ import pandas as pd
 # Variables: droplevel('solve') only
 _V_DROP = [
     'flow', 'ramp_up', 'ramp_down', 'reserve', 'state', 'self_discharge',
+    # The stored level of blended-weight storage on its base periods' steps: an upper solve's planned periods
+    # (plans_to_lower_solve_periods) and the realizing solve's; the last solve wins, as for 'state'.
+    'state_rp_level',
     'online_linear', 'startup_linear', 'shutdown_linear',
     'online_integer', 'startup_integer', 'shutdown_integer',
     'q_state_up', 'q_state_down', 'q_reserve',
