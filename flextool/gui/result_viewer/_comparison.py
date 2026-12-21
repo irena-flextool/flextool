@@ -294,7 +294,7 @@ class ComparisonMixin:
         # Re-render so the figures reflect the new order. The comparison
         # combine itself doesn't need to re-run (data is unchanged); the
         # figure-side ordering is driven by ``_get_comparison_scenarios``.
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _on_comp_tree_alt_up(self, _event: tk.Event) -> str:
@@ -349,7 +349,7 @@ class ComparisonMixin:
         self._save_comparison_check_state()
         # The cached plan is keyed on the checked tuple; clear so the
         # next replot rebuilds against the filtered DataFrame.
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _regenerate_comparison(self, scenario_names: list[str]) -> None:
@@ -438,7 +438,7 @@ class ComparisonMixin:
         self._scheduled_viewer_scenarios = None
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._current_availability = set()
         # Drop the unioned plan-parquet cache; the viewer
         # scenarios set just changed so the cached union no longer

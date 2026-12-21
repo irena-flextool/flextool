@@ -2128,10 +2128,7 @@ def _make_stub_viewer(project_path: Path, live_plan=None):
     stub._dispatch_ylims = {}
     stub._dispatch_columns = {}
     stub.calls = []
-    stub._clear_figure_cache = lambda: stub.calls.append("clear_figure_cache")
-    stub._clear_prefetched_figures = lambda: stub.calls.append(
-        "clear_prefetched_figures"
-    )
+    stub._clear_live_plan = lambda: stub.calls.append("clear_live_plan")
     stub._trigger_replot = lambda: stub.calls.append("trigger_replot")
     stub._on_change_colors = types.MethodType(
         ResultViewer._on_change_colors, stub,
@@ -2222,11 +2219,11 @@ class TestApplyColorSettings:
         stub._apply_color_settings()
 
         assert cleared == [True]
-        assert stub.calls == ["clear_figure_cache", "trigger_replot"]
+        assert stub.calls == ["clear_live_plan", "trigger_replot"]
 
     def test_rebuilds_color_map_in_place(self, tk_root, tmp_path, monkeypatch):
         """A cached live plan with hints recolors IN PLACE: plan identity
-        preserved, only prefetched figures dropped."""
+        preserved, the plan kept."""
         from flextool.plot_outputs import color_template
         from flextool.plot_outputs.plan import PlotPlan
         import pandas as pd
@@ -2254,7 +2251,7 @@ class TestApplyColorSettings:
 
         assert stub._live_plan is plan
         assert plan.shared_color_map == {'coal': (0.0, 1.0, 0.0)}
-        assert stub.calls == ["clear_prefetched_figures", "trigger_replot"]
+        assert stub.calls == ["trigger_replot"]
 
     def test_clears_dispatch_order_cache(self, tk_root, tmp_path):
         """Apply must invalidate the dispatch column/ylim caches so a

@@ -8,14 +8,12 @@ the logger and the module-level helpers they share.
 """
 from __future__ import annotations
 
-import threading
 import tkinter as tk
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
-import matplotlib.pyplot as plt
 import pandas as pd
 
 from flextool import project_paths
@@ -179,8 +177,6 @@ class ResultViewer(
         # quick switches flip straight between figures (better for spotting
         # plot-to-plot differences) instead of flashing text on every switch.
         self._placeholder_after_id: str | None = None
-        self._figure_cache: dict[tuple, plt.Figure] = {}  # prefetched figures
-        self._figure_cache_lock = threading.Lock()
 
         # Availability manifest for three-level variant display
         self._current_availability: set[tuple[str, str]] = set()
@@ -659,7 +655,7 @@ class ResultViewer(
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
         self._current_availability = set()
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._dispatch_scenario = ""
         self._dispatch_mappings = None
         self._dispatch_results = None
@@ -709,7 +705,7 @@ class ResultViewer(
         self._hide_tooltip()
         self._render_gen += 1  # invalidate in-flight builds
         self._executor.shutdown(wait=False)
-        self._clear_figure_cache()
+        self._clear_live_plan()
 
         # Cancel any pending debounced save — the ``save_project_settings``
         # call below already covers the latest variant_durations state.

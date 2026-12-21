@@ -281,7 +281,7 @@ class VariantsMixin:
         self._viewer_settings.last_variant = letter
         self._redraw_variant_grid()
         self._file_index = 0
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _on_variant_left(self, event: tk.Event) -> str:
@@ -428,7 +428,7 @@ class VariantsMixin:
                         self._viewer_settings.last_variant = focus_letter
                         self._viewer_settings.last_entry = entry.number
                         self._file_index = 0
-                        self._clear_figure_cache()
+                        self._clear_live_plan()
                         self._trigger_replot()
                         self._redraw_variant_grid()
                         return
@@ -557,7 +557,7 @@ class VariantsMixin:
         self._viewer_settings.last_variant = letter
         self._viewer_settings.last_entry = entry.number
         self._file_index = 0
-        self._clear_figure_cache()
+        self._clear_live_plan()
         self._trigger_replot()
 
     def _move_tree_selection_from_canvas(
@@ -624,7 +624,7 @@ class VariantsMixin:
                     self._viewer_settings.last_variant = self._active_variant
                     self._viewer_settings.last_entry = entry.number
                     self._file_index = 0
-                    self._clear_figure_cache()
+                    self._clear_live_plan()
                     self._trigger_replot()
                     self._redraw_variant_grid()
                     return

@@ -239,10 +239,10 @@ class PlotTreeMixin:
         # Update active entry iid
         self._active_entry_iid = iid
 
-        # Reset file index and clear prefetched figures
+        # Reset file index and forget the live plan
         self._file_index = 0
         self._file_count = 1
-        self._clear_figure_cache()
+        self._clear_live_plan()
 
         self._update_file_nav()
         self._populate_variant_panel(entry)

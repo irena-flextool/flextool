@@ -143,6 +143,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   plot area's width (before, only their height was fitted), and the ramp frequency plot fits both and shows the
   periods that do not fit as pages (before, a fixed 10-in wide figure of every period).  PNG files keep the
   configured sizes.
+- Result viewer: a plot that cannot be built shows "Plot error: …" (the details in the log), as in comparison mode.
+  Before, the single-scenario view then drew it another, unfitted way and logged only a warning.
 
 ### Improvements
 - `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no
