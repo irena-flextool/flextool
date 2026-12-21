@@ -15,8 +15,8 @@ if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
+from flextool.engine.preprocess.params._lifetime_inputs import _entity_classes_lookup
 from flextool.engine.preprocess.params._derived._scope import (
-    _entity_classes_lookup,
     _provider_has_key,
     _provider_frame,
     _read_active_solve,

@@ -63,6 +63,7 @@ from flextool.engine.preprocess.params._walks import period_walk_iterator, Windo
 from flextool.engine.preprocess.params._lifetime_inputs import (
     _all_entities_lf,
     _entity_class_lf,
+    _entity_invest_set_lf,
     _entity_method_lf,
     _per_entity_param_lf,
     _resolve_per_period_lf,
@@ -623,42 +624,8 @@ def carried_lead_time_capacity(source: "InputSource",
 
 
 # ---------------------------------------------------------------------------
-# §3.7.0 — entityInvest / entityDivest / e_invest_total / e_divest_total
+# §3.7.0 — e_invest_total / e_divest_total (entityInvest / entityDivest: _lifetime_inputs._entity_invest_set_lf)
 # ---------------------------------------------------------------------------
-
-
-def entity_invest_set_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e]`` for ``entityInvest``.
-
-    Mirrors flextool's
-    ``preprocessing/invest_method_sets.py::write_invest_method_sets``::
-
-        entityInvest = {e : ∃m s.t. (e, m) ∈ entity__invest_method
-                                AND m ∉ invest_method_not_allowed}
-
-    The Δ.5 ``ed_*``-derivation trap: an entity may have an
-    ``invest_method`` row but no ``ed_invest_set`` row (e.g. its
-    no_reinvestment window has ended, or the solve has no investment
-    period).  Such an entity is in ``entityInvest`` but not in any
-    ``ed_invest`` (e, d) pair.  Cluster A's
-    ``ed_lifetime_fixed_cost_divest`` produces rows for these entities;
-    deriving from ``ed_*`` would miss them.
-    """
-    methods_lf = _entity_method_lf(source, "invest_method")
-    return (methods_lf
-              .filter(~pl.col("method").is_in(list(_INVEST_NOT_ALLOWED)))
-              .select("e")
-              .unique())
-
-
-def entity_divest_set_lf(source: "InputSource") -> pl.LazyFrame:
-    """Lazy ``[e]`` for ``entityDivest``.  Symmetric of
-    :func:`entity_invest_set_lf` with the divest-not-allowed filter."""
-    methods_lf = _entity_method_lf(source, "invest_method")
-    return (methods_lf
-              .filter(~pl.col("method").is_in(list(_DIVEST_NOT_ALLOWED)))
-              .select("e")
-              .unique())
 
 
 def e_invest_total_lf(source: "InputSource") -> pl.LazyFrame:
@@ -672,7 +639,7 @@ def e_invest_total_lf(source: "InputSource") -> pl.LazyFrame:
                                invest_retire_period_total}
     """
     methods_lf = _entity_method_lf(source, "invest_method")
-    invest_universe = entity_invest_set_lf(source)
+    invest_universe = _entity_invest_set_lf(source, _INVEST_NOT_ALLOWED)
     has_total = (methods_lf
                     .filter(pl.col("method").is_in(list(_INVEST_TOTAL_METHODS)))
                     .select("e").unique())
@@ -683,7 +650,7 @@ def e_divest_total_lf(source: "InputSource") -> pl.LazyFrame:
     """Lazy ``[e]`` for ``e_divest_total``.  Symmetric of
     :func:`e_invest_total_lf` with the retire-total method filter."""
     methods_lf = _entity_method_lf(source, "invest_method")
-    divest_universe = entity_divest_set_lf(source)
+    divest_universe = _entity_invest_set_lf(source, _DIVEST_NOT_ALLOWED)
     has_total = (methods_lf
                     .filter(pl.col("method").is_in(list(_DIVEST_TOTAL_METHODS)))
                     .select("e").unique())
@@ -1003,7 +970,6 @@ __all__ = [
     "_INVEST_TOTAL_METHODS", "_DIVEST_TOTAL_METHODS",
     "_INVEST_PERIOD_METHODS", "_DIVEST_PERIOD_METHODS",
     # Public lazy helpers — entity sets.
-    "entity_invest_set_lf", "entity_divest_set_lf",
     "e_invest_total_lf", "e_divest_total_lf",
     # Public lazy helpers — partitions.
     "pd_invest_set_lf", "nd_invest_set_lf",

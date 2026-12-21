@@ -1,5 +1,5 @@
-"""Investment and retirement limits: per entity (totals, per period, cumulative capacity) and per group, the
-investment universe of an entity, and the period-coverage check of the per-period limits.
+"""Investment and retirement limits: per entity (totals, per period, cumulative capacity) and per group, and
+the period-coverage check of the per-period limits.
 
 Part of :mod:`flextool.engine.preprocess.params._direct` (see the package docstring)."""
 from __future__ import annotations
@@ -20,6 +20,7 @@ from flextool.engine.preprocess.params._existing import (
     _INVEST_PERIOD_METHODS,
     _construction_lag_configured,
 )
+from flextool.engine.preprocess.params._lifetime_inputs import _entity_invest_set_lf
 from flextool.engine.preprocess.params._projection import _CUMULATIVE_METHODS, group_entity
 from flextool.engine.preprocess.params._direct._common import (
     _e_explicit_param,
@@ -31,36 +32,6 @@ from flextool.engine.preprocess.params._direct._common import (
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
-
-
-# The invest/retire method lists live once in params/_existing.py.
-_INVEST_METHOD_NOT_ALLOWED = INVEST_NOT_ALLOWED
-
-
-_DIVEST_METHOD_NOT_ALLOWED = DIVEST_NOT_ALLOWED
-
-
-def _entity_invest_universe(source: "InputSource",
-                              kind: str = "invest") -> list[str]:
-    """Return ``entityInvest`` (or ``entityDivest``) — entities whose
-    invest_method is NOT in the not-allowed set.  Ordered by class
-    encounter (unit → node → connection), deduplicated, matching
-    ``invest_method_sets.py:30-46``.
-    """
-    not_allowed = (_INVEST_METHOD_NOT_ALLOWED if kind == "invest"
-                   else _DIVEST_METHOD_NOT_ALLOWED)
-    seen: dict[str, None] = {}
-    for cls in ("unit", "node", "connection"):
-        try:
-            df = source.parameter(cls, "invest_method")
-        except KeyError:
-            continue
-        if df.height == 0:
-            continue
-        for e, m in df.select("name", "value").iter_rows():
-            if str(m) not in not_allowed:
-                seen.setdefault(str(e), None)
-    return list(seen.keys())
 
 
 def _e_total_param(source: "InputSource", parameter_name: str,
@@ -81,7 +52,8 @@ def _e_total_param(source: "InputSource", parameter_name: str,
     zeros).  Returns ``None`` when no rows survive (or
     ``entityInvest`` is empty).
     """
-    keys = _entity_invest_universe(source, kind=kind)
+    not_allowed = INVEST_NOT_ALLOWED if kind == "invest" else DIVEST_NOT_ALLOWED
+    keys = [str(e) for e in _entity_invest_set_lf(source, not_allowed).collect()["e"]]
     if not keys:
         return None
     explicit = {str(e): 0.0 if v is None else v

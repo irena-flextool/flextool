@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from flextool.engine.preprocess._provider_io import _provider_key, _provider_has_key, _provider_frame
 from flextool.engine.preprocess.params._branch import fan_period_labels
-from flextool.engine.preprocess.params._projection._common import _try_param, _try_entities
+from flextool.engine.preprocess.params._projection._common import _try_entities, _try_param  # noqa: F401  (_try_entities: re-exported for the derived families)
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
@@ -183,25 +183,3 @@ def _ctx_read(
 def _labels_of_pairs(periods: list, branches: list) -> set[str]:
     """The period labels (:func:`._branch.fan_period_labels`) of ``period__branch`` given as two columns."""
     return fan_period_labels({(str(a), str(b)) for a, b in zip(periods, branches)})
-
-
-def _entity_classes_lookup(source: "InputSource"
-                              ) -> tuple[set[str], set[str], set[str]]:
-    """Return ``(process_set, node_set, connection_set)`` of entity names.
-
-    Mirrors flextool's input/process.csv = unit ∪ connection (see
-    ``input_writer.py:42``); the distinct ``unit`` and ``connection``
-    classes both feed into the shared ``process_set`` consumed by
-    ``entity_period_calc_params._ed_value`` and the annuity sums.
-    The ``connection_set`` is kept separate so callers can resolve
-    connection-only attributes (e.g. ``is_DC``) when needed.
-    """
-    def _set(ec: str) -> set[str]:
-        df = _try_entities(source, ec)
-        if df is None:
-            return set()
-        return set(df["name"].to_list())
-    unit_s = _set("unit")
-    conn_s = _set("connection")
-    process_s = unit_s | conn_s
-    return process_s, _set("node"), conn_s

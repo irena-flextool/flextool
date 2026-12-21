@@ -61,6 +61,15 @@ def _entity_class_lf(source: "InputSource") -> pl.LazyFrame:
     return pl.concat(parts, how="vertical")
 
 
+def _entity_classes_lookup(source: "InputSource") -> tuple[set[str], set[str], set[str]]:
+    """``(process_set, node_set, connection_set)``: the entity names of ``unit ∪ connection`` (flextool's
+    ``process``), of ``node`` and of ``connection`` (for connection-only attributes such as ``is_DC``)."""
+    sets: dict[str, set[str]] = {"unit": set(), "node": set(), "connection": set()}
+    for e, ec in _entity_class_lf(source).collect().iter_rows():
+        sets[ec].add(str(e))
+    return sets["unit"] | sets["connection"], sets["node"], sets["connection"]
+
+
 def _entity_class_lookup_lf(entity_class_lf: pl.LazyFrame) -> pl.LazyFrame:
     """Lazy ``(e, is_process, is_node)`` frame: bool flags per entity.
 
@@ -308,6 +317,8 @@ def _entity_invest_set_lf(source: "InputSource",
     (:data:`INVEST_NOT_ALLOWED`) and the divest variant
     (:data:`DIVEST_NOT_ALLOWED`).  An entity with no explicit
     ``invest_method`` row is **excluded** (default is ``not_allowed``).
+    Derived from the methods, not from ``ed_invest`` / ``ed_divest``: an entity whose investment window has
+    closed (or a solve without investment periods) is still in the set.
     """
     methods_lf = _entity_method_lf(source, "invest_method")
     return (methods_lf

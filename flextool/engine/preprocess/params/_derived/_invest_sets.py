@@ -10,21 +10,21 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import alias_to_axis, align_join_dtypes, axis_lazyframe, schema_dtype
+from flextool.engine.input._axis_enums import align_join_dtypes, axis_lazyframe, schema_dtype
 from flextool.engine.preprocess.params._period_values import _ed_period_value_map
 from flextool.engine.preprocess.params._cohorts import cohort_years, existing_cohorts, no_reinvestment_closed
 from flextool.engine.preprocess.params._existing import (
     DIVEST_NOT_ALLOWED as _DIVEST_NOT_ALLOWED,
-    INVEST_METHODS_ALL as _INVEST_METHODS_ALL,
     INVEST_NOT_ALLOWED as _INVEST_NOT_ALLOWED,
 )
+from flextool.engine.preprocess.params._lifetime_inputs import _all_entities_lf, _entity_invest_set_lf, _entity_method_lf
 
 if TYPE_CHECKING:
     from flextool.engine.input._input_source import InputSource
     from flextool.engine.preprocess._solve_context import SolveContext
 
 from flextool.engine.preprocess.params._direct._common import _e_explicit_param
-from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param
+from flextool.engine.preprocess.params._derived._scope import _enums, _try_param
 from flextool.engine.preprocess.params._derived._unitsize import UNITSIZE_DEFAULT, _entity_unitsize_lf
 from flextool.engine.preprocess.params._derived._periods import (
     _expand_invest_branch_periods,
@@ -32,33 +32,6 @@ from flextool.engine.preprocess.params._derived._periods import (
     _solve_periods,
 )
 from flextool.engine.preprocess.params._derived._existing_capacity import p_entity_all_existing_from_source
-
-
-def _entityInvest_set(source: "InputSource") -> pl.LazyFrame:
-    """Entities (units + nodes + connections) whose
-    ``invest_method`` ∉ ``_INVEST_NOT_ALLOWED``.  Returns a lazy frame
-    with column ``e``.  Mirrors flextool's ``entityInvest`` set.
-    """
-    return _entity_invest_filter(source, _INVEST_METHODS_INVEST_ALLOWED)
-
-
-def _entityDivest_set(source: "InputSource") -> pl.LazyFrame:
-    """Entities whose ``invest_method`` ∉ ``_DIVEST_NOT_ALLOWED``.
-    Mirrors flextool's ``entityDivest`` set.
-    """
-    return _entity_invest_filter(source, _INVEST_METHODS_DIVEST_ALLOWED)
-
-
-# The invest/retire method lists (_INVEST_METHODS_ALL / _INVEST_NOT_ALLOWED /
-# _DIVEST_NOT_ALLOWED) are imported from params/_existing.py, their one definition.
-_INVEST_METHODS_INVEST_ALLOWED: frozenset[str] = (
-    _INVEST_METHODS_ALL - _INVEST_NOT_ALLOWED
-)
-
-
-_INVEST_METHODS_DIVEST_ALLOWED: frozenset[str] = (
-    _INVEST_METHODS_ALL - _DIVEST_NOT_ALLOWED
-)
 
 
 # Invest methods that lift every investment limit ("no_limit removes all
@@ -96,38 +69,6 @@ _INVEST_METHODS_DIVEST_PERIOD: frozenset[str] = frozenset((
 ))
 
 
-def _entity_invest_method(source: "InputSource") -> pl.LazyFrame | None:
-    """Pull the per-entity invest_method as a (e, method) lazy frame.
-
-    Spine source: ``unit.invest_method`` / ``node.invest_method`` /
-    ``connection.invest_method``.  Returns None when no entity has an
-    explicit method (default is ``not_allowed``).
-    """
-    parts: list[pl.LazyFrame] = []
-    for ec in ("unit", "node", "connection"):
-        df = _try_param(source, ec, "invest_method")
-        if df is None:
-            continue
-        parts.append(df.lazy().select(
-            alias_to_axis("name", "e"),
-            pl.col("value").alias("method"),
-        ))
-    if not parts:
-        return None
-    return pl.concat(parts).unique()
-
-
-def _entity_invest_filter(source: "InputSource",
-                           allowed: frozenset[str]) -> pl.LazyFrame:
-    """Lazy frame ``[e]`` of entities whose ``invest_method ∈ allowed``.
-    """
-    eim = _entity_invest_method(source)
-    if eim is None:
-        return pl.DataFrame(schema={"e": schema_dtype(_enums, "e")}).lazy()
-    return (eim.filter(pl.col("method").is_in(list(allowed)))
-                .select("e").unique())
-
-
 def ed_invest_set_from_source(source: "InputSource",
                                 active_solve: str | None,
                                 workdir: Path | None = None,
@@ -159,7 +100,7 @@ def ed_invest_set_from_source(source: "InputSource",
         return pl.DataFrame(schema={"e": schema_dtype(_enums, "e"),
                                      "d": schema_dtype(_enums, "d")})
 
-    out = (_entityInvest_set(source)
+    out = (_entity_invest_set_lf(source, _INVEST_NOT_ALLOWED)
               .join(axis_lazyframe({"d": period_invest}), how="cross")
               .select("e", "d")
               .unique()
@@ -212,7 +153,7 @@ def ed_divest_set_from_source(source: "InputSource",
     if not period_invest:
         return pl.DataFrame(schema={"e": schema_dtype(_enums, "e"),
                                      "d": schema_dtype(_enums, "d")})
-    out = (_entityDivest_set(source)
+    out = (_entity_invest_set_lf(source, _DIVEST_NOT_ALLOWED)
               .join(axis_lazyframe({"d": period_invest}), how="cross")
               .select("e", "d")
               .unique()
@@ -248,29 +189,9 @@ def retirable_existing_pairs(pairs: pl.DataFrame,
 # ---------------------------------------------------------------------------
 
 
-def _entity_class_membership(source: "InputSource") -> dict[str, set[str]]:
-    """Return ``{"unit": {...}, "node": {...}, "connection": {...}}``."""
-    out: dict[str, set[str]] = {}
-    for ec in ("unit", "node", "connection"):
-        ents = _try_entities(source, ec)
-        out[ec] = set() if ents is None else set(ents["name"].to_list())
-    return out
-
-
 def _entity_method_pairs(source: "InputSource") -> set[tuple[str, str]]:
-    """Mirror flextool's ``entity__invest_method`` 2-col CSV — return
-    ``{(e, method)}``.  Uses ``parameter`` (not _explicit) since
-    ``invest_method`` has a non-broadcasting "not_allowed" default that
-    SpineDbReader doesn't synthesise.
-    """
-    out: set[tuple[str, str]] = set()
-    for ec in ("unit", "node", "connection"):
-        df = _try_param(source, ec, "invest_method")
-        if df is None:
-            continue
-        for e, m in df.select("name", "value").iter_rows():
-            out.add((str(e), str(m)))
-    return out
+    """``{(e, invest_method)}`` of the units, nodes and connections (flextool's ``entity__invest_method``)."""
+    return {(str(e), str(m)) for e, m in _entity_method_lf(source, "invest_method").collect().iter_rows()}
 
 
 def p_entity_max_units_from_source(source: "InputSource",
@@ -319,9 +240,7 @@ def p_entity_max_units_from_source(source: "InputSource",
     period_set = set(piu)
 
     # Entities universe ∪ classes.
-    cls_members = _entity_class_membership(source)
-    entities = sorted(cls_members["unit"] | cls_members["node"]
-                      | cls_members["connection"])
+    entities = sorted(str(e) for e in _all_entities_lf(source).collect()["e"])
     if not entities:
         return None
 

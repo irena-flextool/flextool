@@ -572,7 +572,7 @@ def _existing_rows(source: "InputSource", years: Mapping[str, float], cal: _Cale
     ``y_life = y_end = y_eol = +inf`` (in service in every period, retirable to the horizon), no replacement chain;
     ``y_first_life_end = y[d0] + lifetime_technical[e, d0]`` keeps the ``no_reinvestment`` investment window."""
     from flextool.engine.preprocess.params._derived import run_start_period
-    from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
+    from flextool.engine.preprocess.params._lifetime_inputs import _entity_classes_lookup
     start = run_start_period(dict(years))
     eol_methods = end_of_life_methods(source)
     ages = existing_ages(source)
@@ -817,7 +817,7 @@ def _past_end_of_life_warning(source: "InputSource", frame: pl.DataFrame, years:
     start (``y_eol <= y[d0] + YEAR_TOL``): its existing capacity is 0 in every period (W-0521, one line)."""
     from flextool import run_warnings
     from flextool.engine.preprocess.params._derived import run_start_period
-    from flextool.engine.preprocess.params._derived._scope import _entity_classes_lookup
+    from flextool.engine.preprocess.params._lifetime_inputs import _entity_classes_lookup
     start = run_start_period(dict(years))
     if start is None:
         return
