@@ -1,4 +1,4 @@
-"""The scenario, alternative, version and navigate sheets.
+"""The scenario, alternative and navigate sheets.
 
 Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstring)."""
 
@@ -118,29 +118,6 @@ def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> Non
     add_navigate_link(ws)
     fit_column_widths(ws, {1: ("key", 1), 2: ("key", 1)})
     freeze_panes_at(ws, 3, 1)
-
-
-# ---------------------------------------------------------------------------
-# Version sheet
-# ---------------------------------------------------------------------------
-
-
-def write_version_sheet(
-    ws: Worksheet,
-    version: float | None,
-    metadata_rows: list[tuple[str, str]] | None = None,
-) -> None:
-    """Write the version sheet: the version in A1, then one row per
-    behaviour-change marker and installed extension (name in column A, value
-    in column B)."""
-    if version is not None:
-        version_int = int(version) if version == int(version) else version
-        ws.cell(row=1, column=1, value=f"Generated from FlexTool sqlite version: {version_int}")
-    else:
-        ws.cell(row=1, column=1, value="Generated from FlexTool sqlite")
-    for i, (name, value) in enumerate(metadata_rows or ()):
-        ws.cell(row=2 + i, column=1, value=name)
-        ws.cell(row=2 + i, column=2, value=value)
 
 
 # ---------------------------------------------------------------------------

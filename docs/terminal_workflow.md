@@ -496,7 +496,6 @@ python -m flextool.cli.cmd_export_to_tabular \
 | `db_url` | URL to FlexTool input database |
 | `output_path` | Output Excel file path (.xlsx) |
 | `--include-advanced` | Include advanced sheets (solve sequences, stochastic data) |
-| `--old-format` | Use the old v1 format instead of self-describing v2 |
 
 ### Migrate database schema
 

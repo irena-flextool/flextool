@@ -22,7 +22,7 @@ class SheetSpec:
     """Description of a single Excel sheet to generate."""
 
     sheet_name: str
-    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate', 'version'
+    layout: str  # 'constant', 'periodic', 'timeseries', 'link', 'scenario', 'alternative', 'navigate'
     entity_classes: list[str]  # DB entity classes that contribute data
     entity_columns: list[str]  # Column header names for entity dimensions
     parameter_names: list[str] = field(default_factory=list)
@@ -239,58 +239,17 @@ def order_parameters(
     param_names: list[str],
     entity_class: str,
     db_contents: DatabaseContents,
-    group_first: bool = False,
 ) -> list[str]:
-    """Sort parameters: string-typed first, then numeric, each by group priority and name.
+    """Sort parameters by parameter group priority (ungrouped last), then string-typed first, then name.
 
-    This ensures the string/float column-type boundary in the import spec
-    lines up correctly for roundtrip xlsx compatibility (v1 format).
-
-    With *group_first* (the v2 format, whose reader takes any column order) the parameters of one group stay
-    together, so each group can be one outline group: by group priority (ungrouped last), then string-typed
-    first, then name.
+    The parameters of one group stay together, so each group can be one outline group.
     """
-    if group_first:
-        def group_key(pname: str) -> tuple[int, bool, str]:
-            group_name = db_contents.param_to_group.get((entity_class, pname))
-            group = db_contents.parameter_groups.get(group_name) if group_name else None
-            priority = (group or {}).get("priority") or 999
-            return (priority, not _is_string_param(pname, entity_class, db_contents), pname)
-        return sorted(param_names, key=group_key)
-    {
-        p["name"]: p for p in db_contents.parameter_definitions.get(entity_class, [])
-    }
-
-    string_grouped: list[tuple[int, str]] = []
-    string_ungrouped: list[str] = []
-    float_grouped: list[tuple[int, str]] = []
-    float_ungrouped: list[str] = []
-
-    for pname in param_names:
-        is_str = _is_string_param(pname, entity_class, db_contents)
-
+    def group_key(pname: str) -> tuple[int, bool, str]:
         group_name = db_contents.param_to_group.get((entity_class, pname))
-        if group_name and group_name in db_contents.parameter_groups:
-            priority = db_contents.parameter_groups[group_name].get("priority") or 999
-            if is_str:
-                string_grouped.append((priority, pname))
-            else:
-                float_grouped.append((priority, pname))
-        else:
-            if is_str:
-                string_ungrouped.append(pname)
-            else:
-                float_ungrouped.append(pname)
-
-    string_grouped.sort(key=lambda x: (x[0], x[1]))
-    string_ungrouped.sort()
-    float_grouped.sort(key=lambda x: (x[0], x[1]))
-    float_ungrouped.sort()
-
-    return (
-        [p[1] for p in string_grouped] + string_ungrouped
-        + [p[1] for p in float_grouped] + float_ungrouped
-    )
+        group = db_contents.parameter_groups.get(group_name) if group_name else None
+        priority = (group or {}).get("priority") or 999
+        return (priority, not _is_string_param(pname, entity_class, db_contents), pname)
+    return sorted(param_names, key=group_key)
 
 
 def _get_param_defs_dict(
@@ -380,7 +339,6 @@ def build_sheet_specs(
     db_contents: DatabaseContents,
     settings: dict | None = None,
     include_groups: set[str] | None = None,
-    group_first: bool = False,
 ) -> list[SheetSpec]:
     """Build the ordered list of SheetSpec objects for all Excel sheets.
 
@@ -392,8 +350,6 @@ def build_sheet_specs(
             group are dropped.  Sheets whose column set goes empty are
             dropped, unless listed under a selected group in
             ``always_include_with_groups``.
-        group_first: Order each sheet's parameters by parameter group first (v2 format), see
-            :func:`order_parameters`.
 
     Returns:
         Ordered list of :class:`SheetSpec` objects.
@@ -831,13 +787,6 @@ def build_sheet_specs(
         entity_columns=[],
         has_entity_alternative=False,
     ))
-    specs.append(SheetSpec(
-        sheet_name="version",
-        layout="version",
-        entity_classes=[],
-        entity_columns=[],
-        has_entity_alternative=False,
-    ))
 
     # ---- 6. Populate parameter_names using order_parameters ----
     for spec in specs:
@@ -845,7 +794,7 @@ def build_sheet_specs(
         if raw_params is None:
             continue
         primary_class: str = getattr(spec, "_primary_class", "")
-        spec.parameter_names = order_parameters(raw_params, primary_class, db_contents, group_first=group_first)
+        spec.parameter_names = order_parameters(raw_params, primary_class, db_contents)
 
         # Move pre-EA params out of parameter_names into pre_ea_params
         if spec.has_entity_alternative and spec.layout == "constant":
@@ -959,7 +908,7 @@ def _filter_specs_by_groups(
     - Drops any data-layout spec that ends up with no surviving columns,
       unless its sheet name is listed under a selected group in
       ``always_include_with_groups``.
-    - Keeps ``navigate``, ``scenario``, ``alternative``, ``version`` untouched.
+    - Keeps ``navigate``, ``scenario``, ``alternative`` untouched.
     - Keeps ``link`` sheets only when every dimension class still owns a
       retained data sheet (or the link sheet itself is force-kept).
     """
@@ -979,7 +928,7 @@ def _filter_specs_by_groups(
         "constant", "periodic", "timeseries", "stochastic",
         "nested_periodic", "ladder",
     }
-    structural_layouts = {"navigate", "scenario", "alternative", "version"}
+    structural_layouts = {"navigate", "scenario", "alternative"}
 
     # Pass 1: filter data-layout specs; defer link sheets to pass 2.
     kept: list[SheetSpec] = []

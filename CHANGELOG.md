@@ -120,6 +120,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   model without those values.
 
 ### Improvements
+- `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no
+  longer has `use_new_format`): FlexTool exports only the self-describing workbook, which the window and
+  `cmd_read_tabular_input` read back.  A workbook written with `--old-format` could not be imported again.  Old-format
+  workbooks of FlexTool 3.x still import as before.
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)
   its node and group factors were 1 in every solve, so the model and the result values do not change.  The
   capacity-margin slack table (`slack__capacity_margin__d`) of a chain of solves now has the empty row of an

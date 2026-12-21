@@ -23,7 +23,7 @@ MASTER_TEMPLATE = package_data_path("schemas/spinedb_schema.json")
 # Excel whitelist (e.g. handled by a dedicated writer or never user-editable).
 # Keys are entity-class names; values are the param names to exclude.
 WHITELIST_EXEMPT_PARAMS: dict[str, set[str]] = {
-    "model": {"version"},  # written by write_version_sheet, not a user param
+    "model": {"version"},  # written on the navigate sheet, not a user param
 }
 
 
@@ -313,8 +313,6 @@ class TestExportProducesValidExcel:
     def test_all_expected_sheets_exist(self, exported_workbook: openpyxl.Workbook, sheet_specs: list[SheetSpec]) -> None:
         wb_sheets = set(exported_workbook.sheetnames)
         spec_sheets = {s.sheet_name for s in sheet_specs}
-        # 'version' is generated as a spec but written separately — exclude from check
-        spec_sheets.discard("version")
         missing = spec_sheets - wb_sheets
         assert not missing, f"Missing sheets in exported workbook: {missing}"
 

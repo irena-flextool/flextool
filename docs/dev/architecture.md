@@ -611,11 +611,11 @@ renders comparison plots.
 
 ### `flextool/export_to_tabular/` — Spine DB → Excel
 
-Exports a Spine input DB to `.xlsx` in self-describing v2 or original v1.
+Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 
 | File | Purpose |
 |---|---|
-| `export_to_excel.py` | Orchestrator; v1 vs v2 format selection. |
+| `export_to_excel.py` | Orchestrator: reads the DB, builds the sheet specs, writes and saves the workbook. |
 | `db_reader.py` | `DatabaseContents` + `read_database()`. |
 | `sheet_config.py` | `SheetSpec`, `build_sheet_specs()`. |
 | `excel_writer/` | Sheet writers, one module per layout (`_constant`, `_periodic`, `_transposed`, `_ladder`, `_meta_sheets`), the v2 metadata (`_v2_metadata`) and shared value helpers (`_common`). |

@@ -1,4 +1,4 @@
-"""The transposed sheets: time series (v1 and v2), the transposed array sheet and the stochastic sheet, with the
+"""The transposed sheets: time series, the transposed array sheet and the stochastic sheet, with the
 entity header rows they share and the info rows and stochastic index names the export sets (``_info_rows``,
 ``_stochastic_index_names``).
 
@@ -17,8 +17,6 @@ from flextool.export_to_tabular.db_reader import DatabaseContents
 from flextool.export_to_tabular.formatting import (
     plain_description,
     add_navigate_link,
-    auto_column_width,
-    format_timeseries_sheet,
     format_timeseries_sheet_v2,
     finish_transposed_sheet,
     FILL_DEF_COL,
@@ -51,121 +49,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _param_notes,
     _write_param_reference,
 )
-
-
-# ---------------------------------------------------------------------------
-# Timeseries sheet
-# ---------------------------------------------------------------------------
-
-
-def write_timeseries_sheet(
-    ws: Worksheet,
-    spec: SheetSpec,
-    db_contents: DatabaseContents,
-) -> None:
-    """Write a transposed timeseries-layout sheet."""
-    # Collect all data columns: each is (entity_class, entity_byname, param, alt, Map)
-    columns: list[tuple[str, tuple, str, str, Map]] = []
-    all_time_indexes: set[str] = set()
-
-    for entity_class in spec.entity_classes:
-        entities = db_contents.entities.get(entity_class, [])
-
-        for entity in entities:
-            entity_byname = entity["entity_byname"]
-
-            for pname in spec.parameter_names:
-                for alt in db_contents.alternatives:
-                    key = (entity_class, entity_byname, pname, alt)
-                    value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value):
-                        # Only include time-indexed Maps on timeseries sheets
-                        if not _is_time_indexed_map(value):
-                            continue
-                        columns.append(
-                            (entity_class, entity_byname, pname, alt, value)
-                        )
-                        for idx in value.indexes:
-                            all_time_indexes.add(str(_to_native(idx)))
-
-    if not columns:
-        # Write minimal headers even if no data
-        ws.cell(row=1, column=1, value="navigate")
-        ws.cell(row=1, column=2, value="alternative")
-        ws.cell(row=2, column=2, value="parameter")
-        add_navigate_link(ws)
-        auto_column_width(ws)
-        return
-
-    # Sort columns by (alt, entity_byname, param)
-    columns.sort(key=lambda c: (c[3], c[1], c[2]))
-
-    # Sort time indexes
-    sorted_times = sorted(all_time_indexes)
-
-    # Determine header structure
-    n_entity_dims = len(spec.entity_columns)
-    has_direction = spec.direction_column is not None
-
-    # n_header_rows = 2 (alt, param) + n_entity_dims + (1 if direction)
-    n_header_rows = 2 + n_entity_dims
-    if has_direction:
-        n_header_rows += 1
-
-    # --- Write header rows ---
-    # Row 1: 'navigate' | 'alternative' | alt values...
-    ws.cell(row=1, column=1, value="navigate")
-    ws.cell(row=1, column=2, value="alternative")
-    for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-        ws.cell(row=1, column=col_idx, value=alt)
-
-    # Row 2: '' | 'parameter' | param names...
-    ws.cell(row=2, column=2, value="parameter")
-    for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-        ws.cell(row=2, column=col_idx, value=pname)
-
-    # Entity dimension rows
-    for dim_idx in range(n_entity_dims):
-        row = 3 + dim_idx
-        dim_label = spec.entity_columns[dim_idx]
-        ws.cell(row=row, column=2, value=dim_label)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            if dim_idx < len(byname):
-                ws.cell(row=row, column=col_idx, value=str(_to_native(byname[dim_idx])))
-
-    # Direction row (if applicable)
-    if has_direction:
-        dir_row = 2 + n_entity_dims + 1
-        ws.cell(row=dir_row, column=2, value=spec.direction_column)
-        for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
-            direction = _get_direction(ec, spec)
-            if direction:
-                ws.cell(row=dir_row, column=col_idx, value=direction)
-
-    # 'time' label on the last header row, column A
-    ws.cell(row=n_header_rows, column=1, value="time")
-
-    # --- Write time data rows ---
-    # Build index lookup for each column's Map for fast access
-    col_index_maps: list[dict[str, Any]] = []
-    for ec, byname, pname, alt, m in columns:
-        idx_map: dict[str, Any] = {}
-        for mi, mv in zip(m.indexes, m.values):
-            idx_map[str(_to_native(mi))] = _to_native(mv)
-        col_index_maps.append(idx_map)
-
-    for time_row_idx, time_val in enumerate(sorted_times):
-        row = n_header_rows + 1 + time_row_idx
-        ws.cell(row=row, column=1, value=time_val)
-        for col_idx, idx_map in enumerate(col_index_maps):
-            value = idx_map.get(time_val)
-            if value is not None:
-                ws.cell(row=row, column=col_idx + 3, value=value)
-
-    # --- Formatting ---
-    format_timeseries_sheet(ws, n_header_rows)
-    add_navigate_link(ws)
-    auto_column_width(ws)
 
 
 # ---------------------------------------------------------------------------

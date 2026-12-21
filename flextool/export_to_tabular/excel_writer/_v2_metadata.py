@@ -98,7 +98,7 @@ def _outline_parameter_groups(
 ) -> None:
     """Colour each parameter name by its parameter group and put every group after the first in an outline group.
 
-    The columns arrive ordered by group (``order_parameters(group_first=True)``).  A group starts collapsed only
+    The columns arrive ordered by group (:func:`~flextool.export_to_tabular.sheet_config.order_parameters`).  A group starts collapsed only
     when none of its columns holds a value on this sheet, so no value is hidden.
     """
     runs: list[list[Any]] = []  # [group, first column, last column]

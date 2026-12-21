@@ -30,7 +30,7 @@ def workbook(tmp_path_factory: pytest.TempPathFactory):
     db = work / "canonical_examples.sqlite"
     initialize_database(str(package_data_path("schemas/canonical_databases/templates_examples.json")), str(db))
     xlsx = work / "examples.xlsx"
-    export_to_excel(f"sqlite:///{db}", str(xlsx), use_new_format=True)
+    export_to_excel(f"sqlite:///{db}", str(xlsx))
     wb = openpyxl.load_workbook(xlsx, data_only=True)
     yield wb
     wb.close()

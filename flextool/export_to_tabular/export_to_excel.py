@@ -19,22 +19,16 @@ from flextool.export_to_tabular.sheet_config import SheetSpec, build_sheet_specs
 from flextool.export_to_tabular.excel_writer import (
     IndexClassifier,
     write_array_transposed_sheet_v2,
-    write_constant_sheet,
     write_constant_sheet_v2,
-    write_link_sheet,
     write_link_sheet_v2,
     write_navigate_sheet,
-    write_nested_periodic_sheet,
     write_nested_periodic_sheet_v2,
-    write_periodic_sheet,
     write_periodic_sheet_v2,
     write_alternative_sheet,
     write_scenario_sheet,
     write_ladder_sheet_v2,
     write_stochastic_sheet_v2,
-    write_timeseries_sheet,
     write_timeseries_sheet_v2,
-    write_version_sheet,
     is_pure_array_param,
 )
 from flextool.export_to_tabular.excel_writer import _common, _periodic, _transposed, _v2_metadata
@@ -153,7 +147,6 @@ def export_to_excel(
     db_url: str,
     output_path: str,
     include_advanced: bool = False,
-    use_new_format: bool = True,
     include_stochastics: bool = False,  # deprecated alias for include_advanced
     include_groups: list[str] | None = None,
     units_row: bool = False,
@@ -166,8 +159,6 @@ def export_to_excel(
         output_path: Output .xlsx file path
         include_advanced: Whether to include advanced sheets (solve sequences,
             periods_available, stochastic data).
-        use_new_format: If True, use the v2 self-describing format with embedded
-            metadata.  If False, use the original v1 format.
         include_stochastics: Deprecated alias for include_advanced.
         include_groups: When given, restrict output to parameters whose
             ``parameter_group_name`` is in the list (e.g. ``['basics',
@@ -176,18 +167,13 @@ def export_to_excel(
             dropped, unless listed under a selected group in
             ``always_include_with_groups`` in ``export_settings.yaml``.
         units_row: When True, the first metadata row of the standard sheets (label ``unit``) holds only each
-            parameter's unit; the full description stays in the note on the parameter name.  Only for the v2
-            format.
+            parameter's unit; the full description stays in the note on the parameter name.
         omit_empty_columns: When True, a parameter column with no value on its constant or periodic sheet is
             left out (the reference block to the right still lists it).  A sheet whose parameter columns are all
-            empty keeps them.  Only for the v2 format.
+            empty keeps them.
     """
     if include_stochastics:
         include_advanced = True
-    if not use_new_format and units_row:
-        raise ValueError("A units row is only possible in the v2 (self-describing) format.")
-    if not use_new_format and omit_empty_columns:
-        raise ValueError("Leaving out empty columns is only possible in the v2 (self-describing) format.")
 
     # 1. Read all data from the database
     print(f"Reading database: {db_url}")
@@ -213,7 +199,6 @@ def export_to_excel(
         db_contents,
         settings,
         include_groups=set(include_groups) if include_groups else None,
-        group_first=use_new_format,
     )
     navigate_groups: list[dict[str, Any]] = settings.get("navigate_groups", [])
     tab_color_map = _build_tab_color_map(navigate_groups) if navigate_groups else {}
@@ -255,74 +240,32 @@ def export_to_excel(
         layout = spec.layout
 
         if layout == "constant":
-            if use_new_format:
-                # Check if this is a pure-array sheet (model_solve_sequence etc.)
-                _is_array_sheet = (
-                    len(spec.parameter_names) == 1
-                    and is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents)
-                )
-                if _is_array_sheet:
-                    write_array_transposed_sheet_v2(ws, spec, db_contents)
-                else:
-                    ws = _write_parameter_sheet(wb, ws, write_constant_sheet_v2, spec, db_contents,
-                                                omit_empty_columns)
+            # A pure-array parameter (model_solve_sequence etc.) gets a transposed sheet
+            if (len(spec.parameter_names) == 1
+                    and is_pure_array_param(spec.parameter_names[0], spec.entity_classes, db_contents)):
+                write_array_transposed_sheet_v2(ws, spec, db_contents)
             else:
-                write_constant_sheet(ws, spec, db_contents)
+                ws = _write_parameter_sheet(wb, ws, write_constant_sheet_v2, spec, db_contents, omit_empty_columns)
         elif layout == "periodic":
-            if use_new_format:
-                ws = _write_parameter_sheet(wb, ws, write_periodic_sheet_v2, spec, db_contents,
-                                            omit_empty_columns)
-            else:
-                write_periodic_sheet(ws, spec, db_contents)
+            ws = _write_parameter_sheet(wb, ws, write_periodic_sheet_v2, spec, db_contents, omit_empty_columns)
         elif layout == "nested_periodic":
-            if use_new_format:
-                write_nested_periodic_sheet_v2(ws, spec, db_contents)
-            else:
-                write_nested_periodic_sheet(ws, spec, db_contents)
+            write_nested_periodic_sheet_v2(ws, spec, db_contents)
         elif layout == "timeseries":
-            if use_new_format:
-                write_timeseries_sheet_v2(ws, spec, db_contents)
-            else:
-                write_timeseries_sheet(ws, spec, db_contents)
+            write_timeseries_sheet_v2(ws, spec, db_contents)
         elif layout == "stochastic":
-            if use_new_format:
-                write_stochastic_sheet_v2(ws, spec, db_contents)
-            else:
-                # v1 has no stochastic writer — skip
-                del wb[spec.sheet_name]
-                continue
+            write_stochastic_sheet_v2(ws, spec, db_contents)
         elif layout == "ladder":
-            if use_new_format:
-                write_ladder_sheet_v2(ws, spec, db_contents)
-            else:
-                # v1 has no ladder writer — skip
-                del wb[spec.sheet_name]
-                continue
+            write_ladder_sheet_v2(ws, spec, db_contents)
         elif layout == "link":
-            if use_new_format:
-                write_link_sheet_v2(ws, spec, db_contents)
-            else:
-                write_link_sheet(ws, spec, db_contents)
+            write_link_sheet_v2(ws, spec, db_contents)
         elif layout == "scenario":
             write_scenario_sheet(ws, db_contents, include_stochastics=include_advanced)
         elif layout == "alternative":
-            if not use_new_format:
-                # the specification (v1) reader has no alternative sheet
-                del wb[spec.sheet_name]
-                continue
             write_alternative_sheet(ws, db_contents)
-        elif layout == "version":
-            if use_new_format:
-                # In v2, version info is on the navigate sheet — skip separate sheet
-                del wb[spec.sheet_name]
-                continue
-            write_version_sheet(ws, db_contents.version, db_contents.metadata_rows)
         elif layout == "navigate":
-            write_navigate_sheet(
-                ws, specs, navigate_groups=navigate_groups,
-                version=db_contents.version if use_new_format else None,
-                metadata_rows=db_contents.metadata_rows if use_new_format else None,
-            )
+            # The navigate sheet carries the database version and metadata rows
+            write_navigate_sheet(ws, specs, navigate_groups=navigate_groups, version=db_contents.version,
+                                 metadata_rows=db_contents.metadata_rows)
         else:
             print(f"  Warning: unknown layout '{layout}' for sheet '{spec.sheet_name}', skipping.")
             continue
@@ -341,9 +284,8 @@ def export_to_excel(
     _save_workbook(wb, output_path)
 
     # 7. Print summary
-    format_label = "v2 (self-describing)" if use_new_format else "v1 (original)"
     total = len(specs)
-    print(f"\nExport complete: {output_path} [{format_label}]")
+    print(f"\nExport complete: {output_path}")
     print(f"  Total sheets: {total}")
     for layout_type, count in sorted(layout_counts.items()):
         print(f"    {layout_type}: {count}")

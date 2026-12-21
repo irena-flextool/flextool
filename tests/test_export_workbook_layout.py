@@ -55,6 +55,31 @@ def wb(workbook_path: Path) -> openpyxl.Workbook:
     book.close()
 
 
+def test_the_version_is_on_the_navigate_sheet_only(wb: openpyxl.Workbook, examples_db: Path) -> None:
+    # The export writes one format: the database version sits on the navigate sheet (F15 / G15), there is no
+    # separate version sheet and no sheet spec for one.
+    from flextool.export_to_tabular.db_reader import read_database
+    from flextool.export_to_tabular.sheet_config import build_sheet_specs
+
+    assert "version" not in wb.sheetnames
+    assert wb["navigate"]["F15"].value == "FlexTool DB version:"
+    assert isinstance(wb["navigate"]["G15"].value, int)
+    assert "version" not in {spec.layout for spec in build_sheet_specs(read_database(f"sqlite:///{examples_db}"))}
+
+
+def test_the_export_command_has_no_old_format_option(monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+                                                     capsys: pytest.CaptureFixture[str]) -> None:
+    from flextool.cli import cmd_export_to_tabular
+
+    out = tmp_path / "out.xlsx"
+    monkeypatch.setattr("sys.argv", ["cmd_export_to_tabular", "sqlite:///unused.sqlite", str(out), "--old-format"])
+    with pytest.raises(SystemExit) as stop:
+        cmd_export_to_tabular.main()
+    assert stop.value.code == 2
+    assert "unrecognized arguments: --old-format" in capsys.readouterr().err
+    assert not out.exists()
+
+
 def _column_of(ws, row: int, label: str) -> int:
     for col in range(1, ws.max_column + 1):
         if ws.cell(row=row, column=col).value == label:
@@ -361,12 +386,6 @@ def test_units_row_reads_back_the_same(examples_db: Path, workbook_path: Path, t
     assert _reader_records(out) == _reader_records(workbook_path)
 
 
-def test_units_row_needs_the_v2_format(examples_db: Path, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="v2"):
-        export_to_excel(f"sqlite:///{examples_db}", str(tmp_path / "v1.xlsx"), use_new_format=False,
-                        units_row=True)
-
-
 RAMP_JSON = package_data_path("schemas/canonical_databases/howto_ramp_and_start_up.json")
 
 
@@ -457,12 +476,6 @@ def test_omit_empty_columns(compact_path: Path, wb: openpyxl.Workbook, workbook_
     finally:
         compact.close()
     assert _reader_records(out) == _reader_records(workbook_path)
-
-
-def test_omit_empty_columns_needs_the_v2_format(examples_db: Path, tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="v2"):
-        export_to_excel(f"sqlite:///{examples_db}", str(tmp_path / "v1.xlsx"), use_new_format=False,
-                        omit_empty_columns=True)
 
 
 def test_floats_survive_the_workbook_exactly(tmp_path: Path) -> None:

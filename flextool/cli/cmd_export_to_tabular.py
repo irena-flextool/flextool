@@ -23,11 +23,6 @@ def main() -> None:
         help="Include advanced sheets (solve sequences, stochastic data)",
     )
     parser.add_argument(
-        "--old-format",
-        action="store_true",
-        help="Use the old v1 format instead of the self-describing v2 format",
-    )
-    parser.add_argument(
         "--groups",
         default=None,
         help=(
@@ -42,8 +37,7 @@ def main() -> None:
         action="store_true",
         help=(
             "Show only each parameter's unit (MW, CUR/MWh, ...) in the first row of the parameter sheets instead "
-            "of its description; the full description stays in the note on the parameter name (self-describing "
-            "format only)"
+            "of its description; the full description stays in the note on the parameter name"
         ),
     )
     parser.add_argument(
@@ -51,12 +45,10 @@ def main() -> None:
         action="store_true",
         help=(
             "Leave out the parameter columns that have no value on their sheet; the reference list to the right "
-            "of each sheet still names them (self-describing format only)"
+            "of each sheet still names them"
         ),
     )
     args = parser.parse_args()
-    if args.old_format and (args.units_row or args.omit_empty_columns):
-        parser.error("--units-row and --omit-empty-columns need the self-describing format (not --old-format)")
     include_groups = (
         [g.strip() for g in args.groups.split(",") if g.strip()]
         if args.groups
@@ -66,7 +58,6 @@ def main() -> None:
         args.db_url,
         args.output_path,
         include_advanced=args.include_advanced,
-        use_new_format=not args.old_format,
         include_groups=include_groups,
         units_row=args.units_row,
         omit_empty_columns=args.omit_empty_columns,

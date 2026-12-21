@@ -40,7 +40,6 @@ def xlsx_input_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
       1. Materialise ``templates_examples.json`` into a temp sqlite via
          ``initialize_database`` — gives us the canonical examples DB.
       2. Export that DB to xlsx via ``export_to_excel`` with
-         ``use_new_format=True`` (v2 self-describing) and
          ``include_advanced=True`` so solve-period sheets carry the data
          the full-workflow scenario needs.
 
@@ -56,7 +55,6 @@ def xlsx_input_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
     export_to_excel(
         f"sqlite:///{src_db}",
         str(xlsx_path),
-        use_new_format=True,
         include_advanced=True,
     )
     assert xlsx_path.exists(), (
