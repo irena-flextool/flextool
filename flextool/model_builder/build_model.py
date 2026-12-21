@@ -588,11 +588,13 @@ def build_model(
         from flextool.update_flextool.db_handle import open_database_mapping
 
         with open_database_mapping(db_url) as db:
-            num, log = import_data(db, **result)
+            num, errors = import_data(db, **result)
+            if errors:
+                # A value the database refuses (a parameter name it does not define, a value-list member it
+                # lacks) would be missing from the model: stop instead of committing a partial model.
+                shown = "\n".join(f"  {entry}" for entry in errors[:10])
+                raise RuntimeError(f"Generated model not imported into {db_url}: {len(errors)} errors\n{shown}")
             print(f"  Database import: {num} items")
-            if log:
-                for entry in log[:10]:
-                    print(f"    WARNING: {entry}")
             db.commit_session("Imported generated model")
         print(f"  Imported to: {db_url}")
 

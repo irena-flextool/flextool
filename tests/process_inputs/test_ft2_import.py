@@ -307,6 +307,21 @@ def test_import_reaches_current_version_without_markers(
     assert report.markers_removed == EXPECTED_MARKERS
 
 
+
+def test_lifetime_lands_under_the_current_name(imported: str) -> None:
+    """The importer writes its frozen v56 name ``lifetime``; the migration carries it to ``lifetime_technical``
+    (v81) with the workbook's values (unit types coal 40, wind 25; the battery's 15 on its storage, moved there at
+    v85), and no pre-v81 / pre-v82 definition is left."""
+    with open_database_mapping(imported) as db:
+        definitions = {(d["entity_class_name"], d["name"]) for d in db.get_items("parameter_definition")}
+    for cls in ("unit", "connection", "node", "storage"):
+        assert (cls, "lifetime") not in definitions
+        assert (cls, "salvage_value") not in definitions
+    assert ("model", "inflation_rate") not in definitions
+    units = {name[0]: value for (name, _alt), value in _values(imported, "unit", "lifetime_technical").items()}
+    storages = list(_values(imported, "storage", "lifetime_technical").values())
+    assert (units.get("coal_nodeA"), units.get("wind_nodeA"), storages) == (40, 25, [15])
+
 def test_invested_storage_is_existing_beside_max_invest(imported: str) -> None:
     # FT2 storage capacity = storage + invested storage (20) + v_investStorage
     # with v_investStorage <= max invest (100) (flexModel.mod stateLimit).  The import writes the node's existing

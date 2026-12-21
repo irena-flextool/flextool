@@ -115,6 +115,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   the operational, penalty, fee, investment and fixed costs.  Before, it called the value annualized.
 - The `--csv-dump` file `solve_data/p_online_dt_set.csv` lists its rows in the same order on every run.  Before, the
   order of the units could change from one run to the next.
+- The model builder (`flextool/model_builder`) stops with an error when the target database refuses a value it
+  writes (a parameter name or value-list member the database lacks).  Before, it printed a warning and saved the
+  model without those values.
 
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)

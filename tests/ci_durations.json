@@ -799,6 +799,7 @@
  "tests/plot_outputs/test_stack_plot_order.py": 2.0,
  "tests/plot_outputs/test_storage_plots.py": 2.8,
  "tests/plot_outputs/test_time_chunks.py": 0.6,
+ "tests/process_inputs/test_converter_parameter_names.py": 8.0,
  "tests/process_inputs/test_ft2_import.py": 470.1,
  "tests/process_inputs/test_extension_workbooks.py": 15.0,
  "tests/process_inputs/test_read_tabular_input_pipeline.py": 60.0,
