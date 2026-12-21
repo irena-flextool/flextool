@@ -9,8 +9,10 @@ from flextool.engine.preprocess._provider_io import (
     _cell_str,
     _emit,
     _provider_key,
+    _read_keyed2_float,
     _read_pairs,
     _read_pairs_to_dict,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._base_steps import read_new_step_base_steps
 from flextool.engine.preprocess.emit._pdt_lookup import (
@@ -29,9 +31,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     coalesce_value,
     collect_value_frame,
     lift_dict_to_lookup,
-)
-from flextool.engine.preprocess.emit._period_params._common import (
-    _read_singles,
 )
 
 
@@ -205,30 +204,10 @@ def derive_pdtNodeInflow(input_dir: Path, solve_data_dir: Path,
                 elif c1 == "peak_inflow":
                     pdNode_pk[(c0, c2)] = v
 
-    def _read_2_keyed_value(path: Path) -> dict[tuple[str, str], float]:
-        out: dict[tuple[str, str], float] = {}
-        df = provider.get(_provider_key(path))
-        if df is None:
-            return out
-        for row in df.iter_rows():
-            if len(row) < 3:
-                continue
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                try:
-                    out[(c0, c1)] = float(row[2])
-                except (ValueError, TypeError):
-                    continue
-        return out
-
-    pfa = _read_2_keyed_value(
-        solve_data_dir / "period_flow_annual_multiplier.csv"
-    )
-    pfp = _read_2_keyed_value(
-        solve_data_dir / "period_flow_proportional_multiplier.csv"
-    )
-    nos_slope = _read_2_keyed_value(solve_data_dir / "new_old_slope.csv")
-    nos_section = _read_2_keyed_value(solve_data_dir / "new_old_section.csv")
+    pfa = _read_keyed2_float(solve_data_dir / "period_flow_annual_multiplier.csv", provider=provider)
+    pfp = _read_keyed2_float(solve_data_dir / "period_flow_proportional_multiplier.csv", provider=provider)
+    nos_slope = _read_keyed2_float(solve_data_dir / "new_old_slope.csv", provider=provider)
+    nos_section = _read_keyed2_float(solve_data_dir / "new_old_section.csv", provider=provider)
     # Original time steps per solve step (``new_stepduration``; absent → 1):
     # the peak section is per original step.
     n_of, _absorbed = read_new_step_base_steps(solve_data_dir, provider=provider)

@@ -6,13 +6,13 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.preprocess._provider_io import (
-    _cell_str,
     _emit,
-    _provider_key,
     _read_keyed2_float,
+    _read_keyed3_float,
     _read_keyed5_float,
     _read_pairs,
     _read_pairs_to_dict,
+    _read_singles,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
     stochastic_members,
@@ -32,9 +32,6 @@ from flextool.engine.preprocess.emit._vectorize import (
     coalesce_value,
     collect_value_frame,
     lift_dict_to_lookup,
-)
-from flextool.engine.preprocess.emit._period_params._common import (
-    _read_singles,
 )
 
 
@@ -65,26 +62,6 @@ _GROUP_PARAM_DEFAULT_5000: frozenset[str] = frozenset((
 ))
 
 
-def _read_pd_2(path: Path,
-               *, provider: "object | None" = None,
-               ) -> dict[tuple[str, str, str], float]:
-    """Read a 4-col CSV ``(k1, k2, k3, value)`` into a dict."""
-    out: dict[tuple[str, str, str], float] = {}
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 4:
-            continue
-        c = [_cell_str(row[i]) for i in range(3)]
-        if all(c):
-            try:
-                out[(c[0], c[1], c[2])] = float(row[3])
-            except (ValueError, TypeError):
-                continue
-    return out
-
-
 def _inherit_pd_2_branch_periods(pd_: dict, dt: "list[tuple[str, str]]", solve_data_dir: Path,
                                  *, key_cols: "list[str]",
                                  provider: "object | None") -> dict:
@@ -93,24 +70,6 @@ def _inherit_pd_2_branch_periods(pd_: dict, dt: "list[tuple[str, str]]", solve_d
     pe_for_d = _read_pairs_to_dict(solve_data_dir / "period__branch.csv", key_col=1, provider=provider)
     return inherit_pd_branch_periods(pd_, pe_for_d, key_cols=key_cols, period_pos=2,
                                      periods=dict.fromkeys(d for d, _ in dt))
-
-def _read_branches_for_d(period_branch_csv: Path,
-                         *, provider: "object | None" = None,
-                         ) -> dict[str, list[str]]:
-    """``period__branch.csv`` is ``(branch_period, period)`` — index by
-    the child period (column 1) and gather branch list."""
-    out: dict[str, list[str]] = {}
-    df = provider.get(_provider_key(period_branch_csv))
-    if df is None:
-        return out
-    for row in df.iter_rows():
-        if len(row) < 2:
-            continue
-        c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-        if c0 and c1:
-            out.setdefault(c1, []).append(c0)
-    return out
-
 
 # ---------------------------------------------------------------------------
 # write_pdGroup — flextool.mod L1115 (5-branch fallback).
@@ -151,10 +110,10 @@ def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
     grid then left-joins the per-``(group,param,period)`` sum back,
     re-expanding to every output row.
     """
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
+    pd_g = _read_keyed3_float(input_dir / "pd_group.csv", provider=provider)
     p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
-    branches_for_d = _read_branches_for_d(
-        solve_data_dir / "period__branch.csv", provider=provider,
+    branches_for_d = _read_pairs_to_dict(
+        solve_data_dir / "period__branch.csv", key_col=1, provider=provider,
     )
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     period_in_use = _read_singles(
@@ -285,8 +244,8 @@ def derive_pdtGroup(input_dir: Path, solve_data_dir: Path,
     Cascade (inline 4-branch, time-first):
     ``pt_group`` → ``pd_group`` → ``p_group`` → ``0.0``.
     """
-    pt_g = _read_pd_2(solve_data_dir / "pt_group.csv", provider=provider)
-    pd_g = _read_pd_2(input_dir / "pd_group.csv", provider=provider)
+    pt_g = _read_keyed3_float(solve_data_dir / "pt_group.csv", provider=provider)
+    pd_g = _read_keyed3_float(input_dir / "pd_group.csv", provider=provider)
     p_g = _read_keyed2_float(input_dir / "p_group.csv", provider=provider)
     groups = _read_singles(input_dir / "group.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
@@ -410,8 +369,8 @@ def derive_pdtCommodity(input_dir: Path, solve_data_dir: Path,
     Cascade: the stochastic + parent-period fold (:func:`build_fold_frame` over :class:`_CommodityFold`), then
     inline time-first ``pt_commodity`` → ``pd_commodity`` → ``p_commodity`` → ``0.0``.
     """
-    pt = _read_pd_2(solve_data_dir / "pt_commodity.csv", provider=provider)
-    pd_ = _read_pd_2(input_dir / "pd_commodity.csv", provider=provider)
+    pt = _read_keyed3_float(solve_data_dir / "pt_commodity.csv", provider=provider)
+    pd_ = _read_keyed3_float(input_dir / "pd_commodity.csv", provider=provider)
     p = _read_keyed2_float(input_dir / "p_commodity.csv", provider=provider)
     commodities = _read_singles(input_dir / "commodity.csv", provider=provider)
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)

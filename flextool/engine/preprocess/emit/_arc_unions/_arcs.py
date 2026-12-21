@@ -12,13 +12,13 @@ from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
     _read_csv,
+    _read_n_col,
+    _read_pairs,
     _read_singles,
 )
 from flextool.engine.preprocess.emit._arc_unions._common import (
     _drop_blank_rows,
-    _read_n_col_csv,
     _read_n_col_rows,
-    _read_pairs_csv,
     _rows_to_frame,
 )
 
@@ -312,7 +312,7 @@ def derive_process_source_sink_profile_method(
         "process__source__sink__profile__profile_method_connection.csv",
         "process__source__sink__profile__profile_method_direct.csv",
     ):
-        for r in _read_n_col_csv(
+        for r in _read_n_col(
             solve_data_dir / fname, 5, provider=provider,
         ):
             seen_pf.setdefault(r, None)
@@ -340,11 +340,11 @@ def derive_p_process_delay_weight(
     provider: "object | None" = None,
 ) -> pl.DataFrame:
     """``p_process_delay_weight`` 3-col frame; see writer docstring."""
-    delayed_duration = _read_pairs_csv(
+    delayed_duration = _read_pairs(
         solve_data_dir / "process_delayed__duration.csv", provider=provider,
     )
     delay_single = frozenset(
-        _read_pairs_csv(
+        _read_pairs(
             input_dir / "process_delay_single.csv", provider=provider,
         )
     )
@@ -423,25 +423,25 @@ def derive_p_storage_state_reference_price(
                 except (ValueError, TypeError):
                     continue
 
-    ptl = _read_pairs_csv(
+    ptl = _read_pairs(
         solve_data_dir / "last_timesteps.csv", provider=provider,
     )
     ptl_for_d: dict[str, list[str]] = {}
     for d, t in ptl:
         ptl_for_d.setdefault(d, []).append(t)
     pb_d2_for_d: dict[str, list[str]] = {}
-    for d2, d in _read_pairs_csv(
+    for d2, d in _read_pairs(
         solve_data_dir / "period__branch.csv", provider=provider,
     ):
         pb_d2_for_d.setdefault(d, []).append(d2)
     dtt_for_dt: dict[tuple[str, str], list[str]] = {}
-    for d, t, t2 in _read_n_col_csv(
+    for d, t, t2 in _read_n_col(
         solve_data_dir / "timeline_matching_map.csv", 3, provider=provider,
     ):
         dtt_for_dt.setdefault((d, t), []).append(t2)
 
     use_ref = frozenset(
-        n for n, m in _read_pairs_csv(
+        n for n, m in _read_pairs(
             input_dir / "node__storage_solve_horizon_method.csv",
             provider=provider,
         ) if m == "use_reference_price"

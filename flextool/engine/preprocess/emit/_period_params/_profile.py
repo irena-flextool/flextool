@@ -11,6 +11,7 @@ from flextool.engine.preprocess._provider_io import (
     _provider_key,
     _read_pairs,
     _read_pairs_to_dict,
+    _read_singles,
     _read_triples,
 )
 from flextool.engine.preprocess.emit._pdt_lookup import (
@@ -26,10 +27,7 @@ from flextool.engine.preprocess.emit._vectorize import (
     collect_value_frame,
     lift_dict_to_lookup,
 )
-from flextool.engine.preprocess.emit._period_params._common import (
-    _read_singles,
-    _utf8_frame,
-)
+from flextool.engine.preprocess.emit._period_params._common import _utf8_frame
 
 
 def _check_profile_roll_coverage(pbt_profile: dict[tuple[str, str, str, str], float],

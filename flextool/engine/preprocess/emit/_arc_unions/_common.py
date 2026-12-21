@@ -14,7 +14,7 @@ import polars as pl
 # Step 2.5 Phase B collapsed the local copy that carried a disk-fallback
 # arm; cascade code uses the Provider-only shim.
 
-from flextool.engine.preprocess._provider_io import _cell_str, _drop_blank_rows, _provider_key, _read_csv  # noqa: E402
+from flextool.engine.preprocess._provider_io import _drop_blank_rows, _read_csv  # noqa: E402
 
 
 def _read_n_col_rows(path: Path, columns: list[str],
@@ -63,43 +63,6 @@ def _rows_to_frame_3(rows: list[tuple[str, str, str]],
 # ===========================================================================
 # Phase 1 follow-up 5 — small_set_derivations + arc-union small writers
 # ===========================================================================
-
-# Helpers used by the small writers below.  These are byte-for-byte parity
-# with the legacy ``_read_singles`` / ``_read_pairs`` / ``_write_csv``
-# helpers in ``process_arc_unions``; we keep them local to this module
-# rather than reaching into the legacy module so the native port has no
-# transitive import from preprocessing.
-
-
-def _read_pairs_csv(path: Path,
-                     *,
-                     provider: "object | None" = None) -> list[tuple[str, str]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, str]] = []
-    for row in df.iter_rows():
-        if len(row) >= 2:
-            c0, c1 = _cell_str(row[0]), _cell_str(row[1])
-            if c0 and c1:
-                out.append((c0, c1))
-    return out
-
-
-def _read_n_col_csv(path: Path, n: int,
-                     *,
-                     provider: "object | None" = None) -> list[tuple[str, ...]]:
-    df = provider.get(_provider_key(path))
-    if df is None:
-        return []
-    out: list[tuple[str, ...]] = []
-    for row in df.iter_rows():
-        if len(row) >= n:
-            cells = tuple(_cell_str(row[i]) for i in range(n))
-            if all(cells):
-                out.append(cells)
-    return out
-
 
 def _rows_to_frame(rows, header: tuple[str, ...]) -> pl.DataFrame:
     """Build an all-Utf8 ``pl.DataFrame`` from rows + a header tuple.

@@ -6,12 +6,12 @@ from pathlib import Path
 import polars as pl
 from flextool.engine.preprocess._provider_io import (
     _emit,
+    _read_n_col,
+    _read_pairs,
     _read_singles,
 )
 from flextool.engine.preprocess.emit._arc_unions._common import (
-    _read_n_col_csv,
     _read_n_col_rows,
-    _read_pairs_csv,
     _read_singles_list,
     _rows_to_frame,
     _rows_to_frame_2,
@@ -116,7 +116,7 @@ def _compute_node_group_dispatch_sets(
     ))
 
     g_nodes_acc: dict[str, dict[str, None]] = {}
-    for g, n in _read_pairs_csv(
+    for g, n in _read_pairs(
         input_dir / "group__node.csv", provider=provider,
     ):
         g_nodes_acc.setdefault(g, {})[n] = None
@@ -126,17 +126,17 @@ def _compute_node_group_dispatch_sets(
 
     # flowGroup_process_node restricted to flowAggregator groups: (p, n) → [ga, ...]
     pn_to_aggregators: dict[tuple[str, str], list[str]] = {}
-    for g, p, n in _read_n_col_csv(
+    for g, p, n in _read_n_col(
         input_dir / "flowGroup__process__node.csv", 3, provider=provider,
     ):
         if g in fag:
             pn_to_aggregators.setdefault((p, n), []).append(g)
 
-    pss_always = _read_n_col_csv(
+    pss_always = _read_n_col(
         solve_data_dir / "process_source_sink_alwaysProcess.csv", 3,
         provider=provider,
     )
-    fully_inside = frozenset(_read_pairs_csv(
+    fully_inside = frozenset(_read_pairs(
         solve_data_dir / "nodeGroupDispatch__process_fully_inside.csv",
         provider=provider,
     ))

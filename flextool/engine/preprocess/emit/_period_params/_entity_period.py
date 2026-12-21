@@ -12,6 +12,7 @@ from flextool.engine.preprocess._provider_io import (
     _emit,
     _provider_key,
     _read_pairs,
+    _read_singles,
     _read_triples,
 )
 from flextool.engine.preprocess.emit._vectorize import (
@@ -19,10 +20,7 @@ from flextool.engine.preprocess.emit._vectorize import (
     collect_value_frame,
     lift_dict_to_lookup,
 )
-from flextool.engine.preprocess.emit._period_params._common import (
-    _read_singles,
-    _utf8_frame,
-)
+from flextool.engine.preprocess.emit._period_params._common import _utf8_frame
 
 
 # ---------------------------------------------------------------------------

@@ -39,7 +39,7 @@ from pathlib import Path
 import polars as pl
 
 from flextool.engine.input._constants import HOURS_PER_YEAR
-from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_singles
+from flextool.engine.preprocess._provider_io import _emit, _read_csv, _read_raw_pairs, _read_raw_singles
 from flextool.engine.preprocess.params._branch import branch_periods_inherit_carry
 from flextool.engine.preprocess.params._discount import _INFL_OFFSET_INV_DEFAULT, _INFL_OFFSET_OPS_DEFAULT
 from flextool.engine.preprocess.params._derived._time import split_period_hours_of
@@ -130,15 +130,6 @@ def _hours_realized_by_earlier_solves(period_in_use, realized_hours: dict[str, f
     return rows
 
 
-def _read_pb_pairs(path: Path,
-                   *, provider: "object | None" = None) -> list[tuple[str, str]]:
-    """Read period__branch.csv → list of (period, branch) tuples."""
-    df = _read_csv(path, ["period", "branch"], provider=provider)
-    return [(d, b) for d, b in zip(df["period"].to_list(),
-                                   df["branch"].to_list())
-            if d and b]
-
-
 # ---------------------------------------------------------------------------
 # Family A — write_period_calculated_params
 # ---------------------------------------------------------------------------
@@ -160,8 +151,7 @@ def emit_period_calculated_params(
         solve_data_dir / "steps_complete_solve.csv", provider=provider,
     )
 
-    pb_rows = _read_pb_pairs(solve_data_dir / "period__branch.csv",
-                             provider=provider)
+    pb_rows = _read_raw_pairs(solve_data_dir / "period__branch.csv", provider=provider)
     branches_for_d: dict[str, list[str]] = {}
     for d, b in pb_rows:
         branches_for_d.setdefault(d, []).append(b)
