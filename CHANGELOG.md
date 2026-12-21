@@ -161,6 +161,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   forecasts of its own start instead of going through every roll's forecasts.  At 4000 rolls this bookkeeping took
   about two minutes and the stochastic set-up half a minute; both now take about a second.  The model and the
   results do not change.
+- The package metadata names the license as an SPDX expression (`LGPL-3.0-or-later`, the wheel's
+  `License-Expression`) with `LICENSE.txt` as its license file, in place of the license table and classifier that
+  setuptools stops accepting after 2027-02-18.  Building FlexTool from source needs setuptools 77 or newer (pip
+  fetches it for the build).
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 

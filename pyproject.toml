@@ -1,4 +1,4 @@
-requires = ["setuptools>=61.0"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -6,7 +6,8 @@ name = "flextool"
 version = "4.8.0"
 description = "IRENA FlexTool is an energy and power systems model for understanding the role of variable power generation in future energy systems."
 readme = "README.md"
-license = { file = "LICENSE.txt" }
+license = "LGPL-3.0-or-later"
+license-files = ["LICENSE.txt"]
 requires-python = ">=3.11"
 authors = [
     { name = "IRENA FlexTool contributors" },
@@ -24,7 +25,6 @@ keywords = [
 classifiers = [
     "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Science/Research",
-    "License :: OSI Approved :: GNU Lesser General Public License v3 (LGPLv3)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.11",
