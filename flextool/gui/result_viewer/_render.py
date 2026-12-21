@@ -704,22 +704,13 @@ class RenderMixin:
         self._fit_state = (plan, paged, self._file_index, fit_to_area(paged, self._file_index, *area))
         return paged, area
 
-    def _fit_step_plot(self) -> float | None:
-        """The plot area's height in inches for a dispatch or ramp-envelope figure, remembering the figure height
-        that fits it (:attr:`_fit_state`)."""
-        from flextool.scenario_comparison.dispatch_plots import step_plot_height
-
-        size = self._plot_canvas.available_size_in()
-        height = size[1] if size else None
-        self._fit_state = ("step", step_plot_height(height))
-        return height
-
     def _on_plot_size_changed(self) -> None:
         """Replot when the plot area's new size fits a different figure: other pages, subplot columns, drawing
         width or free vertical length (the configured sizes are maximums).  A new paging keeps the first subplot
         of the page on screen."""
         from flextool.plot_outputs.fit_area import fit_to_area, page_holding, page_to_area
-        from flextool.scenario_comparison.dispatch_plots import step_plot_height
+        from flextool.scenario_comparison.dispatch_plots import step_plot_layout
+        from flextool.scenario_comparison.ramp_plots import ramp_histogram_pages, ramp_histogram_size
 
         if self._fit_state is None:
             return
@@ -727,7 +718,18 @@ class RenderMixin:
         size = self._plot_canvas.available_size_in()
         area = size or (None, None)
         if self._fit_state[0] == "step":
-            if mode == "dispatch" and step_plot_height(area[1]) != self._fit_state[1]:
+            _, configured, layout = self._fit_state
+            if mode == "dispatch" and step_plot_layout(area, *configured) != layout:
+                self._trigger_replot()
+            return
+        if self._fit_state[0] == "histogram":
+            _, n_periods, pages, page, fig_size = self._fit_state
+            if mode != "dispatch" or page != self._file_index:
+                return
+            new_pages = ramp_histogram_pages(n_periods, area[1])
+            new_page = next(i for i, periods in enumerate(new_pages) if pages[page][0] in periods)
+            if new_pages != pages or ramp_histogram_size(len(new_pages[new_page]), area) != fig_size:
+                self._file_index = new_page
                 self._trigger_replot()
             return
         if mode not in ("single", "comparison"):

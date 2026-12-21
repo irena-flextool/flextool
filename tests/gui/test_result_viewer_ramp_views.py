@@ -77,6 +77,9 @@ class _FakeViewer:
         self._dispatch_node_iids = {f"{_DISPATCH_NODE_PREFIX}0_0_n": "n", f"{_DISPATCH_NODE_PREFIX}0_1_st": "st"}
         self._last_dispatch_iid = None
         self._plot_canvas = _Canvas()
+        self._file_index = 0
+        self._file_count = 1
+        self._fit_state = None
         self.time_range = None
         self.dispatch_calls = []
 
@@ -92,8 +95,8 @@ class _FakeViewer:
     def _ramp_envelope_status(self, scenario, kind, entity):
         return ResultViewer._ramp_envelope_status(self, scenario, kind, entity)
 
-    def _fit_step_plot(self):
-        return ResultViewer._fit_step_plot(self)
+    def _show_step_figure(self, fig, area):
+        return ResultViewer._show_step_figure(self, fig, area)
 
     def _display_dispatch(self, scenario, group):
         self.dispatch_calls.append(("group", group))

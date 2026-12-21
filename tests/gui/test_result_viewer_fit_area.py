@@ -88,3 +88,56 @@ def test_rows_that_do_not_fit_are_pages_and_a_resize_keeps_the_subplot_on_screen
     viewer._plot_canvas.size = (20.0, 19.0)                         # still holds 14.65 in: nothing to redraw
     viewer._on_plot_size_changed()
     assert viewer.replots == 1
+
+
+class _StepViewer(_Viewer):
+    """A dispatch-mode viewer whose figure was drawn by ``_show_step_figure`` / the ramp frequency view."""
+
+    def __init__(self, size):
+        super().__init__(None, size)
+        self._mode = _Var("dispatch")
+        self.shown = None
+        self._plot_canvas.display_figure = lambda fig: setattr(self, "shown", fig)
+
+    def _update_file_nav(self):
+        pass
+
+    def _trigger_replot(self):
+        self.replots += 1
+
+
+def test_a_resize_refits_a_dispatch_figure_only_when_its_width_or_height_fit_changes():
+    # Dispatch with labels a, b, Demand: 11.8 in wide, 2.644 in fixed; 4 in tall, 1.2 in fixed.
+    from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
+
+    viewer = _StepViewer((8.0, 10.0))
+    area = viewer._plot_canvas.available_size_in()
+    flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
+    fig = _build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48), area=area)
+    ResultViewer._show_step_figure(viewer, fig, area)
+    assert viewer.shown is fig and viewer._fit_state[0] == "step"
+    viewer._plot_canvas.size = (8.04, 12.0)            # drawing 5.396 -> still 5.3, height still 4: no redraw
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 0
+    viewer._plot_canvas.size = (9.0, 12.0)             # 6.356 -> 6.3
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 1
+    viewer._plot_canvas.size = (8.0, 3.5)              # height 3.5 -> drawing 2.3
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 2
+
+
+def test_a_resize_repages_a_ramp_frequency_figure_keeping_its_period_on_screen():
+    # Three periods: 4.5 in tall holds one per page (2 rows at 2 in: 6.8 in); 9 in holds two (pages [0, 1], [2]).
+    from flextool.scenario_comparison.ramp_plots import ramp_histogram_pages, ramp_histogram_size
+
+    viewer = _StepViewer((8.0, 4.5))
+    pages = ramp_histogram_pages(3, 4.5)
+    viewer._file_index = 2                              # the user is on the third period
+    viewer._fit_state = ("histogram", 3, pages, 2, ramp_histogram_size(1, (8.0, 4.5)))
+    viewer._plot_canvas.size = (8.0, 4.6)               # still one period a page, same size
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 0
+    viewer._plot_canvas.size = (8.0, 9.0)
+    viewer._on_plot_size_changed()
+    assert viewer.replots == 1 and viewer._file_index == 1      # page [2] of [[0, 1], [2]]

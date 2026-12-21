@@ -1,10 +1,12 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
 import logging
+from typing import NamedTuple
 
 import pandas as pd
 from pathlib import Path
 import matplotlib.pyplot as plt
+from matplotlib.axes import Axes
 from matplotlib.figure import Figure
 import numpy as np
 
@@ -158,24 +160,56 @@ STEP_PLOT_DRAWING_IN = 2.8
 STEP_PLOT_BELOW_IN = 0.8
 
 
-def step_plot_height(max_height_in: float | None) -> tuple[float, float, float]:
-    """``(figure height in inches, axes bottom, axes height)``, the last two as fractions of the figure height, of a
-    dispatch or ramp-envelope figure on a plot area *max_height_in* inches tall.
+class StepPlotLayout(NamedTuple):
+    """The size of a dispatch or ramp-envelope figure in inches and its axes rectangle (fractions of the figure)."""
 
-    The drawing area is a maximum: it shrinks, in whole tenths of an inch and not below
-    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (shorter than that the plot area
-    scrolls); the labels and the title keep their size.  ``None`` (a file written to disk) or an area that holds
-    the whole figure: 4 in, the axes from 0.2 to 0.9 of it.
+    width: float
+    height: float
+    rect: tuple[float, float, float, float]
+
+
+def step_plot_layout(area: tuple[float | None, float | None] | None, width_in: float, left: float,
+                     axes_width: float) -> StepPlotLayout:
+    """The layout of a dispatch or ramp-envelope figure, *width_in* inches wide with its axes from *left* over
+    *axes_width* of it (fractions; the y-label and tick labels to the left, the legend to the right), on a plot
+    area ``(width, height)`` inches (``None``: a file written to disk).
+
+    The drawing area is a maximum in both directions: its width shrinks, in whole tenths of an inch and not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_DRAWING_WIDTH_IN`, and its height (2.8 in) not below
+    :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`, until the figure fits (smaller areas scroll); the
+    margins, labels, legend and title keep their size in inches.  An area that holds the whole figure (or none):
+    *width_in* × 4 in, the axes from 0.2 to 0.9 of the height.
     """
-    from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN, fitted_length
+    from flextool.plot_outputs.fit_area import MIN_DRAWING_WIDTH_IN, MIN_FREE_LENGTH_IN, fitted_length
 
-    if max_height_in is not None:
-        fixed = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
-        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed, max_height_in)
+    max_width_in, max_height_in = area or (None, None)
+    fig_w, x0, ax_w = width_in, left, axes_width
+    if max_width_in is not None:
+        left_in = left * width_in
+        fixed_w = width_in - axes_width * width_in
+        drawing = fitted_length(axes_width * width_in, MIN_DRAWING_WIDTH_IN, lambda d: d + fixed_w, max_width_in)
         if drawing is not None:
-            fig_h = drawing + fixed
-            return fig_h, STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
-    return STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+            fig_w = drawing + fixed_w
+            x0, ax_w = left_in / fig_w, drawing / fig_w
+    fig_h, y0, ax_h = STEP_PLOT_HEIGHT_IN, 0.2, 0.7
+    if max_height_in is not None:
+        fixed_h = STEP_PLOT_HEIGHT_IN - STEP_PLOT_DRAWING_IN
+        drawing = fitted_length(STEP_PLOT_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: d + fixed_h, max_height_in)
+        if drawing is not None:
+            fig_h = drawing + fixed_h
+            y0, ax_h = STEP_PLOT_BELOW_IN / fig_h, drawing / fig_h
+    return StepPlotLayout(fig_w, fig_h, (x0, y0, ax_w, ax_h))
+
+
+def new_step_figure(area: tuple[float | None, float | None] | None, width_in: float, left: float,
+                    axes_width: float) -> tuple[Figure, Axes]:
+    """A dispatch or ramp-envelope figure and its axes laid out by :func:`step_plot_layout`.  The figure keeps the
+    configured size as ``flextool_step_size`` ``(width_in, left, axes_width)``: the result viewer re-fits it to a
+    resized plot area."""
+    layout = step_plot_layout(area, width_in, left, axes_width)
+    fig = Figure(figsize=(layout.width, layout.height))
+    fig.flextool_step_size = (width_in, left, axes_width)
+    return fig, fig.add_axes(list(layout.rect))
 
 
 def _build_dispatch_figure(
@@ -187,12 +221,12 @@ def _build_dispatch_figure(
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
-    max_height_in: float | None = None,
+    area: tuple[float | None, float | None] | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
 
-    Returns None if there's nothing to plot.  *max_height_in* (the plot area's height on screen) fits the drawing
-    area's height to it (:func:`step_plot_height`).
+    Returns None if there's nothing to plot.  *area* (the plot area's ``(width, height)`` in inches on screen) fits
+    the drawing area to it (:func:`step_plot_layout`).
     """
     from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
 
@@ -229,13 +263,10 @@ def _build_dispatch_figure(
 
     plot_width = 10
     fig_width = plot_width + legend_width_in + 0.3
-    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
-    fig = Figure(figsize=(fig_width, fig_height))
-
     # Position axes to leave room for legend on the right
     left_margin = 0.08
     right_margin = (legend_width_in + 0.2) / fig_width
-    ax = fig.add_axes([left_margin, axes_bottom, 1.0 - left_margin - right_margin, axes_height])
+    fig, ax = new_step_figure(area, fig_width, left_margin, 1.0 - left_margin - right_margin)
 
     # Plot area chart.  A timeline-break row (all NaN) is a gap: nothing is
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is

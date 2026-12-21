@@ -66,6 +66,9 @@ class _FakeViewer:
         self._dispatch_ylims = {}
         self._dispatch_columns = {}
         self._plot_canvas = _Canvas()
+        self._file_index = 0
+        self._file_count = 1
+        self._fit_state = None
         self.time_range = None
 
     def _maybe_invalidate_dispatch_order_on_settings_change(self):
@@ -86,8 +89,8 @@ class _FakeViewer:
     def _resolve_dispatch_template(self):
         return ResultViewer._resolve_dispatch_template(self)
 
-    def _fit_step_plot(self):
-        return ResultViewer._fit_step_plot(self)
+    def _show_step_figure(self, fig, area):
+        return ResultViewer._show_step_figure(self, fig, area)
 
 
 @pytest.fixture()

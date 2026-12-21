@@ -345,6 +345,7 @@ class DispatchMixin:
         var = getattr(self, "_dispatch_view", None)
         if var is not None:
             self._dispatch_view_choice = var.get()
+        self._file_index = 0
         scenarios = self._get_selected_scenarios()
         iid = self._last_dispatch_iid
         if scenarios and iid and self._plot_tree.exists(iid):
@@ -361,6 +362,8 @@ class DispatchMixin:
             entity_kind_table,
             histogram_data,
             ramp_band_colors,
+            ramp_histogram_pages,
+            ramp_histogram_size,
             ramp_rate_unit,
             scenario_frame,
             timestep_hours,
@@ -389,14 +392,19 @@ class DispatchMixin:
             return
         template = load_color_template(resolve_plot_settings_path(self._project_path))
         unit = ramp_rate_unit(_scenario_unit_context(self, scenario), **{kind: entity})
+        area = self._plot_canvas.available_size_in()
         if view == _DISPATCH_VIEWS[1]:
             self._update_time_range(len(env))
             start = self._start_var.get()
             fig = build_ramp_envelope_figure(
                 env, f"{entity} \u2014 {scenario}: ramp envelope", unit=unit,
                 colors=ramp_band_colors(template), timeline=(start, start + self._duration_var.get()),
-                break_times=self._load_break_times(scenario), max_height_in=self._fit_step_plot(),
+                break_times=self._load_break_times(scenario), area=area,
             )
+            if fig is None:
+                self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
+                return
+            self._show_step_figure(fig, area)
         else:
             trans = transition_hours(results, tag, env.index)
             if trans.isna().all():
@@ -408,11 +416,27 @@ class DispatchMixin:
                 )
                 return
             data = histogram_data({tag: env}, {tag: trans}, {tag: timestep_hours(results, tag, env.index)})
-            self._fit_state = None      # the ramp frequency figure keeps its size
-            fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit)
-        if fig is None:
-            self._plot_canvas.show_message(f"No ramp data for {entity} in this window")
-            return
+            if not data:
+                self._plot_canvas.show_message(f"No ramp data for {entity}")
+                return
+            # The periods that do not fit the plot area's height are pages (File i/N).
+            pages = ramp_histogram_pages(len(data), area[1] if area else None)
+            self._file_count = len(pages)
+            self._file_index = min(self._file_index, len(pages) - 1)
+            self._update_file_nav()
+            periods = pages[self._file_index]
+            fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit,
+                                              area=area, periods=periods)
+            self._fit_state = ("histogram", len(data), pages, self._file_index,
+                               ramp_histogram_size(len(periods), area))
+            self._plot_canvas.display_figure(fig)
+
+    def _show_step_figure(self, fig, area) -> None:
+        """Display a dispatch or ramp-envelope figure (one page), remembering the layout that fits *area* (the plot
+        area it was drawn for) so that a resize that changes it replots."""
+        from flextool.scenario_comparison.dispatch_plots import step_plot_layout
+
+        self._fit_state = ("step", fig.flextool_step_size, step_plot_layout(area, *fig.flextool_step_size))
         self._file_count = 1
         self._file_index = 0
         self._update_file_nav()
@@ -545,6 +569,7 @@ class DispatchMixin:
             template, [str(c) for c in df_node.columns],
         )
 
+        area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
             df_node, inflow,
             title=f"{node} — {scenario}",
@@ -553,18 +578,13 @@ class DispatchMixin:
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
-            max_height_in=self._fit_step_plot(),
+            area=area,
         )
 
         if fig is None:
             self._plot_canvas.show_message(f"No plottable data for {node}")
             return
-
-        self._file_count = 1
-        self._file_index = 0
-        self._update_file_nav()
-
-        self._plot_canvas.display_figure(fig)
+        self._show_step_figure(fig, area)
 
     def _display_dispatch(self, scenario: str, node_group: str) -> None:
         """Render and display a dispatch plot for a nodeGroup."""
@@ -661,7 +681,7 @@ class DispatchMixin:
             template, [str(c) for c in df_dispatch.columns]
         )
 
-        # Build figure
+        area = self._plot_canvas.available_size_in()
         fig = _build_dispatch_figure(
             df_dispatch, inflow,
             title=f"{node_group} \u2014 {scenario}",
@@ -670,16 +690,10 @@ class DispatchMixin:
             timeline=timeline,
             ylim=ylim,
             break_times=break_times,
-            max_height_in=self._fit_step_plot(),
+            area=area,
         )
 
         if fig is None:
             self._plot_canvas.show_message(f"No plottable data for {node_group}")
             return
-
-        # No file navigation for dispatch (single figure per nodeGroup)
-        self._file_count = 1
-        self._file_index = 0
-        self._update_file_nav()
-
-        self._plot_canvas.display_figure(fig)
+        self._show_step_figure(fig, area)

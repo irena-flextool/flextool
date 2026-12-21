@@ -49,6 +49,14 @@ ENVELOPE_AXIS_NOTE = "change toward the next step"
 #: Default number of bins across [−M, M] the bin width is rounded up from (spec §2.11: w ≥ 2M/40).
 _BIN_DIVISOR = 40.0
 _REL_TOL = 1e-9
+#: The ramp frequency figure: 10 in wide, of which 1 in for the y-label and tick labels; one subplot row per period,
+#: a drawing area 2.2 in tall (the preferred, maximum height on screen) with 1 in for the row's title, tick labels and
+#: x-label, and 0.8 in for the figure: 3.2 in a period + 0.8 in.
+HISTOGRAM_WIDTH_IN = 10.0
+HISTOGRAM_SIDE_IN = 1.0
+HISTOGRAM_DRAWING_IN = 2.2
+HISTOGRAM_ROW_TEXT_IN = 1.0
+HISTOGRAM_FIGURE_TEXT_IN = 0.8
 
 
 # ── Data ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -256,23 +264,21 @@ def build_ramp_envelope_figure(
     timeline: tuple[int, int] = (0, 168),
     break_times: pd.MultiIndex | None = None,
     keep_plot_data: bool = False,
-    max_height_in: float | None = None,
+    area: tuple[float | None, float | None] | None = None,
 ) -> Figure | None:
     """The envelope of one entity in one scenario over the rows ``timeline`` (positions); ``None`` when the
     window has no filled row.  With *keep_plot_data* the drawn frame is kept for
-    :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`.  *max_height_in* (the plot area's height on
-    screen) fits the drawing area's height to it
-    (:func:`~flextool.scenario_comparison.dispatch_plots.step_plot_height`)."""
-    from flextool.scenario_comparison.dispatch_plots import _set_step_ticks, step_plot_height
+    :func:`~flextool.plot_outputs.format_helpers.write_plot_data_csv`.  *area* (the plot area's ``(width, height)``
+    in inches on screen) fits the drawing area to it
+    (:func:`~flextool.scenario_comparison.dispatch_plots.step_plot_layout`)."""
+    from flextool.scenario_comparison.dispatch_plots import _set_step_ticks, new_step_figure
 
     colors = colors or ramp_band_colors(None)
     data = envelope_plot_frame(envelope, timeline)
     if data.empty or data.isna().all().all():
         return None
     plot = insert_timeline_breaks(data, break_times) if has_timeline_breaks(break_times) else data
-    fig_height, axes_bottom, axes_height = step_plot_height(max_height_in)
-    fig = Figure(figsize=(12.0, fig_height))
-    ax = fig.add_axes([0.08, axes_bottom, 0.74, axes_height])
+    fig, ax = new_step_figure(area, 12.0, 0.08, 0.74)
     _draw_envelope_steps(ax, plot, colors)
     ax.axhline(0.0, color="black", linestyle=":", linewidth=0.5)
     _set_step_ticks(ax, plot.index)
@@ -332,20 +338,69 @@ def histogram_plot_frame(period_data: dict) -> pd.DataFrame:
     return frame
 
 
+def _histogram_height(rows: int, drawing: float) -> float:
+    return rows * (drawing + HISTOGRAM_ROW_TEXT_IN) + HISTOGRAM_FIGURE_TEXT_IN
+
+
+def ramp_histogram_pages(n_periods: int, max_height_in: float | None) -> list[list[int]]:
+    """The periods (positions) of each page of a ramp frequency figure of *n_periods* periods on a plot area
+    *max_height_in* inches tall: all on one page when they fit at the shortest drawing height
+    (:data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN`), else as many per page as fit (at least one).
+    ``None`` (a file written to disk): one page."""
+    from flextool.plot_outputs.fit_area import MIN_FREE_LENGTH_IN
+
+    rows = n_periods
+    if max_height_in is not None and n_periods > 1 and \
+            _histogram_height(n_periods, MIN_FREE_LENGTH_IN) > max_height_in + 1e-9:
+        rows = next((r for r in range(n_periods - 1, 0, -1)
+                     if _histogram_height(r, MIN_FREE_LENGTH_IN) <= max_height_in + 1e-9), 1)
+    return [list(range(start, min(start + rows, n_periods))) for start in range(0, max(n_periods, 1), rows or 1)]
+
+
+def ramp_histogram_size(n_rows: int, area: tuple[float | None, float | None] | None) -> tuple[float, float]:
+    """``(width, height)`` in inches of a ramp frequency figure of *n_rows* periods on a plot area ``(width,
+    height)`` (``None``: a file written to disk, 10 in × 3.2 in a period + 0.8 in).  The drawing area is a maximum:
+    its width shrinks to the area, not below :data:`~flextool.plot_outputs.fit_area.MIN_DRAWING_WIDTH_IN`, and its
+    height not below :data:`~flextool.plot_outputs.fit_area.MIN_FREE_LENGTH_IN` (whole tenths of an inch); the text
+    keeps its size."""
+    from flextool.plot_outputs.fit_area import MIN_DRAWING_WIDTH_IN, MIN_FREE_LENGTH_IN, fitted_length
+
+    max_width_in, max_height_in = area or (None, None)
+    width, height = HISTOGRAM_WIDTH_IN, 3.2 * n_rows + 0.8
+    if max_width_in is not None:
+        drawing = fitted_length(HISTOGRAM_WIDTH_IN - HISTOGRAM_SIDE_IN, MIN_DRAWING_WIDTH_IN,
+                                lambda d: d + HISTOGRAM_SIDE_IN, max_width_in)
+        if drawing is not None:
+            width = drawing + HISTOGRAM_SIDE_IN
+    if max_height_in is not None:
+        drawing = fitted_length(HISTOGRAM_DRAWING_IN, MIN_FREE_LENGTH_IN, lambda d: _histogram_height(n_rows, d),
+                                max_height_in)
+        if drawing is not None:
+            height = _histogram_height(n_rows, drawing)
+    return width, height
+
+
 def build_ramp_histogram_figure(
     data: dict,
     title: str,
     unit: str = "MW",
     scenario_colors: dict | None = None,
     keep_plot_data: bool = False,
+    area: tuple[float | None, float | None] | None = None,
+    periods: list[int] | None = None,
 ) -> Figure | None:
     """The ramp histograms of one entity (:func:`histogram_data`): one subplot per period, a step histogram per
-    scenario and series (net load solid, demand dashed), the room lines dotted.  ``None`` without data."""
+    scenario and series (net load solid, demand dashed), the room lines dotted.  ``None`` without data.
+
+    *periods* (positions in *data*; default all) are the periods drawn: a page of :func:`ramp_histogram_pages`.
+    *area* (the plot area's ``(width, height)`` in inches on screen) fits the figure to it
+    (:func:`ramp_histogram_size`)."""
     if not data:
         return None
     import matplotlib.pyplot as plt
 
-    periods = list(data)
+    all_periods = list(data)
+    periods = all_periods if periods is None else [all_periods[i] for i in periods]
     scenarios: list = []
     for period_data in data.values():
         for scenario, _band in period_data["hours"]:
@@ -353,7 +408,7 @@ def build_ramp_histogram_figure(
                 scenarios.append(scenario)
     palette = plt.cm.tab10(np.linspace(0, 1, 10))
     colors = {s: (scenario_colors or {}).get(s) or palette[i % 10] for i, s in enumerate(scenarios)}
-    fig = Figure(figsize=(10.0, 3.2 * len(periods) + 0.8))
+    fig = Figure(figsize=ramp_histogram_size(len(periods), area))
     axes = fig.subplots(len(periods), 1, squeeze=False)[:, 0]
     rate_unit = _per_hour(unit)
     for ax, period in zip(axes, periods):
@@ -372,7 +427,7 @@ def build_ramp_histogram_figure(
             ax.axvline(up, color="gray", linestyle=":", linewidth=1.2, label=f"smallest up room {up:.4g}")
         if not math.isnan(down):
             ax.axvline(down, color="gray", linestyle="-.", linewidth=1.2, label=f"smallest down room {down:.4g}")
-        ax.set_title(f"{title} — {period}" if len(periods) > 1 else title)
+        ax.set_title(f"{title} — {period}" if len(all_periods) > 1 else title)
         ax.set_xlabel(f"Ramp rate toward the next step ({rate_unit})")
         ax.set_ylabel("h/year")
         ax.legend(loc="upper right", fontsize="small")

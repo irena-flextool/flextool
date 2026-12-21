@@ -457,10 +457,89 @@ def test_dispatch_and_ramp_envelope_drawing_height_fits(max_height_in, fig_heigh
     flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
     envelope = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
     for fig in (_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
-                                       max_height_in=max_height_in),
-                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), max_height_in=max_height_in)):
+                                       area=(None, max_height_in)),
+                build_ramp_envelope_figure(envelope, "r", timeline=(0, 24), area=(None, max_height_in))):
         height = fig.get_size_inches()[1]
         assert height == pytest.approx(fig_height)
         position = fig.axes[0].get_position()
         assert position.height * height == pytest.approx(drawing)
         assert position.y0 * height == pytest.approx(0.8)
+
+
+# Widths.  Dispatch with the labels a, b and Demand: legend L = max(1.5, 6 x 0.08 + 0.6) = 1.5, figure 10 + L + 0.3
+# = 11.8 in, axes from 0.08 of it (0.944 in) to 1.7 in (L + 0.2) from the right: drawing 9.156 in, 2.644 in fixed.
+# Ramp envelope: 12 in, axes from 0.08 (0.96 in) over 0.74 (8.88 in): 3.12 in fixed.
+
+@pytest.mark.parametrize(("max_width_in", "dispatch", "envelope"),
+                         [(None, None, None), (20.0, None, None),
+                          (8.0, 5.3, 4.8),        # 8 - 2.644 = 5.356 -> 5.3; 8 - 3.12 = 4.88 -> 4.8
+                          (5.0, 3.0, 3.0)])       # never below 3 in: the plot area scrolls
+def test_dispatch_and_ramp_envelope_drawing_width_fits(max_width_in, dispatch, envelope):
+    import numpy as np
+    import pandas as pd
+
+    from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
+    from flextool.scenario_comparison.ramp_plots import DOWN_BANDS, UP_BANDS, build_ramp_envelope_figure
+
+    flows = pd.DataFrame({"a": np.arange(48.0), "b": -np.arange(48.0) / 2})
+    envelope_df = pd.DataFrame({c: np.ones(24) for c in [*UP_BANDS, *DOWN_BANDS, "ramp_net_load", "ramp_demand"]})
+    figures = ((_build_dispatch_figure(flows, pd.Series(np.arange(48.0)), "d", timeline=(0, 48),
+                                       area=(max_width_in, None)), 11.8, 0.944, 9.156, dispatch),
+               (build_ramp_envelope_figure(envelope_df, "r", timeline=(0, 24), area=(max_width_in, None)),
+                12.0, 0.96, 8.88, envelope))
+    for fig, width, left, preferred, drawing in figures:
+        fig_width = fig.get_size_inches()[0]
+        position = fig.axes[0].get_position()
+        assert position.x0 * fig_width == pytest.approx(left)
+        assert position.width * fig_width == pytest.approx(preferred if drawing is None else drawing)
+        assert fig_width == pytest.approx(width if drawing is None else width - preferred + drawing)
+        assert fig.get_size_inches()[1] == pytest.approx(4.0)
+
+
+# ── Ramp frequency ──────────────────────────────────────────────────────────────────────────────────────────────
+# Per period a drawing area d (2.2 in) and 1 in of text, plus 0.8 in: height(r, d) = r (d + 1) + 0.8 (10.4 in for
+# three periods at 2.2).  10 in wide, of which 1 in is text: drawing 9 in, at least 3.
+
+@pytest.mark.parametrize(("n_periods", "max_height_in", "pages"),
+                         [(3, None, [[0, 1, 2]]), (3, 12.0, [[0, 1, 2]]),
+                          (3, 9.8, [[0, 1, 2]]),          # 3 (2 + 1) + 0.8 = 9.8 fits at the 2-in minimum
+                          (3, 9.0, [[0, 1], [2]]),        # 2 rows: 6.8 <= 9
+                          (3, 4.5, [[0], [1], [2]]),      # 2 rows at 2 in: 6.8 > 4.5
+                          (1, 2.0, [[0]])])
+def test_ramp_frequency_pages(n_periods, max_height_in, pages):
+    from flextool.scenario_comparison.ramp_plots import ramp_histogram_pages
+
+    assert ramp_histogram_pages(n_periods, max_height_in) == pages
+
+
+@pytest.mark.parametrize(("n_rows", "area", "size"),
+                         [(3, None, (10.0, 10.4)), (3, (20.0, 20.0), (10.0, 10.4)),
+                          (3, (8.0, 9.8), (8.0, 9.8)),        # 7 in drawing; 3 (d + 1) + 0.8 <= 9.8 -> d = 2.0
+                          (2, (8.55, 9.0), (8.5, 7.2)),       # 7.55 -> 7.5; 2 (d + 1) + 0.8 <= 9 -> 3.1 > 2.2: as is
+                          (1, (3.0, 4.5), (4.0, 4.0)),        # 3-in minimum (scrolls); 4.0 fits 4.5
+                          (1, (6.0, 3.5), (6.0, 3.8))])       # 3.5 - 1.8 = 1.7: not below 2 in (scrolls)
+def test_ramp_frequency_size(n_rows, area, size):
+    from flextool.scenario_comparison.ramp_plots import ramp_histogram_size
+
+    assert ramp_histogram_size(n_rows, area) == pytest.approx(size)
+
+
+def test_ramp_frequency_figure_draws_a_page_in_the_fitted_size():
+    import numpy as np
+    import pandas as pd
+
+    from flextool.scenario_comparison.ramp_plots import (
+        DOWN_BANDS, UP_BANDS, build_ramp_histogram_figure, histogram_data)
+
+    index = pd.MultiIndex.from_tuples([(p, f"t{t:02d}") for p in ("p2030", "p2040", "p2050") for t in range(24)],
+                                      names=["period", "time"])
+    envelope = pd.DataFrame({c: np.tile(np.arange(24.0), 3) for c in [*UP_BANDS, *DOWN_BANDS]}, index=index)
+    envelope["ramp_net_load"] = np.tile(np.sin(np.arange(24.0)), 3)
+    envelope["ramp_demand"] = np.tile(np.cos(np.arange(24.0)), 3)
+    data = histogram_data({"s": envelope}, {"s": pd.Series(1.0, index=index)}, {"s": pd.Series(10.0, index=index)})
+    whole = build_ramp_histogram_figure(data, "h")
+    assert tuple(whole.get_size_inches()) == pytest.approx((10.0, 10.4))
+    page = build_ramp_histogram_figure(data, "h", area=(8.0, 4.5), periods=[1])
+    assert tuple(page.get_size_inches()) == pytest.approx((8.0, 4.0))
+    assert [ax.get_title() for ax in page.axes] == ["h — p2040"]
+

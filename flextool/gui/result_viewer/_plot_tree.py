@@ -218,6 +218,7 @@ class PlotTreeMixin:
         # Handle dispatch mode.  ``_display_dispatch_iid`` routes a node
         # child (``dispatchnode_``) vs a nodeGroup parent (``dispatch_``).
         if _is_dispatch_iid(iid):
+            self._file_index = 0
             scenarios = self._get_selected_scenarios()
             if scenarios:
                 self._display_dispatch_iid(scenarios[0], iid)

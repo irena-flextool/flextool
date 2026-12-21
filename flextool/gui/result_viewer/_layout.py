@@ -278,8 +278,10 @@ class LayoutMixin:
         self._plot_canvas = PlotCanvas(right)
         self._plot_canvas.on_size_changed = self._on_plot_size_changed
         #: How the figure on screen fits the plot area: ``(plan, paged plan, page, fit_area.AreaFit)`` of a plan figure,
-        #: ``("step", step_plot_height(...))`` of a dispatch / ramp-envelope figure.  A resize that changes what
-        #: fits replots it (fit_area.page_to_area / fit_to_area, dispatch_plots.step_plot_height).
+        #: ``("step", configured size, dispatch_plots.StepPlotLayout)`` of a dispatch / ramp-envelope figure,
+        #: ``("histogram", periods, pages, page, figure size)`` of a ramp frequency figure.  A resize that changes what
+        #: fits replots it (fit_area.page_to_area / fit_to_area, dispatch_plots.step_plot_layout,
+        #: ramp_plots.ramp_histogram_pages / ramp_histogram_size).
         self._fit_state: tuple | None = None
         #: The left column's default width when no position was saved (_restore_sash_position), else None.
         self._default_left_px: int | None = None
