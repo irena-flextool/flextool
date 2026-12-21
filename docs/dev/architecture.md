@@ -23,7 +23,7 @@ emitters, solve orchestration, handoff) are in [engine.md](engine.md).
 ## Project Purpose
 
 IRENA FlexTool is an energy and power systems optimization model. It reads
-input data from a Spine database, derives per-solve preprocessing tables in
+input data from a Spine database, derives preprocessing tables in
 polars, builds a linear/MIP program in memory via `polar_high`, solves it
 with HiGHS in-process via `highspy`, and writes results to parquet (with
 optional CSV, Excel, and plot renderings on top of the parquets).
@@ -39,12 +39,13 @@ flowchart LR
   excel["Excel / ODS / CSV<br/>+ old FlexTool .xlsm"] --> spdb
   manual["Spine DB editor"] --> spdb[("Spine input DB")]
   spdb --> backend["SpineDBBackend<br/>(EAV → polars frames)"]
-  backend --> derive["input_derivation<br/>(per-solve preprocessing)"]
+  backend --> derive["input_derivation<br/>(once per run)"]
   derive --> provider["FlexDataProvider<br/>(in-memory transport)"]
-  provider --> build["engine.build_flextool<br/>(polar_high.Problem)"]
+  provider --> solvetime["per-solve emit + FlexData<br/>(engine.preprocess)"]
+  solvetime --> build["engine.build_flextool<br/>(polar_high.Problem)"]
   build --> solve["HiGHS via highspy<br/>(Problem / WarmProblem)"]
   solve --> handoff["SolveHandoff<br/>(Provider keys)"]
-  handoff -->|next roll / sub-solve| derive
+  handoff -->|next roll / sub-solve| solvetime
   solve --> outputs["process_outputs<br/>(read solution → calc_* → out_*)"]
   outputs --> parquet[("output_parquet/<scenario>/")]
   parquet --> renderers["CSV mirrors / Excel /<br/>PNG plots / GUI ResultViewer /<br/>scenario_comparison"]
@@ -182,7 +183,7 @@ flextool/                          The installed Python package
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Spine DB → polars frames (the input API).
-├── input_derivation/              Per-solve preprocessing computations.
+├── input_derivation/              Once-per-run input checks and derivations.
 ├── engine/                        Optimization engine + cascade coordinator
 │                                    (engine.md; folder map in its README.md).
 ├── engine_polars/                 Old name of flextool.engine: an alias of
@@ -276,19 +277,23 @@ A handful of small caching layers (parameter-value row cache, parsed-value
 eviction, chunked accumulators) keep peak RSS bounded on continental-scale
 inputs.
 
-### `flextool/input_derivation/` — per-solve preprocessing
+### `flextool/input_derivation/` — once-per-run input checks and derivations
 
-The per-solve derivation pipeline. Each module is a focused port of a
-self-contained preprocessing step (commodity ladder, DC power flow, process
-methods, period sets, ...). The package's `__init__.py` orchestrates the
-three-step pattern:
+Runs once per run, before the first solve (the per-solve work is
+`engine/preprocess/emit/_solve_time.py`). Each module is a focused
+preprocessing step (commodity ladder, DC power flow, process methods,
+period sets, ...). The package's `run` in `__init__.py`:
 
-1. Spec-driven entity / parameter spec loops over the backend.
-2. Derivation helpers project the raw rows into FlexData fields.
-3. Validators sanity-check shape / dtype invariants before handoff.
+1. Spec-driven entity / default-value loops over the backend, then the checks of
+   the user's data (most validators run here, before any derivation, and report
+   together in one `FlexToolConfigError`), then the parameter spec loop.
+2. DB-driven derivations (DC power flow, process method, commodity ladders) and
+   the checks that need the process method.
+3. The input-frame emitters (the run's sets).
+4. The remaining checks that read the database.
 
-Output is an in-memory `FlexData` augmented with derived fields, exposed to
-the engine through `FlexDataProvider`.
+Its output is the frames it puts into a `FlexDataProvider`; the engine builds
+each solve's `FlexData` from that Provider.
 
 ### `flextool/engine/` — the optimization engine
 
@@ -515,9 +520,6 @@ fraction (caps continuous online below 1; forbids integer online entirely).
   the `keep="last"` collapse in `_e_explicit_param` and in the `virtual_unitsize` sub-branch of
   `_entity_unitsize_lf` bites only if a value is authored against its declared type (value types are not yet
   enforced strictly).
-- *Gap* — `min_load` is declared map-capable (`map,1` / `map,3`) but `p_min_load_from_source` reads it as a scalar
-  `Param(("p",))` and `minFlow_minload` consumes only that scalar, so a period/time-varying `min_load` is
-  flattened whatever its index name. Route through the resolver if per-period `min_load` is ever wired.
 
 ### `flextool/process_inputs/` — tabular → Spine DB
 
@@ -1002,17 +1004,21 @@ changes the optimum. User-facing guide (modes, the guard's thresholds and messag
      within-type spread, and a guard prevents over-shrinking columns with mixed-magnitude coefficients on a single
      row.
 
-     **Registry contract — read this before adding any `add_var` / `add_cstr` / parameter.** Layer 2 looks up the
-     quantity type of every variable (`VARIABLE_FAMILIES`), constraint (`CONSTRAINT_FAMILIES` via `lookup_cstr`) and
-     parameter (`PARAMETER_TYPES`) in `_layer2_types.py` / `_quantity_types.py`. These registries refuse to default
+     **Registry contract — read this before adding any `add_var` / `add_cstr`.** Layer 2 looks up the
+     quantity type of every variable (`VARIABLE_FAMILIES`) and constraint (`CONSTRAINT_FAMILIES` via `lookup_cstr`)
+     in `_layer2_types.py`. These registries refuse to default
      — an unregistered name raises `KeyError` in `bucket_coefficients`. That `KeyError` is **caught** in
      `_orchestration._autoscale_hooks._autoscale_apply_layer2_pre_solve` and the solve silently reverts to an **un-scaled LP**
      ("autoscale Layer 2 apply failed … reverting"), so a missing registration does not crash — it quietly disables
-     autoscaling. So: every new `add_var(...)` / `add_cstr(...)` literal and every new schema parameter MUST get a
-     registry entry (flags / `yes_no` gates → `DIMENSIONLESS`). `lookup_cstr` resolves dynamic (f-string)
-     constraint names by exact-match → `_linear`/`_integer`/`_p`/`_n` suffix strip → longest prefix; dynamic names
+     autoscaling. So: every new `add_var(...)` / `add_cstr(...)` literal MUST get a registry entry. `lookup_cstr`
+     resolves dynamic (f-string) constraint names by exact-match → `_linear`/`_integer` suffix strip → `_p`/`_n`
+     strip (group-capacity families) → longest registered key `K` with `name.startswith(K + "_")`; dynamic names
      are invisible to the static-literal grep in `test_registry_coverage`, so pin them in
-     `test_dynamic_constraint_names_resolve`. Run autoscale-exercising tests with `FLEXTOOL_AUTOSCALE_STRICT=1` to
+     `test_dynamic_constraint_names_resolve`. The prefix step resolves any name that extends a registered key, so a
+     new row named that way (`maxFlow_new` → `maxFlow`) takes that family's type silently: register it under its own
+     name. `PARAMETER_TYPES` (`_quantity_types.py`, one quantity type per schema parameter, flags / `yes_no` gates →
+     `DIMENSIONLESS`) is not read by Layer 2: the docs build (unit words of the parameter reference) and the
+     assistant read it, and `test_parameter_registry_covers_schema` keeps it complete. Run autoscale-exercising tests with `FLEXTOOL_AUTOSCALE_STRICT=1` to
      turn the silent degrade into a loud failure (off in production so a gap never blocks a user solve). A new
      period-level constraint family and a new step-linking FlexData frame also need their registry entries
      (engine.md [Realization rolls](engine.md#realization-rolls)).
