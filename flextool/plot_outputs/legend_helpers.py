@@ -175,7 +175,7 @@ def _scenario_shades(base: tuple, n: int) -> list[tuple]:
 
 def bar_legend_color_map(
     effective_plots, grouped_bar_level_names: list, stack_level_names: list, legend_position: str, *,
-    color_template: dict | None, category: str | None, entity_class: str | None,
+    color_template: dict | None, category: str | None, entity_class: str | None, columns: pd.Index | None = None,
 ) -> dict | None:
     """The colour of each legend item of a grouped- or stacked-bar plot over all its subplots (*effective_plots*,
     ``(title, frame)``), or ``None`` when the plot colours each subplot on its own (no shared legend, colour category,
@@ -184,7 +184,8 @@ def bar_legend_color_map(
 
     * The scenario as the only coloured level: the ``scenarios`` colours of the plot settings.
     * The scenario with other grouped levels (e.g. ``scenario | period``): each scenario its colour, the members of
-      the other levels shaded from dark (first) to light (last) (:func:`_scenario_shades`).
+      the other levels (over all scenarios, in the order of the levels of *columns*, the plot's whole frame) shaded
+      from dark (first) to light (last) (:func:`_scenario_shades`): a period has the same shade in every scenario.
     * Otherwise the colour category / entity class, then the palette (:func:`build_shared_color_map`).
     """
     from flextool.plot_outputs.color_template import order_labels_by_template
@@ -207,11 +208,26 @@ def bar_legend_color_map(
         scenarios = order_labels_by_template(list(dict.fromkeys(str(item[k]) for item in items)), template,
                                              scenario=True)
         base = build_shared_color_map(scenarios, color_template=template, scenario=True)
+        # A level's order is that of the frame's index level, which keeps the values of the columns left out
+        # (all-zero columns of one scenario): a period keeps its shade whatever columns that scenario has.
+        rank: list[dict] = []
+        for name in names:
+            values: list = []
+            if isinstance(columns, pd.MultiIndex) and name in columns.names:
+                values = list(columns.levels[list(columns.names).index(name)])
+            rank.append({v: i for i, v in enumerate(values)})
+        # The members of the other levels over all scenarios, in order: a member has one shade in every scenario.
+        def rest(item):
+            return tuple(v for i, v in enumerate(item) if i != k)
+        rest_rank = [r for i, r in enumerate(rank) if i != k]
+        others = sorted(dict.fromkeys(rest(item) for item in items),
+                        key=lambda o: tuple(r.get(v, len(r)) for r, v in zip(rest_rank, o)))
+        shade_of = {o: i for i, o in enumerate(others)}
         result: dict = {}
         for scen in scenarios:
-            members = [item for item in items if str(item[k]) == scen]
-            for item, color in zip(members, _scenario_shades(base[scen], len(members))):
-                result[_format_legend_labels([item])[0]] = color
+            shades = _scenario_shades(base[scen], len(others))
+            for item in sorted((item for item in items if str(item[k]) == scen), key=lambda item: shade_of[rest(item)]):
+                result[_format_legend_labels([item])[0]] = shades[shade_of[rest(item)]]
         return result
     cat = None if with_scenario else category
     ent = None if with_scenario else entity_class

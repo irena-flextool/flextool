@@ -180,3 +180,50 @@ def test_comparison_scenario_period_groups(tmp_path):
     plt.close(fig)
     assert legend_colors["s1 | p1"] == pytest.approx((0.7, 0.0, 0.0))
     assert legend_colors["s2 | p2"] == pytest.approx((0.6, 0.6, 1.0))
+
+
+def test_comparison_shades_follow_period_order(tmp_path):
+    # s1 has no existing capacity in p1 (that column is all zero and left out) but invests in p1: s1's members
+    # still shade in period order, p1 dark, p2 light.
+    tpl = tmp_path / "plot_settings.yaml"
+    tpl.write_text("scenarios:\n  s1: '#ff0000'\n  s2: '#0000ff'\n", encoding="utf-8")
+    df = pd.concat({
+        "s1": _capacity_frame({("a", "p1"): {"existing": 0.0, "invested": 5.0},
+                               ("a", "p2"): {"existing": 10.0, "invested": 0.0}}),
+        "s2": _capacity_frame({("a", "p1"): {"existing": 3.0, "invested": 0.0},
+                               ("a", "p2"): {"existing": 3.0, "invested": 0.0}}),
+    }, axis=1, names=["scenario"])
+    cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
+    plan = compute_live_plan(df, cfg, "Capacity units", color_path=tpl)
+    assert plan.shared_color_map["s1 | p1"] == pytest.approx((0.7, 0.0, 0.0))
+    assert plan.shared_color_map["s1 | p2"] == pytest.approx((1.0, 0.6, 0.6))
+    assert list(plan.shared_color_map)[:2] == ["s1 | p1", "s1 | p2"]
+
+
+def test_recolour_keeps_scenario_shades(tmp_path):
+    # The viewer's in-place recolour (plot_settings.yaml edited) colours a bar plan as the compute path does.
+    from flextool.plot_outputs.plan._compute import rebuild_plan_color_map
+    tpl = tmp_path / "plot_settings.yaml"
+    tpl.write_text("scenarios:\n  s1: '#ff0000'\n  s2: '#0000ff'\n", encoding="utf-8")
+    cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
+    plan = compute_live_plan(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
+    tpl.write_text("scenarios:\n  s1: '#00ff00'\n  s2: '#0000ff'\n", encoding="utf-8")
+    cmap = rebuild_plan_color_map(plan, tpl)
+    assert cmap["s1 | p1"] == pytest.approx((0.0, 0.7, 0.0))
+    assert cmap["s1 | p2"] == pytest.approx((0.6, 1.0, 0.6))
+    assert cmap["s2 | p1"] == pytest.approx((0.0, 0.0, 0.7))
+
+
+def test_comparison_period_has_one_shade_in_every_scenario(tmp_path):
+    # s1 has nothing in p1: its p2 bar keeps p2's shade (the last of two: light), as in s2.
+    tpl = tmp_path / "plot_settings.yaml"
+    tpl.write_text("scenarios:\n  s1: '#ff0000'\n  s2: '#0000ff'\n", encoding="utf-8")
+    df = pd.concat({
+        "s1": _capacity_frame({("a", "p1"): {"existing": 0.0}, ("a", "p2"): {"existing": 10.0}}),
+        "s2": _capacity_frame({("a", "p1"): {"existing": 3.0}, ("a", "p2"): {"existing": 3.0}}),
+    }, axis=1, names=["scenario"])
+    cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
+    cmap = compute_live_plan(df, cfg, "Capacity units", color_path=tpl).shared_color_map
+    assert "s1 | p1" not in cmap
+    assert cmap["s1 | p2"] == pytest.approx((1.0, 0.6, 0.6))
+    assert cmap["s2 | p1"] == pytest.approx((0.0, 0.0, 0.7))

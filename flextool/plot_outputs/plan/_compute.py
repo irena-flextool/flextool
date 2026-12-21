@@ -318,6 +318,10 @@ def rebuild_plan_color_map(
     arguments yields a result identical to a full ``compute_live_plan``
     recompute for a color/order-only template change.
 
+    A grouped- or stacked-bar plan is recoloured from its subplots as the compute path colours it
+    (:func:`~flextool.plot_outputs.legend_helpers.bar_legend_color_map`: scenario colours, the
+    ``scenario | period`` shades).
+
     Returns the new ordered ``shared_color_map`` (and assigns it to
     ``plan.shared_color_map``).  Returns ``None`` and leaves the plan
     unchanged when the plan has no ``shared_color_map`` to rebuild (e.g. a
@@ -327,13 +331,24 @@ def rebuild_plan_color_map(
         load_color_template,
         order_labels_by_template,
     )
-    from flextool.plot_outputs.legend_helpers import build_shared_color_map
+    from flextool.plot_outputs.legend_helpers import bar_legend_color_map, build_shared_color_map
+    from flextool.plot_outputs.plan._render import subplot_frames
 
     if not plan.shared_color_map:
         return None
 
     labels = list(plan.shared_color_map.keys())
     template = load_color_template(color_path)
+    if plan.chart_type == 'bar' and (plan.grouped_bar_levels or plan.stack_levels):
+        new_map = bar_legend_color_map(
+            subplot_frames(plan, list(range(len(plan.effective_plot_specs)))),
+            plan.grouped_bar_level_names if plan.grouped_bar_levels else [], plan.stack_level_names,
+            plan.legend_position, color_template=template, category=plan.color_category,
+            entity_class=plan.color_entity_class, columns=plan.processed_df.columns,
+        )
+        if new_map is not None:
+            plan.shared_color_map = new_map
+            return new_map
     ordered = order_labels_by_template(
         labels,
         template,

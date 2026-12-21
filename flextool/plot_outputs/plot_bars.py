@@ -1404,7 +1404,7 @@ def build_bar_figures(
     color_bar_level = None
     shared_color_map = bar_legend_color_map(
         effective_plots, grouped_bar_level_names if grouped_bar_levels else [], stack_level_names, legend_position,
-        color_template=color_template, category=category, entity_class=entity_class,
+        color_template=color_template, category=category, entity_class=entity_class, columns=df.columns,
     ) if (stack_levels or grouped_bar_levels) else None
     if entity_class and not (stack_levels or grouped_bar_levels):
         # Simple bars: color by the level carrying entity_class (column or

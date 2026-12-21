@@ -282,7 +282,7 @@ def _compute_bar_plan(
     shared_color_map = bar_legend_color_map(
         effective_plots, grouped_bar_level_names if grouped_bar_levels else [], stack_level_names, cfg.legend,
         color_template=load_color_template(color_path), category=cfg.color_category,
-        entity_class=cfg.color_entity_class,
+        entity_class=cfg.color_entity_class, columns=df_fm.columns,
     ) if (stack_levels or grouped_bar_levels) else None
     if cfg.color_entity_class and not (stack_levels or grouped_bar_levels):
         # Simple bars: no role char designates a colored level, so resolve

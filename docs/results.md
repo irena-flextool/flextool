@@ -343,9 +343,9 @@ and *Storage flow capacity* (in **Capacities**, after *Storage capacity*) its fl
 plots). The storage's own flows with their losses (`storage_flow__dt`) are in the `debug` plot *Storage flows and
 losses* of the Storages group. *Storage state*, *Storage flows* and *Storage marginal investment value* take their
 colours from the `entities: storage:` section of the project's `plot_settings.yaml`; *Storage flows and losses* is
-coloured by `categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by
-`categories: costs:`, as the unit and connection plots are.  *Storage capacity* and *Storage flow capacity* are
-drawn as the other capacity plots (see [Capacity and investment results](#capacity-and-investment-results)). Plot settings of your own that still name an old
+coloured by `categories: storage_flows:` and *Cost by storage* by `categories: costs:`, as the unit and connection
+cost plots are.  *Storage capacity* and *Storage flow capacity* are drawn as the other capacity plots, one colour
+per period (see [Capacity and investment results](#capacity-and-investment-results)). Plot settings of your own that still name an old
 node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407: this FlexTool no longer writes that
 table, so its results have nothing for that plot; the warning names the table that replaces it. Results written by
 an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool](#results-of-an-earlier-flextool)).
