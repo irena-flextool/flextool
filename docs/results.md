@@ -343,8 +343,9 @@ and *Storage flow capacity* (in **Capacities**, after *Storage capacity*) its fl
 plots). The storage's own flows with their losses (`storage_flow__dt`) are in the `debug` plot *Storage flows and
 losses* of the Storages group. *Storage state*, *Storage flows* and *Storage marginal investment value* take their
 colours from the `entities: storage:` section of the project's `plot_settings.yaml`; *Storage flows and losses* is
-coloured by `categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by their categories
-(`categories: capacity:` and `costs:`), as the unit and connection plots are. Plot settings of your own that still name an old
+coloured by `categories: storage_flows:`, *Storage capacity*, *Storage flow capacity* and *Cost by storage* by
+`categories: costs:`, as the unit and connection plots are.  *Storage capacity* and *Storage flow capacity* are
+drawn as the other capacity plots (see [Capacity and investment results](#capacity-and-investment-results)). Plot settings of your own that still name an old
 node table (`node_state_dt_e`, `node_capacity_ed_p`, …) give warning W-0407: this FlexTool no longer writes that
 table, so its results have nothing for that plot; the warning names the table that replaces it. Results written by
 an earlier FlexTool are not plotted at all (see [Results of an earlier FlexTool](#results-of-an-earlier-flextool)).
@@ -463,6 +464,14 @@ For VRE units (units that use an `upper_limit` profile) the model also reports c
     In combined solves (e.g. a chain of solves, or invest then dispatch), each realized investment is counted once, in the period it comes online.
 
     Period axis covers every period in which an investment **or** a divestment decision occurs (both the invest-eligible and divest-eligible periods feed into `d_realize_invest`), so divest-only periods are visible even when no new capacity is added.
+
+    The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) draw a
+    subplot per kind (existing, invested, in_construction, divested, total: those with data, in that order, set by
+    `subplot_order` in the plot settings) and the periods side by side in each entity's row, one colour per period.
+    A subplot holds at most `max_items_per_plot` bars (every period's bar counts); the entities that do not fit flow
+    on to the next subplot (`existing_1`, `existing_2`, …).  In a scenario comparison the bars are
+    `scenario | period`, each scenario in its colour (`scenarios:` of `plot_settings.yaml`), its periods shaded from
+    dark (first) to light (last).
 
 - `unit`, `connection`, `storage` entities `invest_marginal` parameter — [CUR/kW, CUR/kWh for storages, as `invest_cost` / `invest_cost_energy`] effective dual of the investment decision: zero means the model is at the unconstrained optimum; positive means an active upper bound (per-entity, per-group, period, total or cumulative caps are summed automatically); negative means the entity is not built and is unprofitable to build (the v_invest column's own reduced cost) — this is the ordinary reading for an unbuilt entity, not an artefact; a numerical artefact instead looks like a non-zero value on a *built* (or at-bound) entity, or an inconsistent sign across these regimes, and is worth investigating
 

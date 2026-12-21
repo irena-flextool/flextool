@@ -790,6 +790,7 @@
  "tests/perturbation/test_perturb_step_duration_scales_dispatch_cascade.py": 17.3,
  "tests/plot_outputs/test_axis_tick_precision.py": 0.5,
  "tests/plot_outputs/test_bar_group_gap.py": 1.0,
+ "tests/plot_outputs/test_capacity_plot_layout.py": 2.0,
  "tests/plot_outputs/test_default_plot_labels.py": 1.3,
  "tests/plot_outputs/test_fit_to_area.py": 1.5,
  "tests/plot_outputs/test_nodegroup_dispatch_legend.py": 3.0,

@@ -153,6 +153,17 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   Before, the single-scenario view then drew it another, unfitted way and logged only a warning.
 
 ### Improvements
+- The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show
+  a subplot per capacity kind (existing, invested, in_construction, divested, total: those with data, in that
+  order) and the periods as side-by-side bars in each entity's row, one colour per period, so the change between
+  periods reads directly.  Before, each period was a subplot with the kinds side by side.  In a scenario comparison
+  the bars are `scenario | period`: each scenario its colour, its periods shaded from dark (first) to light (last);
+  other comparison bar plots that group the scenario with the period (e.g. *Connection capacity factor*) take
+  these shades too.  The new plot setting `subplot_order` lists the subplot values to show first, in that order.
+- `max_items_per_plot` and `max_items_per_subplot_column` count every bar of a grouped-bar plot (a row of 4 periods
+  is 4 bars), as their description says: a subplot whose bars do not fit flows on to the next subplot
+  (`existing_1`, `existing_2`, …) instead of growing to a page that scrolls.  Comparison bar plots of many
+  scenarios split into more subplots or files.
 - `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no
   longer has `use_new_format`): FlexTool exports only the self-describing workbook, which the window and
   `cmd_read_tabular_input` read back.  A workbook written with `--old-format` could not be imported again.  Old-format
