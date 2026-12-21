@@ -15,6 +15,7 @@ from polar_high.benders import PinnedMasterNotOptimal
 
 from flextool.engine.solve import _region_filter
 from flextool.engine import build_flextool as _build_flextool
+from flextool.engine.solve._acceptance import Acceptance, classify_acceptance
 from flextool.engine.preprocess.flex_data import FlexData
 from flextool.engine.solve._benders._options import _logger, _silence_if_quiet
 from flextool.engine.solve._benders._coupling import _ArcMaster
@@ -110,6 +111,9 @@ class _BendersMaster:
         # exactly.  ``None`` when no box is currently applied (the byte-parity
         # default — trust region OFF never touches this).
         self._coupling_box_saved: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
+        # The master solve accepted near-optimal with the largest primal-dual error (:meth:`accept`): the cascade
+        # notes it (W-0542) and widens the final solve's bounds check by that error.
+        self.near_optimal: Acceptance | None = None
         self._build_flextool_master(data)
 
     # ------------------------------------------------------------------
@@ -285,14 +289,14 @@ class _BendersMaster:
         # first and only falls back to a cold clearSolver()+re-run if the warm
         # path fails to certify kOptimal (the proven cold fallback).
         sol = self._wp.solve(retry_on_unknown=True)
-        if not sol.optimal:
-            status = self._wp._h.getModelStatus()
+        acc = self.accept(sol)
+        if not acc.accepted:
             raise RuntimeError(_benders_failure_message(
                 summary=(
                     f"Benders master problem did not solve to optimality "
-                    f"(solver status {status}; "
+                    f"(solver status {acc.model_status or self._wp._h.getModelStatus()}; "
                     f"{self._wp._h.getNumCol()} columns, "
-                    f"{self._wp._h.getNumRow()} rows)."
+                    f"{self._wp._h.getNumRow()} rows): {acc.message}"
                 ),
                 meaning=(
                     "The master problem — which decides how much capacity to "
@@ -312,6 +316,22 @@ class _BendersMaster:
                 ),
             ))
         return sol
+
+    def accept(self, sol) -> Acceptance:
+        """Judge a master solve by the run's acceptance rule (:func:`classify_acceptance`, as the final solve):
+        kOptimal, or kUnknown with a feasible primal within the accepted primal-dual gap (near-optimal).  The
+        near-optimal verdict with the largest primal-dual error is kept on :attr:`near_optimal`.
+
+        A near-optimal master's objective (the loop's lower bound) can be above the master optimum by up to its
+        primal-dual error; its point and every upper bound priced at it stay valid (a feasible point).  The
+        region subproblems stay strict: their cuts come from their duals, which this rule does not judge."""
+        name = f"{self._solve_name or 'benders'} Benders master"
+        acc = classify_acceptance(sol, ranges_post=None, solve_name=name, highs_options=self._solver_options)
+        if acc.accepted and acc.near_optimal:
+            if self.near_optimal is None or (acc.pd_error or 0.0) > (self.near_optimal.pd_error or 0.0):
+                self.near_optimal = acc
+            _logger.debug("%s", acc.message)
+        return acc
 
     def add_cut(self, region: str, f_bar: dict[int, float], cost_r: float,
                 slopes: dict[int, float]) -> int:
@@ -519,12 +539,13 @@ class _BendersMaster:
         wp.fix_col_ids(col_ids, vals)
         try:
             sol = wp.solve(retry_on_unknown=True)
-            if not sol.optimal:
-                status = wp._h.getModelStatus()
+            acc = self.accept(sol)
+            if not acc.accepted:
                 raise PinnedMasterNotOptimal(
                     "Benders: the master problem did not solve to "
                     "optimality with every node-group coupling flow pinned "
-                    f"at the query point (solver status {status})."
+                    f"at the query point (solver status "
+                    f"{acc.model_status or wp._h.getModelStatus()}): {acc.message}"
                 )
             eta_sum = sum(
                 float(sol.col_value[col]) for col in self._eta_col.values()
@@ -698,13 +719,13 @@ def _master_autarky_cost(master: _BendersMaster) -> float:
     wp.fix_col_ids(col_ids, np.zeros(col_ids.size, dtype=np.float64))
     try:
         sol = wp.solve(retry_on_unknown=True)
-        if not sol.optimal:
-            status = wp._h.getModelStatus()
+        acc = master.accept(sol)
+        if not acc.accepted:
             raise RuntimeError(_benders_failure_message(
                 summary=(
                     f"Benders master problem did not solve to optimality "
                     f"with all node-group coupling flows pinned to zero "
-                    f"(solver status {status})."
+                    f"(solver status {acc.model_status or wp._h.getModelStatus()}): {acc.message}"
                 ),
                 meaning=(
                     "Before the main iterations, the master problem is "

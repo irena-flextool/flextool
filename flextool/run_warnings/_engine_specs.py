@@ -673,6 +673,11 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
             "default 1 %), so the solution is used as near-optimal. The objective can be off the true optimum "
             "by at most that gap. The debug log and the run record (`_run_status.json`) give the numbers. A solve "
             "that fails these checks stops the run with an error instead. Each solve is noted once.\n\n"
+            "In a Benders solve the master problem is judged the same way (the debug line names the "
+            "`Benders master`). Its objective is the decomposition's lower bound, so a near-optimal master can "
+            "make the lower bound, and with it the reported optimality gap, off by up to its primal-dual gap. "
+            "The node-group subproblems are not accepted near-optimal: their cuts come from their duals, which "
+            "these checks do not judge.\n\n"
             "**How to fix:** usually nothing. If the exact optimum or the prices matter: " + _CROSSOVER_FIX
         ),
     ),

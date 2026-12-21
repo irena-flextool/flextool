@@ -1119,8 +1119,16 @@ exposes no queryable handle, so `solve_diagnostics()` returns `None`; the result
 (`Solution.shim_status`) decides, except for a `--save-memory` HiGHS child that ends `kUnknown`: the child writes the
 `SolveDiagnostics` fields of its live handle (not the user-scaled dual counters: with user scaling the accept message then omits "the dual solution is also feasible"; the verdict is the same) and its `primal_feasibility_tolerance` (`cmd_solve_mps --diagnostics`,
 the user-scaled primal counters from `solved_space_primal_infeasibilities`), and the parent judges them as the
-in-process check does (`Solution.shim_diagnostics`), so the same LP gets the same verdict on both paths (the Benders
-final solve always runs there).
+in-process check does (`Solution.shim_diagnostics`), so the same LP gets the same verdict on both paths.
+
+The Benders master (`_benders/_master.py::_BendersMaster.accept`: the loop's solve, the in-out pinned solve and the
+autarky solve) is judged by the same rule; a near-optimal master is noted once per solve (W-0542, shared with the
+final solve's note), and its primal-dual error (`Acceptance.pd_error`, the largest over the loop) widens the final
+solve's check against the Benders bounds (W-0572), as a near-optimal final solve's own does.  Its objective is the
+loop's lower bound, so that bound can be high by up to that error.  The region subproblems stay strict (any status
+but `kOptimal` stops the loop): a cut is built from the region's duals, and the rule judges the primal and the P-D
+error, not dual feasibility, so a near-optimal region's cut may cut off the optimum; regions also run with crossover
+pinned on, so `kUnknown` there is a real failure.
 
 A solve stopped by a search limit (time, work, node, leaf, solution-count, iteration) or at an objective target or
 bound, on any solver, goes through `_limit_verdict`: no feasible primal → reject; an LP → reject; a MIP → keep with

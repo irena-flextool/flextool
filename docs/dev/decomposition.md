@@ -245,7 +245,10 @@ The recourse vars and cut rows are appended through the polar-high
 primitives `WarmProblem.add_recourse_col` and `WarmProblem.add_cut_row`;
 each region subproblem is solved with `WarmProblem.solve(retry_on_unknown=
 …)` so a transient HiGHS `kUnknown` is retried rather than aborting the
-run. Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
+run; a region that still ends other than optimal stops the loop (its cut
+would come from uncertified duals).  The master is judged by the run's
+acceptance rule (architecture.md "Solve acceptance"): a `kUnknown` with a
+feasible primal and a small primal-dual error is used near-optimal (W-0542). Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
 hard `η ≥ 0`): FlexTool region costs can be negative, so a blind zero floor
 could cut off the optimum; the finite floor is a provably valid global
 under-estimate that keeps the cut-less iter-0 master optimal.

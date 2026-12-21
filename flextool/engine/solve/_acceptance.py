@@ -256,6 +256,9 @@ class Acceptance:
                         unscale), else from a subprocess / commercial
                         solver's parsed status; ``None`` when unknown.  For
                         the run record.
+    ``pd_error``      — a near-optimal accept's relative primal-dual objective
+                        error (its objective can be off the optimum by that
+                        share); ``None`` otherwise.
     """
 
     accepted: bool
@@ -265,6 +268,7 @@ class Acceptance:
     above_fixed_ceiling: bool = False
     model_status: str | None = None
     limit_stopped: bool = False
+    pd_error: float | None = None
 
 
 #: The status a subprocess / commercial solve's parsed solution file reports
@@ -895,6 +899,7 @@ def classify_acceptance(
     return Acceptance(
         accepted=True, near_optimal=True, message=msg, scaling_hint=None,
         above_fixed_ceiling=above_fixed, model_status=status,
+        pd_error=float(diag.primal_dual_objective_error),
     )
 
 

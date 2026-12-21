@@ -25,6 +25,7 @@ from polar_high.benders import (
 
 if TYPE_CHECKING:
     from flextool.engine.output._solution_noise import NoiseFloors
+    from flextool.engine.solve._acceptance import Acceptance
 
 from flextool.engine.solve import _region_filter
 from flextool.run_options import RunOptions
@@ -139,6 +140,9 @@ class BendersResult:
     # ``max_iters`` the iteration cap that was in force.
     tol: float = 0.0
     max_iters: int = 0
+    # The master solve accepted near-optimal with the largest primal-dual error (``_BendersMaster.accept``), else
+    # ``None``: the cascade notes it (W-0542).  Its error also bounds how far ``lower_bound`` can be too high.
+    master_near_optimal: "Acceptance | None" = None
 
 
 # ---------------------------------------------------------------------------
@@ -1155,6 +1159,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         invest_noise_floors=payload.get("noise_floors"),
         tol=tol,
         max_iters=max_iters,
+        master_near_optimal=master.near_optimal,
     )
 
 

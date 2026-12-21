@@ -433,7 +433,9 @@ def test_autarky_pin_restores_master_bounds() -> None:
         _wp=wp,
         arcs=[SimpleNamespace(f_col_ids=x_cols)],
         _eta_col={},
+        _solve_name="s", _solver_options={}, near_optimal=None,
     )
+    master.accept = lambda sol: fx_benders._BendersMaster.accept(master, sol)
     autarky = _master_autarky_cost(master)
     assert autarky == pytest.approx(700.0, rel=1e-9)
 

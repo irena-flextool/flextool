@@ -725,6 +725,13 @@ def _drive_cascade(
                 tol=result.tol,
                 iterations=result.iterations,
             )
+            if result.master_near_optimal is not None:
+                # A master solve accepted near-optimal (the final solve's rule): W-0542 once for the solve, shared
+                # with the final solve's note.
+                note_solver_outcome(
+                    None, result.master_near_optimal, solve_name=complete_solve_name, solver="highs",
+                    noted=self.state.__dict__.setdefault("_solver_outcome_noted", set()),
+                )
 
             # Final summary — convergence + the valid LB/UB sandwich that
             # is the headline benefit of Benders over the subgradient path
@@ -2455,7 +2462,11 @@ def _drive_cascade(
                 if sol.obj is not None:
                     from flextool.engine.solve._benders_final import check_final_objective
                     _fobj = sol.obj / effective_obj_scale
-                    if not check_final_objective(_fobj, _bfinal.lower_bound, _bfinal.upper_bound):
+                    # A near-optimal final solve or master is off its optimum by up to its primal-dual error.
+                    _near = [a.pd_error or 0.0 for a in (_acc, _bfinal.master_near_optimal)
+                             if a is not None and a.near_optimal]
+                    if not check_final_objective(_fobj, _bfinal.lower_bound, _bfinal.upper_bound,
+                                                 solver_tolerance=sum(_near)):
                         run_warnings.warn(
                             "W-0572", solve=complete_solve_name,
                             problem=(f"objective {_fobj:.4g} outside "

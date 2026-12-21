@@ -27,6 +27,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 - `use_reference_price` on a `*_blended_weights` storage with representative periods values the level at the end of
   the storage's base-period chain, as `use_reference_value` does (no level for a chain that closes on itself).
   Before, it valued a level inside the last representative block, which the solve chose freely.
+- Benders decomposition: a master problem that HiGHS ends `Unknown` (interior point without crossover) is judged
+  like any other solve: with a feasible solution and a small primal-dual gap it is used near-optimal (note W-0542);
+  before, the run stopped.  An infeasible master still stops the run.
 - Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  Before, a
   unit or connection that no region group lists was copied into every region (a forced flow was paid once per
   region), and any reserve stopped the run.
