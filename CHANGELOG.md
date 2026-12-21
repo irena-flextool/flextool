@@ -171,6 +171,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   time it took): the file is read once, one pass per sheet, where it was read in full twice.  A FlexTool 3.x
   workbook is opened once for all its sheets instead of twice per sheet, which also lets an `.ods` file of that
   format be imported (before, its import stopped with an error).
+- Exporting a database to a FlexTool Excel file is faster (200 hourly series of a year: under half the time it
+  took); the workbook is the same.
 - The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show
   a subplot per capacity kind (existing, invested, in_construction, divested, total: those with data, in that
   order) and the periods as side-by-side bars in each entity's row, one colour per period, so the change between

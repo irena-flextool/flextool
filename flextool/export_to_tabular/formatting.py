@@ -377,6 +377,10 @@ CHAR_WIDTHS: dict[str, float] = {
 WIDTH_PADDING = 1.0
 # Excel's General number format shows at most 11 characters.
 _NUMBER_DISPLAY_CHARS = 11
+# A column whose widest text is wider than this is at least as wide as any finite number makes it: a number shows
+# at most 11 characters, none wider than "0", so it needs at most ceil(11 + WIDTH_PADDING), and a text wider than
+# this already rounds up to that.
+_NUMBER_NEVER_WIDER = math.ceil(_NUMBER_DISPLAY_CHARS + WIDTH_PADDING) - 1 - WIDTH_PADDING
 
 
 def text_width(text: str) -> float:
@@ -422,7 +426,14 @@ def fit_column_widths(
         spec = columns.get(col)
         if spec is None or row < spec[1] or row in skip_rows or (row, col) in skip_cells:
             continue
-        longest[col] = max(longest[col], _display_width(cell.value))
+        value = cell.value
+        if type(value) is int or (type(value) is float and math.isfinite(value)):
+            # The width of a finite number is at most its character count (no character of one is wider than
+            # "0"): measure it only when that could widen the column.  The same widths, without measuring the
+            # millions of numbers of a time-series sheet.
+            if longest[col] > _NUMBER_NEVER_WIDER or len(repr(value)) <= longest[col]:
+                continue
+        longest[col] = max(longest[col], _display_width(value))
     for col, (role, _first_row) in columns.items():
         lo, hi = WIDTH_BOUNDS[role]
         width = math.ceil(longest[col] + WIDTH_PADDING)

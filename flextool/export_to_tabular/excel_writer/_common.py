@@ -7,9 +7,12 @@ Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstrin
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from typing import Any
 
 import numpy as np
+from openpyxl.cell.cell import Cell
+from openpyxl.worksheet.worksheet import Worksheet
 
 from spinedb_api import Map, Array
 
@@ -23,6 +26,10 @@ def _to_native(value: Any) -> Any:
     ``-inf`` / ``nan``: openpyxl writes it as an empty cell, which would drop the value (an ``inf`` in a time series
     leaves a limit out in that step, the last tier of a ladder has quantity ``inf``).  The reader converts the text
     back in a float column (:func:`read_self_describing_excel._convert_value`)."""
+    if type(value) is str:  # the common cases first: the export converts millions of values
+        return value
+    if type(value) is float and math.isfinite(value):
+        return value
     if isinstance(value, (float, np.floating)):
         value = float(value)
         return value if math.isfinite(value) else ("nan" if math.isnan(value) else ("inf" if value > 0 else "-inf"))
@@ -33,6 +40,28 @@ def _to_native(value: Any) -> Any:
     if isinstance(value, np.bool_):
         return bool(value)
     return value
+
+
+def _index_texts(indexes: Any) -> list[str]:
+    """The indexes of a Map or Array as text: ``str(_to_native(index))`` for each, in order.
+
+    A NumPy text array (how spinedb_api holds a Map's indexes) converts in one call to the same strings."""
+    if isinstance(indexes, np.ndarray) and indexes.dtype.kind == "U":
+        return indexes.tolist()
+    return [str(_to_native(index)) for index in indexes]
+
+
+def _write_row(ws: Worksheet, row: int, first_col: int, values: Iterable[Any]) -> None:
+    """Write *values* to *row* from column *first_col* on, skipping each ``None`` (no cell for it).
+
+    The same cells as ``ws.cell(row=row, column=col, value=value)`` for each value, for a sheet that has no cell
+    there yet (the data block of a sheet being written); it skips that call's lookup of an existing cell, which
+    matters for the millions of cells of the time-series sheets.
+    """
+    cells = ws._cells
+    for col, value in enumerate(values, first_col):
+        if value is not None:
+            cells[(row, col)] = Cell(ws, row=row, column=col, value=value)
 
 
 def _is_map(value: Any) -> bool:
@@ -54,22 +83,25 @@ class IndexClassifier:
     """Classifies Map index values as time-indexed or period-indexed.
 
     Built once from DatabaseContents by collecting known timestep names
-    (from timeline entities) and period names (from solve entities).
+    (from timeline entities) and period names (from solve entities).  Each value is classified once: several
+    writers ask about the same value, and a time series has thousands of indexes to compare.
     """
 
     def __init__(self, db_contents: DatabaseContents) -> None:
         self.time_indexes: set[str] = set()
         self.period_indexes: set[str] = set()
+        # id(value) -> (value, is time-indexed); the value is kept so that its id cannot be reused.
+        self._classified: dict[int, tuple[Any, bool]] = {}
 
         for (cls, _byname, pname, _alt), val in db_contents.parameter_values.items():
             if not isinstance(val, Map):
                 continue
             # Timeline timestep_duration maps contain all timestep names as indexes
             if cls == "timeline" and pname == "timestep_duration":
-                self.time_indexes.update(str(_to_native(idx)) for idx in val.indexes)
+                self.time_indexes.update(_index_texts(val.indexes))
             # Solve parameters with Map values use period names as indexes
             if cls == "solve" and pname != "solver_arguments":
-                self.period_indexes.update(str(_to_native(idx)) for idx in val.indexes)
+                self.period_indexes.update(_index_texts(val.indexes))
 
     def is_time_indexed(self, value: Any) -> bool:
         """Check if a Map value contains time-series data (should go on _t sheet).
@@ -82,6 +114,13 @@ class IndexClassifier:
         """
         if not isinstance(value, Map) or len(value.indexes) == 0:
             return False
+        known = self._classified.get(id(value))
+        if known is None:
+            known = self._classified[id(value)] = (value, self._classify(value))
+        return known[1]
+
+    def _classify(self, value: Map) -> bool:
+        """:meth:`is_time_indexed` for a non-empty Map, computed."""
         iname = getattr(value, "index_name", "")
         if iname == "time":
             return True
@@ -89,7 +128,7 @@ class IndexClassifier:
             return False
 
         # Cross-reference with known indexes
-        map_idxs = {str(_to_native(idx)) for idx in value.indexes}
+        map_idxs = set(_index_texts(value.indexes))
         has_time_overlap = bool(map_idxs & self.time_indexes)
         has_period_overlap = bool(map_idxs & self.period_indexes)
 

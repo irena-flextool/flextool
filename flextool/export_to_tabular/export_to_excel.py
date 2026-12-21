@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import importlib
 import logging
 import math
@@ -129,6 +130,34 @@ def _save_workbook(wb: Workbook, path: str | Path) -> None:
         wb.save(path)
 
 
+@contextmanager
+def _no_cycle_collection() -> Iterator[None]:
+    """Pause Python's cyclic garbage collector, as it was on entry afterwards.
+
+    The export creates millions of cells, each a tracked object: the collector, triggered by the allocations,
+    walks the ever larger heap again and again, which took most of the time spent creating the cells.  Memory
+    freed by reference counting is freed as usual; only reference cycles wait for the collector.
+    """
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
+def _release_cells(wb: Workbook) -> None:
+    """Drop the cells of the saved workbook *wb*, which is discarded next.
+
+    A cell and its sheet refer to each other, so without this the cells would wait for the collector, which
+    :func:`_no_cycle_collection` paused: its first run would walk all of them at once.  Dropped here, reference
+    counting frees them.
+    """
+    for ws in wb.worksheets:
+        ws._cells.clear()
+
+
 def _cells_as_text(wb: Workbook) -> None:
     """Keep every string a string: openpyxl stores a string that starts with ``=`` as a formula.
 
@@ -177,7 +206,20 @@ def export_to_excel(
     """
     if include_stochastics:
         include_advanced = True
+    with _no_cycle_collection():
+        _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
 
+
+def _export(
+    db_url: str,
+    output_path: str,
+    include_advanced: bool,
+    include_groups: list[str] | None,
+    units_row: bool,
+    omit_empty_columns: bool,
+    verbose: bool,
+) -> None:
+    """:func:`export_to_excel` after its arguments are settled."""
     # 1. Read all data from the database
     if verbose:
         print(f"Reading database: {db_url}")
@@ -287,6 +329,7 @@ def export_to_excel(
 
     _cells_as_text(wb)
     _save_workbook(wb, output_path)
+    _release_cells(wb)
 
     # 7. Print summary
     if not verbose:

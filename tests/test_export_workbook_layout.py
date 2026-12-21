@@ -166,6 +166,32 @@ def test_column_widths_fit_content(wb: openpyxl.Workbook) -> None:
     assert _width(node_t, 4) == 10  # entity ev_battery 8.723 -> 10; the data type row does not count
 
 
+def test_column_widths_count_every_number() -> None:
+    # fit_column_widths skips measuring a number that cannot widen its column; the widths stay those of measuring
+    # every cell.  Data columns, bounds (8, 30); width = ceil(widest + 1); text widths from CHAR_WIDTHS.
+    from flextool.export_to_tabular.formatting import fit_column_widths
+    ws = openpyxl.Workbook().active
+    columns = {
+        # 123456789.123 shows as 123456789.1: 10 digits + "." .498 = 10.498 -> ceil(11.498) = 12
+        1: ["x", 0.5, 123456789.123, 0.25],
+        # 12345678 (int): 8.0 -> 9; 0.5 after it is narrower
+        2: ["x", 12345678, 0.5],
+        # WWWWWWW 7 x 1.755 = 12.285 -> 14; 99999999999.0 shows as 11 nines, 11.0 -> 12, narrower
+        3: ["WWWWWWW", 99999999999.0, 1.5],
+        # 1234567.5: 8 digits + .498 = 8.498 -> 10; the text below is narrower
+        # (abcdefghij .945+1.037+.834+1.037+.982+.602+.929+1.037+.453+.472 = 8.328)
+        4: ["x", 1234567.5, "abcdefghij"],
+        # 1234.5678: 8 digits + .498 = 8.498 -> 10; 0.30000000000000004 (0.1 + 0.2) shows as 0.300000000:
+        # 10 digits + .498 = 10.498 -> 12
+        5: ["x", 1234.5678, 12.25, 0.1 + 0.2],
+    }
+    for col, values in columns.items():
+        for row, value in enumerate(values, start=1):
+            ws.cell(row=row, column=col, value=value)
+    fit_column_widths(ws, {col: ("data", 1) for col in columns})
+    assert [_width(ws, col) for col in columns] == [12, 9, 14, 10, 12]
+
+
 def test_columns_never_narrower_than_their_names(wb: openpyxl.Workbook) -> None:
     from flextool.export_to_tabular.formatting import WIDTH_BOUNDS, text_width
     # Excel draws a cell's text inside a margin of 5 pixels (about 0.7 of a "0"); below the upper bound a column

@@ -33,11 +33,13 @@ from flextool.export_to_tabular.index_names import (
 from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth
 from flextool.export_to_tabular.excel_writer._common import (
     _get_direction,
+    _index_texts,
     _is_array,
     _is_map,
     _is_scalar,
     _is_time_indexed_map,
     _to_native,
+    _write_row,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _build_entity_def_label,
@@ -375,12 +377,8 @@ def write_stochastic_sheet_v2(
 
     # ── Write data rows ──────────────────────────────────────────
     for idx_tuple in ordered_tuples:
-        for i, idx_val in enumerate(idx_tuple):
-            ws.cell(row=cur_row, column=i + 1, value=idx_val)
-        for col_idx, lookup in enumerate(col_lookups, start=def_col + 1):
-            val = lookup.get(idx_tuple)
-            if val is not None:
-                ws.cell(row=cur_row, column=col_idx, value=val)
+        _write_row(ws, cur_row, 1, idx_tuple)
+        _write_row(ws, cur_row, def_col + 1, [lookup.get(idx_tuple) for lookup in col_lookups])
         cur_row += 1
 
     # ── Convenience section (two-column gap) ────────────────────
@@ -496,8 +494,7 @@ def write_timeseries_sheet_v2(
                         columns.append(
                             (entity_class, entity_byname, pname, alt, value)
                         )
-                        for idx in value.indexes:
-                            all_time_indexes.add(str(_to_native(idx)))
+                        all_time_indexes.update(_index_texts(value.indexes))
 
     columns.sort(key=lambda c: (c[3], c[1], c[2]))
     sorted_times = sorted(all_time_indexes)
@@ -596,20 +593,14 @@ def write_timeseries_sheet_v2(
             value=f"index: {index_label or layout_index_name('timeseries')}")
 
     # ── Write time data rows ─────────────────────────────────────
-    col_index_maps: list[dict[str, Any]] = []
-    for ec, byname, pname, alt, m in columns:
-        idx_map: dict[str, Any] = {}
-        for mi, mv in zip(m.indexes, m.values):
-            idx_map[str(_to_native(mi))] = _to_native(mv)
-        col_index_maps.append(idx_map)
+    col_index_maps: list[dict[str, Any]] = [
+        dict(zip(_index_texts(m.indexes), map(_to_native, m.values))) for _ec, _byname, _pname, _alt, m in columns
+    ]
 
     for time_row_idx, time_val in enumerate(sorted_times):
         row = n_header_rows + 1 + time_row_idx
-        ws.cell(row=row, column=1, value=time_val)
-        for col_idx, idx_map in enumerate(col_index_maps):
-            value = idx_map.get(time_val)
-            if value is not None:
-                ws.cell(row=row, column=col_idx + 3, value=value)
+        _write_row(ws, row, 1, [time_val])
+        _write_row(ws, row, 3, [idx_map.get(time_val) for idx_map in col_index_maps])
 
     add_navigate_link(ws)
 
