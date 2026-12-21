@@ -30,7 +30,7 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   ended as failed (exit code 1).
 - A failure while writing the result viewer's files (the plot plans of a result, their list, the dispatch metadata)
   is no longer only a warning line in a run that ends as successful: every other output is still written, then the
-  run ends as failed (exit code 1) with each failed file and its error in the log.  The same in
+  run ends as failed (exit code 3) with each failed file and its error in the log.  The same in
   `flextool-write-outputs` (the other scenarios are still written) and in the scenario comparison.  A result table
   that cannot be written to the results database (`results.sqlite`) stops the run before the database is touched
   (before: the table was left out and the run succeeded); a failure writing `output_raw/manifest.json` stops the run;
@@ -154,6 +154,13 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   configured sizes.
 - Result viewer: a plot that cannot be built shows "Plot error: …" (the details in the log), as in comparison mode.
   Before, the single-scenario view then drew it another, unfitted way and logged only a warning.
+- A model without a `profile` entity whose time step or period names do not sort as text in time order (`t1`,
+  `t2`, …, `t10`, or periods `p2`, `p10`) solved and then stopped while processing its results ("Join on level
+  between two MultiIndex objects is ambiguous").  Its results are now written, the same as with padded names.
+- A run whose solves finished but whose results could not be written ends with exit code 3 and the log line "The
+  solves finished, but writing the results failed: …".  Before, it ended with exit code 1, which the command line
+  help gave as an infeasible or unbounded model.  The return codes in `--help` and `docs/terminal_workflow.md` now
+  also list 2 (a frozen database) and say that 1 is any run that stopped before its results.
 
 ### Improvements
 - The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show

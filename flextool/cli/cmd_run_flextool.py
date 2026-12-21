@@ -77,10 +77,12 @@ class FlushingStream:
 
 sys.stdout = FlushingStream(sys.stdout)
 
-#return_codes
-#0 : Success
-#-1: Failure (Defined in the Toolbox)
-#1: Infeasible or unbounded problem (not implemented in the toolbox, functionally same as -1. For a possiblity of a graphical depiction)
+# Return codes (documented in the --help text and docs/terminal_workflow.md):
+#  0: success
+#  1: the run stopped before its results: an infeasible or unbounded model, or an error in the input or a solve
+#  2: a frozen database (--migrate): EXIT_FROZEN
+#  3: the solves finished, but writing the results failed: EXIT_OUTPUT_FAILED
+# -1: another failure (the --region filter)
 
 
 class RunTerminated(SystemExit):
@@ -557,7 +559,10 @@ def _run_options_from_args(args):
 def build_parser() -> argparse.ArgumentParser:
     """The ``cmd_run_flextool`` command line (also used to check what the GUI and child runs send)."""
     parser = argparse.ArgumentParser()
-    parser.description = "Run flextool using the specified database URL. Return codes are 0: success, 1: infeasible or unbounded, -1: failure."
+    parser.description = (
+        "Run flextool using the specified database URL. Return codes are 0: success, 1: the run stopped before its "
+        "results (an infeasible or unbounded model, or an error in the input or a solve), 2: a frozen database "
+        "(--migrate), 3: the solves finished but writing the results failed, -1: another failure.")
     parser.add_argument('input_db_url', help='Database URL to connect to (can be copied from Toolbox workflow db item')
     parser.add_argument('output_db_url', metavar='DB_URL', nargs='?', default=None, help='Save information about result location to database for post-processing')
     parser.add_argument('--settings-db-url', help='Settings for post-processing')
@@ -1174,6 +1179,10 @@ def main():
 #: The exit code of a run stopped by a frozen database (``--migrate``), as in ``flextool-migrate-database``.
 EXIT_FROZEN = 2
 
+#: The exit code of a run whose solves finished but whose results could not be written (an error while processing
+#: or writing them, or result viewer files that could not be written): not exit 1, which says the model did not solve.
+EXIT_OUTPUT_FAILED = 3
+
 
 def _migrate_input_or_exit(input_db_url: str) -> None:
     """Migrate the input database for ``--migrate`` (once across parallel runs); exit 2 on a frozen database, 1 when it
@@ -1200,7 +1209,8 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                   output_subdir, write_methods, timing_recorder, t_total_start):
     """The run of one scenario after its run record has started: header, cascade, outputs, output-info DB.
 
-    Exits 1 (``sys.exit``) when the cascade fails; the caller records the run's end state.
+    Exits 1 (``sys.exit``) when the cascade fails, :data:`EXIT_OUTPUT_FAILED` when writing the results fails; the
+    caller records the run's end state.
     """
     input_db_url = args.input_db_url
     settings_db_url = args.settings_db_url
@@ -1340,6 +1350,14 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 # Every result was written; only result viewer files are missing (each logged at error level).
                 # The run goes on (output-info database, clean-up) and fails at its end.
                 viewer_failed = exc
+            except Exception as exc:
+                logging.error(
+                    "The solves finished, but writing the results failed: %s\nTraceback:\n%s",
+                    exc, traceback.format_exc(),
+                )
+                rec.finish("failed", exit_code=EXIT_OUTPUT_FAILED,
+                           error={"type": type(exc).__name__, "message": str(exc)})
+                sys.exit(EXIT_OUTPUT_FAILED)
             if 'parquet' not in write_methods:
                 rec.outputs_not_requested()
         timing_recorder.record('write_outputs', subphase='total',
@@ -1448,8 +1466,9 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
 
     if viewer_failed is not None:
         logging.error("%s", viewer_failed.summary)
-        rec.finish("failed", exit_code=1, error={"type": type(viewer_failed).__name__, "message": str(viewer_failed)})
-        sys.exit(1)
+        rec.finish("failed", exit_code=EXIT_OUTPUT_FAILED,
+                   error={"type": type(viewer_failed).__name__, "message": str(viewer_failed)})
+        sys.exit(EXIT_OUTPUT_FAILED)
 
 
 

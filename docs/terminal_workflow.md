@@ -259,7 +259,7 @@ flextool-run \
     --scenario-name base
 ```
 
-Return codes: `0` = success, `1` = infeasible or unbounded, `-1` = failure.
+Return codes: `0` = success, `1` = the run stopped before its results (an infeasible or unbounded model, or an error in the input or a solve), `2` = a frozen database (`--migrate`), `3` = the solves finished but writing the results failed (the log says "The solves finished, but writing the results failed" and the error), `-1` = another failure.
 
 ## `write_outputs.py` &mdash; output generation
 
@@ -857,9 +857,10 @@ foreach ($s in @("coal", "coal_co2_price", "coal_fuel_price_high")) {
 shells. In a database URL, use forward slashes also on Windows, for example
 `"sqlite:///C:/Users/me/flextool/input.sqlite"` (three slashes, then the drive).
 
-**Return codes.** `0` is success, `1` an infeasible or unbounded model, `-1` another failure (bash shows it as
-255). The loop goes on to the next scenario; each run's log is `_run.log` in its `output_parquet/<scenario>/`
-folder, next to `_run_status.json`.
+**Return codes.** `0` is success, `1` a run that stopped before its results (an infeasible or unbounded model, or
+an error in the input or a solve), `2` a frozen database (`--migrate`), `3` solves that finished but whose results
+could not be written, `-1` another failure (bash shows it as 255). The loop goes on to the next scenario; each
+run's log is `_run.log` in its `output_parquet/<scenario>/` folder, next to `_run_status.json`.
 
 **Runs at the same time.** The loop above runs one scenario after another. To start several at once (for example
 from several terminals), give each run its own `--work-folder` and about cores / runs `--threads` (see the

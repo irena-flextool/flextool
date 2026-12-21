@@ -3,8 +3,9 @@
 The result viewer's files (plot plans, dispatch metadata): a failure in one is collected, every other output is still
 written, and the run (or the scenario comparison) then fails with each collected failure at error level and a
 non-zero exit.  The results database: a table that cannot be converted stops the write before the database is
-touched.  ``output_raw/manifest.json``: a failure stops the run.  The command line run: a missing-file error while
-writing the outputs fails the run (before: "outputs skipped" and exit 0).
+touched.  ``output_raw/manifest.json``: a failure stops the run.  The command line run: a failure while writing the
+results after the solves finished (a missing file, result viewer files) ends it with exit code 3, not 1 (which says
+the model did not solve); a missing-file error there once gave "outputs skipped" and exit 0.
 
 One injected failure per site; ``base`` is solved once for the module.
 """
@@ -283,18 +284,19 @@ def test_the_run_command_fails_after_writing_the_results_when_a_plot_plan_fails(
         plan_mod.compute_plot_plans_for_result = _fail
     """).replace("\n", "\n        ")
     proc = _cli_run(test_db_url, tmp_path, inject)
-    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert proc.returncode == 3, proc.stdout + proc.stderr
     text = proc.stdout + proc.stderr
     assert "the plot plans of '" in text and "injected failure for" in text
     assert "result viewer file(s) could not be written" in text
     assert (tmp_path / "out" / "output_csv" / SCENARIO / "summary_solve.csv").is_file()
     status = _status(tmp_path)
-    assert status["state"] == "failed" and status["exit_code"] == 1
+    assert status["state"] == "failed" and status["exit_code"] == 3
     assert status["outputs"]["parquet_state"] == "written"
 
 
 def test_the_run_command_fails_on_a_missing_file_while_writing_the_outputs(test_db_url, tmp_path):
-    """Before: a warning, "outputs skipped" in the run record, exit 0."""
+    """Exit code 3 (the solves finished; the results could not be written).  Once: a warning, "outputs skipped" in
+    the run record, exit 0; then the uncaught error's exit 1, which says the model did not solve."""
     inject = textwrap.dedent("""
         import importlib
         wo = importlib.import_module("flextool.process_outputs.write_outputs")  # the package exports a function of that name
@@ -303,6 +305,9 @@ def test_the_run_command_fails_on_a_missing_file_while_writing_the_outputs(test_
         wo.post_process_results = _fail
     """).replace("\n", "\n        ")
     proc = _cli_run(test_db_url, tmp_path, inject)
-    assert proc.returncode != 0, proc.stdout + proc.stderr
-    assert "injected missing file" in proc.stdout + proc.stderr
-    assert _status(tmp_path)["state"] == "failed"
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    text = proc.stdout + proc.stderr
+    assert "The solves finished, but writing the results failed: injected missing file" in text
+    status = _status(tmp_path)
+    assert status["state"] == "failed" and status["exit_code"] == 3
+    assert status["error"] == {"type": "FileNotFoundError", "message": "injected missing file"}
