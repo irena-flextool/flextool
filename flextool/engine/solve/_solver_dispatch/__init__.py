@@ -87,6 +87,7 @@ from flextool.engine.solve._solver_dispatch._commercial_options import (
 )
 from flextool.engine.solve._solver_dispatch._run_checks import (
     check_run_solver_options,
+    check_run_solver_settings as check_run_solver_settings,
     check_run_solver_wrappers as check_run_solver_wrappers,
     local_solver_wrapper as local_solver_wrapper,
     reset_run_warnings as reset_run_warnings,

@@ -36,8 +36,10 @@ class FlexToolRunner:
         timing_recorder: "TimingRecorder | None" = None,
         run_options: "RunOptions | None" = None,
         timeset_warned: "set[tuple] | None" = None,
+        logger: "logging.Logger | None" = None,
     ):
-        logger = logging.getLogger(__name__)
+        # The logger of the configuration loads and the run checks (run_chain_from_db passes the run's).
+        logger = logger if logger is not None else logging.getLogger(__name__)
         # Resolve work_folder: default to cwd for backward compatibility
         resolved_work_folder = Path(work_folder) if work_folder is not None else Path.cwd()
         # delete highs.log from previous run
@@ -110,6 +112,10 @@ class FlexToolRunner:
             check_version(db=db, logger=logger)
             # Solve-level fields — delegated to SolveConfig
             solve = SolveConfig.load_from_db(db=db, logger=logger)
+            # The run's solver settings are checked before anything else of the run (the timeline included):
+            # an option a solver refuses stops the run before its first solve.
+            from flextool.engine.solve._solver_dispatch import check_run_solver_settings
+            check_run_solver_settings(solve, logger)
             # Timeline-level fields — delegated to TimelineConfig
             timeline = TimelineConfig.load_from_db(db=db, logger=logger)
 
@@ -121,7 +127,7 @@ class FlexToolRunner:
 
         # Assemble RunnerState — the single cross-cutting state container
         self.state = RunnerState(
-            paths=paths, solve=solve, timeline=timeline, logger=logger,
+            paths=paths, solve=solve, timeline=timeline, logger=logging.getLogger(__name__),
         )
         # The run's operator options (``None`` = read the environment when a reader needs them).
         self.state.run_options = run_options

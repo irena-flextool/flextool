@@ -183,6 +183,12 @@ def _drive_cascade(
     _drive_rec = get_phase_recorder()
     _drive_logger = state.logger
     runner = runner_factory()
+    # One SolveConfig / TimelineConfig per run: the solves FlexTool adds or renames during the run (realization
+    # solves, nested renames) are registered on the runner's, and the ``run()`` closure reads ``state.solve``.
+    if runner.state.solve is not state.solve or runner.state.timeline is not state.timeline:
+        raise FlexToolConfigError(
+            "run_orchestration: the runner's state must hold the cascade state's SolveConfig and TimelineConfig "
+            "(the same objects); run_chain_from_db builds both from one FlexToolRunner.")
     if _drive_rec is not None:
         _drive_rec.checkpoint(
             "flextool_runner_constructed", _drive_logger,
@@ -312,13 +318,12 @@ def _drive_cascade(
 
     # W4b — register the realization solve of every top-level stochastic
     # solve that needs one, BEFORE ``native_run_model`` expands the solve
-    # tree.  Dual in-memory registration onto the DRIVING config
-    # (``runner.state.solve``) and the cascade reader so an engine-added
-    # sibling takes the full override path.  No-op (and byte-parity) when
-    # no solve needs one.
+    # tree: on the run's SolveConfig and on the cascade reader, so an
+    # engine-added sibling takes the full override path.  No-op when no
+    # solve needs one.
     _spawn_realized_dispatch_siblings(
         runner.state.solve, cascade_db_reader, _drive_logger,
-        timeline_cfg=runner.state.timeline, cascade_solve_cfg=state.solve,
+        timeline_cfg=runner.state.timeline,
     )
 
     class _PolarHighCascadeSolver(SolverRunner):

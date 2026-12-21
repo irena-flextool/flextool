@@ -137,6 +137,18 @@ def local_solver_wrapper(solver: str):
         raise FlexToolUserError(f"{exc} No solve was started.") from exc
 
 
+def check_run_solver_settings(solve_cfg: Any, logger: logging.Logger | None = None) -> None:
+    """The checks of a run's solver settings before anything else of the run, on its ``SolveConfig`` (item 236 A3,
+    item 240 B1 / B2): a warning for each ``solver_precommand`` (never run), the ``solver_arguments`` of every
+    solve the run runs under its solver (a solve the model does not run is not checked: its options never reach a
+    solver), and this computer's wrapper of every commercial solver the run uses."""
+    warn_solver_precommands(solve_cfg.solver_settings.precommand, logger)
+    run_solves = solve_cfg.solves_in_run()
+    check_run_solver_options(solve_cfg.solver_settings, logger, solves=run_solves,
+                             shown_as=solve_cfg.database_solve_names())
+    check_run_solver_wrappers(solve_cfg.solver_settings, solves=run_solves)
+
+
 def check_run_solver_wrappers(solver_settings: Any, *, solves: "Iterable[str] | None" = None) -> None:
     """Check this computer's wrapper of every commercial solver the run's solves use, before the first solve, so
     an unusable wrapper stops the run before any model is written (item 240 B2).  *solves*: the solves the run

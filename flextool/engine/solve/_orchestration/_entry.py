@@ -556,14 +556,8 @@ def _run_chain_from_db(
     from flextool.engine.input._axis_enums import reset_global_axis_enums, set_global_axis_enums
     _axis_enums_token = set_global_axis_enums(cascade_input_provider.axis_enums)
     try:
-        # ``read_input`` timing row: the DB read, the input preparation and
-        # the run set-up (solve and timeline configuration, runner) up to the
-        # runner's construction, before ``preprocessing_global``.  The runner
-        # built in ``_runner_factory`` below makes the recorder that starts
-        # timings.csv afresh, so the row is recorded there, once the runner
-        # exists, and only by the first call.
+        # Start of the ``read_input`` timing row (recorded once the runner exists, below).
         _t_read_input_start = time.perf_counter()
-        _read_input_recorded = False
         write_workdir_inputs(
             db_url,
             scenario_name,
@@ -580,62 +574,33 @@ def _run_chain_from_db(
         _memrec.checkpoint("write_workdir_inputs_end", logger,
                            user_label="Input data prepared (after malloc_trim)")
 
-        # Construct the underlying FlexToolRunner — still needed to carry
-        # the cross-cutting ``RunnerState`` (timeline, solve config, handoff
-        # dict) into ``native_run_model``, which drives the per-solve
-        # preprocessing chain (``preprocessing_solve_time``,
-        # ``solve_writers``, ``handoff_writers``).  No write_input call.
-        def _runner_factory() -> "FlexToolRunner":
-            nonlocal _read_input_recorded
-            runner = FlexToolRunner(
-                input_db_url=db_url,
-                scenario_name=scenario_name,
-                flextool_dir=flextool_dir_resolved,
-                solver_config_dir=solver_config_dir_resolved,
-                work_folder=work_folder,
-                run_options=run_options,
-                timeset_warned=_timeset_warned,
-            )
-            runner.state.logger.setLevel(logging.ERROR)
-            _recorder = runner.state.timing_recorder
-            if _recorder is not None and not _read_input_recorded:
-                _read_input_recorded = True
-                _recorder.record(
-                    "read_input",
-                    seconds=time.perf_counter() - _t_read_input_start,
-                    t_start=_t_read_input_start,
-                )
-            return runner
-
-        # Build a minimal native RunnerState so callers can introspect
-        # state.handoffs after the run.  The real per-solve mutation happens
-        # on the underlying flextool runner's state (driven inside
-        # _drive_cascade); we mirror the handoffs dict back.
-        from flextool.engine.input._solve_config import SolveConfig
-        from flextool.engine.input._timeline import TimelineConfig
-
-        sc = SolveConfig.load_from_db_url(db_url, scenario_name, logger=logger)
-        # Item 236 A3: a solve's solver_precommand is never run; say so once per solve in this run.
-        from flextool.engine.solve._solver_dispatch import (
-            check_run_solver_options,
-            check_run_solver_wrappers,
-            warn_solver_precommands,
+        # The FlexToolRunner reads the run's SolveConfig and TimelineConfig (one DB open) and carries the
+        # ``RunnerState`` that ``native_run_model`` drives (timeline, solve config, handoff dict).  The cascade's
+        # outer state below holds the same two objects: one configuration for the run, so a solve FlexTool adds
+        # during the run (a realization solve, a renamed nested solve) is known to every reader of it.
+        runner = FlexToolRunner(
+            input_db_url=db_url,
+            scenario_name=scenario_name,
+            flextool_dir=flextool_dir_resolved,
+            solver_config_dir=solver_config_dir_resolved,
+            work_folder=work_folder,
+            run_options=run_options,
+            timeset_warned=_timeset_warned,
+            logger=logger,
         )
-        warn_solver_precommands(sc.solver_settings.precommand, logger)
-        # Item 240 B1: the solver_arguments of every solve the run runs, under its solver, before the first solve
-        # (a solve the model does not run is not checked: its options never reach a solver; review b1 F7).
-        _run_solves = sc.solves_in_run()
-        check_run_solver_options(sc.solver_settings, logger, solves=_run_solves, shown_as=sc.database_solve_names())
-        # Item 240 B2: this computer's wrapper of every commercial solver the run uses.
-        check_run_solver_wrappers(sc.solver_settings, solves=_run_solves)
+        # ``read_input`` timing row: the DB read, the input preparation and the run set-up up to the runner's
+        # construction.  The runner makes the recorder that starts timings.csv afresh, so the row is recorded here.
+        _recorder = runner.state.timing_recorder
+        if _recorder is not None:
+            _recorder.record(
+                "read_input",
+                seconds=time.perf_counter() - _t_read_input_start,
+                t_start=_t_read_input_start,
+            )
+        sc = runner.state.solve
+        tc = runner.state.timeline
         _memrec.checkpoint("solve_config_loaded", logger,
-                           user_label="SolveConfig loaded (from DB)")
-        tc = TimelineConfig.load_from_db_url(db_url, scenario_name, logger=logger)
-        tc.create_assumptive_parts(sc)
-        tc.validate_timeset_blocks(sc, _timeset_warned)
-        tc.create_timeline_from_timestep_duration(sc)
-        _memrec.checkpoint("timeline_constructed", logger,
-                           user_label="TimelineConfig constructed (from DB)")
+                           user_label="SolveConfig and TimelineConfig loaded (from DB)")
 
         state = RunnerState(
             # The solver option files MUST be carried here: this is the state the
@@ -670,7 +635,7 @@ def _run_chain_from_db(
         state.run_options = run_options
 
         return run_orchestration(
-            state, work_folder, runner_factory=_runner_factory,
+            state, work_folder, runner_factory=lambda: runner,
             db_url=db_url, scenario_name=scenario_name, warm=warm,
             keep_solutions=keep_solutions, csv_dump=csv_dump,
         )

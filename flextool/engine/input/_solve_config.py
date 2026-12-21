@@ -835,9 +835,8 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         The engine adds no realization solve to a rolling solve: each roll of a rolling ``within_solve`` solve is its
         own realization roll (``_realization_tail``).
 
-        Applied to the driving ``runner.state.solve`` (:meth:`spawn_realized_dispatch_sibling`) and to the outer
-        cascade ``state.solve``, where the ``run()`` closure reads each solve's solver and scaling
-        (``_orchestration._guards._spawn_realized_dispatch_siblings``): the sibling runs on its parent's solver,
+        Applied through :meth:`spawn_realized_dispatch_sibling` to the run's one SolveConfig, where the ``run()``
+        closure also reads each solve's solver and scaling: the sibling runs on its parent's solver,
         ``solver_arguments``, ``solver_mip_gap`` and ``scaling``."""
         # Only the committed periods: a look-ahead period dispatched with the realized data would let the committed
         # periods' operation (storage) use information the stochastic solve did not have (item 255).  The
