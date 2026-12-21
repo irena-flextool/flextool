@@ -43,11 +43,14 @@ or forecast):
   the first to the second period (the retirement causes take "the period before");
 * split_cycle / split_blocks: the rolling stochastic week (``rk_storage_cycle`` / ``rk_blocks`` of
   ``lp_snapshot``): realization rolls split ``period1`` into the jump and one tail per forecast, the storage
-  cycles within the period's part per path (the seam end d*).
+  cycles within the period's part per path (the seam end d*);
+* no_profile: the shipped ``howto_demand`` model, scenario ``basic`` (demand served by a coal unit, three periods
+  of a three-week timeset), which has no ``profile`` entity: the output side then builds its profile frame from
+  the solve's time steps instead of pivoting a parameter.
 
 The output tables (``test_output_tables_invariant_under_label_order``): every CSV result table of the unpadded run
 equals the padded run's, row for row and cell for cell, after renaming (rows in the run's period and step order,
-not by name).  Cases retire, rolling and fan_forward; not the nested case, whose LPs are equal but whose battery
+not by name).  Cases retire, rolling, fan_forward and no_profile; not the nested case, whose LPs are equal but whose battery
 dispatch has equal-cost alternatives that the solver picks by row order (same objective, other flows).
 """
 from __future__ import annotations
@@ -107,6 +110,33 @@ def _rp_fan(data: dict) -> dict:
                                ["group", "rp_stoch_g", "include_stochastics", "yes"],
                                ["storage", "lh2_B", "storage_start_end_method", "fix_nothing"]]
                        + [["storage", n, "storage_binding_method", m] for n, m in cs._RP_METHODS_MIX.items()])
+
+
+def _howto_demand_basic(data: dict) -> dict:
+    """``tests.json``'s schema with the data of the shipped ``howto_demand`` model's scenario ``basic`` (both at the
+    same data version): its periods ``p1, p2, p3`` renamed ``p2020, p2025, p2030`` (relabelled below) and its values
+    packed as the fixtures pack them.  No ``profile`` entity."""
+    from flextool._resources import package_data_path
+
+    demand = json.loads(package_data_path("schemas/canonical_databases/howto_demand.json").read_text(encoding="utf-8"))
+    assert demand["metadata"] == data["metadata"]
+    assert not any(e[0] == "profile" for e in demand["entities"])
+    keep = {"start", "coal"}
+    periods = {'"p1"': '"p2020"', '"p2"': '"p2025"', '"p3"': '"p2030"'}
+
+    def pack(text: str) -> str:
+        text = re.sub(r'"p[123]"', lambda m: periods[m.group()], text)
+        return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+    data = dict(data)
+    data["entities"] = demand["entities"]
+    data["entity_alternatives"] = [r for r in demand["entity_alternatives"] if r[2] in keep]
+    data["alternatives"] = [r for r in demand["alternatives"] if r[0] in keep]
+    data["scenarios"] = [r for r in demand["scenarios"] if r[0] == "basic"]
+    data["scenario_alternatives"] = [r for r in demand["scenario_alternatives"] if r[0] == "basic"]
+    data["parameter_values"] = [[cls, ent, par, [pack(text), kind], alt]
+                                for cls, ent, par, (text, kind), alt in demand["parameter_values"] if alt in keep]
+    return data
 
 
 def _chain(scenario: str) -> list[str]:
@@ -174,6 +204,7 @@ CASES = {
     "rp_fan": ("lh2_three_region_rp_invest.json", _rp_fan),
     "split_cycle": ("stochastics.json", _patch("rk_storage_cycle")),
     "split_blocks": ("stochastics.json", _patch("rk_blocks")),
+    "no_profile": ("tests.json", _howto_demand_basic),
 }
 
 
@@ -301,12 +332,15 @@ def _cells(path: Path, rename: bool) -> list[list[str]]:
 _NOT_RESULTS = {"timings.csv"}
 
 
-@pytest.mark.parametrize("case", ["retire", "rolling", "fan_forward"])
+@pytest.mark.parametrize("case", ["retire", "rolling", "fan_forward", "no_profile"])
 def test_output_tables_invariant_under_label_order(tmp_path, case):
     """Every CSV result table of the unpadded run equals the padded run's, row for row, after renaming.  In the
     ``retire`` case ``coal_plant``'s ``existing`` falls 500 → 400 MW from the first to the second period, so the
     second period has 100 MW of end of life (results.md: total[d] − total[d⁻] = invested − end_of_life −
-    economic); before, the unpadded run took "the period before p10" by name and reported none."""
+    economic); before, the unpadded run took "the period before p10" by name and reported none.  In the
+    ``no_profile`` case the unpadded run's output processing stopped ("Join on level between two MultiIndex objects
+    is ambiguous"): its profile frame (no profile entity) was in time order and its availability frame in text
+    order."""
     padded = _outputs(case, False, tmp_path / "padded")
     unpadded = _outputs(case, True, tmp_path / "unpadded")
     if case == "retire":

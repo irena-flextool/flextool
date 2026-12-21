@@ -333,7 +333,7 @@ def _node_state_start(flex_data: "FlexData", solution: "Solution", *, solve_name
     if start is None or start.height == 0:
         return _empty_pdtX_per_entity(flex_data=flex_data, solve_name=solve_name, col_name="node")
     return wide_per_entity(with_solve_column(start, solve_name), row_dims=("solve", "d", "t"), col_dim="n",
-                           row_names=("solve", "period", "time"), col_name="node")
+                           dt=flex_data.dt, row_names=("solve", "period", "time"), col_name="node")
 
 
 def read_parameters(
@@ -540,7 +540,7 @@ def read_parameters(
     # unset (same default _commodity_unitsize_param applies in the LP).
     p.ladder_price_ann = _pdX_multi_col(
         flex_data.p_ladder_ann_price, solve_name=solve_name,
-        col_dims=("c", "i"), col_names=("commodity", "tier"),
+        col_dims=("c", "i"), col_names=("commodity", "tier"), flex_data=flex_data,
     )
     _cum_price = getattr(flex_data, "p_ladder_cum_price", None)
     p.ladder_price_cum = (
@@ -694,7 +694,7 @@ def read_parameters(
     for attr, col in (("process_piecewise_input_dt", "input"), ("process_piecewise_excess_dt", "excess")):
         setattr(p, attr, _pdt_long_multi_col(
             None if pw is None else pw.select("p", "d", "t", pl.col(col).alias("value")),
-            solve_name=solve_name, col_dims=("p",), col_names=("process",)))
+            solve_name=solve_name, col_dims=("p",), col_names=("process",), flex_data=flex_data))
 
     # process_startup_cost — (solve, period) × process.
     p.process_startup_cost = _pdX_per_entity(
@@ -706,14 +706,14 @@ def read_parameters(
     # takes from its start-up input node (unit__inputNode.startup_input_method / startup_energy).
     p.process_node_startup_energy = _pdX_multi_col(
         getattr(flex_data, "p_startup_energy", None), solve_name=solve_name,
-        col_dims=("p", "n"), col_names=("process", "node"),
+        col_dims=("p", "n"), col_names=("process", "node"), flex_data=flex_data,
     )
 
     # process_ramp_cost — (solve, period) × (process, source, sink): the ramp cost of each arc (CUR/MW of
     # change, p_ramp_cost_arc), constant over the periods.
     p.process_ramp_cost = _pdX_multi_col(
         _ramp_cost_by_period(flex_data), solve_name=solve_name,
-        col_dims=("p", "source", "sink"), col_names=("process", "source", "sink"),
+        col_dims=("p", "source", "sink"), col_names=("process", "source", "sink"), flex_data=flex_data,
     )
 
     # entity_fixed_cost — densified across the full entity universe (calc_costs prices the capacity of every

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import numpy as np
 import pandas as pd
 import polars as pl
 
@@ -77,11 +78,40 @@ def _to_pandas(frame_pl: "pl.DataFrame") -> pd.DataFrame:
     return frame_pl.to_pandas()
 
 
+def rows_in_dt_order(frame: pd.DataFrame, row_dims: Sequence[str], dt: "pl.DataFrame | None") -> pd.DataFrame:
+    """``frame`` with its rows in the solve's time order: by the position of ``(d, t)`` in ``dt`` when ``row_dims``
+    has ``d`` and ``t``, by the period's first position in ``dt`` when it has only ``d``.  Rows not in ``dt`` come
+    after, in their order in ``frame``; none are added or dropped.
+
+    A pandas pivot sorts its rows as text (``p10`` before ``p2``, ``t10`` before ``t9``), while the frames built
+    from ``dt`` (an empty Param's rows, the ``v.*`` results) follow the time order; two frames in different orders
+    cannot meet in ``level=`` arithmetic (pandas: "Join on level between two MultiIndex objects is ambiguous").
+    """
+    if dt is None or dt.height == 0 or "d" not in row_dims or len(frame.index) < 2:
+        return frame
+    d_at = list(row_dims).index("d")
+    if "t" in row_dims:
+        t_at = list(row_dims).index("t")
+        keys = dt.select(pl.col("d").cast(pl.Utf8), pl.col("t").cast(pl.Utf8)).unique(maintain_order=True)
+        order = pd.MultiIndex.from_arrays([keys["d"].to_list(), keys["t"].to_list()])
+        rows = pd.MultiIndex.from_arrays([frame.index.get_level_values(d_at).astype(str),
+                                          frame.index.get_level_values(t_at).astype(str)])
+    else:
+        order = pd.Index(dt.get_column("d").cast(pl.Utf8).unique(maintain_order=True).to_list())
+        rows = frame.index.get_level_values(d_at).astype(str)
+    position = order.get_indexer(rows)
+    position = np.where(position < 0, len(order), position)
+    if (np.diff(position) >= 0).all():
+        return frame
+    return frame.iloc[np.argsort(position, kind="stable")]
+
+
 def wide_per_entity(
     frame_pl: "pl.DataFrame",
     *,
     row_dims: Sequence[str],
     col_dim: str,
+    dt: "pl.DataFrame | None",
     value: str = "value",
     row_names: Sequence[str] | None = None,
     col_name: str | None = None,
@@ -97,6 +127,8 @@ def wide_per_entity(
         Dim columns that become the (multi-)row-index.
     col_dim : str
         Dim column that becomes the column header.
+    dt : polars.DataFrame or None
+        The solve's ``(d, t)`` (``flex_data.dt``): the rows follow its order (:func:`rows_in_dt_order`).
     value : str, default "value"
         Column carrying the numeric values.
     row_names : sequence of str, optional
@@ -108,7 +140,7 @@ def wide_per_entity(
         to the translated ``col_dim``.
     """
     pdf = _to_pandas(frame_pl)
-    pivoted = pdf.pivot(index=list(row_dims), columns=col_dim, values=value)
+    pivoted = rows_in_dt_order(pdf.pivot(index=list(row_dims), columns=col_dim, values=value), row_dims, dt)
     pivoted = pivoted.astype(float)
     if row_names is not None:
         pivoted.index.names = list(row_names)
@@ -123,18 +155,21 @@ def wide_multi_col(
     *,
     row_dims: Sequence[str],
     col_dims: Sequence[str],
+    dt: "pl.DataFrame | None",
     value: str = "value",
     row_names: Sequence[str] | None = None,
     col_names: Sequence[str] | None = None,
 ) -> pd.DataFrame:
     """Pivot a polars long-form frame to a wide-column pandas DataFrame
-    where the columns are a MultiIndex of ``col_dims``.
+    where the columns are a MultiIndex of ``col_dims``, the rows in the
+    order of ``dt`` (:func:`rows_in_dt_order`).
 
     Used for ``process_source_sink_varCost`` /
     ``reserve_upDown_group_reservation`` (column MultiIndex of 3 levels).
     """
     pdf = _to_pandas(frame_pl)
-    pivoted = pdf.pivot(index=list(row_dims), columns=list(col_dims), values=value)
+    pivoted = rows_in_dt_order(pdf.pivot(index=list(row_dims), columns=list(col_dims), values=value),
+                               row_dims, dt)
     pivoted = pivoted.astype(float)
     if row_names is not None:
         pivoted.index.names = list(row_names)
@@ -278,6 +313,7 @@ def add_solve_to_pandas(df: "pd.DataFrame | pd.Series", solve_name: str) -> "pd.
 __all__ = [
     "DIM_NAMES",
     "long_dim",
+    "rows_in_dt_order",
     "wide_per_entity",
     "wide_multi_col",
     "series_with_index",
