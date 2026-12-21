@@ -3,7 +3,9 @@
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
 value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
 `invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
-the upgrade prints each storage it changed.  Without `invest_forced` values a database solves the same model.
+the upgrade prints each storage it changed.  Without `invest_forced` values a database solves the same model.  The
+upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node` and `group.transfer_method`
+(where they are the shipped text) to state the DC power-flow input checks below.
 
 ### Behaviour changes — read before upgrading
 - The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with `--save-memory`
@@ -34,15 +36,16 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   (only commodity nodes) is an error too; before, it was copied into every region.  A user constraint with flow,
   capacity or online terms in more than one region now holds: the Benders master holds the units and connections of
   its terms whole, and the constraint, and each region sees their flows at its nodes as imports and exports fixed by
-  the master (a constraint per time step ties every step's flows to the master and can need many iterations).  Before,
+  the master (a constraint per time step ties every step's flows to the master and can need many iterations: the
+  user constraint documentation recommends a period total or one constraint per region).  Before,
   each region held its part of the sum against the whole constant, a relaxation (a `less_than` over two regions gave
   a bound below half the optimum).  A user constraint with a node term (storage state, node capacity) in a region and
   another term elsewhere is an error.  The investment of a connection between regions is in the master only; before,
   each region it touches held a copy, and a minimum investment on it stopped the run with a region subproblem that
   was not optimal.
-- A storage with `invest_forced` (removed by data version 89, see above) now builds that capacity when its
-  `invest_method` has period limits: the upgrade writes the value to `invest_min_period` and `invest_max_period`,
-  so `invest_forced` 0 forbids investment in the period.  Before, the value had no effect.
+- A storage that had `invest_forced` (see the data version 89 note above) now builds that capacity when its
+  `invest_method` has period limits, and `invest_forced` 0 forbids investment in the period.  Before, the value had
+  no effect.
 - Time step and period names no longer need to sort as text in time order.  FlexTool takes the order of the
   timeline for steps and the order of the solve for periods everywhere it looked for a first, last or next step
   or period.  Before, step names without leading zeros (`t1` … `t48`, where `t10` sorts before `t9`) stopped every
@@ -163,6 +166,35 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   at most existing + 100 MW in 2025 although 200 MW could be built, and a dynamic or n-1 reserve shortfall was sized
   too small.
 
+### Fixes
+- Writing the results of a scenario with a `piecewise_linear` unit (a curve of two or more segments) that has a
+  `delay` no longer fails: the check of input used above the part-load curve (warning W-0531) stopped with a
+  polars error.  It now measures the delayed input at the step it arrives.
+- Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
+  of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended
+  on how the period names sort.
+- With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded
+  model, or one HiGHS stopped with an error, is reported by its cause ("is infeasible: no assignment of the
+  variables satisfies all constraints", ...) and its HiGHS status is in the run record, as without `--save-memory`.
+  Before, the run said that no solver diagnostics were available.
+- The `override_provider` hook of `run_chain_from_db` (programmatic only) now shadows `handoff/divest_cumulative`
+  and `handoff/fix_storage_quantity` as documented: a later solve took the previous solve's own values instead, and
+  a nested or rolling sub-solve read no `divest_cumulative` override at all.
+- A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the
+  ramp envelope and the group dispatch (slack and inflow lines).  Before, it was left out, and its period slack
+  table showed 0 where the model had used the slack.
+- With a commodity price ladder (`price_ladder_annual` / `price_ladder_cumulative`) the per-entity cost tables
+  carry the commodity cost, split over the units and connections by their net purchase from the node in the
+  period; before, the cost was in the system summary only.
+- The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
+- The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).
+- The `group_process` result table (the units and connections of each group) lists the groups' members.  Before,
+  it was always empty.
+- The solve summary's note on "Total cost (calculated) full horizon" says what the value is, the discounted total of
+  the operational, penalty, fee, investment and fixed costs.  Before, it called the value annualized.
+- The `--csv-dump` file `solve_data/p_online_dt_set.csv` lists its rows in the same order on every run.  Before, the
+  order of the units could change from one run to the next.
+
 ### Improvements
 - The legacy LP row scaling is removed from the code: since data version 56 (which removed `solve.use_row_scaling`)
   its node and group factors were 1 in every solve, so the model and the result values do not change.  The
@@ -190,29 +222,6 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   forecasts of its own start instead of going through every roll's forecasts.  At 4000 rolls this bookkeeping took
   about two minutes and the stochastic set-up half a minute; both now take about a second.  The model and the
   results do not change.
-
-### Fixes
-- Writing the results of a scenario with a `piecewise_linear` unit (a curve of two or more segments) that has a
-  `delay` no longer fails: the check of input used above the part-load curve (warning W-0531) stopped with a
-  polars error.  It now measures the delayed input at the step it arrives.
-- Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales
-  of a period without any).  Before, with some pandas versions, whether a period table showed `-0` or `0` depended
-  on how the period names sort.
-- With `--save-memory` (and on the other solves FlexTool hands to a HiGHS child process) an infeasible or unbounded
-  model, or one HiGHS stopped with an error, is reported by its cause ("is infeasible: no assignment of the
-  variables satisfies all constraints", ...) and its HiGHS status is in the run record, as without `--save-memory`.
-  Before, the run said that no solver diagnostics were available.
-- The `override_provider` hook of `run_chain_from_db` (programmatic only) now shadows `handoff/divest_cumulative`
-  and `handoff/fix_storage_quantity` as documented: a later solve took the previous solve's own values instead, and
-  a nested or rolling sub-solve read no `divest_cumulative` override at all.
-- A `balance_within_period` node is in the node balance tables (`node__dt`, `node__d`), its slack tables, the
-  ramp envelope and the group dispatch (slack and inflow lines).  Before, it was left out, and its period slack
-  table showed 0 where the model had used the slack.
-- With a commodity price ladder (`price_ladder_annual` / `price_ladder_cumulative`) the per-entity cost tables
-  carry the commodity cost, split over the units and connections by their net purchase from the node in the
-  period; before, the cost was in the system summary only.
-- The FlexTool GUI window shows its icon again; it is now also shown when FlexTool is installed with pip.
-- The check for time-series keys that are not time steps (W-0309) no longer misses an off-timeline key inside a period × time map written with `type` after its data (databases FlexTool and Spine Toolbox write were not affected).
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 
