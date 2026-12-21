@@ -1,4 +1,4 @@
-"""Tests for the color-template infrastructure (Chunk D).
+"""Tests for the color-template infrastructure.
 
 Covers:
 * ``load_color_template`` — missing file, valid file, caching.
@@ -406,7 +406,7 @@ class TestBuildSharedColorMap:
 
 
 # ---------------------------------------------------------------------------
-# Chunk E: cost color-template integration (through the plan pipeline)
+# Cost color-template integration (through the plan pipeline)
 # ---------------------------------------------------------------------------
 
 
@@ -417,7 +417,7 @@ class TestCostCategoryIntegration:
 
     This locks in the wiring between :class:`PlotConfig`,
     :func:`_compute_bar_plan`, and the real shipped YAML.  It's the
-    canonical regression test for Chunk E.
+    canonical regression test for the cost color template.
     """
 
     def setup_method(self) -> None:
@@ -534,7 +534,7 @@ class TestCostCategoryIntegration:
 
 
 # ---------------------------------------------------------------------------
-# Chunk F: node-flow color-template integration (through the plan pipeline)
+# Node-flow color-template integration (through the plan pipeline)
 # ---------------------------------------------------------------------------
 
 
@@ -545,8 +545,8 @@ class TestNodeFlowsCategoryIntegration:
     :func:`flextool.process_outputs.out_node.node_summary` and falls back
     to the palette for labels not in the template.
 
-    This locks in the wiring for Chunk F the same way
-    :class:`TestCostCategoryIntegration` locks in Chunk E.
+    This locks in the node-flow wiring the same way
+    :class:`TestCostCategoryIntegration` locks in the cost wiring.
     """
 
     def setup_method(self) -> None:
@@ -652,7 +652,7 @@ class TestNodeFlowsCategoryIntegration:
 
 
 # ---------------------------------------------------------------------------
-# Chunk G: flowGroup entity-class color-template integration
+# FlowGroup entity-class color-template integration
 # ---------------------------------------------------------------------------
 
 

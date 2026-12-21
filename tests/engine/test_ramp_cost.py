@@ -7,8 +7,7 @@ at a representative-block start; a continuation roll's first step ramps from the
 
 Fixtures: ``tests.json`` (coal_plant 500 MW, direct, coal_market -> west; west penalty_up 900 / penalty_down 800
 CUR/MWh, so serving the demand is always cheaper than 600 CUR of ramp cost and the coal flow follows the demand)
-plus override alternatives, built from JSON under the pytest tmp dir.  The expected values are hand-derived (design
-c3_ramp_cost_design.md §7, recomputed independently in its critique).
+plus override alternatives, built from JSON under the pytest tmp dir.  The expected values are hand-derived.
 """
 from __future__ import annotations
 

@@ -6,8 +6,7 @@ constraint cannot be met by any producer (there are none), so the
 ``vq_capacity_margin`` slack absorbs the entire shortfall and is priced
 at ``penalty_capacity_margin × inflation_op × 1000``
 (period-only, no step_duration / timestep_weight / period_share — see
-``audit/objective_audit.md`` §9.3 and ``flextool/engine/model/_group_slack.py``
-``objective_terms``).
+``flextool/engine/model/_group_slack.py`` ``objective_terms``).
 
 Topology
 --------
@@ -123,7 +122,7 @@ def expected_obj() -> float:
     obj_cap = vq_cap (=90) × penalty_cap (=1e6) × inflation_op (=1.0) × 1000
             = 9.0e10
     The × 1000 is the CUR/kW → CUR/MW unit conversion applied in
-    ``_group_slack.objective_terms`` (BUG A4 fix); mirrors
+    ``_group_slack.objective_terms``; mirrors
     ``flextool.process_outputs.calc_slacks.costPenalty_capacity_margin_d``
     ``.mul(1000.0)``.
 

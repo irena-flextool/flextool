@@ -1,4 +1,4 @@
-"""Project changes and the AI assistant's saved chats (P2 §11, §13.2 test 12; no display).
+"""Project changes and the AI assistant's saved chats (no display).
 
 A project rename moves its chats (the store gets the resolved paths; a failing store never stops the rename), a
 project deletion deletes them (a chat held by another process is kept and expires), and a rename while an
@@ -102,7 +102,7 @@ def test_deleting_a_project_deletes_its_chats_but_one_held_elsewhere(projects: P
 
 
 def test_a_locked_store_does_not_hold_the_rename(projects: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review G18, C7-n5: the rename runs on the Tk thread; moving the chats waits for the store's file locks
+    """The rename runs on the Tk thread; moving the chats waits for the store's file locks
     (another FlexTool window or terminal), so it runs on the project-hook thread.  Before, the rename itself waited
     for the store."""
     free = threading.Event()
@@ -151,7 +151,7 @@ def test_hooks_run_in_order(projects: Path, monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_a_project_made_again_keeps_the_chat_saved_after_its_deletion(projects: Path,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review G18 critique M2: a project deleted and made again under the same name shares the store's key.  The
+    """A project deleted and made again under the same name shares the store's key.  The
     queued deletion of the old chats runs before the new chat's worker touches the store, so it cannot delete the
     new chat."""
     from tests.assistant.gui_support.worker_rig import LOCAL, Rig, Tools, save_provider, say

@@ -129,7 +129,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     anchor_order: list[str] = []
     pbf: pl.DataFrame | None = None
     period_col, branch_col = "period", "branch"
-    # Path B Cat B: prefer ctx.period_branch (schema [d_anchor, b]); it is
+    # Prefer ctx.period_branch (schema [d_anchor, b]); it is
     # null-free (under axis Enums its loader raises on a label outside the
     # ``d_anchor`` / ``branch`` vocabulary).  Without a ctx frame, read the
     # provider/workdir CSV.
@@ -140,7 +140,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
             period_col, branch_col = "d_anchor", "b"
     if pbf is None and workdir is not None:
         pb_path = Path(workdir) / "solve_data" / "period__branch.csv"
-        if _provider_has_key(provider, pb_path):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, pb_path):  # seed-aware
             pbf = _provider_frame(provider, pb_path)
     if pbf is not None and pbf.height > 0:
         pb_rows = list(zip(pbf[period_col].to_list(),
@@ -166,7 +166,7 @@ def dtttdt_with_jump_from_source(source: "InputSource",
     if not time_branch_of and workdir is not None:
         sbtb_path = (Path(workdir) / "solve_data"
                      / "solve_branch__time_branch.csv")
-        if _provider_has_key(provider, sbtb_path):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, sbtb_path):  # seed-aware
             sbtb_df = _provider_frame(provider, sbtb_path)
             if (sbtb_df.height > 0
                     and "period" in sbtb_df.columns
@@ -225,12 +225,11 @@ def dtttdt_with_jump_from_source(source: "InputSource",
                 # first period, so link its first step to the nearest
                 # anchor STRICTLY BEFORE the copy's own anchor — the copy
                 # inherits the shared pre-reveal trunk end-state (two-stage
-                # storage-state non-anticipativity, Slice E design §5.2).
+                # storage-state non-anticipativity).
                 # FIRST-PERIOD fan: the copy's anchor IS the first period
                 # → empty range → wrap_period stays == period (self-wrap,
-                # byte-parity with the pre-Slice-E behaviour).  This mirror
-                # of ``make_step_jump`` is pinned by the Step-0.5 parity
-                # guard.
+                # as without a mid-horizon reveal).  This mirrors
+                # ``make_step_jump``.
                 p_anchor = branch_anchor.get(period)
                 anchor_steps = per_period.get(p_anchor) or [] if p_anchor is not None else []
                 if p_anchor in period_order and anchor_steps and anchor_steps[-1][1] < steps[0][1]:

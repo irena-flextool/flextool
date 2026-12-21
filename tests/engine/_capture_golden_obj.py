@@ -1,4 +1,4 @@
-"""Γ.4 — Capture per-fixture ``golden_obj.json`` files.
+"""Capture per-fixture ``golden_obj.json`` files.
 
 For each ``CAPTURE_TARGETS`` entry (fixture dir, JSON DB fixture, scenario) this script builds the
 DB from ``tests/fixtures/<json>`` (as the test session's DB fixtures do), runs the scenario's cascade
@@ -13,7 +13,7 @@ This is a one-shot script — invoke from the repo root::
 It is NOT a pytest test (the ``_`` prefix excludes it from collection).
 
 Re-running it overwrites existing golden files; use it only when
-intentionally re-pinning the parity oracle (e.g. after a Γ.5 fix
+intentionally re-pinning the parity oracle (e.g. after a fix
 that changes the LP).  Tests treat the JSON as immutable.
 """
 from __future__ import annotations

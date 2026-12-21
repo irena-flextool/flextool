@@ -17,7 +17,7 @@ Output CSVs:
   - ``p_inflation_factor_operations_yearly.csv``— inflation discount factor
   - ``f_d_k.csv``                               — ladder fraction
 
-Reuse note (Phase 2 sub-dispatch 3 brief):
+Reuse note:
 
 ``flextool.engine.preprocess.params._per_solve_sets.PerSolveAggregates`` already
 derives ``complete_period_share_of_year`` natively from
@@ -349,14 +349,12 @@ def emit_period_calculated_params(
     _emit_keyed(provider, "solve_data/p_inflation_factor_operations_yearly.csv",
                 ("period", "value"), ops_yearly)
 
-    # Phase 4.1a / 4.2-1g — read the cross-roll sim-hour accumulator from
+    # Read the cross-roll sim-hour accumulator from
     # the handoff translator's ``handoff/cum_sim_hours`` Provider key
     # (canonical schema ``[period, p_ladder_cum_sim_hours]``).  Empty /
     # missing handoff (first solve) collapses ``p_ladder_cum`` to {}
     # so ``f_d_k`` reduces to ``sum_step_dur / (share * 8760)``.  The
-    # legacy ``solve_data/ladder_cum_sim_hours`` CSV fallback was dropped
-    # in 4.2-1g — the translator pipeline always populates the handoff
-    # key now, so the fallback was dead in production.
+    # translator pipeline always populates the handoff key.
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
     p_ladder_cum: dict[str, float] = {}

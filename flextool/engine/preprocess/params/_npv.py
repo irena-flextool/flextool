@@ -1,9 +1,7 @@
-"""Cluster A — annual integration / NPV (Δ.5).
+"""Cluster A — annual integration / NPV.
 
 Lazy-polars port of flextool's NPV / lifetime-fixed-cost / inflation
-cascade.  Replaces the eager-Python implementation that previously lived
-in :mod:`._derived` (``ed_entity_annual_family_from_source`` plus
-its supporting per-(entity, period) lookup).
+cascade.
 
 The cluster is split by job.  This module holds the investment price (``ed_entity_annual_discounted``, the cohort
 prices, :func:`apply_invest_lumps`); ``_lifetime_inputs`` the per-entity inputs, ``_discount`` the discount factors
@@ -43,8 +41,7 @@ fixed costs of new and retired capacity come from the capacity of each cohort in
 Architecture
 ------------
 
-Per the user-locked decisions for derived clusters (audit handoff at
-Δ.5):
+Design rules of the derived clusters:
 
 1. **Lazy polars throughout.**  Helpers return ``pl.LazyFrame`` chains;
    the public entry points materialise via ``Param(...)`` at the

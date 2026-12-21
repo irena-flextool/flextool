@@ -1,4 +1,4 @@
-"""The min up / down rows are built only when ``minimum_time_method`` enables the time (C rev 3 §5, §10.3 T1-T4).
+"""The min up / down rows are built only when ``minimum_time_method`` enables the time (cases T1-T4).
 
 ``_process_min_time`` keeps a unit's ``min_uptime`` with ``minimum_time_method`` ``min_uptime`` / ``both``, its
 ``min_downtime`` with ``min_downtime`` / ``both``; an unset method is ``none``, which enables neither.  W-0231 names a
@@ -16,7 +16,7 @@ no start-up cost), 1 h steps.  A unit online at min load with no demand dumps 25
   t1 makes no start-up at t2; the rest (1 - a) starts at t2 and must stay on at t3 and t4: 212 500 · a +
   425 000 · (1 - a), least at a = 1: (1, 1, 0, 0).  Disabled: t1 online only costs: (0, 1, 0, 0).
 
-T3 (two-stage, C §10.3 U5 / S8) on ``stoch_t0_commit.json`` reshaped (wind removed; its market design ``stoch_rd``:
+T3 (two-stage) on ``stoch_t0_commit.json`` reshaped (wind removed; its market design ``stoch_rd``:
 the stochastic stage ``stoch_rd_uc`` fixes the units online of the group ``fix_in_uc``, the realization stage
 ``stoch_rd_dispatch``): one ``integer`` ``peaker`` in ``fix_in_uc`` (``existing`` 1, ``virtual_unitsize`` 100 MW, ``min_load 0.5``, 10 €/MWh, no investment), demand
 100 / 0 / 100 MW, penalty_up = penalty_down = 10 000 €/MWh, ``min_downtime 2``, ``both`` in ``base`` and ``none`` in
@@ -220,7 +220,7 @@ def test_t4_w0231_cases(schema_db_url: str, tmp_path: Path) -> None:
 
 
 def test_t4_a_none_default_is_no_default(schema_db_url: str, tmp_path: Path) -> None:
-    """A ``none`` definition default (U2) is not a deliberate switch-off: the unit is named (N3)."""
+    """A ``none`` definition default is not a deliberate switch-off: the unit is named."""
     got = _w0231(schema_db_url, tmp_path, {"u": LINEAR_DOWN}, method_default="none")
     assert list(got) == ["u"]
 

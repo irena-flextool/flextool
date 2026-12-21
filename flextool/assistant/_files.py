@@ -1,4 +1,4 @@
-"""The assistant's own files in the user config folder (P1 §10): where they are, how they are written and locked.
+"""The assistant's own files in the user config folder: where they are, how they are written and locked.
 
 Every file is UTF-8 JSON with LF line ends and a ``"format"`` number.  A file is never written in place: the text
 goes to a temp file ``<name>.<pid>-<start ms>.<random>.tmp`` next to it, which then replaces the file
@@ -20,7 +20,7 @@ find the same stale lock never both take it; a release removes its lock the same
 process reads cannot be deleted for that moment: such a call is retried for a bounded time (at most
 :data:`LOCK_TIMEOUT` plus 0.63 s in one operation); a lock that still cannot be removed is marked ``released``
 through the handle its token was checked on (every process then breaks it at once), and when even that write fails a
-background thread tries again for 30 seconds.  All times are UTC (P1-D11).
+background thread tries again for 30 seconds.  All times are UTC.
 
 Only the standard library is imported at module level (``platformdirs`` and ``psutil`` inside functions), so the
 agent connection's start-up purge stays cheap.

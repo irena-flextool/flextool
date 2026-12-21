@@ -1,6 +1,6 @@
-"""Phase 2 tests for :class:`SpineDbReader` cast-on-emit.
+"""Tests for :class:`SpineDbReader` cast-on-emit.
 
-The reader's constructor gains optional ``axis_enums`` + ``contract``
+The reader's constructor takes optional ``axis_enums`` + ``contract``
 kwargs.  When supplied, every frame returned by :meth:`entities`,
 :meth:`parameter`, :meth:`parameter_explicit` has its dim columns cast
 to the canonical :class:`pl.Enum` dtypes.
@@ -47,7 +47,7 @@ def contract() -> AxisContract:
 def axis_enums(TEST_A_LOT_DB: Path, contract: AxisContract) -> dict[str, pl.Enum]:
     """Build axis enums against an unscoped Backend.
 
-    The Phase-1 scenario-filter session-binding blocker means we open
+    The scenario-filter session-binding limitation means we open
     the Backend without a scenario for vocabulary discovery.  Enum
     vocabulary is the union across scenarios anyway — see the
     test_axis_enums module docstring.
@@ -67,7 +67,7 @@ def axis_enums(TEST_A_LOT_DB: Path, contract: AxisContract) -> dict[str, pl.Enum
 def test_spinedb_reader_returns_utf8_when_axis_enums_none(
     TEST_A_LOT_DB: Path,
 ) -> None:
-    """Pre-Phase-2 behaviour: constructed without ``axis_enums``, every
+    """Constructed without ``axis_enums``, every
     dim column is Utf8."""
     r = SpineDbReader(str(TEST_A_LOT_DB), "test_a_lot")
     frame = r.entities("node__profile")
@@ -99,7 +99,7 @@ def test_spinedb_reader_entities_returns_enum_when_axis_enums_supplied(
     frame = r.entities("node__profile")
     # ``node`` IS a column synonym for the ``n`` axis → cast.
     assert frame.schema["node"] == axis_enums["n"]
-    # ``profile`` IS a column synonym for the ``f`` axis → cast (Phase 4).
+    # ``profile`` IS a column synonym for the ``f`` axis → cast.
     assert frame.schema["profile"] == axis_enums["f"]
 
 

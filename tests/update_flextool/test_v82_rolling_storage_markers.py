@@ -89,7 +89,7 @@ def test_no_marker_without_rolling_or_nested_solves() -> None:
 
 
 def test_reference_start_marker_names_reference_nodes_without_fix_start() -> None:
-    """Part 7 (Phase 5): ``storage_reference_start`` names the storage nodes with use_reference_value and no
+    """Part 7: ``storage_reference_start`` names the storage nodes with use_reference_value and no
     fix_start (fix_end turns the reference off): they now start from the reference value instead of a free
     level."""
     with open_database_mapping("sqlite://", create=True) as db:

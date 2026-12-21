@@ -8,7 +8,7 @@ Each ``stream`` call takes the next item of the script: a :class:`Reply` (its te
 
 A request the script has no item for, or one whose history is not valid, is a fault of the test or of the session:
 it raises ``AssertionError`` and is also recorded in :data:`FAULTS`, which the assistant tests' autouse fixture
-checks at teardown — the session turns any exception into a failed answer (review G11, C5-3), so the raise alone
+checks at teardown — the session turns any exception into a failed answer, so the raise alone
 would pass unseen.
 """
 from __future__ import annotations

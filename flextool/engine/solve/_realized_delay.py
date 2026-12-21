@@ -1,5 +1,5 @@
 """The delayed units' realized input flows as a series of the realized timeline, and the inflow history a sub-solve
-reads from it (specs/release_4.8.0/realized_store/r5/spec.md, D4).
+reads from it.
 
 A delayed unit (``unit.delay``) takes its inputs some hours later (``preprocess/params/_derived/_delay``).  The flows
 a sub-solve realizes reach the steps of the sub-solves after it: each sub-solve writes, with its realized end

@@ -1,4 +1,4 @@
-"""The numbers list_runs gives about a run (Cycle 2, agent feedback 2026-11-09 items 1 and 2): its cost totals for a
+"""The numbers list_runs gives about a run: its cost totals for a
 scan across runs, and a one-call overview of one run (costs by category, capacity per entity, slacks).
 
 **Costs** come from ``costs_discounted_p_``: every cost category of the run (the investment-type ones by event:
@@ -7,13 +7,13 @@ all periods (the total ``calibrate._readers.read_total_system_cost`` uses; the r
 is not used, since rolling solves overlap and the record keeps a limited number of solves).  ``total_cost`` adds
 every category (``commodity_sales`` is negative), ``penalty_cost`` the categories whose name holds "penalty" (the
 slack penalties), and ``largest_cost`` is the category with the largest positive value; the overview's cost split
-lists the non-zero categories by signed value, largest first (critique m3).
+lists the non-zero categories by signed value, largest first.
 
 **Capacity** comes from ``unit_ / connection_ / storage_capacity_ed_p``, whose ``existing`` and ``total`` are amounts
-per period (a stock): they are never added up over periods (critique M4).  A row is ``[entity, existing in the
+per period (a stock): they are never added up over periods.  A row is ``[entity, existing in the
 first period, invested summed over the periods (filled cells only: an empty cell is a period with no investment
 decision), total in the last period]``, with ``divested`` (summed) and ``in_construction`` (last period) only when
-a listed entity has one.  No total over entities: units and storages of different carriers do not add up (C1-R1).
+a listed entity has one.  No total over entities: units and storages of different carriers do not add up.
 
 **Slacks**: for each penalised slack table (:data:`~flextool.assistant.results._slacks.SLACKS`) with a nonzero
 value (solver noise is exactly 0 in the results), its number of entries and its largest one ``[[entity levels], period, value]``; no sums
@@ -43,7 +43,7 @@ COST_UNIT_TEXT = "discounted, all periods ({table}); compare runs over the same 
 SCAN_COST_TEXT = "; largest_cost: [category, value] of the largest cost"
 SLACK_NOTE = "Each slack's entries: query_result on its table."
 NOT_USABLE = "not shown: the results of this run may not be used"
-#: The overview's cut, in this order, until it fits the result (critique M5): (cost categories: "all", "1%" (those
+#: The overview's cut, in this order, until it fits the result: (cost categories: "all", "1%" (those
 #: of at least 1 % of the costs) or a number (the largest of those of at least 1 %, so a step never shows a
 #: category an earlier one dropped); entities per capacity class; slacks).  ``None``: the level's cap.
 CUT_STEPS: tuple[tuple[Any, int | None, int | None], ...] = (
@@ -248,8 +248,7 @@ def overview_numbers(folder: Path, max_entities: int, max_chars: int, head: dict
             rows = costs.split()
             n = len(rows)
             if cost_mode != "all":
-                # A number of categories cuts the 1 % list, so no later step brings back a category under 1 %
-                # (Cycle 2 review m2).
+                # A number of categories cuts the 1 % list, so no later step brings back a category under 1 %.
                 scale = sum(abs(v) for _, v in costs.categories)
                 rows = [r for r in rows if abs(r[1]) >= 0.01 * scale]
                 if cost_mode != "1%":

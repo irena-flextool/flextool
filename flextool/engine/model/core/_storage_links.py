@@ -446,7 +446,7 @@ def _notice_nodes(change_id: str, nodes, b: "_Build | None" = None) -> None:
 
 def _warn_reference_below_start(b: _Build, nodes: set) -> None:
     """Warn about the nodes whose use_reference_value end lies below their start share while the solve can invest
-    in their storage in the period they start in (owner decision, Phase 5; before a configuration error): as for
+    in their storage in the period they start in (owner decision; before a configuration error): as for
     fix_start_end, the matching end stays, so storage built must return its start energy, which caps the
     investment.  One printed line per solve."""
     if not nodes:

@@ -1,4 +1,4 @@
-"""``co2_max_total`` needs a solve that sees every period of the model (D54).
+"""``co2_max_total`` needs a solve that sees every period of the model.
 
 ``co2_max_total`` is one limit over all the periods of the model.  A solve allots it by the share of the model's
 periods that it reaches (``horizon_fraction_reached``) and subtracts what earlier solves emitted.  A solve that does

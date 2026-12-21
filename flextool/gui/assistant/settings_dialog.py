@@ -1,4 +1,4 @@
-"""The AI assistant's settings dialog (P2 §8.4): provider, address, key, model, level, parallel questions, data
+"""The AI assistant's settings dialog: provider, address, key, model, level, parallel questions, data
 use and how long conversations are kept.
 
 ```
@@ -18,13 +18,13 @@ The dialog never asks a server, the keyring or the store on the Tk thread: the k
 model list (:meth:`Backend.list_models`, the backend closed afterwards), storing or forgetting a key and the save
 run on short daemon threads.  Their results come back through *post_to_main* (the main window's, or the dialog's
 own queue when none is given), each with the dialog's generation number, and are dropped when the dialog is closed
-or the provider or address changed since (critique m16).  The saved settings file is read once at open (P2-D2).
+or the provider or address changed since.  The saved settings file is read once at open.
 
-* **Level** (P3-O7, P3-O12): the list offers "Automatic (…)" and only the levels at or below the model's automatic
+* **Level**: the list offers "Automatic (…)" and only the levels at or below the model's automatic
   level (:func:`~flextool.assistant.tiers.resolve_tier`: its name or size, and the context FlexTool last saw it
   run with); for a model FlexTool does not recognise, the higher levels too, marked "(at your own risk)".  The
   lines below say why, and that the level may be lowered when no context is known yet.
-* **Free plan** (P3 §4.6), in the level's rows: "Automatic (on / off for this model)" — on only for an OpenRouter
+* **Free plan**, in the level's rows: "Automatic (on / off for this model)" — on only for an OpenRouter
   model whose name ends ``:free`` — then On and Off.  Saved with the rest (``free_tier``: null, true or false).
 * **Data use**: one check box per privacy setting the requests carry (unchecking one that is on by default asks
   first; "Keep on" checks it again), the settings only the account can change as a list (no links).
@@ -33,7 +33,7 @@ or the provider or address changed since (critique m16).  The saved settings fil
   and pacing, after the data notice when the route needs it; the button stops it meanwhile.  A refusal saying the
   model is not available to the account marks it in the saved model list (hidden from the default list, marked
   under "Show all models"); a later success removes the mark, and so do Refresh and a stored or forgotten key.
-* **Save** writes P1's ``settings.json`` (keeping keys this FlexTool does not know), then calls *on_saved()* —
+* **Save** writes the chat's ``settings.json`` (keeping keys this FlexTool does not know), then calls *on_saved()* —
   the chat window's :meth:`~flextool.gui.assistant.chat_window.ChatWindow.settings_changed`.  Cancel discards
   everything except a key already stored or forgotten.
 """
@@ -253,7 +253,7 @@ class AssistantSettingsDialog(_AssistantDialog):
         self.level_box.bind("<<ComboboxSelected>>", self._on_level_selected)
         self.level_reason = ttk.Label(level, text="", wraplength=self.wrap, justify="left")
         self.level_reason.pack(anchor="w", fill="x")
-        #: The level rows: the list, the reason and the free plan (P3 §5).
+        #: The level rows: the list, the reason and the free plan.
         self.level_frame = level
         free = ttk.Frame(level)
         free.pack(anchor="w", fill="x", pady=(lh // 3, 0))
@@ -929,7 +929,7 @@ class AssistantSettingsDialog(_AssistantDialog):
 
             self._run(run, "flextool-assistant-model-test")
 
-        # The chats' data notice, with its 500 ms accept guard (review G18, C7-n4): it records the same consent.
+        # The chats' data notice, with its 500 ms accept guard: it records the same consent.
         self.confirm = ConsentDialog(self, route.label, notice, indicator, None, answered)
 
     def _check(self, test: dict[str, Any]) -> None:
@@ -1041,7 +1041,7 @@ class AssistantSettingsDialog(_AssistantDialog):
         self._update_hint()
 
     def _update_hint(self) -> None:
-        """The probe's hint for this model, when one ran in this FlexTool (P1-O10)."""
+        """The probe's hint for this model, when one ran in this FlexTool."""
         from flextool.assistant import probes
 
         preset = self._preset
@@ -1051,7 +1051,7 @@ class AssistantSettingsDialog(_AssistantDialog):
         self.cpu_hint.configure(text=probes.PARTLY_ON_CPU if facts is not None and facts.partly_on_cpu else "")
 
     def _update_level(self) -> None:
-        """The level list of the model (P3 §3.3): "Automatic", then only the levels the model may be used at, from
+        """The level list of the model: "Automatic", then only the levels the model may be used at, from
         the facts FlexTool last found for it (the settings never ask a server) or its name alone."""
         from flextool.assistant import endpoint, probes, tiers
 
@@ -1111,7 +1111,7 @@ class AssistantSettingsDialog(_AssistantDialog):
     _FREE_VALUES: tuple[bool | None, ...] = (None, True, False)
 
     def _update_free_plan(self) -> None:
-        """The free plan's list: "Automatic (…)" says what automatic gives for the model shown (P3-O2)."""
+        """The free plan's list: "Automatic (…)" says what automatic gives for the model shown."""
         from flextool.assistant.budget import free_tier_on
 
         preset = self._preset

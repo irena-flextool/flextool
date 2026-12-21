@@ -3,7 +3,7 @@ parent-period-only stochastic 3d_map ``inflow``.
 
 Purpose
 -------
-Phase C, Fixture B.  Exercises Branch 2 (parent-period fold-in) of
+Exercises Branch 2 (parent-period fold-in) of
 ``write_pdtNodeInflow`` for a node that is NOT in any
 ``groupIncludeStochastics`` (so Branch 1 does not fire) but whose parent
 period (via ``period__branch``) has pbt rows.
@@ -69,9 +69,9 @@ Cell C — multi-ts (mutated): ``(downriver, period1_upper, t0001)`` (t_idx=0)
            = (0*10 + 0 + 1) + (1*10 + 0 + 1) = 1 + 11 = 12
 
 Cell D — Branch 1 priority sanity: ``(hydro_reservoir, period1, t)`` is
-covered by Branch 1 (already golden in Phase A test).  Branch 2 also
+covered by Branch 1 (already golden in the Branch 1 test).  Branch 2 also
 applies (``pe_for_d[period1] = [period1]``) but Branch 1 wins by priority.
-Not asserted here — Phase A test already covers it.
+Not asserted here — the Branch 1 test already covers it.
 
 Cell E — Note that for the realized period itself
 ``(downriver, period1, t0001)``, Branch 2 still fires because

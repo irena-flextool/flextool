@@ -1,4 +1,4 @@
-"""The storage plots (ST-2b, D10, D11, D38): the Storages group of the result viewer, "Cost by storage" in Costs,
+"""The storage plots: the Storages group of the result viewer, "Cost by storage" in Costs,
 W-0407 for a plot-settings file that names a removed node storage table, and the storage colour class.
 
 Expected values come from the spec (``specs/release_4.8.0/st2/spec.md``) and the shipped files, not from the
@@ -149,7 +149,7 @@ def test_a_removed_table_gets_one_w0407_naming_its_new_table(records) -> None:
 
     flat = flatten_new_format(_user_plots())
     flatten_new_format(_user_plots())
-    assert set(flat) == {"node_state_dt_e", "unit_capacity_ed_p"}   # the config itself is not rewritten (D11)
+    assert set(flat) == {"node_state_dt_e", "unit_capacity_ed_p"}   # the config itself is not rewritten
     lines = [m for m in records() if "W-0407" in m]
     assert len(lines) == 1, records()
     assert "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]

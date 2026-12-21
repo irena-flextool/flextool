@@ -1075,7 +1075,7 @@ def _compute_rp_period_frames(
 
 
 # Map from the basename keys produced by :func:`_compute_rp_frames`
-# to the canonical Provider keys (no ``.csv`` suffix, per the Phase 3b
+# to the canonical Provider keys (no ``.csv`` suffix, per the
 # convention in :mod:`flextool.engine.preprocess._provider_keys`).  Used by
 # both :func:`emit_rp_data` and :func:`emit_empty_rp_data` so the six
 # restored RP basenames + the two pre-existing ones land under the

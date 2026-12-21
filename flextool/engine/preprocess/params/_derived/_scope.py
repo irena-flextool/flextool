@@ -23,8 +23,8 @@ def _recourse_invest_active(
 ) -> bool:
     """True iff ``solve_data/stochastic_invest_method.csv`` == ``'recourse'``.
 
-    Slice D's single gate.  False when the CSV is absent (deterministic /
-    flag-off / pre-Slice-D dumps) — the byte-parity-safe default.
+    The single gate of recourse investment.  False when the CSV is absent
+    (deterministic / flag-off dumps) — the byte-parity-safe default.
 
     Provider-only read (canonical key), matching every other reader in
     this module (``_build_recourse_anchor_pairs`` et al.) and the post-
@@ -104,8 +104,8 @@ def _read_active_solve(workdir: Path, *, provider) -> str | None:
     """
     if provider is None:
         raise ValueError(
-            "_read_active_solve requires a FlexDataProvider; the disk-"
-            "fallback arm was removed in Step 2.5."
+            "_read_active_solve requires a FlexDataProvider; there is no "
+            "disk fallback."
         )
     p = Path(workdir) / "solve_data" / "solve_current.csv"
     if not provider.has(_provider_key(p)):
@@ -122,7 +122,7 @@ def _solve_in_spine(source: "InputSource",
     """Return True iff ``active_solve`` appears as a row in Spine's
     ``solve`` entity class.
 
-    Δ.18 — synthetic per-sub-solve names (e.g. ``invest_5weeks_p2020``
+    Synthetic per-sub-solve names (e.g. ``invest_5weeks_p2020``
     for nested-multi-invest fixtures) don't exist in Spine; the per-solve
     override chain (``apply_derived_a`` etc.) returns None for every
     helper that takes ``active_solve`` as a key.  Detecting this upfront

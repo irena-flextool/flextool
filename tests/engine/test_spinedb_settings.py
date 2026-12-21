@@ -132,7 +132,7 @@ def _resolve_results_url(settings_url, write_methods=None, results_db_url=None):
     "SQLite:///relative/results.sqlite",
 ])
 def test_settings_results_db_url_sqlite_any_drive_accepted(tmp_path, results_url):
-    """A ``sqlite:`` results URL from the settings DB is used whatever the drive (item 230 D3)."""
+    """A ``sqlite:`` results URL from the settings DB is used whatever the drive (item 230)."""
     url = _build_settings_db(tmp_path, {"spinedb": True}, results_db_url=results_url)
     methods, resolved_url = _resolve_results_url(url)
     assert "spinedb" in methods
@@ -205,7 +205,7 @@ def test_settings_results_db_server_url_ignored_without_spinedb(tmp_path, caplog
 
 
 def test_cli_results_db_server_url_accepted(tmp_path):
-    """The command line's server URL wins over the settings DB's and is used (D3: servers from the CLI only)."""
+    """The command line's server URL wins over the settings DB's and is used (servers from the CLI only)."""
     url = _build_settings_db(tmp_path, {"spinedb": True}, results_db_url="http://host/db")
     methods, resolved_url = _resolve_results_url(url, results_db_url="postgresql://host/results")
     assert "spinedb" in methods

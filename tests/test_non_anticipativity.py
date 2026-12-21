@@ -50,8 +50,7 @@ def stochastic_run_workdir(
     """Run the 2_day_stochastic_dispatch scenario once for the module."""
     workdir = tmp_path_factory.mktemp("non_anticipativity_run")
     os.chdir(workdir)
-    # Δ.22: SolverRunner.run was deleted; the native cascade
-    # (run_chain_from_db) is the in-process replacement.
+    # Runs the native cascade (run_chain_from_db) in process.
     # csv_dump=True snapshots solve_data/ (period__branch.csv,
     # pdtProfile.csv, etc.) so the assertions read unchanged.
     # keep_solutions=True retains flex_data_provider so we can dump

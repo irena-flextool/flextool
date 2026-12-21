@@ -19,7 +19,6 @@ from flextool.engine.model import _reserve_market
 from flextool.engine.model import _delay
 from flextool.engine.model import _dc_power_flow
 from flextool.engine.model import _commodity_ladder
-# substrate retained for Path B — see handoff
 from flextool.engine.input._axis_enums import cast_flexdata_axes, rename_to_axis, set_global_axis_enums
 from flextool.engine.input._param_shapes import (
     activate_stochastic_time_source,
@@ -171,12 +170,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
     vocabulary is built from a ``tests.sqlite`` (or any other file) found there.  Axis Enums are active only when
     ``provider.axis_enums`` is set.
 
-    Δ.11 — ``handoff`` (in-memory :class:`SolveHandoff`) overlay
-    ------------------------------------------------------------
+    ``handoff`` (in-memory :class:`SolveHandoff`) overlay
+    -----------------------------------------------------
 
     When ``handoff`` is supplied, the loader populates the five
-    handoff-derived FlexData fields directly during the build (replacing
-    the previous post-load :func:`apply_handoff` call):
+    handoff-derived FlexData fields directly during the build:
 
       * ``p_entity_previously_invested_capacity`` / ``p_entity_invested`` ← the frames the solve emitted from
         ``realized_cohort`` (``_chain_params.emit_existing_capacity``).
@@ -240,7 +238,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: provider seeded",
         )
 
-    # Δ.12a — build the per-solve typed state (``SolveContext``, read
+    # Build the per-solve typed state (``SolveContext``, read
     # from the provider) up front so the apply_derived_* passes consume
     # its fields.  ``None`` when no workdir is known (handoff-only callers).
     ctx = None
@@ -265,9 +263,8 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: SolveContext ready",
         )
 
-    # ── Phase 4 — axis enum vocabulary activation ────────────────────
+    # ── Axis enum vocabulary activation ──────────────────────────────
     # Enum activation follows the provider only (``provider.axis_enums``; production leaves it None).
-    # See ``specs/enum_dtype_refactor_plan.md §Phase 4``.
     axis_enums: "dict[str, pl.Enum] | None" = getattr(
         provider, "axis_enums", None,
     )
@@ -278,17 +275,13 @@ def load_flextool(source: "Path | str | FlexInputSource",
             user_label="load_flextool: axis_enums built",
         )
 
-    # Phase 4.6 — flip the cascade-wide global on.  Every cascade module
+    # Flip the cascade-wide global on.  Every cascade module
     # that uses ``rename_to_axis`` / ``alias_to_axis`` / ``lit_axis`` /
     # ``schema_dtype`` / ``cast_dim`` picks up the Enum dtypes for the
     # duration of this load.  The ``finally`` block at the end of the
     # try below resets to ``None`` so concurrent / nested loads see a
     # clean slate.
     #
-    # The cross-axis alias sweep landed in clusters 4.0-4.5b + the
-    # 4.6 fix-up commit (canonical self-references + ``time``/``d_h``
-    # synonyms); the cross-Enum value comparisons that the activation
-    # would otherwise expose were fixed in this dispatch's Step 2.
     # Set unconditionally: a Utf8 load (``axis_enums is None``) must not run
     # under the vocabulary an earlier axis-Enum load in this process left live.
     set_global_axis_enums(axis_enums)
@@ -343,13 +336,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         _load_mem("load_flextool_start", "load_flextool start")
 
-        # Δ.2: build the per-solve BlockLayout once from flextool's
-        # solve_data/ block CSVs (still produced by flextool's
+        # Build the per-solve BlockLayout once from flextool's
+        # solve_data/ block frames (produced by flextool's
         # ``write_block_data_for_solve``).  Downstream block-aware helpers
-        # consume the in-memory frames instead of re-reading the same CSVs
-        # at each call site.  When the orchestrator transitions to building
-        # ``BlockLayout`` natively (Δ.3+), this load_from_solve_data call
-        # becomes a no-op or is replaced by passing the live layout in.
+        # consume the in-memory frames instead of re-reading the same frames
+        # at each call site.
         block_layout = BlockLayout.load_from_solve_data(sd, provider=provider)
 
         dt, step_dur, tsw, infl, psh = _load_time(sd, provider=provider)
@@ -516,20 +507,20 @@ def load_flextool(source: "Path | str | FlexInputSource",
                                          provider=provider)
 
         # ─── DC power flow data ──────────────────────────────────────────────
-        # Step 2.5-F Phase B: Provider holds the four DC PF frames
+        # Provider holds the four DC PF frames
         # under input/<key>; disk arm is reserved for off-cascade
         # fixture loaders without a Provider.
         dc_pf_data = _dc_power_flow.load_data(inp_dir=inp, provider=provider)
 
         # ─── Commodity price ladder data ─────────────────────────────────────
-        # Step 2.5-F Phases D + E: Provider carries the two ladder
+        # Provider carries the two ladder
         # ``input/commodity_ladder_*`` frames; disk arm reserved for
         # off-cascade fixture loaders.
         ladder_data = _commodity_ladder.load_data(
             inp_dir=inp, sd_dir=sd, provider=provider,
         )
 
-        # ─── Multi-branch stochastic data (A6) ───────────────────────────────
+        # ─── Multi-branch stochastic data ────────────────────────────────────
         stoch_data = _load_stochastics(inp=inp, sd=sd, provider=provider)
         _load_mem("load_stochastics_end",
                   "load_flextool: stochastics + remaining CSV loaders done")
@@ -669,7 +660,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         )
         _loadflex_prof("after_flexdata_ctor")
 
-        # Gap F final — handoff-path auxiliaries: surface the three CSVs
+        # Handoff-path auxiliaries: surface the three CSVs
         # that ``build_handoff_from_solution`` would otherwise re-read.
         # Each is lenient: file missing or empty → field stays ``None``
         # and the handoff extractor's disk fallback kicks in.
@@ -713,20 +704,14 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 provider=provider)
         flex_data.node__storage_nested_method = nsm
 
-        # Δ.3/Δ.4 — DB-direct construction.  Replaces the previous 3-pass
-        # override layering (CSV → first_wave_overrides → projection_overrides
-        # → derived_overrides_a..g).  Δ.3 collapsed the dict-overlay
-        # round-trip into linear ``apply_*`` mutations; Δ.4 deleted the nine
-        # deprecated wrapper aliases.  Each FlexData field that has a
-        # DB-direct helper is now built by exactly one helper that mutates
+        # DB-direct construction.  Each FlexData field that has a
+        # DB-direct helper is built by exactly one helper that mutates
         # ``flex_data`` directly — no dict-overlay round-trip, no "override"
-        # semantics.  See progress.md (Δ.3 / Δ.4 close stanzas).
+        # semantics.
         #
-        # NOTE: the CSV path above still populates every field as the
-        # initial seed.  In Δ.5+, when every FlexData field has a DB-direct
-        # helper, the CSV path will retire and these apply_* calls become
-        # the primary loader.
-        # Δ.12a — ctx (the provider-backed ``SolveContext``) was built at
+        # NOTE: the provider-frame path above populates every field as the
+        # initial seed.
+        # ctx (the provider-backed ``SolveContext``) was built at
         # the top of ``load_flextool`` and is threaded into apply_derived_*.
         # We deliberately DEFER the FlexData → Enum sweep until AFTER
         # ``_apply_db_overrides`` (the derived-cascade).  The cascade
@@ -844,8 +829,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
                 flex_data.dt, flex_data.p_step_duration, flex_data.p_period_share)
 
         # The delay's time shift over this sub-solve's steps and the inflow its delayed units realized before it
-        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known (D2 of
-        # specs/release_4.8.0/realized_store/r5/spec.md).
+        # (handoff/delay_history, solve._realized_delay), now that the window fractions are known.
         if getattr(flex_data, "p_process_delay_weight", None) is not None:
             from flextool.engine.preprocess import _provider_keys as _dk
             from flextool.engine.preprocess._provider_translators import read_handoff_frame
@@ -889,11 +873,11 @@ def load_flextool(source: "Path | str | FlexInputSource",
 
         _warn_fractional_integer_unit_counts(flex_data, db_reader)
 
-        # use_reference_value without fix_start: the start comes from the reference value (owner decision, Phase 5).
+        # use_reference_value without fix_start: the start comes from the reference value.
         _reference_start_as_fix_start(flex_data)
         _holding_owns_its_ends(flex_data)
 
-        # Phase 4.6 — end-of-load FlexData → Enum sweep.  With the global
+        # End-of-load FlexData → Enum sweep.  With the global
         # flipped on above, the cascade emits Enum-typed dim columns
         # throughout, but ad-hoc CSV-fallback paths inside the cascade
         # can still produce Utf8 dim columns.  Sweep the FlexData
@@ -977,8 +961,7 @@ def reference_start_shares(flex_data: "FlexData") -> dict:
 
 
 def _reference_start_as_fix_start(flex_data: "FlexData") -> None:
-    """A use_reference_value storage node without fix_start starts from the reference value at its first step (owner
-    decision, Phase 5; before, its start was free and only the matching end bounded it): it joins
+    """A use_reference_value storage node without fix_start starts from the reference value at its first step: it joins
     ``storage_fix_start`` with that share as ``p_state_start``, so every fix_start rule applies to it (the start pin,
     the matching end of storage the solve can invest in).  A node with its own fix_start keeps it
     (``model.core._prepare._check_storage_accounting`` warns where the two differ)."""

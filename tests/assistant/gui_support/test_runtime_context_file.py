@@ -1,4 +1,4 @@
-"""The runtime context file and the live ``get_gui_context`` of an AI agent (P2 §13.1 test 2, §6.4, §6.5).
+"""The runtime context file and the live ``get_gui_context`` of an AI agent.
 
 A writer's file round-trips (UTF-8 with non-ASCII kept, LF, no absolute path); of two windows' files (two
 processes) the reader takes the window in use (focus, then the latest change; files without those by the newest
@@ -141,7 +141,7 @@ def test_the_newest_live_file_wins_and_gone_or_stale_ones_are_ignored(project):
         assert read_runtime_context(project, now=now)[0]["results_checked"][0]["folder"] == "other_1"
         set_written_at(other.path, now - timedelta(seconds=121))
         set_written_at(mine.path, now - timedelta(seconds=121))
-        # Both processes live but their files stale: open, not answering (review G18 critique m4).
+        # Both processes live but their files stale: open, not answering.
         assert read_runtime_context(project, now=now) == (None, "running")
         assert read_runtime_context(project.parent, now=now) == (None, "not running")    # another project
         assert cleanup() == 1
@@ -233,7 +233,7 @@ def folder_of(context: dict | None) -> str | None:
 
 
 def test_the_window_in_use_wins_over_a_later_heartbeat(project):
-    """Review G18, C3-m5 and critique m3: A's selections changed at 10:00:00, B only heartbeated at 10:00:30 —
+    """A's selections changed at 10:00:00, B only heartbeated at 10:00:30 —
     A is the window in use (before: B, the newest write).  Then B gains the focus at 10:00:35: B."""
     clock_a, clock_b = Clock(T0 - timedelta(seconds=30)), Clock(T0 - timedelta(seconds=60))
     a = RuntimeContextWriter(project, project.name, heartbeat_s=3600, clock=clock_a)
@@ -267,7 +267,7 @@ def test_the_window_in_use_wins_over_a_later_heartbeat(project):
 
 
 def test_a_window_whose_poll_stops_is_not_heartbeated(project):
-    """Review G18, C3-m5: the heartbeat writes only when the window's poll ticked since the last write, so a hung
+    """The heartbeat writes only when the window's poll ticked since the last write, so a hung
     Tk thread's file goes stale (before: the writer's own thread kept it fresh)."""
     writer = RuntimeContextWriter(project, project.name, heartbeat_s=0.05)
     writer.start()
@@ -284,7 +284,7 @@ def test_a_window_whose_poll_stops_is_not_heartbeated(project):
 
 
 def test_a_stale_file_of_a_live_window_says_busy_to_the_agent(project, capsys):
-    """Review G18 critique m4: a window whose Tk thread has not ticked for over 120 s (a long operation) is not
+    """A window whose Tk thread has not ticked for over 120 s (a long operation) is not
     "not running": the agent gets the startup options with ``gui: running``, ``responding: false``."""
     writer = RuntimeContextWriter(project, project.name, heartbeat_s=3600, pid=os.getppid())
     writer.start()

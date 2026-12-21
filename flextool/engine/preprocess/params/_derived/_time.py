@@ -1,4 +1,4 @@
-"""Γ.3.A — time and weighting (§3.1, §3.18): ``dt`` / ``p_step_duration``, ``p_period_share``,
+"""Time and weighting: ``dt`` / ``p_step_duration``, ``p_period_share``,
 ``p_window_fraction``, the bookkeeping periods, ``p_years_represented_d``, ``p_timestep_weight``, the branch
 weights, and :func:`apply_derived_a`."""
 from __future__ import annotations
@@ -66,7 +66,7 @@ def dt_and_step_duration_from_source(
     """Compute the per-(d, t) ``dt`` set and ``p_step_duration`` Param
     for the active solve.
 
-    Algorithm (audit §3.1.1):
+    Algorithm:
 
       1. ``solve.realized_periods`` → list of periods active in this solve.
       2. ``solve.period_timeset[active_solve, period]`` → timeset for each
@@ -490,11 +490,10 @@ def p_timestep_weight_from_source(
       — objective, outputs, inflow scaling — rather than re-folding the
       weights against ``source`` here.
 
-    The ``active_solve`` argument was added in Γ.8.E so the helper can
+    The ``active_solve`` argument lets the helper
     filter ``solve.period_timeset`` to the right solve when running in
-    multi-solve cascades.  Backward-compat: ``None`` falls back to a
-    no-op (returns the dense 1.0 default) for any caller still on the
-    Γ.3.A signature.
+    multi-solve cascades.  ``None`` falls back to a
+    no-op (returns the dense 1.0 default).
     """
     if dt is None:
         return None
@@ -625,17 +624,14 @@ def apply_derived_a(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.A foundational Derived Params, mutating ``flex_data``
-    in place.
+    """Apply the foundational (time and weighting) Derived Params, mutating
+    ``flex_data`` in place.
 
-    Δ.12b — assignment is unconditional for the helpers that are
-    authoritative producers (``p_timestep_weight``, ``p_penalty_up``,
-    ``p_penalty_down``).  ``p_inflow`` and ``p_process_existing_count``
-    retain a conditional assignment because the helpers have known
-    incomplete coverage (``inflow_method=scale_to_*`` is deferred to
-    Batch B; ``p_process_existing_count`` skips when no processes have
-    explicit existing capacity in the source) — see TODO at each call
-    site for the helper-extension scope.
+    Assignment is unconditional for the helpers that are
+    authoritative producers (``p_penalty_up``, ``p_penalty_down``).
+    ``p_timestep_weight`` and ``p_process_existing_count`` keep a
+    conditional assignment (see the comment at each call site);
+    ``p_inflow`` keeps the seed value (step 6).
 
     Dependency order:
         dt / p_step_duration → p_period_share,
@@ -717,8 +713,8 @@ def apply_derived_a(
         source, active_solve, bookkeeping_periods(usable_dt, workdir, ctx=ctx, provider=provider),
         provider=provider)
 
-    # 4. p_timestep_weight — GUARDED (narrow inversion of Δ.12b for THIS
-    #    helper).  None now means "no override — keep the CSV-loaded
+    # 4. p_timestep_weight — GUARDED (the one helper whose result is
+    #    assigned conditionally).  None means "no override — keep the CSV-loaded
     #    value".  On RP solves the helper returns None so the folded
     #    ``solve_data/timestep_weight.csv`` weights survive (the loader
     #    always populates a non-None Param, at minimum the dense 1.0
@@ -752,7 +748,7 @@ def apply_derived_a(
     # established (see commit message for the disable for context).
 
     # 7. p_process_existing_count ---------------------------------------
-    # Δ.12c-fix gap #4: the helper handles two paths:
+    # The helper handles two paths:
     # (1) ``p_entity_all_existing.csv`` (workdir-derived, carries
     #     multi-solve handoff state and lifetime gate);
     # (2) ``p_entity_pre_existing`` (existing × virtual_unitsize) for the
@@ -766,17 +762,15 @@ def apply_derived_a(
     if ec is not None:
         flex_data.p_process_existing_count = ec
 
-    # 8. p_profile_value (Δ.7 cluster C — profile cascade) ------------
-    # Δ.7 lifts the helper into ``_profiles.apply_profile_cascade``
-    # — the new module ports flextool's full 5-branch cascade lazily and
-    # drops the Δ.5/Δ.6 canonical-keys gate.  We delegate here so the
-    # apply_derived_a entry stays the single integration point.
-    # Δ.12b: defensive try/except removed — apply_profile_cascade is
-    # parity-bound (cluster C tests gate it).
+    # 8. p_profile_value (cluster C — profile cascade) ----------------
+    # ``_profiles.apply_profile_cascade`` ports flextool's full 5-branch
+    # cascade lazily.  We delegate here so the apply_derived_a entry stays
+    # the single integration point.  No defensive try/except:
+    # apply_profile_cascade is parity-bound (cluster C tests gate it).
     from flextool.engine.preprocess.params._profiles import apply_profile_cascade
     apply_profile_cascade(flex_data, source, workdir, provider=provider)
 
-    # 9. p_penalty_up / p_penalty_down (Δ.10 cluster F) ----------------
+    # 9. p_penalty_up / p_penalty_down (cluster F) --------------------
     # Dense over (nodeBalance ∪ nodeBalancePeriod) × usable_dt: the authored value (scalar, period,
     # time or period × time map, mixed across nodes), else the schema default.  A None result
     # (unclassifiable map, or an empty node set / dt) keeps the seed (emit pdtNode); a stochastic-time
@@ -800,7 +794,7 @@ def _read_period_branch_pairs(workdir: Path | None,
     if workdir is None:
         return []
     p = Path(workdir) / "solve_data" / "period__branch.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return []
     df = _provider_frame(provider, p)
     if df.height == 0:

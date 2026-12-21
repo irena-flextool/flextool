@@ -120,7 +120,7 @@ def write_v_dual_invest_by_class(
     ``v_dual_invest_connection__{solve}``, ``v_dual_invest_node__{solve}``
     — each containing the ``v_invest.dual`` values for entities in the
     corresponding class (``process_unit``, ``process_connection``,
-    ``node``).  Matches the three separate CSVs phase 3 writes.
+    ``node``).
 
     HiGHS returns the column reduced cost in *scaled-objective* units
     (the objective is multiplied by ``scale_the_objective`` at build

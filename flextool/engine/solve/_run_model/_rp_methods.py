@@ -58,7 +58,7 @@ def _check_rp_solve(*, complete_solve_name: str, rp_periods: list[str], period_o
 
 
 _NSM_KEY = "input/node__storage_nested_method"
-#: The storage_nested_method values a level plan carries from a solve on representative periods (SL-1).
+#: The storage_nested_method values a level plan carries from a solve on representative periods.
 _PLAN_METHODS = ("fix_quantity", "follow_quantity")
 
 
@@ -239,7 +239,7 @@ def _warn_plain_cyclic_in_rp_solve(*, complete_solve_name: str, active_timeset_n
 def _reject_plain_forward_in_rp_solve(*, complete_solve_name: str, active_timeset_names: list, rp_weights: dict,
                                       provider) -> None:
     """Raise for a solve on representative periods with a storage node on plain bind_forward_only (the default
-    storage_binding_method) (owner decision, Phase 5).
+    storage_binding_method) (owner decision).
 
     The forward chain runs through the representative periods one after the other, unweighted (as the plain cycles
     of :func:`_warn_plain_cyclic_in_rp_solve` do, which are only a warning), while the flows of each step count with the weight of
@@ -330,7 +330,7 @@ def _downgrade_rp_methods_for_non_rp_solve(
 ) -> None:
     """Silently downgrade RP storage-binding methods on non-RP solves.
 
-    Replaces the Phase 5 strict check.  When the solve's active timeset
+    When the solve's active timeset
     has NO entry in ``state.timeline.rp_weights``, rewrite the per-solve
     Provider's ``input/node__storage_binding_method`` frame in place,
     mapping every ``*_blended_weights`` row to its non-RP equivalent
@@ -416,9 +416,9 @@ _FIX_START_END_FORWARD: dict[str, str] = {
 
 # In a solve on representative periods a plain forward chain would link the representative periods without their
 # weights (a configuration error, :func:`_reject_plain_forward_in_rp_solve`): a fix_start_end node with a cyclic method
-# there chains forward on the base-period chain, where storage_state_start and storage_state_end act (owner decision,
-# Phase 5).  These nodes are not warned about by :func:`_warn_plain_cyclic_in_rp_solve` (fix_start_end ignores the
-# binding method, and the blended chain weights the transfer).
+# there chains forward on the base-period chain, where storage_state_start and storage_state_end act (owner decision).
+# These nodes are not warned about by :func:`_warn_plain_cyclic_in_rp_solve` (fix_start_end ignores the binding
+# method, and the blended chain weights the transfer).
 _FIX_START_END_FORWARD_RP: dict[str, str] = {
     **_FIX_START_END_FORWARD,
     "bind_within_timeblock":   "bind_forward_only_blended_weights",

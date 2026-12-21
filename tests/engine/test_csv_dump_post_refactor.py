@@ -1,9 +1,8 @@
-"""Writer → emitter Phase 4 — ``--csv-dump`` round-trip guard.
+"""``--csv-dump`` round-trip guard.
 
-After Phase 3 the cascade no longer writes any CSV during execution.
+The cascade writes no CSV during execution.
 Every ``emit_*`` function pushes its frame into a
-:class:`FlexDataProvider` via ``_emit(provider, key, df)`` which —
-since Phase 0a of ``specs/provider_consolidation.md`` —
+:class:`FlexDataProvider` via ``_emit(provider, key, df)``, which
 single-registers under the parent-qualified key only (see
 :mod:`flextool.engine.preprocess._provider_io`).  Consumer queries
 against the bare basename are resolved by the Provider's
@@ -19,15 +18,14 @@ This module locks in three invariants:
 1. **Coverage** — every basename listed in
    :func:`expected_basenames()` materialises in the snapshot.  If a
    call-site migration silently drops a key, this catches it.
-2. **Single-key registration (Phase 0a)** — every emitted basename
+2. **Single-key registration** — every emitted basename
    appears under its parent-qualified path only; no bare top-level
    duplicate exists.  A regression to dual-key registration (or a
    stray ``provider.put(<bare_name>, df)`` from a producer site) shows
    up here as a duplicate file.
 3. **No off-flag leakage** — running the same cascade WITHOUT
    ``csv_dump=True`` must NOT populate the ``solve_data/`` directory
-   on disk.  This proves the Phase 3b deletion of the legacy
-   ``_write(df, path)`` plumbing left no stray disk-write site live.
+   on disk: no stray disk-write site is live.
 """
 from __future__ import annotations
 
@@ -85,7 +83,7 @@ def test_snapshot_covers_expected_basenames(
 ) -> None:
     """Every basename in :func:`expected_basenames` materialises in the dump.
 
-    This is the key-set coverage invariant: if a Phase 3 migration
+    This is the key-set coverage invariant: if a change
     dropped an ``emit_*`` call, the affected basename would be missing
     from the Provider, and therefore from the on-disk snapshot.
 
@@ -111,7 +109,7 @@ def test_snapshot_covers_expected_basenames(
     missing = set(expected_basenames()) - produced_basenames
     assert not missing, (
         f"snapshot_processed_inputs failed to materialise "
-        f"{len(missing)} expected basename(s) — Phase 3 may have "
+        f"{len(missing)} expected basename(s) — a change may have "
         f"dropped an emit_* call:\n" + "\n".join(sorted(missing))
     )
 
@@ -122,8 +120,7 @@ def test_snapshot_single_key_invariant(
     """Every emitted basename appears under exactly one parent dir; no
     bare top-level duplicate.
 
-    Phase 0a of ``specs/provider_consolidation.md`` retired the
-    dual-key registration in :func:`_emit`.  Producers now store each
+    :func:`_emit` registers one key per frame.  Producers store each
     frame under its parent-qualified key only; the Provider's
     bidirectional lookup resolves bare-form consumer queries to the
     qualified key.
@@ -172,8 +169,7 @@ def test_no_csv_dump_means_no_emit_leak_on_disk(
     """Running without ``csv_dump=True`` must not write any
     ``emit_*``-produced basename onto disk under ``solve_data/``.
 
-    Phase 3b deleted every ``_write(df, path)`` helper from the
-    cascade.  This test catches a regression where some emit_* site
+    The cascade has no ``_write(df, path)`` helper.  This test catches a regression where some emit_* site
     (or a stray helper) still writes to disk in the no-dump path.
 
     Out of scope: post-solve writers in

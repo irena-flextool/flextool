@@ -148,7 +148,7 @@ def p_startup_cost_from_source(source: "InputSource",
                                 ) -> Param | None:
     """``unit.startup_cost`` and ``connection.startup_cost`` → ``Param(("p", "d"))``.
 
-    Δ.17c-Tier1 — uses :func:`._param_shapes.resolve_param_shape`.
+    Uses :func:`._param_shapes.resolve_param_shape`.
     Allowed shapes: scalar / 1d_map[period], per class.  CSV path filters zero rows
     (``_load_online``: ``filter(value != 0)``); we mirror via
     ``filter_zero=True``.  The connection rows follow the unit rows.
@@ -191,7 +191,7 @@ def p_pdt_varCost_source_from_source(
     """``unit__inputNode.other_operational_cost`` Map(period→time) →
     ``Param(("p", "source", "d", "t"))``.  CSV path filters zero.
 
-    Δ.17c-Tier3 — routes through ``resolve_param_shape`` +
+    Routes through ``resolve_param_shape`` +
     ``broadcast_to_period_time`` to carry silent-default ``index_name``
     disambiguation; the per-source-column rename dict maps the
     relationship class's ``(unit, node)`` columns to ``(p, source)``.
@@ -211,7 +211,7 @@ def p_pdt_varCost_sink_from_source(
     """``unit__outputNode.other_operational_cost`` Map(period→time) →
     ``Param(("p", "sink", "d", "t"))``.
 
-    Δ.17c-Tier3 — see :func:`p_pdt_varCost_source_from_source`.
+    See :func:`p_pdt_varCost_source_from_source`.
     """
     resolved = resolve_param_shape(
         source, "unit__outputNode", "other_operational_cost",
@@ -228,11 +228,10 @@ def p_pdt_varCost_process_from_source(
     """``connection.other_operational_cost`` Map(period→time) →
     ``Param(("p", "d", "t"))``.  Single-class helper.
 
-    Δ.17c-Tier3 — the call routes through ``resolve_param_shape`` +
-    ``broadcast_to_period_time``.  Pre-migration the helper gated on
-    ``{"name", "period", "t"}.issubset``, silently dropping silent-
-    default-Map authoring (column ``"x"`` not ``"period"``) and
-    SCALAR / MAP_PERIOD / MAP_TIME shapes.
+    The call routes through ``resolve_param_shape`` +
+    ``broadcast_to_period_time``, so silent-default-Map authoring
+    (column ``"x"`` not ``"period"``) and SCALAR / MAP_PERIOD / MAP_TIME
+    shapes are read too.
 
     SCALAR / MAP_PERIOD / MAP_TIME branches return Params with fewer
     dims than the canonical ``(p, d, t)``.  Results are broadcast up
@@ -461,14 +460,14 @@ def p_process_availability_from_source(source: "InputSource",
     whichever of ``"d"`` / ``"t"`` the union of unit + connection
     authoring requires.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape` for each of
+    Uses :func:`._param_shapes.resolve_param_shape` for each of
     ``unit.availability`` and ``connection.availability`` independently
     (Spine carries them on separate classes; the LP consumes the union).
     Allowed shapes per class: scalar / 1d_map[period] / 1d_map[time] /
     2d_map[period,time].  CSV path slices ``pdtProcess.csv``
     (param='availability') and emits explicit rows only.
 
-    Phase E.1 — each per-class Param keeps its authored dims under the
+    Each per-class Param keeps its authored dims under the
     lazified broadcast helpers.  When the two classes carry different
     shapes (e.g. one SCALAR, one MAP_TIME) we promote each part to the
     union of their dims via lazy joins on ``period_filter`` before the

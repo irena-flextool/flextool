@@ -2,7 +2,7 @@
 
 The caps are per-call arguments (``max_rows``, ``max_chars``, ``max_results``, ``max_items``); a ``--result-cap``
 preset gives their defaults and :data:`CEILINGS` the most any call may ask for.  In the chat the caps also carry
-``ceilings`` — the most a call may ask for with this model's context (P3 §4.3) — and a call is clamped to the
+``ceilings`` — the most a call may ask for with this model's context — and a call is clamped to the
 smaller of the two.  ``call_tool`` clamps the
 arguments before it validates them, so the tool schemas carry no ranges (the tool descriptions state them).
 
@@ -29,7 +29,7 @@ class Caps:
     max_results: int     # search hits
     max_items: int       # entries of a listing (entities, runs, scenarios)
     ceilings: Caps | None = None    # the most a call may ask for with this model's context (chat); None: CEILINGS
-    #: The runs list_runs shows without a filter: the latest ones (Cycle 2, C1-OD4).  No call argument sets it.
+    #: The runs list_runs shows without a filter: the latest ones.  No call argument sets it.
     max_runs: int = 20
 
 
@@ -41,7 +41,7 @@ PRESETS: dict[str, Caps] = {
 DEFAULT_PRESET = "medium"
 CEILINGS = Caps(5_000, 200_000, 20, 2_000, max_runs=200)
 
-#: Lengths at which user-written strings are cut (P0 §6).
+#: Lengths at which user-written strings are cut.
 NAME_MAX = 200
 DESCRIPTION_MAX = 1_000
 LOG_LINE_MAX = 500
@@ -105,7 +105,7 @@ def cap_text(text: Any, limit: int) -> Any:
 class Rendered(str):
     """A text that is already cleaned (:func:`clean`) and redacted: :func:`fit_json` and ``call_tool`` send it as
     it is.  Each text is redacted exactly once: a second pass over text that holds JSON-quoted names could read an
-    escaped backslash as part of a path and take the quote's escape with it (review G7, B1)."""
+    escaped backslash as part of a path and take the quote's escape with it."""
 
 
 #: Variation selectors (U+FE00–FE0F, U+E0100–E01EF): invisible, used to hide bytes in a text.
@@ -161,7 +161,7 @@ def fit_rows(payload: dict, rows_key: str, max_chars: int, redact: Callable[[str
     ``None``).
 
     The rows are measured on the redacted text, the one that is sent, so :func:`fit_json` sends the result as it
-    is and never cuts rows of its own: a note that names the next offset stays true (Cycle 1 critique M3)."""
+    is and never cuts rows of its own: a note that names the next offset stays true."""
     data = sent_payload(payload, redact)
     rows = data[rows_key]
     n = len(rows)
@@ -195,9 +195,9 @@ def fit_page(build: Callable[[int], dict], n: int, max_chars: int, redact: Calla
     *max_chars* (``build(0)`` when none does).
 
     ``build(k)`` makes the whole payload of the first *k* rows, header and page note included, so a header that
-    depends on the rows sent (counts of the rest, names of sent folders) is measured as it is sent (Cycle 2
-    critique m5).  The search doubles from *start* before it bisects, so a builder that reads a file for each row
-    reads about twice the rows that are sent, not all *n*."""
+    depends on the rows sent (counts of the rest, names of sent folders) is measured as it is sent.  The search
+    doubles from *start* before it bisects, so a builder that reads a file for each row reads about twice the rows
+    that are sent, not all *n*."""
     cache: dict[int, dict] = {}
 
     def trial(k: int) -> dict | None:

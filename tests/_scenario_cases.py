@@ -307,13 +307,11 @@ def _solve_and_write(scenario: str, db_fixture: str, scenario_db_url: str, test_
                      workdir: Path, solved: dict[tuple[str, str], Path]) -> None:
     """Run ``scenario`` and write its CSV outputs to ``workdir/output_csv/<scenario>/``; record the folder in
     *solved*."""
-    # Run the model via the engine cascade (the legacy GMPL
-    # ``FlexToolRunner.run_model`` path was removed in Δ.22 — see
-    # ``flextool/engine/solve/_solver_base.py``).  ``run_chain_from_db``
+    # Run the model via the engine cascade.  ``run_chain_from_db``
     # writes ``input/`` + ``solve_data/`` and drives the per-solve
     # cascade end-to-end; the post-process CSVs are then written by
     # ``write_outputs`` below (which needs the last sub-solve's
-    # ``flex_data`` + ``solution`` after Δ.31).
+    # ``flex_data`` + ``solution``).
     steps = run_chain_from_db(
         input_db_url=scenario_db_url,
         scenario_name=scenario,

@@ -167,7 +167,7 @@ def flow_from_n_frame(pss: pl.DataFrame | None) -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Δ.27 — flow_from_nodeBalance_{eff,noEff} source-driven seed
+# flow_from_nodeBalance_{eff,noEff} source-driven seed
 # ---------------------------------------------------------------------------
 
 

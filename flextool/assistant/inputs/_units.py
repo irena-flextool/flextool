@@ -1,4 +1,4 @@
-"""The unit of an input parameter, from the shipped schema's description bracket (P0 §4.3).
+"""The unit of an input parameter, from the shipped schema's description bracket.
 
 ``[-]`` is a ratio or share (shown as dimensionless); ``[MW or MWh]`` of a group depends on its members (units and
 connections: MW, storages and their nodes: MWh, ``resolve_group_capacity_type``); ``[MW or count]`` of ``existing``
@@ -11,8 +11,8 @@ scenario) the MWh / MW / kWh / kW of a bracket are rewritten for the nodes the p
 (:func:`node_sources`): the amount tokens (MWh, kWh) to the node's unit A, the rate tokens (MW, kW) to its rate R
 (m3 -> m3/h) or the kilo forms. A storage's amounts are in its own ``unit_of_measure``, else its node's
 (``storage__node``); its ``unit_conversion`` (node units per storage unit) and ``constraint_discharge_coeff`` (the
-discharge measured at the node) follow its node (D57). Each token has
-its own source (critique M8): ``unit__inputNode.startup_energy`` ``[MWh per MW started]`` takes MWh from the input
+discharge measured at the node) follow its node. Each token has
+its own source: ``unit__inputNode.startup_energy`` ``[MWh per MW started]`` takes MWh from the input
 node and MW from the unit's capacity side. Nodes of different units give ``Mixed units of measure!`` and the reason
 names them. The power features (reserves, inertia, non-synchronous share, capacity margin, ``MWs``, ``MVA``) are
 never rewritten.
@@ -239,7 +239,7 @@ def node_sources(entity_class: str, parameter: str, byname: tuple[str, ...],
         return src, src
     if entity_class == "storage":
         own = nodes.storage_units.get(name)
-        # A storage with its own unit_of_measure has its amounts in that unit (D57); unit_conversion is node units
+        # A storage with its own unit_of_measure has its amounts in that unit; unit_conversion is node units
         # per storage unit, and the discharge coefficient counts the discharge at the node.
         if own is not None and parameter not in _STORAGE_AT_THE_NODE:
             src = _Source((), f"storage {name}", unit=own)
@@ -303,7 +303,7 @@ def follow_nodes(info: UnitInfo, entity_class: str, parameter: str, byname: tupl
     r_unit = rate.unit_in(units)
     used = {m.group(1) for m in _TOKEN.finditer(unit)}
     # One quantity over nodes of different units has no unit.  A unit's capacity over outputs in different units
-    # is not mixed: it is shared or capped per output (owner decision S1, capacity_units).
+    # is not mixed: it is shared or capped per output (capacity_units).
     for src, u, tokens in ((amount, a_unit, {"MWh", "kWh"}), (rate, r_unit, {"MW", "kW"})):
         if u == uom.MIXED_UOM and used & tokens and not (src.capacity and tokens == {"MW", "kW"}):
             return UnitInfo(uom.MIXED_UOM, f"{src.what} have different units of measure "

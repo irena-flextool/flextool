@@ -8,7 +8,7 @@ Vehicle (``specs/capacity_margin_design.md`` §8): ``tests.json`` chain ``init, 
 alternatives), solve ``y2020_2day_dispatch`` (48 steps) with ``invest_periods [p2020]``, group ``cm`` with
 ``capacity_margin`` 100 MW and penalty 1000.  west's real demand peaks at 872 MW (t0043); ``coal_plant`` is 500 MW.
 The shortfall is ``vq_capacity_margin`` [MW].  The expected values are worked by hand
-in the design and its critique (a separate review), or computed here from the fixture JSON (E, E2), never read from
+in the design, or computed here from the fixture JSON (E, E2), never read from
 the model.  Databases are built from JSON (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations

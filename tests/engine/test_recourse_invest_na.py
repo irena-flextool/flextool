@@ -1,6 +1,4 @@
-"""Slice D — variant B (cross-scenario coupling) structural tests.
-
-Design: ``specs/sliceD_recourse_invest_design.md`` §15.6.
+"""Recourse investment with cross-scenario coupling: structural tests.
 
 Fixture ``stoch_two_period_invest_na.json`` (built via
 ``build_stoch_two_period_invest_na.py``): the proven ``stochastics.json``
@@ -51,7 +49,7 @@ def _built(na_run):
 
 @pytest.mark.solver
 def test_investment_solve_storage_is_untied(_built):
-    """§15.6 witness 1, under the v84 rule: in an investment solve each
+    """Under the v84 rule: in an investment solve each
     forecast operates on its own from the reveal on (the operational
     window is empty), so the stochastic-group storage node gets no
     non-anticipativity tie, although the same storage is tied in the
@@ -70,7 +68,7 @@ def test_na_recourse_active(_built):
 
 @pytest.mark.solver
 def test_na_node_invest_coefficient_branch_weighted(_built):
-    """§15.6 witness 3 (the F3 node-side regression hook): the objective
+    """Node-side regression hook: the objective
     coefficient of ``v_invest_n[hydro_reservoir, d]`` equals
     ``unitsize × annu_n[d] × pd_branch_weight[d]`` — i.e. the node-side
     annuity carries the per-period branch weight."""
@@ -127,10 +125,10 @@ def test_na_node_invest_coefficient_branch_weighted(_built):
 
 @pytest.mark.solver
 def test_na_preconditions_clean(_built):
-    """§15.6 witness 4: recourse NPV preconditions hold on this fixture.
+    """Recourse NPV preconditions hold on this fixture.
 
     ``load_flextool`` invokes ``assert_recourse_npv_preconditions`` at the
-    lineage-activation boundaries (D4); a violation would have raised
+    lineage-activation boundaries; a violation would have raised
     during the cascade.  The ``_built`` fixture reaching an optimal solve
     is therefore the end-to-end precondition witness."""
     data, _pb, sol = _built

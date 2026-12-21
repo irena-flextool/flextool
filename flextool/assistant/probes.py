@@ -1,4 +1,4 @@
-"""What FlexTool finds out about a model before the first question is sent (P1 §7.2, §9.2).
+"""What FlexTool finds out about a model before the first question is sent.
 
 :func:`probe` returns the model's :class:`ModelFacts` — its context window, the context it is loaded with, whether
 it supports tool calls, and the host a local server forwards it to — or raises the error that stops the chat before
@@ -12,7 +12,7 @@ anything reaches the model:
   ``GET /api/ps`` gives the context it runs with; below what the instructions and tools need,
   :class:`ContextTooSmall` (Ollama would silently drop the start of the prompt).  If ``/api/show`` cannot be read,
   nothing is sent: a model FlexTool could not classify is never treated as local.  No thread or graphics-card
-  limits are sent (P1-O10); ``size_vram < size`` gives the hint that the model runs partly on the processor.
+  limits are sent; ``size_vram < size`` gives the hint that the model runs partly on the processor.
 * **LM Studio**: ``GET /api/v1/models`` (context length, loaded), then ``GET /api/v0/models/<model>`` (the
   loaded context length, the ``tool_use`` capability); below need, :class:`ContextTooSmall`; no ``tool_use`` is a
   note only (LM Studio can prompt a model for tools).
@@ -24,10 +24,10 @@ anything reaches the model:
   field differs per server).  A list that cannot be read gives no facts.  Other services: nothing is checked.
 
 Ollama's ``/api/show`` also gives the model's parameter count (``general.parameter_count``, else
-``details.parameter_size``), which places a model whose name has no size tag (P3 §3.1).  The facts of every probe
+``details.parameter_size``), which places a model whose name has no size tag.  The facts of every probe
 are kept in this process and in ``<user cache>/flextool/assistant/model_facts.json`` with the time they were
 found, so the settings show the level and context of a model without asking any server (:func:`cached_facts`).
-The same entry keeps the interval between requests the pacing learned (:func:`store_interval`, P1 §5.1).
+The same entry keeps the interval between requests the pacing learned (:func:`store_interval`).
 
 Every server is asked on the route its requests take (:func:`flextool.assistant.net.proxy_for`, the one route
 decision): an endpoint on this computer or the local network without a proxy, whatever the environment says, with
@@ -71,7 +71,7 @@ from flextool.assistant.llm_errors import (
 )
 from flextool.assistant.providers import Preset, is_cloud_name
 
-#: Timeout of a question to a local server, and of the call that loads a model (P1-D9).
+#: Timeout of a question to a local server, and of the call that loads a model.
 LOCAL_TIMEOUT = 2.0
 LOAD_TIMEOUT = 900.0
 #: Timeout of a question to a remote server (an Ollama or LM Studio elsewhere, OpenRouter's model list).
@@ -85,7 +85,7 @@ MODEL_LIST_MAX_AGE = 24 * 3600.0
 MODEL_LIST_CACHE = "openrouter_models.json"
 FACTS_CACHE = "model_facts.json"
 
-#: The settings hint for an Ollama model that does not fit in graphics memory (P1-O10).
+#: The settings hint for an Ollama model that does not fit in graphics memory.
 PARTLY_ON_CPU = "This model doesn't fit fully in graphics memory and will be slower."
 #: The note for an LM Studio model that does not list tool use.
 LMSTUDIO_NO_TOOL_USE = ("LM Studio does not list tool use for {model}. The assistant reads your case data with tool "
@@ -362,8 +362,8 @@ def _probe_ollama(conn: Connection, ctx: ErrorContext, cancel: threading.Event, 
     if remote is not None:
         return ModelFacts(context_window=context_window, tools=tools, remote_host=remote, source="ollama",
                           parameter_count=parameters)
-    # Load the model, so the context it runs with can be read (P1 §7.2).  Nothing but the model and how long to
-    # keep it is sent: the server uses the graphics card and its own threads as it sees fit (P1-O10).
+    # Load the model, so the context it runs with can be read.  Nothing but the model and how long to
+    # keep it is sent: the server uses the graphics card and its own threads as it sees fit.
     asker.ask("POST", "/api/generate", {"model": conn.model, "keep_alive": KEEP_ALIVE}, timeout=LOAD_TIMEOUT,
               waiting=True)
     ps = asker.ask_object("GET", "/api/ps")
@@ -498,7 +498,7 @@ def _probe_openrouter(conn: Connection, ctx: ErrorContext, cancel: threading.Eve
 
 
 # --- a custom endpoint -----------------------------------------------------------------------------------------
-#: The fields a custom endpoint's model list may give the context in, tried in order (P3 §3.3).
+#: The fields a custom endpoint's model list may give the context in, tried in order.
 LISTED_CONTEXT_FIELDS = ("context_length", "max_model_len", "context_window")
 
 
@@ -597,8 +597,8 @@ def _store_facts(key: str, facts: ModelFacts, now: float) -> None:
 
 #: The fields of a cache entry that the pacing keeps (:mod:`flextool.assistant.pacing`); a probe keeps them.
 _PACING_FIELDS = ("request_interval", "interval_found", "interval_rule")
-#: The rule a stored interval was learned under.  An interval without it was stored before review G9, possibly
-#: while the provider reported a limit of 0 (OR-2: 20 s learned for an inactive account), so it is not used; the
+#: The rule a stored interval was learned under.  An interval without it was stored by an earlier rule, possibly
+#: while the provider reported a limit of 0 (20 s learned for an inactive account), so it is not used; the
 #: next store replaces it.
 INTERVAL_RULE = 2
 
@@ -668,7 +668,7 @@ def _stored_facts(key: str) -> ModelFacts | None:
 
 def cached_facts(preset_id: str, base_url: str, model: str, *,
                  clock: Callable[[], float] = time.time) -> ModelFacts | None:
-    """The facts FlexTool last found for *model* at *base_url* without asking any server (P3 §3.3, for the
+    """The facts FlexTool last found for *model* at *base_url* without asking any server (for the
     settings): this process's last probe, else the user cache, else — for OpenRouter — the model's entry in the
     day's cached model list; ``None`` when there are none."""
     try:
@@ -692,7 +692,7 @@ def cached_facts(preset_id: str, base_url: str, model: str, *,
 
 def recent_facts(preset_id: str, base_url: str, model: str) -> ModelFacts | None:
     """The facts the last probe in this process found for *model* at *base_url*, ``None`` when none ran.  The
-    settings show its hints (a model partly on the processor, P1-O10) without asking any server."""
+    settings show its hints (a model partly on the processor) without asking any server."""
     try:
         key = _recent_key(preset_id, base_url, model)
     except ValueError:

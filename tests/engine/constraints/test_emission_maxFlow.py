@@ -1,7 +1,5 @@
 """Tier 7 emission test — ``maxFlow`` row count.
 
-Δ.22 ported from MPS-parsing to direct polar_high ``Problem`` inspection.
-
 Invariant
 ---------
 ``maxFlow`` is registered with ``over = pss_dt`` (the cartesian product

@@ -1,4 +1,4 @@
-"""Token counts: the usage ledger (P1 §10.3) and the usage lines the front ends show.
+"""Token counts: the usage ledger and the usage lines the front ends show.
 
 ``<config>/assistant/usage.json`` counts, per local calendar month, per provider and model, and the same per local
 calendar day for the last :data:`DAYS_KEPT` days, so today's counts are always part of this month's::
@@ -11,7 +11,7 @@ calendar day for the last :data:`DAYS_KEPT` days, so today's counts are always p
 A ledger written before the days were kept has no ``"days"``: it reads as one without any, and today counts from
 the first request after the update.
 
-Only what the provider reported is counted, never an estimate (D6): ``requests`` are the requests that reached
+Only what the provider reported is counted, never an estimate: ``requests`` are the requests that reached
 the model, including stopped and failed ones (with whatever part of the usage was reported); a request whose input
 or output count is missing adds one to ``not_reported``.  ``rejected_attempts`` are the rate-limit and busy answers
 before any output.  ``cost`` is summed only from values the provider reported (OpenRouter's credits) and stays

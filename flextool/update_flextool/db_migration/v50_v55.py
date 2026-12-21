@@ -296,14 +296,13 @@ def _migrate_v51_group_block_resolution(db) -> None:
 
 
 def _migrate_v52_solver_selection(db) -> None:
-    """Add per-solve solver-selection parameters (Phase 1 multi-solver).
+    """Add per-solve solver-selection parameters (multi-solver dispatch).
 
     Rationale
     ---------
     FlexTool historically had a single ``solve.solver`` parameter bound
     to a small value list (``glpsol`` / ``highs`` / ``cplex``) and ran
-    HiGHS via highspy in-process.  Phase 1 of the polar-high multi-
-    solver handoff (see ``specs/flextool-multi-solver-handoff.md``)
+    HiGHS via highspy in-process.  The polar-high multi-solver handoff
     moves solver dispatch behind polar-high and exposes per-solve user
     controls.  This migration lands the schema:
 
@@ -317,12 +316,12 @@ def _migrate_v52_solver_selection(db) -> None:
 
     All seven parameters attach to the ``solve_advanced`` parameter
     group (consistent with ``solver_precommand`` / ``solver_arguments``
-    in v44).  No LP / writer behaviour changes here — engine wiring
-    arrives in later phases.
+    in v44).  No LP / writer behaviour changes here; the engine reads
+    the parameters.
     """
 
     # --- Migrate legacy 'glpsol' values to 'highs' --------------------
-    # GLPK/glpsol was retired in Δ.22 (binary deleted, model file
+    # GLPK/glpsol was retired (binary deleted, model file
     # deleted).  Any pre-existing ``solve.solver == "glpsol"`` value
     # would point at a non-functional solver and would also fail the
     # new ``solvers`` value-list check below (glpsol is no longer a
@@ -628,8 +627,8 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     backend silently flattened the array, fueling the 2026-04
     additive-flag bug now being reverted.
 
-    Phase 1 of the single-valued migration closes the schema gap.
-    Phase 2 ports existing array-valued data onto the new contract.
+    v53 closes the schema gap; v54 ports existing array-valued data
+    onto the new contract.
     The ingestion guard in ``flextool/spinedb_backend/_backend.py``
     (see ``parameter_values``) is the runtime safety net that fires
     if a v52-or-older DB containing array values is opened directly,
@@ -691,8 +690,8 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     _commit_step(
         db,
         "v53: wired storage_binding_methods value_list to "
-        "node.storage_binding_method parameter_definition (Phase 1 of "
-        "the single-valued storage_binding_method migration).",
+        "node.storage_binding_method parameter_definition (the "
+        "single-valued storage_binding_method migration).",
     )
 
 
@@ -725,7 +724,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
     flattened array-typed ``storage_binding_method`` values into one
     row per array element, which downstream additive logic in
     ``calc_storage_vre.py`` turned into double-counted state-change
-    residuals.  v52 ingestion guard (Phase 1) now rejects arrays at
+    residuals.  The v52 ingestion guard now rejects arrays at
     load time; this v54 step is the data-side counterpart that ports
     pre-existing databases (e.g. H2_trade.sqlite, with 15 array-valued
     entries — see ``_audit_reports/storage_binding_method_callsites.md``
@@ -825,7 +824,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
     _commit_step(
         db,
         "v54: ported array-valued node.storage_binding_method "
-        "parameter_value rows to scalar strings (Phase 2 of the "
+        "parameter_value rows to scalar strings (the "
         "single-valued storage_binding_method migration).  "
         f"{len(updated)} row(s) rewritten.",
     )
@@ -833,7 +832,7 @@ def _migrate_v54_storage_binding_arrays_to_scalar(db) -> None:
 
 #: Map of legacy ``node.storage_binding_method`` scalar values to the
 #: clean-seven-method names introduced by the storage-binding
-#: restructure (Phase A).  Used by v55 to rewrite parameter_value rows
+#: restructure.  Used by v55 to rewrite parameter_value rows
 #: in-place and to determine which value_list members to drop.
 #:
 #: - ``bind_within_timeset`` becomes ``bind_within_timeblock``: a timeset
@@ -867,9 +866,9 @@ _STORAGE_BINDING_DROPPED_V55: tuple[str, ...] = (
 #: Members to add (idempotently) to the ``storage_binding_methods``
 #: value_list in v55.  Two of these (``bind_within_period_blended_weights``
 #: and ``bind_forward_only_blended_weights``) gain their constraint
-#: implementations only in later phases of the restructure — Phase A
-#: only declares them in the value_list so the wired Spine UI can offer
-#: them and so subsequent phases have a stable enum to key off.
+#: implementations later than the value_list entry — v55 declares them
+#: in the value_list so the wired Spine UI can offer them and the
+#: constraint code has a stable enum to key off.
 _STORAGE_BINDING_ADDED_V55: tuple[str, ...] = (
     "bind_within_timeblock",
     "bind_within_solve_blended_weights",
@@ -895,7 +894,7 @@ _STORAGE_BINDING_EXPECTED_V55: frozenset[str] = frozenset({
 # Mirrors ``flextool/schemas/spinedb_schema.json``'s parameter_definition
 # entry verbatim so that DBs migrated through v55 carry the same text in
 # their own ``parameter_definition`` row as freshly-seeded DBs.  When the
-# schema description text changes (Phase F-style scrub or later), update
+# schema description text changes, update
 # this constant in lockstep so existing-DB migration stays aligned with
 # new-DB seeding.
 _STORAGE_BINDING_METHOD_DESCRIPTION_V55: str = (
@@ -934,7 +933,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
 
     Background
     ----------
-    Phase A of the storage-binding-methods restructure.  v53/v54 left
+    The storage-binding-methods restructure.  v53/v54 left
     the value_list carrying three names that the new design replaces:
 
     - ``bind_within_timeset``         → ``bind_within_timeblock``
@@ -944,12 +943,10 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
       ``update_timestructure``-era history; this step catches any
       stray parameter_value rows still carrying the string)
 
-    Phase A also seeds the value_list with the two upcoming
-    blended-weights variants (``bind_within_period_blended_weights``
-    and ``bind_forward_only_blended_weights``) whose constraint
-    implementations land in Phases D and E.  Adding them now (with an
-    empty implementation) lets the wired Spine UI surface the
-    enumeration without further schema churn later.
+    v55 also seeds the value_list with the two blended-weights
+    variants (``bind_within_period_blended_weights`` and
+    ``bind_forward_only_blended_weights``), so the wired Spine UI
+    surfaces the enumeration without further schema churn.
 
     Behaviour
     ---------
@@ -975,7 +972,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
 
     Step (d) — refresh the parameter_definition description.  The
     schema-template text in ``flextool/schemas/spinedb_schema.json``
-    was rewritten in Phase F to enumerate the seven cycle-scope
+    was rewritten to enumerate the seven cycle-scope
     methods + ``bind_intraperiod_blocks`` (aggregation) + the
     silent-degrade behaviour.  Fresh DBs seeded from the schema get
     the new text automatically; existing DBs being migrated up to
@@ -1076,7 +1073,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
     _attach_list_defaults(db, pending)
 
     # ---- Step (d): refresh parameter_definition description ---------
-    # Mirror the Phase F rewrite of the schema-template description so
+    # Mirror the rewritten schema-template description so
     # existing-DB migration emits the same in-DB help text as fresh-DB
     # seeding from spinedb_schema.json.
     # A definition a later step moved on (v85: storage.storage_binding_method) keeps its later description.
@@ -1148,7 +1145,7 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
         "bind_within_period_blended_weights, "
         "bind_forward_only_blended_weights).  Also refreshed the "
         "node.storage_binding_method parameter_definition description "
-        "to match the post-Phase-F schema-template text.  Phase A of "
-        "the storage-binding restructure.  "
+        "to match the schema-template text (the storage-binding "
+        "restructure).  "
         f"{len(renamed)} row(s) renamed.",
     )

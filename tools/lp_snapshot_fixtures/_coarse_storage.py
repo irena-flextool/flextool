@@ -356,7 +356,7 @@ _INVEST_LOAD = dict(steps=8, inflow=[0.0] * 4 + [-10.0] * 4, cheap_avail=[1.0] *
 
 
 def _patch_st_round_trip_invest(data: dict) -> dict:
-    """round_trip invested from nothing with invest costs on the energy and the flow (each part on its own, D48)."""
+    """round_trip invested from nothing with invest costs on the energy and the flow (each part on its own)."""
     return _builtin_storage(data, "st_round_trip_invest", _storage_base(**_INVEST_LOAD),
                             storage_method="round_trip_combined_limit", efficiency=0.81, unit_size_energy=100.0,
                             unit_size_flow=100.0, invest_method="invest_no_limit", lifetime_technical=20.0,

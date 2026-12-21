@@ -89,9 +89,7 @@ def _run_scenario(
     """Run the FlexTool pipeline end-to-end for a scenario. Returns the
     ``output_csv/<scenario>`` directory produced by ``write_outputs``.
 
-    Δ.22 migration: ``SolverRunner.run`` was deleted, so the legacy
-    ``runner.run_model()`` path raises :class:`NotImplementedError`.
-    The native cascade replacement is
+    Runs the native cascade
     :func:`flextool.engine.run_chain_from_db`.  ``csv_dump=True``
     triggers the per-solve snapshot to ``solve_data/`` so the
     cost-aggregation hand-derivations below can read

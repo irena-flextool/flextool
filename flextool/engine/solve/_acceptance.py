@@ -407,7 +407,7 @@ def _limit_verdict(
     ranges_post: "RangeReport | None",
     highs_options: "Mapping[str, Any] | None",
 ) -> Acceptance:
-    """The rule for a solve stopped by a search limit or at an objective target or bound (owner decision D2,
+    """The rule for a solve stopped by a search limit or at an objective target or bound (owner decision,
     extended to every limit; every solver).
 
     *status* is the HiGHS model status recorded for the run, *native* the solver's own status (the same for
@@ -745,7 +745,7 @@ def classify_acceptance(
         if variable_free is not None:
             return variable_free
 
-    # A solve stopped by a limit or at an objective target or bound: the D2 rule, every limit.
+    # A solve stopped by a limit or at an objective target or bound: :func:`_limit_verdict`, every limit.
     if status in _LIMIT_MODEL_STATUSES:
         # ``SolveDiagnostics.mip_gap``; a diagnostics object without it (a test's stand-in) points to the log.
         return _limit_verdict(

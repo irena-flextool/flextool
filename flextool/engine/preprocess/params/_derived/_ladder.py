@@ -1,4 +1,4 @@
-"""Γ.3.G — the commodity price ladder (§3.17: ``p_f_d_k``, ``p_ladder_cum_realized_mwh``) and
+"""The commodity price ladder (``p_f_d_k``, ``p_ladder_cum_realized_mwh``) and
 :func:`apply_derived_g`."""
 from __future__ import annotations
 
@@ -29,23 +29,22 @@ from flextool.engine.preprocess.params._derived._time import _read_period_branch
 
 
 # ===========================================================================
-# Γ.3.G — Residual Derived Params (audit §3.13/3.15/3.17/3.18 + §3.6.1 cascade)
+# Residual Derived Params (apply_derived_g)
 #
-# Final batch.  Closes the Derived class:
+# Final batch:
 #
-#   * §3.17 commodity ladder (`p_f_d_k`, `p_ladder_cum_realized_mwh`)
-#   * §3.13 reserves remainder (`prundt`)
-#   * §3.15 delay (`p_process_delay_weight`, `process_delayed__duration`)
-#   * §3.18 multi-branch normalisation (full cascade for both
+#   * commodity ladder (`p_f_d_k`, `p_ladder_cum_realized_mwh`)
+#   * reserves remainder (`prundt`)
+#   * delay (`p_process_delay_weight`, `process_delayed__duration`)
+#   * multi-branch normalisation (full cascade for both
 #     ``pdt_branch_weight`` and ``pd_branch_weight``)
-#   * §3.6.1 stochastic 3d_map profile cascade (branch-keyed alternative
+#   * stochastic 3d_map profile cascade (branch-keyed alternative
 #     resolution for ``p_profile_value``)
 #
 # No defensive gating — helpers either produce the canonical frame or
 # return None when the structural source data is genuinely absent (e.g.
-# a fixture without commodity-ladder rows).  Architectural shift per the
-# task spec: the CSV path is the debug oracle, not a runtime fallback;
-# parity test failures are the right signal.
+# a fixture without commodity-ladder rows).  The CSV path is the debug
+# oracle, not a runtime fallback; parity test failures are the right signal.
 # ===========================================================================
 
 
@@ -63,7 +62,7 @@ def p_f_d_k_from_source(
     provider: "object | None" = None,
 ) -> "Param | None":
     """Per-period "fraction realised this solve" for the price-ladder
-    feature (audit §3.17.1).
+    feature.
 
     Algorithm — mirror of
     ``preprocessing/period_calculated_params.py:324-344``::
@@ -101,7 +100,7 @@ def p_f_d_k_from_source(
     # commodities.
     sd = Path(workdir) / "solve_data"
     cwl_path = sd / "commodity_with_ladder.csv"
-    if _provider_has_key(provider, cwl_path):  # Phase E-j — seed-aware (no-op: writer not in expected_basenames)
+    if _provider_has_key(provider, cwl_path):  # seed-aware (no-op: writer not in expected_basenames)
         cwl = _provider_frame(provider, cwl_path)
         if cwl.height == 0:
             return None
@@ -114,7 +113,7 @@ def p_f_d_k_from_source(
         ladder = method.filter(pl.col("value") != "price")
         if ladder.height == 0:
             return None
-    # Path B Cat B (WriterSnapshot top-7): prefer SolveContext's typed
+    # Prefer SolveContext's typed
     # ``steps_in_use`` and ``period_share_of_year`` accessors when
     # available — already in canonical ``d`` / ``t`` / ``step_duration``
     # form, so we skip the per-call rename + select allocation.  Falls
@@ -128,7 +127,7 @@ def p_f_d_k_from_source(
                       .agg(pl.col("step_duration").sum().alias("sum_step")))
     else:
         siu = sd / "steps_in_use.csv"
-        if not _provider_has_key(provider, siu):  # Phase E-j — seed-aware
+        if not _provider_has_key(provider, siu):  # seed-aware
             return None
         df = _provider_frame(provider, siu)
         if df.height == 0 or "period" not in df.columns:
@@ -145,21 +144,20 @@ def p_f_d_k_from_source(
                   .with_columns(pl.col("value").alias("share")))
     else:
         csy_path = sd / "complete_period_share_of_year_calc.csv"
-        if not _provider_has_key(provider, csy_path):  # Phase E-j — seed-aware
+        if not _provider_has_key(provider, csy_path):  # seed-aware
             # Try the non-_calc variant (some fixtures only emit the latter).
             csy_path = sd / "complete_period_share_of_year.csv"
-        if not _provider_has_key(provider, csy_path):  # Phase E-j — seed-aware (no-op for non-_calc variant)
+        if not _provider_has_key(provider, csy_path):  # seed-aware (no-op for non-_calc variant)
             return None
         csy = (_provider_frame(provider, csy_path).lazy()
                   .pipe(rename_to_axis, {"period": "d"})
                   .with_columns(pl.col("value").cast(pl.Float64, strict=False)
                                       .alias("share")))
     # ladder_cum_sim_hours — default 0.0 when absent.
-    # Phase 4.1a / 4.2-1g — the cross-roll cumulative-sim-hours accumulator
+    # The cross-roll cumulative-sim-hours accumulator
     # rides on ``handoff/cum_sim_hours`` (canonical schema
-    # ``[period, p_ladder_cum_sim_hours]``).  The legacy
-    # ``solve_data/ladder_cum_sim_hours`` CSV fallback was dropped in
-    # 4.2-1g — the translator pipeline always populates the handoff key.
+    # ``[period, p_ladder_cum_sim_hours]``); the translator pipeline
+    # always populates the handoff key.
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
     cum_raw = read_handoff_frame(provider, K.HANDOFF_CUM_SIM_HOURS)
@@ -178,18 +176,18 @@ def p_f_d_k_from_source(
     else:
         cum_lf = None
         cum_join_lf = None
-    # period_in_use as the output domain — Path B Cat B: prefer
+    # period_in_use as the output domain — prefer
     # SolveContext's typed accessor (already canonical ``[d]``).
     if ctx is not None and ctx.period_in_use.height > 0:
         piu_lf = ctx.period_in_use.lazy().select("d")
     else:
         piu_path = sd / "period_in_use_set.csv"
-        if not _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
+        if not _provider_has_key(provider, piu_path):  # seed-aware
             return None
         piu_lf = (_provider_frame(provider, piu_path).lazy()
                     .pipe(rename_to_axis, {"period": "d"})
                     .select("d"))
-    # Phase 4.8f: ctx-side (period_in_use, period_share_of_year,
+    # The ctx-side (period_in_use, period_share_of_year,
     # steps_in_use) and CSV-side ``d`` columns may arrive in different
     # dtype regimes (Enum from SolveContext, Utf8 from raw CSV).  Defend
     # the cascade join keys by casting every contributing LazyFrame to
@@ -250,8 +248,7 @@ def p_ladder_cum_realized_mwh_from_workdir(
     *,
     provider: "object | None" = None,
 ) -> "Param | None":
-    """Per-(c, i, d) cumulative realized MWh handoff carrier
-    (audit §3.17.2).
+    """Per-(c, i, d) cumulative realized MWh handoff carrier.
 
     This is a pure rolling-handoff state — written by the chain runner
     after each solve summing ``v_trade`` per tier into the next solve's
@@ -260,11 +257,10 @@ def p_ladder_cum_realized_mwh_from_workdir(
     """
     if workdir is None:
         return None
-    # Phase 4.1a / 4.2-1g — prior-roll accumulator now rides on
+    # The prior-roll accumulator rides on
     # ``handoff/cumulative_commodity`` (canonical schema
-    # ``[commodity, tier, period, p_ladder_cum_realized_mwh]``).  The
-    # legacy ``solve_data/ladder_cum_realized_mwh`` CSV fallback was
-    # dropped in 4.2-1g — the translator pipeline is the only source.
+    # ``[commodity, tier, period, p_ladder_cum_realized_mwh]``); the
+    # translator pipeline is the only source.
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import read_handoff_frame
     raw = read_handoff_frame(provider, K.HANDOFF_CUMULATIVE_COMMODITY)
@@ -294,55 +290,50 @@ def apply_derived_g(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.G residual Derived Params, mutating ``flex_data``
+    """Apply the residual Derived Params, mutating ``flex_data``
     in place.
 
     Scope:
-      * §3.17 commodity ladder — ``p_f_d_k``,
+      * commodity ladder — ``p_f_d_k``,
         ``p_ladder_cum_realized_mwh``.
-      * §3.13 reserves — ``prundt``.
-      * §3.15 delay — ``p_process_delay_weight``,
+      * reserves — ``prundt``.
+      * delay — ``p_process_delay_weight``,
         ``process_delayed__duration``.
-      * §3.18 multi-branch normalisation — full cascade for
+      * multi-branch normalisation — full cascade for
         ``pd_branch_weight`` and ``pdt_branch_weight``.
-
-    Δ.3 replaced the previous ``derived_overrides_g`` dict-return;
-    Δ.4 deleted the deprecated wrapper alias.
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
     dt = getattr(flex_data, "dt", None)
 
-    # Δ.12b — assignment is unconditional; helpers are authoritative
+    # Assignment is unconditional; helpers are authoritative
     # producers.  ``None`` is the explicit "feature inactive" signal
     # (no commodity-ladder commodities, no reserve relationships,
     # no delayed processes, etc.).  Hard exceptions propagate.
 
-    # ─── §3.17.1 p_f_d_k ───────────────────────────────────────────
+    # ─── p_f_d_k ─────────────────────────────────────────────────
     flex_data.p_f_d_k = p_f_d_k_from_source(source, active_solve, workdir,
                                                   ctx=ctx, provider=provider)
 
-    # ─── §3.17.2 p_ladder_cum_realized_mwh ─────────────────────────
+    # ─── p_ladder_cum_realized_mwh ───────────────────────────────
     flex_data.p_ladder_cum_realized_mwh = (
         p_ladder_cum_realized_mwh_from_workdir(workdir, provider=provider))
 
-    # ─── §3.13.1 prundt ────────────────────────────────────────────
+    # ─── prundt ──────────────────────────────────────────────────
     flex_data.prundt = prundt_from_source(source, active_solve, dt)
 
-    # ─── §3.15 p_process_delay_weight and process_delayed__duration (one source read, same td labels; the time
+    # ─── p_process_delay_weight and process_delayed__duration (one source read, same td labels; the time
     #     shift dtt__delay_duration comes at the end of the load, _delay.apply_delay_shifts) ──
     apply_delay_params(flex_data, source)
 
-    # ─── §3.18 cluster D — multi-branch normalisation + non-anticipativity ──
-    # Δ.8 consolidation: delegate the full cluster D port to
-    # ``_branch.apply_branch_cluster``.  The helper covers
-    # ``pd_branch_weight``, ``pdt_branch_weight``, and (already
-    # CSV-loaded by the flex_data loaders) ``period_branch_full``,
+    # ─── cluster D — multi-branch normalisation + non-anticipativity ──
+    # Delegate the full cluster D to ``_branch.apply_branch_cluster``.
+    # The helper covers ``pd_branch_weight``, ``pdt_branch_weight``, and
+    # (also CSV-loaded by the flex_data loaders) ``period_branch_full``,
     # ``period_in_use_set``, ``dt_non_anticipativity`` — the latter
-    # three are kept as overrides so the lazy port becomes the single
-    # producer once the CSV cascade retires (Δ.12).  R-O6: the helper
-    # never touches ``invest_periods`` / ``v_invest``.
-    # Δ.12b: defensive try/except removed; apply_branch_cluster is
-    # parity-bound (cluster D tests gate it).
+    # three are set as overrides so the lazy port is their single
+    # producer.  The helper never touches ``invest_periods`` / ``v_invest``.
+    # No defensive try/except: apply_branch_cluster is parity-bound
+    # (cluster D tests gate it).
     from flextool.engine.preprocess.params._branch import apply_branch_cluster
     apply_branch_cluster(flex_data, source, workdir, active_solve,
                           ctx=ctx, provider=provider)

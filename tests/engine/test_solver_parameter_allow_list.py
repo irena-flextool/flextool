@@ -1,13 +1,13 @@
-"""Solver parameter names from the input database must be in FlexTool's list (item 240 B1).
+"""Solver parameter names from the input database must be in FlexTool's list (item 240).
 
 A solve's ``solver_arguments`` may name only parameters of FlexTool's list of the solve's solver
 (``solver_catalogue/<solver>.json``), matched as the solver reads names.  Checked here, with values set by hand:
 
-* an unlisted name is refused with the closest listed one; a CPLEX abbreviation with its full name (D2);
-* HiGHS names the installed HiGHS knows as a number or a switch pass, a text one does not (D1);
-* this computer may allow unlisted names (environment variable, else ``solver_settings.json``; D4), with one
+* an unlisted name is refused with the closest listed one; a CPLEX abbreviation with its full name;
+* HiGHS names the installed HiGHS knows as a number or a switch pass, a text one does not;
+* this computer may allow unlisted names (environment variable, else ``solver_settings.json``), with one
   warning per run; paths and servers stay refused;
-* an unlisted name in the run's own option file warns and passes (D3);
+* an unlisted name in the run's own option file warns and passes;
 * FlexTool 3's ``solver`` / ``parallel`` / ``presolve`` are left out of a commercial solve with one warning;
 * every solve is checked before the first one (``check_run_solver_options``); the run record names the switch.
 """
@@ -149,7 +149,7 @@ def test_gurobi_settings_file_options_are_refused_from_the_database_only(name) -
     ("cplex", "read fileencoding", "/tmp/evil"), ("cplex", "cpumask", "C:x"), ("xpress", "MPSRHSNAME", r"..\x"),
 ])
 def test_a_text_parameter_from_the_database_takes_no_path_characters(solver, name, value) -> None:
-    """Review b1 F4: a listed ``plain`` text parameter takes a word (``UTF-8``, ``ffff``, ``RHS1``) from the
+    """A listed ``plain`` text parameter takes a word (``UTF-8``, ``ffff``, ``RHS1``) from the
     database, never a value with ``/``, ``\\`` or ``:``."""
     with pytest.raises(FlexToolUserError, match="a text parameter takes no"):
         _db(solver, {name: value})
@@ -157,7 +157,7 @@ def test_a_text_parameter_from_the_database_takes_no_path_characters(solver, nam
 
 
 # ---------------------------------------------------------------------------
-# HiGHS names the installed HiGHS knows (D1)
+# HiGHS names the installed HiGHS knows
 # ---------------------------------------------------------------------------
 
 
@@ -183,7 +183,7 @@ def test_highs_number_the_installed_highs_knows_passes_a_text_one_does_not(monke
 
 
 # ---------------------------------------------------------------------------
-# This computer's switch (D4)
+# This computer's switch
 # ---------------------------------------------------------------------------
 
 
@@ -252,7 +252,7 @@ def test_run_record_names_the_switch_and_its_source(monkeypatch, tmp_path) -> No
 
 
 # ---------------------------------------------------------------------------
-# The run's own option files warn and pass (D3)
+# The run's own option files warn and pass
 # ---------------------------------------------------------------------------
 
 
@@ -330,7 +330,7 @@ def test_every_solve_is_checked_before_the_first(caplog) -> None:
     settings.arguments["highs_solve"] = {"MIPGap": "0.01"}  # a solve without a solver parameter is HiGHS
     with pytest.raises(FlexToolUserError, match="highs option 'MIPGap'"):
         check_run_solver_options(settings)
-    # Review b1 F7: only the solves the run runs; a 2-D period map's copies are named (and checked) as theirs.
+    # Only the solves the run runs; a 2-D period map's copies are named (and checked) as theirs.
     check_run_solver_options(settings, solves=["invest", "dispatch"])
     settings.solvers.update({"highs_solve_p1": "highs", "highs_solve_p2": "highs"})
     settings.arguments.update({"highs_solve_p1": {"MIPGap": "1"}, "highs_solve_p2": {"MIPGap": "1"}})
@@ -340,7 +340,7 @@ def test_every_solve_is_checked_before_the_first(caplog) -> None:
 
 
 def test_highs_options_of_a_commercial_solve_leave_out_its_arguments() -> None:
-    """Review b1 F8 (question 3): the HiGHS option set of a Gurobi solve (the warm-LP key, the echo line, Benders)
+    """The HiGHS option set of a Gurobi solve (the warm-LP key, the echo line, Benders)
     does not read its ``solver_arguments``: ``MIPGap`` is not handed to the HiGHS resolver, so it is neither in
     the result nor refused as an unlisted HiGHS name."""
     from flextool.engine.input._solve_config import SolverSettings
@@ -359,7 +359,7 @@ def test_highs_options_of_a_commercial_solve_leave_out_its_arguments() -> None:
 
 
 def test_ft3_highs_settings_of_a_migrated_database_are_left_out_of_a_gurobi_solve(tmp_path, caplog) -> None:
-    """Review b1 F8 (critique P4): FlexTool 3's ``highs_method`` / ``highs_parallel`` / ``highs_presolve`` on a
+    """FlexTool 3's ``highs_method`` / ``highs_parallel`` / ``highs_presolve`` on a
     Gurobi solve, folded into ``solver_arguments`` (as ``solver`` / ``parallel`` / ``presolve``) by the v56
     migration's own steps: the run's upfront check passes with one warning per name, and the solve's Gurobi
     options leave the three out.  No fixture is older than v56 (they are re-exported at the current version), so
@@ -423,7 +423,7 @@ def _map_of(value) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# The upfront check in a run (design test 9; review b1 F7 / F8)
+# The upfront check in a run
 # ---------------------------------------------------------------------------
 
 _CHECK_SOLVE = "y2020_2day_dispatch"
@@ -480,7 +480,7 @@ def test_a_refused_option_of_a_later_solve_stops_the_run_before_the_first_solve(
 
 
 def test_an_option_of_a_solve_the_model_does_not_run_does_not_stop_it(two_solve_db, tmp_path) -> None:
-    """Review b1 F7: ``y2020_fullYear_dispatch`` is not in ``model.solves``, so its options never reach a solver and
+    """``y2020_fullYear_dispatch`` is not in ``model.solves``, so its options never reach a solver and
     are not checked; the run solves ``y2020_2day_dispatch``."""
     from flextool.engine import run_chain_from_db
 

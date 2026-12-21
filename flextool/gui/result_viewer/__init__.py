@@ -125,8 +125,8 @@ class ResultViewer(
 
         # Caches for parquet pipeline.
         #
-        # Phase E generalises ``_parquet_cache_key`` from a fixed
-        # ``(scenario, result_key)`` tuple to a free-form tuple so
+        # ``_parquet_cache_key`` is a free-form tuple (not a fixed
+        # ``(scenario, result_key)`` tuple) so
         # both single-scenario reads and the comparison-mode lazy
         # plan-parquet union can share the slot.  Concretely:
         #
@@ -379,7 +379,7 @@ class ResultViewer(
 
         # ── Cold-open auto-refresh ───────────────────────────────────
         # When the main window passed an explicit "desired viewer
-        # scenarios" set (Phase B contract), reconcile against
+        # scenarios" set, reconcile against
         # ``_metadata.json`` and rebuild the combined parquets only when
         # the two differ.  ``None`` skips the reconciliation and leaves
         # whatever's on disk untouched.
@@ -583,7 +583,7 @@ class ResultViewer(
     def _on_update(self) -> None:
         """Backward-compatible alias for :meth:`refresh_to_viewer_scenarios`.
 
-        The Phase B contract is that the main window's
+        The contract is that the main window's
         "Update view scenarios" button is the only path that rebuilds the
         combined comparison parquets, and the main window now calls
         :meth:`refresh_to_viewer_scenarios` directly with an explicit
@@ -635,7 +635,7 @@ class ResultViewer(
     def refresh_to_viewer_scenarios(self, desired: list[str]) -> None:
         """Reconcile the on-disk viewer-scenarios set with *desired*.
 
-        Phase B entry point invoked by the main window's
+        Entry point invoked by the main window's
         "Update view scenarios" button (and the cold-open path inside
         :meth:`__init__`).  Compares *desired* against the scenarios
         recorded in ``output_parquet_comparison/_metadata.json``:

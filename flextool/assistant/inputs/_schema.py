@@ -1,4 +1,4 @@
-"""The parameters as this FlexTool defines them: the shipped ``schemas/spinedb_schema.json`` (P0-D9).
+"""The parameters as this FlexTool defines them: the shipped ``schemas/spinedb_schema.json``.
 
 ``describe_parameter``, the units and the notes read the shipped schema, not the user's database, so they describe
 the parameters of the installed FlexTool even for a database that is older or newer.  The descriptions are those of a

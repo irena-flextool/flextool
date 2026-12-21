@@ -10,9 +10,8 @@ import polars as pl
 # CSV I/O — same conventions as the sibling emit/_*.py modules.
 # ---------------------------------------------------------------------------
 
-# Provider-aware open helper — re-exported from the shared module.
-# Step 2.5 Phase B collapsed the local copy that carried a disk-fallback
-# arm; cascade code uses the Provider-only shim.
+# Provider-aware open helper — re-exported from the shared module
+# (Provider-only, no disk fallback).
 
 from flextool.engine.preprocess._provider_io import _drop_blank_rows, _read_csv  # noqa: E402
 
@@ -61,7 +60,7 @@ def _rows_to_frame_3(rows: list[tuple[str, str, str]],
 
 
 # ===========================================================================
-# Phase 1 follow-up 5 — small_set_derivations + arc-union small writers
+# small_set_derivations + arc-union small writers
 # ===========================================================================
 
 def _rows_to_frame(rows, header: tuple[str, ...]) -> pl.DataFrame:

@@ -1,7 +1,7 @@
 """Overlays of ``lh2_three_region_rp_invest.json`` whose representative-period model has an exact hourly twin.
 
 Each base day is an exact copy of the representative day it maps to (weight 1), so the hourly model of the
-same days is the reference the RP model approximates (critique of cycle c22, §3.2).  Two experiments:
+same days is the reference the RP model approximates.  Two experiments:
 
 exp1 (distinct base names): one 336 h timeline; y2030 = days 1-7 (pattern A B A B A B A, A/B = fixture days
   1/2), y2040 = days 8-14 (pattern C D C D C D C, C/D = fixture days 3/4).  RP: y2030 reps t0001/t0025,

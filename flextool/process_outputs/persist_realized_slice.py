@@ -12,18 +12,18 @@ roll.  This module extends that exact pattern to **parameters** (stage
 2a) — and, in stage 2b, to **sets** — so the per-roll realized slice is
 persisted off-heap while the data is still live.
 
-Design (orchestrator decisions D1/D2/D3):
+Design:
 
-* **D1** — each per-roll attribute slice is written as parquet at
+* Each per-roll attribute slice is written as parquet at
   ``output_raw/<attr>__<solve>.parquet``, byte-for-byte mirroring the
   variable convention (``read_highs_solution.write_variable_parquet``).
   No size-based CSV fallback.
-* **D2** — :func:`read_parameters` is re-run once per roll at the
+* :func:`read_parameters` is re-run once per roll at the
   per-roll write hook (it already calls every slice builder, including
   the live-solution ``entity_all_capacity``); the resulting solve-keyed
   attributes are realized-filtered and persisted.  We do NOT factor the
   individual builders out of the monolith.
-* **D3** — ``entity_all_capacity`` rides the same parquet route via the
+* ``entity_all_capacity`` rides the same parquet route via the
   live-solution builder, filtered to the solve's realized periods.
 
 Realized filter (applied at persist time so the stage-3 union is a clean
@@ -335,7 +335,7 @@ def write_all_params_realized_slice(
 ) -> list[Path]:
     """Persist this roll's realized slice of every per-roll-VARYING param.
 
-    Calls :func:`...read_parameters.read_parameters` once (D2), selects
+    Calls :func:`...read_parameters.read_parameters` once, selects
     the solve-keyed (varying) attributes via the structural
     ``_has_solve_level`` test — minus the 6 output-dead params — applies
     the realized filter + the three preserved hacks (incl. the

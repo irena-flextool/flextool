@@ -48,8 +48,8 @@ Cases (each pins a different factor set):
                                Pins the co2_content × co2_price
                                coefficient pair on the CO2 bucket.
 
-Pre-existing fixed cost (§8.1) is NOT in flextool's published v_obj
-(see ``progress.md`` 2026-05-01 evening note); polar_high mirrors that
+Pre-existing fixed cost (§8.1) is NOT in flextool's published v_obj;
+polar_high mirrors that
 parquet alignment.  Tests assume ``include_existing_fixed_cost`` is
 False (the ``build_flextool`` default).
 
@@ -160,7 +160,7 @@ def _capacity_margin_slack_term(d, sol) -> float:
 
     Period-only: NO step_duration, NO timestep_weight, NO /period_share.
     The × 1000 is the CUR/kW → CUR/MW unit conversion in
-    ``_group_slack.objective_terms`` (BUG A4 fix); mirrors
+    ``_group_slack.objective_terms``; mirrors
     ``flextool.process_outputs.calc_slacks.costPenalty_capacity_margin_d``'s
     ``.mul(1000.0)``.
     """

@@ -1,6 +1,6 @@
 """Tier-6 perturbation: ``p_penalty_up`` is the per-(node, period,
-time) coefficient on the upward state-slack obj term — see
-``audit/objective_audit.md`` §1.1.
+time) coefficient on the upward state-slack obj term — §1.1 of
+``decomposition/_components.py``.
 
 The §1.1 term is::
 

@@ -1,10 +1,10 @@
-"""The context block of a question sent from the FlexTool window (P2 §13.1 test 3, §7).
+"""The context block of a question sent from the FlexTool window.
 
-A selected result folder whose latest run failed shows the run record's own reason (D5), redacted; a usable one
+A selected result folder whose latest run failed shows the run record's own reason, redacted; a usable one
 says the latest run succeeded; the result viewer line names the plot and the time range by its time step label,
 or by its position in the plotted series when no label is known; lists show ten names and "and {n} more"; and two
 snapshots that differ only in the time they were taken give the same block, so it is not sent again.  Expected
-lines are written out by hand from P2 §7.
+lines are written out by hand from the design of the block.
 """
 from __future__ import annotations
 
@@ -124,7 +124,7 @@ def _defaults(state: GuiState) -> tuple[str | None, str | None]:
 
 
 def test_the_default_scenario_belongs_to_the_default_source():
-    """C3-m6.  The scenario default is of the source default, never of another source."""
+    """The scenario default is of the source default, never of another source."""
     two = (("a.sqlite", 1), ("b.sqlite", 2))
     # Source a highlighted, scenario row (b, base) highlighted: base is b's, so a gets no scenario.
     assert _defaults(gui(sources_checked=two, source_selected="a.sqlite", scenarios_checked=(),

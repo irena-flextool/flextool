@@ -6,7 +6,7 @@ queries SpineDBBackend for entity-class vocabularies and parameter-map
 keys, and emits a dict[str, pl.Enum] keyed by axis name.
 
 The cast helper :func:`cast_against_contract` validates frames at the
-Backend/SpineDbReader emit boundaries (see Phase 2). On vocabulary
+Backend/SpineDbReader emit boundaries. On vocabulary
 miss, it raises :class:`FlexDataIntegrityError` with a beginner-friendly
 4-paragraph message that names the offending token, where it appeared,
 and a short list of next-step suggestions.
@@ -30,11 +30,6 @@ Public API
 * :func:`cast_against_contract` — cast a frame's dim columns; raise
   :class:`FlexDataIntegrityError` on vocabulary miss.
 * :class:`FlexDataIntegrityError` — beginner-friendly cast failure.
-
-This is Phase 1 of the pl.Enum dtype refactor.  Phase 2 wires the
-cast helper into the Backend's emit boundary; Phase 4 activates it
-across the cascade.  See ``specs/enum_dtype_refactor_plan.md`` for the
-full plan.
 """
 from __future__ import annotations
 

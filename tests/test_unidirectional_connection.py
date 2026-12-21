@@ -4,7 +4,7 @@ Verifies that a connection with ``transfer_method="unidirectional"`` is
 classified into ``method_1way_1var_off``: a single non-negative flow
 variable from source to sink, no reverse-direction variable.
 
-Post-GMPL retirement (Δ.22), the feature reduces to making
+The feature reduces to making
 ``unidirectional`` a valid ct_method that resolves correctly in
 ``METHODS_MAPPING`` (Python) and in the polars-cascade
 ``derive_process_method`` plumbing.

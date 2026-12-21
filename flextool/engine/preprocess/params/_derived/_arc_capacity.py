@@ -33,11 +33,11 @@ from flextool.input_derivation._method_constants import METHOD_INDIRECT
 
 
 # ---------------------------------------------------------------------------
-# §3.3.5 — p_flow_upper  (Δ.26)
+# p_flow_upper
 # ---------------------------------------------------------------------------
 #
 # The structural upper bound of an arc, in units of unitsize, for every solve kind (database solves in
-# apply_derived_d, rolls and nested sub-solves in wire_arc_capacity_params; decision D16):
+# apply_derived_d, rolls and nested sub-solves in wire_arc_capacity_params):
 #
 #     p_flow_upper[p, source, sink, d, t] :=
 #       p_unconstrained_flow_cap                                  if conversion_flow_coeff = 0 on the arc
@@ -227,7 +227,7 @@ def _process_source_sink_coeff_zero_lf(source: "InputSource",
             "p": schema_dtype(_enums, "p"),
             "source": schema_dtype(_enums, "source"),
             "sink": schema_dtype(_enums, "sink")})
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _live = get_global_axis_enums()
     if _live is not None:
         pss = cast_frame_axes(pss, _live)
@@ -315,7 +315,7 @@ def p_arc_max_cap_coef_from_source(source: "InputSource",
     """
     if pss is None or pss.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _live = get_global_axis_enums()
     if _live is not None:
         pss = cast_frame_axes(pss, _live)
@@ -467,7 +467,7 @@ def _capacity_count_lf(source: "InputSource", p_unitsize: "Param | None", p_enti
     if p_unitsize is None or p_unitsize.frame.height == 0:
         us_df = _entity_unitsize_lf(source).pipe(rename_to_axis, {"e": "p", "us": "us"}).collect()
     else:
-        # p_unitsize may come keyed on (p,) (post-Δ.4b override) or (e,) (raw cascade); accept both.
+        # p_unitsize may come keyed on (p,) (period-filtered override) or (e,) (raw cascade); accept both.
         us_key = "p" if "p" in p_unitsize.frame.columns else "e"
         us_df = p_unitsize.frame.pipe(rename_to_axis, {us_key: "p", "value": "us"})
     existing = (p_entity_all_existing.frame if p_entity_all_existing is not None
@@ -561,7 +561,7 @@ def p_flow_upper_from_source(source: "InputSource",
     if pss is None or pss.height == 0 or dt is None or dt.height == 0:
         return None
 
-    # Phase 4.8f: defend axis-aware join keys on incoming frame params.
+    # Defend axis-aware join keys on incoming frame params.
     _live = get_global_axis_enums()
     if _live is not None:
         pss = cast_frame_axes(pss, _live)

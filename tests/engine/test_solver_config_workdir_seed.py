@@ -5,7 +5,7 @@
 then the workspace of a GUI project database; bounded, never further up) > the Spine Toolbox project folder > the
 current folder > FlexTool's packaged defaults.  :func:`snapshot_solver_option_files` reads the files once and
 writes them afresh to ``<work_folder>/solve_data/solver_config/`` every run.  Expected values are derived from
-those rules by hand (design ``specs/gurobi_options_fix_design.md`` §2.2 / §3 tests 10-13, critique §5 a-b).
+those rules by hand.
 """
 from __future__ import annotations
 

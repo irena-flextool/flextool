@@ -1,4 +1,4 @@
-"""How fast FlexTool sends model requests to one provider and model (P1 §5.1).
+"""How fast FlexTool sends model requests to one provider and model.
 
 One question may take several requests — one for each round of tool calls — and the tool loop sends them back to
 back, so a provider that limits requests per second (Mistral's free plan) refuses some of them even for a single
@@ -10,15 +10,15 @@ start, from these sources in this order of precedence:
    ``anthropic-ratelimit-requests-remaining`` / ``-reset``, and Mistral's ``x-ratelimit-remaining-req-minute`` /
    ``x-ratelimit-limit-req-minute``, which name no reset: a 60-second window is assumed): the remaining requests
    are spread over the time to the reset, and none remaining waits for the reset.  They count while that reset
-   lies ahead, and only ever lengthen the spacing: it is never shorter than the learned interval or the seed below
-   (review G9).  A rate-limit answer whose headers say none remain waits for their reset and learns nothing
-   (C4-m1).  A reported limit of 0 is not a pace at all: the account's API access is not active
-   (:class:`~flextool.assistant.llm_errors.AccessInactive`, OR-2);
+   lies ahead, and only ever lengthen the spacing: it is never shorter than the learned interval or the seed
+   below.  A rate-limit answer whose headers say none remain waits for their reset and learns nothing.  A
+   reported limit of 0 is not a pace at all: the account's API access is not active
+   (:class:`~flextool.assistant.llm_errors.AccessInactive`);
 2. **learned**: after a rate-limit answer without a wait named by the provider (no ``retry-after``), the interval
    between request starts is doubled (first :data:`START` seconds, at most :data:`CAP`); after each answered
    request it shrinks by :data:`DECAY`, never below :data:`START` (a per-second limit does not go away, and 1.1
-   seconds between request starts is rarely noticed) nor below the seed.  The learned interval is kept in the model-facts cache
-   (:func:`flextool.assistant.probes.store_interval`), so the next session starts paced;
+   seconds between request starts is rarely noticed) nor below the seed.  The learned interval is kept in the
+   model-facts cache (:func:`flextool.assistant.probes.store_interval`), so the next session starts paced;
 3. **seed** (:func:`flextool.assistant.providers.pacing_seed`): the preset's interval for every request
    (:attr:`~flextool.assistant.providers.Preset.min_interval`, Mistral's 1.1 s), and while the free plan is on its
    documented free-plan interval (:attr:`~flextool.assistant.providers.Preset.free_plan_interval`, OpenRouter's
@@ -38,8 +38,7 @@ starts a new epoch.
 
 The model-facts cache is read in :meth:`Pacer.prepare`, outside the pacer's lock (a key never prepared starts
 without a learned interval), and written on a raise and, while the interval shrinks, only when it reaches its
-floor or :data:`STORE_EVERY` seconds after the key's last write; the writes of one process go in order (review
-G9, C4-n5).  Standard library only.
+floor or :data:`STORE_EVERY` seconds after the key's last write; the writes of one process go in order.  Standard library only.
 """
 from __future__ import annotations
 
@@ -246,7 +245,7 @@ class Pacer:
         return max(state.seed or 0.0, state.floor or 0.0)
 
     def _not_before(self, state: _State, now: float) -> float:
-        # The headers only lengthen the spacing: never below the learned interval or the seed (review G9).
+        # The headers only lengthen the spacing: never below the learned interval or the seed.
         spacing = self._spacing(state)
         if now < state.header_until:
             if state.header_ready is not None:
@@ -318,7 +317,7 @@ class Pacer:
     def rate_limited(self, key: str, retry_after: float | None, headers: Mapping[str, str] | None = None, *,
                      epoch: int | None = None) -> float:
         """A rate-limit answer before any output: the wait before the retry.  With *retry_after* that wait; else
-        the reset its *headers* name when none remain (the interval is left alone, C4-m1); else the interval is
+        the reset its *headers* name when none remain (the interval is left alone); else the interval is
         raised and is the wait — once per *epoch* (:meth:`wait`'s): a request that started before the last raise
         waits the interval as it is."""
         with self._lock:

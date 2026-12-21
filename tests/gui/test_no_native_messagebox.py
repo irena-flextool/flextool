@@ -1,4 +1,4 @@
-"""No native message box is left in FlexTool (design §5 "Guard", critique change 9).
+"""No native message box is left in FlexTool.
 
 Every box goes through ``flextool.gui.dialogs.message_box`` (``message_box.tell`` / ``message_box.ask`` as module
 attributes, so a test's monkeypatch reaches them).  An AST scan of all of ``flextool/**/*.py`` fails on any use of
@@ -6,7 +6,7 @@ attributes, so a test's monkeypatch reaches them).  An AST scan of all of ``flex
 messagebox``, ``from tkinter.messagebox import showinfo``, ``tk.messagebox.showinfo``, a ``"tkinter.messagebox"``
 import by name, Tcl's own ``tk_messageBox`` / ``tk_dialog`` through ``.tk.call`` / ``.tk.eval``), on ``from flextool.gui.dialogs.message_box import ask|tell``, and on any ``simpledialog`` use
 outside the kept input prompts below.  ``flextool/env_check.py`` keeps native boxes: it runs before the GUI exists,
-with the standard library only (design §4.4).  Both allow-lists are exact: the number of native box calls in
+with the standard library only.  Both allow-lists are exact: the number of native box calls in
 ``env_check.py`` and of each kept prompt call per function are pinned.  A plain text grep misses the aliased and attribute spellings.
 Tk-free.
 """

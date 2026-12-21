@@ -13,7 +13,7 @@ from flextool.engine.preprocess.flex_data._container import FlexData
 def _load_handoff_aux_pair(path: Path, expected: tuple[str, str],
                             *,
                             provider: "object | None" = None) -> "pl.DataFrame | None":
-    """Gap F final — load a 2-col handoff-auxiliary CSV into a polars
+    """Load a 2-col handoff-auxiliary CSV into a polars
     frame, tolerating empty / missing files.  ``expected`` lists the two
     canonical column names the caller wants; we select them and drop
     anything else.  Returns ``None`` when the file is missing, empty,
@@ -73,7 +73,7 @@ def _step_duration_frame(
 ) -> "pl.DataFrame | None":
     """Return the (period/d, time/t, value) frame for p_step_duration.
 
-    Phase 4 (Gap F) — prefer ``flex_data.p_step_duration`` (in-memory)
+    Prefer ``flex_data.p_step_duration`` (in-memory)
     over the workdir's ``p_step_duration.csv``.  ``flex_data`` Param
     frames use (d, t, value); the CSV uses (period, time, value).
     Callers tolerate either schema.
@@ -91,7 +91,7 @@ def _realized_dispatch_frame(
     *,
     provider: "object | None" = None,
 ) -> "pl.DataFrame | None":
-    """Gap F final — prefer ``flex_data.realized_dispatch`` (in-memory)
+    """Prefer ``flex_data.realized_dispatch`` (in-memory)
     over the workdir's ``realized_dispatch.csv``.
     """
     if flex_data is not None and getattr(flex_data, "realized_dispatch", None) is not None:

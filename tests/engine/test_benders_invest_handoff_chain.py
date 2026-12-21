@@ -2,7 +2,7 @@
 invest handoff THROUGH THE ORCHESTRATOR (production wiring, not a direct
 ``solve_benders`` call).
 
-Chunk B of the subgradient-removal plan wires the orchestrator's
+The orchestrator wires its
 per-solve decomposition routing onto ``solve_benders``: a solve that
 resolves to ``decomposition=benders`` is run through
 ``_run_benders_solve`` (region discovery + Benders driver + live per-iter

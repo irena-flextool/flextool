@@ -327,11 +327,11 @@ SPLIT_SBTB = [("p_b", "b"), ("p_c", "c"), ("p", "r")]
 
 
 def test_split_roll_lags_agree_on_both_paths() -> None:
-    """Label p t0001-t0002, branch periods p_b / p_c t0003-t0004 (design rev 7.1 S2, design note G3 wraps D9).
+    """Label p t0001-t0002, branch periods p_b / p_c t0003-t0004.
 
     Hand-derived (make_step_jump): each branch's first step continues from the label's last jump step (p, t0002),
     jump 1; the label's first step keeps the first-period wrap to the last key's last step (p_c, t0004), jump
-    0 − 3; every first step's t_previous / t_previous_within_timeset is the period's own last step.  After the D9
+    0 − 3; every first step's t_previous / t_previous_within_timeset is the period's own last step.  After the
     null (null_split_dtttdt) those two columns are null at (p, t0001), (p_b, t0003), (p_c, t0003), and the mirror
     dtttdt_with_jump_from_source (the non-synthetic path, apply_derived_e) gives the same frame: its own placeholders at
     those cells (the cross-period predecessor, a pre-existing divergence) are nulled too."""

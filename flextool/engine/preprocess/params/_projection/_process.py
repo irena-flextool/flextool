@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 # only ``input/process__node__ramp_method.csv`` which is the union of
 # ``unit__inputNode.ramp_method`` ∪ ``unit__outputNode.ramp_method``.
 #
-# User-supplied MathProg snippets (Δ.17c dispatch, Gap D):
+# The MathProg definitions:
 #
 #     set process_source_sink_ramp_limit_source_up :=
 #         {(p, source, sink) in process_source_sink :
@@ -148,7 +148,7 @@ def _ramp_limit_set(source: "InputSource",
 def process_source_sink_ramp_limit_source_up(
     source: "InputSource",
 ) -> pl.DataFrame:
-    """Δ.17c Gap D — see module docstring above for the MathProg shape."""
+    """See the comment block above for the MathProg shape."""
     return _ramp_limit_set(source, "source", "up")
 
 

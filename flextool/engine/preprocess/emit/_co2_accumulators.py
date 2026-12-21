@@ -49,7 +49,7 @@ def _read_co2_capped_groups(
     with nothing subtracted (#38 regression caught by
     ``test_co2_max_period_rolling.py::test_rolling_without_lookahead_equals_single_solve``).
 
-    Provider-only after Step 2.5 Phase C — returns an empty set if
+    Provider-only — returns an empty set if
     the Provider doesn't carry the frame.  Cascade callers always
     populate the Provider with the SpineDBBackend spec output.
     """
@@ -73,10 +73,7 @@ def _read_commodity_node_co2(
     work_folder: Path,
     *, provider: "object | None" = None,
 ) -> pl.DataFrame:
-    """``(c, n)`` pairs from ``solve_data/commodity_node_co2.csv``.
-
-    Provider-only after Step 2.5 Phase C.
-    """
+    """``(c, n)`` pairs from ``solve_data/commodity_node_co2.csv`` (Provider-only)."""
     if provider is None or not provider.has("solve_data/commodity_node_co2"):
         return pl.DataFrame(schema={
             "c": schema_dtype(None, "c"),

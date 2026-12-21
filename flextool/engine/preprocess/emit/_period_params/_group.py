@@ -104,7 +104,7 @@ def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
     4. ``5000`` when ``param ∈ _GROUP_PARAM_DEFAULT_5000``.
     5. ``0``.
 
-    The branch-sum (D3 critique fix) is computed on the **de-duplicated**
+    The branch-sum is computed on the **de-duplicated**
     ``(group, param)`` set so a duplicated ``group`` entry in
     ``group.csv`` does NOT double-count the fold; the dup-preserving final
     grid then left-joins the per-``(group,param,period)`` sum back,
@@ -151,7 +151,7 @@ def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
     )
 
     # Branch 2 — branch-sum.  Expand (period d → branch period db),
-    # preserving duplicate (d, db) rows (D2: duplicates must double-count
+    # preserving duplicate (d, db) rows (duplicates must double-count
     # to match the legacy ``sum(...)`` over the branches list).
     exp_period: list[str] = []
     exp_db: list[str] = []
@@ -167,7 +167,7 @@ def derive_pdGroup(input_dir: Path, solve_data_dir: Path,
     if exp.height > 0:
         pd_db = lift_dict_to_lookup(
             pd_g, ["group", "param", "db"], "v_pddb")
-        # D3: de-dup the (group, param) set for the SUM ONLY so a
+        # De-dup the (group, param) set for the SUM ONLY so a
         # duplicated group does not double-count; the dup-preserving grid
         # re-expands the result back to every output row via the final
         # left-join.

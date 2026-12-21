@@ -203,11 +203,11 @@ def extract_variable(
     # for the empty-frame shape.
     full_col_names: tuple[str, ...] = tuple(col_names) + tuple(trailing_col_names)
 
-    # Canonical row order: read directly from a phase-1 printf CSV that
+    # Canonical row order: read directly from a CSV that
     # iterates the same set the per-solve parameter CSVs do.  Building
     # the wide frame against this order from the get-go means no
     # post-hoc sort/reindex — both readers produce the exact same row
-    # sequence because both ultimately come from the same phase-1
+    # sequence because both ultimately come from the same
     # ``for {s, (d, t) in dt_realize_dispatch}`` iteration.
     if has_period and has_time:
         canonical_rows: list[tuple[str, ...]] | None = (
@@ -337,7 +337,7 @@ def extract_variable(
         _coarse_flows.expand_value_keys(values_by_key, steps, mode=_coarse_flows.COARSE_VARS[name])
 
     # No variable values matched — produce the same N_rows × 0-cols
-    # frame phase-3 CSV writers would have produced (with the canonical
+    # frame the CSV writers would have produced (with the canonical
     # row index), so downstream ``DataFrame.mul(axis=1, level=0)``
     # against a populated parameter frame doesn't get an empty operand.
     if not seen_cols:

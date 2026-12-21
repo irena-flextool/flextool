@@ -226,7 +226,7 @@ def ctx(assistant_project: Path):
     return make_context(assistant_project)
 
 
-#: The many-runs project (agent feedback 2026-11-09, Cycle 1): one run folder ``<scenario>_1`` for each of the
+#: The many-runs project: one run folder ``<scenario>_1`` for each of the
 #: first 67 scenarios of ``tests/fixtures/tests.json`` (in the file's order, leaving out the scenarios the
 #: ``_augment_*.py`` scripts add, see ``_augment_added.py``): the first 43 hold a result file but no run record
 #: (an older FlexTool), the next 20 succeeded, the last 4 failed.
@@ -295,7 +295,7 @@ def many_runs_project(tmp_path_factory: pytest.TempPathFactory, tests_db: Path) 
     return build_many_runs_project(tmp_path_factory.mktemp("many_runs"), tests_db)
 
 
-#: The latest-runs project (Cycle 2): the many-runs project plus a second input source ``tests_b.sqlite``
+#: The latest-runs project: the many-runs project plus a second input source ``tests_b.sqlite``
 #: (number 2), fixed run times, discounted cost tables and, for its newest run, capacity and slack tables.
 #:
 #: * succeeded run ``j`` (0…19, the scenarios after the 43 record-less ones) finished at 2026-10-01 j:00 UTC, but
@@ -307,7 +307,7 @@ def many_runs_project(tmp_path_factory: pytest.TempPathFactory, tests_db: Path) 
 #:   two slack tables;
 #: * ``j = 3`` was made with FlexTool 0.0.1 (another version);
 #: * the 43 record-less folders' files were written 2026-11-01 00:00 UTC + i minutes (i = their index; i = 6 at
-#:   the time of i = 5): newer than every run record, as in a copied project (critique M2).
+#:   the time of i = 5): newer than every run record, as in a copied project.
 LATEST_SUCCEEDED_HOUR = {j: (10 if j == 11 else j) for j in range(MANY_SUCCEEDED)}
 LATEST_NO_COST_TABLE = 5
 LATEST_OTHER_VERSION = 3

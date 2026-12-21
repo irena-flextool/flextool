@@ -116,7 +116,7 @@ def test_warm_chain_cold_fallback(scenario_workdir) -> None:
 
 @pytest.mark.release_only  # no CI job runs it; run at each minor release (pyproject markers)
 def test_warm_native_rolling_speedup(scenario_workdir) -> None:
-    """Δ.12d — on the rolling-horizon ``fullYear_roll`` fixture
+    """On the rolling-horizon ``fullYear_roll`` fixture
     (``dispatch_fullYear_roll_roll_<i>`` × N), warm-mode runtime
     must be no slower than cold-mode runtime, AND warm-mode
     objectives must match cold-mode objectives to machine precision.
@@ -125,8 +125,7 @@ def test_warm_native_rolling_speedup(scenario_workdir) -> None:
     native path is dominated by flextool's per-solve preprocessing
     (CSV writers + ``preprocessing_solve_time`` for each roll) and
     file I/O — the LP-build savings are real but small relative to
-    that pipeline.  The Δ.13+ preprocessing port is the prerequisite
-    for a guaranteed-speedup native warm assertion.
+    that pipeline.
     """
     work = scenario_workdir("fullYear_roll")
     db_path = work / "tests.sqlite"
@@ -173,7 +172,7 @@ def test_warm_native_rolling_speedup(scenario_workdir) -> None:
 def test_warm_native_reuses_warmproblem_on_identical_data(
     scenario_run,
 ) -> None:
-    """Δ.12d — directly verify the cascade solver reuses one
+    """Directly verify the cascade solver reuses one
     ``WarmProblem`` across two consecutive ``run()`` calls when
     given identical FlexData.  Bypasses ``run_chain_from_db`` (which
     would invoke flextool's full preprocessing) and exercises the

@@ -1,7 +1,7 @@
-"""One chat in the chat window (P2 §4.1, §4.4, §5.3): its transcript, its input box, its status rows and buttons,
+"""One chat in the chat window: its transcript, its input box, its status rows and buttons,
 and its own worker thread.
 
-The tab never waits: Send takes the question out of the box (P2-O9: the box is cleared only then), shows it in
+The tab never waits: Send takes the question out of the box (the box is cleared only then), shows it in
 the transcript at once (dim until the worker starts the turn) and gives it to the worker with the window's
 snapshot of this moment; the window's poll hands the worker's events back through :meth:`ChatTab.handle`.  Send is
 unavailable until the answer is done, while the box stays editable.  Stop and Escape stop the answer at once in
@@ -16,8 +16,9 @@ Asking a question again (item 220): ↻ on a question (or R, or its menu) asks i
 in the input box, the box's text kept aside until Escape gives it back, and Enter sends the changed question.
 Either way, when later questions would go too, a dialog asks first ("This also removes the N later questions and
 answers.", a question still being answered or stopped before it was sent counted); the R key always asks ("Ask
-question N again? Its answer is removed.", review decision D8), E never (nothing goes until Enter).  During an
-answer the answer is stopped after that, and the question goes when the worker is idle.  One such action waits at a time: a second one replaces it.  The worker's
+question N again? Its answer is removed."), E never (nothing goes until Enter).  During an
+answer the answer is stopped after that, and the question goes when the worker is idle.  One such action waits
+at a time: a second one replaces it.  The worker's
 ``Rewound`` redraws the chat from what it keeps; an edit lasts until its question is sent (``TurnStarted``), so a
 question that is not sent can be sent again from the box.
 """
@@ -44,14 +45,14 @@ logger = logging.getLogger(__name__)
 
 _job_ids = itertools.count(1)
 
-#: What the tab is doing, for its state prefix (P2 §4.3).
+#: What the tab is doing, for its state prefix.
 WORKING, WAITING, NOTICE, ERROR, UNSEEN, IDLE = "working", "waiting", "notice", "error", "unseen", "idle"
 PREFIXES = {WORKING: strings.PREFIX_WORKING, WAITING: strings.PREFIX_WAITING, NOTICE: strings.PREFIX_NOTICE,
             ERROR: strings.PREFIX_ERROR, UNSEEN: strings.PREFIX_UNSEEN, IDLE: ""}
 
 
 class Phase(enum.Enum):
-    """Where the tab is in its life (G17-D2); the state prefix above is only what it shows.
+    """Where the tab is in its life; the state prefix above is only what it shows.
 
     ``NEW`` the "New chat" tab (no worker) → Send → ``ANSWERING``.  A reopened chat is ``LOADING`` (Send keeps the
     text in the box, the status says so) → ``ConversationLoaded`` → ``IDLE`` (Send enabled again), or
@@ -68,7 +69,7 @@ class Phase(enum.Enum):
     CLOSED = "closed"
 
 
-#: P1 error codes whose fix is in the settings (P2 §5.6).
+#: The error codes whose fix is in the settings.
 SETTINGS_ERRORS = frozenset({"auth", "no_key", "model", "permission", "quota", "credit", "routing"})
 
 
@@ -323,7 +324,7 @@ class ChatTab(ttk.Frame):
 
     def settings_changed(self) -> None:
         """The worker prepares again at the next question and says what the header shows then (``RouteShown``):
-        the tab never guesses which model a chat goes on with (G17-D1)."""
+        the tab never guesses which model a chat goes on with."""
         from flextool.gui.assistant.worker import SettingsChanged
 
         if self.worker is not None:
@@ -342,7 +343,7 @@ class ChatTab(ttk.Frame):
         if self.closed:
             return
         if self.phase is Phase.LOADING:
-            self._set_status(strings.SEND_WHEN_OPEN)          # the text stays in the box (P2-O9, G17-D3)
+            self._set_status(strings.SEND_WHEN_OPEN)          # the text stays in the box
             return
         if self._editing is not None:
             self._send_edit()
@@ -554,7 +555,7 @@ class ChatTab(ttk.Frame):
 
     def stop(self) -> None:
         """Stop the answer at once in the window; whether the question was sent is the worker's word (its
-        ``TurnStarted`` or ``TurnRefused`` of the stopped job, G17-D4)."""
+        ``TurnStarted`` or ``TurnRefused`` of the stopped job)."""
         job = self.active_job
         if self.phase is not Phase.ANSWERING or job is None:
             return
@@ -683,7 +684,7 @@ class ChatTab(ttk.Frame):
             self._set_state(WORKING, strings.STATUS_THINKING)
 
     def _route_shown(self, prepared: Prepared | None) -> None:
-        """The worker's word on what the header shows (G17-D1); the footer follows a changed provider."""
+        """The worker's word on what the header shows; the footer follows a changed provider."""
         before = self.provider
         self.prepared = prepared
         self.window.tab_changed(self)
@@ -691,7 +692,7 @@ class ChatTab(ttk.Frame):
             self.window.refresh_footer()
 
     def _stopped_event(self, event: object) -> None:
-        """An event of the job stopped in the window: only what settles its lines (G17-D4) — the question was
+        """An event of the job stopped in the window: only what settles its lines — the question was
         sent (``TurnStarted``) or not (``TurnRefused``), and a tool line that was running resolves."""
         from flextool.assistant import llm_adapter as la
         from flextool.gui.assistant import worker as w

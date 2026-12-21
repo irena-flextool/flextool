@@ -653,8 +653,8 @@ _LH2_DET: list[float] = []
 
 @pytest.mark.parametrize("fan", _FANS, ids=_FAN_IDS)
 def test_lh2_identical_forecasts_plain_within_solve(tmp_path_factory, fan):
-    """Identical forecasts (0.5 / 0.5) of the lh2 fixture as it is (batteries bind_within_timeblock + fix_start since
-    Phase 4, before bind_within_solve; the lh2 nodes bind_within_period_blended_weights) give the deterministic
+    """Identical forecasts (0.5 / 0.5) of the lh2 fixture as it is (batteries bind_within_timeblock + fix_start,
+    before bind_within_solve; the lh2 nodes bind_within_period_blended_weights) give the deterministic
     objective: every forecast path closes its own loop (with bind_within_solve batteries, before item 125 only the
     last-listed branch did and the other battery ends were free: 8.93e9 vs 9.39e9)."""
     if not _LH2_DET:
@@ -671,7 +671,7 @@ _PLAIN_BWS = [["storage", n, "storage_binding_method", "bind_within_solve"] for 
 def test_plain_within_solve_on_representative_periods_warns(tmp_path_factory, coded_log, fan):
     """The rp_multi_base_solve topology (lp_snapshot) with identical forecasts a / b and the batteries on plain
     bind_within_solve: the run solves and prints one warning line naming the batteries (owner decision 2026-11-19;
-    from Phase 4 a configuration error: the plain cycle moves the level between the representative days without
+    before, a configuration error: the plain cycle moves the level between the representative days without
     their weights), and every forecast path closes its own loop, so the objective is the deterministic one with the
     same batteries (before item 125 every leaf ended at the trunk's wrap target)."""
     if not _PLAIN_BWS_DET:
@@ -680,7 +680,7 @@ def test_plain_within_solve_on_representative_periods_warns(tmp_path_factory, co
     coded_log()
     step = _lh2_run(tmp_path_factory, _lh2_fan(*fan) + _PLAIN_BWS,
                     patch=L._patch_rp_multi_base_solve)[LH2_SOLVE]
-    # One line: how many nodes and the first (review L4; the full list goes to the debug log).
+    # One line: how many nodes and the first (the full list goes to the debug log).
     log = coded_log()
     lines = [ln for ln in log.splitlines() if ln.endswith("[W-0539]")]
     assert len(lines) == 1, lines
@@ -690,7 +690,7 @@ def test_plain_within_solve_on_representative_periods_warns(tmp_path_factory, co
 
 
 # ---------------------------------------------------------------------------
-# O6: rolling + representative periods (item 126; a configuration error since Phase 4)
+# O6: rolling + representative periods (item 126; a configuration error)
 # ---------------------------------------------------------------------------
 
 _ROLLING = [["solve", LH2_SOLVE, "solve_mode", "rolling_window"],

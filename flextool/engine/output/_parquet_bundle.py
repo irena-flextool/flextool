@@ -1,4 +1,4 @@
-"""Phase F — typed registry of FlexTool output bundle files + manifest.
+"""Typed registry of FlexTool output bundle files + manifest.
 
 This module sits *atop* the existing output writers; it does NOT change
 who writes what.  It provides:
@@ -103,7 +103,7 @@ class ParquetSpec:
 # ---------------------------------------------------------------------------
 # REGISTRY — populated by hand from a walk of the writers.
 #
-# Coverage status (Phase F first cut):
+# Coverage status:
 #   * raw / v_*.parquet — COMPLETE (all 30 emitted variables documented)
 #   * raw / *.csv handoff capacity tables — COMPLETE (4 files)
 #   * processed — REPRESENTATIVE.  ~95 unique table names exist; the
@@ -282,7 +282,7 @@ del _key, _cols, _idx, _note
 
 # NOTE: the legacy raw/handoff capacity CSVs (``entity_all_capacity.csv``,
 # ``{unit,connection,node}_capacity__period.csv``) were removed 2026-08-07.
-# They were a phase-3 byte-parity artifact with no live consumer; the
+# They were a byte-parity artifact with no live consumer; the
 # user-facing capacity tables are the processed
 # ``output_parquet/<scenario>/{unit,connection,node}_capacity_ed_p.parquet``
 # below (produced by ``out_capacity``).

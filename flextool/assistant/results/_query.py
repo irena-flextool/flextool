@@ -1,7 +1,7 @@
 """Querying a result table: filters, statistics and aggregation on the wide frame, and the aggregation guard.
 
 A result table is stored wide (``flextool.lean_parquet``): row levels (period, time, …) as columns and one data
-column per column key (unit and node, …).  A query never expands a large table to rows first (P0-D14):
+column per column key (unit and node, …).  A query never expands a large table to rows first:
 
 1. filters on column levels choose the data columns from the footer, so only those are read;
 2. filters on row levels and ``time_range`` drop rows of the wide frame;
@@ -14,7 +14,7 @@ A table with time steps queried without ``group_by`` / ``agg`` gives one summary
 min, max, count, the time of the maximum, and the sum where a sum over time is meaningful), largest ``|mean|``
 first.
 
-:func:`check_aggregation` refuses a sum that does not mean anything (P0 §5.4): power at each time step summed over
+:func:`check_aggregation` refuses a sum that does not mean anything: power at each time step summed over
 time is not energy (the step durations are not stored), annual and per-period values summed over periods are not a
 horizon total, levels, averages, ratios and prices do not add up.
 

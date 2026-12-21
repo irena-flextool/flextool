@@ -4,7 +4,7 @@ Mirrors flextool's ``test_handoff_writers.py`` — which unit-tests
 flextool's CSV writers (``write_p_entity_divested``,
 ``write_p_roll_continue_state``, ``write_fix_storage_*``) AND
 contains an end-to-end integration test asserting that those
-writers' output matches flextool's phase-3 reference, byte-for-byte
+writers' output matches flextool's reference, byte-for-byte
 after row-sort + 6-decimal rounding.
 
 The polar_high analogue lives in :func:`flextool.engine.preprocess.flex_data.build_handoff_from_solution`
@@ -15,9 +15,6 @@ to-end).  This test goes one layer deeper: it walks the chain via
 the native cascade and inspects the in-memory handoff carriers
 polar_high emits at each sub-solve, comparing against flextool's
 committed reference snapshots in ``solve_data_<sub>/``.
-
-Δ.12e — migrated from the legacy ``run_chain(work)`` driver to the
-native ``run_chain_from_db`` cascade.
 
 Carriers exercised end-to-end:
 

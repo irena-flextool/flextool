@@ -19,8 +19,7 @@ This file pins down those facts as a regression guard:
   only (no rolling CO2 group active) and is not clobbered by
   ``run_chain_from_db``.
 
-When polar_high gains support for cumulative CO2 (Phase-2 work
-documented in ``audit/handoff_full_parity_gaps.md``), this test
+When polar_high gains support for cumulative CO2, this test
 file is the right place to extend with the value-level checks
 flextool's unit tests cover (uniform-split realized-MWh
 attribution, prior-accumulator carryover, lookahead exclusion,

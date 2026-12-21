@@ -1,4 +1,4 @@
-"""Phase C.5 — slim ``OrchestrationStep`` memory-discipline contract.
+"""Slim ``OrchestrationStep`` memory-discipline contract.
 
 The cascade default (``keep_solutions=False``) holds full per-step
 state — ``solution`` + ``flex_data`` + ``flex_data_provider`` —

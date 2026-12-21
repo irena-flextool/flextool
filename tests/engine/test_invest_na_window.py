@@ -12,7 +12,7 @@ investment solve's operations are free per branch from the reveal.  That is
 the main mode.
 
 Fixture ``stoch_two_period_hedge.json`` (built via
-``build_stoch_two_period_hedge.py``) re-uses the Slice E hedge topology
+``build_stoch_two_period_hedge.py``) re-uses the ``test_recourse_invest_hedge`` topology
 with the branches FANNING AT t0 (the ``ws`` alternative), plus:
 
   * ``hedge_na_window`` — fan-at-t0 + ``investments_after_reveal_period``

@@ -423,7 +423,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "extendedCapacity_p": CstrFamily(QuantityType.DIMENSIONLESS),
     "extendedCapacity_n": CstrFamily(QuantityType.DIMENSIONLESS),
 
-    # Slice D per-path total caps (design §7.2/§14) — one cap row per
+    # Per-path total caps — one cap row per
     # (entity, scenario-leaf).  Emitted by
     # ``_eq_invest_total_caps`` (model/core/_invest.py) when >1 scenario leaf exists
     # (recourse); the leaf-suffixed sums replace the cross-scenario
@@ -487,7 +487,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxDivestGroup_entity_total": CstrFamily(
         None, member_class_resolver="group_capacity"
     ),
-    # Slice D per-path total caps (extended
+    # Per-path total caps (extended
     # to the invest side and to both min families):
     # ``{max,min}{Invest,Divest}Group_entity_total_path_{p,n}`` emitted by
     # ``_cumulative_invest._eq_group_invest_total`` / ``_eq_group_divest_total``.  The
@@ -608,7 +608,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     "maxStartup": CstrFamily(QuantityType.DIMENSIONLESS),
     # flextool/engine/model/_online.py (maxShutdown_<sfx>)
     "maxShutdown": CstrFamily(QuantityType.DIMENSIONLESS),
-    # c14c part B — flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
+    # flextool/engine/model/_online.py (online_change_<sfx>): the equality that replaced
     # online__startup_<sfx> / online__shutdown_<sfx> (two >= rows).
     "online_change": CstrFamily(QuantityType.DIMENSIONLESS),
     # The units online a roll of a market stage holds (_online.py
@@ -630,7 +630,7 @@ CONSTRAINT_FAMILIES: dict[str, CstrFamily] = {
     # explicitly: the "maxFlow_online" prefix would otherwise resolve them silently.
     "maxFlow_online_shutdown": CstrFamily(QuantityType.DIMENSIONLESS),
     "maxInputFlow_online_shutdown": CstrFamily(QuantityType.DIMENSIONLESS),
-    # c14c critique item 1 — flextool/engine/model/_online.py (maxFlow_online_shutdown_branch_<sfx> /
+    # flextool/engine/model/_online.py (maxFlow_online_shutdown_branch_<sfx> /
     # maxInputFlow_online_shutdown_branch_<sfx>): the pre-shutdown twin's per-successor rows at a branch point
     # (several mid-horizon branches continuing from the same trunk step).  Registered explicitly: the
     # "maxFlow_online_shutdown" / "maxInputFlow_online_shutdown" prefixes would otherwise resolve them silently.

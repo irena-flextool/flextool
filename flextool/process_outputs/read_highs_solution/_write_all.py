@@ -194,7 +194,7 @@ def write_all_variables(
         )),
         # ``entity_all_capacity`` moved to ``handoff_writers.py`` — it's
         # conceptually a solve-to-solve handoff (accumulates across
-        # solves) and needs the same CSV layout phase 3 produces, not a
+        # solves) and needs the handoff CSV layout, not a
         # per-solve parquet.
     )
     for label, fn in _custom_writers:

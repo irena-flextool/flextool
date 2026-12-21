@@ -1,9 +1,9 @@
 """The assistant's tools show a node's ``unit_of_measure`` (unit_of_measure WP3).
 
 Inputs: ``parameter_unit_info`` rewrites the MWh / MW / kWh / kW of a description bracket for the nodes the
-parameter is about, each token from its own source (critique M8).  Results: a column whose unit follows its node
-takes the unit the writer put in the footer (review S8); a sum over nodes or rows of different units is refused,
-and compare_runs' overview keeps the node level of a carrier quantity (critique M4).  Expected units are written
+parameter is about, each token from its own source.  Results: a column whose unit follows its node
+takes the unit the writer put in the footer; a sum over nodes or rows of different units is refused,
+and compare_runs' overview keeps the node level of a carrier quantity.  Expected units are written
 by hand from the rule (A = the node's unit, R = A per hour: m3 -> m3/h; per kW = per 0.001 of the rate).
 """
 from __future__ import annotations
@@ -60,7 +60,7 @@ def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None
     ("node", "annual_flow", ("water",), "m3/a"),
     ("storage", "invest_cost_energy", ("hot",), "CUR/kWh_th"),
     ("storage", "unit_size_energy", ("tank",), "m3"),
-    # A built-in storage in its own unit (h2 in kg on elec): its amounts and its flow size in kg (D57).
+    # A built-in storage in its own unit (h2 in kg on elec): its amounts and its flow size in kg.
     ("storage", "unit_size_energy", ("h2",), "kg"),
     ("storage", "invest_cost_energy", ("h2",), "CUR/(0.001 kg)"),
     ("storage", "unit_size_flow", ("h2",), "kg/h"),
@@ -69,7 +69,7 @@ def _unit(cls: str, parameter: str, byname: tuple[str, ...]) -> tuple[str | None
     ("unit", "invest_cost", ("pump",), "CUR/(0.001 m3/h)"),
     ("unit", "startup_cost", ("pump",), "CUR/(m3/h)"),
     ("unit", "fixed_cost", ("chp",), "CUR/(kW + kW_th)/a"),
-    # Critique M8: MWh from the input node (water), MW from the unit's capacity side (elec).
+    # MWh from the input node (water), MW from the unit's capacity side (elec).
     ("unit__inputNode", "startup_energy", ("wtp", "water"), "m3 per MW started"),
     ("unit__inputNode", "startup_energy", ("pump", "elec"), "MWh per m3/h started"),
     ("unit__outputNode", "other_operational_cost", ("pump", "water"), "CUR/m3"),
@@ -201,7 +201,7 @@ def test_result_units_come_from_the_footer(uom_ctx) -> None:
 
 
 def test_overview_keeps_the_nodes_of_a_carrier() -> None:
-    """Critique M4: a column whose unit follows its node (m3/h) is a carrier quantity, also when its text is not
+    """A column whose unit follows its node (m3/h) is a carrier quantity, also when its text is not
     a power or energy unit, so compare_runs' overview does not add it up over nodes."""
     from flextool.assistant.results._catalog import Measure
     from flextool.assistant.results._query import Query, Table

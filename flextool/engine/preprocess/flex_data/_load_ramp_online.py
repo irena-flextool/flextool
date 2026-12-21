@@ -244,7 +244,7 @@ def _load_online(inp: Path, sd: Path, dt: pl.DataFrame,
 
     # startup_cost is per (p, d) — produced by ``params._direct``
     # via ``p_startup_cost_from_source`` with full scalar / 1d_map(period)
-    # broadcast cascade.  Δ.17b Gap C: local seed dropped.
+    # broadcast cascade.
     # However the LOCAL pdt_online_lin / pdt_online_int sets DEPEND on
     # the same (p, d) keying.  We reconstruct sc_long from the override
     # if it has fired by reading flex_data.p_startup_cost — but

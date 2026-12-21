@@ -1,4 +1,4 @@
-"""Every provider error becomes the right error class and message (P1 §4).
+"""Every provider error becomes the right error class and message.
 
 The exceptions are the real ones of the provider libraries: each case sends a request through the library with a
 mock transport that answers with the synthetic status, headers and body, and classifies what the library raises.
@@ -89,7 +89,7 @@ OLLAMA_UNREADABLE = {"error": {"message": UNREADABLE_TEXT, "type": "api_error", 
 
 # (case, library, preset, status, headers, body, class, retry_after)
 CASES = [
-    # Updated (review G9, C4-m8): no credit or the monthly spend cap, which does not reset by itself.
+    # Updated: no credit or the monthly spend cap, which does not reset by itself.
     ("insufficient_quota", "openai", "openai", 429, {},
      {"error": {"message": "You exceeded your current quota.", "type": "insufficient_quota",
                 "code": "insufficient_quota"}}, E.NoCredit, None),
@@ -404,7 +404,7 @@ def test_every_error_class_has_a_message():
         assert any(key == code or key.startswith(code + "_") for key in E.MESSAGES), code
 
 
-# --- a reported limit of 0 (review G9, OR-2) ---------------------------------------------------------------------
+# --- a reported limit of 0 ---------------------------------------------------------------------
 OR2_BODY = {"message": "Rate limit exceeded", "type": "rate_limited", "param": None, "code": "1300"}
 
 
@@ -440,7 +440,7 @@ def test_a_limit_above_zero_or_unread_is_a_rate_limit(headers):
 @pytest.mark.parametrize("quota_id", ["GenerateRequestsPerMinutePerProjectPerModel-FreeTier",
                                       "GenerateRequestsPerDayPerProjectPerModel-FreeTier"])
 def test_gemini_limit_zero_is_access_inactive(quota_id):
-    """A Google quota of 0 per minute or per day never resets (critique G9 item 6; before: a rate limit or a
+    """A Google quota of 0 per minute or per day never resets (before: a rate limit or a
     quota "that resets on the provider's schedule")."""
     err = classify_openai(openai_exception(_handler(429, _gemini_limit(quota_id, "0"))),
                           _ctx("gemini", provider="Google Gemini"))
@@ -463,7 +463,7 @@ def test_a_stream_error_without_headers_is_classified():
     assert type(err) is E.RateLimited and err.rate_headers is None
 
 
-# --- OpenAI's two 429 kinds and the connect timeout (review G9: C4-m8, C4-m3) ------------------------------------
+# --- OpenAI's two 429 kinds and the connect timeout -------------------------------------------------------------
 TOO_LARGE = ("Request too large for gpt-4o in organization org-example on tokens per min (TPM): Limit 30000, "
              "Requested 45000. The input or output tokens must be reduced in order to run successfully.")
 

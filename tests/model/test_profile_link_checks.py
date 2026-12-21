@@ -125,7 +125,7 @@ def test_explicit_none_and_profiles_with_data_are_silent(tmp_path_factory) -> No
     assert got.codes() == []
 
 
-# A built-in storage's profile links are named as entered, whatever internal part the view puts them on (D16).
+# A built-in storage's profile links are named as entered, whatever internal part the view puts them on.
 def _built_in(method: str, target: str, profile_method: str | None) -> tuple[list, list]:
     from tests.engine._unit_db import b64_auto
 

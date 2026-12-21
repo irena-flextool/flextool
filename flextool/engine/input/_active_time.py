@@ -34,7 +34,7 @@ def get_active_time(
 
     Returns a defaultdict mapping period IDs to lists of
     :class:`ActiveTimeEntry` records.  The recursive solve builder
-    (Γ.8.C) calls this at every node of its tree walk; the shape is
+    calls this at every node of its tree walk; the shape is
     load-bearing for downstream :func:`make_step_jump` and
     :func:`make_period_block` callers.
 
@@ -288,7 +288,7 @@ def make_step_jump(
                         )
                     else:
                         # No earlier same-time-branch period exists.  Two
-                        # sub-cases (Slice E design §5.2):
+                        # sub-cases:
                         #   * MID-HORIZON reveal — this branch copy's own
                         #     anchor period is NOT the first period, so a
                         #     shared pre-reveal trunk period precedes it.
@@ -474,7 +474,7 @@ def separate_period_and_timeseries_data(
 
         if not provider.has(in_key):
             # No source — skip the split.  Downstream consumers tolerate
-            # missing keys.  Step 2.5: Provider-only — no disk fallback.
+            # missing keys.  Provider-only — no disk fallback.
             continue
         df = provider.get(in_key)
         key_col = df.columns[2]

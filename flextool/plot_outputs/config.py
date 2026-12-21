@@ -19,7 +19,7 @@ DIMENSION_RULES: dict[str, str] = {
 }
 
 #: Result tables removed in 4.8.0 → the table that holds their results now (storage results moved to tables keyed by
-#: the storage, D4).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
+#: the storage).  A plot setting that names one gets W-0407 (no longer written, the replacing table named); the
 #: setting is not rewritten.  Results written by an earlier FlexTool are not plotted (``run_record.RESULTS_FORMAT``).
 REMOVED_RESULT_TABLES: dict[str, str] = {
     'node_state_dt_e': 'storage_state_dt_e',

@@ -7,7 +7,7 @@ at ``work_coal_unit_size_MIP_wind`` as a multi-solve invest fixture, but
 that fixture has ``pd_invest_set is None`` at first-solve build time
 (invest carryover happens between solves, not within the initial build).
 We use ``work_wind_battery_invest`` instead — invest is active in the
-single-solve build — and document the swap in ``audit/phase3_notes.md``.
+single-solve build.
 
 What we verify:
   * ``maxFlow`` is emitted once per ``(p, source, sink, d, t)``;

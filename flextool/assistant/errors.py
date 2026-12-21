@@ -4,7 +4,7 @@ A tool raises :class:`ToolError` with a key of :data:`MESSAGES` and the fields i
 turns it into an error outcome.  The texts are plain English for a FlexTool user: no abbreviations, no
 internal names, and a next step where there is one (``tests/assistant/test_tool_wording.py``).
 
-A message is rendered in one place, :func:`render`, which treats each field by its class (review G7): a name from
+A message is rendered in one place, :func:`render`, which treats each field by its class: a name from
 the user's files is cleaned, put on one line, redacted, cut to :data:`~flextool.assistant.caps.NAME_MAX` and
 JSON-quoted (:func:`quoted`), so it can neither leave its quotes nor start a line of its own; a list of names
 (:class:`NameList`) quotes each name; a failure message from outside FlexTool is quoted as one long name; a

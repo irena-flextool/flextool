@@ -105,7 +105,7 @@ class TestDeriveSolve:
 
 class TestPlanPeriodsHanded:
     """A solve hands its plans for a period to a solve it contains only when it lists the period in its
-    plans_to_lower_solve_periods (D19, D20)."""
+    plans_to_lower_solve_periods."""
 
     def _config(self) -> SolveConfig:
         sc = _make_solve_config(contains_solves=defaultdict(list, {"invest": ["dispatch"], "storage": ["dispatch"]}))

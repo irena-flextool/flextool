@@ -254,7 +254,7 @@ def _patch_ramp_midhorizon(data: dict) -> dict:
 def _patch_uc_midhorizon(data: dict) -> dict:
     """ramp_midhorizon with unit ``base`` online (linear, min_load 0.2, startup_cost 50): several p2040
     branches continue from the same p2035 trunk step, so that step's online predecessor (the trunk's online)
-    and ramp pre-shutdown successor fan out to several branches (critique item 1's branch-point fix)."""
+    and ramp pre-shutdown successor fan out to several branches."""
     data = _patch_ramp_midhorizon(data)
     return _overlay(data, name="uc_midhorizon", base="ramp_midhorizon",
                     values=[["unit", "base", "startup_method", "linear"],

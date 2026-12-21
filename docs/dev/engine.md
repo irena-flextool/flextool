@@ -203,7 +203,7 @@ writes it into the reader, `StorageViewMapping` into the input derivation) becom
 (node_type storage, S's parameters as above, its `inflow` and penalties, `penalty_method` `up_only` / `down_only` /
 `regular` / `off` from the sign of the inflow) and an internal connection `S|flow` X → `S|state` (`S|state` → X for
 `discharge_only`): efficiency √`efficiency` for the `round_trip_*` methods and `efficiency` for the one-way ones,
-`virtual_unitsize` `unit_size_flow` (measured at the output of each arc, D46), the storage's `availability` (the
+`virtual_unitsize` `unit_size_flow` (measured at the output of each arc), the storage's `availability` (the
 same share as the state node's), `transfer_method` from the method (`_storage_view.TRANSFER_METHOD`;
 `no_losses_no_variable_cost`, one signed flow, for a `round_trip_simultaneous_allowed` storage with `efficiency` 1
 and no variable cost: `_signed_flow`), the `*_flow` costs, the lifecycle and an `invest_method` without limits.  The
@@ -213,7 +213,7 @@ part of `cost_storage_*`, *From / To storages* in `node_dt_ep`, `from_storage` /
 `BuiltInStorage` lists each storage's internal entities and values generically (`entities`, `values`), so both
 input routes write every method the same way.  Three more internal classes reach the model through
 FlexData: `storage__tie` (`storage_tie`: the `storage*Tie` rows of `model/_storage_ties.py`, equal counts of energy
-and the tied flow connection, D24 / D48), `storage__combined_limit` (`storage_combined_limit`:
+and the tied flow connection), `storage__combined_limit` (`storage_combined_limit`:
 `combinedFlowLimit` in `core/_flows.py`, over the connection's two arcs) and
 `connection__cost_sink` (`connection_cost_sink`: the arcs `apply_varcost_params` keeps for
 `other_operational_cost_method`).  A `round_trip_exclusive_mip` storage's connection has `transfer_method`
@@ -224,10 +224,10 @@ puts a built-in storage's state node in every group of its node; only the struct
 `_region_filter.load_region_membership`) and, on the emit route, `STRUCTURAL_GROUP_NODE_CLASSES` (the coarse blocks
 in `emit/_blocks`, the stochastic members of `_pdt_lookup.stochastic_members`, the
 directory region filter).  Every other role reads `group_node` and sees only the storage's node.
-A storage in its own `unit_of_measure` with `unit_conversion` c (D49) is converted in the view only
+A storage in its own `unit_of_measure` with `unit_conversion` c is converted in the view only
 (`to_state_unit`, `ROUND_TRIP_CONVERTED`), and its state node takes
 the unit it is in.  The model sees c in one place: `storage_group_scale` (1/c of a built-in storage's state node)
-scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`, D60).  The outputs
+scales the state node's capacity terms in every group capacity row (`model/_common.group_scale`).  The outputs
 divide the state side back (`out_storage.state_conversions`, `to_storage_unit`).
 A built-in storage's charge and discharge take profiles, user-constraint coefficients and reserves on its internal
 parts.  A built-in storage's one connection needs two internal classes to keep a profile or a coefficient
@@ -1400,7 +1400,7 @@ hands plans before it is solved: from representative periods, the storages
 the plan cannot carry (`_rp_hand_off_problems`: fix_usage / fix_price, a
 plan method without `*_blended_weights`) and a contained solve on another
 base timeline; from any solve, a follow_quantity node without an upward
-balance slack (D17).
+balance slack.
 A `follow_quantity` node (plan or `storage_level`) gets `follow_quantity`
 (the horizon-end target), `follow_floor` (with its period: the model end,
 and each period end of a storage bound over periods) and `follow_price`

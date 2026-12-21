@@ -163,7 +163,7 @@ OWN_PERIODS = ([("s1", {"p1": "a"}, None), ("s2", {"p2": "b"}, None)], {"a": ("t
 
 
 def test_solves_with_their_own_periods_refuse_a_total_cap(tmp_path):
-    """D54: s1 holds p1, s2 holds p2, and co2g (on coal_n, which carries coal) has a co2_max_total: neither solve
+    """s1 holds p1, s2 holds p2, and co2g (on coal_n, which carries coal) has a co2_max_total: neither solve
     sees the other's period, so the run stops before anything solves, naming both (one more solve)."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 

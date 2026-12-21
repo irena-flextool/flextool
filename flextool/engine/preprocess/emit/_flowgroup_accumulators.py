@@ -1,4 +1,4 @@
-"""The realized flow of each flow group with a cumulative flow limit, counted across rolls and solves (D19).
+"""The realized flow of each flow group with a cumulative flow limit, counted across rolls and solves.
 
 ``{max,min}Cumulative_flow_{period,solve}`` (``model/_cumulative_invest.py``) allow a roll the limit times the hours
 realized so far plus its own hours, minus the flow realized so far.  This module measures a solve's part of that

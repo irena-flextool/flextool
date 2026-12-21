@@ -110,7 +110,7 @@ def test_flow_cstr_idx_source_plus_sink_dedup(tmp_path: Path):
     (p1,n_x,n_y) — n_x matches as source, n_y matches as sink.  After
     concat + group_by, ``flow_cstr_idx`` emerges only ONCE despite two
     contributing legs (the coefficient sum lives downstream in the
-    Δ.12 override frame).
+    override frame).
     """
     inp, _ = _make_dirs(tmp_path)
     dt = pl.DataFrame({"d": ["d1"], "t": ["t1"]})
@@ -132,7 +132,7 @@ def test_flow_cstr_idx_source_plus_sink_dedup(tmp_path: Path):
 
 
 def test_flow_cstr_idx_via_provider_utf8_coef_column(tmp_path: Path):
-    """Regression: A2 / Rivendell-2 — ``p_process_node_constraint_flow_coeff``
+    """Regression: ``p_process_node_constraint_flow_coeff``
     arrives from the Provider with an all-Utf8 schema (the canonical
     ``_rows_to_frame`` output of :class:`SpineDBBackend`).  The loader
     must cast ``coef`` to Float64 before ``group_by(...).agg(coef.sum())``

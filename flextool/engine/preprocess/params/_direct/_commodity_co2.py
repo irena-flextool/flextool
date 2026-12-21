@@ -62,7 +62,7 @@ def p_co2_price_from_source(source: "InputSource",
                              ) -> Param | None:
     """``group.co2_price`` → ``Param(("g", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape` to discover
+    Uses :func:`._param_shapes.resolve_param_shape` to discover
     the actual shape from the DB and validate against the per-parameter
     allow-list (scalar / 1d_map[period] / 1d_map[time] /
     2d_map[period,time]).  CSV path slices ``pdtGroup.csv``
@@ -81,7 +81,7 @@ def p_co2_max_period_from_source(source: "InputSource",
                                   ) -> Param | None:
     """``group.co2_max_period`` → ``Param(("g", "d"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
+    Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period].  CSV path keys this off
     ``inp/pd_group.csv`` slice.
 
@@ -151,13 +151,13 @@ def p_commodity_price_from_source(source: "InputSource",
 
 
 # ---------------------------------------------------------------------------
-# §1.19 — Commodity ladder split (price / quantity sub-frames).  Δ.17c-per-c25:
+# Commodity ladder split (price / quantity sub-frames):
 #
 # Spine schema: ``commodity.price_ladder_annual`` is EITHER a depth-2 Map
 # ``(tier → {"price","quantity"} → f64)`` -- the same ladder in every model
 # period -- OR a depth-3 Map ``(period → tier → {"price","quantity"} → f64)``.
 # ``commodity.price_ladder_cumulative`` is depth-2 only, period-agnostic.
-# Column-name detection (the pre-c25 code) misread a depth-2 ladder (no
+# Column-name detection would misread a depth-2 ladder (no
 # ``period`` column at all) and any ``x``-labelled ladder (no ``tier`` column
 # either -- the reader names the tier level ``x``/``x_2`` too when its own
 # ``index_name`` is unset) as unreadable, and a MIX of depths on different
@@ -206,7 +206,7 @@ def _ladder_split(source: "InputSource", parameter_name: str,
     rule) and ``None`` for the cumulative ladder (period-agnostic; a depth-2 group is never cross-joined).
 
     A depth-2 annual group with ``period_filter`` ``None`` or empty (no active solve periods) gives no
-    rows for that group -- the same "nothing to broadcast over" outcome the pre-c25 seed gave in that
+    rows for that group -- the same "nothing to broadcast over" outcome the CSV seed gave in that
     edge case, kept rather than inventing period-less ladder rows.
     """
     groups = resolve_facet_groups(source, "commodity", parameter_name)

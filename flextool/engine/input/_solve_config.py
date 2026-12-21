@@ -86,8 +86,7 @@ if TYPE_CHECKING:
 class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
     """All solve-level parameters and mutable tracking state.
 
-    See ``audit/solve_orchestration_plan.md §1.3`` for the per-field
-    contract; downstream modules read these dicts directly so the
+    Downstream modules read these dicts directly so the
     container shape (``defaultdict(list)`` vs plain ``dict``), the
     keys, and the value types must match flextool exactly.
     """
@@ -332,8 +331,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
                     type(pv).__name__,
                 )
         # v52 multi-solver dispatch params.  Each per-solve value is
-        # rolled up into one :class:`SolverConfig` keyed by solve name
-        # (see ``specs/flextool-multi-solver-handoff.md`` Steps 1-3).
+        # rolled up into one :class:`SolverConfig` keyed by solve name.
         # The params are read individually here and aggregated
         # into ``solver_configs`` below.  ``solver_options`` is a Map of
         # str→Any forwarded raw to the chosen solver; everything else is

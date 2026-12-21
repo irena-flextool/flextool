@@ -316,7 +316,7 @@ def test_rolling_single_roll_equals_single_solve(tmp_path_factory) -> None:
 def test_rolling_blocks_stochastic_follow_forward_only(tmp_path_factory) -> None:
     """Rolling stochastic dispatch (stochastics.json ``1_week_rolling_wind``) with a bind_intraperiod_blocks
     hydro_reservoir: the rolls hold the week in part, so every block lag row is the bind_forward_only lag of that step
-    (``dtttdt_forward_only``, whatever it links a forecast branch to — critique c15e 13: one place to change)."""
+    (``dtttdt_forward_only``, whatever it links a forecast branch to — one place to change)."""
     from flextool.engine.preprocess.params._derived import dtttdt_forward_only_from_dtttdt
     from tests.engine.test_self_discharge import STOCH_JSON, _run_json
 

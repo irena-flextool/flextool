@@ -1,12 +1,11 @@
-"""End-to-end test for the Phase 5 external override provider path.
+"""End-to-end test for the external override provider path.
 
-Phase 5c of ``specs/provider_consolidation.md``.  Phase 5a wired the
-``override/*`` Provider namespace + the ``read_handoff_frame`` override-
-aware lookup; Phase 5b wired the orchestrator to invoke
-``state.override_provider`` at iteration start and fan the returned
+The ``override/*`` Provider namespace + the ``read_handoff_frame`` override-
+aware lookup, and the orchestrator invoking
+``state.override_provider`` at iteration start and fanning the returned
 dict into the ``override/*`` keys.  This test demonstrates that the
 override actually shadows the natural handoff value when preprocessing
-builds the LP inputs — i.e., the full Phase 5 mechanism delivers
+builds the LP inputs — i.e., the full override mechanism delivers
 external data into the per-solve cascade without code changes to any
 consumer.
 
@@ -30,7 +29,7 @@ Strategy
 The assertion target — ``p_entity_previously_invested_capacity`` — is
 the frame emitted by ``_chain_params.emit_existing_capacity``
 after reading the handoff via ``read_handoff_frame``.  This proves the
-full Phase 5a + 5b chain: external dict → ``translate_overrides_to_provider``
+full chain: external dict → ``translate_overrides_to_provider``
 → ``override/realized_cohort`` Provider key → ``read_handoff_frame``
 shadow lookup → ``_chain_params.compute_existing_capacity`` → preprocessing emit
 → Provider's ``solve_data/p_entity_previously_invested_capacity``.
@@ -44,9 +43,7 @@ the corresponding constraint is binding, which depends on the fixture's
 LP topology.  The Provider entry assertion is the direct signal that
 the override mechanism delivered the data — independent of whether the
 LP happens to be sensitive to that particular parameter in this
-fixture.  This is the alternative path explicitly called out in
-``specs/provider_consolidation.md`` Phase 5c (probe the Provider state
-rather than the LP objective).
+fixture.
 """
 from __future__ import annotations
 
@@ -80,9 +77,7 @@ def _read_prev_inv(step) -> dict[tuple[str, str], float]:
         "step.flex_data_provider missing — keep_solutions=True is required "
         "for the assertion path; without it earlier steps are slimmed."
     )
-    # No K constant for this key yet (mechanical migration deferred per
-    # specs/provider_consolidation.md "Incremental follow-ups not blocking
-    # Phase 4"); use the literal until then.
+    # No K constant for this key; use the literal.
     _key = "solve_data/p_entity_previously_invested_capacity"
     frame = prov.get(_key)
     assert frame is not None, (
@@ -186,7 +181,7 @@ def test_external_override_shadows_handoff_realized_cohort(
     # ── Assertion 3: override propagated to solve 2's preprocessing ────
     # ``p_entity_previously_invested_capacity`` is emitted by
     # ``_chain_params.emit_existing_capacity``, which reads
-    # ``realized_cohort`` via ``read_handoff_frame`` — i.e. the Phase 5a
+    # ``realized_cohort`` via ``read_handoff_frame`` — i.e. the
     # override-aware lookup.  Inflating the override by OVERRIDE_SCALE
     # should produce a proportionally inflated capacity row for the
     # entities the override touched.
@@ -202,7 +197,7 @@ def test_external_override_shadows_handoff_realized_cohort(
             f"baseline={baseline_v}, expected_override={expected}, "
             f"observed_override={override_v}.  Either the override did "
             f"not reach _chain_params.compute_existing_capacity "
-            f"(Phase 5a/5b plumbing gap) or the scale was lost in "
+            f"(override plumbing gap) or the scale was lost in "
             f"transit."
         )
 
@@ -210,7 +205,7 @@ def test_external_override_shadows_handoff_realized_cohort(
 def test_audit_sources_dump_records_external_override(
     tmp_path, monkeypatch, scenario_workdir
 ) -> None:
-    """Phase 6b — when ``FLEXTOOL_AUDIT_SOURCES=1`` is set, the
+    """When ``FLEXTOOL_AUDIT_SOURCES=1`` is set, the
     orchestrator dumps every source-tagged Provider key to
     ``<work_folder>/audit_sources.log``.
 

@@ -1,6 +1,6 @@
-"""Δ.17c — centralized parameter-shape resolver.
+"""Centralized parameter-shape resolver.
 
-The user's authoritative directive (Δ.17c dispatch, Gap C):
+The design rule:
 
     There is no guarantee that e.g. 2d_map is (period, time). There is
     multi-level reliance on different factors. The source of truth
@@ -33,8 +33,8 @@ This module implements those three things:
   (e.g. ``co2_max_period``).
 
 Why a centralized resolver and not per-helper column checks?
-The previous Δ.17b approach inferred the shape from the column names
-of the source frame.  That's flawed when:
+Inferring the shape from the column names of the source frame is
+flawed when:
 
 * A 2d_map column ordering depends on which dim was outermost in the
   Map — *e.g.* ``2d_map[time, period]`` writes a column ``[t, period]``

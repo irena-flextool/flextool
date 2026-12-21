@@ -136,7 +136,7 @@ def check_model(preset: Preset, backend: Backend, cancel: threading.Event, *, la
         if isinstance(err, TimedOut):
             return CheckResult("timeout", message_for(err, front_end))
         if isinstance(err, (AccessInactive, QuotaExhausted, NoCredit)):
-            # Its own message says what is wrong with the account (review G9), not "refused: no reason given".
+            # Its own message says what is wrong with the account, not "refused: no reason given".
             return CheckResult("failed", message_for(err, front_end))
         if not_available(err) or err.status is not None and 400 <= err.status < 500 and not isinstance(
                 err, (RateLimited, AuthFailed)):

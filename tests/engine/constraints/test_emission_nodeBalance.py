@@ -1,6 +1,5 @@
 """Tier 7 emission test — ``nodeBalance_eq`` row count.
 
-Δ.22 ported from MPS-parsing to direct polar_high ``Problem`` inspection.
 The cascade builds the LP via :func:`flextool.engine.build_flextool`
 through polar_high; row counts are obtained from
 ``Problem.cstr_row_count(name)``.

@@ -1,7 +1,7 @@
 """Regression: an explicit ``null`` value clears a base Map, it must
 not crash the per-(node, constraint) coefficient reader.
 
-Root cause (Zimbabwe ``S4_Dry``): a scenario stacks a higher-priority
+Root cause (seen in a user model): a scenario stacks a higher-priority
 alternative that sets ``node.constraint_invested_capacity_coeff`` to a
 bare Spine ``null`` (``type=None, value=b'null'``), overriding the base
 alternative's Map.  ``from_database`` parses that to Python ``None``.

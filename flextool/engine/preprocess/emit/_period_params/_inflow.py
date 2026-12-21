@@ -63,7 +63,7 @@ def _check_stochastic_inflow(pbt_inflow: dict[tuple[str, str, str, str], float],
     if not keyed:
         return
     anchor_members = _anchor_fan_members(solve_data_dir / "period__branch.csv", provider=provider)
-    # A built-in storage's inflow is on its internal state node: the messages name the storage (D16).
+    # A built-in storage's inflow is on its internal state node: the messages name the storage.
     labels = built_in_state_labels(provider)
     _check_ungrouped_reads_have_realized_branch(keyed, 1, stoch_node, anchor_members, tb_for_d, ts_for_d,
                                                 fan_for_d=fan_for_d, kind="node", labels=labels)

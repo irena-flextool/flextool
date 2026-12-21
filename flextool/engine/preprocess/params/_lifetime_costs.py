@@ -138,7 +138,7 @@ def apply_npv(flex_data: object,
     Next to 1 the run-level factors of the reported costs (:func:`._run_costs.apply_run_factors`), after 6 the run-level
     investment lump and cost lines (:func:`._run_costs.apply_run_cost_fields`); no model term reads them.
 
-    Δ.12b — assignment is unconditional (no silent fall-through to a
+    Assignment is unconditional (no silent fall-through to a
     seed value).  Each helper raises on hard errors and returns
     ``None`` only when the upstream feature is genuinely inactive
     (no_invest short-circuit, no period_with_history, etc.) — that
@@ -157,7 +157,7 @@ def apply_npv(flex_data: object,
         _recourse_branch_axis_present,
     )
 
-    # Slice D §4 — arm the per-period anchor-map + walker-Provider scope for
+    # Arm the per-period anchor-map + walker-Provider scope for
     # the annuity / lifetime / fixed-cost resolution below (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, provider=provider)
     active_solve = _read_active_solve(workdir, provider=provider)

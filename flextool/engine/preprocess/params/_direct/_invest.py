@@ -91,7 +91,7 @@ def p_group_invest_max_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.invest_max_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — an explicit 0 is a given value
     (it binds, forbidding investment that period); a group whose ``invest_method`` reads the limit has a value
@@ -109,7 +109,7 @@ def p_group_invest_min_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.invest_min_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
     """
     resolved = resolve_param_shape(
         source, "group", "invest_min_period", period_filter=period_filter)
@@ -123,7 +123,7 @@ def p_group_retire_max_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.retire_max_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
 
     Zero rows are kept (``filter_zero=False``) — see
     :func:`p_group_invest_max_period_from_source`.
@@ -140,7 +140,7 @@ def p_group_retire_min_period_from_source(source: "InputSource",
                                             need_periods: "PeriodNeed | None" = None,
                                             ) -> Param | None:
     """``group.retire_min_period`` → ``Param(("g","d"))``.
-    Δ.17c-Tier1 — uses ``resolve_param_shape`` + ``broadcast_to_period``.
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``.
     """
     resolved = resolve_param_shape(
         source, "group", "retire_min_period", period_filter=period_filter)
@@ -219,7 +219,7 @@ def _e_period_param_union(source: "InputSource",
     """Union ``parameter_name`` across the supplied entity classes into a
     single ``Param(("e", "d"), [...])`` frame.
 
-    Δ.17c-Tier2 — each per-class call routes through
+    Each per-class call routes through
     :func:`._param_shapes.resolve_param_shape` +
     :func:`._param_shapes.broadcast_to_period`.  This:
 
@@ -228,8 +228,7 @@ def _e_period_param_union(source: "InputSource",
       ``{SCALAR, MAP_PERIOD}`` allow-list at depth 1; value-domain
       probing kicks in if the labels are still ambiguous), and
     * promotes scalar-authored parameters to ``(e, d)`` via the
-      period filter (the pre-migration path silently dropped these
-      because ``period_col`` was ``None``).
+      period filter.
 
     Each per-class ``broadcast_to_period`` call aliases the source's
     ``name`` column to the union ``e`` axis (``cast_frame_axes``
@@ -240,7 +239,7 @@ def _e_period_param_union(source: "InputSource",
     SCALAR branch in :func:`broadcast_to_period` cross-joins with the
     period axis to emit ``(e, d)``).  Callers that don't have a period
     filter on hand should default to passing the active solve's ``dt``
-    frame, mirroring Phase 1's pdGroup pattern.
+    frame, as the pdGroup helpers do.
 
     With ``need_periods``, a period map of an entity whose ``invest_method``
     is one of ``methods`` must cover those periods (the solve's investment
@@ -295,7 +294,7 @@ def ed_invest_max_period_from_source(source: "InputSource",
     ``Param(("e", "d"))``.  CSV path keeps zero rows (per
     ``_read_period_cap``); we preserve that.
 
-    Δ.17c-Tier2 — uses ``resolve_param_shape`` + ``broadcast_to_period``
+    Uses ``resolve_param_shape`` + ``broadcast_to_period``
     per class via :func:`_e_period_param_union`.
     """
     return _e_period_param_union(source, "invest_max_period",
@@ -311,7 +310,7 @@ def ed_divest_max_period_from_source(source: "InputSource",
                                        *,
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "retire_max_period",
                                     filter_zero=False,
                                     period_filter=period_filter,
@@ -326,7 +325,7 @@ def ed_invest_min_period_from_source(source: "InputSource",
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
     """CSV path drops zero rows (``_read_e_d_param``).
-    Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`.
+    See :func:`ed_invest_max_period_from_source`.
     """
     return _e_period_param_union(source, "invest_min_period",
                                     filter_zero=True,
@@ -341,7 +340,7 @@ def ed_divest_min_period_from_source(source: "InputSource",
                                        *,
                                        need_periods: "PeriodNeed | None" = None,
                                        ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "retire_min_period",
                                     filter_zero=True,
                                     period_filter=period_filter,
@@ -371,7 +370,7 @@ def ed_cumulative_min_capacity_from_source(source: "InputSource",
                                              *,
                                              need_periods: "PeriodNeed | None" = None,
                                              ) -> Param | None:
-    """Δ.17c-Tier2 — see :func:`ed_invest_max_period_from_source`."""
+    """See :func:`ed_invest_max_period_from_source`."""
     return _e_period_param_union(source, "cumulative_min_capacity",
                                     filter_zero=True,
                                     period_filter=period_filter,

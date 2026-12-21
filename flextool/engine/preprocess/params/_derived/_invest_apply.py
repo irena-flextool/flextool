@@ -1,4 +1,4 @@
-"""Γ.3.C — the invest boundaries: the recourse anchor scope they arm (Slice D), the investment options,
+"""The invest boundaries: the recourse anchor scope they arm, the investment options,
 construction lead times, retirement and zero-cost notices, :func:`apply_derived_c` and
 :func:`apply_synthetic_invest_sets`."""
 from __future__ import annotations
@@ -62,7 +62,7 @@ from flextool.engine.preprocess.params._derived._scaling_inflow import (
 from flextool.engine.preprocess.params._derived._handoff_state import p_entity_divested_from_handoff
 
 
-# ─── Slice D (B, §4) — per-period parameter anchor-mapping ─────────────
+# ─── Per-period parameter anchor-mapping ──────────────────────────────
 # Module-level holder for the (anchor, br) synthetic-branch pairs of the
 # ACTIVE solve.  Set fresh at the top of every Layer-4 apply boundary
 # (``apply_derived_c`` / ``apply_npv`` / ``apply_synthetic_invest_sets``)
@@ -231,7 +231,7 @@ def _enter_recourse_anchor_scope(
 
 
 # ===========================================================================
-# Γ.3.C integration entrypoint
+# apply_derived_c integration entrypoint
 # ===========================================================================
 
 
@@ -605,30 +605,27 @@ def apply_derived_c(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.C Derived Params, mutating ``flex_data`` in place.
+    """Apply the invest / divest Derived Params, mutating ``flex_data`` in place.
 
     Order:
-      1. §3.12 group slack (smallest, foundational for cap_margin).
-      2. §3.8 online/UC.
-      3. §3.7 invest/divest cascade.
-      4. §3.11 (capped by §3.7.5/6 — no separate Params).
-
-    Δ.3 replaced the previous ``derived_overrides_c`` dict-return;
-    Δ.4 deleted the deprecated wrapper alias.
+      1. group slack (smallest, foundational for cap_margin).
+      2. online/UC.
+      3. invest/divest cascade.
+      4. existing capacity (capped by the invest/divest cascade — no separate Params).
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
     dt_csv = getattr(flex_data, "dt", None)
     sd_csv = getattr(flex_data, "p_step_duration", None)
 
-    # Slice D — resolve the per-scenario stochastic-invest flag once and
+    # Resolve the per-scenario stochastic-invest flag once and
     # stamp it on FlexData (survives the region-filter dataclasses.replace)
     # so the model layer reads ``d.recourse_invest`` without a workdir touch.
     flex_data.recourse_invest = _recourse_invest_active(
         workdir, ctx=ctx, provider=provider)
-    # Slice D §4 — arm the per-period anchor-map scope for the invest/
+    # Arm the per-period anchor-map scope for the invest/
     # divest set predicates + cap readers built below (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, ctx=ctx, provider=provider)
-    # Slice D §8 (E) — the scenario-lineage frame for the edd builders.
+    # The scenario-lineage frame for the edd builders.
     # Active only under recourse AND a genuine branch invest axis — the
     # anchor-pairs holder just armed above is exactly that conjunct
     # (non-None ⟺ recourse-active AND synthetic branches in PIU).  Build
@@ -636,7 +633,7 @@ def apply_derived_c(
     # is a standalone builder): ``flex_data.dd_same_scenario`` is not
     # populated until ``apply_branch_cluster`` in derived_g, which runs
     # AFTER this boundary.  Hoist the precondition check ABOVE the edd
-    # try/except blocks (§6) so a LineageFilterError is loud, not swallowed.
+    # try/except blocks so a LineageFilterError is loud, not swallowed.
     # ``None`` flag-off → edd builders keep today's unfiltered behaviour.
     if _RECOURSE_ANCHOR_PAIRS is not None:
         from flextool.engine.preprocess.params._branch import (
@@ -650,7 +647,7 @@ def apply_derived_c(
     else:
         _c_lineage = None
 
-    # Δ.12b — assignment is unconditional except for fields with
+    # Assignment is unconditional except for fields with
     # documented helper-coverage gaps (fall-throughs noted inline).
 
     # Group-accounting inflow frames — from the real inflow (before the invest-solve energy margin; the
@@ -663,7 +660,7 @@ def apply_derived_c(
     # process_group_inside_nonSync — internal transfers of the non-synchronous groups.
     flex_data.process_group_inside_nonSync = process_group_inside_nonSync_from_flex(flex_data)
 
-    # ─── §3.8 online / UC ─────────────────────────────────────────────
+    # ─── online / UC ─────────────────────────────────────────────────
     classified = process_methods()
     if dt_csv is not None and classified is not None and classified.height > 0:
         flex_data.p_section = p_section_from_source(source, dt_csv, classified)
@@ -671,8 +668,8 @@ def apply_derived_c(
     # The uptime / downtime look-backs follow the ramp predecessor links, which apply_derived_e builds from the
     # source timeline; they are set there.
 
-    # ─── §3.7 invest / divest ─────────────────────────────────────────
-    # Δ.12b — set frames (None or non-empty); keep height>0 as a
+    # ─── invest / divest ─────────────────────────────────────────────
+    # Set frames (None or non-empty); keep height>0 as a
     # structural filter to preserve the SET-frame contract.
     ed_inv_db = ed_invest_set_from_source(
         source, active_solve, workdir, ctx=ctx, provider=provider)
@@ -741,7 +738,7 @@ def apply_derived_c(
     # any (e, d) row, mirror ``flex_data/_load_features.py::_load_invest`` blank-out by
     # nulling every invest-cascade Param.
     #
-    # Δ.18 — gate must consult the *effective* invest/divest sets (the
+    # The gate must consult the *effective* invest/divest sets (the
     # seed-loaded value persists when the override returned empty, e.g.
     # for synthetic per-sub-solve names that don't exist in Spine).  Using
     # ed_inv_db / ed_div_db alone fired the blank-out spuriously on
@@ -934,7 +931,7 @@ def apply_synthetic_invest_sets(flex_data: object,
                                      workdir: "Path | None" = None,
                                      *,
                                      provider: "object | None" = None) -> None:
-    """Δ.19 — populate the invest-set FlexData fields for a synthetic
+    """Populate the invest-set FlexData fields for a synthetic
     ``<base>_<anchor>`` solve, replacing the matching disk reads in
     ``_invest_seeds.py``.
 
@@ -962,11 +959,11 @@ def apply_synthetic_invest_sets(flex_data: object,
     from their emitted ``solve_data`` frames.
     """
     base, anchor = synthetic
-    # Slice D §4 — arm the per-period anchor-map scope (no-op flag-off).
+    # Arm the per-period anchor-map scope (no-op flag-off).
     _enter_recourse_anchor_scope(workdir, provider=provider)
     # ed_invest_set / ed_divest_set — eager helpers use _solve_periods
-    # which is synthetic-aware (Δ.19); pass the synthetic name through.
-    # Γ.6.D forbidden filter is applied internally by the helper.
+    # which is synthetic-aware; pass the synthetic name through.
+    # The helper drops the no_reinvestment-closed (forbidden) options itself.
     ed_inv = ed_invest_set_from_source(
         source, active_solve, workdir=workdir, provider=provider)
     # Construction lead time: drop the decisions whose capacity would start to operate after the solve or the
@@ -1026,7 +1023,7 @@ def apply_synthetic_invest_sets(flex_data: object,
         # The start of operation of the decisions with a construction lead time was found (and the decisions
         # starting after the solve dropped) where ed_invest_set was built above.
         commission_lf = synth_commission_lf
-        # Slice D §8 — synthetic edd lineage filter (gated + hoisted check).
+        # Synthetic edd lineage filter (gated + hoisted check).
         # Build on-demand from the provider (branch-cluster runs later); the
         # anchor-pairs holder armed at the top of this fn is the conjunct.
         if _RECOURSE_ANCHOR_PAIRS is not None:

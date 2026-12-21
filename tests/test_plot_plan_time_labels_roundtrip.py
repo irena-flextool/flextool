@@ -1,7 +1,6 @@
 """Tests for PlotPlan JSON serialization of time-axis labels.
 
-Chunk A of the plot-plan refactor drops these fields from the on-disk
-JSON — ``load_plot_plan`` reconstructs them from ``processed_df.index``.
+These fields are not written to the on-disk JSON — ``load_plot_plan`` reconstructs them from ``processed_df.index``.
 Old-format JSON files that still carry the keys must continue to load.
 """
 

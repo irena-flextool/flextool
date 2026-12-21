@@ -1,4 +1,4 @@
-"""Grading v2 of the grounding calibration (specs: grading v2 design and critique): right / missing / wrong items,
+"""Grading v2 of the grounding calibration: right / missing / wrong items,
 four outcomes, the final answer only, tagged data fences, Opus grading every cell (``grade-ai``, fake backend),
 the owner's review with the owner's verdicts first, the reproducible sample and the agreement figures.
 
@@ -455,7 +455,7 @@ def test_grade_ai_refusals_send_nothing(scoring, evaluator, tmp_path: Path, caps
     opus = Opus()
     assert grade_ai(evaluator, grading, key, alpha, beta, opus=opus, accept=False) == 3
     assert opus.requests == [] and "--accept-data-notice" in capsys.readouterr().err
-    assert not grading.exists()                    # n2: a refused first run leaves no empty grading folder
+    assert not grading.exists()                    # A refused first run leaves no empty grading folder
     grading.mkdir()
     (grading / evaluator.LOCK_FILE).write_text("1\n", encoding="utf-8")
     assert grade_ai(evaluator, grading, key, alpha, beta, opus=opus) == 2
@@ -1121,9 +1121,9 @@ def test_calibrate_v2(analysis, evaluator, tmp_path: Path, capsys) -> None:
     assert "without line_format 2" in capsys.readouterr().err
 
 
-# --- review fixes of grading v2 (specs/review/cycles/grading_v2_review.md) -------------------------------------
+# --- a resumed or old run folder, the grader's retries, --changed and caching -----------------------------------
 def test_grade_ai_refuses_a_folder_missing_a_planned_cell(scoring, evaluator, tmp_path: Path, capsys) -> None:
-    """B1: a cell of the run.json matrix without a file (a resume that stopped) is refused like an unfinished one,
+    """A cell of the run.json matrix without a file (a resume that stopped) is refused like an unfinished one,
     naming it and the folder's run --resume command; nothing is sent or written.  A cell gone after the grading
     started stops review and grade-ai the same way."""
     alpha, beta, key = _three_cells(scoring, evaluator, tmp_path)
@@ -1152,7 +1152,7 @@ def test_grade_ai_refuses_a_folder_missing_a_planned_cell(scoring, evaluator, tm
 
 def test_folder_from_before_the_matrix_is_checked_against_the_others(scoring, evaluator, tmp_path: Path,
                                                                       capsys) -> None:
-    """B1: run.json without a matrix (the folders of the first calibration): the planned cells are every
+    """run.json without a matrix (the folders of the first calibration): the planned cells are every
     question × level × repeat seen in any graded folder, the automatic-level question at the level its records
     name as automatic.  beta lacks G03 and S01 (its automatic level is small)."""
     alpha = results(evaluator, tmp_path / "res_alpha", {
@@ -1178,7 +1178,7 @@ def _reply_with(change):
 
 
 def test_grade_ai_relaxes_long_reasons_and_passed_items(scoring, evaluator, tmp_path: Path) -> None:
-    """M1: a 245-character reason and a verdict for an automatic pass are accepted at the first attempt with what
+    """A 245-character reason and a verdict for an automatic pass are accepted at the first attempt with what
     was relaxed recorded; a reply refused for a missing item is retried with the retry naming that item."""
     alpha, beta, key = _three_cells(scoring, evaluator, tmp_path)
     grading = tmp_path / "grading"
@@ -1207,7 +1207,7 @@ def test_grade_ai_relaxes_long_reasons_and_passed_items(scoring, evaluator, tmp_
 
 
 def test_provider_error_in_the_retry_keeps_the_first_reply(scoring, evaluator, tmp_path: Path) -> None:
-    """m1: an error during the "JSON only" retry stops the run (exit 1) but keeps the first reply, which was paid;
+    """An error during the "JSON only" retry stops the run (exit 1) but keeps the first reply, which was paid;
     the next run sends only the retry for that cell: 2 + 1 + 2 requests, not 2 + 2 + 2."""
     from flextool.assistant.llm_errors import AuthFailed
 
@@ -1229,7 +1229,7 @@ def test_provider_error_in_the_retry_keeps_the_first_reply(scoring, evaluator, t
 
 
 def test_grade_ai_changed_keeps_a_review_written_meanwhile(scoring, evaluator, tmp_path: Path, capsys) -> None:
-    """m2: verdicts a review wrote while grade-ai --changed ran (after it loaded the grading) go to the cell's
+    """Verdicts a review wrote while grade-ai --changed ran (after it loaded the grading) go to the cell's
     history, not lost; a review refuses while grade-ai holds the folder."""
     alpha, beta, key = _three_cells(scoring, evaluator, tmp_path)
     grading = tmp_path / "grading"
@@ -1252,7 +1252,7 @@ def test_grade_ai_changed_keeps_a_review_written_meanwhile(scoring, evaluator, t
 
 
 def test_changed_cell_no_longer_targeted_is_queued(scoring, evaluator, tmp_path: Path) -> None:
-    """m3: every cell first graded with low confidence (targeted: the pool is empty); graded again by --changed
+    """Every cell first graded with low confidence (targeted: the pool is empty); graded again by --changed
     with high confidence, no reason queues them, so each is queued as "changed".  The answers carry no number
     (an unsourced number would always queue them)."""
     alpha = results(evaluator, tmp_path / "res_alpha", {
@@ -1273,7 +1273,7 @@ def test_changed_cell_no_longer_targeted_is_queued(scoring, evaluator, tmp_path:
 
 
 def test_grader_requests_are_not_cached(scoring, evaluator, tmp_path: Path) -> None:
-    """n3: every grading request has prompt caching off (a unique prompt only pays the cache write)."""
+    """Every grading request has prompt caching off (a unique prompt only pays the cache write)."""
     alpha, beta, key = _three_cells(scoring, evaluator, tmp_path)
     opus = Opus()
     assert grade_ai(evaluator, tmp_path / "grading", key, alpha, beta, opus=opus) == 0

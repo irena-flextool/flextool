@@ -102,7 +102,7 @@ def _load_indirect(sd: Path, pss: pl.DataFrame | None, dt: pl.DataFrame,
                                            .rename({"coef": "value"}))
                         p_sink_flow_coef = Param(("p", "sink"), merged)
 
-    # Phase E.3: ``process_indirect_dt`` no longer materialised;
+    # ``process_indirect_dt`` is not materialised;
     # consumers call ``_pdt_join.compute_process_indirect_dt`` on demand.
     return (indirect, inputs, outputs, None,
             p_source_flow_coef, p_sink_flow_coef)
@@ -206,7 +206,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
     """Load invest/divest sets and per-(e, d) cost params.  Empty when
     neither ed_invest nor ed_divest has any row.
 
-    Δ.19 — when ``db_reader`` is supplied AND the active solve is a
+    When ``db_reader`` is supplied AND the active solve is a
     recognised synthetic ``<base>_<anchor>`` (see
     :func:`_derived._periods._resolve_synthetic_solve`), the 8 invest-set
     seed reads (``ed_invest``, ``ed_divest``, ``ed_invest_forbidden``,
@@ -231,7 +231,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         ed_entity_annual_discounted=None,
         ed_invest_period_set=None, ed_divest_period_set=None,
     )
-    # Δ.19 — detect synthetic ``<base>_<anchor>`` solve.  When matched,
+    # Detect synthetic ``<base>_<anchor>`` solve.  When matched,
     # the apply_synthetic_invest_sets path covers the 8 set frames, so
     # we skip those reads entirely (set frames default to None and the
     # override populates them after this loader returns).
@@ -291,7 +291,7 @@ def _load_invest(sd: Path, dt: pl.DataFrame, inp: Path,
         if forbid.height > 0:
             ed_inv = ed_inv.join(forbid, on=["e", "d"], how="anti")
 
-        # Δ.18 — CSV-fallback seeds for pd/nd_invest_set, pd/nd_divest_set,
+        # CSV-fallback seeds for pd/nd_invest_set, pd/nd_divest_set,
         # the investment cohorts (edd_invest).  The override chain (``apply_derived_c`` via the
         # lazy LFs in ``_existing.py``) overlays these when active.
         # For synthetic per-sub-solve fixtures the snapshot CSV is the only
@@ -511,7 +511,7 @@ def _load_fixed_cost(sd: Path,
                       provider: "object | None" = None) -> dict:
     """Load (e, d) ed_fixed_cost and (e, d) p_entity_all_existing.
 
-    Δ.18 — CSV-fallback seeds.  Override chain (``apply_derived_f`` /
+    CSV-fallback seeds.  Override chain (``apply_derived_f`` /
     ``apply_existing_chain``) overlays these when active; for synthetic
     per-sub-solve fixtures the snapshot CSV is the only source.  Empty
     or missing CSV → None (override-only path).  All-zero rows are
@@ -629,7 +629,7 @@ def _load_stochastics(inp: Path, sd: Path,
     # ``pd_branch_weight`` / ``pdt_branch_weight`` come from ``_branch.apply_branch_weights``.
     # ``dt_non_anticipativity`` / ``period_branch_full`` come from ``apply_branch_cluster`` (``apply_derived_g``).
 
-    # Δ.18 — CSV-fallback seed for ``period_in_use_set``.
+    # CSV-fallback seed for ``period_in_use_set``.
     period_in_use_set = None
     piu_path = sd / "period_in_use_set.csv"
     if _provider_has(provider, "solve_data/period_in_use_set", piu_path):

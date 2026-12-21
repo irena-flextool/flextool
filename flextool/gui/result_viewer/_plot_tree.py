@@ -93,7 +93,7 @@ class PlotTreeMixin:
     def _resolve_comparison_availability(self) -> set[tuple[str, str]]:
         """Return the (result_key, sub_config) availability for comparison mode.
 
-        Resolution order (Phase C):
+        Resolution order:
 
         1. If ``output_parquet_comparison/plot_plans/_availability.json``
            exists AND ``output_parquet_comparison/_metadata.json`` records

@@ -67,7 +67,7 @@ class OrchestrationStep:
         LAST sub-solve in a cascade retains its ``solution`` — earlier
         steps clear this slot to release the HiGHS instance + variable
         arrays.  Set ``keep_solutions=True`` to retain ``solution`` on
-        every step (Phase C.5 — memory discipline).  Also ``None`` on
+        every step (memory discipline).  Also ``None`` on
         the failed-solve path.
     handoff : SolveHandoff
         polar_high-derived handoff carriers, threaded forward.  Always
@@ -78,7 +78,7 @@ class OrchestrationStep:
         survives the ``keep_solutions=False`` slim pass, so cascade-
         wide objective sweeps work without ``keep_solutions=True``.
     optimal : bool | None
-        Phase C.5 — slim summary mirror of ``solution.optimal`` that
+        Slim summary mirror of ``solution.optimal`` that
         survives the per-step memory release.  ``None`` only on the
         failed-solve path (where ``solution`` is also ``None``).  This is
         the STRICT solver verdict (HiGHS ``kOptimal``): a near-optimal
@@ -100,11 +100,11 @@ class OrchestrationStep:
         if it was a cold rebuild.  Always False for the first solve
         and for ``warm=False`` runs.  Always populated (slim summary).
     flex_data : FlexData | None
-        Δ.31 — the polars input bundle this sub-solve consumed.  Held
+        The polars input bundle this sub-solve consumed.  Held
         on the step so downstream :func:`flextool.process_outputs.
         write_outputs` can build the parameter / set namespaces in
         memory instead of re-parsing the workdir CSVs.  Subject to the
-        same ``keep_solutions`` gating as ``solution`` (Phase C.5):
+        same ``keep_solutions`` gating as ``solution``:
         only the LAST step retains ``flex_data`` by default.  ``None``
         on the failed-load path.
     realized_end : RealizedEnd | None
@@ -114,7 +114,7 @@ class OrchestrationStep:
     flex_data_provider : FlexDataProvider | None
         The per-sub-solve :class:`FlexDataProvider` populated by the
         cascade's writers.  Subject to the same ``keep_solutions``
-        gating as ``solution`` / ``flex_data`` (Phase C.5): only the
+        gating as ``solution`` / ``flex_data``: only the
         LAST step retains it by default.  Consumed by ``--csv-dump``
         in ``cmd_run_flextool`` to snapshot the cascade's derived
         frames to disk.
@@ -175,10 +175,8 @@ def _write_scale_csv(
     duals back to user-facing units.  Best-effort: a write failure logs
     a warning but does not raise.
 
-    The legacy human-readable ``scaling_report.txt`` diagnostic was
-    retired in Phase 2b; the autoscaler's ``solve_data/autoscale_<solve>.yaml``
-    (written from :func:`_autoscale_emit_layer1`) is the new
-    machine-readable audit.  Callers should write the CSV exactly once
+    The autoscaler's ``solve_data/autoscale_<solve>.yaml`` (written from
+    :func:`_autoscale_emit_layer1`) is the machine-readable audit.  Callers should write the CSV exactly once
     per base solve — its value is invariant across rolls of the same
     base solve.
     """

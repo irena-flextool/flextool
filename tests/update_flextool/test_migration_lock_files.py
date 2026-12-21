@@ -98,7 +98,7 @@ def test_a_migration_leaves_no_lock_file(tmp_path: Path, v84_schema_db_url: str)
     migrate_database(str(db))
     assert read_db_version_ro(db) == FLEXTOOL_DB_VERSION
     assert not migration_lock_path(db).exists()
-    assert (db.parent / "a.sqlite.v84.bak").is_file()          # a release keeps the copy (D9)
+    assert (db.parent / "a.sqlite.v84.bak").is_file()          # a release keeps the copy
 
 
 def test_a_cancelled_or_failed_migration_leaves_no_lock_file(tmp_path: Path, v84_schema_db_url: str) -> None:

@@ -27,8 +27,8 @@ The 9 internal middle parameters that used to be emitted as scratch CSVs
 parameters); they are computed in-memory where still needed to feed the 5
 consumed outputs, but no longer written.
 
-Reuse note (Phase 2 sub-dispatch 4 brief)
------------------------------------------
+Reuse note
+----------
 
 ``flextool.engine._inflow_scaling`` already implements every
 per-(n, d) formula here (``_compute_period_share_of_annual_flow``,

@@ -45,8 +45,7 @@ from flextool.engine.solve._region_filter._checks import _validate_co2_on_severe
 #: inflow, penalties, profiles, …).  The master OMITS every terminal node
 #: from balance, so each of these is emptied (set to ``None``) — a node
 #: absent from ``nodeBalance`` / ``nodeStateBlock`` gets no balance row
-#: (Phase-3 design §1.3; ``model/core/`` builds balance only over the
-#: populated node sets).
+#: (``model/core/`` builds balance only over the populated node sets).
 _MASTER_NODE_FIELDS: tuple[str, ...] = (
     "nodeBalance_dt", "nodeBalancePeriod",
     "nodeState", "nodeState_dt", "nodeState_first_dt", "nodeState_last_dt",
@@ -293,7 +292,7 @@ def master_network_data(
     ``p_period_share``, the RP / block frames) carry through the
     ``dataclasses.replace`` shallow copy unchanged, so the master's
     ``v_flow`` lives on the SAME ``(d, t)`` grid as the region pinned
-    half-flows (Phase-3 §3.5 guard (a)).
+    half-flows.
     """
     if region_membership is None:
         region_membership = load_region_membership(data, regions)

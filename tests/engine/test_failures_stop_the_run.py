@@ -1,10 +1,10 @@
-"""A failure inside the run stops it (decision D7): no exception arm turns it into a log line, a default or a 0.
+"""A failure inside the run stops it: no exception arm turns it into a log line, a default or a 0.
 
 One injected failure per site family: the per-solve output write (a single, a rolling and a nested solve: rolls and
 nested sub-solves take their own producer paths), a variable writer, the derived investment bounds, the investment
 capture carried to later solves, the Layer 2 unscale, the provider reads of the active-step / step-lag / stochastic
 profile structure, the commercial result files, the debug dump; and a library caller of ``run_chain_from_db`` sees
-the run's warnings on stderr (D6).
+the run's warnings on stderr.
 """
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def _raise(*_a, **_k):
 
 @pytest.mark.parametrize("scenario", ["base", "fullYear_roll", "multi_fullYear_battery_nested_multi_invest"])
 def test_a_failed_variable_write_stops_the_run(scenario, test_db_url, tmp_path, monkeypatch):
-    """Before: logged as a warning, the run went on and its result tables missed the solve (S12 B1)."""
+    """Before: logged as a warning, the run went on and its result tables missed the solve."""
     import flextool.process_outputs.read_highs_solution as rhs
 
     monkeypatch.setattr(rhs, "write_all_variables", _raise)
@@ -58,7 +58,7 @@ def test_a_failed_handoff_write_stops_the_run(test_db_url, tmp_path, monkeypatch
 
 def test_a_failed_variable_writer_stops_write_all_variables(monkeypatch):
     """One variable's writer failing stops the write; before, its parquet was skipped and the union filled the
-    solve's steps with 0 (S13 B3)."""
+    solve's steps with 0."""
     from flextool.process_outputs.read_highs_solution import _write_all
 
     monkeypatch.setattr(_write_all, "write_variable_parquet", _raise)
@@ -73,7 +73,7 @@ def test_a_failed_variable_writer_stops_write_all_variables(monkeypatch):
 
 
 def test_a_failed_max_units_derivation_stops_the_run(test_db_url, tmp_path, monkeypatch):
-    """``apply_derived_c`` kept the emit seed of ``p_entity_max_units`` on any error (S06 B2 / V06)."""
+    """``apply_derived_c`` kept the emit seed of ``p_entity_max_units`` on any error."""
     from flextool.engine.preprocess.params._derived import _invest_apply
 
     monkeypatch.setattr(_invest_apply, "p_entity_max_units_from_source", _raise)
@@ -118,7 +118,7 @@ class _FailingProvider:
 
 def test_failed_provider_reads_of_the_step_structure_propagate():
     """A failed read fell back to the source-derived step structure (lexicographic ranks), dropped the rp block
-    starts, or made a stochastic profile deterministic, without a message (X1 §3e)."""
+    starts, or made a stochastic profile deterministic, without a message."""
     from flextool.engine.preprocess.params._derived._active_steps import _solve_step_positions
     from flextool.engine.preprocess.params._derived._dtttdt import _rp_block_first_utf8
     from flextool.engine.preprocess.params._derived._periods import _expand_branch_periods
@@ -197,7 +197,7 @@ def test_debug_dump_writes_its_file_and_leaves_stdout_alone(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# A library caller sees the warnings (D6)
+# A library caller sees the warnings
 # ---------------------------------------------------------------------------
 
 
@@ -225,7 +225,7 @@ def _run_script(setup: str) -> subprocess.CompletedProcess:
 
 
 def test_a_library_caller_sees_the_runs_warnings_on_stderr():
-    """No logging configured: the counter on the root logger silenced Python's last-resort handler (S09 B1)."""
+    """No logging configured: the counter on the root logger silenced Python's last-resort handler."""
     done = _run_script("")
     assert done.stderr.count("an uncoded warning") == 1, done.stderr
     # The run leaves no handler (nor the counter) behind: Python's last-resort handler shows the caller's later

@@ -965,7 +965,7 @@ def finalize_unfinished(
 
 
 def carried_outputs(folder: Path, old: Mapping[str, Any] | None) -> dict[str, Any]:
-    """The ``outputs`` a new run starts with, carried from the folder's previous status (D2).
+    """The ``outputs`` a new run starts with, carried from the folder's previous status.
 
     ``written`` -> ``previous_run`` pointing at that run; ``previous_run`` -> the same ``previous`` (so a series of
     failures points at the run that wrote the files); ``partial`` stays ``partial``.  Without a usable old record

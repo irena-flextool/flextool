@@ -1,4 +1,4 @@
-"""Three invariants of a question's turn, whatever ends it (review G11, P1 §6, P3 §4.7).
+"""Three invariants of a question's turn, whatever ends it.
 
 1. **Well-formed history**: every request the model gets and every saved history passes the history rules
    (:mod:`tests.assistant.llm.history_check`): each call answered once, nothing empty, no two user messages in a
@@ -180,7 +180,7 @@ def test_a_failed_request_leaves_a_valid_history_and_the_next_question(tmp_path,
 
 def test_a_stop_that_a_library_reports_as_another_error_is_stopped(tmp_path):
     """Closing the response can make a library raise any error while it reads: the user stopped, so the result
-    is "Stopped.", not an internal fault (critique MINOR 5)."""
+    is "Stopped.", not an internal fault."""
     cancel = threading.Event()
 
     def closed(_req):
@@ -195,7 +195,7 @@ def test_a_stop_that_a_library_reports_as_another_error_is_stopped(tmp_path):
 
 def test_a_fault_in_a_round_of_calls_marks_the_calls_not_run_as_stopped(tmp_path, monkeypatch):
     """A fault after the first of two calls: the second call's result is "Stopped by the user.", not the
-    "FlexTool was closed" checkpoint (critique MINOR 6); the turn ends with the internal fault."""
+    "FlexTool was closed" checkpoint; the turn ends with the internal fault."""
     real = registry.call_tool
     count = {"n": 0}
 
@@ -233,7 +233,7 @@ def _failing_writes(monkeypatch: pytest.MonkeyPatch, session: Session, exc: Exce
 
 def test_a_save_that_fails_after_the_answer_warns_once(tmp_path, monkeypatch):
     """The conversation file cannot be written (a locked file on Windows): the answer still arrives, and one
-    notice says it may be missing when the chat is opened again (C5-3)."""
+    notice says it may be missing when the chat is opened again."""
     session, _backend = make(tmp_path, [calls("a"), say("The answer.")], "basic")
     count = _failing_writes(monkeypatch, session, PermissionError(13, "Permission denied"), after=0)
     events: list = []
@@ -279,7 +279,7 @@ def test_a_newer_format_raised_by_a_store_is_said_plainly(tmp_path):
 
 def test_a_used_up_script_is_still_a_fault_of_the_test(tmp_path):
     """The session turns the fake backend's "script is used up" into a failed answer like any fault; the fake
-    backend records it, so the assistant tests' teardown check fails the test (critique MINOR 7)."""
+    backend records it, so the assistant tests' teardown check fails the test."""
     from tests.assistant.llm import fake_backend
 
     session, _backend = make(tmp_path, [], "basic")

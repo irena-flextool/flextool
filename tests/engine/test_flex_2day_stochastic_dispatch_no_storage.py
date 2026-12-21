@@ -23,8 +23,8 @@ import pytest
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: scenario added to ``stochastics.json`` via
-# ``tests/fixtures/_augment_phase3d.py``.  ``2_day_stochastic_dispatch``
+# Scenario added to ``stochastics.json`` via
+# ``tests/fixtures/_augment_workdir_scenarios.py``.  ``2_day_stochastic_dispatch``
 # + alternative ``no_storage_override`` (drains hydro_reservoir state by
 # setting ``node_type='commodity'``).
 SCENARIO = "2_day_stochastic_dispatch_no_storage"

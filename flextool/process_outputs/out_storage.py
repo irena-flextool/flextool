@@ -1,16 +1,16 @@
 """Storage results: the ``storage_*`` tables, keyed by storage name.
 
 A built-in storage in its own unit of measure (``unit_conversion`` c, node units per storage unit) reports each
-quantity in the unit where it is measured (D57): the state, the energy capacity, the slacks, the charge and the
+quantity in the unit where it is measured: the state, the energy capacity, the slacks, the charge and the
 self discharge in the storage's unit; the discharge into its node in the node's unit; each loss in the unit of what
 was drawn (the charge loss in the node's, the discharge loss in the storage's).  A built-in storage's state node is
-in its node's unit in the model (D49), so its state-side results are divided back by c (:func:`unit_conversions`).
+in its node's unit in the model, so its state-side results are divided back by c (:func:`unit_conversions`).
 
 The engine models a storage through the node that holds its state (``nodeState``; for ``node_is_the_storage`` the
 storage's own node), so the calculations stay in the node vocabulary and the tables are re-keyed once, here, from
 that node to the storage (``s.storage_state_node``, from the storage view's ``storage__state_node``).  The internal
 entities of the built-in storages (``s.storage_internal``) are hidden from every other table by
-:func:`hide_internal_entities`, so a result table shows only the storage (D16).
+:func:`hide_internal_entities`, so a result table shows only the storage.
 """
 import numpy as np
 import pandas as pd
@@ -91,7 +91,7 @@ def by_storage(index: pd.Index, s, level: "str | int" = "node") -> pd.Index:
 
 def processes_by_storage(frame: pd.DataFrame, s, level: str = "process") -> pd.DataFrame:
     """*frame* with the internal connections of its column *level* re-keyed to their storage; the level keeps its
-    name, so the storage is one provider among the units and connections (the process reserve tables, D59).
+    name, so the storage is one provider among the units and connections (the process reserve tables).
     *frame* itself when it has no internal process."""
     names = {p: storage for storage, p in storage_flows(s)}
     if frame is None or frame.empty or not names or level not in frame.columns.names:
@@ -172,9 +172,8 @@ def _arc(flow: pd.DataFrame, key: tuple) -> pd.Series:
 def built_in_flows_dt(s, r, flows: "pd.DataFrame | None" = None) -> dict[str, dict[str, pd.Series]]:
     """``{storage: {into_storage, into_node, from_node, from_storage: MW per realised step}}`` of the built-in
     storages, from the flows of their internal connection (``r.flow_dt``: its arcs ``(p, node, p)`` and
-    ``(p, p, node)``).  A connection is measured where it delivers
-    (D46), so *into_storage* is the charge and *into_node* the discharge; the draws are the flows at the sending
-    end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
+    ``(p, p, node)``).  A connection is measured where it delivers, so *into_storage* is the charge and *into_node*
+    the discharge; the draws are the flows at the sending end.  A signed-flow connection (``method_2way_1var_off``) carries both directions in one value, positive from
     its first node to its second; it has no losses.  *flows*: another frame of the flows' shape in place of
     ``r.flow_dt`` (their floors, ``r.flow_floor_dt``)."""
     flow = r.flow_dt if flows is None else flows
@@ -218,7 +217,7 @@ def storage_flow(par, s, v, r, debug):
         ff = {k: x.fillna(0.0) for k, x in floors[storage].items()}
         self_discharge = (r.self_discharge_loss_dt[node] if node in r.self_discharge_loss_dt.columns
                           else pd.Series(0.0, index=r.flow_dt.index))
-        # The state side is in c × the storage's units, the node side in the node's (D57: each where measured).
+        # The state side is in c × the storage's units, the node side in the node's (each where measured).
         charge = f["into_storage"] / c
         values = {"charge": charge, "discharge": f["into_node"],
                   # The losses are differences of flows: 0 within the floors of the flows.

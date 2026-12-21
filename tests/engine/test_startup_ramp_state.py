@@ -1,17 +1,17 @@
-"""Parts B and C (c14c, item 99): startups/shutdowns equal the change in units online, and the ramp room of
+"""Parts B and C (item 99): startups/shutdowns equal the change in units online, and the ramp room of
 a unit with online variables is split by unit state instead of flat per declared start/stop.
 
 Part B: ``online_change`` replaces the two ``>=`` rows ``online__startup`` / ``online__shutdown`` with one
 equality (``on - on_prev - su + sd = 0``); ``maxStartup`` becomes ``su <= on_t`` and ``maxShutdown`` becomes
-``sd <= built - on_t`` (same-period predecessor only, owner question Q-c14c-A).  Together these make an
+``sd <= built - on_t`` (same-period predecessor only).  Together these make an
 ORPHAN startup/shutdown (one with no matching change in units online) impossible.
 
-Part C (``model/core/_ramp.py:_eq_ramp``, design §3): a unit with online variables now ramps on ``v_online`` /
+Part C (``model/core/_ramp.py:_eq_ramp``): a unit with online variables now ramps on ``v_online`` /
 ``v_startup`` / ``v_shutdown`` (continuing units change by at most rho-bar, a starter reaches at most SU, a
 stopper floors at F) instead of on ``existing_count`` plus a flat ``+-v_startup``/``v_shutdown`` of
 coefficient 1 -- the item-99 exploit (declaring a start/stop pair buys a full unit of ramp room for free) is
 gone because ``v_startup`` / ``v_shutdown`` now enter the ramp row with THEIR OWN physical coefficients (SU,
-F, SD'), not a flat 1.  C1-C9 below are design section 7's part-C tests; each docstring derives its expected
+F, SD'), not a flat 1.  C1-C9 below are the part-C tests; each docstring derives its expected
 numbers from the fixture's data (ml, ramp speed, step duration), independently re-solved and verified before
 being written here (never copied from the implementation's own console output).
 """
@@ -92,14 +92,13 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
 
     For coal_plant specifically, Sigma(su) == Sigma(Delta on)+ EXACTLY (no excess at all, not even a matched
     pair): its ramp (0.005/min) leaves no room worth buying.  e_boiler is deliberately NOT asserted the same
-    way: Sigma(su) stays ~3.78 against Sigma(Delta on)+ ~0.11 here (reproducing the design's own evidence,
-    section 6.1's ``ramp_reserve_online`` "B (eq)" objective 113107597.9 -- UNCHANGED from the baseline, and
-    design section 0.1's "Before: ... Sigma su 3.78" almost exactly) because the actual item-99 exploit for a
-    unit with a RAMP limit lives in core._ramp._eq_ramp's ramp rows (a flat full unit of room per start/stop,
-    Part C, not landed in this commit) -- online_change / maxStartup / maxShutdown alone make that pair
+    way: Sigma(su) stays ~3.78 against Sigma(Delta on)+ ~0.11 here (the ``ramp_reserve_online`` objective
+    113107597.9 is UNCHANGED from the baseline) because the actual item-99 exploit for a
+    unit with a RAMP limit lives in core._ramp._eq_ramp's ramp rows (a flat full unit of room per start/stop
+    before Part C) -- online_change / maxStartup / maxShutdown alone make that pair
     EXACT and BOUNDED (su, sd both correctly track online, no orphan), but a genuine matched pair can still be
     cheaper than not pairing until the ramp rows themselves stop rewarding it.  The "no excess at all" claim
-    for a ramp-limited process is C1's (design section 7), checked once Part C lands.
+    for a ramp-limited process is C1's.
     """
     eu, vu = _reserve_entities_values("ru", "up", "electricity", [("unit", "coal_plant", "west")],
                                       penalty=5000.0, reservation=40.0)
@@ -138,7 +137,7 @@ def test_startups_equal_online_increases(tmp_path_factory) -> None:
             prev = on_v[i - 1]   # Python negative indexing: i=0 -> on_v[-1], the cyclic wrap
             assert su_v[i] - sd_v[i] == pytest.approx(on_v[i] - prev, abs=TOL)
         # No orphans: su bounded by online_now, sd bounded by built - online_now (maxStartup / maxShutdown,
-        # same-period predecessor -- Q-c14c-A). Both sides in units of unitsize (existing_count = 1 here).
+        # same-period predecessor). Both sides in units of unitsize (existing_count = 1 here).
         for i in range(len(on_v)):
             assert su_v[i] <= on_v[i] + TOL
             assert sd_v[i] <= existing_count - on_v[i] + TOL
@@ -156,7 +155,7 @@ def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> No
     +shutdown and the (sign-flipped) predecessor term; ``maxStartup_linear`` is ``su - on <= 0`` (RHS 0, no
     invest/divest terms, unlike the old existing-count cap); ``maxShutdown_linear`` is
     ``sd + on - invest + divest <= existing`` but is ABSENT at p2025 t0025 (its predecessor, p2020 t0024, is in
-    a different period -- owner question Q-c14c-A default)."""
+    a different period)."""
     vals = _ramp(0.002, ["coal_plant", "west"]) + _two_periods() + [
         ["unit", "coal_plant", "startup_method", b64("linear", "str")],
         ["unit", "coal_plant", "min_load", b64(0.2, "float")]]
@@ -194,16 +193,16 @@ def test_online_change_rows_replace_the_two_inequalities(tmp_path_factory) -> No
 
 
 def test_boundary_capacity_drop_without_maxshutdown_stays_feasible(tmp_path_factory) -> None:
-    """Critique item 9 / owner question Q-c14c-A.  TWO_PERIODS + coal_plant linear online (min_load 0.2,
-    ramp 0.002/min -- same SU/SD' as A4), existing a period map 500 MW (p2020) / 300 MW (p2025) -- a
-    retirement between periods, unitsize falling back to the MAX existing over periods (500, as the
-    cascade's own per-period-MAX rule for a 1d_map ``existing`` dictates): existing_count 1.0 in p2020 drops
-    to 0.6 in p2025.  Demand keeps the plant near built capacity through p2020 t0024 and within p2025's
-    lower cap after, so the units online genuinely must drop across the boundary.
+    """TWO_PERIODS + coal_plant linear online (min_load 0.2, ramp 0.002/min -- same SU/SD' as
+    ``test_ramp_limits.test_shutdown_reduction_across_continuing_periods``), existing a period map 500 MW
+    (p2020) / 300 MW (p2025) -- a retirement between periods, unitsize falling back to the MAX existing over
+    periods (500, as the cascade's own per-period-MAX rule for a 1d_map ``existing`` dictates): existing_count
+    1.0 in p2020 drops to 0.6 in p2025.  Demand keeps the plant near built capacity through p2020 t0024 and
+    within p2025's lower cap after, so the units online genuinely must drop across the boundary.
 
     ``maxShutdown_linear`` is absent at the cross-period step: using the NEW period's (lower) existing_count
     there would wrongly cap this step's shutdown by the SMALLER number, when the units actually online a
-    moment before are the LARGER, pre-retirement count -- Q-c14c-A's default.  Nothing else blocks the drop
+    moment before are the LARGER, pre-retirement count.  Nothing else blocks the drop
     either: the run SOLVES (a hard infeasibility, unlike a penalised node-balance deficit, would raise inside
     ``run()``'s solution check), and online_change's equality plus maxStartup (``su <= on_now``) together
     force ``sd = su - on_now + on_prev >= on_prev - on_now >= on_prev - existing_count[p2025]`` -- the
@@ -236,17 +235,17 @@ def test_boundary_capacity_drop_without_maxshutdown_stays_feasible(tmp_path_fact
     assert sd_now >= on_prev - ec_p2025 - TOL   # bounded by the units online BEFORE the boundary
 
     mshut = row_terms(pb, "maxShutdown_linear")
-    assert f"maxShutdown_linear[{PLANT},p2025,t0025]" not in mshut   # Q-c14c-A: no cross-period row
+    assert f"maxShutdown_linear[{PLANT},p2025,t0025]" not in mshut   # no cross-period row
 
     mred = row_terms(pb, "maxFlow_online_shutdown_linear", f"{PLANT},coal_market,west,")
     assert f"maxFlow_online_shutdown_linear[{PLANT},coal_market,west,p2020,t0024]" in mred   # A4 engaged
 
 
 def test_single_integer_unit_has_no_start_stop_pair(tmp_path_factory) -> None:
-    """B3 (critique item 4): e_boiler as a single BINARY unit (existing 100 MW, unitsize falls back to
+    """B3: e_boiler as a single BINARY unit (existing 100 MW, unitsize falls back to
     existing itself when virtual_unitsize is unauthored -> existing_count = 1 exactly: one integer unit),
     linear ramp on its input (0.002/min) and a DOWN reserve requirement (40 MW, penalty 5000) it can provide
-    while online -- the binding incentive critique item 4 asks for: startup_cost 0 makes toggling online
+    while online -- a binding incentive: startup_cost 0 makes toggling online
     status free, and before the fix, declaring startup / shutdown independently of the real state change let
     the solver swing the unit's committed status opportunistically to harvest reserve headroom cheaply
     (measured: Sigma(v_startup_integer) = 3.76, Sigma(v_shutdown_integer) = 1.0 -- excess far beyond any real
@@ -290,7 +289,7 @@ def test_single_integer_unit_has_no_start_stop_pair(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Part C (design section 3, c14c item 99): ramp rows of online units on online capacity, split by state.
+# Part C (item 99): ramp rows of online units on online capacity, split by state.
 # ---------------------------------------------------------------------------
 
 _C1_VALUES = [
@@ -310,7 +309,7 @@ def _step_demand(low: float, high: float, switch: int = 25, last: int = 72) -> l
 
 
 def test_fake_starts_buy_no_ramp_room(tmp_path_factory) -> None:
-    """C1 (``uc_ramp_free_start`` data, design 7/C1 + critique item 12 -- coal_plant ALONE at west, existing
+    """C1 (``uc_ramp_free_start`` data -- coal_plant ALONE at west, existing
     500 MW = unitsize fallback -> existing_count 1 exactly, no other supply at west): min_load 0.1, ramp
     0.005/min (rho-bar = 0.005*60*1h = 0.3 on an interior hourly step), demand 100 MW t0001-t0024 then 400 MW
     from t0025 on; ``penalty_down`` (surplus) 1e9 blocks pre-ramping ahead of the jump by dumping excess
@@ -324,7 +323,7 @@ def test_fake_starts_buy_no_ramp_room(tmp_path_factory) -> None:
     flow(t0025) <= flow(t0024) + rho-bar*(on - su) = 0.2 + 0.3*1 = 0.5 (250 MW) -- 150 MW of the 400 MW
     demanded (0.8 - 0.2 - 0.3 = 0.3, *500 MW = 150 MWh) is unserved.  Because every term of the ramp row is
     now an exact physical bound (no more flat +-1 per declared start/stop), paying for a free start/stop pair
-    buys NOTHING here (design section 1.3: a single-output arc's pair gain is -1/2*rho*step < 0): the
+    buys NOTHING here (a single-output arc's pair gain is -1/2*rho*step < 0): the
     objective is identical whether startup_cost is 0 or 1000, and with cost > 0 the solver reports zero
     startups.
     """
@@ -512,8 +511,8 @@ def test_stopper_floor_and_sd(tmp_path_factory) -> None:
 
 
 def test_floor_by_arc_type(tmp_path_factory) -> None:
-    """C5: coefficients of v_shutdown in the UP row (= F, the arc's own per-unit-online floor, design table
-    section 1.2) by arc type, in one fixture -- coal_plant (direct unit, min_load 0.25): F = min_load = 0.25
+    """C5: coefficients of v_shutdown in the UP row (= F, the arc's own per-unit-online floor) by
+    arc type, in one fixture -- coal_plant (direct unit, min_load 0.25): F = min_load = 0.25
     (its single output arc IS the unit's whole output measure).  coal_chp (indirect, min_load 0.4,
     ``capacity_min_coeff`` 0.5 on its west output): F = min_load*capacity_min_coeff = 0.4*0.5 = 0.2 (its own
     ``minFlow_output_floor`` row).  coal_chp's fuel input arc (coal_market, also ramp-limited): F = 0 -- no
@@ -556,7 +555,7 @@ def test_floor_by_arc_type(tmp_path_factory) -> None:
 def test_reserve_only_row_on_online_capacity(tmp_path_factory) -> None:
     """C6: coal_plant online (linear), up reserve provider at west (reservation 40 MW), ramp 0.005/min on its
     output (rho = ramp_speed*60*1h = 0.3 < 1 at the very first step t0001, which has no ramp predecessor --
-    design section 3.1's ``prundt`` row).  min_load 0.2.
+    the ``prundt`` row).  min_load 0.2.
 
     Hand derivation: at a step with no predecessor, the row is a pure reserve bound: R^up <= rho*c*cap, cap =
     v_online for an online process (c = 1, no capacity_max_coeff authored).  So the t0001 up row is exactly
@@ -598,12 +597,12 @@ def test_carry_row_survives_unforeseen_shutdown(tmp_path_factory) -> None:
     committed at v_online = 1, flow = 1 (full, f-hat = c*c-hat exactly); roll 2's first step (t0025) is
     unforeseen by roll 1 (its own availability = 0 forces it fully offline there).
 
-    Hand derivation (critique item 3): on the carry row, SD'_carry = max(1, f-hat/(c*c-hat)) = max(1, 1.0 /
+    Hand derivation: on the carry row, SD'_carry = max(1, f-hat/(c*c-hat)) = max(1, 1.0 /
     (1*1.0)) = 1 exactly (the carried flow was already at the carried online count's full capacity), so the
     down row's v_shutdown coefficient is -c*SD'_carry = -1 (canonical sign: +1, the negative of the RHS-
     formula value) -- NOT the ml-based SD' of an interior link row.  The up row's carry-row shutdown term is
     F = 0 at the (unknown) carried predecessor step, so it carries NO v_shutdown column at all.  Both rolls
-    must still solve to Optimal (the carry row remains feasible for any history, design section 3.3)."""
+    must still solve to Optimal (the carry row remains feasible for any history)."""
     inflow = {f"t{i:04d}": (-500.0 if i <= 24 else 0.0) for i in range(1, 73)}
     avail = {f"t{i:04d}": (0.0 if i == 25 else 1.0) for i in range(1, 73)}
     values = [
@@ -640,7 +639,7 @@ def test_min_load_constant_vs_map_same_ramp_rows(tmp_path_factory) -> None:
     (``tests/fixtures/stochastics.json``, coal_plant's existing output arc given its own ramp + online
     overlay).  A name-based broadcaster would silently cross-join the map's silent-default ``"x"`` row against
     the whole timeline (CLAUDE.md invariant #2); this test is the constant-vs-equivalent-map regression gate
-    for the ramp row's ``ml`` (design section 3.2 notes it must go through ``promote_param_to_dt``, same as
+    for the ramp row's ``ml`` (it must go through ``promote_param_to_dt``, same as
     ``_min_load_share`` already does).  Guard, like C7: before this commit the ramp row never read
     ``min_load`` at all (a flat +-1 ``v_startup``/``v_shutdown``), so the shapes were trivially identical
     then too; this test guards the NEW ``ml`` usage against the exact class of bug CLAUDE.md invariant #2

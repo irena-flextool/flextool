@@ -1,4 +1,4 @@
-"""``p_flow_upper`` — the structural flow bound — is the capacity in service on every solve kind (D16).
+"""``p_flow_upper`` — the structural flow bound — is the capacity in service on every solve kind.
 
 ``p_flow_upper[p, source, sink, d, t]`` is the most the arc can carry, in units of unitsize: the capacity count
 ``p_entity_max_units[p, d]`` (existing + the investment limit) in a solve that can invest, else the capacity in

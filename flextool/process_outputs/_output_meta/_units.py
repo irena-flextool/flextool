@@ -286,7 +286,7 @@ UNIT_SOURCE: dict[str, UnitSource] = {
 #: Tables with a power or energy unit that stay in MW / MWh whatever their nodes' ``unit_of_measure``: reserves,
 #: inertia, non-synchronous share and the capacity margin are power features (the input validators warn about a
 #: member node that is not MWh).  The resolver must consult this set before it fills a template from a node or
-#: group level (critique M1: several of them use templated transforms such as RATE).
+#: group level (several of them use templated transforms such as RATE).
 DEFAULT_UNITS_ONLY: frozenset[str] = frozenset({
     # The flow groups' compliance fees: a flow group mixes the arcs of several nodes; its limits are in MW.
     "flowGroup_fee_dt_glstp",
@@ -408,7 +408,7 @@ def entity_label(template: str, kind: UnitSourceKind, value, ctx: UnitContext, *
                                   shared=name in ctx.shared_capacity)
     if kind is _U.STORAGE:
         # A storage takes its own unit, else its node's (a storage the context does not know: its name is its
-        # node's, the in-memory vocabulary); a quantity measured at the node takes the node's (D57).
+        # node's, the in-memory vocabulary); a quantity measured at the node takes the node's.
         storage, side = uom.split_side_key(name)
         node_unit = uom.node_unit(ctx.storage_nodes.get(storage, (storage,))[0], units)
         if side in uom.NODE_SIDE:

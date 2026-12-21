@@ -15,24 +15,23 @@ Writers:
 * ``write_pdtProcess_source``  — 6-branch, per-side.
 * ``write_pdtProcess_sink``    — 6-branch, per-side.
 
-Phase E-b lift — derive_X / _write split
-----------------------------------------
+derive_X / _write split
+-----------------------
 
 Each writer is now a thin ``_write(derive_X(...), path)`` wrapper around
 its ``derive_*`` companion that materialises a canonical polars frame.
 The accumulator in ``tests/engine/_flex_data_accumulator.py`` captures these frames
-via its patched ``_write`` helper, so downstream Phase D / E-a
+via its patched ``_write`` helper, so downstream
 consumers can read them straight out of memory instead of round-tripping
 through ``solve_data/*.csv`` on disk.
 
-These four writers are the high-memory hotspots flagged in
-``specs/sparse_writer_lessons_for_engine_polars.md`` §1 — a real
+These four writers are the high-memory hotspots — a real
 ``write_pdtProcess`` can emit a 441 MB / 280k-row dense CSV.  The
 sparse-emit optimisation (``filter(value != 0.0)`` + consumer-side
 ``fill_null(0.0)``) is intentionally NOT applied here: byte-parity with
 the legacy dense emit must hold (``tools/lp_snapshot.py``).
-The sparse-emit rework is a separate future dispatch that needs
-goldens regenerated and consumer-side overlays.
+A sparse emit would need goldens regenerated and consumer-side
+overlays.
 
 Value-column semantics: the legacy emitters wrote ``f"...,{repr(v)}\\n"``
 which preserves the Python-type-as-emitted distinction
@@ -336,8 +335,8 @@ def _derive_pdtProcess_side(
     class-default):
     fold(branch1 stoch + branch2 parent) → ``pd`` → ``pt`` → ``p`` → ``0.0``.
 
-    The 3-col entity key is ``(process, <side_col>, param)``.  Per the
-    M1 quirk (design §4) the stochastic-fold membership test keys on the
+    The 3-col entity key is ``(process, <side_col>, param)``.  As in the
+    scalar cascade, the stochastic-fold membership test keys on the
     ``process`` column ALONE (``p ∈ _stoch_process``), even though the
     pbt join key is the full ``(process, side, param, tb, ts, t)``.  The
     physical ``side`` column carries the lookup-internal name ``"side"``

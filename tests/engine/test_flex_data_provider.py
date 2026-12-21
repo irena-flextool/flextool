@@ -78,7 +78,7 @@ def test_keys_lists_stored_names_without_csv_suffix():
 
 
 # ---------------------------------------------------------------------------
-# Parent-qualified lookup — exact-match contract (Phase 4.2-2)
+# Parent-qualified lookup — exact-match contract
 # ---------------------------------------------------------------------------
 
 def test_qualified_put_resolves_exact_qualified_get():
@@ -110,9 +110,9 @@ def test_two_qualified_puts_keep_distinct_frames():
 
 
 def test_bare_get_does_not_resolve_qualified_put():
-    """Phase 4.2-2 contract: a bare ``get`` does NOT fall back to a
-    qualified-key match.  The Phase 0a-era bare↔qualified fallback was
-    dropped to give one canonical key form and one lookup path; a typo
+    """Contract: a bare ``get`` does NOT fall back to a
+    qualified-key match.  There is one canonical key form and one lookup
+    path; a typo
     or unqualified key returns ``None`` rather than silently grabbing
     the wrong frame.
     """
@@ -124,7 +124,7 @@ def test_bare_get_does_not_resolve_qualified_put():
 
 
 def test_qualified_get_does_not_resolve_bare_put():
-    """Phase 4.2-2 contract: a qualified ``get`` does NOT fall back to
+    """Contract: a qualified ``get`` does NOT fall back to
     a bare-key match.  All real producers emit qualified keys; this
     test pins the contract so a producer regression that puts bare
     surfaces as a miss, not as a silent qualified-form hit.
@@ -162,7 +162,7 @@ def test_snapshot_methods_accept_nonexistent_path_without_raising(
 
 
 # ---------------------------------------------------------------------------
-# Phase 6a — source tagging (put(..., source=...) + get_source)
+# Source tagging (put(..., source=...) + get_source)
 # ---------------------------------------------------------------------------
 
 def test_put_without_source_has_no_recorded_source():
@@ -210,7 +210,7 @@ def test_put_with_source_overwrites_previous_tag():
 
 def test_translate_overrides_to_provider_tags_each_entry_external_override():
     """End-to-end: the override translator stamps every write with the
-    ``external_override`` source tag so the Phase 6b audit dump can
+    ``external_override`` source tag so the audit dump can
     discriminate overridden keys from natural-cascade writes.
     """
     from flextool.engine.preprocess import _provider_keys as K

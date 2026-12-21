@@ -1,4 +1,4 @@
-"""End-to-end tests for the ``--netload-clustering`` preprocess mode (Phase 3).
+"""End-to-end tests for the ``--netload-clustering`` preprocess mode.
 
 Every database is built from the live schema (``initialize_database`` off
 ``schemas/spinedb_schema.json``) — never a checked-in ``.sqlite`` (invariant #3).

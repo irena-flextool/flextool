@@ -3,8 +3,8 @@ batches that ``flex_data._db_overrides`` applies in order (:func:`apply_derived_
 plus :func:`apply_synthetic_invest_sets` and :func:`apply_delay_params` for a synthetic sub-solve).
 
 Each helper takes an :class:`flextool._input_source.InputSource` plus
-any already-computed sibling frames it depends on (foundational order
-established in §7.3 Phase Γ.3a) and returns the eager
+any already-computed sibling frames it depends on (the batch order
+above) and returns the eager
 ``Param`` / ``DataFrame`` shape consumed by downstream model-build.
 
 Lazy-evaluation pattern
@@ -27,7 +27,7 @@ Modules (this package re-exports the public names; private helpers are imported 
 * ``_scope`` — Provider access, the ``source`` readers, the active solve, the recourse flag; ``_unitsize`` — the
   unit size cascades; ``_periods`` — the solve's periods, ``period_in_use``, branch periods,
   the represented years and ``periodAll``.
-* ``_time`` — Γ.3.A time and weighting, :func:`apply_derived_a`.
+* ``_time`` — time and weighting, :func:`apply_derived_a`.
 * ``_process_method`` — the process method classification; ``_process_flows`` — flow, conversion and minimum
   load params, :func:`apply_derived_b`; ``_arc_capacity`` — per-arc capacity and the indirect input-arc limit.
 * ``_existing_capacity`` — existing counts and capacity, :func:`apply_derived_d`; ``_invest_sets`` — the
@@ -35,7 +35,7 @@ Modules (this package re-exports the public names; private helpers are imported 
   :func:`apply_derived_c` and :func:`apply_synthetic_invest_sets`.
 * ``_lookbacks`` — minimum up / down time; ``_scaling_inflow`` — groups and inflow; ``_reserves``
   — reserve activity and ``prundt``; ``_delay`` — unit delays.
-* ``_active_steps``, ``_dtttdt``, ``_storage`` — Γ.3.E storage block algebra, :func:`apply_derived_e`.
+* ``_active_steps``, ``_dtttdt``, ``_storage`` — storage block algebra, :func:`apply_derived_e`.
 * ``_handoff_state`` — the rolling-handoff investment state, :func:`apply_derived_f`; ``_ladder`` — the commodity
   price ladder, :func:`apply_derived_g`.
 """

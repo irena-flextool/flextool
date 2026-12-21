@@ -12,7 +12,7 @@ Architecture notes
 * :func:`write_timeline_matching_map` returns an in-memory dict
   instead of writing CSV; downstream consumers read the dict directly.
 
-* **R-O6 invariant** (``audit/a6_b_dim_alternative.md §1-3``): branches
+* **Invariant**: branches
   do NOT enter ``invest_periods``.  ``v_invest`` stays realized-only.
   Recourse investment is a future capability requiring a separate
   b-dim refactor; this module must not introduce per-branch invest
@@ -153,7 +153,7 @@ def realized_branch_rows(
     step, else (from the fan on) the ``realized: yes`` row of the fan start *branch_start* (:func:`fan_start`);
     2+ raise.  Without a realized branch a period before the reveal has no branch to read stochastic data
     through: the readers raise a configuration error when it would read any
-    (``_check_pre_reveal_reads_have_forecast``, owner decision item 250 Q2) -- FlexTool never picks a forecast.
+    (``_check_pre_reveal_reads_have_forecast``, owner decision, item 250) -- FlexTool never picks a forecast.
     """
     rows: list[tuple[str, str]] = []
     for period, active_time in active_time_list.items():
@@ -323,7 +323,7 @@ def write_timeline_matching_map(
     Note: the AMPL/.mod reference path also writes
     ``solve_data/timeline_matching_map.csv`` to disk.  The native
     engine keeps the result in-memory; the CSV write is a separate
-    concern that lives in the orchestrator (Γ.8.D) when file output
+    concern that lives in the orchestrator when file output
     is requested for compatibility with downstream tools.
     """
     # Pre-compute period -> real_period mapping.
@@ -602,7 +602,7 @@ class StochasticSolver:
         the fan point of any sub-solve of its complete solve -- whatever
         branch it names, nothing reads such a row: the realization reads the
         realized branch made at the fan.  Not for a solve with realization
-        rolls (planned rolls in ``roll_tail_plan``, D24): each of its
+        rolls (planned rolls in ``roll_tail_plan``): each of its
         jumps reads the realized branch flattened over the analysis times of
         all its ``realized: yes`` rows (``RollTail.realized_times``), so every
         such row is read.  Not for a planning stage of a market design (it realizes
@@ -647,7 +647,7 @@ class StochasticSolver:
             if not remaining:
                 continue
             if is_rolling and c in planned_solves:
-                # D24: every jump of a solve with realization rolls reads each realized: yes row of the solve as one
+                # Every jump of a solve with realization rolls reads each realized: yes row of the solve as one
                 # more tier of its realized series (RollTail.realized_times), so such a row is read, not refused.
                 continue
             if _planning_stage(solve_cfg, c):

@@ -1,11 +1,8 @@
-"""Cluster D — multi-branch / stochastic propagation (Δ.8).
+"""Cluster D — multi-branch / stochastic propagation.
 
 Lazy-polars port of flextool's stochastic-branch derived helpers.
-Cluster D is the fourth of six derived-helper port phases per
-``audit/native_data_path_design_derived_clusters.md``.
 
-Cluster D fields (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster D fields:
 
 * ``pd_branch_weight`` — per-period branch probability weight.  In
   deterministic / non-stochastic fixtures, defaults to 1.0 per
@@ -45,16 +42,16 @@ Algorithm reference: flextool's
 ``preprocessing/period_calculated_params.py:write_branch_weights:364-451``
 and ``preprocessing/per_solve_sets.py:96-101, 267-276``.
 
-R-O6 invariant (per ``audit/a6_b_dim_alternative.md``): branches stay
+Invariant: branches stay
 realised-only for invest.  This module does NOT introduce per-branch
 ``v_invest`` variables; it only emits the *operational* probability
 weights and the non-anticipativity gate that pin storage / online /
-reserve dispatch across siblings.  The Slice A scenario-lineage
+reserve dispatch across siblings.  The scenario-lineage
 frames (``dd_same_scenario`` / ``pd_non_anticipativity``) are
 descriptive bookkeeping only — the invariant still holds; branches do
-not enter ``invest_periods`` in this slice.
+not enter ``invest_periods``.
 
-Workdir CSV reads (deferred to in-memory ``SolveContext`` per Δ.9+):
+Workdir CSV inputs (read in memory through ``SolveContext``):
 
 * ``solve_data/period__branch.csv`` — anchor → sibling pairs.
 * ``solve_data/solve_branch_weight.csv`` — branch → input weight.

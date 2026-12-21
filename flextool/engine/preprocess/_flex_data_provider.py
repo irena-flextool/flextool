@@ -20,8 +20,8 @@ Name conventions
   up by the same.
 * ``get`` is an exact-match lookup against the stored key (after
   ``.csv``-suffix stripping).  A typo or unqualified key returns
-  ``None`` — the Phase 0a-era bare↔qualified fallback was dropped in
-  Phase 4.2-2 to give one canonical key form and one lookup path.
+  ``None``: there is one canonical key form and one lookup path (no
+  bare↔qualified fallback).
 * ``has(name)`` returns ``True`` iff ``get(name)`` would return a
   non-``None`` frame.
 
@@ -74,12 +74,12 @@ class FlexDataProvider:
 
     def __init__(self) -> None:
         self._frames: dict[str, pl.DataFrame] = {}
-        # Phase 6a — opt-in source-tagging.  ``put(key, frame, source=...)``
+        # Opt-in source-tagging.  ``put(key, frame, source=...)``
         # records the tag here; ``get_source(key)`` looks it up.  Entries
         # with ``source=None`` (the default) are *not* added to this map
         # so the natural cascade pays zero memory overhead.
         self._sources: dict[str, str] = {}
-        # Phase 4 — axis enum vocabulary + contract.  Populated by
+        # Axis enum vocabulary + contract.  Populated by
         # ``input_derivation.run`` against the active SpineDBBackend, or
         # lazy-built by ``load_flextool`` against the workdir sqlite when
         # the cascade entry point bypasses input_derivation.  ``None``
@@ -109,9 +109,8 @@ class FlexDataProvider:
         source:
             Optional free-form tag retained alongside the frame and
             surfaced via :meth:`get_source`.  ``None`` (the default)
-            leaves no source entry — the natural-cascade case.  Phase 6a
-            of ``specs/provider_consolidation.md`` adds this so the
-            external-override layer can mark its writes with a stable
+            leaves no source entry — the natural-cascade case.  The
+            external-override layer marks its writes with a stable
             ``"external_override"`` tag for downstream audit.
         """
         key = _strip_csv(name)
@@ -130,9 +129,8 @@ class FlexDataProvider:
     def get(self, name: str) -> pl.DataFrame | None:
         """Return the frame for *name*, or ``None`` if unavailable.
 
-        Exact match on the supplied (suffix-stripped) key.  Returns ``None`` if no candidate matches.  The Phase 0a-era
-        bare↔qualified fallback was dropped in Phase 4.2-2 — callers
-        must pass the canonical parent-qualified key (typically a
+        Exact match on the supplied (suffix-stripped) key.  Returns ``None`` if no candidate matches.  There is no
+        bare↔qualified fallback — callers must pass the canonical parent-qualified key (typically a
         ``K.*`` constant from ``_provider_keys.py`` or the result of
         ``_provider_io._provider_key(path)``).
         """
@@ -146,7 +144,7 @@ class FlexDataProvider:
     def get_source(self, name: str) -> str | None:
         """Return the source tag recorded for *name*, or ``None``.
 
-        Phase 6a — opt-in source-tagging.  ``None`` is returned both for
+        Opt-in source-tagging.  ``None`` is returned both for
         keys that were ``put`` without a ``source`` argument and for
         keys that have never been ``put``.  This
         accessor never raises.

@@ -1,4 +1,4 @@
-"""Token budgets of the chat (P3 §4): how large a request may get, how many steps and tool calls a question may
+"""Token budgets of the chat: how large a request may get, how many steps and tool calls a question may
 use, how much one tool result may hold, and how often earlier results are shortened — by level and by the model's
 context window.
 
@@ -13,7 +13,7 @@ message, where the backend replays it (an estimate that is too high is never cor
 largest ratio of the last :data:`CORRECTION_WINDOW` requests (never below 1.0).
 
 **Budgets** (:data:`LEVEL_BUDGETS`, the free plan's in :data:`FREE_TIER_BUDGETS`) are safety caps, not usage
-limits; :func:`resolve_budget` combines a level with the window (P3 §3.3):
+limits; :func:`resolve_budget` combines a level with the window:
 
 | window | result caps | shortened every / keep |
 |---|---|---|
@@ -27,7 +27,7 @@ window is known (or the assumed local one) the session checks :func:`fits`: the 
 within 95 % of the window.  Standard library only (and :mod:`flextool.assistant.caps`, the key name of
 :mod:`flextool.assistant.llm_adapter`).
 
-**History and continuations** (P3 §4.7): a level's ``history`` says what each request carries of the earlier
+**History and continuations**: a level's ``history`` says what each request carries of the earlier
 questions — ``"answers"``: each earlier question with its final answer as plain text (at most ``history_turns`` of
 them; ``None`` = all), ``"full"``: the whole conversation (with the compaction above).  A question whose step or tool
 call limit is reached goes on with a fresh context at most ``max_continuations`` times.
@@ -63,13 +63,13 @@ if TYPE_CHECKING:
     from flextool.assistant.llm_adapter import Message, Origin, Request, ToolSpec, Usage
     from flextool.assistant.tiers import TierChoice
 
-#: Characters per token of the characters that are neither digits nor non-ASCII.  P3 §4.0 started JSON at 2.5;
+#: Characters per token of the characters that are neither digits nor non-ASCII.  The first estimate had JSON at 2.5;
 #: Qwen2.5 gives result rows' punctuation and names 2.23 characters a token, so 2.2 keeps the estimate above it.
 JSON_CHARS_PER_TOKEN = 2.2
 TEXT_CHARS_PER_TOKEN = 3.2
 #: Tokens added to every estimate (message framing).
 ESTIMATE_OVERHEAD = 4
-#: Share of the window a request and its answer may use (P3 §4.4).
+#: Share of the window a request and its answer may use.
 FIT_SHARE = 0.95
 #: The margin and the text history that :func:`fit_caps` keeps free.
 FIT_MARGIN_SHARE = 0.10
@@ -78,17 +78,17 @@ FIT_MARGIN_SHARE = 0.10
 CONTEXT_RESERVE_TOKENS = 260
 HISTORY_TOKENS_MAX = 4_000
 HISTORY_SHARE = 0.15
-#: Characters per token of result JSON at its densest, as the estimate counts it (P3 §4.3).
+#: Characters per token of result JSON at its densest, as the estimate counts it.
 RESULT_CHARS_PER_TOKEN = 1.5
 MIN_RESULT_CHARS = 2_000
-#: The token correction is the largest reported / estimated ratio of this many latest requests (review G11, C5-6):
+#: The token correction is the largest reported / estimated ratio of this many latest requests:
 #: a request that carried much replayed data no longer raises the estimates for the rest of the session.
 CORRECTION_WINDOW = 4
 
 
 # --- estimates ------------------------------------------------------------------------------------------------
 def approx_tokens(text: str, kind: Literal["text", "json"] = "text") -> int:
-    """About how many tokens *text* takes (P3 §4.0): digits and non-ASCII characters one token each, the rest
+    """About how many tokens *text* takes: digits and non-ASCII characters one token each, the rest
     / 2.2 (``json``) or / 3.2 (``text``), plus 4."""
     dense = sum(1 for ch in text if ch.isdigit() or ord(ch) > 127)
     rest = len(text) - dense
@@ -156,7 +156,7 @@ def schema_tokens(tools: Iterable[ToolSpec]) -> int:
 def request_parts(req: Request, origin: Origin | None = None, *, schemas: bool = True) -> tuple[int, int]:
     """(text part, tool part) of a request's estimate, uncorrected: the system layers and the user and assistant
     text are text; the tool schemas, the tool calls, the tool results and the provider data replayed to *origin*
-    (the backend's model) are JSON (P3 §4.0).  ``schemas=False``: the request goes without its tool schemas (a
+    (the backend's model) are JSON.  ``schemas=False``: the request goes without its tool schemas (a
     tool-less request the backend sends without tools, :func:`~flextool.assistant.providers.schemas_sent`)."""
     text = sum(approx_tokens(layer, "text") for layer in req.system)
     tools = schema_tokens(req.tools) if schemas else 0
@@ -199,17 +199,17 @@ class LevelBudget:
     max_output_tokens: int      # per request, clamped to a quarter of a known window
     planned_calls: int          # the tool results one request may carry: the calls of a part (fit_caps)
     min_window: int
-    max_continuations: int = 0  # fresh-context continuations of one question (P3 §4.7)
+    max_continuations: int = 0  # fresh-context continuations of one question
     history: str = "full"       # "answers" or "full": what a request carries of the earlier questions
     history_turns: int | None = None    # "answers": how many earlier questions (None: all)
 
 
-#: Starting values that the calibration informs (P3 §4.1, §7.6).  The prefix budgets are above the estimate of
+#: Starting values that the calibration informs.  The prefix budgets are above the estimate of
 #: the shipped instructions and tool schemas at the worst front end (the GUI; ``tests/assistant/test_prompt_budget``
-#: checks each level × front end fits).  P3 §4.1 drafted 3 500 / 7 500 / 8 500 before the schemas were final; basic rose
-#: to 4 700 with list_sources, to 4 850 with get_parameter's lists, standard to 8 700; Cycle 2: basic
-#: 4 920 (C2-D1: a 16 384-token window fits a part's three 2 000-character float-heavy results, 4 088 tokens, up to
-#: a prefix of 4 923; C2-OD2's 4 950 assumed 1.5 characters a token, which such results undercut),
+#: checks each level × front end fits).  The first draft was 3 500 / 7 500 / 8 500 before the schemas were final; basic
+#: rose to 4 700 with list_sources, to 4 850 with get_parameter's lists, standard to 8 700; then basic
+#: 4 920 (a 16 384-token window fits a part's three 2 000-character float-heavy results, 4 088 tokens, up to
+#: a prefix of 4 923; 4 950 assumed 1.5 characters a token, which such results undercut),
 #: standard 9 000, advanced 9 100 (list_runs' scan and overview, list_sources' full text at standard and advanced);
 #: 2026-11-11 "How to answer" in the level texts: basic 5 000 (three float-heavy 2 000-character results, 4 088
 #: tokens, now overflow a 16 384-token window by about 50 tokens; the pre-send fit handles it), standard 9 350,
@@ -225,14 +225,14 @@ class LevelBudget:
 #: the facts overshoot 95 % of the window by up to 340 tokens (80 before them), which the pre-send fit absorbs by
 #: shortening a result.  This changes nothing at runtime for windows of 32 768 tokens or more (the prefix budget only
 #: plans the results that fit a smaller window, ``fit_caps`` / ``fitting_calls``).
-#: The history and the continuations are the owner's of 2026-11-08 (P3 §4.7).  Budgets count steps and calls:
+#: The history and the continuations are the owner's of 2026-11-08.  Budgets count steps and calls:
 #: basic 3 steps, 6 calls a part, 3 calls a step (batching 2026-11-08; was 3 calls a part).
 LEVEL_BUDGETS: dict[str, LevelBudget] = {
     "small": LevelBudget(5_000, 3, 6, 3, 4_096, 6, 12_288, max_continuations=2, history="answers", history_turns=2),
     "medium": LevelBudget(10_050, 8, 16, 8, 8_000, 6, 32_768, max_continuations=1, history="answers"),
     "large": LevelBudget(10_150, 12, 30, 8, 16_000, 8, 65_536, max_continuations=0, history="full"),
 }
-#: The free plan: fewer requests per question (P3 §4.6, §4.7).  Its steps are what cost requests, so it keeps
+#: The free plan: fewer requests per question.  Its steps are what cost requests, so it keeps
 #: fewer steps (3 / 4 / 6) and the level's calls a step; its calls a part are the level's, at most steps × calls a
 #: step.
 FREE_TIER_ROUNDS: dict[str, tuple[int, int]] = {"small": (3, 1), "medium": (4, 0), "large": (6, 0)}
@@ -256,7 +256,7 @@ WINDOW_CLASSES: tuple[tuple[int, int, int, str | None], ...] = (
     (MIN_WINDOW, 1, 0, "fit"),
 )
 
-#: The OpenRouter model ids whose free plan is on by itself end in this (P3-O2).
+#: The OpenRouter model ids whose free plan is on by itself end in this.
 FREE_SUFFIX = ":free"
 
 
@@ -276,14 +276,14 @@ def window_class(window: int) -> tuple[int, int, str | None]:
 
 def _smaller(a: caps_module.Caps, b: caps_module.Caps) -> caps_module.Caps:
     """The smaller of each cap of *a* and *b* (every field but ``ceilings``: a new cap field must be added here,
-    or it comes back as its default on every budget path, Cycle 2 critique M3)."""
+    or it comes back as its default on every budget path)."""
     return caps_module.Caps(min(a.max_rows, b.max_rows), min(a.max_chars, b.max_chars),
                             min(a.max_results, b.max_results), min(a.max_items, b.max_items),
                             max_runs=min(a.max_runs, b.max_runs))
 
 
 def fit_caps(window: int, level: LevelBudget, max_output_tokens: int, keep_recent_turns: int) -> caps_module.Caps:
-    """The result caps that let a question's planned results fit a small window (P3 §4.3), with room for the
+    """The result caps that let a question's planned results fit a small window, with room for the
     context block (:data:`CONTEXT_RESERVE_TOKENS`)."""
     small = caps_module.preset("small")
     available = (window - level.prefix_tokens - max_output_tokens - FIT_MARGIN_SHARE * window
@@ -310,7 +310,7 @@ def fitting_calls(window: int, level: LevelBudget, max_output_tokens: int, keep_
 
 def free_tier_on(preset_id: str, model: str, setting: bool | None) -> bool:
     """Whether the free plan is on: the setting when the user set it, else on only for an OpenRouter model whose
-    id ends ``:free`` (P3-O2)."""
+    id ends ``:free``."""
     if setting is not None:
         return setting
     return preset_id == "openrouter" and model.strip().lower().endswith(FREE_SUFFIX)

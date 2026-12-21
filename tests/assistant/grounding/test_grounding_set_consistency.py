@@ -1,10 +1,10 @@
-"""The question set, the answer key and the grounding inputs fit together (P3 test 7).
+"""The question set, the answer key and the grounding inputs fit together.
 
 The set is checked always.  The key is checked in two forms: a placeholder key made here (one entry per question,
 values that only exercise the checks, never answers) and, once the independent oracle has written it,
 ``tools/assistant_eval_data/answer_key.yaml``.  Names are checked against the database ``build_inputs`` makes
-(not solved); a number fact read from a result table must carry that table's ``_output_meta`` unit (critique B1);
-a lookup question's expected tool path must fit the basic level's six calls (M3; three until 2026-11-08).
+(not solved); a number fact read from a result table must carry that table's ``_output_meta`` unit;
+a lookup question's expected tool path must fit the basic level's six calls (three until 2026-11-08).
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import pytest
 
 from tests.assistant import grounding_projects as gp
 
-#: The classes of the first round (P3 §6.3, P3-O18).
+#: The classes of the first round.
 CLASS_TOTALS = {"lookup": 9, "interpret": 2, "diagnose": 2}
 
 
@@ -106,7 +106,7 @@ def test_key_format_errors(scoring, fact, message) -> None:
 
 def test_oracle_key(scoring, names) -> None:
     if not scoring.KEY_PATH.is_file():
-        pytest.skip("answer_key.yaml is written by the independent oracle (P3 commit 9)")
+        pytest.skip("answer_key.yaml is written by the independent oracle")
     qset = scoring.load_set()
     key = scoring.load_key()
     assert not key.placeholder

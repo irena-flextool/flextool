@@ -284,7 +284,7 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     ("reserve__upDown__group", "reservation"): {
         Shape.SCALAR, Shape.MAP_PERIOD, Shape.MAP_TIME, Shape.MAP_PERIOD_TIME,
     },
-    # ─── Phase A: commodity price-ladder Maps (tier-keyed, facet leaf) ───
+    # ─── commodity price-ladder Maps (tier-keyed, facet leaf) ────────────
     # ``commodity.price_ladder_cumulative`` — depth-2 Map keyed by ``tier``
     # with a facet-dict leaf ``{price, quantity}``.  Per the schema
     # description (spinedb_schema.json L874) and the input-derivation
@@ -304,25 +304,23 @@ PARAM_ALLOWED_SHAPES: dict[tuple[str, str], set[Shape]] = {
     # auto-detect branch in :func:`derive_commodity_ladder_annual`
     # (input_derivation/_commodity_ladder.py:237-243).
     #
-    # Phase A is contract-only.  Phase B will wire these through the
-    # readers/writers; today the entries just unblock
-    # :func:`resolve_param_shape` from raising on the registry probe.
+    # These entries let :func:`resolve_param_shape` and
+    # :func:`resolve_facet_groups` accept the ladder shapes.
     ("commodity", "price_ladder_cumulative"): {Shape.MAP_TIER_FACET},
     ("commodity", "price_ladder_annual"): {
         Shape.MAP_TIER_FACET, Shape.MAP_PERIOD_TIER_FACET,
     },
-    # ─── Phase A: scalar string constrained by parameter_value_list ──────
+    # ─── scalar string constrained by parameter_value_list ───────────────
     # ``{node, unit, connection}.invest_method`` — terminal scalar string
     # whose value is constrained by the ``invest_methods`` value list
     # (spinedb_schema.json L358-414 enumerate the allowed tokens).
     # Spine's ``parameter_value_types`` locks each at ``("...",
     # "invest_method", "str", 0)``.
     #
-    # Phase A registers these as :class:`Shape.SCALAR_STR` so the
-    # registry can express that the leaf is a constrained string, not a
-    # numeric.  Phase B will wire the readers to honour the leaf-kind
-    # tag — today these parameters are read by feature-gate logic that
-    # bypasses :func:`resolve_param_shape`.
+    # Registered as :class:`Shape.SCALAR_STR` so the registry can
+    # express that the leaf is a constrained string, not a numeric.
+    # These parameters are read by feature-gate logic that bypasses
+    # :func:`resolve_param_shape`.
     ("node",       "invest_method"): {Shape.SCALAR_STR},
     ("unit",       "invest_method"): {Shape.SCALAR_STR},
     ("connection", "invest_method"): {Shape.SCALAR_STR},

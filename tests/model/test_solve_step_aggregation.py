@@ -289,7 +289,7 @@ def test_inflow_and_time_profile_csv_path(tmp_path_factory) -> None:
 
 def test_varying_min_load_takes_the_mean_and_warns(tmp_path_factory, caplog) -> None:
     """unit.min_load 0.3 / 0.5 → (0.3 + 0.5)/2 = 0.4 per step, with the warning that the min_load_efficiency curve of
-    such a step is approximate (critique M2)."""
+    such a step is approximate."""
     caplog.set_level(logging.WARNING)
     values = STEP2 + [["unit", "coal_plant", "min_load", tm(0.3, 0.5)]]
     steps = _run(tmp_path_factory, "c13_minload", values, ["init", "west", "coal", "coal_min_load"])

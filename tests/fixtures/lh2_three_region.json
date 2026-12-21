@@ -13491,7 +13491,7 @@
     ],
     [
       "delay_source_coef_on",
-      "Phase 3d: override unit__inputNode.(water_pump, water_source).conversion_flow_coeff from 1.0 to 2.0 for test_flex_delay_source_coef.py."
+      "Override unit__inputNode.(water_pump, water_source).conversion_flow_coeff from 1.0 to 2.0 for test_flex_delay_source_coef.py."
     ],
     [
       "dispatch_fullYear_roll",
@@ -13543,7 +13543,7 @@
     ],
     [
       "inflation_2pct",
-      "Phase 3d: override model.social_discount_rate to 0.02 for test_db_direct_inflation_2pct.py"
+      "Override model.social_discount_rate to 0.02 for test_db_direct_inflation_2pct.py"
     ],
     [
       "init",
@@ -13575,11 +13575,11 @@
     ],
     [
       "ladder_ann_on",
-      "Phase 3d: enable coal annual price ladder."
+      "Enable coal annual price ladder."
     ],
     [
       "ladder_cum_on",
-      "Phase 3d: enable coal cumulative price ladder."
+      "Enable coal cumulative price ladder."
     ],
     [
       "lh2_three_region",

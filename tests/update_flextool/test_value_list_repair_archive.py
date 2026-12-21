@@ -1,5 +1,5 @@
-"""The value-list repair tool's archive mode (W-0490 package P3): which archive is accepted, the same-lineage
-same-row rule (critique R4), and the archive's evidence on each suspect.
+"""The value-list repair tool's archive mode (W-0490): which archive is accepted, the same-lineage
+same-row rule, and the archive's evidence on each suspect.
 
 Every hit file is made by ``_value_list_cases.make_hit``; its *archive* is a copy taken right before the session's
 first list-value commit, made a data version 21 file (no ``cumulative_limits`` member) with no commit added, so
@@ -105,8 +105,8 @@ def test_same_row_changed_missing_and_added_values(tmp_path, schema_db_url) -> N
 
 
 def test_renamed_entity_and_reused_name(tmp_path, schema_db_url) -> None:
-    """R4.  U1 (``invest_period``) is renamed ``U1_old`` and U2 (``not_allowed``) is renamed ``U1`` after the
-    session.  The suspect now called U1 is U2's row: the row id gives ``not_allowed``, never the name's
+    """The same-row rule: U1 (``invest_period``) is renamed ``U1_old`` and U2 (``not_allowed``) is renamed ``U1``
+    after the session.  The suspect now called U1 is U2's row: the row id gives ``not_allowed``, never the name's
     ``invest_period``.  A new value on a reused name ``U7`` (old U7 renamed away) is evidence only.  Without the
     same lineage (one archive commit row differs) the same name match is a conflict, never certain (archive)."""
     before = [("unit", "U1", "base", "invest_period"), ("unit", "U2", "base", "not_allowed"),

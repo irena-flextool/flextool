@@ -1,4 +1,4 @@
-"""Phase D — ``bind_forward_only_blended_weights`` constraint test.
+"""``bind_forward_only_blended_weights`` constraint test.
 
 This RP-blended-weights variant shares all machinery with
 ``bind_within_solve_blended_weights`` *except* the
@@ -10,8 +10,7 @@ Fixture
 -------
 
 Built from the same closed-form scenario as
-:mod:`tests.engine.test_rp_blended_weights_minimal` (Phase 6.6 /
-specs/rp_blended_weights_test_design.md) — a 1-storage-node fixture
+:mod:`tests.engine.test_rp_blended_weights_minimal` — a 1-storage-node fixture
 with a +5/-3 inflow profile across two timesteps in a single RP block,
 two base periods (b1 → b2, weights 1.0), and slack penalty 1.0.
 
@@ -45,7 +44,7 @@ def _build_toy_rp_2base_1rep(*, method: str) -> FlexData:
     single helper covers both within_solve and forward_only variants.
     The only difference is which ``storage_bind_*_blended_weights``
     partition gets the singleton node — ``nodeState_rp`` is the union
-    (Phase D extension) so the shared RP machinery fires identically;
+    of both partitions so the shared RP machinery fires identically;
     only ``rp_inter_period_cyclic`` is gated on the within_solve subset.
     """
     if method not in (
@@ -99,7 +98,7 @@ def _build_toy_rp_2base_1rep(*, method: str) -> FlexData:
     })
 
     # RP-blended-weights structures.  Route the singleton node to the
-    # appropriate partition; nodeState_rp is the union (Phase D).
+    # appropriate partition; nodeState_rp is the union.
     bat_only = pl.DataFrame({"n": ["bat"]})
     if method == "bind_within_solve_blended_weights":
         storage_bind_within_solve_blended_weights = bat_only
@@ -169,8 +168,7 @@ def test_within_solve_vs_forward_only_objective_differs() -> None:
     constraint fires; the LP drives ``v_state_inter[b2] - v_state_inter[b1]
     = +2`` (paying nothing) and the slack stays at 0 ⇒ cost 0.0.
 
-    Verifies (a) the forward_only solve succeeds (the Phase C
-    not-yet-implemented guard has been lifted for forward_only), and
+    Verifies (a) the forward_only solve succeeds, and
     (b) the objective is strictly less than the within_solve variant
     by 2.0 — the exact hand-derived spill cost.
     """
@@ -178,15 +176,15 @@ def test_within_solve_vs_forward_only_objective_differs() -> None:
     obj_fwd = _solve("bind_forward_only_blended_weights")
 
     assert abs(obj_within - 2.0) < 1e-9, (
-        f"within_solve obj = {obj_within!r}, expected 2.0 (Phase 7+8 "
-        f"cyclic+balance forces the +2 surplus to spill via slack)."
+        f"within_solve obj = {obj_within!r}, expected 2.0 "
+        f"(cyclic+balance forces the +2 surplus to spill via slack)."
     )
     assert abs(obj_fwd - 0.0) < 1e-9, (
         f"forward_only obj = {obj_fwd!r}, expected 0.0 — only "
         f"rp_inter_period_balance should fire and the LP should drive "
         f"v_state_inter[b2] - v_state_inter[b1] = +2 at zero slack "
         f"cost.  If obj > 0 the cyclic constraint is still firing for "
-        f"forward_only (Phase D bind_set_rp gating bug); if obj < 0 "
+        f"forward_only (bind_set_rp gating bug); if obj < 0 "
         f"the balance constraint is broken or absent."
     )
     assert obj_fwd < obj_within, (
@@ -205,16 +203,15 @@ def test_forward_only_matches_no_inter_period_reference() -> None:
     forward_only variant achieves exactly that objective — so the
     cyclic-closure constraint (which would force a 2.0 slack cost)
     must NOT have been emitted for the forward_only node.  This is
-    the assertion gate for the Phase D bind_set_rp filter on
+    the assertion gate for the bind_set_rp filter on
     ``rp_inter_period_cyclic`` (model/core/ — the one constraint that
     intentionally stays scoped to ``storage_bind_within_solve_blended_weights``
     rather than the ``nodeState_rp`` union).
     """
     obj_fwd = _solve("bind_forward_only_blended_weights")
-    # Same closed-form "no cyclic" optimum the Phase-6-only canary
-    # validated for within_solve before Phases 7+8 landed.
+    # The closed-form optimum without the cyclic closure.
     assert abs(obj_fwd - 0.0) < 1e-9, (
         f"forward_only obj = {obj_fwd!r}, expected 0.0 — equivalent "
-        f"to a Phase-6-only build with no inter-period cyclic-closure "
+        f"to a build with no inter-period cyclic-closure "
         f"constraint."
     )

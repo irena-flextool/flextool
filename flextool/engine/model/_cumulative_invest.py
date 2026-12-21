@@ -97,7 +97,7 @@ def _unitsize(d, axis: str) -> Param | None:
 
 def _group_unitsize(d, axis: str) -> Param | None:
     """:func:`_unitsize` as a group's investment, retirement and cumulative limits count it: a built-in
-    storage's state node in the storage's own unit (``group_scaled``, D60)."""
+    storage's state node in the storage's own unit (``group_scaled``)."""
     unitsize = _unitsize(d, axis)
     if unitsize is None or axis == "p" or not group_scale(d):
         return unitsize
@@ -340,8 +340,8 @@ def _eq_min_invest_total(b: _Build) -> None:
     #   ∀ p ∈ e_invest_total ∩ P(v_invest_p) with invest_min_total (, leaf)
     #   prior_inv[p] = p_entity_invested[p]  (capacity realized by all earlier solves of the chain)
     #   _n: the node analogue with v_invest_n and state_unitsize[n]
-    # The part of the minimum not met by earlier solves of the chain must be met in this solve
-    # (Q3).  One row per entity over the chain horizon, replacing the old per-period "invested and
+    # The part of the minimum not met by earlier solves of the chain must be met in this solve.
+    # One row per entity over the chain horizon, replacing the old per-period "invested and
     # still alive" row; the capacity in service is not read.  Always named _path, even with one
     # scenario leaf: a single row summed over alternative branches would let one branch meet the
     # minimum for all, so the per-leaf row shape is load-bearing, not cosmetic.
@@ -386,7 +386,7 @@ def _eq_min_divest_total(b: _Build) -> None:
     #     realized non-branch periods only)
     #   _n: the node analogue with v_divest_n and state_unitsize[n]
     # Forces the part of the minimum not retired by earlier solves of the chain to be retired in
-    # this solve (Q3).  Always named _path, for the same reason as minInvest.
+    # this solve.  Always named _path, for the same reason as minInvest.
     for name, var, axis in (("minDivest_entity_total_path_p", b.v_divest_p, "p"),
                             ("minDivest_entity_total_path_n", b.v_divest_n, "n")):
         unitsize = _unitsize(d, axis)
@@ -656,7 +656,7 @@ def _eq_group_invest_total(b: _Build) -> None:
     #   _n: storage-node members, state_unitsize[n] · σ[n], prior_inv[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, like the entity max side.
     #   min: always _path — a plain per-group row, summed across alternative branches, would let
-    #     one branch meet the floor for every branch (Q3, same reason as the entity min side)
+    #     one branch meet the floor for every branch (same reason as the entity min side)
     # Changed from per-(g,d) "invested and still alive" rows to one row per group (per leaf);
     # processes and storage nodes of a group get separate rows.
     for sense, cap, var, axis, legacy_name, path_name, always_path in (
@@ -713,7 +713,7 @@ def _eq_group_divest_total(b: _Build) -> None:
     #   _n: storage-node members, state_unitsize[n] · σ[n], prior_div[n] · σ[n]
     #   max: _path (one row per (g, leaf)) only under recourse, as before — the cap applies to
     #     each scenario path instead of adding up divestments of alternative branches.
-    #   min: always _path (new — Q3, same reason as every other min-total family: a plain
+    #   min: always _path (same reason as every other min-total family: a plain
     #     per-group row, summed across alternative branches, would let one branch meet the floor
     #     for every branch)
     # Bounds the capacity a group retires over the chain; processes and storage nodes of a group
@@ -781,15 +781,15 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     #   ≥ cumulative_min_capacity[g,d] − Σ_{e : (g,e) ∈ group_entity} existing[e,d] · σ[e]   (min…)
     #   σ[e] = 1 / unit_conversion for the state node of a built-in storage in its own unit of measure
     #     (storage_group_scale: its state node is in its node's unit, a group counts each storage in its own
-    #     unit, D60), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
+    #     unit), else 1; every group capacity row (per period, total, cumulative) and its existing, prior
     #     and carried capacity take it
-    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits, #5/B-Q3), d with a cap value
+    #   ∀ g ∈ g_invest_cumulative (invest_method = cumulative_limits), d with a cap value
     #   and some member whose capacity in d carries a decision (_capacity.decision_cells: an investment alive, a
     #   retirement counted, an extension; a retire-only group too); a max row is left out where
     #   cumulative_max_capacity is inf (no limit in that period).  A period with only fixed existing capacity
     #   has no row (the row would be a constant).
     # Keeps the capacity of a group in a period (existing + invested and still alive − every
-    # retirement up to and including d, #30b) within its cumulative limits (schema
+    # retirement up to and including d) within its cumulative limits (schema
     # "[MW or MWh]"); processes and storage nodes share one row.  Max rows: groups that author
     # the cap at all (any period), restricted to periods the group actually has a candidate
     # (g, d) row for; FA-12 (check_max_cap) then catches a period that same group's own map
@@ -978,7 +978,7 @@ def _fee_deviation(b: _Build, family: str, rows: pl.DataFrame, fee, *, steps: "p
 
 def _solve_carry(d, cap: Param, ratio: pl.DataFrame, r_max: float) -> pl.DataFrame | None:
     """``[g, value]`` = Σ_d w_d·(limit[g]·H[g,d] − R[g,d]) / r_max for the groups of *cap* with a realized history
-    (the {max,min}Cumulative_flow_solve carry, D19; ``flowgroup_realized`` columns ``flow``, ``hours`` and
+    (the {max,min}Cumulative_flow_solve carry; ``flowgroup_realized`` columns ``flow``, ``hours`` and
     ``weight``); None without one.  w_d = this solve's years_represented / period_share of d (*ratio*) for a period it
     holds, else the carried weight of the solve that last realized d: one weight per period, so the row is the
     weighted sum of the period rows also when the solves of a chain hold unequal parts of a period.  The history of
@@ -1069,7 +1069,7 @@ def _eq_cumulative_flow_solve(b: _Build) -> None:
     # per (g, leaf), leaf_rows): a plain per-group row, summed across branches, would let one
     # branch's surplus cover another's deficit.  Constraints carry no stochastic branch weight —
     # each branch must respect the limit on its own, unlike the objective (owner decision).
-    # The carry (D19) makes the limit one over the run: limit × (the hours realized so far + this solve's own) −
+    # The carry makes the limit one over the run: limit × (the hours realized so far + this solve's own) −
     # the flow realized so far, in the raw years_represented/period_share weight, so the realized flow stays within
     # the limit across rolls and solves.  Every path of a stochastic solve continues from the same realized history.
     # A compliance fee prices each period's row; the solve row, the weighted sum of the period rows, is left out on
@@ -1146,7 +1146,7 @@ def _eq_cumulative_flow_period(b: _Build) -> None:
     # realization roll is the one solve that splits a period: its base period p holds the jump and each
     # branch period p_f the tail, so the row of p_f sums the path p + p_f (flow and hours, d_period_path) and
     # p has no row.  In every other solve a fan starts at the solve's first step: each period is its own path.
-    # The carry (D19): a roll may use the limit times the hours of d realized so far plus its own, minus the flow
+    # The carry: a roll may use the limit times the hours of d realized so far plus its own, minus the flow
     # realized so far in d, so the realized flow of a period stays within the limit across the rolls and solves
     # that split it; every forecast continues from its period's realized history.  It assumes that the realized
     # steps of one period come from solves with the same time weighting (a rolling solve, a sequence, or the

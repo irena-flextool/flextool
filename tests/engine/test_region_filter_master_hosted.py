@@ -121,7 +121,7 @@ def lh2_data(_runs):
 def lh2_enum_data(_runs):
     """lh2 data loaded WITH the scenario-filtered axis Enums, for
     :class:`TestAllMasterContentPartition`: its constraint-vocabulary
-    widening pins the Enum filter path (c24 critique item 1)."""
+    widening pins the Enum filter path."""
     return load_scenario(_runs[0], axis_enums=True)
 
 

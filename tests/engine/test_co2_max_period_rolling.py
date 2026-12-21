@@ -103,7 +103,7 @@ def _dual(step) -> list[float]:
 
 def _carry(fd, d: str) -> tuple[float, float, float]:
     """``(f_d_k[d], co2_cum_realized_tonnes[d], period_share[d])`` as carried into this roll's build
-    (c18b, #38, Q22) -- the inputs ``_co2_period_cap_with_carry`` (``model/core/_co2.py``) turns into the
+    (#38) -- the inputs ``_co2_period_cap_with_carry`` (``model/core/_co2.py``) turns into the
     roll's RHS: ``cap[d] = co2_max_period[d]*f_d_k[d] - co2_cum_realized_tonnes[d]/period_share[d]``, so
     in raw (non-annualised) tonnes the roll's own-window emissions must satisfy
     ``emissions[d] <= co2_max_period[d]*f_d_k[d]*period_share[d] - co2_cum_realized_tonnes[d]``.
@@ -155,9 +155,9 @@ def test_rolling_without_lookahead_equals_single_solve(tmp_path_factory) -> None
 
 
 def test_cumulative_budget_caps_each_rolls_window(tmp_path_factory) -> None:
-    """Rolling 24 h / 12 h (window > jump, so windows overlap): the owner's carried budget (c18b, #38,
-    Q22) -- allocation through this roll's horizon end minus what earlier rolls already realized -- caps
-    each roll's own-window emissions, not the flat per-window rate a pre-c18b check would impose:
+    """Rolling 24 h / 12 h (window > jump, so windows overlap): the owner's carried budget (#38) --
+    allocation through this roll's horizon end minus what earlier rolls already realized -- caps
+    each roll's own-window emissions, not the flat per-window rate of a per-window check:
     ``emissions[p2020] <= co2_max_period[p2020]*f_d_k[p2020]*period_share[p2020] -
     co2_cum_realized_tonnes[p2020]`` (raw tonnes; see ``_carry``'s docstring for the derivation from
     ``_co2_period_cap_with_carry``).
@@ -170,9 +170,8 @@ def test_cumulative_budget_caps_each_rolls_window(tmp_path_factory) -> None:
     (f_d_k=0.75): 3.0e6*0.75*(48/8760) - 3154.88 = 9173.89 t -- MORE than the 8219.18 t a flat per-window
     rate would allow over its own 24 h, because roll 0's unrealized look-ahead slack was never charged
     against the realized carrier and so remains available to roll 1.  This is the intended behaviour
-    (never violates the cumulative budget, which is what this test checks), not a regression of the old
-    (pre-c18b) ``test_each_roll_caps_its_window``, which asserted the flat per-window rate directly and
-    no longer holds."""
+    (never violates the cumulative budget, which is what this test checks), not a regression: the flat
+    per-window rate does not hold."""
     cap = 3.0e6
     rolls = list(_run(tmp_path_factory, "co2roll_roll24", [_cap({"p2020": cap})] + _rolling(24.0, 12.0)).values())
     assert [_fraction(st.flex_data) for st in rolls] == [{"p2020": f} for f in (0.5, 0.5, 0.5, 0.25)]
@@ -224,7 +223,7 @@ def boundary_runs(tmp_path_factory) -> dict:
     for warm in (True, False):
         wf = tmp_path_factory.mktemp(f"co2roll_boundary_w{int(warm)}")
         # The cold run also writes the CSV dump (no effect on the LP) and a snapshot (``csv_workdir``), so a
-        # roll can be reloaded from disk (tests/csv_reload/test_co2_max_period_rolling.py, c24 S1-8).
+        # roll can be reloaded from disk (tests/csv_reload/test_co2_max_period_rolling.py).
         out[warm] = run_chain_from_db(url, scen, warm=warm, keep_solutions=True, work_folder=wf,
                                       csv_dump=not warm)
         if not warm:
@@ -242,7 +241,7 @@ def test_rolls_across_a_period_boundary(boundary_runs) -> None:
                 7: {"p2020": 6 / 48, "p2025": 24 / 48}, 15: {"p2025": 6 / 48}}
     for i, want in expected.items():
         assert _fraction(cold[_roll(i)].flex_data) == pytest.approx(want, rel=1e-12), i
-    # (b) each roll and period: the owner's carried cumulative budget (c18b, #38, Q22), not the old flat
+    # (b) each roll and period: the owner's carried cumulative budget (#38), not the flat
     # per-window rate -- an overlapping window can legitimately absorb an earlier roll's unrealized
     # look-ahead slack (see test_cumulative_budget_caps_each_rolls_window's derivation), so this checks
     # the cumulative invariant (``_carry``) directly instead.
@@ -653,7 +652,7 @@ def test_stochastic_rolling_week_total_cap_binds_at_the_budget(tmp_path_factory)
 
 
 def test_chained_solves_with_their_own_periods_refuse_a_total_cap(tmp_path_factory) -> None:
-    """D54: two chained solves (``y2020_2day_dispatch`` holds p2020, a second single solve p2025), each with only its
+    """Two chained solves (``y2020_2day_dispatch`` holds p2020, a second single solve p2025), each with only its
     own period, and a ``co2_max_total``: neither solve sees the model's other period, so neither can tell its share of
     the limit (the first could take the whole budget and leave the second a negative remainder).  The run stops
     before anything solves, naming the group, the first solve and the period it lacks."""

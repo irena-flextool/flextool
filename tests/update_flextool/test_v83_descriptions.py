@@ -8,7 +8,7 @@ before step 85): those tests start at 84 and migrate to the current version, whe
 ``storage.availability`` (``tests.db_utils.name_at_v85``).  Expected values: the texts of ``spinedb_schema.json`` (the
 shipped schema the plan names as the target), and two texts written out here from the plan: the ``group.co2_method``
 member list with ``none`` in place of ``no_method`` (the member name since the list rename), and the
-``virtual_unitsize`` sentence naming the ``startup_method`` members that commit whole units (owner decision D5).
+``virtual_unitsize`` sentence naming the ``startup_method`` members that commit whole units.
 Step 87 then lays these texts out where its table has them (``_at_current``).
 """
 from __future__ import annotations

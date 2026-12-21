@@ -1,7 +1,7 @@
 """Convert old storages into built-in storages (``flextool-flatten-storages``, data version 85).
 
-The v85 migration turns every old storage node X into a ``node_is_the_storage`` storage S and never converts further
-(decision D3).  Many of those storages are exactly what the built-in methods build internally: X plus one connection
+The v85 migration turns every old storage node X into a ``node_is_the_storage`` storage S and never converts further.
+Many of those storages are exactly what the built-in methods build internally: X plus one connection
 C to a node Y is a built-in storage on Y, and so is X plus a charging unit (Y -> X) and / or a discharging unit
 (X -> Y) when the two units are one flow capacity: the same size, investment and availability, and the same
 efficiency each way (the round trip's square root; a single unit's efficiency in full).  This module finds them and
@@ -851,7 +851,7 @@ class _Plan:
         if cost_method is not None:
             for alt in self.storage_alts:
                 conv.writes[(*st, "other_operational_cost_method", alt)] = cost_method
-        # the old connection is invested on its own: give both parts an explicit invest cost (D48); a tie constraint
+        # the old connection is invested on its own: give both parts an explicit invest cost; a tie constraint
         # ties them instead (tie_sizes; units invested on their own are refused, :meth:`merge_units`)
         if self.invest_any and not self.tie_names:
             self.fill(conv, (*st, "invest_cost_energy"), 0.0, d.by_alt(*st, "invest_cost_energy"))

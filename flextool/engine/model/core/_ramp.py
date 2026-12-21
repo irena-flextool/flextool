@@ -18,7 +18,7 @@ def _eq_ramp(b: _Build) -> None:
 
     # ─── EQ. ─── ramp_{sink,source}_{up,down}_constraint ─────────────────────
     # ─────────────────────────────────────────────────────────────────────────
-    # Units without online variables (as c14a):
+    # Units without online variables:
     # v_flow[p,s,k,d,t] − v_flow[p,s,k,d′,t′] + R↑[p,s,k,d,t]
     #   ≤ +ρ̄ · c[p,s,k,d,t] · (existing_count[p,d] + Σ_{d″} v_invest_p[p,d″] − Σ_{d″} v_divest_p[p,d″])        (up)
     # v_flow[p,s,k,d,t] − v_flow[p,s,k,d′,t′] − R↓[p,s,k,d,t]
@@ -97,8 +97,8 @@ def _eq_ramp(b: _Build) -> None:
     # gain up to the min-load share, paid by the startup cost.  A step has a predecessor (dt_ramp_link) only where
     # it is adjacent on the timeline in the un-rolled solve: no cyclic wrap at the first step of a solve or of a
     # period that does not continue the previous one, no row across a gap or at the start of a representative
-    # block.  Rows inside one period with ρ̄ ≥ 1 cannot bind and are not built (unchanged from c14a: every term of
-    # the online-capacity split is still implied there, design §1.4).  Cross-period and carried rows are always
+    # block.  Rows inside one period with ρ̄ ≥ 1 cannot bind and are not built (every term of the online-capacity
+    # split is still implied there).  Cross-period and carried rows are always
     # built (the capacity, or the online predecessor, can differ).
     # c scales the room as the arc's capacity is scaled: capacity_max_coeff[p,k] on the sink side; on the source
     # side input_share_max[p,s], or on an indirect unit's input arc p_indirect_input_cap.  v_flow and v_reserve
@@ -264,8 +264,8 @@ def _ramp_family(b: _Build, name: str, rows: pl.DataFrame, idx_set: pl.DataFrame
             lhs["reserve_down"] = -b.reserve_down_to_sink
         lhs.update({k: -v for k, v in b.reserve_up_at_source.items()})
 
-    # Split rows by UC class membership (design §3.2): a process has one startup method, so it belongs to
-    # at most one online class; the rest are built rows (c14a's existing_count / invest / divest terms).
+    # Split rows by UC class membership: a process has one startup method, so it belongs to
+    # at most one online class; the rest are built rows (the existing_count / invest / divest terms).
     online_rows: dict = {}
     online_p_frames = []
     for kind, _p_idx_k, online_set_k, v_online_k, v_startup_k, v_shutdown_k in _online.uc_classes(b):
@@ -515,8 +515,8 @@ def _source_ramp_factor(d, idx_set: "pl.DataFrame") -> "Param | None":
 def _ramp_rate(d, idx_set: "pl.DataFrame", side: str, rows_subset: "pl.DataFrame", keys: list,
                b: "_Build | None" = None) -> Param:
     """``c · ρ̄`` (or ``c · ρ`` on reserve-only rows) over ``rows_subset`` (:func:`_ramp_rows` output, any
-    ``__kind``): the per-row ramp room already scaled by the arc's capacity factor ``c`` (c14c design §3,
-    EQ. header of :func:`_eq_ramp`).  A coarse process's time-varying source factor is its coarse step's mean
+    ``__kind``): the per-row ramp room already scaled by the arc's capacity factor ``c`` (EQ. header
+    of :func:`_eq_ramp`).  A coarse process's time-varying source factor is its coarse step's mean
     (``b`` given: :func:`_coarse_flows.at_first_steps`).  The reserve-room rows of a coarse process
     (:func:`_coarse_flows.reserve_room_rows`) already hold c in their room, min_t ρ_t · c_t, and are not scaled
     again."""
@@ -573,7 +573,7 @@ def _ramp_limit_share(b: "_Build", ramp_speed: Param, side: str, points: "pl.Dat
     """``(p, source, sink, d, t, value)`` over ``points`` (``p, source, sink, d, t``, dtypes of ``idx_set`` /
     ``dt``): ``min(1, ml + ½ · ramp_speed · 60 · step_duration[d,t])`` — the startup-step (SU, called with the
     family's own up-speed) or pre-shutdown (SD′, down-speed) output limit of a unit starting / stopping at
-    ``points`` (c14c design §1.2/§3.1).  ``ml`` via :func:`flextool.engine.model._online._min_load_share`,
+    ``points``.  ``ml`` via :func:`flextool.engine.model._online._min_load_share`,
     ``input_side`` per arc (an indirect unit's input arc: ``source != p``, ``sink == p``, ``p`` in
     ``process_indirect``); this row's own ``ramp_speed`` only — no min over sides (unlike ``maxFlow_online``,
     which keeps the tighter of the two).  A point of a coarse process (``t`` = the first fine step of its coarse
@@ -730,8 +730,8 @@ def _attach_at_self(rows_subset: "pl.DataFrame", values: "pl.DataFrame", keys: l
 
 def _online_ramp_rhs(b: "_Build", idx_set: "pl.DataFrame", ramp_speed: Param, side: str, up: bool,
                      sub: "pl.DataFrame", v_online_k, v_startup_k, v_shutdown_k, keys: list) -> dict:
-    """RHS terms of one UC class's rows of a ramp family, room on the units online split by unit state (c14c
-    design §3): ``{"online": ..., "startup": ..., "shutdown": ...}`` (without the ``_{kind}`` suffix the
+    """RHS terms of one UC class's rows of a ramp family, room on the units online split by unit state:
+    ``{"online": ..., "startup": ..., "shutdown": ...}`` (without the ``_{kind}`` suffix the
     caller adds; present only where non-empty).  ``sub`` is this class's rows of :func:`_ramp_rows` (any
     ``__kind``: link / carry / reserve) — one process belongs to at most one UC class.
     """
@@ -764,7 +764,7 @@ def _online_ramp_rhs(b: "_Build", idx_set: "pl.DataFrame", ramp_speed: Param, si
                    .select(*keys, "d", "t", "value"))
         if su_coef.height > 0:
             terms["startup"] = v_startup_k * Param(tuple(keys) + ("d", "t"), su_coef)
-        # shutdown: −F[d′,t′], link rows only (carry rows: F = 0, no term, design §3.3).
+        # shutdown: −F[d′,t′], link rows only (carry rows: F = 0, no term).
         if link_kind.height > 0 and floor_tbl is not None:
             f_prev = (_attach_at_predecessor(link_kind, floor_tbl, keys)
                       .filter(pl.col("value") > 0.0)

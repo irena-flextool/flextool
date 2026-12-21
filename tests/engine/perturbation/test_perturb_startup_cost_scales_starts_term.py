@@ -1,6 +1,6 @@
 """Tier-6 perturbation: ``p_startup_cost`` is the per-(process, period)
-multiplier on the unit-startup obj term — see
-``audit/objective_audit.md`` §6.
+multiplier on the unit-startup obj term — §6 of
+``decomposition/_components.py``.
 
 The §6 startup-cost term is::
 

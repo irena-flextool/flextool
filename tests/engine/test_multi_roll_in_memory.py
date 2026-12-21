@@ -1,14 +1,14 @@
 """Multi-roll cascade runs in-memory by default.
 
-After Step 2 of the FlexDataProvider migration the cascade no longer
-toggles a global CSV-emission flag — writers always populate the
+The cascade does not
+toggle a global CSV-emission flag — writers always populate the
 :class:`FlexDataProvider` and never write CSVs themselves.  Disk
 emission is only via ``--csv-dump`` calling
 :meth:`FlexDataProvider.snapshot_processed_inputs` from
 ``cmd_run_flextool``.
 
-This module exercises the regression Phase E-f originally guarded
-against: the loader-side ``if not path.exists()`` short-circuits.
+This module guards against the regression of the loader-side
+``if not path.exists()`` short-circuits.
 Those guards used to drop seeded frames; today they read through the
 Provider via ``provider.has(name)`` and never look at the disk at all
 in the in-memory path.

@@ -1,4 +1,4 @@
-"""Phase A — per-parameter axis-tuple contract extension.
+"""Per-parameter axis-tuple contract.
 
 Tests the registry/contract additions made in ``_param_shapes``:
 
@@ -17,8 +17,7 @@ Tests the registry/contract additions made in ``_param_shapes``:
   facet (cumulative), depth-3 period+facet (annual), and the scalar-string
   promotion (invest_method).
 
-Phase A is contract-only.  Phase B will wire the readers/writers; this
-test file pins the contract so the wiring has a stable target.
+This test file pins the contract the readers / writers rely on.
 """
 from __future__ import annotations
 
@@ -54,7 +53,7 @@ TEMPLATES_JSON = (
 
 
 def test_axis_name_members() -> None:
-    """``AxisName`` must expose the three axis identifiers Phase A needs.
+    """``AxisName`` must expose the three axis identifiers.
 
     Sourced from ``flextool/schemas/flextool_axis_contract.json``: ``d``
     (period), ``t`` (time), ``i`` (tier — the price-ladder axis).  The
@@ -70,12 +69,12 @@ def test_leaf_kind_members() -> None:
     """``LeafKind`` must expose numeric, value-list-string, and facet-dict."""
     assert LeafKind.NUMERIC.value == "numeric"
     assert LeafKind.STR_FROM_LIST.value == "str_from_list"
-    # Spelled out so a typo in the enum doesn't slip into Phase B silently.
+    # Spelled out so a typo in the enum doesn't slip into consumers silently.
     assert LeafKind.FACET_PRICE_QUANTITY.value == "facet[price,quantity]"
 
 
 def test_new_shape_members_exist() -> None:
-    """The three new Phase A shapes are registered on the enum.
+    """The three facet / string shapes are registered on the enum.
 
     Pins names so renaming requires updating tests too.
     """
@@ -90,8 +89,7 @@ def test_existing_shape_members_preserved() -> None:
     """Pre-existing :class:`Shape` members are NOT renamed/deleted.
 
     ``params._direct`` and three test files transitively depend on
-    these names — Phase A must keep them intact (structural choice (a)
-    in the task brief).
+    these names, so they must stay intact.
     """
     assert Shape.SCALAR.value == "scalar"
     assert Shape.MAP_PERIOD.value == "1d_map[period]"
@@ -108,7 +106,7 @@ def test_existing_shape_members_preserved() -> None:
 def test_shape_axes_covers_every_shape() -> None:
     """Every :class:`Shape` member has a :class:`ParamAxes` decomposition.
 
-    Drift here means a Phase B consumer querying ``shape_to_axes`` for
+    Drift here means a consumer querying ``shape_to_axes`` for
     a freshly-added shape would crash with :class:`KeyError`.
     """
     for shape in Shape:
@@ -131,8 +129,8 @@ def test_param_axes_numeric_legacy_shapes() -> None:
         (AxisName.T, AxisName.D), LeafKind.NUMERIC)
 
 
-def test_param_axes_phase_a_shapes() -> None:
-    """Phase A shapes carry the expected (axes, leaf) decomposition."""
+def test_param_axes_shapes() -> None:
+    """The facet / string shapes carry the expected (axes, leaf) decomposition."""
     assert shape_to_axes(Shape.SCALAR_STR) == ParamAxes(
         (), LeafKind.STR_FROM_LIST)
     assert shape_to_axes(Shape.MAP_TIER_FACET) == ParamAxes(
@@ -171,7 +169,7 @@ def test_shape_labels_facet_positions_are_none() -> None:
 
     ``index_name`` is user-set per parameter value — the author may
     write ``Map(<anything>)`` with any label they like (the
-    spinedb_api default ``"x"`` is just one possibility).  Phase A
+    spinedb_api default ``"x"`` is just one possibility).  The contract
     therefore records every facet-shape slot as ``None``: silent-
     default disambiguation MUST NOT try to invent labels for these
     levels, and structural detection lives in
@@ -274,7 +272,7 @@ def test_recognise_facet_shape_no_match_outside_facet() -> None:
 
 
 def test_shape_from_indices_legacy_shapes_unchanged() -> None:
-    """Phase A's wiring MUST NOT regress the legacy structural
+    """The facet wiring MUST NOT regress the legacy structural
     detection for ``period`` / ``time`` axes.  ``_shape_from_indices``
     only handles those — facet recognition is now its own helper.
     """
@@ -340,7 +338,7 @@ def test_resolve_price_ladder_cumulative_depth2(
     # before structural matching — assert depth + outer label here, and
     # let the resolver's final ``shape`` field confirm the canonical form.
     assert len(info) == 2 and info[0] == "tier", (
-        f"Canonical examples DB no longer matches the Phase A fixture "
+        f"Canonical examples DB no longer matches the expected fixture "
         f"shape (depth-2, outer 'tier'); got {info!r}.  Either the "
         "example was edited or the SpineDbReader.parameter_shape_info "
         "contract changed — either way the contract test must adapt."
@@ -369,7 +367,7 @@ def test_resolve_price_ladder_annual_depth3(
     # Outer two levels are explicit ("period", "tier"); facet inner is
     # the silent default that ``_normalise_label`` collapses to None.
     assert len(info) == 3 and info[:2] == ["period", "tier"], (
-        f"Canonical examples DB no longer matches the Phase A fixture "
+        f"Canonical examples DB no longer matches the expected fixture "
         f"shape (depth-3, outer ['period', 'tier']); got {info!r}."
     )
     resolved = resolve_param_shape(
@@ -389,7 +387,7 @@ def test_resolve_invest_method_scalar_str(
     ``coal_invest`` alternative which authors
     ``unit.coal_plant.invest_method = "invest_total"``.  Spine stores the
     value as a plain ``str`` (depth 0), so :func:`_shape_from_indices`
-    returns :class:`Shape.SCALAR` and the Phase A allow-list promotion
+    returns :class:`Shape.SCALAR` and the allow-list promotion
     in :func:`resolve_param_shape` maps it to :class:`Shape.SCALAR_STR`
     (the only allowed shape for this entry).
     """

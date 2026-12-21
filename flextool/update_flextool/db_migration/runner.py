@@ -475,15 +475,15 @@ def _apply_step(db, next_version: int) -> None:
         # Also adds the ``decomposition_methods`` value list.
         _migrate_v51_group_block_resolution(db)
     elif next_version == 52:
-        # Multi-solver dispatch (Phase 1 of the polar-high
-        # multi-solver handoff).  Adds seven new solver-selection
+        # Multi-solver dispatch (the polar-high multi-solver
+        # handoff).  Adds seven new solver-selection
         # parameters on the ``solve`` entity so a user can choose
         # a solver per-solve (HiGHS stays default; Gurobi /
         # CPLEX / Xpress / COPT become opt-in via polar-high).
         # No LP / engine behaviour changes here — schema only.
         _migrate_v52_solver_selection(db)
     elif next_version == 53:
-        # Storage-binding single-valued migration, Phase 1.
+        # Storage-binding single-valued migration, schema part.
         # Wires the existing ``storage_binding_methods``
         # parameter_value_list to the ``node.storage_binding_method``
         # parameter_definition so Spine UI enforces the
@@ -493,7 +493,7 @@ def _apply_step(db, next_version: int) -> None:
         # closes the schema-level wiring.
         _migrate_v53_storage_binding_value_list(db)
     elif next_version == 54:
-        # Storage-binding single-valued migration, Phase 2.
+        # Storage-binding single-valued migration, data part.
         # Ports existing array-valued
         # ``node.storage_binding_method`` rows onto the new
         # single-string contract.  For each array, the highest
@@ -505,7 +505,7 @@ def _apply_step(db, next_version: int) -> None:
         # — surface, don't guess.
         _migrate_v54_storage_binding_arrays_to_scalar(db)
     elif next_version == 55:
-        # Storage-binding restructure Phase A — rename the
+        # Storage-binding restructure — rename the
         # three legacy method names that v53/v54 left in the
         # value_list to their clean-set counterparts, drop the
         # legacy members, and add the four new members the
@@ -594,7 +594,7 @@ VERSION_TEXT = "[version number] Data version of the database.\n- Constant."
 def _template_step_superseded(db, version: int) -> bool:
     """Steps 1-11 import whole old templates.  On content from v12 on (``group.output_aggregate_flows`` from v12 to
     v41, ``group.share_loss_of_load`` from v13 to v86, ``solve.stochastic_branches`` from v17 on; in no older
-    template) they would bring back what later steps removed or renamed: skip them (owner Q1).  A stamp 0-10 there
+    template) they would bring back what later steps removed or renamed: skip them (owner decision).  A stamp 0-10 there
     comes from a hand edit or a lost ``model.version``."""
     for cls, name in (("group", "share_loss_of_load"), ("group", "output_aggregate_flows"),
                       ("solve", "stochastic_branches")):

@@ -1,4 +1,4 @@
-"""``results_usable`` / ``unusable_reason``: the one rule for whether a run folder's results may be offered (D5, O5).
+"""``results_usable`` / ``unusable_reason``: the one rule for whether a run folder's results may be offered.
 
 Usable: a folder without a run record (legacy; the caller still checks for parquet files), or a run that
 ``succeeded`` and wrote its parquet.  Anything else is not, whatever an earlier run left in the folder.
@@ -165,7 +165,7 @@ def test_strict_read_of_a_locked_file_is_unreadable(tmp_path, monkeypatch):
 
 
 def test_run_states_list_every_state_the_record_is_written_or_shown_with():
-    """Cycle 1 review B1: ``RUN_STATES`` is the one list of states; it holds every state the supervisor writes for
+    """``RUN_STATES`` is the one list of states; it holds every state the supervisor writes for
     an engine that did not finish (``classify_exit``, the owner's stop), the ones ``effective_state`` shows for a
     stale ``running`` record and the two of a strict read."""
     from flextool.run_record import RUN_STATES, effective_state

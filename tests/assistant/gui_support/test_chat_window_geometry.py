@@ -1,4 +1,4 @@
-"""Where the chat window opens (P2 §13.1 test 5a, P2-O12, critique 2 MJ5).
+"""Where the chat window opens.
 
 The frame — client area plus a 22 px title bar and a 4 px border — must fit the work area of the main window's
 monitor; the width is 80 average characters or 72 fixed ones, whichever is wider, capped by the work area; the

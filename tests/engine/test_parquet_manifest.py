@@ -1,4 +1,4 @@
-"""Phase F — typed registry of parquet outputs + manifest.json.
+"""Typed registry of parquet outputs + manifest.json.
 
 Asserts:
 
@@ -18,9 +18,9 @@ take 10s+ and require the solver) — the manifest writer is purely
 disk-walking + REGISTRY enumeration, so a static fixture is sufficient
 to exercise its contract.
 
-The Phase F registry doesn't change writer behaviour; it just
-documents the bundle.  Per the spec: "the manifest writer at end of
-cascade only includes files actually present on disk" — modelled here
+The registry doesn't change writer behaviour; it just
+documents the bundle.  The manifest writer at the end of the
+cascade only includes files actually present on disk — modelled here
 as the ``exists`` flag on each file entry.
 """
 from __future__ import annotations

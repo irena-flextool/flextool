@@ -83,7 +83,7 @@ def _pdtX_per_entity(
             solve_name=solve_name,
             col_name=col_name or entity_dim,
         )
-    # Phase E.1: Param dims may be narrower than (entity, d, t) when
+    # Param dims may be narrower than (entity, d, t) when
     # the source was authored as scalar / 1d_map.  The pandas pivot
     # below requires explicit "d" and "t" columns, so promote via
     # flex_data.dt when needed.
@@ -340,7 +340,7 @@ def _pdtX_multi_col(
     if param is None or param.frame.height == 0:
         out = _empty_pdtX_multi_col(col_names=col_names)
     else:
-        # Phase E.1: Param dims may be narrower than (*col_dims, d, t)
+        # Param dims may be narrower than (*col_dims, d, t)
         # when the source was authored as scalar / 1d_map.  Promote via
         # flex_data.dt so the pivot below sees explicit d/t columns.
         if "d" not in param.dims or "t" not in param.dims:

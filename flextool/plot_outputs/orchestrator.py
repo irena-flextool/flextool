@@ -448,7 +448,7 @@ def _apply_dimension_rules(
         if isinstance(df, pd.Series):
             df = df.to_frame().rename_axis(columns=_SPURIOUS_COL)
 
-    # Drop the spurious col level introduced by Phase 1's ``to_frame()``
+    # Drop the spurious col level introduced by the stack step's ``to_frame()``
     # — but only if a real col level was added alongside (otherwise the
     # data has no col index at all and we'd leave it as 0-level, which
     # ``rebuild rules`` and the figure builder don't expect).

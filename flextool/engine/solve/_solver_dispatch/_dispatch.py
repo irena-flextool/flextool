@@ -36,7 +36,7 @@ def problem_is_mip(vars_map: Mapping[str, Any] | None) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Single-solve dispatch (Phase 3)
+# Single-solve dispatch
 # ---------------------------------------------------------------------------
 
 

@@ -682,7 +682,7 @@ _V83_SHAPE_TEXTS: dict[tuple[str, str], tuple[str, str]] = {
 }
 
 
-#: Part 4 of v83 (item 278, D26): the descriptions that a database made from a release's shipped database or template
+#: Part 4 of v83 (item 278): the descriptions that a database made from a release's shipped database or template
 #: (FlexTool 3.22.0-3.43.0) still holds at 82, because the step that rewrote the text ran before the release's data
 #: version: ``{(class, name): ((old texts...), new)}``.  The old texts are read from the shipped databases of those tags
 #: migrated to 82 (``""`` is a description that was never written); the new ones are the shipped schema's.  Kept apart

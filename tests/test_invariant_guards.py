@@ -84,7 +84,7 @@ _TEMPLATE_DB = re.compile(
 TEMPLATE_DB_READERS: frozenset[str] = frozenset({
     "tests/conftest.py",
     "tests/docs/test_parameter_catalogue.py",
-    "tests/engine/test_param_shapes_phase_a.py",
+    "tests/engine/test_param_shapes_axes_contract.py",
     "tests/engine/test_spinedb_settings.py",
     "tests/gui/test_input_source_numbering.py",
     "tests/model/test_examples_e2e.py",

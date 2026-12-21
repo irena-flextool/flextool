@@ -6,8 +6,8 @@ in-region investment and the MASTER's cross-region trade-connection
 ``v_invest_p`` — that matches the MONOLITH's ``v_invest_p`` / ``v_invest_n``
 for the invest-bearing ``lh2_three_region_trade_invest`` fixture.
 
-This is the correctness gate for the Phase-4 subgradient-removal plan
-(§4.4 GAP-a): the assembled dict has the same shape and the same
+This is the correctness gate for the Benders invest handoff: the
+assembled dict has the same shape and the same
 p_unitsize-NORMALISED units the subgradient path produced
 (``Solution.value(name)`` semantics: ``(entity_col, "d", "value")``), and
 its values reconcile to the monolith — so the invest->dispatch chain can be
@@ -116,7 +116,7 @@ def test_invest_solution_vars_matches_monolith(benders_result, monolith) -> None
     mono_p = _nonzero(monolith.value("v_invest_p"), "p")
     assert mono_p, "monolith has no v_invest_p — fixture changed?"
     # Sanity: the invested entities are cross-region pipes — pipe_AB (pipe_BC
-    # is not built since every electrolyser hour consumes electricity, c15b).
+    # is not built since every electrolyser hour consumes electricity).
     assert {k[0] for k in mono_p} == {"pipe_AB"}, (
         f"monolith invest entities {set(k[0] for k in mono_p)} != {{'pipe_AB'}}"
     )

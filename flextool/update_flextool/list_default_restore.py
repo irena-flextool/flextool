@@ -486,7 +486,7 @@ def check_lines(defaults, storage, limit: int | None = CHECK_NAMES) -> list[str]
 
 
 def offers_each(block, change: bool) -> bool:
-    """``e`` is offered when Enter changes results, or a part A default is in the block (owner answer Q1)."""
+    """``e`` is offered when Enter changes results, or a part A default is in the block (owner decision)."""
     return change or bool(_part_a(block))
 
 

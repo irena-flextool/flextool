@@ -51,7 +51,7 @@ DAILY_STEPS: list[str] = [HOURLY_STEPS[d * 24] for d in range(N_DAYS)]
 # different (n_hours, n_days) horizon WITHOUT mutating the module-level
 # constants above.  The DEFAULT horizon reproduces the committed
 # ``lh2_three_region.json`` byte-for-byte; a shorter horizon (e.g. 48h /
-# 2 days) is used by the Benders Phase-0 ``lh2_three_region_trade_invest``
+# 2 days) is used by the Benders greenfield-trade ``lh2_three_region_trade_invest``
 # sibling fixture.  Every time-synthesis / payload helper in
 # ``regen_lh2_three_region.py`` accepts a :class:`Horizon`; passing
 # ``Horizon.default()`` keeps the legacy emit unchanged.

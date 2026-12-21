@@ -1,7 +1,6 @@
 """Translators that fan typed orchestrator carriers into Provider entries.
 
-Phase 2 of ``specs/provider_consolidation.md`` retires the
-``prior_handoff`` parameter threading through preprocessing.  Instead of
+Preprocessing takes no ``prior_handoff`` parameter.  Instead of
 passing the typed :class:`SolveHandoff` dataclass alongside the Provider
 into every preprocessing call site, the orchestrator translates each
 consumed handoff field into a dedicated Provider key
@@ -216,7 +215,7 @@ def translate_totals_to_provider(timeline, provider, *, solve: "str | None" = No
 
 
 # Mapping from user-facing handoff Provider keys to their override
-# siblings.  Phase 5 of specs/provider_consolidation.md: external code
+# siblings.  External code
 # supplies overrides keyed by ``K.HANDOFF_X`` (the user-facing identity);
 # ``translate_overrides_to_provider`` writes each frame under the
 # corresponding ``K.OVERRIDE_X`` key, and ``read_handoff_frame`` checks
@@ -276,7 +275,7 @@ def translate_overrides_to_provider(
 ) -> None:
     """Write external overrides under ``override/<field>`` Provider keys.
 
-    Phase 5 of ``specs/provider_consolidation.md``.  External code provides
+    External code provides
     overrides keyed by ``K.HANDOFF_X`` constants (the user-facing identity);
     this translator writes each frame under the corresponding ``K.OVERRIDE_X``
     Provider key.  Existing :func:`read_handoff_frame` consumers automatically
@@ -315,7 +314,7 @@ def translate_overrides_to_provider(
                 f"{sorted(_HANDOFF_TO_OVERRIDE.keys())!r}"
             )
         frame = _snap_override_online(handoff_key, frame)
-        # Phase 6a — tag every override write so the audit dump can
+        # Tag every override write so the audit dump can
         # distinguish externally-supplied keys from natural-cascade
         # writes.  The override key itself is the discriminator at the
         # dump site, so a single stable tag is sufficient.
@@ -325,7 +324,7 @@ def translate_overrides_to_provider(
 def read_handoff_frame(provider, key: str) -> "pl.DataFrame | None":
     """Return a populated handoff frame from the Provider, or ``None``.
 
-    Phase 5: checks ``override/<field>`` first, falls back to
+    Checks ``override/<field>`` first, falls back to
     ``handoff/<field>``.  External overrides written via
     :func:`translate_overrides_to_provider` shadow the natural handoff
     carrier; consumers stay key-stable.
@@ -358,7 +357,7 @@ def dump_provider_sources(
 ) -> None:
     """Append every source-tagged Provider key to *dump_path*.
 
-    Phase 6b of ``specs/provider_consolidation.md``.  Iterates the
+    Iterates the
     Provider's keys; for each key whose :meth:`get_source` returns a
     non-``None`` tag, appends one tab-separated line in the format::
 

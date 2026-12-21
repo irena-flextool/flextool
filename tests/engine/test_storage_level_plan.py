@@ -1,4 +1,4 @@
-"""Storage level plan of a representative-period investment solve, handed to the rolling dispatch it contains (SL-1).
+"""Storage level plan of a representative-period investment solve, handed to the rolling dispatch it contains.
 
 An investment solve on representative periods (RP) with ``plans_to_lower_solve_periods`` hands each blended-weight
 storage with ``storage_nested_method`` *fix_quantity* a chronological level plan on the base timeline: the level its

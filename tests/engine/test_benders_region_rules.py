@@ -220,7 +220,7 @@ def test_spanning_constraint_lives_in_the_master(runs):
 
 
 def test_co2_cap_over_two_regions_is_refused_before_any_solve(tmp_path_factory):
-    """V11's CO2 case on the toy: one cap over the fuel of genA (region_A) and genB (region_B) from a commodity node
+    """The CO2 case on the toy: one cap over the fuel of genA (region_A) and genB (region_B) from a commodity node
     of no region.  Each region would have emitted up to the whole cap."""
     from flextool.engine import run_chain_from_db
     from flextool.engine.input._solve_state import FlexToolConfigError

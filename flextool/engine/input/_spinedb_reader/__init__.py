@@ -2,8 +2,7 @@
 
 Wraps :class:`spinedb_api.DatabaseMapping`, applies a scenario filter
 once at construction, and exposes per-(entity_class, parameter_name)
-polars frames on demand.  See ``audit/db_direct_param_map.md §5`` for
-the binding spec.
+polars frames on demand.
 
 Lazy-evaluation pattern
 -----------------------
@@ -85,14 +84,13 @@ class SpineDbReader(_ValueUnroll):
             url = sqlite_url_string(url)
         self._db_url = url
         self._scenario = scenario
-        # Phase 2 cast-on-emit: when ``axis_enums`` is supplied, every
+        # Cast-on-emit: when ``axis_enums`` is supplied, every
         # frame returned by entities / parameter / parameter_explicit is
-        # cast against the contract before return.  ``None`` keeps the
-        # pre-Phase-2 behaviour (Utf8 dim columns) so callers that
-        # haven't opted in yet see no change.
+        # cast against the contract before return.  ``None`` keeps
+        # Utf8 dim columns.
         self._axis_enums = axis_enums
         # The contract is needed unconditionally now: even when callers
-        # don't opt into the Phase-2 axis-enum cast on dim columns, the
+        # don't opt into the axis-enum cast on dim columns, the
         # value-column dtype contract (parameter_value_dtypes) still
         # applies so Map leaves can be normalised to Float64 / Utf8 /
         # Boolean regardless of how the cells were authored in Spine.
@@ -506,7 +504,7 @@ class SpineDbReader(_ValueUnroll):
         return pdef["default_value"]
 
     # ------------------------------------------------------------------
-    # Δ.17c — raw per-level index_name labels for a parameter.
+    # Raw per-level index_name labels for a parameter.
     #
     # Used by :func:`flextool.engine.input._param_shapes.resolve_param_shape`
     # to validate the parameter's shape against an explicit allow-list
@@ -731,7 +729,7 @@ class SpineDbReader(_ValueUnroll):
 
         Differs from :meth:`_discover_index_cols` in that it returns
         the raw DB labels (``None`` / empty when unset) instead of the
-        canonical defaults — that's the whole point of the Δ.17c
+        canonical defaults — that's the whole point of the shape
         resolver path.
         """
         from spinedb_api.parameter_value import (

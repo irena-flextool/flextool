@@ -1,23 +1,21 @@
-"""Phase G — process_outputs disk-read elimination test.
+"""process_outputs disk-read elimination test.
 
-Phase G migrates per-iter file reads inside ``process_outputs/`` to
+The per-iter file reads inside ``process_outputs/`` are replaced by
 in-memory carriers threaded from the cascade (FlexData + extended
-``write_outputs_for_solve`` kwargs).  See
-``specs/in_memory_carriers_audit.md`` (Per-iter readers section) for the
-per-reader mapping.
+``write_outputs_for_solve`` kwargs).
 
 What this test asserts
 ----------------------
 
 1. The representative cascade still completes successfully under the new
-   wiring (Phase G is pure plumbing; no LP/solver behaviour change).
-2. The per-iter file reads listed in the audit drop to zero or to a
+   wiring (pure plumbing; no LP/solver behaviour change).
+2. The per-iter file reads listed below drop to zero or to a
    small known count for the migrated readers.  We instrument
    ``pandas.read_csv`` and count calls per basename, then check that
    the targeted files were NOT re-read on the per-iter hot path.
 
-Targeted file basenames (per audit)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Targeted file basenames
+~~~~~~~~~~~~~~~~~~~~~~~
 
 Handoff-side (handoff_writers.py):
 
@@ -42,7 +40,7 @@ Extractor-side (read_highs_solution):
   * ``complete_period_share_of_year.csv``                (duplicate)
   * ``scale_the_objective.csv``                          (resolved once per solve)
 
-Each Phase G migration MAY still leave a handful of reads in pre/post
+Each migrated reader MAY still leave a handful of reads in pre/post
 phases that aren't strictly per-iter (e.g. a one-shot per-solve read of
 ``scale_the_objective.csv`` during initial CSV resolution).  We allow
 a small constant per cascade run for those — the assertion focuses on
@@ -66,7 +64,7 @@ from flextool.engine import run_chain_from_db
 pytestmark = pytest.mark.solver
 
 
-# Basenames migrated by Phase G — read counts for these should NOT
+# Basenames migrated to in-memory carriers — read counts for these should NOT
 # multiply by sub-solve count on the per-iter hot path.
 _PHASE_G_TARGETS = (
     # handoff_writers.py targets
@@ -107,7 +105,7 @@ def counted_run(test_db_url, tmp_path_factory) -> tuple[dict, dict[str, int]]:
         except Exception:  # noqa: BLE001
             name = str(filepath_or_buffer)
         # Only count reads originating from the process_outputs/* code
-        # path (the Phase G scope).  Other callers (e.g. _chain_params)
+        # path.  Other callers (e.g. _chain_params)
         # are out of scope here.
         frame = sys._getframe(1)
         depth = 0
@@ -133,20 +131,20 @@ def counted_run(test_db_url, tmp_path_factory) -> tuple[dict, dict[str, int]]:
     return sols, dict(read_counts)
 
 
-def test_phase_g_per_iter_reads_drop(counted_run) -> None:
+def test_per_roll_output_reads_drop(counted_run) -> None:
     """Run a representative cascade and confirm migrated readers no
     longer hit disk on the per-iter hot path.
 
     Strategy: count ``pd.read_csv`` calls per basename, then for each
-    Phase G target, assert the count is bounded by a small constant
+    target, assert the count is bounded by a small constant
     (not linear in number of sub-solves).
 
     The bound chosen is generous: we allow up to ``len(sols) - 1`` reads
     per target (rather than 0) because:
       * One-shot post-cascade reads in ``write_outputs`` still happen.
       * Some readers stay on the file path when ``flex_data`` does not
-        cover that field (the audit's "deferred" entries — currently
-        only ``solve__p_entity_pre_existing.csv`` falls here).
+        cover that field (currently only
+        ``solve__p_entity_pre_existing.csv`` falls here).
 
     If a regression reintroduces per-iter reads, the count will scale
     with sub-solve count, blowing the bound.
@@ -165,32 +163,30 @@ def test_phase_g_per_iter_reads_drop(counted_run) -> None:
 
     for target in _PHASE_G_TARGETS:
         actual = read_counts.get(target, 0)
-        # Note: `solve__p_entity_pre_existing.csv` is the audit's only
-        # "Action: Field+wire ... no in-memory equivalent yet" entry;
-        # we deliberately allow it to remain on the file path until a
-        # FlexData carrier is added (deferred to Phase H or follow-up).
+        # `solve__p_entity_pre_existing.csv` has no in-memory equivalent
+        # yet: it stays on the file path until a FlexData carrier exists.
         if target == "solve__p_entity_pre_existing.csv":
             continue
         assert actual <= bound, (
-            f"Phase G regression: per-iter file read of {target!r} "
+            f"Regression: per-iter file read of {target!r} "
             f"observed {actual} times across {n_sub_solves} sub-solves "
             f"(bound = {bound}).  This basename was migrated to in-memory "
-            f"in Phase G — re-introduction of the file read defeats the "
-            f"audit goal.  See specs/in_memory_carriers_audit.md."
+            f"— re-introduction of the file read defeats the in-memory "
+            f"carrier path."
         )
 
 
-def test_phase_g_cascade_succeeds_with_kwargs(counted_run) -> None:
-    """Smoke test — Phase G wiring (flex_data + is_first_solve +
+def test_cascade_succeeds_with_in_memory_carriers(counted_run) -> None:
+    """Smoke test — the in-memory carrier wiring (flex_data + is_first_solve +
     writer_state threaded through ``write_outputs_for_solve``) does not
     break a representative cascade run.  The other handoff suites
-    cover correctness; this test guards Phase G's wiring specifically.
+    cover correctness; this test guards the wiring specifically.
     """
     sols, _counts = counted_run
 
-    assert sols, "Phase G wiring broke the cascade — no sub-solves returned"
+    assert sols, "In-memory carrier wiring broke the cascade — no sub-solves returned"
     # Every sub-solve should be optimal on the canonical fixtures.
     for name, step in sols.items():
         assert step.optimal is None or step.optimal, (
-            f"Phase G wiring broke sub-solve {name!r} — optimal={step.optimal}"
+            f"In-memory carrier wiring broke sub-solve {name!r} — optimal={step.optimal}"
         )

@@ -1,4 +1,4 @@
-"""Phase A of the storage-binding-methods restructure: v55 migration.
+"""The storage-binding-methods restructure: v55 migration.
 
 v53 wired the ``storage_binding_methods`` parameter_value_list to
 ``node.storage_binding_method`` and v54 collapsed legacy array values

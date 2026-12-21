@@ -28,7 +28,7 @@ import pytest
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: scenario ``coal_ladder_cumulative`` added to ``tests.json``.
+# Scenario ``coal_ladder_cumulative`` added to ``tests.json``.
 SCENARIO = "coal_ladder_cumulative"
 
 

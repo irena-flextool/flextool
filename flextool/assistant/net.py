@@ -1,4 +1,4 @@
-"""The HTTP client FlexTool gives every AI service library (P1 §3.0).
+"""The HTTP client FlexTool gives every AI service library.
 
 FlexTool, not the library, decides what a request carries and where it goes:
 
@@ -21,7 +21,7 @@ FlexTool, not the library, decides what a request carries and where it goes:
   the address.
 * **Redirects** are never followed.
 * **Response headers**: only the request-limit headers of :data:`~flextool.assistant.pacing.RATE_HEADERS` are
-  read, by a response hook, for the pacing (P1 §5.1); they are kept as counts and times, never logged.
+  read, by a response hook, for the pacing; they are kept as counts and times, never logged.
 * **Cancel**: :meth:`HttpSession.abort_connections` shuts the open sockets down, which wakes a read that is
   blocked on one (closing a socket from another thread does not), whether it waits for the first byte or for
   the next part of an answer that went quiet.  Every close shuts the socket down first, so closing the response
@@ -85,7 +85,7 @@ BASE_URL_PLAIN_REMOTE = ("FlexTool sends a key and case data to an address outsi
 
 #: What FlexTool does with a plain ``http://`` address outside this computer and the local network: ``"warn"``
 #: (the indicator and the data notice say the connection is not encrypted) or ``"refuse"`` (the address is not
-#: used).  Owner decision D2 (pending; ``"warn"`` is the recommended option).
+#: used).  ``"warn"`` is in use.
 REMOTE_HTTP: Literal["warn", "refuse"] = "warn"
 
 

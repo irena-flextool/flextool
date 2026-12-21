@@ -171,7 +171,7 @@ def test_peak_method_annual_leg_uses_weighted_orig_flow_sum():
 
         weighted orig_flow_sum ofs = 5·0.5 + 6·1 + 7·1.5 + 8·2 = 35
         (uniform                    = 5 + 6 + 7 + 8              = 26)
-        old_peak = max I = 8 (unweighted, spec A3), op_sign +1, npop = 12/8 = 1.5
+        old_peak = max I = 8 (unweighted), op_sign +1, npop = 12/8 = 1.5
         weighted steps S = 0.5 + 1 + 1.5 + 2 = 5
         npis   = (peak · 8760) · S / H = 105 120 · 5 / 4380 = 120
         npopis = npop · ofs / cpsoy    = 1.5 · 35 / 0.5    = 105

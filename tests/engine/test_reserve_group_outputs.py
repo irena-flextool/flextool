@@ -219,7 +219,7 @@ def test_c_dynamic_requirement(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# The evaluated rows against the LP's own rows (critique 7): for every reserveBalance row of the built LP, the
+# The evaluated rows against the LP's own rows: for every reserveBalance row of the built LP, the
 # right-hand side at the solution, b − Σ (the row's coefficients × values over every column but v_reserve,
 # v_reserve_total and vq_reserve), is the report's need of that row.  One vehicle per term family: the input a unit
 # draws (slope and the min-load section), the reverse flow of a one-variable connection, the group demand term,

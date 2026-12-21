@@ -55,9 +55,8 @@ def _autoscale_emit_layer1(
     detection, and logs the four ranges + trigger flag.  Optionally
     writes a YAML audit report when the config carries a path.
 
-    Phase 1b is detection-only — this function does NOT modify the LP
-    or the solve options.  Layer 2 / Layer 3 will hook in alongside
-    it in later phases.
+    Detection only — this function does NOT modify the LP or the
+    solve options.
 
     Failures here are non-fatal: a missing ``streamed_lp_ranges`` (the
     subprocess path — polar-high streams ranges during the in-process

@@ -306,7 +306,7 @@ class ManifestAccumulator:
 
 
 # ---------------------------------------------------------------------------
-# Reader API (used by the result viewer — Chunk C)
+# Reader API (used by the result viewer)
 # ---------------------------------------------------------------------------
 
 def load_axis_bounds_manifest(project_path: Path) -> dict | None:

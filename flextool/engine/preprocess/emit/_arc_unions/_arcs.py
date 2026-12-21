@@ -198,7 +198,7 @@ def _read_p_proc_side_lookup(path: Path,
                               ) -> dict[tuple[str, str, str], float]:
     """Read p_process_source / p_process_sink: (process, side, param) → value.
 
-    Provider-only after Step 2.5 Phase C — returns empty when the
+    Provider-only — returns empty when the
     Provider misses the key (matches legacy missing-CSV behaviour).
     """
     out: dict[tuple[str, str, str], float] = {}
@@ -381,7 +381,7 @@ def emit_p_process_delay_weight(
 
 
 # ===========================================================================
-# Phase 1 follow-up 6 — flow-bound + state-slack + storage reference price
+# Flow-bound + state-slack + storage reference price
 # + 12-CSV nodeGroupDispatch dispatch set family.
 #
 # All five writers in this section emit either a parameter table (long-form
@@ -403,9 +403,8 @@ def derive_p_storage_state_reference_price(
     """``p_storage_state_reference_price`` 3-col frame; see writer docstring."""
     # (n, d2, t2) → value, keyed by (node, period, step) from
     # ``handoff/fix_storage_price`` (canonical schema
-    # ``[node, period, step, p_fix_storage_price]``).  Phase 4.1f —
-    # replaces the legacy ``solve_data/fix_storage_price.csv`` Provider
-    # read; the translator seeds the handoff key at iteration start
+    # ``[node, period, step, p_fix_storage_price]``).  The translator
+    # seeds the handoff key at iteration start
     # (parent's data shadowing sequential when nested).
     from flextool.engine.preprocess import _provider_keys as K
     from flextool.engine.preprocess._provider_translators import (

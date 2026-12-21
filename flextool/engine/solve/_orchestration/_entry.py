@@ -81,7 +81,7 @@ def _bootstrap_dirs(work_folder: Path, logger: logging.Logger) -> None:
     * The ``solve_data/`` basenames in
       :data:`flextool.process_outputs.handoff_writers.MIRROR_FILES` and ``RETIRED_MIRROR_FILES`` —
       ``unlink(missing_ok=True)``.
-      Most of them are written only under ``csv_dump=True`` (design_163.md §11 Q1) and key
+      Most of them are written only under ``csv_dump=True`` and key
       their own "first write this cascade" logic off the fresh-per-run
       :class:`~flextool.engine.output._writer.OutputWriterState`, not off disk, so they are
       already self-resetting; ``p_roll_continue_state.csv`` (whose "preserve prior content" skip has
@@ -157,7 +157,7 @@ def run_orchestration(
 
     1. Bootstrap directories (idempotent).
     2. Validate ``state.solve.model_solve`` (exactly one model, ≥1 solve).
-    3. Reset ``state.solve.roll_counter`` for repeatable test runs (R-O5).
+    3. Reset ``state.solve.roll_counter`` for repeatable test runs.
     4. Drive flextool's ``orchestration.run_model`` with a polar_high
        cascade solver — each per-solve iteration loads the snapshot via
        ``load_flextool``, builds the LP via ``build_flextool``, solves
@@ -228,7 +228,7 @@ def run_orchestration(
     solves = _validate_model_solve(state)
 
     # Reset roll-counter so repeated calls with the same SolveConfig
-    # don't desync.  R-O5 in the orchestration risk register.
+    # don't desync.
     state.solve.roll_counter = state.solve.make_roll_counter()
 
     # Always enable in-memory handoff for the native path.
@@ -339,7 +339,7 @@ def run_chain_from_db(
         FlexData, labels included, and same solver configuration).  See
         :func:`run_orchestration` for full semantics.
     keep_solutions : bool, default False
-        Phase C.5 — when False (default), only the LAST step in the
+        When False (default), only the LAST step in the
         returned dict retains ``solution`` / ``flex_data`` /
         ``flex_data_provider``; earlier steps clear those slots to
         release the HiGHS instance + variable arrays + writer-frame
@@ -370,7 +370,7 @@ def run_chain_from_db(
         When ``scenario_name`` is missing, or the input database cannot be
         opened for that scenario.
     """
-    # A library caller (no logging configured) sees the run's warnings on stderr (D6); the CLI and the GUI
+    # A library caller (no logging configured) sees the run's warnings on stderr; the CLI and the GUI
     # configure their own handlers.
     from flextool import run_warnings
     library_handler = run_warnings.attach_library_handler()
@@ -427,12 +427,11 @@ def _run_chain_from_db(
     # tool, Python console, test) passes none and gets the environment's.
     run_options = _run_options_or_env(run_options)
 
-    # v52 multi-solver dispatch (Phase 2 startup hint).  Probe each
+    # v52 multi-solver dispatch (startup hint).  Probe each
     # solver in polar-high's catalog with a trivial 1-var LP so users
     # see at a glance which are licensed on this machine (vs wrapper-
     # installed-but-no-license vs not-installed-at-all) before the
-    # solve loop selects one.  See ``specs/flextool-multi-solver-handoff.md``
-    # Step 4b.  Cached at module level so repeat cascade runs don't
+    # solve loop selects one.  Cached at module level so repeat cascade runs don't
     # re-probe.
     from flextool.engine.solve._solver_dispatch import (
         probe_solver_licenses,
@@ -621,15 +620,15 @@ def _run_chain_from_db(
         # checkpoints (load / build / solve) without having to plumb it
         # through additional keyword arguments.
         state._memory_recorder = _memrec  # type: ignore[attr-defined]
-        # Step 2.5 — seed the cascade-input Provider onto the state so
+        # Seed the cascade-input Provider onto the state so
         # ``_drive_cascade`` can forward it onto ``runner.state`` (which the
         # per-sub-solve Provider hook in
         # :mod:`flextool.engine.solve._run_model` consults).
         state.cascade_input_provider = cascade_input_provider  # type: ignore[attr-defined]
-        # Phase 5c — attach the optional external override provider onto
+        # Attach the optional external override provider onto
         # the cascade ``RunnerState``.  ``_drive_cascade`` forwards it onto
         # the underlying ``runner.state``; the per-sub-solve hook in
-        # :mod:`flextool.engine.solve._run_model` (Phase 5b) invokes
+        # :mod:`flextool.engine.solve._run_model` invokes
         # it after the parent-handoff translator at every iteration.
         state.override_provider = override_provider
         state.run_options = run_options

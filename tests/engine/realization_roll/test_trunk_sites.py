@@ -154,7 +154,7 @@ def test_split_roll_reads_its_jump_on_the_realized_branch_and_its_tail_on_the_fo
 
 
 def test_split_roll_reads_a_realized_series_made_before_the_roll(tmp_path, monkeypatch):
-    """T-r2, the D7 case: ``real`` is made once, at t01 (it covers t01..t06); the forecasts at t03 and t05.  The
+    """T-r2: ``real`` is made once, at t01 (it covers t01..t06); the forecasts at t03 and t05.  The
     timeset starts at t03, so roll 0 realizes t03-t04 and looks ahead from t05.  Its jump reads the t01 series
     (REAL: 0.2 at t03, 0.6 at t04), its tails the forecasts made at t05."""
     forecasts = {at: STEPS[STEPS.index(at):] for at in ("t03", "t05")}

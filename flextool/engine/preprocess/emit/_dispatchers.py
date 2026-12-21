@@ -379,7 +379,7 @@ def emit_process_arc_unions(input_dir: Path, solve_data_dir: Path,
 # ---------------------------------------------------------------------------
 
 
-# ---- Phase E-b — _compute_* family for each emitted CSV ------------------
+# ---- _compute_* family for each emitted CSV -------------------------------
 #
 # The wrapper :func:`emit_entity_period_calc_params` constructs the shared
 # input bundle once via :func:`_entity_period_inputs` and feeds private

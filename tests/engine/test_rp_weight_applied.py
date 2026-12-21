@@ -1,6 +1,6 @@
 """Regression: ``representative_period_weights`` must reach the objective.
 
-Exercises the Benders Phase-3b ``lh2_three_region_rp_invest`` fixture — a
+Exercises the Benders ``lh2_three_region_rp_invest`` fixture — a
 2-day (48h) three-region LH2 model with two representative periods per
 FlexTool period carrying NON-UNIT ``representative_period_weights``.
 

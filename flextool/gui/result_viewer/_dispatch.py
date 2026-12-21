@@ -153,7 +153,7 @@ class DispatchMixin:
         # folder identity, overwriting any model-scenario tag baked in at
         # write time, so the folder name is the single dispatch identity
         # (matches combine_parquet_files, which re-tags the results the same
-        # way).  See specs/dispatch_scenario_identity_retag.md.
+        # way).
         mapping_fields: dict[str, pd.DataFrame | None] = {}
         for key, df in raw_mappings.items():
             if df is not None and not df.empty:
@@ -184,7 +184,7 @@ class DispatchMixin:
     def _load_dispatch_metadata(self) -> dict | None:
         """Load cross-scenario dispatch metadata (ylims, columns) if available.
 
-        Resolution order (Phase D):
+        Resolution order:
 
         1. If ``output_parquet_comparison/_dispatch_metadata.json`` exists
            AND ``output_parquet_comparison/_metadata.json`` records the
@@ -195,7 +195,8 @@ class DispatchMixin:
            :func:`union_dispatch_metadata` over the per-scenario
            ``output_parquet/<scenario>/_dispatch_metadata.json`` files.
            Missing per-scenario files contribute nothing (silently
-           skipped, like Phase C's availability union).
+           skipped, like the availability union of
+           ``_resolve_comparison_availability``).
         3. Else ``None``.
         """
         if hasattr(self, '_dispatch_metadata_cache'):

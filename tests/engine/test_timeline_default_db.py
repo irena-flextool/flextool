@@ -266,7 +266,7 @@ def test_flexdata_fields_match_the_twin_without_any_seed(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# (c), critique item 9 extension: the exact 3c7726a9 trigger shape.
+# (c), extended: the exact 3c7726a9 trigger shape.
 # ---------------------------------------------------------------------------
 
 _GENERATED_YAML = """\

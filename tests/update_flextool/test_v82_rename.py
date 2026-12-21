@@ -404,7 +404,7 @@ def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> 
             now_cls, now_name = name_now((cls, name))
             got = db.get_item("parameter_definition", entity_class_name=now_cls, name=now_name)["description"]
             if edited and (cls, name) == ("unit", "lifetime_method"):
-                # The v82 refresh keeps the edited text; v86 still replaces its parts (D10: reinvest_choice is the
+                # The v82 refresh keeps the edited text; v86 still replaces its parts (reinvest_choice is the
                 # default) and keeps the note.
                 assert got == as_written_now((cls, name), text + " My note.") and got.endswith(" My note.")
             else:

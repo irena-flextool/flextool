@@ -887,7 +887,7 @@ def write_region_coupling_manifest(
 
 
 # ---------------------------------------------------------------------------
-# Step 2.6 — Provider-based port
+# Provider-based port
 # ---------------------------------------------------------------------------
 #
 # Below: an in-memory parallel of the disk-walking machinery above.  Both

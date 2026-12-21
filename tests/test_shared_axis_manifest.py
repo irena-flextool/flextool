@@ -1134,7 +1134,7 @@ class TestViewerActiveScenarioWiring:
         """The viewer-scenarios set drives axis aggregation, not the
         currently-ticked subset.  Toggling individual scenarios in the
         comparison tree therefore must NOT change the manifest filter —
-        that's the freeze-on-toggle contract Phase A is delivering.
+        that's the freeze-on-toggle contract.
         """
         import json as _json
         for name in ("s1", "s2", "s3"):

@@ -26,7 +26,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: case14 fixture exported to ``tests/fixtures/case14_dc_power_flow.json``.
+# The case14 fixture is exported to ``tests/fixtures/case14_dc_power_flow.json``.
 # Scenario name in the DB is ``dc_opf_test``; the legacy workdir was named
 # ``work_dc_power_flow`` for human readability.
 SCENARIO = "dc_opf_test"

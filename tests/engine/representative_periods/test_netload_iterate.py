@@ -1,4 +1,4 @@
-"""Tests for the net-load solve-iteration driver (Phase 4).
+"""Tests for the net-load solve-iteration driver.
 
 The loop-logic tests drive :func:`run_netload_iteration` with every I/O
 boundary MONKEYPATCHED — the selection, the solve subprocess, the fail-closed

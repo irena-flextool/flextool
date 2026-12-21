@@ -1,8 +1,6 @@
-"""Benders (Option C) regional decomposition — master + multi-cut loop.
+"""Benders regional decomposition — master + multi-cut loop.
 
-This module implements the Phase-2 Benders scheme described in
-``specs/benders_option_c.md`` (design, Phase-2 revised, and the
-PROCEED-WITH-CHANGES critique).  It REPLACES the dual-subgradient scheme's
+This module implements a multi-cut Benders scheme.  It REPLACES the dual-subgradient scheme's
 false-convergence behaviour on GREENFIELD cross-region trade connections: the
 Lagrangian splitter severs each cross-region arc into invest-less half-flows
 bounded to ~0, collapsing to an autarkic solution with an INVALID bound ABOVE
@@ -10,7 +8,7 @@ the true optimum.  Benders puts the trade investment + the trade flow / capacity
 coupling in a MASTER and feeds each region the master's chosen flow as a pinned
 boundary injection, returning a VALID lower bound and the true optimum.
 
-Architecture (per the spec's locked decisions):
+Architecture:
 
 * **Hand-built persistent master** — a single ``polar_high.Problem`` wrapped in a
   ``WarmProblem``, built ONCE and grown by appended optimality cut rows
@@ -21,8 +19,7 @@ Architecture (per the spec's locked decisions):
       slopes — reduced costs of the pinned columns — drop in with no rescale);
     - invest vars ``C[conn]`` per cross-region connection (single invest period in
       the prototype);
-    - capacity coupling ``f[arc,d,t] ≤ C[conn]`` (NORMALISED — unitsize cancels,
-      Phase-1 §A.5);
+    - capacity coupling ``f[arc,d,t] ≤ C[conn]`` (NORMALISED — unitsize cancels);
     - one recourse var ``η_r`` per region, lower-bounded by a large-NEGATIVE
       finite floor sized from the bootstrap region costs (NOT a hard ``η≥0`` —
       FlexTool region costs can be negative, so a blind 0 floor could cut off the
@@ -43,7 +40,7 @@ Architecture (per the spec's locked decisions):
   positive master pin is feasible.  Each iteration pins every region's forward
   cross-region half-flows to the current f̄ per-``(d,t)`` (reverse pinned to 0) and
   solves; the cut slope per ``(arc,d,t)`` is the reduced cost of the pinned
-  forward column ``Solution.col_dual[pin_col_id]`` (Phase-1-verified =
+  forward column ``Solution.col_dual[pin_col_id]`` (=
   ``∂cost_r/∂f̄``, basis-correct, no monolith reference).
 
 Loop (multi-cut Benders): bootstrap f̄=0 → first cuts → master → new f̄ → regions

@@ -175,7 +175,7 @@ def test_rolling_solve_needs_a_realized_branch():
 
 
 def test_realized_series_authored_once():
-    # D7: R made once at t1 covers the whole timeline; forecasts A / B at t1, t3, t5.  Every roll (also the last)
+    # R made once at t1 covers the whole timeline; forecasts A / B at t1, t3, t5.  Every roll (also the last)
     # reads R through the one tier t1; no row a roll reads is a realized row.
     rows = [_row("R", "t1", realized="yes")] + [r for r in ROWS if r[3] != "yes"]
     cfg = _cfg(rows)

@@ -1,20 +1,19 @@
-"""Phase E-i regression — S08_co2cap_slice ``p_co2_max_period`` resolver.
+"""Shape resolver: a Map with the silent-default ``index_name`` on ``group.co2_max_period``.
 
-The Rivendell ``S08_co2cap_slice`` scenario regressed (also affected the
-pre-Phase-E baseline ``84b4bf33``) with::
+A user database's ``co2_max_period`` scenario failed with::
 
     ValueError: build_flextool: feature 'co2_max_period' is active but
     data fields are not populated (None): ['p_co2_max_period'].  Either
     fill them in the data or don't enable the feature.
 
-Root cause: ``group.co2_max_period`` in the Rivendell DB is authored as
-a 1d Map whose ``index_name`` is the spinedb_api silent default
-(``"x"``), not an explicit ``"period"``.  The Δ.17c shape resolver
-collapsed silent-default labels to ``None`` and returned ``None`` from
+Root cause: ``group.co2_max_period`` was authored as a 1d Map whose
+``index_name`` is the spinedb_api silent default (``"x"``), not an
+explicit ``"period"``.  The shape resolver collapsed silent-default labels
+to ``None`` and returned ``None`` from
 :func:`flextool.engine.preprocess.params._direct._commodity_co2.p_co2_max_period_from_source`
-— even though the per-parameter allow-list
-(``{SCALAR, MAP_PERIOD}``) admits only one shape at depth 1, so the
-authoring intent was unambiguous.
+— even though the per-parameter allow-list (``{SCALAR, MAP_PERIOD}``)
+admits only one shape at depth 1, so the authoring intent was
+unambiguous.
 
 Meanwhile the CSV-driven feature gate (``_load_co2_cap`` checking
 ``solve_data/group_co2_max_period.csv``) lit up because the writer
@@ -22,16 +21,14 @@ emits that file off ``group__co2_method`` (independent of the Map
 authoring).  The two layers drifted: feature on, value None →
 ``_check`` raised.
 
-The fix (Phase E-i): teach the shape resolver to disambiguate silent
-defaults against the per-parameter allow-list.  When the registry
-permits a unique shape at the observed (depth, position), the
-silent-default ``index_name`` is unambiguous; the resolver fills the
-label and reshapes the frame's columns to canonical ``period``/``t``
-names so downstream broadcasters can find the index columns.
+The fix: the shape resolver disambiguates silent defaults against the
+per-parameter allow-list.  When the registry permits a unique shape at
+the observed (depth, position), the silent-default ``index_name`` is
+unambiguous; the resolver fills the label and reshapes the frame's
+columns to canonical ``period``/``t`` names so downstream broadcasters
+can find the index columns.
 
-This test exercises the offending resolver path directly — no full LP
-solve required.  It fails on pre-fix HEAD (returns ``None``) and passes
-after the fix (returns a populated ``Param``).
+These tests exercise the resolver path directly — no LP solve.
 """
 from __future__ import annotations
 
@@ -43,14 +40,14 @@ from flextool.engine.input._param_shapes import (
 
 
 # ---------------------------------------------------------------------------
-# A. Helper-level — silent-default disambiguation by allow-list.
+# Helper level — silent-default disambiguation by allow-list.
 # ---------------------------------------------------------------------------
 
 
 def test_silent_default_unique_depth1_period_only() -> None:
     """When the allow-list at depth 1 contains only ``MAP_PERIOD``, a
     silent-default label (``None``) is disambiguated to ``"period"``.
-    Matches ``("group", "co2_max_period")`` — the S08 regression case.
+    Matches ``("group", "co2_max_period")`` — the regression case.
     """
     allowed = PARAM_ALLOWED_SHAPES[("group", "co2_max_period")]
     assert allowed == {Shape.SCALAR, Shape.MAP_PERIOD}
@@ -96,10 +93,5 @@ def test_silent_default_depth2_uniquely_resolved() -> None:
 
 
 # ---------------------------------------------------------------------------
-# B. End-to-end on the Rivendell DB — the S08 regression case.
-# ---------------------------------------------------------------------------
-#
-# Removed: the Rivendell DB is private user data and not available to the
-# test suite.  Section A above exercises the silent-default disambiguation
-# helper directly; the end-to-end coverage on the user's S08 scenario stays
-# local to the user's project and does not run in CI.
+# The end-to-end case came from a private user database and is not part of
+# the suite; the helper tests above cover the disambiguation.

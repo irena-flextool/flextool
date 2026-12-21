@@ -1,6 +1,6 @@
 """Multi-roll cascade parity with v3.32.0 golden — in-memory path.
 
-After Step 2 of the FlexDataProvider migration the cascade has exactly
+The cascade has exactly
 one data pathway: Source → Provider → LP/writers/post-processing.  The
 72-roll ``fullYear_roll`` cascade must reproduce the v3.32.0 golden
 final-roll objective end-to-end without writing CSVs from the writers.
@@ -8,7 +8,7 @@ final-roll objective end-to-end without writing CSVs from the writers.
 These tests assert:
 
 1. The 72-roll cascade reproduces the v3.32.0-golden final-roll
-   objective (Phase E-g baseline).
+   objective.
 2. Every per-roll objective matches between the default (in-memory)
    path and the ``--csv-dump`` path within ``rel_tol=1e-6`` — both
    feed identical data into identical LPs; the dump is a one-way
@@ -36,11 +36,10 @@ _SCEN = "fullYear_roll"
 
 
 # v3.32.0 golden — see ``output_raw/v_obj__dispatch_fullYear_roll_roll_71.parquet``
-# in the work_fullYear_roll fixture — was 3.432825e8.  Re-pinned for the rolling storage carry (feat/rolling-
-# storage-carry, Phases 1-3): the battery (bind_within_timeblock, used as bind_within_period in a rolling solve)
-# now continues each roll from the realised level and closes each period at its start level; before, each roll
-# cycled on itself from a free level, so the rolls could use energy never produced.  The last roll closes p2035
-# and costs more (3.484427e8, +1.5 %); unchanged from Phase 3 to Phase 5 (per roll, 00d145a1 = Phase 5).
+# in the work_fullYear_roll fixture — was 3.432825e8.  Re-pinned for the rolling storage carry: the battery
+# (bind_within_timeblock, used as bind_within_period in a rolling solve) now continues each roll from the realised
+# level and closes each period at its start level; before, each roll cycled on itself from a free level, so the
+# rolls could use energy never produced.  The last roll closes p2035 and costs more (3.484427e8, +1.5 %).
 _V3320_ROLL_71_OBJ = 3.484427393e8
 
 

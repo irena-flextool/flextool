@@ -13754,7 +13754,7 @@
     ],
     [
       "delay_source_coef_on",
-      "Phase 3d: override unit__inputNode.(water_pump, water_source).conversion_flow_coeff from 1.0 to 2.0 for test_flex_delay_source_coef.py."
+      "Override unit__inputNode.(water_pump, water_source).conversion_flow_coeff from 1.0 to 2.0 for test_flex_delay_source_coef.py."
     ],
     [
       "dispatch_fullYear_roll",
@@ -13806,7 +13806,7 @@
     ],
     [
       "inflation_2pct",
-      "Phase 3d: override model.social_discount_rate to 0.02 for test_db_direct_inflation_2pct.py"
+      "Override model.social_discount_rate to 0.02 for test_db_direct_inflation_2pct.py"
     ],
     [
       "init",
@@ -13838,11 +13838,11 @@
     ],
     [
       "ladder_ann_on",
-      "Phase 3d: enable coal annual price ladder."
+      "Enable coal annual price ladder."
     ],
     [
       "ladder_cum_on",
-      "Phase 3d: enable coal cumulative price ladder."
+      "Enable coal cumulative price ladder."
     ],
     [
       "lh2_three_region",
@@ -13854,7 +13854,7 @@
     ],
     [
       "lh2_three_region_trade_invest",
-      "Three-region LH2 greenfield-trade invest (Benders Phase 0)"
+      "Three-region LH2 greenfield-trade invest (Benders ground-truth fixture)"
     ],
     [
       "lifetime_choice",
@@ -14111,7 +14111,7 @@
     [
       "lh2_three_region_trade_invest",
       false,
-      "Three-region LH2 greenfield investable trade (Benders Phase 0 prototype)"
+      "Three-region LH2 greenfield investable trade (Benders prototype)"
     ],
     [
       "lossless_2way",

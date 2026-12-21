@@ -52,8 +52,7 @@ def _read_csv(path: Path, columns: list[str],
     """Read a tiny flextool CSV via the Provider.
 
     Returns the Provider's frame sliced to *columns*; returns an empty
-    all-``Utf8`` frame when the Provider misses the key.  Step 2.5
-    Phase C dropped the disk-fallback arm.
+    all-``Utf8`` frame when the Provider misses the key.
     """
     from flextool.engine.preprocess._provider_io import (
         _provider_key,

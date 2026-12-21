@@ -248,7 +248,7 @@ def test_extract_no_period_produces_solve_only_index() -> None:
 
 
 def test_extract_arity3_node_balance() -> None:
-    """Δ.30 — nodeBalance_eq is arity-3 ``[node, period, time]``.
+    """nodeBalance_eq is arity-3 ``[node, period, time]``.
 
     The polars LP emits this constraint without the GMPL-era bookkeeping
     subscripts (``c, bn, tp, tpwt, dp, tpws``); the parser accepts only

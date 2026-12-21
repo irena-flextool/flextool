@@ -1,28 +1,28 @@
-"""The AI assistant's chat window (P2 §4): one non-modal window per project with its chats as tabs.
+"""The AI assistant's chat window: one non-modal window per project with its chats as tabs.
 
-Layout (§4.1): where the active chat's data goes, [Chats ▾] [Settings ⚙] [How this works], the relaxed privacy
+Layout: where the active chat's data goes, [Chats ▾] [Settings ⚙] [How this works], the relaxed privacy
 line, a note line, the ``ttk.Notebook`` of :class:`~flextool.gui.assistant.chat_tab.ChatTab`, and today's and
 this month's usage of the active chat's provider.
 
-* **Tabs** (P2-O13, §4.3).  A chat is titled with its number (or the name the user gave), with a state prefix.
+* **Tabs**.  A chat is titled with its number (or the name the user gave), with a state prefix.
   An empty "New chat" tab is always last; sending there makes it a chat and a new "New chat" appears.  Tabs that
   do not fit the width are hidden, least recently used first; the Chats menu lists every open chat (hidden ones
   too), reopens and deletes saved chats, renames and closes.  Ctrl+Tab / Ctrl+Shift+Tab (``ISO_Left_Tab`` on
   X11) and Ctrl+PgDn / Ctrl+PgUp cycle through all chats, hidden ones shown; Ctrl+T goes to "New chat", Ctrl+W
   closes the current chat (Command+T/W on macOS too).
-* **Restoring** (P2-O14, §4.3a).  The open chats are kept per project (debounced, on a daemon thread) and
+* **Restoring**.  The open chats are kept per project (debounced, on a daemon thread) and
   restored when the window opens again; a chat open in another FlexTool window or terminal is skipped and said
   so.  Answers in progress are never restarted.
-* **Closing** (P2-O15, §5.7).  Closing a chat stops its answer, saves what was received and lets its worker
+* **Closing**.  Closing a chat stops its answer, saves what was received and lets its worker
   finish on its own; at retention 0 it asks first.  Reopening a chat whose worker is still finishing waits up to
   5 s.  The window close asks once for all unsaved chats (not when FlexTool closes or the project changes).
-* **Data notices** (§5.5): one :class:`~flextool.gui.assistant.notices.ConsentDialog` at a time, in order; a
+* **Data notices**: one :class:`~flextool.gui.assistant.notices.ConsentDialog` at a time, in order; a
   key accepted in this window answers later notices with the same key at once.
-* **Threads** (P2-D2): the window never calls the network, the keyring or the store on the Tk thread (the
+* **Threads**: the window never calls the network, the keyring or the store on the Tk thread (the
   settings and the route of the saved settings are read once when it opens).  Workers' events arrive through
   their queues, store and ledger results through :meth:`ChatWindow.call_soon`; one ``after(50)`` poll with a
   30 ms budget, round-robin over the tabs, handles both.
-* **Size and place** (P2-O11/O12, §4.2): the work area's height of the main window's monitor, about 80
+* **Size and place**: the work area's height of the main window's monitor, about 80
   characters wide, on the side the Execution window leaves free; a resize is remembered per monitor
   configuration in the main window's global settings.
 """
@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 
 POLL_MS = 50
 POLL_BUDGET_S = 0.030
-#: A tab's width beyond its text (N2), in pixels at 96 DPI (:meth:`ChatWindow._tab_pad` scales it).
+#: A tab's width beyond its text, in pixels at 96 DPI (:meth:`ChatWindow._tab_pad` scales it).
 TAB_PAD = 34
 #: The scroll bar, paddings and borders around the transcript beyond four character widths, at 96 DPI.
 CHROME_PAD = 40
@@ -105,7 +105,7 @@ def _model_line(settings: Any, route: Any, facts: Any = None) -> str:
 def _store_thread(fn: Callable[[], None], name: str) -> threading.Thread:
     """Run the store work *fn* on a short daemon thread, after the project hooks queued so far (a rename or a
     deletion of a project moving or deleting its chats, :func:`~flextool.gui.project_utils.wait_project_hooks`):
-    a window opened right after a rename then reads and writes the chats under the new name (review G18 M2)."""
+    a window opened right after a rename then reads and writes the chats under the new name."""
 
     def run() -> None:
         from flextool.gui.project_utils import wait_project_hooks
@@ -117,7 +117,7 @@ def _store_thread(fn: Callable[[], None], name: str) -> threading.Thread:
 
 
 def menu_entry(number: int | None, name: str | None, created: str, first_words: str) -> str:
-    """"{number} · {name, if renamed} · {6 Nov 14:02} · {first words of the first question}" (P2-O17)."""
+    """"{number} · {name, if renamed} · {6 Nov 14:02} · {first words of the first question}"."""
     parts = [str(number) if number is not None else "–"]
     if name:
         parts.append(name)
@@ -283,7 +283,7 @@ class ChatWindow(tk.Toplevel):
         self.refresh_footer()
         self.after_idle(self.focus_input)
 
-    # --- settings read once at open (P2-D2) -----------------------------------------------------------------
+    # --- settings read once at open -----------------------------------------------------------------
     def _read_settings(self) -> None:
         from flextool.assistant import endpoint
         from flextool.assistant.providers import PRESETS, relaxed_knobs
@@ -300,8 +300,8 @@ class ChatWindow(tk.Toplevel):
         self._settings_route = endpoint.route_from_settings(settings)
         preset = PRESETS.get(settings.provider.preset or "")
         self._settings_relaxed = tuple(relaxed_knobs(preset, settings.provider.knobs)) if preset else ()
-        # From the model's name now; the facts FlexTool last found for it are a file read, made on a daemon thread
-        # (review G18, C7-n5), and the line follows when they come.
+        # From the model's name now; the facts FlexTool last found for it are a file read, made on a daemon
+        # thread, and the line follows when they come.
         route = self._settings_route
         self._settings_model = _model_line(settings, route)
         self._model_request += 1
@@ -404,7 +404,7 @@ class ChatWindow(tk.Toplevel):
             outer.bind("<Configure>", lambda e, w=widget: w.configure(wraplength=max(100, e.width - 8)), add="+")
         self._refresh_header()
 
-    # --- tab commands (§4.7) ----------------------------------------------------------------------------------
+    # --- tab commands ----------------------------------------------------------------------------------
     def bind_tab_commands(self, widget: tk.Misc) -> None:
         """Bind the window's tab commands on *widget*'s own tag (each returns "break")."""
         commands: list[tuple[str, Callable[[], None]]] = [
@@ -489,7 +489,7 @@ class ChatWindow(tk.Toplevel):
         if focused is not self.notebook:
             tab.input.focus_set()
 
-    # --- the tabs that fit (§4.3) -----------------------------------------------------------------------------
+    # --- the tabs that fit -----------------------------------------------------------------------------
     def schedule_fit(self) -> None:
         if not self._fit_scheduled and not self.closing:
             self._fit_scheduled = True
@@ -503,7 +503,7 @@ class ChatWindow(tk.Toplevel):
             return tkfont.nametofont("TkDefaultFont")
 
     def _tab_pad(self) -> int:
-        """:data:`TAB_PAD` at the screen's DPI (review G19, C7-n6)."""
+        """:data:`TAB_PAD` at the screen's DPI."""
         from flextool.gui.ui_metrics import scaled_px
 
         return scaled_px(self, TAB_PAD)
@@ -581,7 +581,7 @@ class ChatWindow(tk.Toplevel):
     # --- the header and the footer ---------------------------------------------------------------------------
     def _refresh_header(self) -> None:
         """The selected chat's provider, model and level, and where its data goes: nothing yet while a chat
-        opens; then what its worker says the chat goes with (G17-D1); for a chat the worker names nothing for, what
+        opens; then what its worker says the chat goes with; for a chat the worker names nothing for, what
         the settings give a new chat — which is what its next question takes."""
         from flextool.assistant import endpoint
         from flextool.gui.assistant.chat_tab import Phase
@@ -929,7 +929,7 @@ class ChatWindow(tk.Toplevel):
     def post_chats_menu(self) -> None:
         button = self.chats_button
         # tk_popup leaves the menu's global grab in place on X11: that grab is what closes it on a click elsewhere
-        # (a grab_release here kept it open, OR-1).  Elsewhere tk_popup runs the menu loop until it closes.
+        # (a grab_release here kept it open).  Elsewhere tk_popup runs the menu loop until it closes.
         self.chats_menu.tk_popup(button.winfo_rootx(), button.winfo_rooty() + button.winfo_height())
 
     def _fill_chats_menu(self) -> None:
@@ -1055,7 +1055,7 @@ class ChatWindow(tk.Toplevel):
             popup_at_pointer(menu, event)
             return
         nb = self.notebook
-        menu.tk_popup(nb.winfo_rootx() + 20, nb.winfo_rooty() + 20)   # no grab_release: it closes the menu (OR-1)
+        menu.tk_popup(nb.winfo_rootx() + 20, nb.winfo_rooty() + 20)   # no grab_release: it closes the menu
 
     def _on_middle_click(self, event: tk.Event) -> str | None:  # type: ignore[type-arg]
         tab = self._tab_at(event.x, event.y)
@@ -1094,7 +1094,7 @@ class ChatWindow(tk.Toplevel):
             except tk.TclError:
                 pass
 
-    # --- open chats (P2-O14) -----------------------------------------------------------------------------------
+    # --- open chats -----------------------------------------------------------------------------------
     def open_chat_ids(self) -> tuple[list[str], str | None]:
         """The saved chats open in tabs, in tab order, and the selected one."""
         ids = [t.conversation_id for t in self.tabs
@@ -1171,7 +1171,7 @@ class ChatWindow(tk.Toplevel):
             self._not_restored = 0
         self.schedule_open_chats()
 
-    # --- size and place (§4.2) ---------------------------------------------------------------------------------
+    # --- size and place ---------------------------------------------------------------------------------
     def _place(self) -> None:
         from flextool.gui.assistant.geometry import SAMPLE, Decoration, average_char_px, chat_window_geometry
         from flextool.gui.ui_metrics import monitor_signature, monitor_work_area, resolve_saved_geometry

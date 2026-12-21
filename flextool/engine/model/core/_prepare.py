@@ -374,7 +374,7 @@ def _start_periods(d, names: set[str]) -> dict[str, list[str]]:
 
 
 def _check_storage_accounting(b: _Build) -> None:
-    """Storage start and end conditions that let a solve use energy it never produced (storage_semantics, Q7).
+    """Storage start and end conditions that let a solve use energy it never produced.
 
     * use_reference_value below the start on storage the solve can invest in: warned where the reference row is
       built (_warn_reference_below_start).  (fix_start_end with storage_state_end below storage_state_start is not
@@ -465,7 +465,7 @@ def _check_storage_accounting(b: _Build) -> None:
 
 def _warn_reference_start_mismatch(b: _Build, share: dict) -> None:
     """Warn about use_reference_value nodes whose fix_start share differs from the reference value at their first
-    step (owner decision, Phase 5): fix_start wins.  A node without fix_start starts from the reference
+    step (owner decision): fix_start wins.  A node without fix_start starts from the reference
     (``preprocess.flex_data._load._reference_start_as_fix_start``), so the two agree there."""
     from flextool.engine.preprocess.flex_data import reference_start_shares
     ref = reference_start_shares(b.d)
@@ -499,7 +499,7 @@ def _warn_storage_slack_bypass(b: _Build) -> None:
         balanced |= set(str(n) for n in d.nodeBalancePeriod["n"].to_list())
     slack_storage = (set(str(n) for n in d.nodeState["n"].to_list()) & balanced) - off_nodes
     # Only pure storage (e.g. a battery): a node with its own inflow or demand is a carrier node, whose slack is the
-    # intended outlet of its unmet demand (owner decision, Phase 5).
+    # intended outlet of its unmet demand (owner decision).
     inflow = getattr(d, "p_inflow", None)
     if slack_storage and inflow is not None and _has_rows(inflow.frame):
         slack_storage -= set(str(n) for n in inflow.frame.filter(pl.col("value").abs() > 0)

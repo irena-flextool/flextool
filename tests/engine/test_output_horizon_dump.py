@@ -79,7 +79,7 @@ def recourse_horizon(stoch_two_period_invest_db_url, tmp_path_factory):
 
 
 def test_fan_branch_dispatch_in_dump(stoch_horizon) -> None:
-    """D1: every forecast-branch flow of the fan is in ``horizon/v_flow.parquet``, unrealized, with the hand
+    """Every forecast-branch flow of the fan is in ``horizon/v_flow.parquet``, unrealized, with the hand
     values; the city balance duals are the weighted marginal thermal cost.  Before: no ``horizon/`` at all."""
     _steps, _work, pq = stoch_horizon
     flows = _dump(pq, "v_flow")
@@ -101,7 +101,7 @@ def test_fan_branch_dispatch_in_dump(stoch_horizon) -> None:
 
 
 def test_recourse_branch_invest_in_dump(recourse_horizon) -> None:
-    """D2: the per-forecast investment decisions (high 60/30, low 80/40) are in ``horizon/v_invest_p.parquet``
+    """The per-forecast investment decisions (high 60/30, low 80/40) are in ``horizon/v_invest_p.parquet``
     as unrealized rows; every realized row equals the normal investment output of its period."""
     _steps, work, pq = recourse_horizon
     inv = _dump(pq, "v_invest_p").filter(pl.col("p") == "peaker")
@@ -122,7 +122,7 @@ def _payload(name: str) -> str:
 
 @pytest.mark.parametrize("case", ["stoch_horizon", "recourse_horizon"])
 def test_dump_equals_solution(case, request) -> None:
-    """D3: every family file holds exactly the family's LP columns / rows, keyed as the LP names them, with
+    """Every family file holds exactly the family's LP columns / rows, keyed as the LP names them, with
     ``value`` = primal, ``reduced_cost`` = column dual / scale_the_objective and ``dual`` = row dual /
     scale_the_objective; the variable and constraint files together cover every LP column and row."""
     steps, work, pq = request.getfixturevalue(case)
@@ -188,7 +188,7 @@ def rolling_horizon(tmp_path_factory):
 
 
 def test_rolling_dump_appends_rolls(rolling_horizon) -> None:
-    """D4: one ``roll`` per sub-solve in manifest order; within a roll, the steps up to its jump are realized and
+    """One ``roll`` per sub-solve in manifest order; within a roll, the steps up to its jump are realized and
     the look-ahead steps are not; the realized flows equal that roll's ``output_raw/v_flow__<roll>`` values."""
     steps, work, pq = rolling_horizon
     manifest = (work / "output_raw" / "_solve_order.txt").read_text().split()
@@ -213,7 +213,7 @@ def test_rolling_dump_appends_rolls(rolling_horizon) -> None:
 
 
 def test_flag_off_has_no_dump_and_clears_stale(stoch_horizon, stoch_two_period_db_url, tmp_path_factory) -> None:
-    """D5: without the flag nothing is dumped (no ``horizon/`` under ``output_raw`` or the parquet folder), and
+    """Without the flag nothing is dumped (no ``horizon/`` under ``output_raw`` or the parquet folder), and
     a flag-off run written to a location that holds an earlier flag-on dump removes it."""
     _steps, _work, pq_on = stoch_horizon
     out = tmp_path_factory.mktemp("hz_stale")
@@ -241,7 +241,7 @@ def _lh2_chain() -> list[str]:
 
 @pytest.mark.parametrize("final", ["on", "off"])
 def test_benders_solve_is_dumped_by_its_final_solve(final, tmp_path_factory, caplog, capfd, monkeypatch) -> None:
-    """D6 / item 287: a Benders solve's final solve (on by default) is a monolithic solve and is dumped like the
+    """Item 287: a Benders solve's final solve (on by default) is a monolithic solve and is dumped like the
     dispatch solve after it.  With ``--benders-final-solve off`` the Benders solve writes no outputs, so under the
     flag it gives one warning naming the solve (also printed to the console once per run: the runner's logger is
     pinned at ERROR) and writes no parts; the monolithic dispatch solve after it is dumped."""

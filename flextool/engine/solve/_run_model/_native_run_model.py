@@ -429,8 +429,7 @@ def native_run_model(state, solver) -> int:
     # period has that period), each under its complete solve: an error before anything solves.
     check_dispatch_after_investments(state.solve, [
         (complete_solve[_s], _sub_solve_periods.get(_s, [])) for _s in all_solves])
-    # A total CO2 limit needs every solve that has it to see all the model's periods (D54): an error before anything
-    # solves.
+    # A total CO2 limit needs every solve that has it to see all the model's periods: an error before anything solves.
     # A solve with representative periods or a rolling solve cannot hand a CO2 plan (co2_max_nested_method).
     check_co2_plan_sources(state.solve, getattr(state, "cascade_input_provider", None), state.timeline.rp_weights,
                            getattr(state, "input_source", None))
@@ -573,7 +572,7 @@ def native_run_model(state, solver) -> int:
         )
     timer = timer + timing
 
-    # Step 2.5-E Phase A — Provider-routed pdt -> {pd, pt} split.  The
+    # Provider-routed pdt -> {pd, pt} split.  The
     # cascade-input Provider on ``state`` already carries the seeded
     # ``input/pdt_commodity`` / ``input/pdt_group`` frames; the two
     # derived shards land back on the Provider under the same parent-
@@ -691,7 +690,7 @@ def native_run_model(state, solver) -> int:
         )
         for s in all_solves
     ]
-    # Phase 2 — expose the full pre-planned sequence of level_keys onto
+    # Expose the full pre-planned sequence of level_keys onto
     # ``state`` so the per-solve callback (``_PolarHighCascadeSolver.run``)
     # can answer the "is there another solve of THIS level coming?"
     # question used by the warm-path per-level retention slim.  Empty
@@ -840,7 +839,7 @@ def native_run_model(state, solver) -> int:
         # else: existing Provider — already seeded; per-iter writers
         # below will overwrite their own keys in place.
         # Resolve nesting parent's complete-solve name; reused below by
-        # the parent-handoff translator call (see Phase 4.1e).
+        # the parent-handoff translator call.
         _parent_solve_for_carriers = parent_roll.get(solve)
         _parent_complete_for_carriers = (
             complete_solve.get(_parent_solve_for_carriers)
@@ -1128,7 +1127,7 @@ def native_run_model(state, solver) -> int:
             state.logger.debug(
                 "Aggregating timeline and parameters for the new step size"
             )
-            # Step 2.5-E Phase C — route averaged-timeseries reads /
+            # Route averaged-timeseries reads /
             # writes through the cascade-input Provider so the
             # ``solve_data/pt_*`` frames persist across every sub-solve
             # belonging to the same ``complete_solve``.  Legacy code
@@ -1153,7 +1152,7 @@ def native_run_model(state, solver) -> int:
         previous_complete_solve = complete_solve[solve]
 
         # ---- Block data (node -> new_stepduration group) ----
-        # Δ.31: thread the per-sub-solve Provider so the reads find the ``input/*.csv`` frames in memory.  The
+        # Thread the per-sub-solve Provider so the reads find the ``input/*.csv`` frames in memory.  The
         # model's coarse-group frames are built from this layout, so a failure here is an error.
         emit_block_data_for_solve(
             solve=complete_solve[solve],
@@ -1182,7 +1181,7 @@ def native_run_model(state, solver) -> int:
             complete_solve[solve], []
         )
         active_timeset_names = [ts for _, ts in timesets_used]
-        # Phase C — silent degrade.  Replaces the Phase 5 strict check.
+        # Silent degrade.
         # When the active timeset has no representative_period_weights,
         # rewrite the per-solve provider's node__storage_binding_method
         # so the three ``*_blended_weights`` variants degrade to their
@@ -1342,7 +1341,7 @@ def native_run_model(state, solver) -> int:
         # A nested level starts the nodes its upper solve fixes from the upper plan (borrowed end ⇒ borrowed start):
         # the shallower-state warning of the realized timeline does not name them.
         _upper_fixed = set()
-        # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods, D20).
+        # The periods the upper solve hands its plans for to this solve (plans_to_lower_solve_periods).
         _handed = (state.solve.plan_periods_handed(complete_solve[parent_roll[solve]], complete_solve[solve])
                    if parent_roll.get(solve) is not None else frozenset())
         if parent_handoff is not None:
@@ -1425,13 +1424,13 @@ def native_run_model(state, solver) -> int:
             # A realization roll releases the reserves with realization_release_method release at its realized steps.
             put_market_fixes(sub_solve_provider, _fixes, realized_steps(realized_time_lists.get(solve, {}))
                              if _market_roll is not None and _market_roll.realization else None)
-        # Phase 5b — external overrides shadow handoff via the
+        # External overrides shadow handoff via the
         # ``override/*`` Provider layer.  The callable is set by
         # external code wrapping the runner (file-watch / ZeroMQ /
         # etc.); default is None (no overrides).  Lands AFTER the
         # sequential + parent handoff translators so override values
-        # take precedence in ``read_handoff_frame`` consumers
-        # (Phase 5a infrastructure).  If the callable raises, the
+        # take precedence in ``read_handoff_frame`` consumers.
+        # If the callable raises, the
         # exception propagates — external code owns clean error
         # reporting.
         _override_provider = getattr(state, "override_provider", None)
@@ -1484,11 +1483,11 @@ def native_run_model(state, solver) -> int:
                 t_start=_t_preproc_start,
             )
 
-        # Phase 6b — opt-in source-tagging audit dump.  When
+        # Opt-in source-tagging audit dump.  When
         # ``FLEXTOOL_AUDIT_SOURCES=1`` is set in the environment, append
         # every Provider key carrying a non-None source tag to
         # ``<work_folder>/audit_sources.log``.  The override translator
-        # tags its writes with ``source="external_override"`` (Phase 6a);
+        # tags its writes with ``source="external_override"``;
         # other writes leave the source slot empty, so the log captures
         # exactly the externally-injected entries for the just-completed
         # preprocessing pass.  Append mode accumulates across sub-solves.
@@ -1513,7 +1512,7 @@ def native_run_model(state, solver) -> int:
         # per-roll time/memory breakdown visible between solves (the
         # ``Solve cleanup`` snapshot above closes each boundary).
         state.emit_phase_checkpoints_this_iter = True
-        # Phase 2 — expose the current iter's position in the level_keys
+        # Expose the current iter's position in the level_keys
         # sequence so the per-solve callback can decide whether to retain
         # or drop this level's ``Solution.highs`` / ``flex_data_provider``
         # after the per-iter writers run.
@@ -1545,10 +1544,8 @@ def native_run_model(state, solver) -> int:
 
         # In-memory handoff bookkeeping.  ``solver.run`` deposits a
         # polar_high-derived ``SolveHandoff`` into ``state.handoffs`` via
-        # ``build_handoff_from_solution``.  Phase 3 of
-        # specs/provider_consolidation.md deleted the legacy
-        # ``capture_post_solve`` constructor — nothing reads from disk
-        # to overwrite that handoff.
+        # ``build_handoff_from_solution``; nothing reads from disk to
+        # overwrite that handoff.
         if state.handoffs is not None:
             _own_handoff = state.handoffs.get(complete_solve[solve])
             # A roll of a planning stage of a market design (not its realization) is never a predecessor: the next

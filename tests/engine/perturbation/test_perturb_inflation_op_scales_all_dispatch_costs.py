@@ -1,7 +1,7 @@
 """Tier-6 perturbation: ``p_inflation_op`` is a universal multiplier on
 **every** operational (dispatch) objective term — slack penalty,
 commodity buy/sell, CO2, varCost, startup, online-section terms.  See
-``audit/objective_audit.md`` §1, §2, §4, §5, §6 (and § universal column).
+§1, §2, §4, §5, §6 of ``decomposition/_components.py``.
 
 The work_coal fixture has only dispatch costs (no investments, no
 fixed-cost annuities, no constants) so doubling ``p_inflation_op``

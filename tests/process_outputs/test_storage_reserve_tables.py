@@ -1,4 +1,4 @@
-"""Reserve results of a built-in storage (ST-5c, D59): the storage's reserve is in the process reserve tables under the
+"""Reserve results of a built-in storage: the storage's reserve is in the process reserve tables under the
 storage's name and in ``results.sqlite`` (``storage__reserve__upDown``).
 
 Model: ``tests/model/test_storage_reserves.py``'s R1 (elec -50 met by cheap; S half full; reservation 20; max_share 1),

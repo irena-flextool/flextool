@@ -130,15 +130,14 @@ class _ValueUnroll:
         """Cast *frame* against the configured axis enums + contract.
 
         When the reader was constructed with ``axis_enums=None``
-        (default), the frame passes through unchanged — pre-Phase-2
-        back-compat.  When ``axis_enums`` is non-None, every dim
+        (default), the frame passes through unchanged.  When ``axis_enums`` is non-None, every dim
         column resolved via :meth:`AxisContract.column_to_axis` is
         cast strictly; a vocabulary miss raises
         :class:`FlexDataIntegrityError` with
         ``(parameter, entity_class, scenario)`` threaded as the
         origin breadcrumb.
 
-        Phase 4 — for 0-dim entity frames whose single column is
+        For 0-dim entity frames whose single column is
         ``name``, cast that column against the axis whose source class
         is ``entity_class`` (looked up in the contract).  Without this
         hook the ``name`` column remains Utf8 and every downstream
@@ -296,8 +295,8 @@ class _ValueUnroll:
         applies the contract-axis Enum cast with its
         (parameter, entity, scenario) error breadcrumbs.  Don't wire
         enum dtypes here — keep the construction step orthogonal to
-        the Phase 4 enum refactor for forward-compatibility with the
-        future Arrow-native read.
+        the enum cast for forward-compatibility with the future
+        Arrow-native read.
         """
         if not rows:
             return {}, [], None

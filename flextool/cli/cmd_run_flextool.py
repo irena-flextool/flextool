@@ -194,13 +194,13 @@ def _scan_failure_error(last_step, scenario_name):
 
 
 def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=None, solver_config_source=None):
-    """Δ.21 — drive the native polar_high cascade.
+    """Drive the native polar_high cascade.
 
     Returns a tuple ``(return_code, last_step)`` where ``last_step``
     is the :class:`flextool.engine.OrchestrationStep` of the
     final (or only) sub-solve, used by the caller to thread
     ``flex_data`` + ``solution`` into ``write_outputs`` for the
-    in-memory parameter / set namespace path (Δ.31).
+    in-memory parameter / set namespace path.
     """
     if scenario_name:
         timing_recorder.set_scenario(scenario_name)
@@ -288,7 +288,7 @@ def _scan_cascade_optimality(steps):
     last_step = None
     for name, step in steps.items():
         last_step = step
-        # Phase C.5 — intermediate steps no longer hold ``solution``
+        # Intermediate steps do not hold ``solution``
         # under default (slim) cascade; read the slim ``optimal``
         # summary instead so the non-optimal check works without
         # ``keep_solutions=True``.  ``step.solution`` is only populated
@@ -1269,7 +1269,7 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
     solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run
     if return_code == 0:
         t_write_outputs = time.perf_counter()
-        # Δ.31 — pass the last step's flex_data + solution so
+        # Pass the last step's flex_data + solution so
         # write_outputs can build par/s in memory.  ``solve_name``
         # is the complete sub-solve identifier (e.g. ``y2025_5week``
         # for a roll, or just the scenario name for a single solve).

@@ -1,12 +1,9 @@
-"""Verify Step 2.5 item 19: a default cascade run does not leak the
+"""Verify that a default cascade run does not leak the
 **input-cascade** CSVs to the workdir.
 
-Pre-Step-2.5 the cascade emitted ~150 ``input/*.csv`` and ``solve_data/
-*.csv`` files unconditionally — the writer-port modules wrote frames
-through ``path.open("w")``.  Step 2.5 routed every input-time and
-preprocessing-time writer through the :class:`FlexDataProvider` and
-gated disk emission behind the orchestrator-level ``csv_dump`` flag
-(default ``False``).
+Every input-time and preprocessing-time writer goes through the
+:class:`FlexDataProvider`; disk emission is gated behind the
+orchestrator-level ``csv_dump`` flag (default ``False``).
 
 What this test asserts
 ----------------------
@@ -27,9 +24,8 @@ What this test does NOT assert
 The post-solve **handoff / output writers** (``fix_storage_*.csv``,
 block-layout CSVs, etc.) intentionally write
 to ``solve_data/`` as cross-roll carriers; they execute outside the
-``capture_frames`` context.  These are out of Step 2.5 scope (handoff
-writers are scheduled for Step 2.6+) and so the test treats CSVs not
-in the writer-port manifest as allowed.
+``capture_frames`` context, so the test treats CSVs not in the
+writer-port manifest as allowed.
 """
 from __future__ import annotations
 
@@ -82,7 +78,7 @@ class TestWorkdirEmptyByDefault:
     ) -> None:
         """``workdir/input/`` has no CSVs in default mode.
 
-        Step 2.5 contract: the SpineDBBackend spec loops feed every
+        The SpineDBBackend spec loops feed every
         ``input/*.csv`` frame directly into the Provider via
         :func:`flextool.input_derivation.run`.  No disk emission
         happens unless ``--csv-dump`` is on.
@@ -115,9 +111,8 @@ class TestWorkdirEmptyByDefault:
     # writer-port manifest because preprocessing populates an initial
     # version, but the post-solve handoff_writers in
     # ``flextool.process_outputs.handoff_writers`` overwrite them on
-    # disk for the next roll to read.  Step 2.6+ will retire that disk
-    # dependency; for now they are documented exceptions to the
-    # writer-port-only invariant.
+    # disk for the next roll to read.  They are documented exceptions to
+    # the writer-port-only invariant.
     _HANDOFF_OVERWRITES: frozenset[str] = frozenset({
         "fix_storage_price.csv",
         "fix_storage_quantity.csv",
@@ -144,7 +139,7 @@ class TestWorkdirEmptyByDefault:
 
         Exceptions: a small set of basenames listed in
         :attr:`_HANDOFF_OVERWRITES` are written by the post-solve
-        handoff writers (cross-roll carriers, Step 2.6 scope).
+        handoff writers (cross-roll carriers).
         """
         workdir = tmp_path_factory.mktemp("workdir_empty_manifest")
         cwd0 = os.getcwd()

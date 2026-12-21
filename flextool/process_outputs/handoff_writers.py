@@ -5,8 +5,8 @@ These writers produce four CSVs that MIRROR the engine's real,
 in-memory solve-to-solve handoff (``flextool.engine.preprocess.flex_data
 .build_handoff_from_solution`` / :class:`flextool.engine.solve._handoff
 .SolveHandoff`).  Nothing in the engine reads them back — the mirrors
-are written for `--csv-dump` debugging only (owner decision, design_163
-.md §11 Q1): ``csv_dump=False`` (every normal run) computes nothing and
+are written for `--csv-dump` debugging only (owner decision):
+``csv_dump=False`` (every normal run) computes nothing and
 writes nothing.
 
 The four handoff files (per ``ARCHITECTURE.md`` "Solve-to-solve
@@ -328,7 +328,7 @@ def write_fix_storage_quantity(
                     continue
                 rows.append((period, time, node, float(row[node]) * unitsize.get(node, 1.0)))
 
-    # Match phase-3 semantics: only OVERWRITE the file when this solve
+    # Only OVERWRITE the file when this solve
     # actually has fix-storage entries to record.  An empty dispatch
     # sub-solve must NOT clobber rows the upper storage solve wrote
     # earlier this cascade (the next solve reads them back).  ``writer_state
@@ -390,8 +390,8 @@ def write_p_roll_continue_state(
         except KeyError:
             pass
 
-    # Match phase-3 semantics — the mod only writes this file when both
-    # ``nodeState`` and ``realized_period__time_last`` are non-empty.
+    # The file is written only when both ``nodeState`` and
+    # ``realized_period__time_last`` are non-empty.
     # When this solve has nothing to record, do NOT overwrite a prior
     # solve's content written earlier THIS cascade.
     if not rows:
@@ -527,8 +527,8 @@ def write_all_handoffs(
     threads all three on every call; a caller missing one is a wiring bug,
     never silently tolerated by relaxing a writer back to a disk read.
 
-    ``csv_dump`` gates the four handoff-mirror CSVs' disk WRITE (design_163
-    .md §11 Q1: they are debug output only; ``csv_dump=False`` computes
+    ``csv_dump`` gates the four handoff-mirror CSVs' disk WRITE (they
+    are debug output only; ``csv_dump=False`` computes
     nothing and writes nothing for those four).
     """
     if flex_data is None:

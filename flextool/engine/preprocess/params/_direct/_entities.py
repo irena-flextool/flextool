@@ -110,7 +110,7 @@ def p_node_availability_from_source(source: "InputSource",
                                      ) -> Param | None:
     """``node.availability`` → ``Param(("n", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
+    Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period] / 1d_map[time] / 2d_map[period,time].
     CSV path slices ``pdtNode.csv`` and filters to nodeState entities at
     the apply site; the helper here returns ALL availability rows.  The
@@ -126,7 +126,7 @@ def p_storage_state_reference_value_from_source(source: "InputSource",
                                                 ) -> Param | None:
     """``node.storage_state_reference_value`` → ``Param(("n", "d", "t"))``.
 
-    Δ.17c — uses :func:`._param_shapes.resolve_param_shape`.  Allowed
+    Uses :func:`._param_shapes.resolve_param_shape`.  Allowed
     shapes: scalar / 1d_map[period] / 1d_map[time] / 2d_map[period,time].
     CSV path (``_load_storage``) gates on ``use_reference_value`` set;
     the gate stays on the consumer side.

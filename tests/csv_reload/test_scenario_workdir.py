@@ -1,6 +1,6 @@
-"""CSV reload of the ``scenario_workdir`` snapshot (Stage 4 Phase 0 checks).
+"""CSV reload of the ``scenario_workdir`` snapshot.
 
-Moved from ``tests/engine/test_scenario_workdir.py`` (c24 S1-8):
+Checks:
 
   - The workdir's content is loadable by ``_csv_reload.load_from_dump``
     (a CSV reload of the snapshot, with a DB reader on the run's DB).

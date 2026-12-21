@@ -1,6 +1,6 @@
-"""§3.9.2, §3.9.5–§3.9.8 — storage: ``nodeStateBlock``, the state capacity and upper bound, the storage use
+"""Storage: ``nodeStateBlock``, the state capacity and upper bound, the storage use
 reference value, the rolling-handoff storage state, timeline matching, ``period_branch`` and
-:func:`apply_derived_e` (Γ.3.E)."""
+:func:`apply_derived_e`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -195,7 +195,7 @@ def _branch_anchor(branch: str, workdir: Path | None,
     """Return the anchor period whose ``period__branch.csv`` row maps
     to *branch*.  None if no mapping found.
 
-    Path B Cat B: when ``ctx`` is provided, the in-memory
+    When ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.period_branch` frame is consulted first.
     Falls back to the CSV-read path when ``ctx`` is None or the typed
     accessor is empty.
@@ -212,7 +212,7 @@ def _branch_anchor(branch: str, workdir: Path | None,
     if workdir is None:
         return None
     p = Path(workdir) / "solve_data" / "period__branch.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return None
     try:
         df = _provider_frame(provider, p)
@@ -337,9 +337,7 @@ def p_roll_continue_state_from_handoff(
     canonical ``handoff/roll_end_state`` Provider key
     (schema ``[node, value]``).
 
-    Phase 4.2-1b — the legacy ``solve_data/p_roll_continue_state``
-    CSV read path is gone; the typed handoff translator pipeline
-    (extended in Phase 4.2-0) populates the handoff key from
+    The typed handoff translator pipeline populates the handoff key from
     the carried ``RealizedEnd.roll_end_state`` at iteration start.
     """
     from flextool.engine.preprocess import _provider_keys as K
@@ -365,8 +363,7 @@ def p_fix_storage_quantity_from_handoff(
     canonical ``handoff/fix_storage_quantity`` Provider key
     (schema ``[node, period, step, p_fix_storage_quantity]``).
 
-    Phase 4.1d — the legacy ``solve_data/fix_storage_quantity`` read
-    path is gone; the translator populates the handoff key from
+    The translator populates the handoff key from
     :pyattr:`SolveHandoff.fix_storage_quantity` at iteration start.
     """
     from flextool.engine.preprocess import _provider_keys as K
@@ -399,7 +396,7 @@ def dtt_timeline_matching_from_workdir(workdir: Path | None,
     if workdir is None:
         return None
     p = Path(workdir) / "solve_data" / "timeline_matching_map.csv"
-    if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+    if not _provider_has_key(provider, p):  # seed-aware
         return None
     df = _provider_frame(provider, p)
     if df.height == 0:
@@ -417,7 +414,7 @@ def period_branch_from_source(source: "InputSource",
                                 provider: "object | None" = None,
                                 ) -> pl.DataFrame | None:
     """``period_branch`` rolling-handoff helper — (d_upper, d) anchor →
-    branch map per audit §3.9.8.
+    branch map.
 
     Spine source: ``period__branch`` 1-dim entity class is currently a
     flat name list with no values; the canonical per-solve mapping is
@@ -425,7 +422,7 @@ def period_branch_from_source(source: "InputSource",
     with columns ``(period, branch)``.  Read that file when present
     (workdir-aware path).
 
-    Path B Cat B: when ``ctx`` is provided, the in-memory
+    When ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.period_branch` frame is consulted first
     (canonical schema ``[d_anchor, b]`` → remapped to the legacy
     ``[d_upper, d]`` shape this helper exposes).
@@ -441,7 +438,7 @@ def period_branch_from_source(source: "InputSource",
                     .unique(maintain_order=True))
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period__branch.csv"
-        if _provider_has_key(provider, p):  # Phase E-h — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             df = _provider_frame(provider, p)
             if df.height > 0:
                 return (df
@@ -459,18 +456,18 @@ def apply_derived_e(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.E storage block algebra (§3.9), mutating ``flex_data``
+    """Apply the storage block algebra, mutating ``flex_data``
     in place.
 
     Order — dependency-driven:
-      1. dtttdt + auxiliary lag frames (§3.9.1).
-      2. period_block / _succ / _time: the timeset blocks of bind_intraperiod_blocks nodes (§3.9.3).
-      3. nodeStateBlock: the bind_intraperiod_blocks nodes (§3.9.2).
+      1. dtttdt + auxiliary lag frames.
+      2. period_block / _succ / _time: the timeset blocks of bind_intraperiod_blocks nodes.
+      3. nodeStateBlock: the bind_intraperiod_blocks nodes.
       4. nodeState_last_dt.
-      5. p_state_existing_capacity / p_state_upper (§3.9.5).
-      6. storage_use_reference_value (§3.9.6).
-      7. p_roll_continue_state / p_fix_storage_quantity (§3.9.7).
-      8. dtt_timeline_matching / period_branch (§3.9.8).
+      5. p_state_existing_capacity / p_state_upper.
+      6. storage_use_reference_value.
+      7. p_roll_continue_state / p_fix_storage_quantity.
+      8. dtt_timeline_matching / period_branch.
 
     The coarse new_stepduration groups are not handled here: ``load_flextool`` derives their frames for every
     solve (``params._coarse.coarse_node_frames``).
@@ -481,10 +478,10 @@ def apply_derived_e(
     nodeState_df = getattr(flex_data, "nodeState", None)
     has_state = (nodeState_df is not None
                   and getattr(nodeState_df, "height", 0) > 0)
-    # Δ.9 — single BlockBundle per solve (replaces 4× CSV reads).
+    # A single BlockBundle per solve.
     # No block frames (fixtures without explicit blocks) → ``None``; any
     # other failure (including a missing provider) propagates.
-    # Phase 2 multi-block fast-path: thread the in-memory layout (built
+    # Multi-block fast-path: thread the in-memory layout (built
     # source-only by the fast loader and stashed on ``FlexData``) so
     # ``load_block_bundle`` returns a populated bundle even when the
     # workdir's solve_data/ is empty.
@@ -493,7 +490,7 @@ def apply_derived_e(
         workdir, block_layout=fd_layout, provider=provider,
     )
 
-    # Δ.12b — assignment is unconditional for storage-only Params and
+    # Assignment is unconditional for storage-only Params and
     # the rolling-handoff carriers.  ``None`` is the explicit
     # "feature inactive / no handoff state" signal.
 
@@ -583,11 +580,11 @@ def apply_derived_e(
 
     # 5. p_state_existing_capacity / p_state_upper --------------------
     if has_state:
-        # A4-followup (BUG fix): pass ``provider`` so the helper can
+        # Pass ``provider`` so the helper can
         # read the workdir ``period__branch.csv`` / ``period_in_use_set.csv``
         # for stochastic-branch broadcast.  Without the provider the
-        # Provider-only ``_provider_has_key`` returns False (Step 2.5
-        # removed the disk-fallback), ``ctx`` is typically empty at this
+        # Provider-only ``_provider_has_key`` returns False (there is no
+        # disk fallback), ``ctx`` is typically empty at this
         # cascade stage, and the helper falls through to the
         # ``solve.realized_periods`` set — which does NOT include
         # stochastic-branch siblings.  Result: ``p_state_existing_capacity``
@@ -602,7 +599,7 @@ def apply_derived_e(
         flex_data.p_state_existing_capacity = pse
         flex_data.p_state_upper = p_state_upper_from_source(
             source, pse, nodeState_df)
-        # §F.2 p_state_unitsize (Δ.10 cluster F) — per-node unitsize
+        # p_state_unitsize (cluster F) — per-node unitsize
         # restricted to nodeState.
         from flextool.engine.preprocess.params._arithmetic import p_state_unitsize_from_source
         flex_data.p_state_unitsize = p_state_unitsize_from_source(
@@ -626,13 +623,12 @@ def apply_derived_e(
         flex_data.storage_use_reference_value = use_ref if use_ref is not None and use_ref.height > 0 else None
 
     # 7. rolling-handoff (storage-only — read-from-disk handoff) ------
-    # Path B Cat A: ``_load_storage`` (``flex_data/_load_storage.py``)
+    # ``_load_storage`` (``flex_data/_load_storage.py``)
     # already reads ``p_roll_continue_state.csv`` and
     # ``fix_storage_quantity.csv`` and assigns the resulting Params to
     # ``flex_data.p_roll_continue_state`` / ``p_fix_storage_quantity``
     # at load time.  Re-reading the same CSV here duplicates the IO and
-    # the polars allocation.  Audit `specs/in_cascade_csv_audit.md`
-    # §Category A entries of the two re-reads (`p_roll_continue_state_from_handoff`, `p_fix_storage_quantity_from_handoff`).
+    # the polars allocation.
     # Prefer the already-populated FlexData fields when available; fall
     # back to the workdir reader for legacy/test callers that bypass
     # ``_load_storage`` or when the seed produced None (e.g. CSV absent

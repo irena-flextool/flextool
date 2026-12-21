@@ -338,7 +338,7 @@ def _anchor_fan_members(period_branch_csv: Path,
 # and how the user puts it in a group with ``include_stochastics``.
 def _subject(kind: str, ent: tuple, labels: "dict[str, str] | None" = None) -> str:
     """How a message names entity *ent* of *kind*; *labels* (``{state node: storage}``) names a built-in storage's
-    internal state node by its storage (D16)."""
+    internal state node by its storage."""
     if kind == "node" and labels and ent[0] in labels:
         return f"storage '{labels[ent[0]]}'"
     if kind == "reserve":

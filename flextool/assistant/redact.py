@@ -1,4 +1,4 @@
-"""Take local paths and machine names out of every text the tools send (P0-D13, review G7).
+"""Take local paths and machine names out of every text the tools send.
 
 Every text that is sent is redacted exactly once (``fit_json`` for payloads, ``errors.render`` for messages):
 
@@ -12,10 +12,10 @@ Every text that is sent is redacted exactly once (``fit_json`` for payloads, ``e
    ``//server/share``, ``\\folder\\file`` on the current drive); a POSIX absolute path; a relative path that climbs
    (``../../x``).  A folder name in the middle of an unquoted path may hold up to four words (``Acme Corp``); the
    last part may not (a sentence goes on after it), so an unquoted path that ends in a folder with a space keeps
-   that folder's last word — rare, since Python quotes the paths in its error messages (G7-D2).
+   that folder's last word — rare, since Python quotes the paths in its error messages.
 3. The host name becomes ``<host>`` and the user name ``<user>``.
 
-Paths under the home folder follow one switch, :data:`KEEP_HOME_FOLDERS` (decision D3), in quoted and unquoted
+Paths under the home folder follow one switch, :data:`KEEP_HOME_FOLDERS`, in quoted and unquoted
 text alike.
 
 The result is a fixed point for text quoted after it (``json.dumps``): redacting the quoted text again changes
@@ -30,7 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote, unquote
 
-#: D3 (owner decision 2026-11-09, review G7): what happens to a path under the home folder.  ``False`` (in use)
+#: What happens to a path under the home folder.  ``False`` (in use)
 #: shrinks it to its file name, as any other path outside the project: ``/home/alice/clients/Acme Corp/m.sqlite``
 #: → ``m.sqlite``.  ``True`` would keep the folders below it (``~/clients/Acme Corp/m.sqlite``).  The one switch:
 #: quoted and unquoted paths, and every spelling of the home folder, follow it alike.

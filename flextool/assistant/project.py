@@ -49,7 +49,7 @@ def settings(ctx: AssistantContext):
 
 def sources(ctx: AssistantContext) -> list[Source]:
     """Every input source of the project, in the window's order.  A source from outside the project is registered
-    with the redaction: its path becomes its file name in every text sent (review G7)."""
+    with the redaction: its path becomes its file name in every text sent."""
     from flextool.gui.input_sources import InputSourceManager
 
     project_settings = settings(ctx)
@@ -184,7 +184,7 @@ def resolve_scenario(ctx: AssistantContext, source: Source, db, scenario: str | 
 def relative(ctx: AssistantContext, path: Path) -> str:
     """*path* relative to the project (POSIX) when it lies in the project, else its name: a path that climbs out
     (``../../clients/Acme Corp/model.sqlite``), one on another drive or a symlink out names folders of the user's
-    computer (review G7)."""
+    computer."""
     try:
         return Path(path).resolve().relative_to(Path(ctx.project_path).resolve()).as_posix()
     except (ValueError, OSError, RuntimeError):

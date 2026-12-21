@@ -1,7 +1,8 @@
-"""Benders (Option C) Phase 3b — RP-weight / multi-period LOOP LOCK.
+"""Benders (Option C) RP-weight / multi-period LOOP LOCK.
 
-Phase 3a proved the FlexTool-generated master converges to the monolith on the
-NON-RP, single-period, zero-flow-cost prototype.  Phase 3b LOCKS the two new
+The FlexTool-generated master converges to the monolith on the NON-RP,
+single-period, zero-flow-cost prototype (``test_benders_flextool_master.py``).
+This module LOCKS the two new
 dimensions the H2_trade `lt_rp` scale case adds, on a small controllable
 fixture (`lh2_three_region_rp_invest`):
 
@@ -26,7 +27,7 @@ and (ii) makes the finite-difference RP-weight marginal PERIOD-SPECIFIC (the
 symmetric single-2-day fixture made it period-uniform).  See
 `regen_lh2_three_region._build_rp_invest_overlay`.
 
-GATES (spec `benders_option_c.md` §3 + "Phase 3b impl — RP fixture"):
+GATES (spec `benders_option_c.md` §3):
 
 1. **Convergence to the RP-weighted monolith.**  `solve_benders` (FlexTool
    master) converges (≤15 iters, tol 1e-4) to `M_rp = _M_RP_EXPECTED` with a
@@ -46,7 +47,7 @@ GATES (spec `benders_option_c.md` §3 + "Phase 3b impl — RP fixture"):
    anywhere.  The loop's convergence to the exact RP-weighted `M_rp` using these
    raw slopes is the end-to-end proof that no factor is missing or extra.
 
-The loop's Phase-2 self-checks (master kOptimal, LB monotone, each appended cut
+The loop's self-checks (master kOptimal, LB monotone, each appended cut
 SATISFIED at the new master point, LB ≤ M, finite boundary penalties) run
 INSIDE `solve_benders` and raise on violation — a green loop is itself the
 self-check assertion.
@@ -83,13 +84,13 @@ _REGIONS = ["region_A", "region_B", "region_C"]
 # horizon) to the end of y2040, the state the solve's first step starts from: 9.0265500853e9 -> 9.4374669527e9
 # (+4.6 %).  The battery schedules swap periods: y2040 now ends at the 0.5 pin and y2030 ends full, so the batteries
 # refill in y2040, where lh2_C is already short; its upward slack grows 35.65 -> 77.48 and that penalty is the rise.
-# Phase 4 (rolling storage carry): a plain bind_within_solve storage in a solve on representative periods was then a
+# With the rolling storage carry, a plain bind_within_solve storage in a solve on representative periods was then a
 # configuration error (now a warning: it moves energy between the representative days without their weights), so the fixture's
 # batteries cycle within each representative day (bind_within_timeblock): 9.4374669527e9 -> 9.0341359565e9 (-4.3 %;
 # the batteries no longer end y2040 at the 0.5 pin of the whole solve's cycle).
 _M_RP_EXPECTED = 9.0341359565e9
-# The Benders runs use the production objective scale: with c15b's coarse-group
-# fix the region duals carry the real (penalty-level) H2 prices, and at s = 1.0
+# The Benders runs use the production objective scale: with the coarse-group
+# balance the region duals carry the real (penalty-level) H2 prices, and at s = 1.0
 # the master's cut coefficients span ~1e10 — HiGHS returns kUnknown mid-loop
 # (the same cost-range limit test_benders_master_hosted documents).
 _OBJ_SCALE = 1e-6

@@ -29,7 +29,7 @@ from flextool.update_flextool.db_migration.v77 import (
 from flextool.update_flextool.db_migration.v83 import _v83_write_values
 
 
-# --- EX-1: lifetime_method default and the existing schedule ----------------------------------------------------
+# --- lifetime_method default and the existing schedule ----------------------------------------------------------
 
 #: The classes whose ``lifetime_method`` default changes.
 V86_LIFETIME_CLASSES: tuple[str, ...] = ("unit", "connection", "storage")
@@ -55,7 +55,7 @@ class LifetimePlan:
 
 
 def plan_lifetime_method(lifetimes, methods, scenarios, nulls=frozenset()) -> LifetimePlan:
-    """Where to write the old default ``lifetime_method`` of one class so that results stay unchanged (D12).  Pure.
+    """Where to write the old default ``lifetime_method`` of one class so that results stay unchanged.  Pure.
 
     *lifetimes*: ``{(entity, alternative)}`` holding a non-null ``lifetime_technical``; *methods*: ``{(entity,
     alternative)}`` holding a non-null ``lifetime_method``; *nulls*: those holding a null one (it reads the default);
@@ -242,14 +242,14 @@ def _v86_lifetime_text_edits() -> dict[tuple[str, str], tuple[tuple[str, str], .
 
 
 def _v86_lifetime_method_and_schedule(db) -> None:
-    """EX-1 (D10, D12): the ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the
+    """The ``lifetime_method`` writes and default (:func:`_v86_lifetime_method_written`), the
     ``existing_schedule`` marker and the descriptions (:func:`_v86_lifetime_text_edits`).  Idempotent; no commit."""
     _v86_lifetime_method_written(db)
     _v86_schedule_marker(db)
     _apply_text_edits(db, _v86_lifetime_text_edits())
 
 
-# --- SL-1: the storage plan renames, follow_quantity and its penalty ---------------------------------------------
+# --- The storage plan renames, follow_quantity and its penalty ---------------------------------------------------
 
 V86_OLD_NESTED_LIST = "storage_nested_fix_method"
 V86_NESTED_LIST = "storage_nested_method"
@@ -320,7 +320,7 @@ def _v86_shortfall_definition(db) -> None:
                                     description=_SHORTFALL_TEXT)
 
 
-#: The behaviour-change marker of nested storages that now restart from the upper solve's plan (W-0652, NS-1).
+#: The behaviour-change marker of nested storages that now restart from the upper solve's plan (W-0652).
 V86_PLAN_START_MARKER = "nested_storage_start_at_plan_start"
 
 
@@ -335,7 +335,7 @@ V86_RESTART_BINDINGS = frozenset(("bind_within_period", "bind_within_period_blen
 
 def plan_start_storages(nested, binding, contains, modes, handed, scenarios,
                         binding_default: str = "bind_forward_only", mode_default: str = "single_solve") -> list[str]:
-    """The storages that can restart from the upper solve's plan in some scenario (NS-1).  Pure.
+    """The storages that can restart from the upper solve's plan in some scenario.  Pure.
 
     *nested* / *binding*: ``{(storage, alternative): value}`` of ``storage_nested_method`` /
     ``storage_binding_method``; *contains*: ``{(solve, alternative): [contained solve, ...]}``; *modes*: ``{(solve,
@@ -396,7 +396,7 @@ def _v86_plan_start_marker(db) -> None:
 
 
 def _v86_storage_plan_renames(db) -> None:
-    """SL-1 (D18-D20): ``storage.storage_nested_fix_method`` is ``storage_nested_method`` and
+    """``storage.storage_nested_fix_method`` is ``storage_nested_method`` and
     ``solve.fix_storage_periods`` is ``plans_to_lower_solve_periods`` (values move with the definition), the value
     list renamed with them and given ``follow_quantity``, the new ``storage.storage_nested_shortfall_penalty``, and
     the descriptions.  Results unchanged: no marker.  Idempotent; no commit."""
@@ -407,7 +407,7 @@ def _v86_storage_plan_renames(db) -> None:
     _apply_text_edits(db, _V86_STORAGE_TEXT_EDITS)
 
 
-# --- CO2-H: co2_max_nested_method ------------------------------------------------------------------------------
+# --- co2_max_nested_method -------------------------------------------------------------------------------------
 
 V86_CO2_LIST = "co2_max_nested_methods"
 V86_CO2_MEMBERS: tuple[str, ...] = ("evenly_over_time", "cap_from_upper_level")
@@ -428,7 +428,7 @@ _V86_CO2_TEXT_EDITS: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
 
 
 def _v86_co2_max_nested_method(db) -> None:
-    """CO2-H (D16, D18): the value list ``co2_max_nested_methods`` and the definition ``group.co2_max_nested_method``
+    """The value list ``co2_max_nested_methods`` and the definition ``group.co2_max_nested_method``
     (default ``evenly_over_time``, today's rule; no value written), and the descriptions of ``co2_max_period`` and
     ``co2_max_total``.  Results unchanged: no marker.  An existing definition keeps its fields.  Idempotent; no
     commit."""
@@ -449,8 +449,8 @@ def _v86_co2_max_nested_method(db) -> None:
 
 def _migrate_v86_schema_batch(db) -> None:
     """All schema changes of database version 86 (v85 -> v86), in one step committed at the end; each part is
-    idempotent: EX-1 (lifetime_method and the existing schedule), SL-1 (the storage plan renames), NS-1 (the
-    marker of nested storages that restart from the upper plan), CO2-H (co2_max_nested_method)."""
+    idempotent: lifetime_method and the existing schedule, the storage plan renames, the marker of nested storages
+    that restart from the upper plan, and co2_max_nested_method."""
     _v86_lifetime_method_and_schedule(db)
     _v86_storage_plan_renames(db)
     _v86_plan_start_marker(db)

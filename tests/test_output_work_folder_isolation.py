@@ -12,9 +12,9 @@ the sub-solve's :class:`FlexDataProvider` snapshot:
   which replaces a disk read of ``input/group_entity_invest.csv`` — a file only the retired GMPL
   model ever wrote).  Fixed in commit 163-2 (T3).
 
-A third item-163 defect, unrelated to the two above: a REUSED work folder (the CLI-in-cwd rerun
+A third item 163 defect, unrelated to the two above: a REUSED work folder (the CLI-in-cwd rerun
 case) used to corrupt outputs — ``_bootstrap_dirs`` didn't clear a prior run's ``output_raw/`` /
-``solve_data/`` leftovers (design_163.md F6). Fixed in commit 163-5 (T4, T9).
+``solve_data/`` leftovers. Fixed in commit 163-5 (T4, T9).
 
 Databases are built from JSON (CLAUDE.md invariant #3): ``tests/fixtures/tests.json``, via
 ``tests/db_utils.json_to_db`` + the standard migration, in a module-scoped ``tmp_path_factory`` dir.

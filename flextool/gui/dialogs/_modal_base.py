@@ -1,4 +1,4 @@
-"""What every FlexTool modal dialog shares (moved from ``assistant/notices.py``, design §4.4): :class:`ModalBase`
+"""What every FlexTool modal dialog shares: :class:`ModalBase`
 and the helpers it uses.
 
 :class:`ModalBase` is a ``Toplevel`` that is transient of its parent only when the parent is viewable (a transient
@@ -229,7 +229,7 @@ class ModalBase(tk.Toplevel):
 
     def _retire(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """The dialog is being destroyed (closed, or with its parent): on the Tk thread, give the grab back and
-        retire its Tk variables (review G18, C7-m5).  A closed dialog lives on in reference cycles (its widgets
+        retire its Tk variables.  A closed dialog lives on in reference cycles (its widgets
         name it as their master) until the cyclic garbage collector runs, on whichever thread allocates then — a
         worker's.  A variable's ``__del__`` there would call Tcl, which waits for the Tk thread, which may itself
         be waiting for that worker.  A retired variable is unset and its trace commands deleted here, and its

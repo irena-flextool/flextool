@@ -1,9 +1,9 @@
-"""The AI assistant's side-menu entry and its lifecycle (P2 §3, §5.7, §6.4; §13.2 test 10).
+"""The AI assistant's side-menu entry and its lifecycle.
 
 In the real main window "AI assistant…" + ⚙ sit in row 5 above "Execution jobs…" and are exactly as wide; a
 missing package makes both unavailable with the reason; an open project keeps the runtime context file without a
-chat window (P2-O1); FlexTool closing withdraws the windows first, purges, removes the file and keeps its budget
-while a chat is stuck in a tool call (P2-O2, P2-O11).
+chat window; FlexTool closing withdraws the windows first, purges, removes the file and keeps its budget
+while a chat is stuck in a tool call.
 
 Run headless:  xvfb-run -a python -m pytest tests/gui/assistant --run-gui
 """
@@ -192,7 +192,7 @@ def test_flextool_close_withdraws_purges_and_keeps_its_budget(main: FakeMain, tm
         assert purged == ["purged"]
         assert not path.exists()
         assert entry.window is None
-        # What was received is on disk, with the running call recorded as not run (P2-O11).
+        # What was received is on disk, with the running call recorded as not run.
         texts = [m.get("text") or "" for m in messages_on_disk(project, conversation_id)]
         assert "Saved first." in texts
         assert any(t.startswith("Not run: FlexTool was closed") for t in texts)
@@ -326,7 +326,7 @@ class _FinishingWorker:
 
 
 def test_a_project_change_serves_a_workers_tcl_call_while_it_waits(main: FakeMain, tmp_path: Path) -> None:
-    """Review G18 critique M1: the Tk thread's wait for the workers serves the Tcl calls they hand it.  Before,
+    """The Tk thread's wait for the workers serves the Tcl calls they hand it.  Before,
     a worker whose Tcl call started during the wait was held until the budget ran out, so the change was refused
     (a rename "still finishing a tool call")."""
     entry = AssistantEntry(main)

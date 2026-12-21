@@ -418,7 +418,7 @@ def _merge_into_accumulator(
 
 
 # ---------------------------------------------------------------------------
-# Bounded coefficient-walk wiring (Phase D-5 step 3).
+# Bounded coefficient-walk wiring.
 #
 # ``_collect_term_agg`` above materialises the merged ``Var ⋈ P1 ⋈ P2 …``
 # (or RHS Param) chain per term to reduce it to a per-type
@@ -605,7 +605,7 @@ def bucket_coefficients(
       array into ``types`` (``-1`` = no Var owns the column); see
       :func:`_col_type_table`.
 
-    Implementation note (rewrite 2026-05-31, Phase D-5 step 3): per term
+    Implementation note: per term
     the per-type histogram is accumulated by walking the block-COO
     ``(rid/col_id, coef)`` stream in bounded ``_WALK_BATCH_ROWS`` slices via
     :func:`polar_high.autoscale._coef_walk.bounded_coefficient_walk` +
@@ -662,7 +662,7 @@ def bucket_coefficients(
                 ps + lv, pn + 1, min(pmin, av), max(pmax, av),
             )
 
-    # ── Bounded coefficient-walk path (Phase D-5 step 3).
+    # ── Bounded coefficient-walk path.
     dense_axes = getattr(problem, "_dense_axes", None)
     profile = _layer2_bucket_profiler()
 
@@ -711,7 +711,7 @@ def bucket_coefficients(
 
     # ── Matrix: per-family walk of the expression terms.
     #
-    # NO blanket family-size skip (Phase D-5 step 3): the bounded
+    # NO blanket family-size skip: the bounded
     # coefficient walk below caps the per-term peak at one batch's product,
     # so the old >1M skip — which silently dropped the biggest families
     # (e.g. the DES LP's ``profile_flow_upper_limit``, 1.5M rows × multi-
@@ -1025,12 +1025,12 @@ def apply_layer2_with_exponents(
     # could trip future guards if they touch any locked code path.
     problem._layer2_locked = True
     # Invalidate any cached canonical matrix on the Problem (polar-high
-    # B1, commit a3dd35f).  The side vectors above are baked into
+    # commit a3dd35f).  The side vectors above are baked into
     # ``_matrix.val`` at ``canonicalise()`` time, so an existing cached
     # matrix built BEFORE this call is stale.  No current call path
     # triggers the stale-cache scenario (canonicalise is normally first
     # reached AFTER apply_layer2 via write_mps / _build_lp_arrays), but
-    # B2's _build_lp_arrays migration would route every non-streaming
+    # a _build_lp_arrays migration would route every non-streaming
     # solve through canonicalise(), making a sequence like
     # ``write_mps → apply_layer2 → solve`` produce silently wrong
     # results without this flag.

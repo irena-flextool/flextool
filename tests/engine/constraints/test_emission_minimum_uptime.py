@@ -1,7 +1,5 @@
 """Tier 7 emission test — ``minimum_uptime`` row count.
 
-Δ.22 ported from MPS-parsing to direct polar_high ``Problem`` inspection.
-
 Invariant
 ---------
 The cascade emits ``minimum_uptime_<linear|integer>`` constraints over

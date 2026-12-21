@@ -248,7 +248,7 @@ def test_fix_start_end_pins_both_ends_of_the_chain(tmp_path_factory):
 @pytest.mark.parametrize("rp", [True, False], ids=["rp", "hourly"])
 @pytest.mark.parametrize("existing", [0.0, 2.0])
 def test_fix_start_end_drawdown_caps_the_investment(tmp_path_factory, capsys, rp, existing):
-    """fix_start_end 0.5 / 0.25 on storage the solve can invest in (owner decision, Phase 5; before a configuration
+    """fix_start_end 0.5 / 0.25 on storage the solve can invest in (before, a configuration
     error): the run solves without a warning about the drawdown (owner decision 2026-11-19: a drawdown the user
     stated).  The matching end stays, so storage built must return its start energy: with the end pin
     0.25·(E + I) ≥ 0.5·I the investment is capped at I ≤ 0.25·E / (0.5 − 0.25) = E.  Each MWh built under the cap
@@ -274,7 +274,7 @@ def test_fix_start_end_drawdown_caps_the_investment(tmp_path_factory, capsys, rp
 @pytest.mark.parametrize("rp", [True, False], ids=["rp", "hourly"])
 def test_reference_series_starts_from_its_first_value(tmp_path_factory, rp):
     """use_reference_value from a time series that falls from 0.8 to 0.3 (a historical drawdown), no fix_start,
-    forward chain on 2 MWh the solve cannot change (owner decision, Phase 5): the start is the reference at the
+    forward chain on 2 MWh the solve cannot change: the start is the reference at the
     model's first step (0.8 → 1.6 MWh, not free) and the end the reference at the last (0.3 → 0.6 MWh), so the store
     delivers the explicit 1 MWh drawdown of existing capacity and production is 3 (before: a free start bounded by
     the matching end, production 4)."""
@@ -330,7 +330,7 @@ def test_reference_start_and_fix_start(tmp_path_factory, coded_log, fix_start, m
 @pytest.mark.parametrize("fix_start", [0.5, None], ids=["fix_start", "reference_start"])
 def test_reference_below_the_start_on_investable_storage_warns(tmp_path_factory, coded_log, rp, fix_start):
     """use_reference_value end below the start (fix_start 0.5, or a reference series 0.5 → 0.3) on storage the solve
-    can invest in (owner decision, Phase 5; before a configuration error): the run solves with the matching end,
+    can invest in (before, a configuration error): the run solves with the matching end,
     which caps the investment (here at 0: nothing exists), and prints one warning line."""
     s = {"number_of_existing_storages": 0.0, "storage_binding_method": FO_B if rp else "bind_forward_only",
          "storage_solve_horizon_method": "use_reference_value"}
@@ -356,7 +356,7 @@ def test_investment_solve_short_of_the_model_end_warns(tmp_path_factory, coded_l
 
     * A free start (fix_nothing, the default): the last solve continues from the carry and ends the battery at
       least at the level the first solve started it from (storage_state_roll_match), so there is no warning
-      (review M5: before, every such run warned that built storage could deliver its start energy for free).
+      (before, every such run warned that built storage could deliver its start energy for free).
     * fix_start: the start on built capacity is not matched over the sequence; a warning names the battery once.
     """
     from tests.engine._unit_db import b64, make_db, run
@@ -445,7 +445,7 @@ def test_plain_cyclic_warning_on_representative_periods_names_the_count_and_the_
 
 
 def test_later_representative_period_solve_returns_the_free_start(tmp_path_factory):
-    """rp_inter_period_start_match (review L7: it had no test): a solve without representative periods (sol over
+    """rp_inter_period_start_match: a solve without representative periods (sol over
     p1, where the bind_forward_only_blended_weights node runs as bind_forward_only) followed by one on them (sol2 over
     p2), a free start.  sol does not reach the end of the model and starts the store full (its start energy is free
     there); sol2 continues the chain from the carry and reaches the end, so its chain ends at least at the level the

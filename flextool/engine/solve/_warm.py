@@ -124,9 +124,8 @@ _STRUCTURAL_FIELDS: tuple[str, ...] = (
     "storage_bind_within_timeblock", "storage_bind_forward_only",
     "storage_bind_within_solve", "storage_bind_within_period", "dtttdt_within_period",
     "storage_bind_within_solve_blended_weights",
-    # Phase D — landed with the new variant's constraint wiring.
     "storage_bind_forward_only_blended_weights",
-    # Phase E — landed with the per-period cyclic-closure variant.
+    # Per-period cyclic-closure variant.
     "storage_bind_within_period_blended_weights",
     "storage_fix_start", "storage_fix_end", "storage_solve_at_model_end", "storage_rp_chain_at_model_end",
     "storage_roll_end",

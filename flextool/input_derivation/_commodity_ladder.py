@@ -87,8 +87,8 @@ def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
     of ``price_ladder_annual``), and whether it came only from the solve
     periods of the Rule 1 / 5b default (fallback 3).
 
-    Step 2.5-F Phase E
-    ------------------
+    Sources
+    -------
 
     Provider-first: the ``input/periods_available`` key is populated by
     :meth:`SpineDBBackend.parameter_values` during the
@@ -173,7 +173,7 @@ def _collect_periods(backend, provider, api) -> tuple[list[str], bool]:
 
 
 # ---------------------------------------------------------------------------
-# Phase D — commodity_ladder_cumulative
+# commodity_ladder_cumulative
 # ---------------------------------------------------------------------------
 
 
@@ -244,7 +244,7 @@ def derive_commodity_ladder_cumulative(
 
 
 # ---------------------------------------------------------------------------
-# Phase E — commodity_ladder_annual (2d / 3d auto-detect + period expand)
+# commodity_ladder_annual (2d / 3d auto-detect + period expand)
 # ---------------------------------------------------------------------------
 
 

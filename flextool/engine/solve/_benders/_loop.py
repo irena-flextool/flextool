@@ -97,7 +97,7 @@ _LB_GROSS_SLACK = 1e-3
 # achievable ``cost_r`` (with margin) and can never cut off the optimum, while
 # being ~90× tighter than the old ``-100·max|cost|``: that narrows the
 # floor/cut-coef dynamic range (the over-wide range, e.g. 1e11 vs O(1e9) cut
-# coefs, is what drove the Phase-3c "Optimal→Unknown" warning on the warm
+# coefs, is what drove an "Optimal→Unknown" warning on the warm
 # post-append re-solve).  The runtime ``LB ≤ best_UB`` sandwich guard is the
 # safety net confirming the floor never produced an invalid bound.
 _ETA_FLOOR_MULT = 1.1
@@ -265,7 +265,7 @@ def solve_benders(
     # A whole-model objective target / bound is meaningless on the master or a region (the cascade checks it
     # first, naming the option layers; this guards a direct call).
     _objective_options.check_benders_options(solver_options, solve_name=None)
-    # Slice C Guard 2 (defensive): a caller reaching solve_benders while
+    # Guard (defensive): a caller reaching solve_benders while
     # bypassing _run_benders_solve (the primary guard site) still fails
     # loudly on a stochastic model.  Same shared detector on the master
     # ``data``.  Benders x stochastics is not supported (recourse plan §4).
@@ -522,7 +522,7 @@ def _solve_benders_inner(data, regions, *, max_iters, tol, monolith_objective,
         data, {r: m["nodes"] for r, m in region_membership.items()}, master_hosted)
 
     # --- split with the cross-region half-flows UNCAPPED so the master pin is
-    # feasible (Phase-2 splitter Benders mode).
+    # feasible (the splitter's Benders mode).
     splits = _region_filter.split(
         data, regions=regions, region_membership=region_membership,
         benders_uncap_cross_region=True,

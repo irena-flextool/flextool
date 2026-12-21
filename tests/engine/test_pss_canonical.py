@@ -1,13 +1,13 @@
-"""Δ.3 — Parity test for the canonical method-tagged
+"""Parity test for the canonical method-tagged
 ``process_source_sink`` frame.
 
-The Δ.3 schematic offered two options for the partition family:
+There are two options for the partition family:
   (a-prime) keep ``process_source_sink_eff`` / ``_noEff`` as FlexData
             fields but compute them as projections of one canonical
             method-tagged frame.
   (b)       a single method-tagged frame consumed via ``.filter()``.
 
-Δ.3 picks (a-prime) since the partitions appear in 17+ consumer sites
+The code uses (a-prime) since the partitions appear in 17+ consumer sites
 across model/core/ / _group_slack.py / _cumulative_invest.py /
 _region_filter/ / chain.py / _dump_csvs.py — option (b) would
 cascade widely.  The canonical frame is :func:`process_source_sink_canonical`
@@ -69,7 +69,7 @@ def _assert_canonical_partitions(sqlite: Path, scenario: str, provider) -> None:
 
 def _check_partitions(reader) -> None:
 
-    # Δ.17b Gap B: ``process_source_sink_canonical`` now produces flextool's
+    # ``process_source_sink_canonical`` produces flextool's
     # preprocessing-side **collapsed** shape (DIRECT methods cross-joined to
     # ``(p, source, sink)``; INDIRECT methods kept as 2-arc form).  Use
     # :func:`process_source_sink_collapsed` as the reference rather than

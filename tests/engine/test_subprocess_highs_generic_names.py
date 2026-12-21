@@ -294,7 +294,7 @@ def test_reserve_capacity_margin_scenario_matches_in_process(
 
 
 # ---------------------------------------------------------------------------
-# A solve stopped by its time limit (item 230 review L2)
+# A solve stopped by its time limit (item 230)
 # ---------------------------------------------------------------------------
 
 
@@ -315,7 +315,8 @@ def _small_knapsack(integer: bool) -> Problem:
 
 def test_save_memory_time_limit_status_mip_kept_lp_rejected(tmp_path: Path, monkeypatch) -> None:
     """``--save-memory``: a HiGHS solve stopped by its time limit is read as ``TIME_LIMIT`` from the solution
-    file (``Model status / Time limit reached`` with a ``Feasible`` primal), then judged by the D2 rule.
+    file (``Model status / Time limit reached`` with a ``Feasible`` primal), then judged by the time-limit rule (a
+    MIP keeps its incumbent with a warning, an LP stops).
 
     MIP: the child is replaced by one that loads FlexTool's MPS in highspy, gives HiGHS the incumbent
     x = y = 1 (feasible: 6 + 4 = 10 <= 24, 1 + 2 = 3 <= 6) and a time limit of 0 s, so HiGHS stops at once and

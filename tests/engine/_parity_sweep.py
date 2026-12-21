@@ -1,4 +1,4 @@
-"""Phase 3d — curated parity-sweep case list for engine cluster tests.
+"""Curated parity-sweep case list for engine cluster tests.
 
 Replaces the legacy disk-discovery functions in
 ``test_arithmetic_cluster.py``, ``test_block_cluster.py``,
@@ -59,7 +59,6 @@ PARITY_SWEEP_CASES: list[tuple[str, str, str]] = [
     ("work_wind",                          "wind",                          "main"),
     ("work_wind_battery",                  "wind_battery",                  "main"),
     ("work_wind_battery_invest",           "wind_battery_invest",           "main"),
-    # Phase 3d additions
     ("work_commodity_ladder_annual",       "coal_ladder_annual",            "main"),
     ("work_commodity_ladder_cumulative",   "coal_ladder_cumulative",        "main"),
     ("work_inflation_check",

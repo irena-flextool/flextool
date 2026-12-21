@@ -1,4 +1,4 @@
-"""Phase 2 tests for :class:`SpineDBBackend` cast-on-emit.
+"""Tests for :class:`SpineDBBackend` cast-on-emit.
 
 The Backend gains two optional kwargs (``axis_enums`` + ``contract``)
 on :meth:`entities`, :meth:`parameter_values`, :meth:`parameter_defaults`.
@@ -9,8 +9,8 @@ canonical :class:`pl.Enum` dtypes from
 Vocabulary misses raise :class:`FlexDataIntegrityError` with
 ``(parameter, entity, scenario)`` origin breadcrumbs threaded in.
 
-The Phase-1 ``test_axis_enums`` blocker (scenario-filter session
-binding) means we exercise the cast against an unscoped Backend —
+The scenario-filter session-binding bug (see ``test_axis_enums``)
+means we exercise the cast against an unscoped Backend —
 the cast is a per-frame dtype contract, independent of which
 scenario filter the Backend was opened with.
 
@@ -68,9 +68,8 @@ def axis_enums(
 def test_entities_returns_utf8_when_axis_enums_none(
     backend: SpineDBBackend,
 ) -> None:
-    """Pre-Phase-2 behaviour: when ``axis_enums`` is None (default), the
-    dim columns of :meth:`entities` are Utf8.  This is the back-compat
-    slot for the Phase 4 rollout."""
+    """When ``axis_enums`` is None (default), the dim columns of
+    :meth:`entities` are Utf8."""
     frame = backend.entities(
         classes=("node",),
         header="node",

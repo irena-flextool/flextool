@@ -163,7 +163,7 @@ class StorageViewMapping:
                                             entity_class_name=GROUP_FOLLOW_NODE, entity_byname=byname,
                                             element_name_list=byname))
         node_of = view.state_node_of()
-        # The node that holds each storage's state (the emit route names a built-in storage by it, D16).
+        # The node that holds each storage's state (the emit route names a built-in storage by it).
         for byname in sorted(node_of.items()):
             self._entities.append(_Item(id=("storage_view", STORAGE_STATE_NODE, byname), name="__".join(byname),
                                         entity_class_name=STORAGE_STATE_NODE, entity_byname=byname,

@@ -185,7 +185,7 @@ def test_row_names_give_the_lp_of_period_names(tmp_path_factory):
 def test_year_rows_with_a_realized_branch_run_the_documented_chain(tmp_path_factory):
     """The one-solve form of the year-by-year recipe (stochastics.md "Investing year by year", step 5): rows y1 / y2
     of the 2-D ``realized_periods``, a fan per year with a ``realized: yes`` branch ``real``.  Each split solve
-    fans out and is followed by its realization dispatch (review 256/257).  Hand values (dispatch only, 100 MW
+    fans out and is followed by its realization dispatch (items 256 / 257).  Hand values (dispatch only, 100 MW
     demand, 100 MW wind, gen 10 EUR/MWh, one year represented, no discounting): the stochastic solves as without
     the realized branch (st_y1: 0.25·60 + 0.75·80 = 75 MW of gen, ·10·8760 = 6 570 000; st_y2: 0.25·60 + 0.75·90
     = 82.5 MW, 7 227 000); the realizations read real = 0.3 in p1 (gen 70 MW, 6 132 000) and real = 0.5 in p2
@@ -491,7 +491,7 @@ def test_a_split_solve_name_that_is_a_solve_is_an_error(tmp_path):
 
 def test_two_split_solves_realizing_one_period_is_an_error(tmp_path):
     """A 1-D realized_periods [p1, p2] next to an overlapping invest ladder: inv_p1 (p1, p2) and inv_p2 (p2) would
-    both realize p2 (decision D3: an error, not last-wins)."""
+    both realize p2 (an error, not last-wins)."""
     spec = scm.model_a_ladder("split", {"invest_periods": LOOK_AHEAD["invest_periods"],
                                         "realized_invest_periods": LOOK_AHEAD["realized_invest_periods"]},
                               lists={"realized_periods": ["p1", "p2"]})
@@ -508,7 +508,7 @@ def test_two_rows_of_a_2d_map_realizing_one_period_is_an_error(tmp_path):
 
 
 def test_a_2d_period_timeset_is_an_error(tmp_path):
-    """Decision D4: period_timeset takes one timeset per period (before a 2-D one read the map's diagonal)."""
+    """period_timeset takes one timeset per period (before a 2-D one read the map's diagonal)."""
     spec = scm.model_a("single")
     for row in spec["parameter_values"]:
         if row[:3] == ["solve", "inv", "period_timeset"]:
@@ -517,7 +517,7 @@ def test_a_2d_period_timeset_is_an_error(tmp_path):
 
 
 def test_forecasts_of_no_period_of_a_split_solve_stop_the_run(tmp_path_factory):
-    """Decision D2: forecasts declared at p1 only; the split solve st_p2 has the solve's stochastic_branches but
+    """Forecasts declared at p1 only; the split solve st_p2 has the solve's stochastic_branches but
     none of their periods, so it stops the run as the hand-written st_p2 does, and the message names the 2-D map
     entry and its solve."""
     from flextool.engine.input._solve_state import FlexToolConfigError
@@ -539,7 +539,7 @@ def _fan_periods(sc, solve: str) -> list[str]:
 def test_each_split_solve_keeps_the_fans_of_the_periods_it_realizes(tmp_path):
     """Look-ahead: st_p1 (p1, p2) realizes p1 and keeps the p1 fan; st_p2 keeps the p2 fan.  A split solve that
     realizes a period without a fan takes the fan of its first period that has one (a deterministic first year
-    with a stochastic look-ahead, decision 250 D1)."""
+    with a stochastic look-ahead, item 250)."""
     sc = _config(scm.model_b("split", look_ahead=True), tmp_path / "both")
     assert (_fan_periods(sc, "st_p1"), _fan_periods(sc, "st_p2")) == (["p1"], ["p2"])
     sc = _config(scm.model_b("split", look_ahead=True, fan_periods=("p2",)), tmp_path / "later")
@@ -562,7 +562,7 @@ def test_a_fan_no_split_solve_uses_is_an_error(tmp_path):
 def test_a_fan_of_a_look_ahead_period_no_split_solve_realizes_is_an_error(tmp_path):
     """Forecasts at p1 and p2 and one row (p1) of the 2-D maps over p1 and p2 that realizes p1 only: st_p1 keeps the
     p1 fan, p2 is in its look-ahead but realized by no split solve, so its fan rows are unused.  The advice names
-    the realized lists of a row (review 256/257)."""
+    the realized lists of a row (items 256 / 257)."""
     spec = scm.model_b("split", look_ahead=True)
     for row in spec["parameter_values"]:
         if row[:2] == ["solve", "st"] and row[2] in ("realized_periods", "realized_invest_periods"):

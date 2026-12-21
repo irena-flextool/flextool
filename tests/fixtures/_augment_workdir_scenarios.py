@@ -1,4 +1,4 @@
-"""Stage 4 Phase 3d augmentations.
+"""Augmentations for the disk-only ``work_<scenario>/`` fixtures.
 
 Adds scenarios/alternatives to ``tests/fixtures/tests.json`` and
 ``tests/fixtures/stochastics.json`` so that the remaining disk-only
@@ -38,7 +38,7 @@ All additions are append-only.  Idempotent: re-running is a no-op
 
 Run::
 
-    python tests/fixtures/_augment_phase3d.py
+    python tests/fixtures/_augment_workdir_scenarios.py
 """
 from __future__ import annotations
 
@@ -116,13 +116,13 @@ def _augment_tests_db(db_path: Path) -> None:
     with open_database_mapping(url) as db:
         # Alternatives
         for alt_name, desc in (
-            ("ladder_ann_on", "Phase 3d: enable coal annual price ladder."),
-            ("ladder_cum_on", "Phase 3d: enable coal cumulative price ladder."),
+            ("ladder_ann_on", "Enable coal annual price ladder."),
+            ("ladder_cum_on", "Enable coal cumulative price ladder."),
             ("inflation_2pct",
-                "Phase 3d: override model.social_discount_rate to 0.02 for "
+                "Override model.social_discount_rate to 0.02 for "
                 "test_db_direct_inflation_2pct.py"),
             ("delay_source_coef_on",
-                "Phase 3d: override unit__inputNode."
+                "Override unit__inputNode."
                 "(water_pump, water_source).conversion_flow_coeff from 1.0 to "
                 "2.0 for test_flex_delay_source_coef.py."),
         ):
@@ -249,7 +249,7 @@ def _augment_tests_db(db_path: Path) -> None:
                 rank=rank + 1,
             )
 
-        db.commit_session("Phase 3d augmentations: ladders + inflation_2pct")
+        db.commit_session("Workdir scenario augmentations: ladders + inflation_2pct")
     print(f"augmented {db_path}")
 
 
@@ -259,7 +259,7 @@ def _augment_stochastics_db(db_path: Path) -> None:
         db.add_alternative_item(
             name="no_storage_override",
             description=(
-                "Phase 3d: drain hydro_reservoir storage by setting "
+                "Drain hydro_reservoir storage by setting "
                 "node_type='commodity'."),
         )
         db_val, db_type = to_database("commodity")
@@ -292,7 +292,7 @@ def _augment_stochastics_db(db_path: Path) -> None:
                 rank=rank + 1,
             )
 
-        db.commit_session("Phase 3d augment: no_storage_override")
+        db.commit_session("Workdir scenario augmentation: no_storage_override")
     print(f"augmented {db_path}")
 
 

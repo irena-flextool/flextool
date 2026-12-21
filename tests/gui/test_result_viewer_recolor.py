@@ -439,14 +439,14 @@ def test_display_dispatch_iid_records_last_iid():
     )
     route = types.MethodType(ResultViewer._display_dispatch_iid, stub)
 
-    route("S1", "dispatch_Ireland")           # nodeGroup
-    assert stub._last_dispatch_iid == "dispatch_Ireland"
+    route("S1", "dispatch_north")           # nodeGroup
+    assert stub._last_dispatch_iid == "dispatch_north"
     route("S1", "dispatchnode_n1")            # node
     assert stub._last_dispatch_iid == "dispatchnode_n1"
     # The non-plotting "Ungrouped nodes" container must NOT overwrite it.
     route("S1", "dispatch_Ungrouped nodes")
     assert stub._last_dispatch_iid == "dispatchnode_n1"
-    assert rendered == [("group", "Ireland"), ("node", "n1")]
+    assert rendered == [("group", "north"), ("node", "n1")]
 
 
 def test_trigger_replot_dispatch_falls_back_to_last_iid_when_no_selection():
@@ -480,16 +480,16 @@ def test_trigger_replot_dispatch_falls_back_to_last_iid_when_no_selection():
         )
 
     # Empty selection → falls back to the last rendered dispatch iid.
-    replot = types.MethodType(ResultViewer._trigger_replot, _make((), "dispatch_Ireland"))
+    replot = types.MethodType(ResultViewer._trigger_replot, _make((), "dispatch_north"))
     replot()
-    assert calls == [("S1", "dispatch_Ireland")]
+    assert calls == [("S1", "dispatch_north")]
 
     # Live selection present → uses it (preferred over the fallback).
     calls.clear()
     replot = types.MethodType(
-        ResultViewer._trigger_replot, _make(("dispatch_Cyprus",), "dispatch_Ireland"))
+        ResultViewer._trigger_replot, _make(("dispatch_south",), "dispatch_north"))
     replot()
-    assert calls == [("S1", "dispatch_Cyprus")]
+    assert calls == [("S1", "dispatch_south")]
 
     # No selection and no last iid → clean no-op (no crash).
     calls.clear()

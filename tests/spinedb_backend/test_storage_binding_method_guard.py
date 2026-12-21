@@ -1,4 +1,4 @@
-"""Phase 1 ingestion guard for ``node.storage_binding_method``.
+"""Ingestion guard for ``node.storage_binding_method``.
 
 The 2026-04 list-valued design (now being reverted) silently flattened
 array-typed ``storage_binding_method`` values into one row per array

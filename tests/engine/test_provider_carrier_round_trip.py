@@ -1,6 +1,6 @@
-"""Phase 3 — Provider carrier round-trip tests.
+"""Provider carrier round-trip tests.
 
-After Phase 3 migration, ``SolveContext`` consumes its per-solve
+``SolveContext`` consumes its per-solve
 preprocessing carriers directly from the :class:`FlexDataProvider`
 instead of re-reading the writer-produced CSVs.  This module verifies:
 
@@ -229,7 +229,7 @@ def test_solve_context_lazy_property_uses_provider(tmp_path):
 
 def test_solve_context_missing_carrier_raises(tmp_path):
     """Provider-supplied SolveContext raises when the requested carrier
-    is absent (Phase 3 strict semantics — no silent disk fallback)."""
+    is absent (strict semantics — no silent disk fallback)."""
     provider = FlexDataProvider()
     # Seed period_in_use but NOT period__branch.
     _seed(

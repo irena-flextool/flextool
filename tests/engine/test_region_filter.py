@@ -111,7 +111,7 @@ class TestLH2RegionA:
         assert virtual_export.in_region_node == "lh2_A"
         assert virtual_import.in_region_node == "lh2_A"
         # Half-flow virtual connections present in pss_dt (computed on
-        # demand via the helper — see Phase E.3).
+        # demand via the helper).
         assert compute_pss_dt(sA.data).filter(
             pl.col("p") == virtual_export.virtual_p
         ).height == 168  # 168 timesteps in fixture
@@ -341,7 +341,7 @@ def _utf8_pss(data, *rows: tuple[str, str, str]) -> pl.DataFrame:
 
 class TestGroupFeaturesOverRegions:
     """A requirement or limit over members of two regions is refused before any solve: each region subproblem would
-    hold the whole requirement, cap or tier quantity over its own members (decision D5).  ``coal_A``, ``coal_B``
+    hold the whole requirement, cap or tier quantity over its own members.  ``coal_A``, ``coal_B``
     and ``coal_C`` take coal from ``coal_market``, a commodity node of no region; ``daily_group`` has the h2 / lh2
     nodes of all three regions."""
 

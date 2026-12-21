@@ -1,4 +1,4 @@
-"""The worker thread of one chat tab (P2-D2, §5): everything that may wait — settings, key, data notice, probe,
+"""The worker thread of one chat tab: everything that may wait — settings, key, data notice, probe,
 model requests, tool calls, the conversation store — runs here, never on the Tk thread.
 
 The tab talks to its :class:`AssistantWorker` only through jobs (:meth:`AssistantWorker.submit`) and reads what
@@ -28,7 +28,7 @@ and ``TurnRefused`` with the reason; nothing changed.  ``TurnJob.seed`` is the s
 starts with (hidden: the window shows only the question typed).  A question asked again as it was
 (``TurnJob.again``) is taken from the chat (:func:`~flextool.assistant.session.question_text`, without the seed,
 which the session puts back), never from the window's text, so the seed is never sent twice.  A question asked
-again keeps the chat's own model, also from question 1 (review decision D7): the chat is prepared from what it was
+again keeps the chat's own model, also from question 1: the chat is prepared from what it was
 held with before its questions were deleted.
 
 Steps 2–5 run again only after :class:`SettingsChanged` and only when what the settings give changed, so a change
@@ -39,7 +39,7 @@ the probe from the facts last found for it and then from the probe's; the conver
 level.  :class:`Idle` follows every question (also a refused or
 failed one); ``busy`` is set from :meth:`AssistantWorker.submit` until then.
 
-The worker owns what the chat's header shows (G17-D1): only its :class:`RouteShown` sets it — at each prepare, at
+The worker owns what the chat's header shows: only its :class:`RouteShown` sets it — at each prepare, at
 an open, and after :class:`SettingsChanged` (at once, or after a question that waits for the data notice, which
 still goes with the route it was prepared for).
 
@@ -115,7 +115,7 @@ class Shutdown:
     pass
 
 
-# --- events (worker → Tk thread), besides every P1 event of the session --------------------------------------------
+# --- events (worker → Tk thread), besides every event of the session --------------------------------------------
 @dataclass(frozen=True)
 class Prepared:
     """The provider, model, level and route a chat goes with (the payload of :class:`RouteShown`); *route* is
@@ -133,7 +133,7 @@ class Prepared:
 
 @dataclass(frozen=True)
 class RouteShown:
-    """What the chat's header shows (G17-D1): the route the worker uses for the tab's current or next question.
+    """What the chat's header shows: the route the worker uses for the tab's current or next question.
     ``None`` means the next question takes the saved settings (a chat without an answer).  Always posted with the
     job id ``None``: the header follows the worker, never the job the tab is watching."""
 
@@ -501,7 +501,7 @@ class AssistantWorker:
     # --- the conversation -------------------------------------------------------------------------------------
     def _store_open(self) -> Store:
         """The store, after the project hooks queued so far (a project rename or deletion moving or deleting its
-        chats, review G18 M2): this chat's reads and writes come after them."""
+        chats): this chat's reads and writes come after them."""
         from flextool.gui.project_utils import wait_project_hooks
 
         wait_project_hooks()
@@ -593,7 +593,7 @@ class AssistantWorker:
             link = self._link
             if link is None or self._dirty:
                 # Cleared before the setup, so a settings change while this question waits for the data notice
-                # is not lost (G17 critique B1); a question refused here prepares again next time.
+                # is not lost; a question refused here prepares again next time.
                 self._dirty = False
                 try:
                     setup = self._setup(job)
@@ -874,8 +874,8 @@ class AssistantWorker:
         from flextool.assistant import budget
 
         free = budget.free_tier_on(setup.preset.id, conn.model, setup.settings.free_tier)
-        # The free plan sends one request at a time (P3 §4.6): this chat's own limit, so another chat's prepare
-        # cannot lift it (review G18, C7-m4); the setting stays the gate's ``parallel``.
+        # The free plan sends one request at a time: this chat's own limit, so another chat's prepare
+        # cannot lift it; the setting stays the gate's ``parallel``.
         gated = GatedBackend(backend, self.gate, ledger_key(setup.preset.id, setup.base_url,
                                                              forwarded_to=route.forwarded_to), label=route.label,
                              limit=1 if free else None)
@@ -949,7 +949,7 @@ def _level_source(tier, stored: str | None) -> str:
 
 def _level_before_probe(preset: Preset, base_url: str, model: str, stored: str | None, route: Route,
                         facts: ModelFacts | None) -> tuple[str, str]:
-    """The level before the probe (P3 §3.3): from *facts*, the facts FlexTool last found for the model
+    """The level before the probe: from *facts*, the facts FlexTool last found for the model
     (:func:`~flextool.assistant.probes.cached_facts`, a file read the caller makes off the Tk thread), else the
     name; a stored level above the allowed ones is lowered (the probe's facts decide again).  No I/O."""
     from flextool.assistant import tiers

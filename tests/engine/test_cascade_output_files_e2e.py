@@ -1,6 +1,6 @@
-"""Phase H — end-to-end verification of the cascade I/O migration.
+"""End-to-end verification of the cascade's output files.
 
-The migration's terminal phase: a default-mode cascade run produces
+A default-mode cascade run produces
 
   * ``output_raw/v_*.parquet`` (raw LP-variable trail)
   * ``output_processed/*`` (per ``--write-methods``)
@@ -25,14 +25,11 @@ exercise the cascade THREE ways and inspect the on-disk bundle:
   Asserts:
     - ``output_raw/`` contains ``v_*.parquet`` (>= 1).
     - ``solve_data/`` either does not exist OR contains only files
-      listed in ``_DOCUMENTED_OUT_OF_SCOPE`` (out-of-scope writers
-      retained by earlier Phase E-d / E-e dispatches).
+      listed in ``_DOCUMENTED_OUT_OF_SCOPE`` (out-of-scope writers).
     - ``cross_solve/`` does not exist OR contains no ``*.csv`` (the
-      cross-solve carriers ride in ``state.cross_solve_carriers`` per
-      Phase E-d).
-    - ``input/`` may exist with CSVs — the legacy ``write_input`` direct
-      ``csv.writer`` writes were NOT gated in Phase E (out-of-scope as
-      noted in commit ``09f3b363`` Phase E-c notes).
+      cross-solve carriers ride in ``state.cross_solve_carriers``).
+    - ``input/`` may exist with CSVs — the direct ``csv.writer`` writes
+      of the input bundle are not gated (out of scope).
     - ``write_manifest`` produces ``manifest.json`` with the documented
       schema (version "1", ``generated_at`` ISO 8601, ``files`` list);
       every ``files[i].exists`` true entry maps to a real file under
@@ -46,20 +43,17 @@ exercise the cascade THREE ways and inspect the on-disk bundle:
   within ``rel_tol=1e-6``.
 
 * **legacy mode** — i.e. a disk-only orchestration path that bypasses
-  the in-memory cascade.  Phase E retired this entry point; there is no
+  the in-memory cascade.  This entry point is retired; there is no
   longer a separate ``run_disk_only`` orchestration.  The test
   documents this with a ``pytest.skip``.
 
 The multi-roll fixture under ``the in-memory cascade`` is currently
-broken (Phase H surfaced the regression: ``flex_data/_load_topology.py::_load_process_topology``
+broken: ``flex_data/_load_topology.py::_load_process_topology``
 calls ``_read_unitsize`` and ~30 other helpers
 that use ``if not path.exists(): return None`` — these are NOT
-seed-aware loaders, only the writer-side ``_emit_*`` modules were
-seed-wired in Phase E-e).  The multi-roll csv-dump-mode case still
-passes; we keep that gate.  Lifting the loader-side reads onto the seed
-funnel is tracked as a follow-up — out of Phase H scope per the task
-constraint "DON'T change production code unless precise fix".  The
-single-roll csv-disabled case (work_base) DOES pass and exercises the
+seed-aware loaders, only the writer-side ``_emit_*`` modules are
+seed-wired.  The multi-roll csv-dump-mode case still passes; we keep
+that gate.  The single-roll csv-disabled case (work_base) DOES pass and exercises the
 end-to-end contract; that's where the default-mode invariants are
 verified.
 
@@ -94,25 +88,23 @@ pytestmark = pytest.mark.solver
 # ---------------------------------------------------------------------------
 # Documented out-of-scope writers — basenames that still emit to
 # ``solve_data/`` under ``the in-memory cascade`` because their writer
-# path was deliberately NOT gated by Phase E-c / E-d (out-of-scope or
-# post-solve-overwritten basenames).
+# path is deliberately NOT gated (out-of-scope or post-solve-overwritten
+# basenames).
 # ---------------------------------------------------------------------------
 #
-# The lists below mirror ``test_phase_e_c_default_no_csvs.py``'s
-# ``post_solve_allowed`` set plus the not-managed legacy preprocessing
-# files (``pdt_*``, ``pbt_*``, ``pt_*``, ``block_*`` written by
+# The lists below hold the post-solve writers plus the not-managed legacy
+# preprocessing files (``pdt_*``, ``pbt_*``, ``pt_*``, ``block_*`` written by
 # legacy ``flextoolrunner.preprocessing/*`` — Tier-4-retired) — these run outside the
 # accumulator and emit CSVs even when emission is "disabled".
 #
-# This whitelist is the explicit Phase H scope boundary: tightening it
-# (forcing more writers under the gate) is a follow-up dispatch.
+# This whitelist is the explicit scope boundary: tightening it forces more
+# writers under the gate.
 
 _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
     # Post-solve writers (output_for_solve + handoff_writers) — emit
     # even when the per-iter scope is gated; per-iter accumulator
     # already captured them but the post-solve overwrite path lands
-    # them on disk.  See test_phase_e_c::test_phase_e_d_universal_csv_free_run
-    # for the same whitelist.
+    # them on disk.
     "p_entity_invested.csv",
     "p_entity_divested.csv",
     "p_entity_period_invested_capacity.csv",
@@ -124,8 +116,8 @@ _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
     "ladder_cum_realized_mwh.csv",
     "scale_the_objective.csv",
     "timestep_weight.csv",
-    # Legacy preprocessing emitters (preprocessing/*.py — Φ.2 / Δ.x
-    # writers running outside the accumulator surface).  These are
+    # Legacy preprocessing emitters (preprocessing/*.py — writers
+    # running outside the accumulator surface).  These are
     # block / pbt / pdt / pt families plus the timeline_matching_map
     # carrier — none of them are seed-fed.
     "block_period_time_last.csv",
@@ -155,19 +147,18 @@ _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
     "timeline_matching_map.csv",
     "timings.csv",
     "uptime_lookback.csv",
-    # Reserve / chain-cumulative carriers (test_phase_e_c notes them
-    # as still landing on disk under csv-free mode for some fixtures).
+    # Reserve / chain-cumulative carriers (still landing on disk under
+    # csv-free mode for some fixtures).
     "ed_history.csv",
 })
 
-# ``input/`` is entirely out-of-scope for Phase E gating — the legacy
+# ``input/`` is entirely out of scope for the gate — the legacy
 # ``flextool.engine.preprocess._input_writer.write_workdir_inputs``
 # keeps writing the 132-CSV input bundle via direct ``csv.writer``
 # calls (this replaces the Tier-4-retired
-# ``flextoolrunner.input_writer.write_input``).  Phase E-c
-# commit notes call this out explicitly; the gate was applied only to
-# the ``engine/_emit_*.py`` thin-wrapper writers.  Phase H test
-# tolerates files in ``input/``; tightening is a follow-up.
+# ``flextoolrunner.input_writer.write_input``).  The gate
+# applies only to the ``engine/_emit_*.py`` thin-wrapper writers; this
+# module tolerates files in ``input/``.
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +169,7 @@ _DOCUMENTED_OUT_OF_SCOPE_SOLVE_DATA: frozenset[str] = frozenset({
 _SCEN_SINGLE_ROLL = "base"
 # 2-sub-solve fixture; fast (~3 s).  The csv-emission-disabled path on
 # multi-roll currently fails on the loader-side ``_read_unitsize``
-# family (Phase E left those readers disk-bound).
+# family (those readers are disk-bound).
 # We exercise csv-dump-mode for multi-roll and document the disabled-
 # mode gap.
 _SCEN_MULTI_ROLL = "5weeks_invest_fullYear_dispatch_coal_wind"
@@ -283,9 +274,9 @@ def _assert_no_unexpected_solve_data_csvs(work: Path,
                                           whitelist: frozenset[str]) -> None:
     """Solve_data/ may contain only documented out-of-scope basenames.
 
-    Any other ``.csv`` in ``solve_data/`` is a regression — Phase E's
+    Any other ``.csv`` in ``solve_data/`` is a regression — the
     writer-port gate failed to cover that producer.  Failure prints the
-    unexpected set so the next dispatch knows which writer to lift.
+    unexpected set so it is clear which writer to lift.
     """
     sd = work / "solve_data"
     if not sd.is_dir():
@@ -293,7 +284,7 @@ def _assert_no_unexpected_solve_data_csvs(work: Path,
     on_disk = {p.name for p in sd.glob("*.csv")}
     unexpected = on_disk - whitelist
     assert not unexpected, (
-        f"Phase H default-mode regression: solve_data/ contains "
+        f"Default-mode regression: solve_data/ contains "
         f"unexpected CSVs not in the documented out-of-scope "
         f"whitelist.  Unexpected files: {sorted(unexpected)}.  "
         f"Either gate the producing writer (preferred) or add the "
@@ -303,8 +294,8 @@ def _assert_no_unexpected_solve_data_csvs(work: Path,
 
 
 def _assert_no_cross_solve_csvs(work: Path) -> None:
-    """The cross-solve carriers ride in ``state.cross_solve_carriers``
-    (Phase E-d); the on-disk ``cross_solve/`` directory should not be
+    """The cross-solve carriers ride in ``state.cross_solve_carriers``;
+    the on-disk ``cross_solve/`` directory should not be
     created at all under default mode, or if created, it should not
     contain any ``.csv`` files."""
     cs = work / "cross_solve"
@@ -312,9 +303,9 @@ def _assert_no_cross_solve_csvs(work: Path) -> None:
         return
     csvs = sorted(p.name for p in cs.glob("*.csv"))
     assert not csvs, (
-        f"Phase H default-mode regression: cross_solve/ contains CSVs "
-        f"under the in-memory cascade — Phase E-d migrated the cross-"
-        f"solve carriers to in-memory state.cross_solve_carriers.  "
+        f"Default-mode regression: cross_solve/ contains CSVs "
+        f"under the in-memory cascade — the cross-solve carriers "
+        f"belong in in-memory state.cross_solve_carriers.  "
         f"Unexpected files: {csvs}"
     )
 
@@ -334,8 +325,8 @@ def _output_raw_parquets(work: Path) -> list[Path]:
 def test_default_mode_work_base_clean_bundle(tmp_path: Path, scenario_workdir) -> None:
     """Default mode on ``work_base`` produces a clean output bundle:
 
-    * No unexpected CSVs in ``solve_data/`` / ``cross_solve/`` (Phase
-      E gate honoured; the documented out-of-scope set is allowed).
+    * No unexpected CSVs in ``solve_data/`` / ``cross_solve/`` (the
+      emission gate honoured; the documented out-of-scope set is allowed).
     * ``output_raw/v_*.parquet`` exists.
     * ``manifest.json`` schema correct; raw entries map to real files.
     """
@@ -411,7 +402,7 @@ def test_csv_dump_mode_work_base_emits_legacy_csvs(tmp_path: Path, scenario_work
 
 def test_objective_parity_default_vs_csv_dump(tmp_path: Path, scenario_workdir) -> None:
     """The default (gate-on) and csv-dump (gate-off) cascade must
-    produce the same final objective — this is the Phase E-e parity
+    produce the same final objective — this is the default-vs-dump parity
     gate, asserted directly at the cascade-end on ``work_base``."""
     db = scenario_workdir(_SCEN_SINGLE_ROLL) / "tests.sqlite"
 
@@ -429,7 +420,7 @@ def test_objective_parity_default_vs_csv_dump(tmp_path: Path, scenario_workdir) 
 
     assert math.isclose(obj_default, obj_dump, rel_tol=1e-6), (
         f"default-mode objective {obj_default} does not match csv-dump "
-        f"mode {obj_dump} within rel_tol=1e-6.  Phase E-e parity gate "
+        f"mode {obj_dump} within rel_tol=1e-6.  Default-vs-dump parity gate "
         f"broken."
     )
 
@@ -471,13 +462,13 @@ def test_csv_dump_mode_multi_roll_cascade(tmp_path: Path, scenario_workdir) -> N
 
 
 def test_legacy_disk_only_mode_skipped() -> None:
-    """Phase E retired the disk-only orchestration path.  The CLI now
+    """The disk-only orchestration path is retired.  The CLI
     routes through ``run_chain_from_db`` exclusively; ``--csv-dump``
     only toggles emission of cascade-internal CSVs, NOT a different
     orchestration entry point.  This test documents the deprecation."""
     pytest.skip(
-        "Legacy disk-only orchestration retired in Phase E (commit "
-        "09f3b363).  All cascade dispatches now go through "
+        "Legacy disk-only orchestration is retired.  All cascade "
+        "dispatches go through "
         "run_chain_from_db; --csv-dump only flips the writer-port "
         "_write helpers' disk emission gate."
     )

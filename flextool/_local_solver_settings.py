@@ -1,4 +1,4 @@
-"""Solver settings of this computer, never of a project or database (item 240 B1, B2, B3).
+"""Solver settings of this computer, never of a project or database (item 240).
 
 ``<user config folder>/solver_settings.json`` (:func:`flextool.user_dirs.user_config_dir`, ``"format": 1``) holds:
 
@@ -6,7 +6,7 @@
   list of the solver's parameters (:mod:`flextool.engine.solve._solver_catalogue`) are taken from input databases.
   Off by default.  ``FLEXTOOL_ALLOW_UNLISTED_SOLVER_PARAMETERS`` = ``1`` / ``0`` (also ``true`` / ``false``,
   ``yes`` / ``no``) wins over the file.
-- ``trusted_workspaces`` (a list of folders): the workspaces and GUI projects this computer set up (B3).  A
+- ``trusted_workspaces`` (a list of folders): the workspaces and GUI projects this computer set up.  A
   ``solver_config/`` folder that a run finds on its own (next to the input database, in the project or workspace
   of a project database, in the Spine Toolbox project folder, in the current folder, or the FlexTool window's
   project and workspace) has its option files trusted (file paths, server settings) only when the folder it is
@@ -22,7 +22,7 @@
   and a file changed since is trusted only when this account wrote it and no other account can change it
   (:class:`FolderTrust`, review b2b3 M1).  Entries must be full paths (L1).
 - ``wrappers`` (``{"cplex": ["/usr/local/bin/lic_hold", "--queue", "opt"], ...}``): a program that starts in
-  front of a commercial solver's program (B2), for example to hold a floating licence or to lower the solver's
+  front of a commercial solver's program, for example to hold a floating licence or to lower the solver's
   priority.  ``FLEXTOOL_SOLVER_WRAPPER_<SOLVER>`` wins over the file: a JSON list, or one program path (never
   split); empty or ``[]`` means no wrapper.  :func:`check_wrapper` holds the rules.
 
@@ -207,7 +207,7 @@ def update_settings_file(change: Callable[[dict], None], path: Path | None = Non
         raise LocalSolverSettingsError(f"FlexTool cannot write its solver settings file {path} ({exc}).") from exc
 
 
-# --- workspaces this computer set up (B3) --------------------------------------------------------------------
+# --- workspaces this computer set up -------------------------------------------------------------------------
 #
 # An entry is ``{"path": <workspace_key>, "id": [st_dev, st_ino] | null, "files": {"<solver>.opt": sha256}}``:
 # the folder's path, the identity of the folder that was trusted at that path (review b2b3 M1: a folder put at
@@ -748,7 +748,7 @@ def apply_settings(
             _put_entry(data, folder, entry)
 
 
-# --- solver wrapper (B2) -----------------------------------------------------------------------------------------
+# --- solver wrapper ----------------------------------------------------------------------------------------------
 
 
 def wrapper_env_name(solver: str) -> str:
@@ -770,8 +770,7 @@ class SolverWrapper:
 
     def shown(self) -> str:
         """How the run log shows the wrapper: the program and the number of its arguments, never the arguments
-        (review b2b3 L3, a change of D7: the AI assistant can send the run log to its provider, and an argument
-        can be a licence token).  The full list is in the run record only (:meth:`record`), which stays on this
+        (the AI assistant can send the run log to its provider, and an argument can be a licence token).  The full list is in the run record only (:meth:`record`), which stays on this
         computer and is scrubbed to the same form when a project is exported."""
         count = len(self.argv) - 1
         return f"{self.program} with {count} argument{'' if count == 1 else 's'}"

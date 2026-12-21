@@ -1,4 +1,4 @@
-"""Benders Phase-0 ground-truth fixture tests.
+"""Benders ground-truth fixture tests.
 
 Exercises the ``lh2_three_region_trade_invest`` sibling fixture, re-tuned
 (``db_fixture="lh2_trade_invest_retuned"``, see ``tests/conftest.py``) — a 2-day
@@ -8,21 +8,19 @@ on a deterministic 100/50/0 availability profile; region C is a
 demand-heavy import sink (its local wind zeroed, coal capped) so the LP
 strictly prefers to build pipes A→B→C and ship A's free-wind LH2 to C.
 
-These tests pin the ground truth the brief requires:
+These tests pin the ground truth:
 
 * MONOLITH (``build_flextool`` + ``.solve()``): both pipes invested,
   A→B→C trade flow strictly positive, region-C LH2 up-slack ≈ 0.
 
 The re-tune (region A: wind 1 500 MW, electrolyser 1 000 MW, liquefier
-800 MW) is needed since c15b: every electrolyser hour now consumes
+800 MW) is needed: every electrolyser hour now consumes
 electricity (the daily h2_* / lh2_* nodes sum their hourly flows), so the
 base fixture's region A cannot ship LH2 on to C and builds pipe_AB only.
 
 The MONOLITH is the ground-truth optimum ``M`` that Benders must recover
-(see ``test_benders_phase2_loop.py``).  The historical contrast — the old
-subgradient Lagrangian collapsing trade to autarky ABOVE ``M`` — is no
-longer asserted here: the subgradient driver was deleted in Phase 4
-Chunk C.
+(see ``test_benders_hand_master_loop.py``).  The subgradient Lagrangian driver,
+which collapsed trade to autarky ABOVE ``M``, no longer exists.
 
 See ``specs/benders_option_c.md`` and
 ``specs/benders_option_c_fixture_recipe.md``.

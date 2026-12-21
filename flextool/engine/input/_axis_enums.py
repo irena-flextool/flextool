@@ -1,13 +1,9 @@
 """Canonical axis :class:`pl.Enum` dtypes for FlexData dimension columns.
 
-Phase 2 of the ``pl.Enum`` dtype refactor (see
-``specs/enum_dtype_refactor_handoff.md``).  This module is pure — no
-side effects on import, no globals mutated, no string-cache enablement.
+This module is pure — no side effects on import, no globals mutated,
+no string-cache enablement.
 
-The vocabulary builder (`build_axis_enums`) was Path-A of the original
-refactor plan and never landed any live callers; it has been removed
-along with the workdir-CSV vocabulary seed helpers.  The remaining
-public surface — :func:`cast_frame_axes` / :func:`cast_value_axes` /
+The public surface — :func:`cast_frame_axes` / :func:`cast_value_axes` /
 :func:`cast_flexdata_axes` / :func:`schema_dtype` / :func:`cast_dim` /
 :func:`empty_like` / :func:`align_join_dtypes` — operates on an
 ``enums`` dict supplied by the caller (when it is `{}` the casters
@@ -99,9 +95,9 @@ _AXIS_SYNONYMS: dict[str, str] = {
     # axis.  See schemas/flextool_axis_contract.json mixed_vocab_columns.
     "source": "e",
     "sink": "e",
-    # Renamed-axis short forms surfaced during Phase 1's column-letter
-    # de-collision work (see schemas/flextool_axis_contract.json
-    # _review_notes.c_collision / b_collision).
+    # Renamed-axis short forms from the column-letter de-collision (see
+    # schemas/flextool_axis_contract.json _review_notes.c_collision /
+    # b_collision).
     "cn": "constraint",
     "bk": "block",
     # Branch column synonym (per contract: branch.column_synonyms = ["b"]).
@@ -120,8 +116,8 @@ _AXIS_SYNONYMS: dict[str, str] = {
     "b_f": "block",
     # Period history column — holds period tokens (subset of d).
     "d_h": "d",
-    # Scenario-lineage pair column (``dd_same_scenario``, recourse plan
-    # §6b Slice A) — holds period tokens (subset of d).
+    # Scenario-lineage pair column (``dd_same_scenario``) — holds period
+    # tokens (subset of d).
     "d_other": "d",
     # ``d_first`` — column holding period tokens of "first" periods
     # (a solve's first period).  Subset of d.
@@ -226,9 +222,8 @@ def cast_frame_axes(
         The mapping returned by :func:`build_axis_enums`.
     strict
         If ``False`` (default), unknown values silently become null
-        on cast — useful during the Phase 3 rollout so a missing
-        vocabulary entry surfaces as nulls rather than an exception.
-        Flip to ``True`` once the loader cascade is clean.
+        on cast, so a missing vocabulary entry surfaces as nulls
+        rather than an exception.
     skip_columns
         Column names to leave completely untouched even when their
         (synonym-resolved) axis is present in ``enums``.  Used for

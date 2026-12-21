@@ -20,8 +20,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
                           *,
                           provider: "object | None" = None) -> None:
     """Apply the DB-direct construction passes to ``flex_data`` in
-    place.  Δ.3 consolidates the previous 9-wrapper override chain into
-    a single linear sequence; each ``apply_*`` callee mutates
+    place, as a single linear sequence; each ``apply_*`` callee mutates
     ``flex_data`` directly via setattr (no dict round-trip).
 
     Pass order (preserved from the legacy chain — each pass may depend
@@ -36,7 +35,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
       8. Derived F — lifetime cascade + handoff state + full inflation.
       9. Derived G — commodity ladder, reserves, delay, multi-branch.
 
-    Δ.12a — when *ctx* is supplied, helpers may consume the typed
+    When *ctx* is supplied, helpers may consume the typed
     in-memory state (``ctx.solve_name``, ``ctx.realized_periods``, …)
     instead of re-reading the provider frames.  The ctx is built by
     :func:`load_flextool` from the provider before this function runs.
@@ -93,12 +92,12 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
             print(f"  input pass {label}: {elapsed:.3f}s")
 
     # Pass 1a-2: source-only Params (they do not read the workdir).
-    # Δ.28 — pass 1 splits into 1a (dt-independent) and 1b (dt-dependent).
+    # Pass 1 splits into 1a (dt-independent) and 1b (dt-dependent).
     # Pass 1b runs after ``apply_derived_a`` populates ``flex_data.dt``
     # so scalar / 1d_map[period] / 1d_map[time] values authored on the
     # source can broadcast across the active solve's (d, t) axis.  See
     # ``_direct.apply_direct_params_a/b`` docstrings for the
-    # full Δ.28 rationale.
+    # full rationale.
     _loadflex_prof("apply_db_overrides:pass_direct_params_a")
     _timed("1a direct_params_a", _dp.apply_direct_params_a, db_reader, flex_data)
     _loadflex_prof("apply_db_overrides:pass_projection_params")
@@ -106,7 +105,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
 
     # Pass 3-9: workdir-aware Params (the workdir was resolved at entry).
 
-    # Δ.18 — synthetic per-sub-solve detection.  When the workdir's
+    # Synthetic per-sub-solve detection.  When the workdir's
     # ``solve_data/solve_current.csv`` names a solve that doesn't exist
     # in Spine (e.g. nested-multi-invest fixtures whose orchestrator emits
     # per-period sub-solve names like ``invest_5weeks_p2020`` that are
@@ -122,7 +121,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
     # profiles are read DB-direct —, PENALTY-1, DELAY-1, CAPCOEF-1, INFLOW-1,
     # NA-1 with the scenario-lineage frames and the branch weights, MINTIME-1) replace their CSV seeds.
     #
-    # Δ.19 — for the synthetic ``<base>_<anchor>`` shape we additionally
+    # For the synthetic ``<base>_<anchor>`` shape we additionally
     # produce the 8 invest-set frames from ``<base>``'s Spine entries
     # filtered to the anchor's period subset (see
     # :func:`_derived._periods._resolve_synthetic_solve` and
@@ -154,7 +153,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
                 f"Nested sub-solve '{active_solve}' has an invest_solve_branching_method whose investments branch "
                 "(investments_after_reveal_period or investments_at_reveal_period), which a nested solve does not "
                 "support: make it a top-level solve, or use operations_only.")
-        # Δ.28 — synthetic solve: apply_derived_a is skipped, but in the
+        # Synthetic solve: apply_derived_a is skipped, but in the
         # slow path ``flex_data.dt`` is already populated from CSV (see
         # ``_load_time``).  Run pass 1b so broadcast-needing Direct
         # Params still apply against the CSV-loaded dt.
@@ -170,8 +169,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # feature).  Both producers are solve-agnostic
         # (no ``active_solve`` filter), so calling them on the synthetic
         # path is safe and mirrors what ``apply_derived_d`` / ``apply_derived_g``
-        # do on the non-synthetic path.  See
-        # ``specs/model_bugs.md::RESERVE-1`` for the full diagnosis.
+        # do on the non-synthetic path.
         def _wire_reserve_for_synthetic_solve():
             flex_data.process_reserve_upDown_node_active = (
                 _drv.process_reserve_upDown_node_active_from_source(db_reader))
@@ -182,8 +180,8 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
 
         # SECTION-1 — same class of gap as RESERVE-1.  The synthetic-solve
         # early-return skips passes 3-10, so ``apply_derived_c``'s
-        # ``p_section`` producer never runs.  After the Δ.12-drop deleted
-        # the ``pdtProcess_section.csv`` loader seed (see ``_load_online``),
+        # ``p_section`` producer never runs.  There is no
+        # ``pdtProcess_section.csv`` loader seed (see ``_load_online``):
         # ``apply_derived_c`` is the SOLE producer of ``flex_data.p_section``
         # — so on a rolling sub-solve the CSV-seeded ``process_min_load_eff``
         # (Projection Params, pass 2) stays populated while ``p_section`` is
@@ -192,9 +190,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # (``model/core/`` online cost / flow) and the section cost output are
         # silently dropped because both gate on ``p_section is not None``.
         # ``p_section_from_source`` is solve-agnostic (no ``active_solve``
-        # filter), so calling it here mirrors ``apply_derived_c`` exactly
-        # (``_derived`` §3.8.1 wiring).  See
-        # ``specs/model_bugs.md::SECTION-1``.
+        # filter), so calling it here mirrors ``apply_derived_c`` exactly.
         def _wire_section_for_synthetic_solve():
             dt = getattr(flex_data, "dt", None)
             if dt is None or dt.height == 0:
@@ -212,8 +208,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # ``apply_derived_b``'s ``p_min_load`` producer never runs.  After
         # this fix moved ``p_min_load`` out of pass 1a (``apply_direct_params_a``)
         # into ``apply_derived_b`` (so a Map min_load becomes a shape-correct
-        # (p, d, t) Param instead of a summed (p,) scalar — see
-        # ``specs/fix_map_reading.md`` §5), a rolling / synthetic sub-solve
+        # (p, d, t) Param instead of a summed (p,) scalar), a rolling / synthetic sub-solve
         # would leave ``p_min_load`` ``None``, and the minFlow_minload floor of
         # every unit with min_load > 0 would fail ``model/core/``'s
         # ``_check(MIN_LOAD)`` on the synthetic path.
@@ -274,7 +269,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # uncapped edges and the indirect input-arc limits.  The three
         # producers are solve-agnostic; ``p_flow_upper`` (apply_derived_d)
         # comes from the same producer, over this sub-solve's own capacity
-        # frames and cohorts (D16).  Runs after the section wiring because
+        # frames and cohorts.  Runs after the section wiring because
         # the input-arc limit reads ``p_section``.
         _loadflex_prof("apply_db_overrides:pass_synthetic_arc_capacity")
         _timed("c.synth arc capacity", _drv.wire_arc_capacity_params,
@@ -295,8 +290,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
         # non-synthetic path.  Without it ``_group_slack._eq_non_sync`` (RHS ``exo_demand``
         # / LHS ``p_positive_inflow`` terms gate on these being non-None) and
         # ``_eq_capacity_margin`` (``pdtNodeInflow_per_step``) silently drop the
-        # demand budget — VRE pins to 0 and coal backfills.  See
-        # ``specs/model_bugs.md::INFLOW-1``.
+        # demand budget — VRE pins to 0 and coal backfills.
         def _wire_inflow_split_for_synthetic_solve():
             inflow_real = _drv.real_inflow(getattr(flex_data, "p_inflow", None),
                                            getattr(flex_data, "p_inflow_unmargined", None))
@@ -422,7 +416,7 @@ def _apply_db_overrides(flex_data: "FlexData", db_reader: "InputSource",
     _loadflex_prof("apply_db_overrides:pass_derived_a")
     _timed("3  derived_a", _drv.apply_derived_a, flex_data, db_reader, workdir_path, ctx=ctx, provider=provider)
 
-    # Δ.28 — pass 1b: broadcast-needing Direct Params now have
+    # Pass 1b: broadcast-needing Direct Params now have
     # ``flex_data.dt`` populated by ``apply_derived_a`` step 1.  The
     # broadcast helpers (``broadcast_to_period_time`` /
     # ``broadcast_to_period``) require non-empty ``period_filter``

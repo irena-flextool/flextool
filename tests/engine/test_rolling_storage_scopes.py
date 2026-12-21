@@ -202,7 +202,7 @@ def test_aligned_period_rolls_unchanged(tmp_path):
 
 
 def test_timeblock_in_rolling_is_within_period(tmp_path, coded_log):
-    """Owner decision (Phase 5): a rolling solve uses bind_within_timeblock as bind_within_period (each period of a
+    """A rolling solve uses bind_within_timeblock as bind_within_period (each period of a
     rolling solve is one continuous timeblock).  The same model with the two methods gives, roll by roll, the same
     storage_roll_end rows, the same anchor / close bounds and the same objective; one printed line names the
     conversion."""
@@ -250,7 +250,7 @@ def test_timeblock_upper_solve_keeps_its_cycle_above_rolling(tmp_path):
 
 
 def test_rolling_over_sampled_timeblocks_is_an_error(tmp_path):
-    """Owner decision (Phase 5): a rolling solve over a timeline with gaps (two sampled blocks t01-t06 and t09-t14
+    """A rolling solve over a timeline with gaps (two sampled blocks t01-t06 and t09-t14
     in one period) is a configuration error, whatever the storage method."""
     from flextool.engine.input._solve_state import FlexToolConfigError
 

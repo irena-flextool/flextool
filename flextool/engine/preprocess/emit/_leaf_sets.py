@@ -320,7 +320,7 @@ def derive_node_state_subset(
     """Filter nodeState by one or more storage_binding_method values.
 
     ``binding_method`` is either a single string or a tuple of strings.
-    For ``nodeState_rp`` (Phase D onwards) the caller passes the tuple
+    For ``nodeState_rp`` the caller passes the tuple
     ``("bind_within_solve_blended_weights",
        "bind_forward_only_blended_weights")`` so the resulting set is
     the UNION of every node carrying either RP-flavoured method — the
@@ -441,7 +441,7 @@ def emit_node_state_subsets(solve_data_dir: Path,
                              *, provider) -> None:
     """Emit ``node_state_subsets`` to the Provider.
 
-    Phase E: ``nodeState_rp`` is the UNION of every node carrying any
+    ``nodeState_rp`` is the UNION of every node carrying any
     of the three blended-weights methods —
     ``bind_within_solve_blended_weights`` (across-solve cyclic
     closure), ``bind_within_period_blended_weights`` (per-FlexTool-

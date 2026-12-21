@@ -217,7 +217,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "maxInputFlow_online_linear", "maxInputFlow_online_integer",
     "maxFlow_online_shutdown_linear", "maxFlow_online_shutdown_integer",
     "maxInputFlow_online_shutdown_linear", "maxInputFlow_online_shutdown_integer",
-    # c14c critique item 1 — the pre-shutdown twin's per-successor rows at a branch point.
+    # The pre-shutdown twin's per-successor rows at a branch point.
     "maxFlow_online_shutdown_branch_linear", "maxFlow_online_shutdown_branch_integer",
     "maxInputFlow_online_shutdown_branch_linear", "maxInputFlow_online_shutdown_branch_integer",
     "maxFlow_back_online_linear", "maxFlow_back_online_integer",
@@ -305,7 +305,7 @@ _DYNAMIC_CONSTRAINT_SAMPLES = [
     "process_constraint_greater_than_window_total",
     "storage_holding_advance", "storage_holding_advance_group", "storage_holding_delay",
     "storage_holding_delay_group", "storage_holding_baseline", "storage_holding_baseline_group",
-    # Q16 (#52, #58) per-path stochastic caps — model/core/_co2.py ``_eq_co2_max_total`` and
+    # Per-path stochastic caps (#52, #58) — model/core/_co2.py ``_eq_co2_max_total`` and
     # _commodity_ladder.py ``_eq_tier_cap_cumulative`` pass the constraint name as a variable
     # (legacy vs "_path"), so the literal grep above cannot see the "_path" shape.
     "co2_max_total", "co2_max_total_path",

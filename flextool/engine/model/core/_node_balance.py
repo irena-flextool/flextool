@@ -544,7 +544,7 @@ def _eq_storage_follow_quantity(b: _Build) -> None:
         # roll whose horizon reaches it) and, for a storage bound over periods in this solve (bind_within_solve,
         # bind_forward_only), at the end of each period whose last step the horizon holds; clipped as L.  The
         # node's upward balance slack fills a floor the storage cannot reach (a configuration error before the
-        # upper solve without one, D17: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
+        # upper solve without one: _run_model._rp_methods._check_nested_storage_plan).  A fix_end /
         # fix_start_end of the user at the end of the model wins (warning W-0648 where it is below F).  Where a floor and storage_follow_quantity_ge fall on one step, only the floor is written.
         b.m.add_cstr(
             "storage_follow_quantity_floor",

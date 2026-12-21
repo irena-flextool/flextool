@@ -1,4 +1,4 @@
-"""Converting old storages into built-in storages from the FlexTool window (decision D76; the rules are
+"""Converting old storages into built-in storages from the FlexTool window (the rules are
 ``flextool-flatten-storages``'s, :mod:`flextool.update_flextool.flatten_storages`).  The conversion is made in the
 database itself, in one write transaction (:func:`~flextool.update_flextool.flatten_storages.flatten_in_place`).
 

@@ -1,7 +1,7 @@
-"""Several chats on one provider (P2 §13.1 test 5, P2-D9, critique 2 MJ1).
+"""Several chats on one provider.
 
 At most ``parallel`` model requests go to one provider at a time; a short wait the provider asks of one chat holds
-the others; a long one ends the others' questions at once with P1's long-wait message, nothing sent and no
+the others; a long one ends the others' questions at once with the session's long-wait message, nothing sent and no
 rejected attempt counted; a wait ends when the chat is stopped; tool calls hold no slot.
 """
 from __future__ import annotations
@@ -126,7 +126,7 @@ def test_a_short_wait_asked_of_one_chat_holds_the_other(fake_backends):
     clock.now = 1005.0
     t2.join(3)
     assert box2["reply"].message.text == "other"
-    # The chat that got the answer is not held by its own cool-down (P1's countdown is its wait).
+    # The chat that got the answer is not held by its own cool-down (the session's countdown is its wait).
     limited.script.append(answer("again"))
     clock.now = 1004.0
     gate.cool_down(KEY, 1010.0, owner=own)
@@ -136,7 +136,7 @@ def test_a_short_wait_asked_of_one_chat_holds_the_other(fake_backends):
 
 
 def test_cool_down_follows_the_429_reset(fake_backends):
-    """Review G9, C4-m1: a 429 without retry-after whose headers say none remain for 20 s holds the other chats
+    """A 429 without retry-after whose headers say none remain for 20 s holds the other chats
     for those 20 s (before: the raised interval, 1.1 s)."""
     clock = Clock()
     gate = ProviderGate(parallel=2, clock=clock)
@@ -242,7 +242,7 @@ def test_no_slot_is_held_while_a_tool_runs(tmp_path, monkeypatch, fake_backends)
 
 
 def test_an_int_limit_caps_one_backend_below_parallel(fake_backends):
-    """Review G18, C7-m4: a free-plan chat's own limit 1 holds it below the gate's ``parallel`` (3), counted against
+    """A free-plan chat's own limit 1 holds it below the gate's ``parallel`` (3), counted against
     every request to the provider; a backend without a limit still enters beside it."""
     gate = ProviderGate(parallel=3)
     b1, bn = Block(then=answer("one")), Block(then=answer("paid"))
@@ -266,7 +266,7 @@ def test_an_int_limit_caps_one_backend_below_parallel(fake_backends):
 
 
 def test_slots_go_in_arrival_order(fake_backends):
-    """Review G18 critique m1: a free-plan request waiting for a slot keeps a later paid request out (before, the
+    """A free-plan request waiting for a slot keeps a later paid request out (before, the
     paid one entered at once and two busy paid chats could starve it); once it runs, the paid one enters beside
     it (the documented asymmetry)."""
     gate = ProviderGate(parallel=3)

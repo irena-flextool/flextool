@@ -1,7 +1,6 @@
 """Tier 6 perturbation test #4 — slack penalty multiplier.
 
-Δ.22 — ported to the native-cascade harness.  Mutation targets
-``FlexData.p_penalty_up`` (dims ``(n, d, t)``) directly.
+Mutation targets ``FlexData.p_penalty_up`` (dims ``(n, d, t)``) directly.
 
 Predicted delta
 ---------------

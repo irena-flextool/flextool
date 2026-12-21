@@ -27,18 +27,18 @@ from flextool.engine.preprocess.params._derived._scope import (
 
 
 # ===========================================================================
-# Γ.3.C — invest/divest + online/UC + group slack + existing fixed cost
+# Invest/divest + online/UC + group slack + existing fixed cost
 # ===========================================================================
 #
-# Per the audit doc §3.7 / §3.8 / §3.11 / §3.12.  Each helper composes a
+# Each helper composes a
 # lazy chain over ``InputSource`` reads and ``.collect()``s once at the
 # boundary.
 #
-# Integration: ``apply_derived_c`` runs after Γ.3.A + Γ.3.B; see
+# Integration: ``apply_derived_c`` runs after ``apply_derived_a`` + ``apply_derived_b``; see
 # ``flex_data/_load.py::load_flextool``.
 
 # ---------------------------------------------------------------------------
-# §3.7.0 — Helpers (active-solve scope, period_invest, p_years_d, etc.)
+# Helpers (active-solve scope, period_invest, p_years_d, etc.)
 # ---------------------------------------------------------------------------
 
 
@@ -48,7 +48,7 @@ def _resolve_synthetic_solve(source: "InputSource",
     """Recognise a synthetic per-sub-solve name of the form
     ``<base>_<anchor>`` and return ``(base, anchor)``.
 
-    Δ.19 — flextool's orchestrator synthesises per-period sub-solve
+    Flextool's orchestrator synthesises per-period sub-solve
     names at runtime by joining a Spine ``solve`` name with one of its
     2-D period map's outer keys (``SolveConfig._split_2d_period_maps``
     makes ``<base>_<anchor>`` with ``derive_solve(<base>, ...)``).  These synthetic
@@ -101,7 +101,7 @@ def _solve_periods(source: "InputSource", active_solve: str,
     column as ``df.columns[-2]`` (the last non-value column) instead
     of hardcoding ``"i"``.
 
-    Δ.19 — when ``active_solve`` doesn't appear in the param table,
+    When ``active_solve`` doesn't appear in the param table,
     fall back to the synthetic ``<base>_<anchor>`` recognition: for
     Map-shaped params filter ``name==base AND x==anchor`` and return
     the inner-period values; for Array-shaped params return
@@ -162,7 +162,7 @@ def _read_period_first(source: "InputSource",
                           *,
                           provider: "object | None" = None,
                           ) -> list[str]:
-    """Return ``period_first`` for the active solve (Γ.6.D).
+    """Return ``period_first`` for the active solve.
 
     The first period of the first timeset on the active solve, plus any
     stochastic-branch siblings (matching the legacy ``write_periods``
@@ -177,7 +177,7 @@ def _read_period_first(source: "InputSource",
     """
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period_first.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             try:
                 df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
@@ -221,7 +221,7 @@ def _p_years_d_lf(source: "InputSource",
                     ) -> pl.LazyFrame | None:
     """Build per-period ``p_years_d`` for the active solve.
 
-    Resolution order (Γ.6.D):
+    Resolution order:
       1. ``solve_data/p_years_d.csv`` from workdir, if present — the
          canonical post-preprocessing CSV that already encodes the
          cumulative year offset.
@@ -239,7 +239,7 @@ def _p_years_d_lf(source: "InputSource",
     # 1 — workdir CSV (authoritative).
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "p_years_d.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             try:
                 df = _provider_frame(provider, p)
                 if df.height > 0 and "period" in df.columns:
@@ -253,7 +253,7 @@ def _p_years_d_lf(source: "InputSource",
             except Exception:
                 pass
         p2 = Path(workdir) / "solve_data" / "period_with_history.csv"
-        if _provider_has_key(provider, p2):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p2):  # seed-aware
             try:
                 df = _provider_frame(provider, p2)
                 if df.height > 0 and "period" in df.columns:
@@ -334,7 +334,7 @@ def _period_in_use_set(source: "InputSource",
             return piu["d"].cast(pl.Utf8, strict=False).to_list()
     if workdir is not None:
         p = Path(workdir) / "solve_data" / "period_in_use_set.csv"
-        if _provider_has_key(provider, p):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, p):  # seed-aware
             df = _provider_frame(provider, p)
             if df.height > 0 and "period" in df.columns:
                 return df["period"].cast(pl.Utf8, strict=False).to_list()
@@ -363,7 +363,7 @@ def _expand_branch_periods(period_order: list[str],
     For each anchor in period_order, append all unique in-use branches
     whose anchor is the anchor — preserving anchor's relative position.
 
-    Path B Cat B: when ``ctx`` is provided, the in-memory
+    When ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.period_branch` and
     :pyattr:`SolveContext.period_in_use` frames are preferred over the
     workdir CSVs.  Falls back to reading the CSVs when ``ctx`` is None
@@ -385,14 +385,14 @@ def _expand_branch_periods(period_order: list[str],
         if workdir is None:
             return list(period_order)
         p = Path(workdir) / "solve_data" / "period__branch.csv"
-        if not _provider_has_key(provider, p):  # Phase E-h — seed-aware
+        if not _provider_has_key(provider, p):  # seed-aware
             return list(period_order)
         df = _provider_frame(provider, p)
         if df.height == 0:
             return list(period_order)
         if not in_use:
             piu_path = Path(workdir) / "solve_data" / "period_in_use_set.csv"
-            if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
+            if _provider_has_key(provider, piu_path):  # seed-aware
                 piu = _provider_frame(provider, piu_path)
                 if piu.height > 0:
                     in_use = set(piu["period"].to_list())
@@ -422,7 +422,7 @@ def _expand_invest_branch_periods(period_invest: "list[str] | None",
                                      ctx: "SolveContext | None" = None,
                                      provider: "object | None" = None,
                                      ) -> "list[str] | None":
-    """Slice D (A, §3.1) — invest-side mirror of
+    """Invest-side mirror of
     :func:`_expand_branch_periods`.
 
     When the recourse flag is active, append each real invest period's

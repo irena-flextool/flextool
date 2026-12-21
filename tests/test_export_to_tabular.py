@@ -646,7 +646,7 @@ class TestSplitParamsSchemaSync:
 
 
 # ---------------------------------------------------------------------------
-# Phase B: ladder routing for facet-leaf parameters (price/quantity)
+# Ladder routing for facet-leaf parameters (price/quantity)
 # ---------------------------------------------------------------------------
 
 

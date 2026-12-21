@@ -1,7 +1,6 @@
 """Source abstractions for flextool's input data.
 
-This module hosts **two** Protocols, used by separate phases of the
-DB-direct migration:
+This module hosts **two** Protocols:
 
 * :class:`FlexInputSource` — the **work-folder-shaped** source
   (:class:`CsvSource`): names a sub-solve's ``input/`` + ``solve_data/``
@@ -9,12 +8,11 @@ DB-direct migration:
   provider keys (``input/<stem>``, ``solve_data/<stem>``); it reads every
   frame from the sub-solve's :class:`FlexDataProvider`, never the files.
 * :class:`InputSource` — the **per-(entity_class, parameter_name)
-  frame** Protocol introduced in Γ.1 of the deeper DB-direct migration
-  (audit/db_direct_param_map.md §4.3).  Implementations
+  frame** Protocol.  Implementations
   (:class:`flextool._spinedb_reader.SpineDbReader`,
   :class:`flextool._inmemory_reader.InMemoryReader`) return individual
   parameter frames in their natural shape, scenario-resolved, with
-  defaults applied per §4.5.  This is the abstraction Γ.1/Γ.2/Γ.3
+  defaults applied.  This is the abstraction the DB-direct parameter
   helpers compose against.
 
 The two Protocols coexist: :func:`flextool.engine.preprocess.flex_data.load_flextool` takes a
@@ -50,7 +48,7 @@ Kind = Literal["input", "solve_data"]
 def _read_csv_file(path: "Path | str") -> pl.DataFrame:
     """The plain ``polars.read_csv`` behind :meth:`CsvSource.get`.
 
-    CSV-retirement (Γ.8.F): the package-wide grep for ``pl.read_csv``
+    The package-wide grep for ``pl.read_csv``
     returns only the ``CsvSource``-internal sites (``CsvSource.get`` plus
     this helper).  The loader never calls it: it reads the provider.
     """
@@ -58,7 +56,7 @@ def _read_csv_file(path: "Path | str") -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Γ.1 — per-(entity_class, parameter_name) Protocol
+# Per-(entity_class, parameter_name) Protocol
 # ---------------------------------------------------------------------------
 
 
@@ -125,7 +123,7 @@ class InputSource(Protocol):
         """Return the parameter's scalar default, or ``None``.
 
         Used by helpers to ``fill_null`` against their own index
-        frames in the scalar-default-on-indexed case (§4.5).
+        frames in the scalar-default-on-indexed case.
         """
 
     def parameter_shape_info(self,
@@ -133,7 +131,7 @@ class InputSource(Protocol):
                               parameter_name: str,
                               ) -> "list[str | None]":
         """Return the raw per-level ``Map.index_name`` labels for the
-        parameter (Δ.17c).
+        parameter.
 
         Schema:
 
@@ -144,8 +142,7 @@ class InputSource(Protocol):
 
         Used by :func:`flextool.engine.input._param_shapes.resolve_param_shape`
         to validate a parameter's actual shape against an explicit
-        per-parameter allow-list.  See the Δ.17c dispatch / open-issues
-        doc for the user advice that mandated this.
+        per-parameter allow-list.
 
         Implementations that lack explicit DB metadata (e.g.
         :class:`InMemoryReader` in unit tests) infer labels from the

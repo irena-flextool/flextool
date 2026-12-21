@@ -149,7 +149,7 @@ def _build_pssdt_varCost_alwaysProcess(
     ):
         """Materialise a FlexData Param into a lookup ``f(*full_key) → value``.
 
-        Phase E.1: ``broadcast_to_period_time`` returns Params whose dims
+        ``broadcast_to_period_time`` returns Params whose dims
         depend on the authored Spine shape (SCALAR → ``(p, sink)``,
         MAP_PERIOD → ``(p, sink, d)``, MAP_PERIOD_TIME → ``(p, sink, d, t)``).
         Polar_high broadcasts the lower-dim Params lazily at constraint

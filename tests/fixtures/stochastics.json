@@ -11440,7 +11440,7 @@
     ],
     [
       "no_storage_override",
-      "Phase 3d: drain hydro_reservoir storage by setting node_type='commodity'."
+      "Drain hydro_reservoir storage by setting node_type='commodity'."
     ],
     [
       "perfect_forecast",

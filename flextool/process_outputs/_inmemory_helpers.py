@@ -1,4 +1,4 @@
-"""Δ.31 — In-memory FlexData → pandas helpers for read_parameters / read_sets.
+"""In-memory FlexData → pandas helpers for read_parameters / read_sets.
 
 These helpers translate the polars long-form FlexData fields into the
 pandas wide-format shapes that the legacy CSV-based ``read_parameters``

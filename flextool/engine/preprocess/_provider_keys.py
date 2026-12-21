@@ -7,8 +7,7 @@ emit_* writers, cascade readers, and orchestration code.
 Why this module exists
 ----------------------
 
-Phase 0a of ``specs/provider_consolidation.md`` retired the dual-key
-registration in :func:`_provider_io._emit`.  Every frame lives
+Every frame lives
 under exactly one Provider key — the parent-qualified form.  Stringly-
 typed lookups (``provider.get("solve_data/active_timelines")``) are
 typo-prone: a rename in one site without the other becomes a silent
@@ -25,10 +24,9 @@ Naming convention
 -----------------
 
 * The canonical form is **``"<parent>/<basename>"``** — no ``.csv``
-  suffix.  Phase 3b retired the ``.csv`` suffix from key names: it
-  reinforced a misleading "this is a file" mental model, even though
-  the Provider stores frames in memory and strips ``.csv`` at lookup
-  time anyway.  ``snapshot_processed_inputs`` adds the ``.csv``
+  suffix.  A ``.csv`` suffix in key names would reinforce a misleading
+  "this is a file" mental model, even though the Provider stores frames
+  in memory and strips ``.csv`` at lookup time anyway.  ``snapshot_processed_inputs`` adds the ``.csv``
   suffix on disk dump.
 * Constant names are uppercased, underscore-separated, prefixed with
   the parent: ``SOLVE_DATA_ACTIVE_TIMELINES``, ``INPUT_TIMELINE``,
@@ -40,7 +38,7 @@ Coverage scope
 --------------
 
 This module currently covers the **cross-solve carrier set**, the
-**handoff carriers** (Phase 2 translator), and other high-traffic keys
+**handoff carriers** (the handoff translator), and other high-traffic keys
 touched by orchestration and the ``_solve_context`` loaders.  The
 single-use ``solve_data/*`` emit-and-forget keys (most of
 ``tests/engine/_flex_data_accumulator.expected_basenames()``) still appear as
@@ -222,7 +220,7 @@ def produced_handoff_key(handoff_key: str) -> str:
 # ---------------------------------------------------------------------------
 # override/ keys — parallel to handoff/* and populated by
 # ``_provider_translators.translate_overrides_to_provider`` from an
-# external overrides dict (Phase 5 of specs/provider_consolidation.md).
+# external overrides dict.
 # When present, ``read_handoff_frame`` returns the override frame in
 # preference to the natural handoff carrier, so existing consumers pick
 # up overrides without code changes.  Each override key shadows the

@@ -454,7 +454,7 @@ def test_path_options_follow_the_source_and_precommand_is_not_used(
 
 
 # ---------------------------------------------------------------------------
-# Limits: an LP that hits one stops the run; a MIP at its time limit keeps its solution (D2)
+# Limits: an LP that hits one stops the run; a MIP at its time limit keeps its solution
 # ---------------------------------------------------------------------------
 
 
@@ -521,7 +521,7 @@ def _market_split(m: int = 6, seed: int = 1) -> Problem:
 def test_mip_at_its_time_limit_keeps_the_solution(solver, shim, tmp_path) -> None:
     """``--solver-time-limit 1`` on the market split MIP: the solver stops at 1 s with an incumbent, FlexTool
     reads ``TIME_LIMIT`` and the solver's gap, and the cascade's acceptance step keeps the solution with a
-    warning (D2).  Xpress: the status and the gap come from its log (``STOPPING - MAXTIME limit reached``; the
+    warning.  Xpress: the status and the gap come from its log (``STOPPING - MAXTIME limit reached``; the
     print solution says ``Optimal solution found``)."""
     from flextool.engine.input._solve_config import SolverConfig
     from flextool.engine.solve._acceptance import classify_acceptance

@@ -3,8 +3,8 @@
 Builds a self-contained ``input_region_<region>/`` directory for one
 decomposition region's standalone solve.
 
-Step 2.6 (this commit)
-----------------------
+In-memory pipeline
+------------------
 
 The cascade-input :class:`FlexDataProvider` is the single source of
 truth: :func:`flextool.input_derivation.run` populates it with every
@@ -36,7 +36,7 @@ def write_input_for_region(
     """Write a self-contained ``input_region_<region>/`` directory for one
     decomposition region's standalone solve.
 
-    Step 2.6: the pipeline is fully in-memory.
+    The pipeline is fully in-memory.
 
     1. :func:`flextool.input_derivation.run` populates the cascade-input
        :class:`FlexDataProvider`.

@@ -8,8 +8,8 @@ Architecture notes
   here.  Quirks:
 
   - the ``representative_period_weights`` decoder accepts BOTH
-    :class:`spinedb_api.Map` and ``list[tuple]`` shapes (Spine API quirk;
-    see ``audit/solve_orchestration_plan.md §3.2``); ``timeset_weights``
+    :class:`spinedb_api.Map` and ``list[tuple]`` shapes (Spine API
+    quirk); ``timeset_weights``
     is read from the raw Map and its index shape-checked.
   - ``new_step_durations`` is solve-scoped as of DB v50 (was
     timeset-scoped pre-v50; ``update_flextool/db_migration/`` upgrades
@@ -122,7 +122,7 @@ class TimelineConfig:
         timeset_name -> {timestep: weight}.  Raw user input; runner
         normalizes during ``write_timeset_cost_weight``.
     stochastic_timesteps : defaultdict[str, list[tuple]]
-        Mutable — populated during the solve loop (Γ.8.C).
+        Mutable — populated during the solve loop.
     original_timeline : defaultdict[str, str]
         new_timeline_name -> original_timeline_name.
     """
@@ -1179,7 +1179,7 @@ def _provider_get_or_read(
 ) -> "pl.DataFrame | None":
     """Return the frame for *key* from the Provider.
 
-    Provider-only — the disk fallback was deleted in Step 2.5.
+    Provider-only, no disk fallback.
     Returns ``None`` when the Provider is missing or doesn't carry
     *key*.  Callers that previously seeded inputs to disk without
     populating the Provider must now seed the Provider directly.

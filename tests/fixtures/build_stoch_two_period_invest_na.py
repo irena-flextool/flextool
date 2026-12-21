@@ -35,8 +35,8 @@ Assertions (structural + directional, no second hand-calc) live in
   * branch-leaf ``v_state`` at the NA-tied timesteps equals the realized
     value (the flag-on LP is not separable on this fixture).
   * the objective coefficient of ``v_invest_n[hydro_reservoir, d]`` equals
-    ``unitsize × annu_n[d] × pd_branch_weight[d]`` (the D4 analog for the
-    node-side Param).
+    ``unitsize × annu_n[d] × pd_branch_weight[d]`` (the node-side analog of
+    the ``v_invest`` coefficient).
   * feasible / optimal; ``check_recourse_npv_preconditions`` → ``[]``.
 
 Run:  ~/venv-spi/bin/python tests/fixtures/build_stoch_two_period_invest_na.py

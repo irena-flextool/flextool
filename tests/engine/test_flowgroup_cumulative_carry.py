@@ -1,4 +1,4 @@
-"""Flow-group cumulative limits carry across rolls and solves (D19, D44): each roll may use the limit times the hours
+"""Flow-group cumulative limits carry across rolls and solves: each roll may use the limit times the hours
 realized so far plus its own hours, minus the flow earlier rolls and solves realized.
 
 Model (``_spec``): 1 h steps t01-t04 on one timeline, ``years_represented`` 1.  Node ``elec`` has demand 1 MW;

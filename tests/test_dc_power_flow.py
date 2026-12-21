@@ -1,9 +1,6 @@
 """Tests for the DC power flow input-derivation pipeline.
 
-Post-Step-2.5-F Phase B the legacy
-``flextool.flextoolrunner.input_writer._write_dc_power_flow_data`` no
-longer exists — the BFS reference-node selection + susceptance
-computation lives in
+The BFS reference-node selection + susceptance computation lives in
 :mod:`flextool.input_derivation._dc_power_flow` and emits its four
 frames to a :class:`FlexDataProvider` (no disk writes).
 
@@ -135,7 +132,7 @@ def _add_data(url: str, **kwargs) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Process-method helper (Phase C) — runs ``derive_process_method``
+# Process-method helper — runs ``derive_process_method``
 # against an opened DatabaseMapping and returns the Provider's
 # ``input/process_method`` frame as ``{process: method}``.
 # ---------------------------------------------------------------------------
@@ -625,7 +622,7 @@ class TestGroupTransferMethodOverride:
 
 
 class TestProcessMethodWithOverrides:
-    """Tests for :func:`derive_process_method` (Phase C)."""
+    """Tests for :func:`derive_process_method`."""
 
     def test_dc_pf_override_changes_method(self, tmp_path: Path) -> None:
         """DC PF override changes connection method to method_2way_1var_off.

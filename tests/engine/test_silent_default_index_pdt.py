@@ -1,4 +1,4 @@
-"""Silent-default index regression — Tier-3 ``pdt_varCost_*`` /
+"""Silent-default index regression — ``pdt_varCost_*`` /
 ``pdtReserve_upDown_group_reservation`` Map(period→time) helpers.
 
 The four helpers below operate on the LP's variable-cost and reservation
@@ -9,16 +9,16 @@ Param families:
 * ``p_pdt_varCost_process_from_source`` — ``unit ∪ connection.other_operational_cost``
 * ``pdtReserve_upDown_group_reservation_from_source`` — ``reserve__upDown__group.reservation``
 
-Pre-migration, each helper inlined a column-name gate
+Before, each helper inlined a column-name gate
 (``if not {..., "period", "t"}.issubset(cols)``) that silently dropped
 parameters whose Map ``index_name`` carried spinedb_api's silent default
 (``"x" / "" / None``) instead of the canonical ``"period" / "t"``.  The
 guard also rejected SCALAR / MAP_PERIOD / MAP_TIME shapes outright.
 
-Δ.17c-Tier3 routes each helper through
+Each helper now routes through
 :func:`flextool.engine.input._param_shapes.resolve_param_shape` +
 :func:`flextool.engine.input._param_shapes.broadcast_to_period_time`.
-``broadcast_to_period_time`` was extended in this commit to accept a
+``broadcast_to_period_time`` accepts a
 per-source-column rename dict, since three of the four parameters live
 on relationship classes (``unit__inputNode`` 2-dim, ``unit__outputNode``
 2-dim, ``reserve__upDown__group`` 3-dim).

@@ -2,8 +2,7 @@
 
 Each test dumps the FlexData the cascade built for the last sub-solve
 (``run.last_flex_data``) and asserts the files written.  The dump → reload
-round-trip tests are in ``tests/csv_reload/test_dump_csvs_roundtrip.py``
-(c24 S1-8).
+round-trip tests are in ``tests/csv_reload/test_dump_csvs_roundtrip.py``.
 """
 from __future__ import annotations
 
@@ -22,7 +21,7 @@ def test_dump_csvs_creates_expected_layout(tmp_path, scenario_run):
 
 
 def test_dump_csvs_writes_input_entity_set_csvs(tmp_path, scenario_run):
-    """Δ.30 — ``dump_csvs`` produces the four entity-class set CSVs and
+    """``dump_csvs`` produces the four entity-class set CSVs and
     the wide-format unitsize CSV that handoff_writers consume.
 
     Every fast-path workdir must carry these for
@@ -62,7 +61,7 @@ def test_dump_csvs_writes_input_entity_set_csvs(tmp_path, scenario_run):
 
 
 def test_dump_csvs_writes_solve_data_pre_existing_stub(tmp_path, scenario_run):
-    """Δ.30 — ``dump_csvs`` writes a header-only stub for
+    """``dump_csvs`` writes a header-only stub for
     ``solve_data/solve__p_entity_pre_existing.csv`` (the dumped folder's
     wide pre-existing file is present, empty, on the fast path).
     """

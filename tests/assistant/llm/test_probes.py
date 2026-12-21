@@ -1,11 +1,11 @@
-"""The model probes and the route they give (P1 §15 test 9).
+"""The model probes and the route they give.
 
 A ``http.server`` on ``127.0.0.1`` plays Ollama (``/api/show``, ``/api/generate``, ``/api/ps``), LM Studio (v1 and
 v0 model endpoints) and OpenRouter's model list.  Checked: a small loaded context stops the chat before any model
 request (the OLLAMA_CONTEXT_LENGTH message); no ``tools`` capability stops it; ``remote_host`` and ``:cloud`` /
 ``-cloud`` names give the Ollama cloud route and skip the load; an unreadable ``/api/show`` sends nothing more;
 nothing but the model and ``keep_alive`` is sent to load a model; a probe of this computer ignores the proxy
-variables, and every probe takes the route of the requests (C4-m5: the same proxy decision, NO_PROXY and the system
+variables, and every probe takes the route of the requests (the same proxy decision, NO_PROXY and the system
 exceptions included, and the remote timeout for a remote server).  A second raw server plays the proxy; a remote
 host is either the loopback server with ``net.endpoint_kind`` patched to "remote", or ``example.org`` resolved to
 the loopback server (so nothing leaves this computer even when the route were wrong).
@@ -64,7 +64,7 @@ def _ollama(server: FakeServer, model: str = "qwen3:14b", *, capabilities: list[
 
 
 def test_needed_tokens():
-    # Never below the smallest window the assistant works with (P3 §3.3).
+    # Never below the smallest window the assistant works with.
     assert probes.needed_tokens(("x" * 400,), ()) == 12_288
     # 40 000 letters of text: ceil(40 000 / 3.2) + 4 = 12 504; the empty tool list "[]" is ceil(2 / 2.5) + 4 = 5;
     # with the basic answer (4 096) that is 16 605 tokens, which must stay within 95 % of the context.
@@ -93,7 +93,7 @@ def test_ollama_local_model_facts_and_route(server):
         40960, 16384, 16384, True, None)
     assert facts.partly_on_cpu and facts.notes == (
         "This model doesn't fit fully in graphics memory and will be slower.",)
-    # The settings show the hint from the last probe (they never probe themselves, P1-O10).
+    # The settings show the hint from the last probe (they never probe themselves).
     assert probes.recent_facts("ollama", conn.base_url + "/", conn.model) == facts
     assert probes.recent_facts("ollama", conn.base_url, "another-model") is None
     route = endpoint.route_for(preset, conn.base_url, facts=facts)
@@ -281,7 +281,7 @@ def test_anthropic_input_limit():
     ("http://192.168.1.20:11434/v1", "at 192.168.1.20:11434"),
 ])
 def test_the_forwarding_server_is_named_where_it_runs(server_where, where):
-    """C4-n3: an Ollama elsewhere on the network is not "on this computer"."""
+    """An Ollama elsewhere on the network is not "on this computer"."""
     ollama = PRESETS["ollama"]
     cloud = endpoint.route_for(ollama, server_where, model="kimi:cloud")
     assert endpoint.indicator_text(cloud) == f"Data goes to: Ollama cloud (ollama.com), forwarded by Ollama {where}."
@@ -289,7 +289,7 @@ def test_the_forwarding_server_is_named_where_it_runs(server_where, where):
     assert endpoint.indicator_text(other) == f"Data goes to: gpu.example.org, forwarded by Ollama {where}."
 
 
-# --- the probe takes the route of the requests (C4-m5) -------------------------------------------------------------
+# --- the probe takes the route of the requests -------------------------------------------------------------
 PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY")
 
 
@@ -419,12 +419,12 @@ def test_system_proxy_exceptions_give_the_probe_and_the_request_one_route(exampl
     assert net.proxy_for(example_org) == proxy.url
 
 
-# --- the stored pacing interval (review G9) ---------------------------------------------------------------------
+# --- the stored pacing interval ---------------------------------------------------------------------
 PACE_KEY = "mistral|https://api.mistral.ai/v1|example-model"
 
 
 def test_an_interval_without_the_rule_is_discarded(user_cache_in_tmp):
-    """OR-2: an interval stored before the fix may have been learned while Mistral reported a limit of 0 (the
+    """An interval stored before the fix may have been learned while Mistral reported a limit of 0 (the
     owner's 20 s); it is not used (before: 20.0)."""
     from flextool.assistant import _files
 
@@ -435,7 +435,7 @@ def test_an_interval_without_the_rule_is_discarded(user_cache_in_tmp):
 
 
 def test_stored_interval_round_trips_with_the_rule_through_a_probe(user_cache_in_tmp):
-    """Guard (critique G9 item 1): a probe's write of the facts keeps the rule beside the interval."""
+    """Guard: a probe's write of the facts keeps the rule beside the interval."""
     probes.store_interval(PACE_KEY, 2.2, now=1000.0)
     probes.remember_facts("mistral", "https://api.mistral.ai/v1", "example-model", probes.ModelFacts(tools=True),
                           clock=lambda: 1010.0)

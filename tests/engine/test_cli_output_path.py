@@ -73,11 +73,11 @@ def _write_pff(path: Path, contents: str) -> Path:
 def test_pff_relative_line_anchored_at_repo_root(tmp_path):
     """A RELATIVE project-folder line resolves against the file's repo
     anchor (``file.resolve().parent.parent``), so a templates/-anchored
-    ``projects/Rivendell`` lands at ``<repo>/projects/Rivendell``."""
+    ``projects/demo`` lands at ``<repo>/projects/demo``."""
     repo = tmp_path / "FlexTool"
     pff = _write_pff(
         repo / "templates" / "project_folder.txt",
-        "# header comment\n\nprojects/Rivendell\n",
+        "# header comment\n\nprojects/demo\n",
     )
     out = resolve_output_path(
         input_db_url=None,
@@ -86,7 +86,7 @@ def test_pff_relative_line_anchored_at_repo_root(tmp_path):
         cwd=tmp_path / "cwd",
         project_folder_file=str(pff),
     )
-    assert out == repo.resolve() / "projects" / "Rivendell"
+    assert out == repo.resolve() / "projects" / "demo"
 
 
 def test_pff_absolute_line_used_verbatim(tmp_path):
@@ -176,7 +176,7 @@ def test_output_location_wins_over_project_folder_file(tmp_path):
     explicit = tmp_path / "explicit_out"
     pff = _write_pff(
         tmp_path / "FlexTool" / "templates" / "project_folder.txt",
-        "projects/Rivendell\n",
+        "projects/demo\n",
     )
     out = resolve_output_path(
         input_db_url=None,

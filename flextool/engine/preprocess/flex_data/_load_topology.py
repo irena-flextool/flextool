@@ -36,7 +36,7 @@ def _load_time(sd: Path,
     siu = _provider_read(provider, "solve_data/steps_in_use",
                           sd / "steps_in_use.csv").pipe(
         rename_to_axis, {"period": "d", "step": "t", "step_duration": "value"})
-    # Phase E-d — the in-memory accumulator returns Utf8-typed frames
+    # The in-memory accumulator returns Utf8-typed frames
     # (writers funnel through ``_to_utf8_frame``); cast ``value`` to
     # Float64 so downstream Param arithmetic doesn't hit a
     # ``arithmetic on string and numeric not allowed`` error.
@@ -104,15 +104,14 @@ def _load_node(sd: Path, dt: pl.DataFrame,
                                  rename_to_axis, {"node": "n"})
     else:
         nbp = nb.clear()
-    # pdtNodeInflow.csv is canonical (.mod reads it via `table data IN`).
-    # TODO(Δ.18+): retire pdtNodeInflow.csv read when ``apply_derived_a``
-    # extends ``p_inflow_from_source`` to cover ``inflow_method ∈ {scale_to_*}``
-    # and stochastic 3d_map shapes.
+    # ``solve_data/pdtNodeInflow`` (the emit's per-solve inflow, scaling and
+    # stochastic branches applied) is the only producer of ``p_inflow``: the
+    # derived path is disabled (``params/_derived/_time.py``, step 6).
     inflow_long = _read_long_per_entity(sd / "pdtNodeInflow.csv",
                                           rename={"entity":"n"},
                                           provider=provider)
 
-    # Δ.18 — CSV-fallback seed for ``p_penalty_up`` / ``p_penalty_down``
+    # CSV-fallback seed for ``p_penalty_up`` / ``p_penalty_down``
     # from the wide-by-param ``pdtNode.csv`` slice.  Override chain
     # (``apply_derived_a`` via ``p_penalty_up_from_source`` /
     # ``p_penalty_down_from_source``) overlays these when active; for
@@ -165,7 +164,7 @@ def _load_node(sd: Path, dt: pl.DataFrame,
         # view writes these two values; users' value list has regular and off only).
         sides["up_off"], sides["down_off"] = _nodes("down_only"), _nodes("up_only")
 
-    # Phase E.3: ``nodeBalance_dt`` no longer materialised; consumers
+    # ``nodeBalance_dt`` is not materialised; consumers
     # call ``_pdt_join.compute_nodeBalance_dt`` on demand.
     return (nb, nbp, None,
             Param(("n","d","t"), inflow_long.select("n","d","t","value")),
@@ -194,7 +193,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
                             *, source: "InputSource | None" = None,
                             provider: "object | None" = None,
                             dump_topology: "Callable[[Path, object], dict | None] | None" = None):
-    # Δ.17b Gap B: ``process_source_sink_canonical`` produces flextool's
+    # ``process_source_sink_canonical`` produces flextool's
     # preprocessing-side collapsed shape directly from Spine (DIRECT methods
     # cross-joined; INDIRECT methods kept as 2-arc form; 2way reverse arcs
     # added; noConversion fallbacks handled).
@@ -312,8 +311,6 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
     # but the returned ``unitsize`` Param is also consumed inline by
     # ``_load_profiles`` (None → blank profile dict) and ``_load_storage``
     # (used in cap_pd / state_unitsize cascades).  Keep the seed.
-    # TODO(Δ.12c+): when ``_load_profiles`` / ``_load_storage`` consume the
-    # source-driven p_unitsize via flex_data, drop this seed read.
     unitsize_long = _read_unitsize(sd / "p_entity_unitsize.csv", provider=provider)
     unitsize_p = (unitsize_long.pipe(rename_to_axis, {"e": "p"})
                        .filter(pl.col("p").is_in(pss["p"].unique())))
@@ -328,7 +325,7 @@ def _load_process_topology(inp: Path, sd: Path, dt: pl.DataFrame,
         pss = pss,
         pss_eff = pss_eff,
         pss_noEff = pss_noEff,
-        # Phase E.3: ``pss_dt`` is no longer materialised here; consumers
+        # ``pss_dt`` is not materialised here; consumers
         # call ``_pdt_join.compute_pss_dt`` on demand.
         pss_dt = None,
         flow_to_n = flow_to_n,

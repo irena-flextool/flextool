@@ -4,7 +4,7 @@ A file stays ``unclear`` (exit 4) after the W-0490 checklist when nothing in its
 With ``--checked-by-hand`` the user confirms the checklist; the tool changes no value for W-0490 and writes only the
 part A record into a repaired copy, so W-0490 ends for that copy.
 
-The ``unclear`` file (:func:`_unclear`, the P7 follow-up's case U3a) is ``make_hit(legacy=True)`` with R's commit
+The ``unclear`` file (:func:`_unclear`, case U3a) is ``make_hit(legacy=True)`` with R's commit
 moved after the session: R reads ``cumulative_limits`` but its commit is no anchor, every shipped member is
 present (``not_allowed`` is the legacy layout's row at index 14, commit NULL, so it is not a hand-restored row), so
 no lost member is known → ``unclear``.  The three ``invest_method`` method parameter defaults already read

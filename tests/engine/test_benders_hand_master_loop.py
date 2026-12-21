@@ -1,14 +1,12 @@
-"""Benders (Option C) Phase 2 — master + multi-cut loop acceptance gate.
+"""Benders (Option C) hand-built master + multi-cut loop acceptance gate.
 
 Proves the hand-built persistent Benders master + the multi-cut loop
 (``flextool.engine.solve._benders.solve_benders``) converges to the MONOLITH
 optimum ``M`` on the prototype fixture ``lh2_three_region_trade_invest`` (its
-re-tuned sibling ``lh2_trade_invest_retuned`` since c15b, which builds both pipes
-again) with a VALID lower bound — the key contrast with the Lagrangian bug, whose
-autarkic "bound" sat ABOVE the true optimum.
+re-tuned sibling ``lh2_trade_invest_retuned``, which builds both pipes) with a VALID lower
+bound — the key contrast with the Lagrangian bug, whose autarkic "bound" sat ABOVE the true optimum.
 
-See ``specs/benders_option_c.md`` (Phase 2 design + revised + critique) and the
-verified Phase-1 pin/dual contract in ``test_benders_phase1_dual.py``.
+See ``specs/benders_option_c.md`` and the verified pin/dual contract in ``test_benders_cut_dual.py``.
 """
 from __future__ import annotations
 

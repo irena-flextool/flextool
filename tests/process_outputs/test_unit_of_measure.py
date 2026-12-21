@@ -49,7 +49,7 @@ def test_template_at_mwh_is_the_default_unit() -> None:
         "RETIRED_CAPACITY_MW", "RETIRED_CAPACITY_MWH"}
     for name, tf in templated.items():
         assert uom.fill(tf.template, "MWh") == tf.unit, name
-    # The annuity of a storage node is per its amount unit (critique M2, also in a default run: CUR/MWh).
+    # The annuity of a storage node is per its amount unit (also in a default run: CUR/MWh).
     assert meta.INVEST_COST_DISCOUNTED.node_template == "CUR/{A}"
 
 

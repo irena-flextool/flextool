@@ -1,4 +1,4 @@
-"""The transcript of one chat (P2 §4.5): a read-only ``tk.Text`` that streams the answer and shows each tool call
+"""The transcript of one chat: a read-only ``tk.Text`` that streams the answer and shows each tool call
 as one line that opens to show what was sent.
 
 Tk thread only.  The answer arrives in pieces (:meth:`Transcript.stream`): the raw text of the line still
@@ -15,7 +15,7 @@ stops and not part of copied text; a question merged into the next one has them 
 the tool or context line the keyboard is on is shaded instead, so Enter and space still show what they open.  Its
 tags take their colours from the widget's own theme colours.  On macOS Command+C copies and Command+A selects all.
 
-A long chat stays cheap to lay out (review G19, C7-m10): every tool and context line shares a few tags (``tool`` or
+A long chat stays cheap to lay out: every tool and context line shares a few tags (``tool`` or
 ``context`` with the click bindings once, ``tooldetail``, and one elided ``detail_closed`` on each closed detail), and
 each line is found by one mark at its start (``tool_{n}``, ``context_{n}``; a question ``user_{n}``).  The
 question buttons are embedded windows after ``user_{n}_end``, destroyed by :meth:`Transcript.clear`.
@@ -87,7 +87,7 @@ class Transcript(ttk.Frame):
     """The transcript widget.  *on_escape* stops the answer; *bind_commands(widget)* adds the window's tab
     commands to the text widget's own bindings; *on_question(action, n)* asks question *n* again (``"again"``) or
     puts it in the input box (``"edit"``) — without it a question gets no buttons; from the R and E keys it is
-    called with ``key=True`` (R asks first, review decision D8)."""
+    called with ``key=True`` (R asks first)."""
 
     def __init__(self, parent: tk.Misc, *, on_escape: Callable[[], None] | None = None,
                  bind_commands: Callable[[tk.Misc], None] | None = None,
@@ -675,7 +675,7 @@ class Transcript(ttk.Frame):
                 continue                # the session's own exchange; the next part shows what came of it
             if m.role == "user":
                 if m.kind == "limit":
-                    continue                # the session's own instruction (review G11, C5-1)
+                    continue                # the session's own instruction
                 # The leading block is the question's context line; a block inside the text (a question that got no
                 # answer went on with the next one) is left out of the question shown.
                 rest = prompt.strip_context_block(m.text)

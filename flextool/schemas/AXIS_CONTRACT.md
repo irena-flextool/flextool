@@ -1,8 +1,7 @@
 # FlexTool axis contract
 
 This directory holds two coupled JSON files that together define the
-canonical FlexTool axis vocabularies for the `pl.Enum` dtype activation
-(see `specs/enum_dtype_refactor_plan.md`):
+canonical FlexTool axis vocabularies for the `pl.Enum` dtype activation:
 
 | File | Purpose |
 |---|---|
@@ -10,7 +9,7 @@ canonical FlexTool axis vocabularies for the `pl.Enum` dtype activation
 | `flextool_axis_contract.schema.json` | JSON Schema (draft 2020-12) validating the structure of `flextool_axis_contract.json` itself. |
 
 The contract is consumed by `flextool/spinedb_backend/_axis_enums.py`
-(landing in Phase 1) at runtime to build the per-axis `pl.Enum` dtypes
+at runtime to build the per-axis `pl.Enum` dtypes
 that the Backend and the cascade cast against.
 
 ## Vocabulary rules
@@ -73,11 +72,11 @@ python -m pytest tests/spinedb_backend/test_axis_contract.py -v
 6. Update the schema (`flextool_axis_contract.schema.json`) only if you need a new `source_type` enum value or a new optional field shape.
 7. Run the self-check tests.
 
-## Outstanding review notes
+## Review notes
 
 The `_review_notes` array at the bottom of `flextool_axis_contract.json`
-tracks Phase 0 audit findings that need Phase 1 resolution decisions
-(e.g. column-letter collisions between axes like `c` for both commodity
-and constraint, or `b` for both block and branch). These notes are
-informational; Phase 1's `build_axis_enums` is where the disambiguation
-strategy is actually implemented.
+records axis findings and their resolutions (e.g. column-letter
+collisions between axes like `c` for both commodity and constraint, or
+`b` for both block and branch). These notes are informational;
+`build_axis_enums` is where the disambiguation strategy is actually
+implemented.

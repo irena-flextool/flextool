@@ -1,11 +1,11 @@
-"""Build ``tests/fixtures/w4b_reserve_dispatch.json`` — the W4b
-RESERVE full-path proof fixture.
+"""Build ``tests/fixtures/w4b_reserve_dispatch.json`` — the RESERVE
+full-path proof fixture.
 
-This is the W4b ``w4b_auto_dispatch`` single investment-solve
+This is the ``w4b_auto_dispatch`` single investment-solve
 fixture PLUS an up-reserve requirement on the ``elec`` node, provided by
-the peaker.  Its sole purpose is to lock in the critique's core concern:
-the engine-automatic realized-dispatch sibling must take the FULL DB
-override path (``_solve_in_spine`` → True), NOT the synthetic
+the peaker.  Its sole purpose is to lock in that the engine-automatic
+realized-dispatch sibling must take the FULL DB override path
+(``_solve_in_spine`` → True), NOT the synthetic
 ``<base>_<anchor>`` fallback.  The synthetic path returns ``None`` for
 every solve-keyed helper and would silently DROP the reserve subsystem,
 so a reserve variable / constraint PRESENT in the sibling's LP proves the

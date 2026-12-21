@@ -113,41 +113,36 @@ def apply_direct_params_a(source: "InputSource",
                             flex_data: object) -> None:
     """Pass 1a of Direct Params — the dt-independent assignments.
 
-    Δ.28 — split from the legacy single Direct Param pass
-    so the dispatcher can run :func:`apply_derived_a` (which populates
-    ``flex_data.dt``) BEFORE the broadcast-needing assignments in
-    :func:`apply_direct_params_b` execute.  See module docstring on the
-    bug Δ.28 fixes (fast path's ``flex_data.dt`` was empty when
-    the single pass ran, so scalar / 1d_map[period] /
-    1d_map[time] values authored on the source can't broadcast across
-    the active solve's ``(d, t)`` axis and the Param ends up empty —
-    e.g. ``p_commodity_price`` on ``work_lh2_three_region`` was empty
-    on the fast path even though Spine carries a scalar 30 for coal).
+    Separate from :func:`apply_direct_params_b` so the dispatcher can run
+    :func:`apply_derived_a` (which populates ``flex_data.dt``) BEFORE the
+    broadcast-needing assignments in :func:`apply_direct_params_b` execute:
+    on the fast path ``flex_data.dt`` is empty at this point, and scalar /
+    1d_map[period] / 1d_map[time] values authored on the source cannot
+    broadcast across the active solve's ``(d, t)`` axis without it.
 
-    The slow path still calls these passes in sequence and the legacy
-    behaviour is preserved exactly — slow-path ``flex_data.dt`` is
+    The slow path also calls these passes in sequence — slow-path ``flex_data.dt`` is
     already populated from CSVs by ``_load_*`` before
     ``_apply_db_overrides`` runs, so pass-1a / pass-1b ordering is a
     no-op there.
 
     This pass writes:
-        * §5.2.1 scalar Params (``p_co2_content`` etc.).
-        * §5.2.3 relationship 1d_map (constraint coefficients).
-        * §5.2.1 invest/divest total caps.
-        * §1.16 second-wave scalars.
+        * scalar Params (``p_co2_content`` etc.).
+        * relationship 1d_map (constraint coefficients).
+        * invest/divest total caps.
+        * node / process / connection / commodity scalars.
 
     All of these consume ``source`` only — no ``flex_data.dt``
     dependency.
 
-    Δ.12b — assignment is unconditional for the scalar / 1d_map and
+    Assignment is unconditional for the scalar / 1d_map and
     relationship-1d_map helpers (these read the source unchanged and
     return None only when no upstream row exists, which is a
     legitimate "feature inactive" outcome).
     """
-    # ─── §5.2.1 scalar Params with FlexData fields — Δ.12b unconditional
+    # ─── scalar Params with FlexData fields — unconditional
     flex_data.p_co2_content = p_co2_content_from_source(source)
 
-    # ─── §5.2.3 relationship 1d_map (constraint coefficients) ───────────
+    # ─── relationship 1d_map (constraint coefficients) ──────────────────
     flex_data.p_node_constraint_invested_capacity_coeff = (
         _node_constraint_coef(source, "constraint_invested_capacity_coeff"))
     flex_data.p_process_constraint_invested_capacity_coeff = (
@@ -172,7 +167,7 @@ def apply_direct_params_a(source: "InputSource",
     flex_data.p_process_constraint_online_coeff = (
         _process_constraint_coef(source, "constraint_online_coeff"))
 
-    # ─── §5.2.1 invest/divest total caps (entity-unioned) ───────────────
+    # ─── invest/divest total caps (entity-unioned) ──────────────────────
     # Max variants: keyed on entityInvest (resp. entityDivest), one row
     # per entity with value defaulting to 0 — mirrors
     # ``entity_total_caps.py:_compute_entity_total`` and
@@ -188,12 +183,12 @@ def apply_direct_params_a(source: "InputSource",
     flex_data.e_divest_min_total = _e_total_param(
         source, "retire_min_total", kind="divest", filter_zero=True)
 
-    # ─── Δ.4 second wave — node scalars (storage feature) ───────────────
+    # ─── node scalars (storage feature) ─────────────────────────────────
     flex_data.p_state_start = p_state_start_from_source(source)
     flex_data.p_state_end = p_state_end_from_source(source)
     _storage_behaviour_notices(source, flex_data)
 
-    # ─── Δ.4 second wave — process scalars (online / UC feature) ────────
+    # ─── process scalars (online / UC feature) ──────────────────────────
     # ``p_min_load`` is produced authoritatively as a shape-correct
     # (p, d, t) Param by ``_derived.apply_derived_b`` (via
     # ``p_min_load_pdt_from_source``), so a period/time Map isn't summed in
@@ -223,8 +218,8 @@ def apply_direct_params_a(source: "InputSource",
     flex_data.p_process_source_input_share_min = (
         p_process_source_input_share_min_from_source(source))
 
-    # ─── Δ.4 second wave — connection scalars (DC power flow feature) ───
-    # Δ.16 — preserve the CSV-loaded value when the source has no rows.
+    # ─── connection scalars (DC power flow feature) ─────────────────────
+    # Preserve the CSV-loaded value when the source has no rows.
     # Some fixtures (e.g. ``work_dc_power_flow`` / ``case14.sqlite``)
     # ship a pre-computed CSV but don't carry the parameter on the
     # ``connection`` class in the DB.
@@ -232,7 +227,7 @@ def apply_direct_params_a(source: "InputSource",
     if _pcs_src is not None:
         flex_data.p_connection_susceptance = _pcs_src
 
-    # ─── Δ.4 second wave — commodity scalars (price ladder feature) ─────
+    # ─── commodity scalars (price ladder feature) ───────────────────────
     flex_data.p_commodity_unitsize = p_commodity_unitsize_from_source(source)
 
 
@@ -242,7 +237,7 @@ def apply_direct_params_b(source: "InputSource",
                             active_solve: str | None = None) -> None:
     """Pass 1b of Direct Params — the dt-dependent assignments.
 
-    Δ.28 — runs AFTER :func:`apply_derived_a` populates
+    Runs AFTER :func:`apply_derived_a` populates
     ``flex_data.dt`` for the active solve.  Every helper here is a
     broadcast-needing Direct Param (scalar / 1d_map[period] /
     1d_map[time] values authored on the source need ``dt`` to fan out
@@ -260,10 +255,10 @@ def apply_direct_params_b(source: "InputSource",
     helper sees a non-empty ``dt`` and produces the per-(d, t) frame.
 
     On the slow path ``flex_data.dt`` is already populated by ``_load_*``
-    before ``_apply_db_overrides`` runs, so pass-A then pass-B is
-    behaviourally equivalent to the legacy single pass.
+    before ``_apply_db_overrides`` runs, so the order of pass-A and pass-B
+    does not matter there.
     """
-    # ─── Δ.4b — period filter (mirrors flextool's per-solve preprocessing) ─
+    # ─── period filter (mirrors flextool's per-solve preprocessing) ─────
     # Spine Map(period→…) parameters cover ALL declared periods, but the
     # CSV path's pd_group.csv / pdtNode.csv etc. is pre-filtered to the
     # active solve's periods via flextool's preprocessing.  We mirror by
@@ -289,8 +284,8 @@ def apply_direct_params_b(source: "InputSource",
     need_margin = PeriodNeed(need_invest.periods & need_dispatch.periods, "invest", active_solve)
     need_online = None if _construction_lag_configured(source) else need_invest
 
-    # ─── Δ.4b — group capacity_margin_absolute (period) and the inertia / nonSync limits (period + time) ─
-    # Δ.12c-fix gap #3: pass ``dt`` as ``period_filter`` so the values restrict to the active solve's
+    # ─── group capacity_margin_absolute (period) and the inertia / nonSync limits (period + time) ─
+    # Pass ``dt`` as ``period_filter`` so the values restrict to the active solve's
     # periods (capacity_margin_absolute: (g, d)); the inertia / non-synchronous limits keep their authored dims
     # ⊆ (g, d, t) (broadcast_to_period_time).
     for fn, field, need in (
@@ -313,8 +308,8 @@ def apply_direct_params_b(source: "InputSource",
         setattr(flex_data, field,
                 _filter_param_by_periods(fn(source, period_filter=dt), dt))
 
-    # ─── Δ.4b — group 1d_map(period) (invest/divest/cumulative) ──────────
-    # Δ.17c-Tier1 — helpers now accept ``period_filter`` (consumed by
+    # ─── group 1d_map(period) (invest/divest/cumulative) ────────────────
+    # The helpers accept ``period_filter`` (consumed by
     # ``resolve_param_shape`` for silent-default disambiguation and by
     # ``broadcast_to_period`` for the active-solve period restriction).
     for fn, field, need in (
@@ -349,7 +344,7 @@ def apply_direct_params_b(source: "InputSource",
     from flextool.engine.preprocess.params._co2_fees import apply_co2_fees
     apply_co2_fees(source, flex_data, dt)
 
-    # ─── Δ.4b — group scalar (no period) ─────────────────────────────────
+    # ─── group scalar (no period) ───────────────────────────────────────
     for fn, field in (
         (p_group_invest_max_total_from_source, "p_group_invest_max_total"),
         (p_group_invest_min_total_from_source, "p_group_invest_min_total"),
@@ -360,10 +355,10 @@ def apply_direct_params_b(source: "InputSource",
     ):
         setattr(flex_data, field, fn(source))
 
-    # ─── Δ.4b — group Map(period→time) instant flow caps ─────────────────
-    # Δ.12c-fix gap #1: helpers now broadcast scalar / 1d_map(time) /
+    # ─── group Map(period→time) instant flow caps ───────────────────────
+    # The helpers broadcast scalar / 1d_map(time) /
     # 1d_map(period) shapes across the active solve's (d, t) axis when
-    # ``period_filter=dt`` is supplied.  Conditional assignment retained
+    # ``period_filter=dt`` is supplied.  Conditional assignment
     # for fixtures with no Spine rows at all (helper returns None) where
     # the seed-side preprocessing produces an empty/zero-broadcast Param.
     v = _filter_param_by_periods(
@@ -375,8 +370,8 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.pdt_min_instant_flow = v
 
-    # ─── Δ.4b — multi-class union 1d_map(period): invest / divest ────────
-    # Δ.17c-Tier2 — helpers now accept ``period_filter`` (consumed by
+    # ─── multi-class union 1d_map(period): invest / divest ──────────────
+    # The helpers accept ``period_filter`` (consumed by
     # ``resolve_param_shape`` for silent-default disambiguation and by
     # ``broadcast_to_period`` for the active-solve period restriction and
     # scalar-to-(e,d) cross-join).
@@ -391,7 +386,7 @@ def apply_direct_params_b(source: "InputSource",
         setattr(flex_data, field,
                 _filter_param_by_periods(fn(source, period_filter=dt_invest, need_periods=need), dt_invest))
 
-    # ─── Δ.4b — relationship scalars (ramp + inertia, sink/source) ───────
+    # ─── relationship scalars (ramp + inertia, sink/source) ─────────────
     for fn, field in (
         (p_ramp_speed_up_sink_from_source, "p_ramp_speed_up_sink"),
         (p_ramp_speed_down_sink_from_source, "p_ramp_speed_down_sink"),
@@ -406,7 +401,7 @@ def apply_direct_params_b(source: "InputSource",
     ):
         setattr(flex_data, field, fn(source))
 
-    # ─── Δ.4b — UC: startup_cost (1d_map period) ─────────────────────────
+    # ─── UC: startup_cost (1d_map period) ───────────────────────────────
     # ``broadcast_to_period`` handles 1d_map(period) AND scalar shapes
     # when ``period_filter=dt`` is supplied.
     v = _filter_param_by_periods(
@@ -414,8 +409,8 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_startup_cost = v
 
-    # ─── Δ.4b — storage Map(period→time) ─────────────────────────────────
-    # Δ.12c-fix gap #1: helpers broadcast non-Map shapes via period_filter.
+    # ─── storage Map(period→time) ───────────────────────────────────────
+    # The helpers broadcast non-Map shapes via period_filter.
     v = _filter_param_by_periods(
         p_node_availability_from_source(source, period_filter=dt), dt)
     if v is not None:
@@ -432,7 +427,7 @@ def apply_direct_params_b(source: "InputSource",
     from flextool.engine.preprocess.params._windows import apply_window_lengths
     apply_window_lengths(source, flex_data, dt)
 
-    # ─── Δ.4b — CO2 (price + cap) ────────────────────────────────────────
+    # ─── CO2 (price + cap) ──────────────────────────────────────────────
     v = _filter_param_by_periods(
         p_co2_price_from_source(source, period_filter=dt), dt)
     if v is not None:
@@ -450,8 +445,8 @@ def apply_direct_params_b(source: "InputSource",
     # would leave the group without its cap.
     require_co2_cap_values(source, "co2_max_total", _CO2_MAX_TOTAL_METHOD)
 
-    # ─── Δ.4b — variable cost (Map period→time) ──────────────────────────
-    # Δ.17c-Tier3 — the three per-side helpers below route through the resolver
+    # ─── variable cost (Map period→time) ────────────────────────────────
+    # The three per-side helpers below route through the resolver
     # cascade (resolve_param_shape + broadcast_to_period_time).  Each
     # accepts the active solve's (d, t) frame as ``period_filter`` so
     # SCALAR / MAP_PERIOD / MAP_TIME shapes broadcast up to (p, d, t).
@@ -474,8 +469,8 @@ def apply_direct_params_b(source: "InputSource",
         from flextool import run_warnings
         run_warnings.warn_grouped("W-0590", dropped, solve=active_solve)
 
-    # ─── Δ.4b — reserves ─────────────────────────────────────────────────
-    # Δ.17c-Tier3 — pdtReserve_upDown_group_reservation routes through
+    # ─── reserves ───────────────────────────────────────────────────────
+    # pdtReserve_upDown_group_reservation routes through
     # the resolver cascade with a per-source-column rename dict (3-dim
     # relationship class).  The relationship-scalar reserves below
     # (penalty / reliability / max_share / failure-ratio /
@@ -505,8 +500,8 @@ def apply_direct_params_b(source: "InputSource",
     # ``dtt__delay_duration`` by ``_derived.apply_delay_shifts`` at the end
     # of the load.
 
-    # ─── Δ.4b — additional Map(period→time) on object classes ───────────
-    # Δ.12c-fix gap #1: helpers broadcast non-Map shapes via period_filter.
+    # ─── additional Map(period→time) on object classes ──────────────────
+    # The helpers broadcast non-Map shapes via period_filter.
     v = _filter_param_by_periods(
         p_process_availability_from_source(source, period_filter=dt), dt)
     if v is not None:
@@ -516,7 +511,7 @@ def apply_direct_params_b(source: "InputSource",
     if v is not None:
         flex_data.p_commodity_price = v
 
-    # ─── Δ.4b — commodity ladder split (price / quantity) ────────────────
+    # ─── commodity ladder split (price / quantity) ──────────────────────
     # _ladder_split returns (price, quantity) — both can be None.
     # The annual ladder is authored per period: a period label keeps its curve so that the forecast branch periods
     # inherit it (_commodity_ladder.inherit_branch_periods); the label itself buys nothing (no dispatch).

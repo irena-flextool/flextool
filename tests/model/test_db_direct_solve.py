@@ -1,14 +1,14 @@
 """DB-direct solve / overlay regression tests.
 
 This module hosts the survivors from the retired
-``tests/engine/test_db_direct_parity.py``.  That file was Phase H
-migration scaffolding whose bulk verified CSV-loaded FlexData equals
+``tests/engine/test_db_direct_parity.py``.  That file was migration
+scaffolding whose bulk verified CSV-loaded FlexData equals
 DB-direct-loaded FlexData (via ``_load_pair``); the migration is long
 established and those CSV-vs-DB comparisons no longer pull their weight.
 
 The tests salvaged here have ongoing value:
 
-* ``test_db_direct_solve_parity_with_derived_a..g`` and
+* ``test_db_direct_solve_parity_with_*`` (one per group of derived frames) and
   ``test_db_direct_solve_parity_with_projections`` — end-to-end LP solve
   through the production loader call (``tests._support.load.load_scenario``:
   post-solve provider + DB reader) checked against the recorded
@@ -107,7 +107,7 @@ def _assert_rebuild_equal(data, cascade, field: str, scenario: str) -> None:
 def test_p_entity_max_units_canonical_test_a_lot(scenario_run):
     """`p_entity_max_units` mirrors flextool's
     ``entity_period_calc_params.py:1718-1761`` (max_capacity / unitsize
-    per entity × period_in_use) on ``test_a_lot`` after the Γ.6.C rewrite.
+    per entity × period_in_use) on ``test_a_lot``.
 
     Pre-fix: DB-direct emitted only entities with explicit
     ``invest_max_period`` (≈3 rows), CSV path had 56.  Post-fix:
@@ -123,7 +123,7 @@ def test_e_invest_total_method_filter_test_a_lot(scenario_run):
     """`e_invest_total` filters ``entity__invest_method`` by the four
     INVEST_TOTAL enum values (``invest_total / invest_period_total /
     invest_retire_total / invest_retire_period_total``) — NOT by
-    ``invest_max_total > 0`` as the pre-Γ.6.C projection did.  On
+    ``invest_max_total > 0``.  On
     ``test_a_lot`` every entity uses ``invest_no_limit``, so
     ``e_invest_total`` is empty.
     """
@@ -154,7 +154,7 @@ def test_p_entity_max_units_invest_no_limit_y2020_2029_1x10y(scenario_run):
 
 
 def test_lifetime_no_investment_filters_ed_invest_set(scenario_run):
-    """Γ.6.D — ``lifetime_method=no_investment`` entities whose lifetime
+    """``lifetime_method=no_investment`` entities whose lifetime
     window has expired must be anti-joined out of ``ed_invest_set``.
 
     Regression for ``multi_year_wind_no_investment``: ``wind_plant``
@@ -175,7 +175,7 @@ def test_lifetime_no_investment_filters_ed_invest_set(scenario_run):
 
 
 def test_lifetime_choice_truncates_p_entity_all_existing(scenario_run):
-    """Γ.6.D — ``lifetime_method=reinvest_choice`` truncates
+    """``lifetime_method=reinvest_choice`` truncates
     ``p_entity_all_existing`` past the lifetime expiry.
 
     Regression for ``wind_battery_invest_lifetime_choice``:
@@ -197,7 +197,7 @@ def test_lifetime_choice_truncates_p_entity_all_existing(scenario_run):
 
 
 def test_multi_solve_handoff_p_entity_all_existing_chain(scenario_run):
-    """Γ.6.D — multi-solve handoff: the last sub-solve's
+    """Multi-solve handoff: the last sub-solve's
     ``p_entity_all_existing`` carries the chained existing capacity from
     prior solves (the post-solve provider's handoff frames), not the raw
     ``entity.existing`` (which represents only the first solve's
@@ -225,9 +225,9 @@ def test_multi_solve_handoff_p_entity_all_existing_chain(scenario_run):
 def test_dispatch_only_gate_blanks_invest_cascade(scenario_run):
     """When the active solve has no ``invest_periods`` (dispatch-only),
     `_load_invest` returns blank — every invest-cascade Param is None.
-    The DB-direct path's Γ.3.C overlay must mirror that: clear the
-    overlays emitted by Γ.1 / Γ.2 so dispatch-only solves don't
-    accidentally activate invest constraints.
+    The DB-direct path must mirror that: clear the direct and projected
+    invest values so dispatch-only solves don't accidentally activate
+    invest constraints.
 
     ``5weeks_invest_fullYear_dispatch_coal_wind`` is the
     canonical regression: it carries an
@@ -423,7 +423,7 @@ def test_resolved_default_landed(entity_class, param_name, expected,
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.A — DB-direct solve parity on representative fixtures
+# DB-direct solve parity with the foundational derived frames
 
 
 @pytest.mark.parametrize(
@@ -439,12 +439,12 @@ def test_resolved_default_landed(entity_class, param_name, expected,
 )
 def test_db_direct_solve_parity_with_derived_a(work, sqlite, scenario, parquet,
                                                   scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.A overlay.
+    """End-to-end DB-direct solve parity with the foundational derived frames.
 
     Adds the Derived foundational frames (dt / step_duration / period
     share / branch weights / inflow / profile / existing count) to the
-    Γ.1 + Γ.2 overlay chain.  Reproduce flextool's recorded objective
-    to rel < 1e-6 — same bar as the Γ.2 solve parity test, with the
+    direct and projected values.  Reproduce flextool's recorded objective
+    to rel < 1e-6 — same bar as the projection solve parity test, with the
     additional Derived path active.
     """
     from polar_high import Problem
@@ -465,7 +465,7 @@ def test_db_direct_solve_parity_with_derived_a(work, sqlite, scenario, parquet,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.A derived): "
+        f"{work} db-direct (incl. foundational derived frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
@@ -500,13 +500,13 @@ def test_db_direct_solve_parity_with_projections(work, sqlite, scenario, parquet
     flextool_obj = pl.read_parquet(fixture / "output_raw" / parquet)["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.2 projections): "
+        f"{work} db-direct (incl. projections): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.B — DB-direct solve parity on broader fixtures
+# DB-direct solve parity with the process-topology frames, on broader fixtures
 
 
 @pytest.mark.parametrize(
@@ -525,11 +525,11 @@ def test_db_direct_solve_parity_with_projections(work, sqlite, scenario, parquet
 )
 def test_db_direct_solve_parity_with_derived_b(work, sqlite, scenario, parquet,
                                                   scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.B overlay.
+    """End-to-end DB-direct solve parity with the process-topology frames.
 
     Adds the topology + slope + flow_constraint_coef + varCost frames
-    to the Γ.1 + Γ.2 + Γ.3.A overlay chain.  Reproduce flextool's
-    recorded objective to rel < 1e-6 — same bar as Γ.3.A's solve parity
+    to the foundational frames.  Reproduce flextool's recorded objective
+    to rel < 1e-6 — same bar as the foundational-frames solve parity
     test, with the additional process-topology Derived path active.
     """
     from polar_high import Problem
@@ -549,13 +549,13 @@ def test_db_direct_solve_parity_with_derived_b(work, sqlite, scenario, parquet,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.B derived): "
+        f"{work} db-direct (incl. process-topology frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.C — DB-direct solve parity
+# DB-direct solve parity with invest / online / group-slack frames
 
 
 @pytest.mark.parametrize(
@@ -577,12 +577,11 @@ def test_db_direct_solve_parity_with_derived_b(work, sqlite, scenario, parquet,
 )
 def test_db_direct_solve_parity_with_derived_c(work, sqlite, scenario,
                                                   parquet, scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.C overlay.
+    """End-to-end DB-direct solve parity with invest / online / group-slack frames.
 
-    Builds on top of the Γ.3.B chain — adds invest/divest, online/UC,
-    and group-slack overlays.  Reproduces flextool's recorded objective
-    to rel < 1e-6 with the full Γ.1 + Γ.2 + Γ.3.A + Γ.3.B + Γ.3.C
-    overlay applied.
+    Builds on top of the process-topology frames — adds invest/divest,
+    online/UC and group-slack frames.  Reproduces flextool's recorded
+    objective to rel < 1e-6.
     """
     from polar_high import Problem
     from flextool.engine import build_flextool
@@ -601,13 +600,13 @@ def test_db_direct_solve_parity_with_derived_c(work, sqlite, scenario,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.C derived): "
+        f"{work} db-direct (incl. invest / online frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.D — DB-direct solve parity
+# DB-direct solve parity with existing capacity, DC power flow and reserves
 
 
 @pytest.mark.parametrize(
@@ -629,11 +628,10 @@ def test_db_direct_solve_parity_with_derived_c(work, sqlite, scenario,
 )
 def test_db_direct_solve_parity_with_derived_d(work, sqlite, scenario,
                                                   parquet, scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.D overlay.
+    """End-to-end DB-direct solve parity with existing capacity, DC power flow and reserves.
 
-    Reproduces flextool's recorded objective to rel < 1e-6 with the
-    full Γ.1 + Γ.2 + Γ.3.A + Γ.3.B + Γ.3.C + Γ.3.D overlay applied.
-    Γ.3.D adds: ``p_entity_all_existing`` (when simple), DC-PF reference
+    Reproduces flextool's recorded objective to rel < 1e-6.  Adds
+    ``p_entity_all_existing`` (when simple), the DC-PF reference
     angle, and the reserve relationship Projection.
     """
     from polar_high import Problem
@@ -653,13 +651,13 @@ def test_db_direct_solve_parity_with_derived_d(work, sqlite, scenario,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.D derived): "
+        f"{work} db-direct (incl. existing / DC-PF / reserve frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.E — DB-direct solve parity on storage-relevant fixtures
+# DB-direct solve parity with the storage block frames, on storage-relevant fixtures
 
 
 @pytest.mark.parametrize(
@@ -683,10 +681,9 @@ def test_db_direct_solve_parity_with_derived_d(work, sqlite, scenario,
 )
 def test_db_direct_solve_parity_with_derived_e(work, sqlite, scenario,
                                                   parquet, scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.E overlay.
+    """End-to-end DB-direct solve parity with the storage block frames.
 
-    Reproduces flextool's recorded objective to rel < 1e-6 with the
-    full Γ.1 + Γ.2 + Γ.3.A/B/C/D/E overlay applied.  Γ.3.E adds the
+    Reproduces flextool's recorded objective to rel < 1e-6.  Adds the
     storage block algebra: dtttdt + period_block family + nodeStateBlock
     multi-resolution synthesis + arc-block weights + state caps + the
     storage-use-reference-value exclusion + rolling-handoff carriers.
@@ -708,14 +705,13 @@ def test_db_direct_solve_parity_with_derived_e(work, sqlite, scenario,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.E derived): "
+        f"{work} db-direct (incl. storage block frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.F — DB-direct solve parity on representative multi-year +
-# lifetime fixtures
+# DB-direct solve parity on representative multi-year + lifetime fixtures
 
 
 @pytest.mark.parametrize(
@@ -733,10 +729,9 @@ def test_db_direct_solve_parity_with_derived_e(work, sqlite, scenario,
 )
 def test_db_direct_solve_parity_with_derived_f(work, sqlite, scenario,
                                                   parquet, scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.F overlay.
+    """End-to-end DB-direct solve parity with the lifetime and inflation frames.
 
-    Reproduces flextool's recorded objective to rel < 1e-6 with the
-    full Γ.1 + Γ.2 + Γ.3.A/B/C/D/E/F overlay applied.  Γ.3.F adds the
+    Reproduces flextool's recorded objective to rel < 1e-6.  Adds the
     lifetime cascade family (annuity + discounted-fixed-cost), the
     multi-year inflation cascade, and the rolling-handoff state read
     side.
@@ -758,13 +753,13 @@ def test_db_direct_solve_parity_with_derived_f(work, sqlite, scenario,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.F derived): "
+        f"{work} db-direct (incl. lifetime / inflation frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )
 
 
 # ---------------------------------------------------------------------------
-# Γ.3.G — residual-feature solve parity
+# Residual-feature solve parity
 
 DERIVED_G_SOLVE_FIXTURES: list[tuple[str, str, str, str]] = [
     ("work_commodity_ladder_annual", "tests.sqlite", "coal_ladder_annual",
@@ -785,11 +780,10 @@ DERIVED_G_SOLVE_FIXTURES: list[tuple[str, str, str, str]] = [
                           ids=[f[0] for f in DERIVED_G_SOLVE_FIXTURES])
 def test_db_direct_solve_parity_with_derived_g(work, sqlite, scenario,
                                                   parquet, scenario_run):
-    """End-to-end DB-direct solve parity through Γ.3.G overlay.
+    """End-to-end DB-direct solve parity with the residual derived frames.
 
-    Reproduces flextool's recorded objective to rel < 1e-6 with the
-    full Γ.1 + Γ.2 + Γ.3.A-G overlay applied.  Γ.3.G adds the residual
-    Derived Params (commodity ladder, reserves, delay, full multi-
+    Reproduces flextool's recorded objective to rel < 1e-6.  Adds the
+    residual Derived Params (commodity ladder, reserves, delay, full multi-
     branch normalisation).
     """
     from polar_high import Problem
@@ -809,6 +803,6 @@ def test_db_direct_solve_parity_with_derived_g(work, sqlite, scenario,
     flextool_obj = pl.read_parquet(parquets[0])["objective"][0]
     rel = abs(sol.obj - flextool_obj) / max(1.0, abs(flextool_obj))
     assert rel < 1e-6, (
-        f"{work} db-direct (incl. Γ.3.G derived): "
+        f"{work} db-direct (incl. residual frames): "
         f"polar_high={sol.obj}, flextool={flextool_obj}, rel={rel}"
     )

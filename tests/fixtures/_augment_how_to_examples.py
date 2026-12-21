@@ -1,4 +1,4 @@
-"""Phase 3 how-to example augmentations of ``tests/fixtures/tests.json``.
+"""How-to example augmentations of ``tests/fixtures/tests.json``.
 
 Adds the scenarios of two how-to sections:
 
@@ -32,7 +32,7 @@ already there, so re-running the script leaves ``tests.json`` unchanged.
 
 After running it, regenerate the examples database JSON::
 
-    python tests/fixtures/_augment_phase3_examples.py
+    python tests/fixtures/_augment_how_to_examples.py
     python -m flextool.update_flextool.generate_canonical templates_examples
 """
 from __future__ import annotations
@@ -546,7 +546,7 @@ def _parts() -> tuple[dict[str, list], ...]:
 
 
 # What this script adds to tests.json, for builders that start from tests.json
-# and must not carry the Phase 3 examples (regen_lh2_three_region.py).
+# and must not carry these how-to examples (regen_lh2_three_region.py).
 ADDED_ALTERNATIVES: tuple[str, ...] = tuple(
     row[0] for part in _parts() for row in part["alternatives"])
 ADDED_ENTITIES: tuple[tuple[str, tuple[str, ...]], ...] = tuple(
@@ -583,7 +583,7 @@ def _import(db_path: Path) -> None:
                 raise RuntimeError(f"import errors: {errors}")
             print(f"imported {count} items")
         try:
-            db.commit_session("Phase 3 how-to examples")
+            db.commit_session("How-to example scenarios")
         except Exception as exc:  # nothing to commit on a re-run
             if "Nothing to commit" not in str(exc):
                 raise

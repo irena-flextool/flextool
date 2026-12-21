@@ -45,7 +45,7 @@ def _resolve_entity_dim_aliases(
     """Normalise the ``entity_dim_aliases`` argument into a
     ``(rename_map, target_keys)`` pair.
 
-    Δ.17c-Tier3 — both :func:`broadcast_to_period_time` and
+    Both :func:`broadcast_to_period_time` and
     :func:`broadcast_to_period` accept either a single string (the
     0-dim 1-source-column case — historical signature) or a per-source
     column rename dict (multi-dim relationship classes such as
@@ -130,7 +130,7 @@ def broadcast_to_period_time(
     authored shape — **without** materialising the (entity, d, t)
     cross-product for sources that don't carry that axis natively.
 
-    Phase E.1: the returned Param's dims depend on the resolved shape:
+    The returned Param's dims depend on the resolved shape:
 
     ============================  ====================================
     Source shape                  Returned Param dims
@@ -204,7 +204,7 @@ def broadcast_to_period_time(
     if not {"d", "t"}.issubset(pf_cols):
         return None
 
-    # Δ.17c-Tier3 — multi-dim relationship classes (unit__inputNode,
+    # Multi-dim relationship classes (unit__inputNode,
     # reserve__upDown__group, …) supply a per-source-column rename dict;
     # 0-dim object classes keep the historical single-string signature.
     rename_map, entity_keys = _resolve_entity_dim_aliases(
@@ -222,7 +222,7 @@ def broadcast_to_period_time(
                                  step_periods=period_filter).lazy()
     if filter_zero:
         lf = lf.filter(pl.col("value") != 0.0)
-    # Phase 4 — align producer-side dim dtypes to the canonical Enum
+    # Align producer-side dim dtypes to the canonical Enum
     # vocabulary so the downstream join against ``period_filter`` (which
     # carries Enum d/t after :func:`apply_derived_a` runs) doesn't trip
     # over Utf8-vs-Enum on the ``t`` (or entity) axis.  The cascade
@@ -230,7 +230,7 @@ def broadcast_to_period_time(
     # reads frames in String land via ``InputSource.parameter*``, so the
     # cast happens here at the broadcast boundary.
     #
-    # Failed-cast guard (spec fix_map_reading.md §3.4).  ``cast_frame_axes``
+    # Failed-cast guard.  ``cast_frame_axes``
     # runs with ``strict=False``, so a period/time token that is NOT in the
     # model's Enum vocabulary (an unknown or inactive period / timestep)
     # silently becomes ``null`` on cast.  The null-pattern split below reads
@@ -294,7 +294,7 @@ def broadcast_to_period_time(
         # keyed, so only the ``lf_full`` branch is non-empty and the
         # result is byte-identical to the old inner-join.
         dt_lf = period_filter.lazy().select("d", "t").unique()
-        # Drive the four-way split off the PRE-cast null masks (§3.4) — a
+        # Drive the four-way split off the PRE-cast null masks — a
         # post-cast null may be a failed cast, not an authored default.
         _d_null = pl.col(_mask_cols["period"])
         _t_null = pl.col(_mask_cols["t"])
@@ -325,7 +325,7 @@ def broadcast_to_period_time(
         out_lf = pl.concat([lf_full, lf_period, lf_time, lf_scalar])
         return Param((*entity_keys, "d", "t"), out_lf)
     elif shape == Shape.MAP_PERIOD:
-        # 1d_map(period) → (entity, d) Param.  Phase E.1: do NOT
+        # 1d_map(period) → (entity, d) Param.  Do NOT
         # broadcast across ``t``; polar_high handles the (entity, d) →
         # (entity, d, t) broadcast lazily at constraint emission.
         #
@@ -339,7 +339,7 @@ def broadcast_to_period_time(
         # broadcast independently across the active-period universe,
         # then concatenate.
         d_lf = period_filter.lazy().select("d").unique()
-        # Split off the PRE-cast null mask (§3.4): a post-cast null may be
+        # Split off the PRE-cast null mask: a post-cast null may be
         # an unknown/inactive period that failed the cast, not a scalar
         # default — those rows were already dropped above.
         _d_null = pl.col(_mask_cols["period"])
@@ -355,7 +355,7 @@ def broadcast_to_period_time(
         out_lf = pl.concat([lf_explicit, lf_scalar])
         return Param((*entity_keys, "d"), out_lf)
     elif shape == Shape.MAP_TIME:
-        # 1d_map(time) → (entity, t) Param.  Phase E.1: do NOT
+        # 1d_map(time) → (entity, t) Param.  Do NOT
         # broadcast across ``d``; polar_high handles the (entity, t) →
         # (entity, d, t) broadcast lazily at constraint emission.
         #
@@ -366,7 +366,7 @@ def broadcast_to_period_time(
         # ``network_coal_wind_battery_co2_fullYear_availability`` where
         # ``coal_plant`` is MAP_TIME but ``wind_plant`` is scalar 0.7.
         t_lf = period_filter.lazy().select("t").unique()
-        # Split off the PRE-cast null mask (§3.4): a post-cast null may be
+        # Split off the PRE-cast null mask: a post-cast null may be
         # an unknown/inactive timestep that failed the cast, not a scalar
         # default — those rows were already dropped above.
         _t_null = pl.col(_mask_cols["t"])
@@ -381,7 +381,7 @@ def broadcast_to_period_time(
         out_lf = pl.concat([lf_explicit, lf_scalar])
         return Param((*entity_keys, "t"), out_lf)
     elif shape == Shape.SCALAR:
-        # Phase E.1: scalar stays scalar — one row per entity, no
+        # Scalar stays scalar — one row per entity, no
         # cross-join with (d, t).  polar_high broadcasts the (entity,)
         # Param against (entity, d, t)-keyed Vars at constraint
         # emission via a shared-dim inner-join on ``entity``.
@@ -484,13 +484,13 @@ def broadcast_to_period(
     """Resolve a source frame into a ``Param`` for parameters whose
     allow-list excludes time — keeping dims at the authored level.
 
-    Phase E.1 (Δ.17c-Tier3 multi-dim extension):
+    Returned dims (multi-dim relationship classes included):
 
     ====================  ====================================
     Source shape          Returned Param dims
     ====================  ====================================
     ``Shape.SCALAR``      ``(*entity_keys,)`` / ``(*entity_keys, "d")``
-                          (Δ.17c-Tier1 cross-join — see below)
+                          (cross-join — see below)
     ``Shape.MAP_PERIOD``  ``(*entity_keys, "d")``
     ====================  ====================================
 
@@ -498,8 +498,7 @@ def broadcast_to_period(
     :func:`_resolve_entity_dim_aliases`):
 
     * ``str`` — the entity class is 0-dim (sole column ``"name"``); the
-      string becomes the only entity key (backwards-compatible with all
-      pre-Tier3 callers).
+      string becomes the only entity key.
     * ``dict[str, str]`` — per-source-column rename for n-dim
       relationship classes; ``entity_keys`` is ordered by
       :attr:`ResolvedShape.entity_dim_columns` so the Param's dim tuple
@@ -528,7 +527,7 @@ def broadcast_to_period(
     if df.height == 0:
         return None
 
-    # Δ.17c-Tier3 — multi-dim relationship classes supply a per-source-
+    # Multi-dim relationship classes supply a per-source-
     # column rename dict; 0-dim object classes keep the historical
     # single-string signature.  See :func:`_resolve_entity_dim_aliases`.
     rename_map, entity_keys = _resolve_entity_dim_aliases(
@@ -538,13 +537,13 @@ def broadcast_to_period(
         lf = lf.filter(pl.col("value").is_not_null())
     if filter_zero:
         lf = lf.filter(pl.col("value") != 0.0)
-    # Phase 4 — align producer-side dim dtypes to the canonical Enum
+    # Align producer-side dim dtypes to the canonical Enum
     # vocabulary so the downstream join against ``period_filter`` (which
     # carries Enum d after :func:`apply_derived_a` runs) doesn't trip
     # over Utf8-vs-Enum on the ``d`` (or entity) axis.  See the matching
     # comment in :func:`broadcast_to_period_time`.
     #
-    # Failed-cast guard (item 65; mirrors the §3.4 guard of
+    # Failed-cast guard (item 65; mirrors the failed-cast guard of
     # :func:`broadcast_to_period_time`): ``cast_frame_axes`` runs with
     # ``strict=False``, so a ``period`` token outside the model's Enum
     # vocabulary becomes ``null``, and the MAP_PERIOD split below reads a
@@ -582,15 +581,15 @@ def broadcast_to_period(
 
     shape = resolved.shape
     if shape == Shape.SCALAR:
-        # Δ.17c-Tier1 — emit ``(entity, d)`` even for scalar sources by
+        # Emit ``(entity, d)`` even for scalar sources by
         # cross-joining with the active solve's period axis (one
         # (entity, d, value) row per active period) so eager consumers
         # like :mod:`flextool.engine.model._cumulative_invest` (which
         # does ``cap_param.frame.select("g", "d")``) keep working.
         #
-        # Phase E.1's "scalar stays (entity,)" optimisation was designed
-        # for Vars/Params consumed exclusively through polar_high's
-        # lazy broadcast.  The (entity, d) parameters declared on
+        # The "scalar stays (entity,)" optimisation of
+        # :func:`broadcast_to_period_time` is for Vars/Params consumed
+        # exclusively through polar_high's lazy broadcast.  The (entity, d) parameters declared on
         # :class:`FlexData` (e.g. ``p_co2_max_period``,
         # ``pd_max_cumulative_flow``) are documented with a ``(g, d)``
         # contract — emitting ``(entity, d)`` keeps the contract
@@ -649,7 +648,7 @@ def promote_param_to_dt(
     ``"d"`` and ``"t"`` — promoting via lazy joins on ``dt`` when the
     Param's authored shape is narrower.
 
-    Phase E.1 makes flex_data Params keep their authored dims
+    Flex_data Params keep their authored dims
     (``(entity,)`` / ``(entity, d)`` / ``(entity, t)`` / ``(entity, d,
     t)``).  Polar_high algebra handles the broadcast lazily at
     constraint emission, but a small number of consumers in the cascade

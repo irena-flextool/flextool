@@ -92,17 +92,17 @@ def apply_branch_cluster(
       5. ``pdt_branch_weight`` (depends on dt + period_branch_full +
          branch weights).
 
-    Δ.12b — assignment is now unconditional.  Each helper returns
+    Assignment is unconditional.  Each helper returns
     ``None`` when the corresponding CSV is missing/empty (e.g.
     single-solve fixtures with no branches); ``None`` is the explicit
     "feature inactive" signal — same outcome the seed produces.  No
     silent fall-through to a CSV-loaded value.
 
-    R-O6 invariant: this helper does NOT touch ``invest_periods`` or
+    Invariant: this helper does NOT touch ``invest_periods`` or
     ``v_invest`` — only the operational dispatch-side weights and
-    the non-anticipativity gate.  The Slice A lineage frames are
+    the non-anticipativity gate.  The lineage frames are
     descriptive bookkeeping only; branches do not enter
-    ``invest_periods`` in this slice.
+    ``invest_periods``.
     """
     # 1-2. Set frames — None == "no branches / no realized periods" is
     # the legitimate inactive-feature signal.  Seed-preserving overlay:

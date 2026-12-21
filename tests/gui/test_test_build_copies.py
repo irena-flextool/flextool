@@ -1,4 +1,4 @@
-"""The side-by-side mode of a test build (``flextool.project_paths``, decisions D67 and D68).
+"""The side-by-side mode of a test build (``flextool.project_paths``).
 
 A test build (``TEST_BUILD_TAG`` set, here ``v85test``) uses a copy ``<name>.v85test.<ext>`` of each input source,
 made once next to it, and writes its results to ``output_*.v85test/`` folders, so the released FlexTool keeps

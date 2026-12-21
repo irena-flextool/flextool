@@ -1,4 +1,4 @@
-"""Δ.12a — focused unit tests for :class:`SolveContext`.
+"""Focused unit tests for :class:`SolveContext`.
 
 The cluster sweeps verify ``load_flextool`` end-to-end; this file pins
 down the SolveContext API itself: typed fields read from the provider,
@@ -21,11 +21,11 @@ from tests._support.provider import provider_from_csv_dirs
 
 def _seed_workdir_provider(wd: Path) -> FlexDataProvider:
     """Build an in-memory provider from a test workdir's input/ +
-    solve_data/ for SolveContext, post Step 2.5 (disk fallback removed).
+    solve_data/ for SolveContext (there is no disk fallback).
 
     Seeds empty placeholder frames for SolveContext's lazy-field
     carriers whose absence was previously treated as "empty default"
-    via the disk-fallback path.  Post Step 2.5 the lazy readers call
+    via the disk-fallback path.  The lazy readers call
     ``_provider_fetch_or_raise``; an empty placeholder keeps the
     test's "empty workdir → empty fields" semantics intact under the
     new strict contract.

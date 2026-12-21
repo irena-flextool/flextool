@@ -1,12 +1,11 @@
-"""Cluster C — profile cascade (Δ.7).
+"""Cluster C — profile cascade.
 
 Lazy-polars port of flextool's
 ``preprocessing/entity_period_calc_params.py::write_pdtProfile``
 algorithm — the 5-branch fallback that resolves
 ``profile.profile`` parameter values to per-(profile, d, t) rows.
 
-Cluster C field (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster C field:
 
 * ``p_profile_value`` — per-(f, d, t) profile value, resolved across a
   multi-tier cascade.
@@ -47,14 +46,11 @@ read).  The deterministic path (branches 3-5) is fully native.
 Architectural notes
 -------------------
 
-* **Drop the ``_check_canonical_keys`` predicate.**  The Δ.6 close
-  stanza identified the former derived-params ``p_profile_value_from_source``
-  as guarding against non-canonical Map keys (``x``/``i`` from
-  zero-``index_name`` Spine values) by returning ``None`` and falling
-  back to the CSV path.  Cluster C drops the predicate: the stochastic
-  3d_map case is now handled explicitly via the per-solve provider frames, the
-  deterministic cases are handled via per-row dispatch on the raw
-  parameter value's runtime type rather than column-name sniffing.
+* **No canonical-keys predicate.**  Non-canonical Map keys (``x``/``i``
+  from zero-``index_name`` Spine values) need no guard: the stochastic
+  3d_map case is handled explicitly via the per-solve provider frames, the
+  deterministic cases via per-row dispatch on the raw parameter value's
+  runtime type rather than column-name sniffing.
 * **Lazy polars throughout.**  Every helper returns a
   :class:`pl.LazyFrame`; the public ``apply_profile_cascade`` boundary
   collects once.
@@ -916,8 +912,7 @@ def p_profile_value_from_source_v2(source: "InputSource",
                                           *,
                                           provider: "object | None" = None,
                                           ) -> Param | None:
-    """Δ.7 lazy port replacement for
-    ``_derived.p_profile_value_from_source``.
+    """Build ``p_profile_value`` from the lazy profile cascade.
 
     Returns ``Param(("f", "d", "t"), frame)`` or ``None`` when the
     cascade produces no rows (no profiles in the source, or all
@@ -945,7 +940,7 @@ def apply_profile_cascade(flex_data: object,
     when no profile is declared (tier-5 / zero is implicit at the
     LP-build site).
 
-    Δ.12b — assignment is unconditional; ``None`` is the explicit
+    Assignment is unconditional; ``None`` is the explicit
     "no profile data" signal (no silent fall-through to a CSV-loaded
     seed value).
     """

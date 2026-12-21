@@ -22,7 +22,7 @@ from flextool.engine.preprocess.emit._period_params._common import _utf8_frame
 
 
 # ---------------------------------------------------------------------------
-# Phase 1 follow-up 5 — entity_period_calc_params: varCost +
+# entity_period_calc_params: varCost +
 # ed_period_params + pssdt_varCost filters.
 # ---------------------------------------------------------------------------
 
@@ -117,8 +117,8 @@ def _derive_varCost_pair(
     )
     dt = _read_pairs(solve_data_dir / "steps_in_use.csv", provider=provider)
 
-    # Membership frames built from the frozensets with EXPLICIT schemas
-    # (critique D7): an empty frozenset must NOT yield an all-Null frame.
+    # Membership frames built from the frozensets with EXPLICIT schemas:
+    # an empty frozenset must NOT yield an all-Null frame.
     ps_df = pl.DataFrame(
         {
             "process": [a for (a, _b) in proc_src],
@@ -138,8 +138,8 @@ def _derive_varCost_pair(
                 "__in_snk": pl.Boolean},
     )
     # proc_src arcs renamed source→sink: expresses ``(p, snk) ∈ proc_src``
-    # for the always-variant pdt gate (critique D2 — both gate terms key
-    # on ``snk``, including against proc_src).
+    # for the always-variant pdt gate (both gate terms key on ``snk``,
+    # including against proc_src).
     ps_snk_df = pl.DataFrame(
         {
             "process": [a for (a, _b) in proc_src],
@@ -262,7 +262,7 @@ def _derive_pssdt_varCost_filters(
 
     key5 = ["process", "source", "sink", "period", "time"]
 
-    # Membership frames (explicit schemas — critique D7).
+    # Membership frames (explicit schemas).
     ps_df = pl.DataFrame(
         {
             "process": [a for (a, _b) in proc_src],

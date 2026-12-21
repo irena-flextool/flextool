@@ -1,28 +1,15 @@
-"""Phase C regression: silent-degrade replaces the Phase 5 strict check.
+"""Blended-weights storage methods on a solve without RP weights degrade silently.
 
 Covers the
 :func:`flextool.engine.solve._run_model._rp_methods._downgrade_rp_methods_for_non_rp_solve`
-helper introduced in Phase C of the
-``storage-binding-methods-restructure`` migration.
+helper.
 
-What changed vs. Phase 5
-------------------------
-The original Phase 5 strict check raised ``FlexToolConfigError`` when a
-node carried ``bind_within_solve_blended_weights`` but the solve's
-active timeset had no ``representative_period_weights``.  That check
-was wrong: the same storage entity can legitimately participate in
-BOTH an RP investment solve AND a chronological dispatch solve
-back-to-back.  Phase C replaces the strict check with a silent
-per-solve downgrade — the offending method is rewritten to its non-RP
-equivalent in the per-solve provider only, leaving the on-disk DB and
-upstream CSVs untouched.
-
-Note: Phase C also originally hosted a ``model/core/`` not-yet-implemented
-guard for the two RP variants whose constraint implementations were
-still pending.  Phase D landed ``bind_forward_only_blended_weights``
-and Phase E landed ``bind_within_period_blended_weights``; the guard's
-blocked-method tuple is now empty and the
-``test_not_yet_implemented_method_blocked`` case was retired.
+A node carrying ``bind_within_solve_blended_weights`` in a solve whose
+active timeset has no ``representative_period_weights`` is not an error:
+the same storage entity can legitimately participate in BOTH an RP
+investment solve AND a chronological dispatch solve back-to-back.  The
+offending method is rewritten to its non-RP equivalent in the per-solve
+provider only, leaving the on-disk DB and upstream CSVs untouched.
 """
 from __future__ import annotations
 
@@ -256,16 +243,3 @@ def test_multi_solve_same_node_drives_both_paths(
         f"expected one downgrade line (from non-RP solve), got {info_msgs!r}"
     )
     assert "dispatch" in info_msgs[0]
-
-
-# ---------------------------------------------------------------------------
-# Test 4 — Phase D + Phase E retired the model/core/ not-yet-implemented guard
-# for the two RP variants whose constraint implementations have now landed:
-#   * Phase D: bind_forward_only_blended_weights
-#   * Phase E: bind_within_period_blended_weights
-# The ``_NOT_YET_IMPLEMENTED_SBM`` tuple is now empty and there is no
-# currently-blocked RP variant to assert against; the case was removed
-# from this file.  If a future RP variant is added at the value-list
-# layer before its constraint wiring lands, reinstate a parallel test
-# here referencing that new method name.
-# ---------------------------------------------------------------------------

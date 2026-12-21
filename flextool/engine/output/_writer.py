@@ -23,8 +23,8 @@ fallback).
 
 The carry-forward dependency is the support CSV cluster
 (``p_step_duration.csv``, ``entity_block.csv``, …) read by
-``handoff_writers._load_*``.  Δ.2-Δ.10 retire those one cluster at a
-time; Δ.1's job is to consume them via the writers, not to replace.
+``handoff_writers._load_*``; this module consumes them via the
+writers, it does not replace them.
 
 :class:`OutputWriterState` is this module's per-cascade scratch carrier.
 """
@@ -282,7 +282,7 @@ def write_outputs_for_solve(
     CSVs in ``output_raw/``) using the live HiGHS
     instance carried on :class:`Solution`.  The writers consume the
     support CSVs in ``solve_data/`` that flextool's preprocessing has
-    already produced — Δ.1's carry-forward dependency.
+    already produced (the carry-forward dependency).
 
     ``writer_state`` (optional) carries the handoff writers' cross-solve scratch.
 
@@ -434,7 +434,7 @@ def write_outputs_for_solve(
                 "solve_data/realized_invest_periods_of_current_solve",
             ) else None
         ),
-        # Phase G — route in-memory carriers through to the
+        # Route in-memory carriers through to the
         # extractor + custom writers so per-iter file reads
         # (_load_canonical_*, _load_inflation_*,
         # scale_the_objective.csv) can short-circuit.  CSV fallback

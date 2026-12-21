@@ -1,4 +1,4 @@
-"""The input box and the transcript of a chat (P2 §13.2 test 7; P2-O5, P2-O9, critique M1, M8, M9).
+"""The input box and the transcript of a chat.
 
 Enter sends (also Shift+Enter), Ctrl+Enter makes a new line; what is typed while a question is prepared stays; the
 question shows at once, "Not sent." after a declined notice with the text back in an empty box; the placeholder
@@ -383,7 +383,7 @@ def test_a_reopened_chat_shows_context_lines_and_compacted_results(windows, back
 
 
 def test_a_continuation_shows_one_line_and_the_note_stays_out(windows, backends):
-    """P3 §4.7: a basic question at its three steps goes on with a fresh context; the chat shows one line for it,
+    """A basic question at its three steps goes on with a fresh context; the chat shows one line for it,
     never the note, and a reopened chat shows the same line instead of the session's own messages."""
     save_provider(LOCAL)
     note = "A note for the next part.\nKeep: none"
@@ -407,7 +407,7 @@ def test_a_continuation_shows_one_line_and_the_note_stays_out(windows, backends)
 
 
 def test_a_keep_line_leaked_into_the_answer_is_left_out_live_and_reopened(windows, backends):
-    """B1 T5: after a note request the model ends its final answer with its note's "Keep: 1" line.  The session
+    """After a note request the model ends its final answer with its note's "Keep: 1" line.  The session
     leaves it out of the stored answer, the chat window holds it back while it streams: the live chat and the
     reopened one show the same answer, without it."""
     save_provider(LOCAL)
@@ -501,7 +501,7 @@ def test_bold_italic_and_code_have_the_size_of_the_body_text(host):
         transcript.destroy()
 
 
-# --- the token line (owner GUI feedback 2026-11-08 (2)) ------------------------------------------------------------
+# --- the token line ------------------------------------------------------------------------------------------------
 def test_the_token_line_stays_at_the_bottom_and_not_in_the_transcript(windows, backends):
     from flextool.assistant.llm_adapter import Message, Reply, Usage
 
@@ -528,10 +528,10 @@ def test_the_token_line_stays_at_the_bottom_and_not_in_the_transcript(windows, b
         assert tab.totals.winfo_rooty() + tab.totals.winfo_height() <= tab.winfo_rooty() + tab.winfo_height()
 
 
-# --- a reopened chat: the session's instruction is found by its kind (review G11) ---------------------------------
+# --- a reopened chat: the session's instruction is found by its kind ---------------------------------
 def test_a_reopened_chat_hides_the_limit_instruction_by_kind_not_by_text(host):
     """The "tool limit reached" instruction (kind ``limit``) is not shown; a question of the user's own that quotes
-    that instruction is shown (C5-1, critique MINOR 8)."""
+    that instruction is shown."""
     from flextool.assistant.llm_adapter import Message
     from flextool.assistant.session import SESSION_MESSAGES
     from flextool.gui.assistant.transcript import Transcript
@@ -552,9 +552,9 @@ def test_a_reopened_chat_hides_the_limit_instruction_by_kind_not_by_text(host):
     assert "first question" in shown and "What I have." in shown
 
 
-# --- review G19: macOS keys, fonts configured on a change only, shared tool-line tags -----------------------------
+# --- macOS keys, fonts configured on a change only, shared tool-line tags -----------------------------------------
 def test_command_c_copies_and_command_a_selects_all_on_macos(host, monkeypatch):
-    """On aqua Command is Mod1 and ``<<Copy>>`` is ``<Command-c>`` (C7-m6); simulated with a patched windowing
+    """On aqua Command is Mod1 and ``<<Copy>>`` is ``<Command-c>``; simulated with a patched windowing
     check and aqua's ``<<Copy>>`` sequence."""
     from flextool.gui.assistant import transcript as module
 
@@ -578,8 +578,8 @@ def test_command_c_copies_and_command_a_selects_all_on_macos(host, monkeypatch):
 
 
 def test_sync_fonts_configures_a_font_only_when_a_value_changed(host, monkeypatch):
-    """Every font configure re-lays out every text widget, so the per-answer sync sets nothing when nothing changed
-    (C7-m8); a changed body size still reaches all six fonts, and only their size is set."""
+    """Every font configure re-lays out every text widget, so the per-answer sync sets nothing when nothing changed;
+    a changed body size still reaches all six fonts, and only their size is set."""
     import tkinter.font as tkfont
 
     from flextool.gui.assistant.fonts import CHAT_FONT, FONTS, sync_fonts
@@ -612,7 +612,7 @@ def test_sync_fonts_configures_a_font_only_when_a_value_changed(host, monkeypatc
 
 
 def test_tool_lines_share_their_tags_and_still_open_one_by_one(host):
-    """No tag, binding or elided tag per tool line or question (C7-m10): 20 tool lines started together and finished
+    """No tag, binding or elided tag per tool line or question: 20 tool lines started together and finished
     in order, one opened by click, one by toggle; the others stay closed and the question keeps its text."""
     from flextool.gui.assistant import strings
     from flextool.gui.assistant.transcript import Transcript

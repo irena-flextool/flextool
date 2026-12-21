@@ -19,8 +19,8 @@ import pytest
 pytestmark = pytest.mark.solver
 
 
-# Phase 3d: scenario ``coal_ladder_annual`` added to ``tests.json`` via
-# ``tests/fixtures/_augment_phase3d.py`` (coal + alt ladder_ann_on).
+# Scenario ``coal_ladder_annual`` added to ``tests.json`` via
+# ``tests/fixtures/_augment_workdir_scenarios.py`` (coal + alt ladder_ann_on).
 SCENARIO = "coal_ladder_annual"
 
 
@@ -33,7 +33,7 @@ def test_commodity_ladder_annual_parity(scenario_run):
     × per-tier price) end-to-end.
 
     Tier 1's authored quantity is a per-calendar-YEAR amount (100 000 MWh,
-    ``_augment_phase3d.py``); ``_eq_tier_cap_annual`` scales it down to this
+    ``_augment_workdir_scenarios.py``); ``_eq_tier_cap_annual`` scales it down to this
     2-day period's own share of the year (#89): 100 000 · 2/365 =
     547.945205... MWh — the period's actual tier-1 cap.
     """

@@ -1,4 +1,4 @@
-"""Δ.31 — tests for the in-memory ``read_parameters`` / ``read_sets``.
+"""Tests for the in-memory ``read_parameters`` / ``read_sets``.
 
 Validates that the polars-driven replacements of
 :mod:`flextool.process_outputs.read_parameters` and
@@ -10,7 +10,7 @@ Scope is the **shape** of the resulting namespace — values are spot-
 checked for the post-solve derived attributes
 (``entity_all_capacity`` and the three sister capacity tables) which
 are the dispatch's load-bearing case.  Numeric parity vs the slow /
-CSV path lives in the broader test suite (out of scope for Δ.31).
+CSV path lives in the broader test suite (out of scope here).
 """
 from __future__ import annotations
 
@@ -316,8 +316,6 @@ def test_write_outputs_fast_path_emits_all_dirs(tmp_path: Path, scenario_workdir
     populates output_csv/, output_parquet/, output_excel/ (skipped
     intentionally on csv-only run) — all from the in-memory readers,
     no CSV reads from solve_data/.
-
-    Δ.31 acceptance bar item 3.
     """
     fixture = scenario_workdir("base")
     db = fixture / "tests.sqlite"
@@ -353,14 +351,13 @@ def test_write_outputs_fast_path_emits_all_dirs(tmp_path: Path, scenario_workdir
 
 
 def test_unit_capacity_period_table_includes_invested(tmp_path: Path, scenario_workdir)-> None:
-    """Δ.31 acceptance bar item 4 — ``unit_capacity__d.csv`` for a
+    """``unit_capacity__d.csv`` for a
     multi-period investment fixture emits per-period invest values
     AND a correctly-cumulative ``total`` column.
 
     This exercises the post-solve derivation
     ``total = existing + cumulative_invested - cumulative_divested``
-    via the investments in service (``_cohorts.in_service``) — the legacy
-    GMPL-phase 3 path produced this row.
+    via the investments in service (``_cohorts.in_service``).
     """
     fixture = scenario_workdir("network_coal_wind_battery_invest_cumulative")
     db = fixture / "tests.sqlite"
@@ -409,7 +406,7 @@ def test_unit_capacity_period_table_includes_invested(tmp_path: Path, scenario_w
 
 
 def test_unit_capacity_period_table_non_empty(tmp_path: Path, scenario_workdir)-> None:
-    """Δ.31 acceptance bar item 4 — ``unit_capacity__d.csv`` (the
+    """``unit_capacity__d.csv`` (the
     user-facing output_csv table for unit capacity by period) emits
     non-zero rows for a fixture with pre-existing unit capacity.
     """

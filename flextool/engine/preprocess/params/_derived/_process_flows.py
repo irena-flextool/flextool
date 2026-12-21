@@ -1,4 +1,4 @@
-"""Γ.3.B — process flow parameters: ``p_flow_constraint_coef``, the
+"""Process flow parameters: ``p_flow_constraint_coef``, the
 conversion slope, section and minimum load, and :func:`apply_derived_b`."""
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def p_flow_constraint_coef_from_source(source: "InputSource",
     with the commodity axis — see the c_collision review note in
     ``schemas/flextool_axis_contract.json``.
 
-    Algorithm (audit §3.5.1, ``flex_data/_load_features.py::_load_user_constraints``):
+    Algorithm (``flex_data/_load_features.py::_load_user_constraints``):
       1. Pull unit__inputNode / unit__outputNode /
          connection__node.constraint_flow_coeff.  Each row carries
          ``(process, node, constraint, coef)``.
@@ -69,7 +69,7 @@ def p_flow_constraint_coef_from_source(source: "InputSource",
     """
     if pss is None or pss.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _enums = get_global_axis_enums()
     if _enums is not None:
         pss = cast_frame_axes(pss, _enums)
@@ -256,7 +256,7 @@ def p_slope_from_source(source: "InputSource",
     For ``constant_efficiency`` ct_method: slope = 1 / efficiency.
     For ``min_load_efficiency`` ct_method: slope is linearised between
     (min_load, efficiency_at_min_load) and (1.0, efficiency); per
-    audit §3.3.4 / entity_period_calc_params.py:1209-1306.
+    entity_period_calc_params.py:1209-1306.
 
     On a direct (one-input, one-output) unit, the slope above is further scaled by
     ``k_sink/k_src``, the unit's output/input ``conversion_flow_coeff`` (default 1 each; #10 / Q12),
@@ -275,7 +275,7 @@ def p_slope_from_source(source: "InputSource",
         classified = process_methods()
     if classified.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame params.
+    # Defend axis-aware join keys on incoming frame params.
     _enums = get_global_axis_enums()
     if _enums is not None:
         dt = cast_frame_axes(dt, _enums)
@@ -429,7 +429,7 @@ def process_minload_from_p_min_load(p_min_load: "Param | None") -> pl.DataFrame 
 
 
 # ===========================================================================
-# Γ.3.B integration entrypoint
+# apply_derived_b integration entrypoint
 # ===========================================================================
 
 
@@ -441,20 +441,17 @@ def apply_derived_b(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.B Derived Params, mutating ``flex_data`` in place.
+    """Apply the process flow Derived Params, mutating ``flex_data`` in place.
 
     The run's classification (``process_methods``) is the single
     dependency for the reclassified ``process_indirect`` / ``flow_to_n``
     family; it's computed once per call and threaded through the
     per-Param helpers as a kwarg.
-
-    Δ.3 replaced the previous ``derived_overrides_b`` dict-return;
-    Δ.4 deleted the deprecated wrapper alias.
     """
     # Active solve (used for existing-period broadcast in some helpers).
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
 
-    # Build the classifier once.  Δ.12b: hard errors here would
+    # Build the classifier once.  Hard errors here would
     # indicate a malformed source — let them propagate instead of
     # silently producing an empty schema.
     classified = process_methods()
@@ -465,7 +462,7 @@ def apply_derived_b(
     dt_csv = getattr(flex_data, "dt", None)
 
     # process_indirect / process_input_flows / process_output_flows /
-    # process_indirect_dt.  Δ.12b: helpers produce or raise.  ``None``
+    # process_indirect_dt.  Helpers produce or raise.  ``None``
     # / empty frame == "no indirect units" — same semantic the seed
     # produces.  We keep the ``height > 0`` filter on the assignment
     # so the SET-frame contract (None or non-empty) is preserved.
@@ -487,7 +484,7 @@ def apply_derived_b(
                 pof_db if pof_db is not None and pof_db.height > 0
                 else None)
 
-        # Phase E.3: ``process_indirect_dt`` is no longer materialised
+        # ``process_indirect_dt`` is not materialised
         # eagerly; consumers call
         # ``_pdt_join.compute_process_indirect_dt`` on demand.  The
         # field stays declared on ``FlexData`` for ``getattr`` defenders
@@ -508,7 +505,7 @@ def apply_derived_b(
         if ffn_db is not None and ffn_db.height > 0:
             flex_data.flow_from_n = ffn_db
 
-        # ─── Δ.27 flow_from_nodeBalance_{eff,noEff} ─────────────────
+        # ─── flow_from_nodeBalance_{eff,noEff} ──────────────────────
         # Source-side nodeBalance topology — native port of the
         # inline derivation in ``flex_data/_load_storage.py::_load_storage`` lines
         # 1658-1705.  Without these, source-side flows from
@@ -550,8 +547,8 @@ def apply_derived_b(
             if ffnb_noEff is not None and ffnb_noEff.height > 0:
                 flex_data.flow_from_nodeBalance_noEff = ffnb_noEff
 
-    # ─── §3.3.3 p_flow_upper_existing ──────────────────────────────────
-    # Δ.12b: unconditional when pss is non-empty.  Helper returns None
+    # ─── p_flow_upper_existing ─────────────────────────────────────────
+    # Unconditional when pss is non-empty.  Helper returns None
     # for fixtures without entity-existing-capacity.
     if pss_frame is not None and pss_frame.height > 0:
         flex_data.p_flow_upper_existing = p_flow_upper_existing_from_source(
@@ -571,8 +568,8 @@ def apply_derived_b(
         flex_data.process_source_sink_uncapped = (
             process_source_sink_uncapped_from_source(source, pss_frame))
 
-    # ─── §3.5.1 p_flow_constraint_coef ─────────────────────────────────
-    # Δ.12b: unconditional when pss is non-empty.
+    # ─── p_flow_constraint_coef ────────────────────────────────────────
+    # Unconditional when pss is non-empty.
     if pss_frame is not None and pss_frame.height > 0:
         flex_data.p_flow_constraint_coef = p_flow_constraint_coef_from_source(
             source, pss_frame)
@@ -589,8 +586,8 @@ def apply_derived_b(
                 .join(rows, on=[f"__{k}" for k in keys], how="semi", maintain_order="left")
                 .drop(*(f"__{k}" for k in keys)))
 
-    # ─── §3.3.4 p_slope ────────────────────────────────────────────────
-    # Δ.12b: unconditional when (dt, classified) are non-empty.
+    # ─── p_slope ───────────────────────────────────────────────────────
+    # Unconditional when (dt, classified) are non-empty.
     if dt_csv is not None and dt_csv.height > 0 and classified.height > 0:
         flex_data.p_slope = p_slope_from_source(source, dt_csv, classified)
 
@@ -603,11 +600,11 @@ def apply_derived_b(
     if dt_csv is not None and dt_csv.height > 0:
         flex_data.p_min_load = p_min_load_pdt_from_source(source, dt_csv)
 
-    # ─── §F.1 p_unitsize  (Δ.10 cluster F) ─────────────────────────────
+    # ─── p_unitsize  (cluster F) ───────────────────────────────────────
     # Per-process unitsize cascade restricted to processes appearing in
     # ``pss``.  Mirrors ``flex_data/_load_topology.py::_load_process_topology``'s
     # ``unitsize_long.filter(p ∈ pss["p"].unique())``.
-    # Δ.12b: unconditional when pss is non-empty.
+    # Unconditional when pss is non-empty.
     if pss_frame is not None and pss_frame.height > 0:
         from flextool.engine.preprocess.params._arithmetic import p_unitsize_from_source
         flex_data.p_unitsize = p_unitsize_from_source(source, pss_frame)
@@ -642,11 +639,11 @@ def apply_derived_b(
 
     # ─── §F.4 p_process_source_conversion_flow_coeff /
     # p_process_sink_conversion_flow_coeff ─────────────────────────────
-    # (Δ.10 cluster F).  Mirrors ``flex_data/_load_features.py:_load_indirect`` lines
+    # (cluster F).  Mirrors ``flex_data/_load_features.py:_load_indirect`` lines
     # 950-1002.  Anti-joins zero-coef rows out of the indirect-process
     # input/output flow sets and emits a Param keyed on (p, source) /
     # (p, sink) when any non-default, non-zero coef remains.
-    # Δ.12b: helper exceptions propagate; the anti-join inner gate
+    # Helper exceptions propagate; the anti-join inner gate
     # (only when zero-rows exist) is preserved as a structural filter.
     from flextool.engine.preprocess.params._arithmetic import (
         p_process_source_conversion_flow_coeff_from_source,
@@ -661,13 +658,10 @@ def apply_derived_b(
         new_pif = pif.join(z_src, on=["p", "source"], how="anti")
         if new_pif.height < pif.height:
             flex_data.process_input_flows = new_pif
-    # TODO(Δ.12b helper-fix):
-    # p_process_source_conversion_flow_coeff_from_source returns None when
-    # no zero-coef rows exist in the source — but the seed-side
-    # _load_indirect builds the coefficient Param from a different code
-    # path (process__commodity__node_conversion_flow_coeff.csv).  Keep
-    # the conditional assignment until the helpers converge on a single
-    # producer.
+    # The helper returns no coefficient Param when the source has no zero-coef
+    # rows; the loader's ``_load_indirect`` builds it from
+    # ``process__commodity__node_conversion_flow_coeff`` instead, so the
+    # assignment stays conditional.
     if p_src_coef is not None:
         flex_data.p_process_source_conversion_flow_coeff = p_src_coef
 
@@ -717,7 +711,7 @@ def p_section_from_source(source: "InputSource",
         classified = process_methods()
     if classified.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame params.
+    # Defend axis-aware join keys on incoming frame params.
     _enums = get_global_axis_enums()
     if _enums is not None:
         dt = cast_frame_axes(dt, _enums)

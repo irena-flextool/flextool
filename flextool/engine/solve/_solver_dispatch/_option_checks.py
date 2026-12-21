@@ -28,7 +28,7 @@ from flextool.engine.solve._solver_dispatch._common import FlexToolUserError
 
 
 # ---------------------------------------------------------------------------
-# Solver option names and values (item 236 A1)
+# Solver option names and values (item 236)
 # ---------------------------------------------------------------------------
 #
 # Every option that reaches a solver (an option file, the solve's
@@ -126,7 +126,7 @@ def validate_solver_option(solver: str, name: object, value: object, where: str)
     Booleans and ``None`` pass; other numbers are checked as their text.  A text value must not be empty (an
     option-file line without a value arrives here as an empty value): CPLEX would read the script's next line as
     the value, Gurobi and Xpress dropped it, and HiGHS' option-file reader (the ``--save-memory`` solve before
-    item 240 B4) refuses it.  A CPLEX value must not be a word where CPLEX expects a number
+    item 240) refuses it.  A CPLEX value must not be a word where CPLEX expects a number
     (:func:`_cplex_value_is_a_name_word`).
     """
     if value is None or isinstance(value, bool):
@@ -207,7 +207,7 @@ def validate_solver_option(solver: str, name: object, value: object, where: str)
 # refused, never cleaned up; the general check (:func:`validate_solver_option`)
 # applies to every source.
 #
-# Item 240 B1: the database may set only the parameters in FlexTool's list of the
+# Item 240: the database may set only the parameters in FlexTool's list of the
 # solver's parameters (:mod:`._solver_catalogue`), each with its class (``plain``,
 # ``file``, ``local_only``, ``flextool``).  Any other name is refused with the
 # closest listed one, unless this computer allows unlisted names
@@ -228,7 +228,7 @@ def _catalogue_keys(solver: str, *classes: str, reason: str | None = None, kind:
     )
 
 
-#: The file, folder and path options of each solver (FlexTool's solver lists, item 240 B1: class ``file``,
+#: The file, folder and path options of each solver (FlexTool's solver lists, item 240: class ``file``,
 #: Gurobi's ``ResultFile`` and the setting-file options, class ``local_only`` with reason ``settings``), as
 #: :func:`commercial_option_key` forms.  The name rule (:data:`_PATH_NAME_WORDS`) and these lists are the rule for
 #: a name that is not listed, when this computer allows such names.
@@ -380,7 +380,7 @@ def _database_entry(solver: str, name_text: str, value_text: str, where: str, un
     """The catalogue entry of a database option: the listed one; for HiGHS one the installed HiGHS knows as a
     number or a switch; else, when this computer allows unlisted names, one from the name rules (one warning per
     run and name).  Otherwise refused (:class:`FlexToolUserError`).  *untrusted*: the option is a line of an
-    option file that gets the database's rules, and this is why (item 240 B3)."""
+    option file that gets the database's rules, and this is why (item 240)."""
     catalogue = _solver_catalogue.load(solver)
     entry = catalogue.entry(name_text)
     if entry is not None:
@@ -423,7 +423,7 @@ def _refuse_cplex_abbreviation(catalogue: "_solver_catalogue.Catalogue", name_te
     """Refuse a CPLEX name from the database that abbreviates a listed one (any class: ``d c`` stands for
     ``distmip config``, ``def`` for ``defaults``), whatever this computer allows: the Interactive Optimizer reads
     it as that parameter, and the switch for unlisted names is for a newer CPLEX's parameters, not for
-    abbreviations (item 240 B1 decision D2: the database takes full names only)."""
+    abbreviations (item 240: the database takes full names only)."""
     full = cplex_full_names(catalogue, name_text, every_class=True)
     if not full:
         return
@@ -447,7 +447,7 @@ def check_database_solver_option(
     FlexTool's list of *solver*'s parameters, names a path or reaches another machine.
 
     *untrusted*: the option is a line of an option file that a run found on its own outside a workspace this
-    computer set up (item 240 B3); it gets the same rules, and the refusal ends with *untrusted* (why, and how to
+    computer set up (item 240); it gets the same rules, and the refusal ends with *untrusted* (why, and how to
     trust the folder) instead of the database's remedy.
 
     The name must be listed (:func:`_database_entry`; HiGHS: or known to the installed HiGHS as a number or a
@@ -561,7 +561,7 @@ def warn_unlisted_trusted_option(
         solver: str, name: object, where: str, logger: logging.Logger | None = None) -> None:
     """One warning per run when *name*, from the run's own option file or flags (*where*: ``<file>, line N`` or
     the flags), is not in FlexTool's list of *solver*'s parameters (HiGHS: nor known to the installed HiGHS).  It
-    is passed as written (item 240 B1 decision D3): the warning catches a misspelling or a CPLEX abbreviation,
+    is passed as written (item 240): the warning catches a misspelling or a CPLEX abbreviation,
     which the merge of the layers does not match to its full name."""
     catalogue = _solver_catalogue.load(solver)
     if catalogue.entry(name) is not None:

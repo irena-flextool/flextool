@@ -55,7 +55,7 @@ class VreUnit:
             ``unit.virtual_unitsize`` when that is set and > 0 (``existing`` is
             then the number of units), else ``unit.existing``; 0.0 if unset.
         unitsize: Unit size (``unit.virtual_unitsize``; 1.0 placeholder when
-            unset — carried for later phases, unused by the Phase 1-2 math).
+            unset — carried, unused by the net-load math).
         investable: Whether the unit's ``invest_method`` permits *building* new
             capacity — i.e. a method NOT in
             :data:`flextool.engine.preprocess.params._existing._INVEST_NOT_ALLOWED`
@@ -99,7 +99,7 @@ class NetloadInputs:
     profiles: dict[str, list[tuple[str, float]]] = field(default_factory=dict)
     step_durations: dict[str, float] = field(default_factory=dict)
     granularity: str = "node"
-    #: ``{built-in storage's state node: "storage '<name>'"}``: how a message names it (D16).
+    #: ``{built-in storage's state node: "storage '<name>'"}``: how a message names it.
     labels: dict[str, str] = field(default_factory=dict)
 
 
@@ -224,8 +224,8 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
             node=node,
             profile=profile,
             existing_cap=existing_cap,
-            # virtual_unitsize is a later-phase concern; default 1.0 keeps it a
-            # usable divisor. Unused by the Phase 1-2 net-load math.
+            # virtual_unitsize is not used yet; default 1.0 keeps it a
+            # usable divisor. Unused by the net-load math.
             unitsize=unitsize if unitsize is not None else 1.0,
             investable=invest_method not in _INVEST_NOT_ALLOWED,
         )

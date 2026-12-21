@@ -1,6 +1,6 @@
-"""Phase 1 tests for ``flextool.spinedb_backend._axis_enums``.
+"""Tests for ``flextool.spinedb_backend._axis_enums``.
 
-The Phase-1 module (sibling test ``test_axis_contract.py`` covers the
+The module (sibling test ``test_axis_contract.py`` covers the
 JSON shape) implements:
 
   * :func:`load_axis_contract` — parse the JSON.
@@ -13,7 +13,7 @@ These tests pin every behaviour above against the canonical contract
 and a small DB fixture (``test_a_lot``).
 
 The Backend's per-scenario filter is not exercised here — it has a
-pre-existing session-binding bug that's unrelated to Phase 1 (see
+pre-existing session-binding bug that's unrelated to the axis enums (see
 ``test_spinedb_backend_smoke.py`` which also skips scenarios).  The
 unscoped vocabulary (no scenario filter) is the right vocabulary for
 the Enum bootstrap anyway: an Enum dtype must cover EVERY token any

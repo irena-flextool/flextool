@@ -1,5 +1,5 @@
 """Existing capacity: the existing unit count of processes, ``p_flow_upper_existing``,
-``p_entity_all_existing`` and :func:`apply_derived_d` (Γ.3.D)."""
+``p_entity_all_existing`` and :func:`apply_derived_d`."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -41,7 +41,7 @@ def _read_p_entity_all_existing_csv(workdir: Path | None,
                                        *,
                                        provider: "object | None" = None,
                                        ) -> pl.DataFrame | None:
-    """Γ.6.D — read ``solve_data/p_entity_all_existing`` from *provider*.
+    """Read ``solve_data/p_entity_all_existing`` from *provider*.
 
     Returns ``[e, d, value]``, or None when *workdir* is None or the
     provider does not carry the frame.  Used by helpers that need the
@@ -177,7 +177,7 @@ def _flow_upper_existing_from_chained_csv(source: "InputSource",
                                               *,
                                               provider: "object | None" = None,
                                               ) -> "Param | None":
-    """Γ.6.D — build ``p_flow_upper_existing`` from the canonical
+    """Build ``p_flow_upper_existing`` from the canonical
     ``solve_data/p_entity_all_existing.csv`` when it exists, divided by
     the per-entity unitsize cascade and cross-joined with ``pss``.
 
@@ -227,7 +227,7 @@ def p_flow_upper_existing_from_source(source: "InputSource",
     Returns ``None`` when the source has no usable ``existing`` data —
     caller falls back to CSV value.
     """
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _enums = get_global_axis_enums()
     if _enums is not None and pss is not None:
         pss = cast_frame_axes(pss, _enums)
@@ -286,20 +286,16 @@ def _fallback_period_in_use(source: "InputSource",
 
 
 # =============================================================================
-# Γ.3.D — final derived-Param batch.  Narrow, conservative scope:
+# apply_derived_d — existing capacity and reserve cleanup:
 #
-#   * §3.11 existing-entity fixed cost — ``p_entity_all_existing``
+#   * existing-entity fixed cost — ``p_entity_all_existing``
 #     (sum of pre_existing + previously_invested per (e, d)).
-#   * §3.13 reserve cleanup — narrow gate-on-equality overlay for the
+#   * reserve cleanup — narrow gate-on-equality overlay for the
 #     `_increase_reserve_ratio` / `_large_failure_ratio` Projection sets
 #     when the underlying SpineDB reserve relationships are present.
 #
-# Storage / lifetime cascade / handoff state / ladder / delay / multi-
-# branch Params are deferred to Γ.3.E; their algorithms either depend
-# on per-solve state not in Spine, or require a fully-faithful port of
-# flextool preprocessing's coarse-block synthesis (the flex_data loaders)
-# whose risk profile exceeds the time budget for this batch.  See
-# ``progress.md`` for the deferred-list bookkeeping.
+# Storage, lifetime cascade, handoff state, ladder, delay and multi-branch
+# Params are built by the other apply_derived_* groups.
 # =============================================================================
 
 
@@ -334,7 +330,7 @@ def p_entity_all_existing_from_source(source: "InputSource",
     if not piu:
         return None
 
-    # Γ.6.D — chain-run handoff: prefer the canonical per-solve
+    # Chain-run handoff: prefer the canonical per-solve
     # ``solve_data/p_entity_all_existing.csv`` when present.  This CSV
     # carries the lifetime-cumulative + previously-invested chain
     # already integrated by the chain runner / flextool's preprocessing
@@ -344,7 +340,7 @@ def p_entity_all_existing_from_source(source: "InputSource",
     # tooling without preprocessing), fall back to deriving from
     # ``entity.existing`` + lifetime gate.
     #
-    # Path B Cat B: when ``ctx`` is provided, the in-memory
+    # When ``ctx`` is provided, the in-memory
     # :pyattr:`SolveContext.p_entity_all_existing` frame is consulted
     # first.  Falls back to the CSV-read path when ``ctx`` is None /
     # the typed accessor is empty.
@@ -365,7 +361,7 @@ def p_entity_all_existing_from_source(source: "InputSource",
                 return Param(("e", "d"), df2)
     elif workdir is not None:
         pae_path = Path(workdir) / "solve_data" / "p_entity_all_existing.csv"
-        if _provider_has_key(provider, pae_path):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, pae_path):  # seed-aware
             try:
                 df = _provider_frame(provider, pae_path)
                 if df.height > 0 and "entity" in df.columns \
@@ -400,31 +396,29 @@ def apply_derived_d(
     ctx: "SolveContext | None" = None,
     provider: "object | None" = None,
 ) -> None:
-    """Apply Γ.3.D Derived Params, mutating ``flex_data`` in place.
+    """Apply the existing-capacity Derived Params, mutating ``flex_data`` in place.
 
-    Scope (Tier-1 selected items):
-      * §3.11 ``p_entity_all_existing`` (simple existing-only path).
-      * §3.13 ``process_reserve_upDown_node_active`` (reliability>0 set).
+    Scope:
+      * ``p_entity_all_existing`` (simple existing-only path).
+      * ``process_reserve_upDown_node_active`` (reliability>0 set).
 
-    Δ.12b — assignment is unconditional; helpers are authoritative
+    Assignment is unconditional; helpers are authoritative
     producers.  ``None`` is the explicit "feature inactive" signal
     (no reserve relationships /
     no chained existing capacity).  Hard exceptions propagate.
     """
     active_solve = ctx.solve_name if ctx is not None else _read_active_solve(workdir, provider=provider)
 
-    # ─── §3.11 p_entity_all_existing — Δ.12b: unconditional ──────────
+    # ─── p_entity_all_existing — unconditional ──────────────────────
     flex_data.p_entity_all_existing = p_entity_all_existing_from_source(
         source, active_solve, workdir, ctx=ctx, provider=provider)
 
-    # Δ.12c — ``apply_existing_chain`` was previously invoked here, but
-    # it consumes the handoff carriers (``p_entity_previously_invested_capacity``
-    # / ``p_entity_divested``) which are populated by ``apply_derived_f``.
-    # Calling it here meant the chain-summation read stale (or seed-only)
-    # carriers on the first iteration.  Moved to ``_apply_db_overrides``
-    # so it runs strictly after ``apply_derived_f``.
+    # ``apply_existing_chain`` runs in ``_apply_db_overrides``, not here: it
+    # consumes the handoff carriers (``p_entity_previously_invested_capacity``
+    # / ``p_entity_divested``) which ``apply_derived_f`` populates, so it must
+    # run strictly after ``apply_derived_f``.
 
-    # ─── §3.13 process_reserve_upDown_node_active — Δ.12b: unconditional
+    # ─── process_reserve_upDown_node_active — unconditional
     flex_data.process_reserve_upDown_node_active = (
         process_reserve_upDown_node_active_from_source(source))
 

@@ -501,7 +501,7 @@ def union_dispatch_metadata(
 
     Reads ``<project>/output_parquet/<scenario>/_dispatch_metadata.json``
     for each scenario in *scenarios*; missing files contribute nothing
-    (silently skipped, like Phase C's availability union).
+    (silently skipped).
 
     Returns a dict matching the same schema as ``compute_dispatch_metadata``
     (with the 5% ylim margin applied at the union level), or

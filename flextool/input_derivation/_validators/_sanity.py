@@ -124,7 +124,7 @@ def validate_profile_links(db, profile_alternatives: dict[str, list[str]] | None
     present = {cls: _entity_names(db, cls) for cls in ("unit", "connection", "node", "profile")}
     view = getattr(db, "storage_view", None)
     # The links the storage view put on a node, an internal unit or connection: ``{(class, link): (storage,
-    # profile)}``, named and judged by the storage__profile link the user entered (D16).
+    # profile)}``, named and judged by the storage__profile link the user entered.
     entered = ({(cls, tuple(elements)): key for key, (cls, elements, _method, _sink) in view.profile_links.items()}
                if view is not None else {})
     entered_method = _str_values(db, "storage__profile", "profile_method")

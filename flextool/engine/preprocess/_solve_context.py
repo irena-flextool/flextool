@@ -1,9 +1,6 @@
 """Per-solve in-memory state — the typed replacement for ``solve_data/``.
 
-Δ.12a — port per-solve preprocessing metadata into engine.
-
-This module hosts :class:`SolveContext`, the typed dataclass the
-:doc:`audit/native_data_path_design_solve_context` schematic specifies.
+This module hosts :class:`SolveContext`, a typed dataclass.
 It wraps the per-solve preprocessing artefacts (the ``solve_data/*``
 frames the per-solve emitters put into the sub-solve's
 :class:`~flextool.engine.preprocess._flex_data_provider.FlexDataProvider`)
@@ -23,15 +20,11 @@ of going through this object is:
    re-derive these from raw CSVs each call (e.g.
    ``_read_active_solve``, ``_read_realize_invest_periods``) consume the
    typed fields.
-3. **Future cutover seam** — when Δ.12c lands, the typed-fields
-   constructor swaps to populate from
-   :class:`~flextool.engine.input._solve_state.RunnerState` directly
-   (``state.solve.realized_periods[solve_name]``,
-   ``state.timeline.dt_for_solve(solve_name)``).  Helpers don't change.
-
-See :doc:`audit/native_data_path_design_solve_context` for the design
-rationale and :doc:`audit/handoff_csv_retirement.md` for the broader
-CSV-retirement plan.
+3. **Cutover seam** — the typed-fields constructor could populate
+   from :class:`~flextool.engine.input._solve_state.RunnerState`
+   directly (``state.solve.realized_periods[solve_name]``,
+   ``state.timeline.dt_for_solve(solve_name)``) without changing the
+   helpers.
 """
 from __future__ import annotations
 
@@ -113,10 +106,9 @@ class SolveContext:
         repr=False,
     )
 
-    # ── Path B Cat B (WriterSnapshot top-7) extensions ──────────────────
+    # ── Per-solve writer artefacts ──────────────────────────────────────
     # Per-solve preprocessing artefacts written by ``_solve_writers``
-    # / ``_period_calc`` and consumed by the cascade (audit
-    # `specs/in_cascade_csv_audit.md` §Category B).  Lazy-loaded on first
+    # / ``_period_calc`` and consumed by the cascade.  Lazy-loaded on first
     # attribute access — same pattern as ``period_in_use`` /
     # ``period_branch`` above.  Schemas mirror the renamed canonical form
     # the cascade helpers themselves construct, so callers can swap a
@@ -211,14 +203,13 @@ class SolveContext:
             self._period_branch_loaded = True
         return self._period_branch
 
-    # ── Path B Cat B (WriterSnapshot top-7) accessors ─────────────────
+    # ── Per-solve writer artefact accessors ───────────────────────────
     @property
     def steps_in_use(self) -> pl.DataFrame:
         """``[d, t, step_duration]`` from ``steps_in_use.csv`` —
         canonical column names.  Empty when the file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_active_steps.py::_dt_period_active_steps_from_workdir``,
+        Cascade helpers that would re-read the CSV (``_derived/_active_steps.py::_dt_period_active_steps_from_workdir``,
         ``_derived/_ladder.py::p_f_d_k_from_source``; ``_branch._readers.steps_in_use_lf``) should prefer this typed accessor.
         """
         if not self._steps_in_use_loaded:
@@ -236,8 +227,8 @@ class SolveContext:
         ``_calc`` variant when only that file exists.  Empty when neither
         is present.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_ladder.py::p_f_d_k_from_source``) should prefer this
+        Cascade helpers that would re-read the CSV
+        (``_derived/_ladder.py::p_f_d_k_from_source``) should prefer this
         typed accessor.
         """
         if not self._period_share_loaded:
@@ -253,8 +244,7 @@ class SolveContext:
         column names already present at writer side).  Empty when the
         file is missing.
 
-        Path B / audit §Category B: cascade helpers that previously
-        re-read the CSV (``_derived/_existing_capacity.py::_read_p_entity_all_existing_csv``) should prefer this
+        Cascade helpers that would re-read the CSV (``_derived/_existing_capacity.py::_read_p_entity_all_existing_csv``) should prefer this
         typed accessor.
         """
         if not self._p_entity_all_existing_loaded:
@@ -353,8 +343,7 @@ class FlexDataError(RuntimeError):
     """Raised when the Provider lacks a carrier the cascade requires.
 
     This is a programming/wiring error — surfaced rather than worked
-    around so the broken edge is visible.  See ``specs/enum_dtype_refactor_plan.md``
-    §Phase 3 for the rationale (no silent disk-fallback arms).
+    around so the broken edge is visible (no silent disk-fallback arms).
     """
 
 
@@ -429,7 +418,7 @@ def _load_period_in_use(path: Path,
     period order of ``_dt_period_active_steps_from_workdir``) get the
     same active_time_list ordering the workdir CSV exposes.
 
-    Phase 4.6 — cast the renamed ``d`` column to the canonical axis
+    Cast the renamed ``d`` column to the canonical axis
     Enum when activation is on so downstream joins against cascade
     frames (which are Enum-typed) match dtypes.
     """
@@ -457,7 +446,7 @@ def _load_period_branch(path: Path,
                          *, provider: "object | None" = None) -> pl.DataFrame:
     """Load ``period__branch.csv`` as ``[d_anchor, b]``.
 
-    Phase 4.6 — under activation cast the dim columns to the canonical
+    Under activation cast the dim columns to the canonical
     axis enums so downstream joins see Enum dtypes consistently.
     """
     from flextool.engine.input._axis_enums import (
@@ -506,7 +495,7 @@ def _load_steps_in_use(path: Path,
     ``step`` / ``time`` → ``t``; this helper centralises that rename
     so the cascade sees the canonical form directly.
 
-    Phase 4.6 — cast ``d``/``t`` to canonical axis enums when
+    Cast ``d``/``t`` to canonical axis enums when
     activation is on so downstream joins (against cascade frames that
     are Enum-typed) match dtypes.
     """

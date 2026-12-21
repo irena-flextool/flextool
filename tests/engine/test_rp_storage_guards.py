@@ -1,4 +1,4 @@
-"""Configuration guards and warnings of storage in solves on representative periods (owner decisions, Phase 4).
+"""Configuration guards and warnings of storage in solves on representative periods.
 
 * A rolling_window solve on representative periods stops with a configuration error (rolling over representative
   periods is not supported; before, its *_blended_weights nodes bound forward only).

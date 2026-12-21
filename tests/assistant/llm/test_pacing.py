@@ -1,4 +1,4 @@
-"""Pacing the model requests (P1 §5.1) against a fake rate-limiting server, on a fake clock.
+"""Pacing the model requests against a fake rate-limiting server, on a fake clock.
 
 The server is an ``httpx2.MockTransport`` behind the real Chat Completions backend (Mistral's and OpenAI's
 presets): it answers 429 with or without ``retry-after``, or a streamed answer with request-limit headers, and
@@ -156,7 +156,7 @@ def test_answered_requests_shrink_the_interval_to_its_floor():
 
 # --- what starts the pacing -------------------------------------------------------------------------------------
 def test_the_learned_interval_is_kept_for_the_next_session(user_cache_in_tmp):
-    """Updated (review G9): the cache is read when a session prepares the key."""
+    """Updated: the cache is read when a session prepares the key."""
     key = "mistral|https://api.mistral.ai/v1|example-model"
     first = Pacer(clock=lambda: 0.0, wall=lambda: WALL, persist=True)
     first.rate_limited(key, None)
@@ -219,7 +219,7 @@ def test_the_headers_pace_before_any_rate_limit():
 
 
 def test_headers_only_lengthen_the_learned_interval_and_the_seed():
-    """Updated (review G9): the headers' spacing counts only when it is longer than the learned interval and the
+    """Updated: the headers' spacing counts only when it is longer than the learned interval and the
     seed.  59 left in 1 s (1/59 s) is shorter than the learned 4.8 s; 1 left in 6 s (6 s) is longer."""
     clock, server, backend, pacer = rig(
         [ok({"x-ratelimit-remaining-requests": "59", "x-ratelimit-reset-requests": "1s"}), ok()],
@@ -296,8 +296,8 @@ def test_two_chats_of_the_window_share_one_interval(monkeypatch, fake_backends):
     assert shared.interval(key) == pytest.approx(0.3)                # answered twice: never below the start
 
 
-# --- a reported limit of 0 and the 429's own headers (review G9: OR-2, C4-m1) ----------------------------------
-#: Mistral's answer seen on 2026-11-08 (OR-2) for an account whose API access is not active.
+# --- a reported limit of 0 and the 429's own headers ------------------------------------------------------------
+#: Mistral's answer seen on 2026-11-08 for an account whose API access is not active.
 OR2_BODY = {"message": "Rate limit exceeded", "type": "rate_limited", "param": None, "code": "1300"}
 OR2_HEADERS = {"x-ratelimit-limit-req-minute": "0", "x-ratelimit-remaining-req-minute": "0"}
 #: A paid account at its per-minute limit: the limit is 750, none remain.
@@ -326,13 +326,13 @@ def _sse_ok(headers: dict | None = None) -> tuple:
 def _loopback_mistral(server, clock: FakeTime, *, persist: bool = False):
     backend = make_backend(PRESETS["mistral"], connection("mistral", url=f"http://127.0.0.1:{server.port}/v1"))
     pacer = Pacer(clock=clock.now, wall=lambda: WALL, persist=persist)
-    pacer.prepare(pace_key(backend.origin), 1.1)                      # Mistral's seed (RF-D15)
+    pacer.prepare(pace_key(backend.origin), 1.1)                      # Mistral's seed
     return backend, pacer
 
 
 @pytest.mark.parametrize("free_plan", [False, True])
 def test_limit_zero_is_not_retried_and_changes_no_pacing(mistral_server, user_cache_in_tmp, free_plan):
-    """OR-2: one request, no countdown, the owner's message, the interval stays at the seed and nothing is
+    """One request, no countdown, the owner's message, the interval stays at the seed and nothing is
     stored (before: 4 or 7 requests, a learned 17.6–20 s interval stored, the "requests per second" message)."""
     mistral_server.answers = [(429, OR2_BODY, OR2_HEADERS) for _ in range(8)]
     clock = FakeTime()
@@ -354,7 +354,7 @@ def test_limit_zero_is_not_retried_and_changes_no_pacing(mistral_server, user_ca
 
 def test_a_paid_account_at_its_minute_limit_waits_for_the_window(mistral_server):
     """Limit 750, none remaining: a rate limit, not an inactive account.  The retry waits the assumed 60 s window
-    (Mistral names no reset) and the learned interval is left alone (C4-m1; before: retried after 2.2 s)."""
+    (Mistral names no reset) and the learned interval is left alone (before: retried after 2.2 s)."""
     mistral_server.answers = [(429, OR2_BODY, PAID_HEADERS), _sse_ok()]
     clock = FakeTime()
     backend, pacer = _loopback_mistral(mistral_server, clock)
@@ -371,7 +371,7 @@ def test_a_paid_account_at_its_minute_limit_waits_for_the_window(mistral_server)
 
 def test_a_second_minute_limit_ends_with_wait_a_minute(mistral_server):
     """Two such answers: 60 + 60 s is past the 90 s of retry waits, so the question ends — with "wait a minute",
-    not the per-second wording (critique G9 item 7)."""
+    not the per-second wording."""
     mistral_server.answers = [(429, OR2_BODY, PAID_HEADERS) for _ in range(3)]
     clock = FakeTime()
     backend, pacer = _loopback_mistral(mistral_server, clock)
@@ -385,7 +385,7 @@ def test_a_second_minute_limit_ends_with_wait_a_minute(mistral_server):
 
 
 def test_test_model_shows_the_limit_zero_message(mistral_server, user_config_in_tmp):
-    """Test model with the OR-2 answer: "failed" with the owner's message (before: a retried rate limit, or
+    """Test model with the limit-0 answer: "failed" with the owner's message (before: a retried rate limit, or
     "refused the test request: no reason given")."""
     from flextool.assistant.model_check import check_model
     from flextool.assistant.usage import Ledger
@@ -412,7 +412,7 @@ def test_mistral_minute_headers_are_read():
 
 
 def test_a_429_reset_header_is_the_wait():
-    """C4-m1: remaining 0, reset 20 s, no retry-after: the wait is 20 s and nothing is learned (before: 1.1 s)."""
+    """Remaining 0, reset 20 s, no retry-after: the wait is 20 s and nothing is learned (before: 1.1 s)."""
     p = Pacer(clock=lambda: 0.0, wall=lambda: WALL)
     p.prepare("k", 1.1)
     headers = {"x-ratelimit-remaining-requests": "0", "x-ratelimit-reset-requests": "20s"}
@@ -433,7 +433,7 @@ def test_header_spacing_is_held_at_the_seed():
 
 
 def test_mistral_headers_do_not_shorten_the_learned_interval():
-    """Guard (critique G9 item 2): 700 of 750 left spreads to 0.086 s; the learned interval holds."""
+    """Guard: 700 of 750 left spreads to 0.086 s; the learned interval holds."""
     clock, server, backend, pacer = rig(
         [ok({"x-ratelimit-remaining-req-minute": "700", "x-ratelimit-limit-req-minute": "750"}), ok()])
     key = pace_key(backend.origin)
@@ -445,9 +445,9 @@ def test_mistral_headers_do_not_shorten_the_learned_interval():
     assert server.times == pytest.approx([0.0, 3.52])
 
 
-# --- the cache off the request path, and one raise per burst (review G9: C4-n5, thread safety) ------------------
+# --- the cache off the request path, and one raise per burst (thread safety) -------------------------------------
 def test_prepare_reads_outside_the_lock(monkeypatch):
-    """C4-n5: the cache is read in ``prepare``, never under the pacer's lock, and never by ``wait``/``interval``
+    """The cache is read in ``prepare``, never under the pacer's lock, and never by ``wait``/``interval``
     (before: read under the lock by the first ``wait``/``interval`` of a key)."""
     p = Pacer(clock=lambda: 0.0, wall=lambda: WALL, persist=True)
     reads: list[bool] = []
@@ -467,7 +467,7 @@ def test_prepare_reads_outside_the_lock(monkeypatch):
 
 
 def test_decay_writes_once_at_the_floor(monkeypatch):
-    """C4-n5: from 20 s, 13 answered requests shrink the interval to 1.1 s (20 × 0.8^13 < 1.1); with the wall
+    """From 20 s, 13 answered requests shrink the interval to 1.1 s (20 × 0.8^13 < 1.1); with the wall
     clock still, only the step that reaches the floor writes (before: 13 writes)."""
     p = Pacer(clock=lambda: 0.0, wall=lambda: WALL, persist=True)
     writes: list[float] = []

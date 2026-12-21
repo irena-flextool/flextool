@@ -209,7 +209,7 @@ def test_zero_hour_step_is_an_error(tmp_path_factory) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Review fix pass (b2 WP-2): stochastic branch periods, periods of other scenarios in the period-only reader,
+# Stochastic branch periods, periods of other scenarios in the period-only reader,
 # Rule 5b timelines, NaN steps, solve period lists and rep-period databases.
 
 STOCH_JSON = Path(__file__).resolve().parents[2] / "tests" / "fixtures" / "stoch_two_period.json"
@@ -387,7 +387,7 @@ def test_profile_time_map_is_silent(tmp_path_factory) -> None:
 # ---------------------------------------------------------------------------
 # Item 223: a 2-D profile map whose outer level has no index name is a period x time map when its outer keys are
 # periods (item 73's rule).  Outer keys that are time steps, both periods and time steps, or neither stop the run;
-# a period x time map that misses a period of the solves that run gets the item-73 warning.
+# a period x time map that misses a period of the solves that run gets the item 73 warning.
 
 
 def _map2(outer: dict[str, dict[str, float]], index_name: str | None = None, inner_name: str | None = None) -> list:

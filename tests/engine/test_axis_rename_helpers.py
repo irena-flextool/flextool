@@ -1,6 +1,6 @@
 """Tests for the FlexTool axis rename + literal helpers.
 
-The Phase-4 cluster sweep landed two convention-enforcing helpers on
+Two convention-enforcing helpers live on
 ``flextool.engine.input._axis_enums``:
 
 * :func:`rename_to_axis` — rename + cast in one call, for any

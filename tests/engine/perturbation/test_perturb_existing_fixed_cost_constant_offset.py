@@ -1,5 +1,5 @@
-"""Tier-6 perturbation: existing-entity fixed-cost constant — see
-``audit/objective_audit.md`` §8.1 (HIGH IMPACT, currently MISSING).
+"""Tier-6 perturbation: existing-entity fixed-cost constant — §8.1 of
+``decomposition/_components.py`` (HIGH IMPACT, currently MISSING).
 
 The .mod has::
 

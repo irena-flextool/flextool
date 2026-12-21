@@ -272,7 +272,7 @@ class ComparisonMixin:
     def _on_comp_tree_toggled(self, _changed: list[str]) -> None:
         """CheckTreeController callback: filter-only replot after a toggle.
 
-        Phase B: persisting the tick set + replotting is delegated to
+        Persisting the tick set + replotting is delegated to
         :meth:`_on_comp_check_state_changed` (which saves once).  We no
         longer regenerate the combined parquets from this path — that's
         the main-window button's job.
@@ -334,10 +334,10 @@ class ComparisonMixin:
     def _on_comp_check_state_changed(self) -> None:
         """Handle a user-driven comparison check-state change.
 
-        Phase B contract: toggling a row in the viewer's Scenarios tree
+        Contract: toggling a row in the viewer's Scenarios tree
         is purely a *current scenarios* filter — it never triggers a
         rebuild of the combined parquets and never widens or narrows the
-        axis-bounds set (the latter is frozen by Phase A's manifest
+        axis-bounds set (the latter is frozen by the axis manifest's
         scoping).  The figure simply hides or reveals the toggled
         scenario's lines/bars/area and the persisted state is saved so
         the next session reopens with the same ticks.
@@ -355,8 +355,8 @@ class ComparisonMixin:
     def _regenerate_comparison(self, scenario_names: list[str]) -> None:
         """Update the comparison-mode metadata and refresh the viewer.
 
-        Phase E (lazy plan-parquet union) collapses this from a multi-GB
-        cross-scenario raw-data combine to a metadata-only operation:
+        The lazy plan-parquet union makes this a metadata-only operation
+        instead of a multi-GB cross-scenario raw-data combine:
 
         1. Write ``output_parquet_comparison/_metadata.json`` with the
            viewer scenarios.
@@ -398,8 +398,8 @@ class ComparisonMixin:
         """Atomically write ``output_parquet_comparison/_metadata.json``.
 
         The metadata file is the canonical record of the viewer-scenarios
-        set; downstream callers (Phase A axis manifest filtering,
-        Phase D dispatch metadata, and Phase E's union path) read it to
+        set; downstream callers (axis manifest filtering, the dispatch
+        metadata and the lazy plan-parquet union) read it to
         decide which per-scenario subdirs to consult.
         """
         import json
@@ -440,12 +440,12 @@ class ComparisonMixin:
         self._unit_ctx_cache.clear()
         self._clear_figure_cache()
         self._current_availability = set()
-        # Phase E: drop the unioned plan-parquet cache; the viewer
+        # Drop the unioned plan-parquet cache; the viewer
         # scenarios set just changed so the cached union no longer
         # matches.
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None
-        # Phase A axis manifest is keyed on disk; ``_get_axis_manifest``
+        # The axis manifest is keyed on disk; ``_get_axis_manifest``
         # picks up file rewrites by mtime, but invalidating the cached
         # view here forces a fresh read on the next render.
         self._axis_manifest = None

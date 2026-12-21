@@ -26,7 +26,7 @@ class NavigationMixin:
 
         if mode == "comparison":
             # Show comparison checkboxes, hide scenario listbox.
-            # Phase B: do NOT auto-rebuild based on the live tick state —
+            # Do NOT auto-rebuild based on the live tick state —
             # rebuilding the combined parquets is exclusively driven by
             # ``refresh_to_viewer_scenarios`` (i.e. the main window's
             # "Update view scenarios" button or cold-open reconciliation).

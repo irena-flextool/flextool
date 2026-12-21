@@ -51,11 +51,11 @@ def _recognise_facet_shape(
     raw_labels: "list[str | None]",
     allowed: "set[Shape]",
 ) -> "Shape | None":
-    """Registry-driven detection for facet-leaf shapes (Phase A).
+    """Registry-driven detection for facet-leaf shapes.
 
     Spine-side ``index_name`` labels are user-set per parameter value —
     the user may author ``Map(<anything>)`` with any label they like
-    (the spinedb_api default is ``"x"``).  Phase A therefore identifies
+    (the spinedb_api default is ``"x"``).  This therefore identifies
     facet-leaf shapes (``MAP_TIER_FACET``, ``MAP_PERIOD_TIER_FACET``)
     from the **shape + position** of the value, not from the labels:
 
@@ -206,7 +206,7 @@ def _validate_shape_variants(
 
 
 # ---------------------------------------------------------------------------
-# Per-entity silent-label fallback (#167, #168) — Δ.17c-silent-per-entity
+# Per-entity silent-label fallback (#167, #168)
 # ---------------------------------------------------------------------------
 
 
@@ -672,7 +672,7 @@ def _resolve_param_shape(
     raw_labels = _read_index_names_from_source(
         source, entity_class, parameter_name)
 
-    # Phase A — registry-driven facet recognition.  The legacy
+    # Registry-driven facet recognition.  The legacy
     # label-based ``_shape_from_indices`` can't see the new facet
     # shapes structurally (and shouldn't: facet outer-axis labels are
     # user-set per parameter value).  Try a label-agnostic depth match
@@ -683,8 +683,8 @@ def _resolve_param_shape(
     facet_shape = _recognise_facet_shape(raw_labels, allowed)
     if facet_shape is not None:
         # No column rename needed: the frame's outer-axis column names
-        # are user-set and will be projected by the Phase B reader
-        # using :func:`facet_keys` against the inner facet level.
+        # are user-set and are projected by the facet reader using
+        # :func:`facet_keys` against the inner facet level.
         period_col = "period" if "period" in df.columns else None
         time_col = "t" if "t" in df.columns else None
         return ResolvedShape(
@@ -695,7 +695,7 @@ def _resolve_param_shape(
             time_index_column=time_col,
         )
 
-    # Δ.17c follow-up — disambiguate silent-default ``index_name`` labels
+    # Disambiguate silent-default ``index_name`` labels
     # against the per-parameter allow-list.  For parameters whose
     # registry entry permits a unique shape at the observed (depth,
     # position), the silent default is unambiguous and we can recover
@@ -743,7 +743,7 @@ def _resolve_param_shape(
             # both axes (only reachable without the reader's own axis Enums — see
             # :func:`_per_entity_resolved`), the frame is built directly.  Runs only for the parameters
             # whose allow-list admits both ``MAP_PERIOD`` and ``MAP_TIME`` at depth 1 (the 21 keys of
-            # :data:`PARAM_ALLOWED_SHAPES` that can reach this branch — Δ.17c-silent-per-entity) and only
+            # :data:`PARAM_ALLOWED_SHAPES` that can reach this branch) and only
             # with an active *period_filter* (the probe above already requires one; spelled out again here
             # because this is where the fallback actually changes behaviour).
             if period_filter is not None and {Shape.MAP_PERIOD, Shape.MAP_TIME} <= allowed:
@@ -764,31 +764,29 @@ def _resolve_param_shape(
             # Nothing silent was classifiable (no period_filter, no ``parameter_entity_label_paths`` on
             # the source, or no entity at all matches one axis and not the other).  The depth is an allowed
             # one: a depth the parameter does not take was raised by _check_entity_label_paths above.
-            # Per Δ.17c policy:
-            # don't raise; return None so the caller falls back to its non-resolver pathway (typically the
-            # seed CSV).  Δ.18+ punch-list: re-author fixtures so every Map level carries an explicit
-            # ``index_name``.
+            # Don't raise; return None so the caller falls back to its non-resolver pathway (typically the
+            # seed CSV).
             return None
         # Update the resolved labels so the downstream rename block sees
         # the disambiguated label and renames the silent-default column
         # (typically ``"x"``) to ``"period"`` or ``"t"``.
         resolved_labels = list(_SHAPE_LABELS[shape])
 
-    # Phase A: depth-0 string-leaf promotion.  ``_shape_from_indices``
+    # Depth-0 string-leaf promotion.  ``_shape_from_indices``
     # only sees the Map-nesting structure — every scalar (numeric or
     # string) collapses to :class:`Shape.SCALAR`.  When the registry
     # entry permits :class:`Shape.SCALAR_STR` but not :class:`Shape.SCALAR`,
     # the author's intent is a constrained-string leaf (per the
     # ``parameter_value_list``); promote so the allow-list check below
-    # accepts it.  Leaf-type confirmation against the DB column dtype is
-    # Phase B — today the structural depth-0 match plus the registry's
+    # accepts it.  The leaf type is not confirmed against the DB column
+    # dtype: the structural depth-0 match plus the registry's
     # exclusivity unambiguously identifies these params.
     if (shape is Shape.SCALAR
             and Shape.SCALAR_STR in allowed
             and Shape.SCALAR not in allowed):
         shape = Shape.SCALAR_STR
 
-    # Spec fix_map_reading.md §3.3 — per-variant allow-list check.  When
+    # Per-variant allow-list check.  When
     # the source exposes ``parameter_shape_variants`` (SpineDbReader /
     # InMemoryReader, for PERIOD_TIME_PARAMS keys), validate each
     # per-row shape against ``allowed`` instead of the combined shape.
@@ -825,7 +823,7 @@ def _resolve_param_shape(
             "or extend PARAM_ALLOWED_SHAPES."
         )
 
-    # Δ.17c follow-up — when the resolver filled silent-default
+    # When the resolver filled silent-default
     # ``index_name`` labels from the allow-list, the source frame's
     # columns still carry the silent-default names (e.g. ``"x"``) used
     # by :meth:`SpineDbReader._discover_index_cols`.  Rename them to the

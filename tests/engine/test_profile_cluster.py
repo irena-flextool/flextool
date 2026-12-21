@@ -1,4 +1,4 @@
-"""Δ.7 — Cluster C (profile cascade) parity tests.
+"""Profile cascade parity tests.
 
 Per-fixture parity check: lazy port in
 :mod:`flextool.engine.preprocess.params._profiles` vs. the canonical
@@ -48,7 +48,7 @@ HERE = Path(__file__).resolve().parent
 DATA = HERE / "data"
 
 
-# Phase 3d: curated parity sweep — see conftest.PARITY_SWEEP_CASES.
+# Curated parity sweep — see _parity_sweep.PARITY_SWEEP_CASES.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
 
 PARITY_CASES = [(legacy, scen, dbf) for legacy, scen, dbf in PARITY_SWEEP_CASES]
@@ -333,9 +333,7 @@ def test_p_profile_value_stochastic_branches(
     """Stochastic 3d_map cascade — Branch 1 (UNION fold) + Branch 2
     (parent-period fold) parity vs ``solve_data/pdtProfile.csv``.
 
-    Pre-Δ.7, the lazy helper deferred the stochastic path entirely
-    (the ``_check_canonical_keys`` predicate returned ``None`` when
-    Map keys were generic ``x`` / ``i``).  Δ.7 implements both fold
+    The lazy helper implements both fold
     branches via the per-solve workdir scaffolding (``period__branch``,
     ``solve_branch__time_branch``, ``first_timesteps``,
     ``pbt_profile``, ``groupIncludeStochastics``).

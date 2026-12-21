@@ -14,7 +14,7 @@ Architecture notes
 * :class:`RecursiveSolveBuilder` mutates several fields of
   ``state.solve``:
 
-  - ``roll_counter[solve] += 1`` per roll (R-O5).  Reset at the start
+  - ``roll_counter[solve] += 1`` per roll.  Reset at the start
     of every top-level ``define_solve_recursive`` call so repeated
     invocations on the same SolveConfig don't desync.
   - ``real_solves`` accumulates every solve name encountered (including

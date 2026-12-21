@@ -135,7 +135,7 @@ def emit_node_time_param_in_use(input_dir: Path, solve_data_dir: Path,
 
 
 # ===========================================================================
-# Phase 1 follow-up 4 — param_in_use family + dispatch-fully-inside set.
+# param_in_use family + dispatch-fully-inside set.
 # ===========================================================================
 
 

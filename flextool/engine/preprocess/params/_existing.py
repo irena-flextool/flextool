@@ -1,22 +1,16 @@
-"""Cluster B — existing chain & invest sets (Δ.6).
+"""Cluster B — existing chain & invest sets.
 
 Lazy-polars port of flextool's existing-capacity cascade and the
-invest/divest set family.  Replaces the eager-Python helpers spread
-across :mod:`._derived` (``p_entity_all_existing_from_source``,
-``ed_invest_set_from_source`` / ``ed_divest_set_from_source``,
-``p_entity_max_units_from_source``, etc.) and the workdir-CSV reads
-they currently depend on.
+invest/divest set family.
 
-Cluster B fields (per
-``audit/native_data_path_design_derived_clusters.md``):
+Cluster B fields:
 
 * ``entityInvest`` / ``entityDivest`` — the (e,)-shaped entity
   projection of ``entity__invest_method`` filtered by the
   not-allowed-method constants
-  (``preprocessing/invest_method_sets.py``).  These were the trap that
-  Δ.5 caught: the eager helper derived them from
-  ``ed_invest_set`` / ``ed_divest_set`` instead of from
-  ``entity__invest_method``.  This module derives them correctly.
+  (``preprocessing/invest_method_sets.py``).  They are derived from
+  ``entity__invest_method``, not from ``ed_invest_set`` /
+  ``ed_divest_set``.
 * ``e_invest_total`` / ``e_divest_total`` — projections of the above
   filtered by INVEST_TOTAL / RETIRE_TOTAL methods
   (``preprocessing/invest_total_sets.py``).
@@ -203,7 +197,7 @@ def check_existing_period_coverage(source: "InputSource", need: "PeriodNeed | No
 
 
 # ---------------------------------------------------------------------------
-# Slice H — construction lead time: commissioning-year helper
+# Construction lead time: commissioning-year helper
 # ---------------------------------------------------------------------------
 
 # Two-level default: an entity with a lead time but no explicit method
@@ -216,7 +210,7 @@ def _construction_method_with_default_lf(source: "InputSource",
                                              lead_lf: pl.LazyFrame,
                                              ) -> pl.LazyFrame:
     """Lazy ``[e, d, L, method]`` — resolve ``construction_lead_time_method``
-    with the two-level default (Slice H design §2.4 step 2 / §6.2).
+    with the two-level default.
 
     ``lead_lf`` is the per-(e, d) resolved lead time ``[e, d, L]``.  An
     explicit method (per entity) always wins.  Where unset, the method

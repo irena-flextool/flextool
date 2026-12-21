@@ -5,12 +5,8 @@ of CSV basenames the cascade's emit_* functions push into the
 in-memory :class:`FlexDataProvider`.  Tests cross-check this manifest
 against the disk-resident frames produced by ``--csv-dump``.
 
-Prior to the writer→emitter refactor this module also exposed a
-``capture_frames`` context manager that monkey-patched every
-participating writer's ``_write(df, path)`` helper to redirect frames
-into a Provider.  Phase 3 of the refactor migrated every call site to
-``emit_*(..., provider=...)``; the monkey-patch (and the ``_PATCH_MODULES``
-tuple it consumed) is gone.  Only the basename manifest remains.
+Every call site uses ``emit_*(..., provider=...)``; only the basename
+manifest lives here.
 """
 from __future__ import annotations
 
@@ -26,14 +22,13 @@ __all__ = [
 #
 # Basenames of CSVs the cascade's emit_* functions push into the
 # in-memory :class:`FlexDataProvider`.  This list is the public contract
-# Phase D / E-a consumers read against to know which solve_data/*.csv
-# files the cascade captures.
+# consumers read against to know which solve_data/*.csv files the cascade
+# captures.
 #
 # When a new emit_* lands that adds a previously-uncaptured frame, add
 # its target basename below.  The matching test in
-# ``tests/engine/test_phase_c_flex_data_accumulator.py`` cross-
-# checks the in-Provider-vs-disk frames for each basename present in
-# the cascade run.
+# ``tests/engine/test_csv_dump_post_refactor.py`` cross-checks the
+# in-Provider-vs-disk frames for each basename present in the cascade run.
 
 _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     # _leaf_sets — 27 thin writers
@@ -59,16 +54,9 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "nodeStateBlock.csv",
     "commodity__tier_ann.csv",
     "solve_period.csv",
-    # _mid_sets — thin writers.
-    #
-    # Phase 4 audit (2026-05-21) corrected the spelling of seven
-    # entries below to match the actual emit keys produced by the
-    # cascade.  The legacy single-underscore names
-    # (``entity_lifetime_method.csv`` etc.) had been stale in this
-    # manifest since pre-Phase-1; the corresponding writers have
-    # always emitted the double-underscore (or camelCase) variant.
-    # Tests never consulted this manifest until Phase 4 introduced
-    # ``test_csv_dump_post_refactor`` so the drift was undetected.
+    # _mid_sets — thin writers.  The names are the emit keys the
+    # cascade produces (double-underscore or camelCase), checked by
+    # ``test_csv_dump_post_refactor``.
     "group_entity.csv",
     "process_delayed__duration.csv",
     "process__ct_method.csv",
@@ -87,7 +75,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_online_linear.csv",
     "process_online_integer.csv",
     "process__method_indirect.csv",
-    # _arc_unions — thin writers + Phase E-b lifted streamed writers
+    # _arc_unions — thin writers + lifted streamed writers
     "node__TimeParam_in_use.csv",
     "process_source_delayed.csv",
     "process_source_undelayed.csv",
@@ -95,7 +83,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_source_sink_delayed.csv",
     "process_source_sink_undelayed.csv",
     "nodeGroupDispatch__process_fully_inside.csv",
-    # — ramp family (Phase E-b promoted)
+    # — ramp family
     "process_source_sink_ramp_limit_source_up.csv",
     "process_source_sink_ramp_limit_sink_up.csv",
     "process_source_sink_ramp_limit_source_down.csv",
@@ -106,7 +94,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "process_TimeParam_in_use.csv",
     "process_source_sourceSinkTimeParam_in_use.csv",
     "process_sink_sourceSinkTimeParam_in_use.csv",
-    # — Phase E-b lifted streamed writers
+    # — lifted streamed writers
     "p_process_delay_weight.csv",
     "p_storage_state_reference_price.csv",
     "process__source__sink__profile__profile_method.csv",
@@ -130,20 +118,18 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "p_entity_retired_carried.csv",
     # — the capacity max chain
     "p_entity_max_units.csv",
-    # _co2_accumulators — Phase E-b lifted.  ``co2_cum_realized_tonnes.csv``
-    # used to live here as a guaranteed empty-seed contract; Phase 1b of
-    # specs/provider_consolidation.md retired the empty seed.  The
-    # post-solve accumulator computed by
+    # _co2_accumulators — ``co2_cum_realized_tonnes.csv`` has no empty
+    # seed.  The post-solve accumulator computed by
     # ``co2_realized_increment`` flows through the run's realized timeline and the
     # Provider plumbing when it fires, but single-solve
     # scenarios never run that path — so the basename is conditional,
     # not part of the expected_basenames contract.
-    # _pdt_params — Phase E-b lifted streamed writers
+    # _pdt_params — lifted streamed writers
     "pdtProcess.csv",
     "pdtNode.csv",
     "pdtProcess_source.csv",
     "pdtProcess_sink.csv",
-    # _period_params — Phase E-b lifted streamed writers
+    # _period_params — lifted streamed writers
     "pdtNodeInflow.csv",
     "pdtProfile.csv",
     "pdtProcess_section.csv",
@@ -162,7 +148,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "ed_divest_min_period.csv",
     "ed_cumulative_max_capacity.csv",
     "ed_cumulative_min_capacity.csv",
-    # _calc_params — Phase E-b lifted streamed writers
+    # _calc_params — lifted streamed writers
     # — process_arc_method_joins (10 CSVs, methodgated arc joins)
     "process_sink_toProcess.csv",
     "process_process_toSource.csv",
@@ -177,12 +163,12 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     # — process_profile_method_joins (2 CSVs)
     "process__profileProcess__toSink__profile__profile_method.csv",
     "process__source__toProfileProcess__profile__profile_method.csv",
-    # _dispatchers — Phase E-b lifted entity_period_calc_params
+    # _dispatchers — lifted entity_period_calc_params
     "pdProcess.csv",
     "pdNode.csv",
     "ed_fixed_cost.csv",
     "p_entity_unitsize.csv",
-    # _dispatchers — Phase E-b lifted process_arc_unions monolith
+    # _dispatchers — lifted process_arc_unions monolith
     "process_source_sink_eff.csv",
     "process_source_sink_noEff.csv",
     "process_online.csv",
@@ -200,7 +186,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "period_flow_proportional_multiplier.csv",
     "new_old_slope.csv",
     "new_old_section.csv",
-    # _solve_writers — Phase E-b7 (34 small per-solve CSVs)
+    # _solve_writers — small per-solve CSVs
     "steps_in_timeline.csv",
     "steps_in_use.csv",
     "steps_complete_solve.csv",
@@ -224,16 +210,12 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "solve_branch__time_branch.csv",
     "branch_time_start.csv",
     "p_entity_invested.csv",
-    # NB ladder_cum_realized_mwh.csv, ladder_cum_sim_hours.csv, and
-    # co2_cum_realized_tonnes.csv used to live here as header-only
-    # empty seeds emitted by ``emit_empty_cumulative_files``.  Phase 1b
-    # of specs/provider_consolidation.md dropped the empty-seed writer
-    # — consumers fall through to ``_read_csv``'s empty-frame default
+    # NB ladder_cum_realized_mwh.csv, ladder_cum_sim_hours.csv and
+    # co2_cum_realized_tonnes.csv are not listed: they have no empty
+    # seed — consumers fall through to ``_read_csv``'s empty-frame default
     # on first-roll Provider miss, and subsequent rolls receive
     # populated frames via ``_fan_out_ladder_accumulators`` /
     # the run's realized timeline (``translate_totals_to_provider``).
-    # Listing those basenames in ``expected_basenames`` would re-
-    # introduce the contract surface we just retired.
     "timesets_in_use.csv",
     "timesets__timeline.csv",
     "scale_the_objective.csv",
@@ -244,7 +226,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "rp_block_first.csv",
     "rp_block_start_last.csv",
     "timestep_weight.csv",
-    # _period_calc — Phase E-b8 (12 + 2 CSVs)
+    # _period_calc — 12 + 2 CSVs
     "p_inflation_factor_operations_yearly.csv",
     "complete_period_share_of_year_calc.csv",
     "p_timeline_duration_in_years.csv",
@@ -253,7 +235,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "complete_hours_in_period.csv",
     "p_inflation_factor_investment_yearly.csv",
     "f_d_k.csv",
-    # _per_solve — Phase E-b8 (30 + 19 + 1 CSVs)
+    # _per_solve — 30 + 19 + 1 CSVs
     "period_in_use_set.csv",
     "rp_base_period_set.csv",
     "period_set.csv",
@@ -279,7 +261,7 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
     "g_invest_period.csv",
     "g_divest_period.csv",
     "ed_invest_forbidden_no_investment.csv",
-    # _reserve_sets — Phase E-b8 (1 + 2 + 4 CSVs)
+    # _reserve_sets — 1 + 2 + 4 CSVs
     "pdtReserve_upDown_group.csv",
     "process_reserve_upDown_node_active.csv",
     "process_reserve_upDown_node_increase_reserve_ratio.csv",
@@ -296,9 +278,8 @@ _THIN_WRAPPER_BASENAMES: tuple[str, ...] = (
 def expected_basenames() -> tuple[str, ...]:
     """Return the basenames the cascade is expected to capture.
 
-    The list comes from the Phase B writer audit (every ``OK_thin_wrapper``
-    entry, plus the streamed writers lifted into the canonical pattern by
-    Phase E-b).  Tests use this to cross-check disk-vs-Provider parity
+    The list holds every thin-wrapper writer plus the streamed writers
+    lifted into the canonical emit pattern.  Tests use this to cross-check disk-vs-Provider parity
     without re-enumerating the list inline.
     """
     return _THIN_WRAPPER_BASENAMES

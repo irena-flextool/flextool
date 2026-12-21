@@ -1,10 +1,9 @@
-"""Phase E — ``bind_within_period_blended_weights`` constraint test.
+"""``bind_within_period_blended_weights`` constraint test.
 
 This RP-blended-weights variant implements a per-FlexTool-period cyclic
 closure: each period's blended-weights chain closes WITHIN ITSELF
-rather than across the whole solve.  Use case (the spec's motivating
-example): a multi-period investment model where each FlexTool period
-represents a future year (e.g. 2025, 2030, 2035) and the underlying
+rather than across the whole solve.  Use case: a multi-period
+investment model where each FlexTool period represents a future year (e.g. 2025, 2030, 2035) and the underlying
 weather time series is contiguous within a year but NOT contiguous
 across years (gap-year semantics), so the cross-year state link must
 be dropped.
@@ -54,7 +53,7 @@ state-change is bounded by what inflow + slack can absorb.
 
 These three numbers are the load-bearing assertions below.  Any drift
 indicates a regression in the cyclic-closure topology or the per-
-period join semantics added in Phase E to
+period join semantics of
 ``model/core/``'s ``rp_inter_period_cyclic`` block.
 
 If the orthogonal forward_only sanity check is interesting, see
@@ -78,7 +77,7 @@ def _build_toy_rp_two_periods(*, method: str) -> FlexData:
     profile.  The ``method`` argument selects which
     ``storage_bind_*_blended_weights`` partition gets the singleton
     node ``bat``; ``nodeState_rp`` is the union of all three blended-
-    weights variants (Phase E extension) so the shared RP machinery in
+    weights variants so the shared RP machinery in
     ``model/core/`` fires identically across the three variants.  Only
     ``rp_inter_period_cyclic`` further filters back to the
     within_solve ∪ within_period subset and gates its (b_first, b_last)
@@ -162,7 +161,7 @@ def _build_toy_rp_two_periods(*, method: str) -> FlexData:
     })
 
     # RP-blended-weights structures.  Route the singleton node to the
-    # appropriate partition; nodeState_rp is the union (Phase E).
+    # appropriate partition; nodeState_rp is the union.
     bat_only = pl.DataFrame({"n": ["bat"]})
     storage_bind_within_solve_blended_weights = None
     storage_bind_within_period_blended_weights = None
@@ -263,7 +262,7 @@ def test_three_variants_distinguished_by_objective() -> None:
         f"forward_only obj = {obj_fwd!r}, expected 0.0 — no cyclic "
         f"closure means each base's state-change can absorb its own "
         f"period's drift for free.  If obj > 0 the cyclic constraint "
-        f"is still firing for forward_only (Phase D/E bind_set_rp "
+        f"is still firing for forward_only (bind_set_rp "
         f"gating bug)."
     )
     assert abs(obj_within_solve - 1.0) < 1e-9, (
@@ -279,7 +278,7 @@ def test_three_variants_distinguished_by_objective() -> None:
         f"spill 1 (cost 1.0), total 3.0.  If obj == 1.0 the "
         f"per-period (b_first, b_last) pairing in model/core/'s cyclic-"
         f"emit block is collapsing to the within_solve cross-join "
-        f"(Phase E rp_base_first/last d-column join bug); if obj == "
+        f"(rp_base_first/last d-column join bug); if obj == "
         f"0.0 the cyclic constraint is not firing at all for the "
         f"within_period variant."
     )

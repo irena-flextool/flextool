@@ -554,7 +554,7 @@ def preprocess_representative_periods(
             instead of the per-series normalized profile/inflow stack. ``False``
             (default) keeps ``_build_clustering_matrix`` — the byte-parity path.
             Single-shot only: iteration-0 demand-match capacities, no solve
-            feedback (that is Phase 4). When ``True`` the default output name is
+            feedback (that is ``netload_iterate``). When ``True`` the default output name is
             ``netload_{n_rp}rp_{period_length}h`` so it never collides with the
             hull path's ``hull_*`` timeset/alternative.
         vre_penetration: Energy-share target passed to
@@ -564,7 +564,7 @@ def preprocess_representative_periods(
             prior solve, threaded into ``build_group_capacities`` so the
             net-load signal is built over the *solved* fleet instead of the
             iteration-0 demand-match default. ``None`` (default) reproduces the
-            Phase-3 single-shot behaviour byte-for-byte (demand-match caps
+            single-shot behaviour byte-for-byte (demand-match caps
             only). Only consulted when ``netload_clustering`` is ``True``; the
             solve-iteration driver (``netload_iterate``) feeds each iteration's
             invested caps back through this argument.

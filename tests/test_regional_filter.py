@@ -75,7 +75,7 @@ def staged_provider(
 ):
     """Produce the cascade-input :class:`FlexDataProvider` once per module.
 
-    Step 2.6 — region decomposition is fully in-memory.  The Provider
+    Region decomposition is fully in-memory.  The Provider
     carries every ``input/<name>`` frame; per-region derivations are
     Provider-in / Provider-out via
     :func:`region_filter.build_region_provider`.  No disk staging.

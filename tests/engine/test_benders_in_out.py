@@ -1,4 +1,4 @@
-"""Phase-1 in-out separation stabilization for spatial Benders.
+"""In-out separation stabilization for spatial Benders.
 
 Covers the FlexTool-side wiring of :class:`polar_high.InOutStabilizer` behind
 the ``FLEXTOOL_BENDERS_IN_OUT_WEIGHT`` env knob (default ``0.0`` = OFF):
@@ -259,7 +259,7 @@ def test_weight_zero_converges_to_monolith(ti_data, monolith_obj, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# In-out ON on the re-tuned trade fixture (c15b review F3): region A's enlarged
+# In-out ON on the re-tuned trade fixture: region A's enlarged
 # chain ships LH2 A→B→C over both pipes, so λ=0 needs several iterations and
 # the per-region stabilizers genuinely diverge.  Each pipe's flow column is
 # pinned in its exporter AND its importer region.

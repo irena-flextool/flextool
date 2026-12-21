@@ -50,7 +50,7 @@ def storage_state_node(source: "InputSource") -> pl.DataFrame:
 
 def storage_unit_conversion(source: "InputSource") -> pl.DataFrame:
     """The explicit ``unit_conversion`` of the storages (node units per storage unit), for the outputs: they report a
-    built-in storage's quantities in the unit where each is measured (D57).  Schema: ``[storage, value]``."""
+    built-in storage's quantities in the unit where each is measured.  Schema: ``[storage, value]``."""
     df = _try_param(source, "storage", "unit_conversion")
     if df is None:
         return _empty({"storage": pl.Utf8, "value": pl.Float64})
@@ -63,7 +63,7 @@ def storage_unit_conversion(source: "InputSource") -> pl.DataFrame:
 def storage_group_scale(source: "InputSource") -> pl.DataFrame:
     """``[n, value]``: 1 / ``unit_conversion`` of the state node of each built-in storage with a conversion other than
     1: the state node is in its node's unit and a group's investment, retirement and cumulative limits count the
-    storage in its own (D60; ``model/_common.group_scale``).  (A ``node_is_the_storage`` storage takes no
+    storage in its own (``model/_common.group_scale``).  (A ``node_is_the_storage`` storage takes no
     ``unit_conversion``.)"""
     empty = _empty({"n": pl.Utf8, "value": pl.Float64})
     conversion = storage_unit_conversion(source).filter(pl.col("value") != 1.0)

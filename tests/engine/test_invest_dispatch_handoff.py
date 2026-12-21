@@ -16,7 +16,7 @@ which:
   decomposed invest solve (``invest_periods=[y2030]``) followed by a
   monolithic dispatch solve that consumes the invested capacity.
 
-Coverage retained after the subgradient deletion (Phase 4 Chunk C):
+Coverage:
 
 * the invest solve's FlexData carries a non-empty process invest set;
 * ``run_chain_from_db`` deposits the handoff on the decomposed invest step

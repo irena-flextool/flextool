@@ -87,7 +87,7 @@ def _stream_concat_parts(parts: list[Path], *, zero_fill: bool = True) -> pd.Dat
     list held every per-solve frame simultaneously, then ``pd.concat``
     produced a second dense copy of the union.
 
-    Phase E2 strategy:
+    Strategy:
 
     1. Footer-only pass over each part to gather the union of physical
        column names, the per-column canonical type (preferring concrete
@@ -362,7 +362,7 @@ def _read_from_parquet(parquet_dir: Path) -> SimpleNamespace:
         # sort needed.  Solves missing from ``solve_order`` sort first
         # (shouldn't happen normally; defensive).
         parts.sort(key=lambda p: solve_order.get(_solve_from_filename(name, p), -1))
-        # Phase E2 — stream per-solve parts through pyarrow as one
+        # Stream per-solve parts through pyarrow as one
         # row-group each, so we never hold all frames in a Python list
         # nor pay for ``pd.concat``'s second-copy.  Reader contract is
         # unchanged: the public return is still a ``pd.DataFrame`` with

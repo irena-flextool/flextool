@@ -7,20 +7,17 @@ and :mod:`flextool.engine.input._solve_config`), and exposes per-spec
 materialiser methods that each return a canonical
 :class:`polars.DataFrame`.
 
-Step 2.5 scope
---------------
+Scope
+-----
 
-Items 1-4 of the work plan (specs/step_2_5_audit.md §7) absorb the
-three spec-driven flatteners from the legacy ``input_writer`` into
-this Backend:
+The Backend holds the three spec-driven flatteners of the legacy
+``input_writer``:
 
-* :meth:`parameter_defaults` (Item 2) — replaces ``write_default_values``
-* :meth:`entities` (Item 3) — replaces ``write_entity``
-* :meth:`parameter_values` (Item 4) — replaces ``write_parameter``
+* :meth:`parameter_defaults` — replaces ``write_default_values``
+* :meth:`entities` — replaces ``write_entity``
+* :meth:`parameter_values` — replaces ``write_parameter``
 
-Subsequent items port the four input-time derivations (DC power flow,
-process method, commodity ladders) and rewire orchestration to consume
-Backend output via the Provider.
+Orchestration consumes Backend output via the Provider.
 
 Hard rules
 ----------
@@ -40,7 +37,6 @@ parameter_name) frames in the canonical-axis schema used by the
 ``input/*.csv`` layout the input_writer historically emitted.  Both
 abstractions coexist; the Backend serves the ``input_writer`` spec
 contract, ``SpineDbReader`` continues to serve the fast-path.
-Unification is a follow-up beyond Step 2.5.
 """
 from __future__ import annotations
 
@@ -101,7 +97,7 @@ class SpineDBBackend:
     # Class-level defaults so ``__new__`` paths (e.g.
     # ``flextool.input_derivation.run`` bypasses ``__init__`` and attaches
     # ``_db`` / ``_api`` manually) still expose the
-    # attributes Phase-2 cast code reads.  ``_scenario_name`` defaults to
+    # attributes the axis-enum cast code reads.  ``_scenario_name`` defaults to
     # ``None`` (unfiltered backend); callers that *do* want a scenario
     # filter should construct via ``__init__``.
     _scenario_name: str | None = None
@@ -386,7 +382,7 @@ class SpineDBBackend:
         # locally by (class, name) to mirror write_default_values exactly.
         definitions = self._db.find_parameter_definitions()
         rows: list[list[str]] = []
-        # Origin breadcrumbs parallel to ``rows`` (Option C) — each entry
+        # Origin breadcrumbs parallel to ``rows`` — each entry
         # is a dict captured at row-emit time so a downstream
         # FlexDataIntegrityError can name the parameter / class that
         # generated the offending row.
@@ -612,7 +608,7 @@ class SpineDBBackend:
         chunk_frames: list[pl.DataFrame] = []
 
         rows: list[list[str]] = []
-        # Origin breadcrumbs parallel to ``rows`` (Option C).  Each
+        # Origin breadcrumbs parallel to ``rows``.  Each
         # entry is a dict of (parameter, entity, scenario, map_index)
         # captured at row-emit time.  Map rows append the map index
         # specifically; scalar / array rows leave map_index as None.
@@ -777,7 +773,7 @@ class SpineDBBackend:
                 # turned into double-counted state-change residuals.
                 # Single-valued is the contract; arrays are a hard error
                 # with an actionable message pointing at the v52->v53
-                # migration (added in Phase 2).
+                # migration.
                 if (
                     param["entity_class_name"] == "node"
                     and pname == "storage_binding_method"
@@ -807,8 +803,8 @@ class SpineDBBackend:
                         "uses representative-period blended weights, "
                         "otherwise pick the dominant non-RP method from "
                         "your array.\n"
-                        "Run the v52->v53 migration tool (added in "
-                        "Phase 2) to convert existing databases "
+                        "Run the v52->v53 migration tool "
+                        "to convert existing databases "
                         "automatically."
                     )
                     logging.error(message)
@@ -938,15 +934,15 @@ class SpineDBBackend:
         """Cast *frame* against the axis contract when *axis_enums* is
         non-None.
 
-        Origin breadcrumbs (Option C from the Phase 2 plan): the row
+        Origin breadcrumbs: the row
         builder kept a *row_origins* list parallel to *rows*; on a cast
         failure we identify the offending column / token by scanning
         the frame, then look up which row introduced that token and
         thread the row's origin dict into the raised
         :class:`FlexDataIntegrityError`.
 
-        When *axis_enums* is None the method is a no-op (pre-Phase-2
-        behaviour: callers that don't opt-in see Utf8 frames).
+        When *axis_enums* is None the method is a no-op (callers that
+        don't opt in see Utf8 frames).
         """
         if axis_enums is None:
             return frame

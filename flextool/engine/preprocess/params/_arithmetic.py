@@ -1,7 +1,6 @@
-"""Cluster F — scalar Param-on-Param arithmetic (Δ.10).
+"""Cluster F — scalar Param-on-Param arithmetic.
 
-Lazy-polars helpers for the "scalar arithmetic" cluster identified in
-``audit/native_data_path_design_derived_clusters.md`` §F.  The cluster
+Lazy-polars helpers for the "scalar arithmetic" cluster.  The cluster
 groups Params whose source-driven build is a thin composition of the
 already-cached primitives (``_entity_unitsize_lf`` /
 ``_node_unitsize_lf``, ``pss``, ``nodeBalance``, the ``dt`` (d, t)
@@ -9,7 +8,7 @@ grid).  They share the same shape: pull a scalar / per-entity value
 out of Spine, broadcast over a structural set, optionally apply the
 unitsize cascade.
 
-Δ.10 lifts six helpers off the flex_data loaders' CSV preprocessing:
+Six helpers built from the source:
 
 * :func:`p_unitsize_from_source`            — ``(p,)`` per-process
   unitsize; cascade ``virtual_unitsize OR existing OR 1000`` filtered
@@ -25,7 +24,7 @@ unitsize cascade.
   ``(p, source)`` / ``(p, sink)`` conversion-flow coefficients with
   zero-drop semantics on the caller's input/output sets.
 
-Architecture invariants (per the Δ.10 hand-off):
+Architecture invariants:
 
 1. **Lazy polars throughout.**  Every helper returns a lazy chain
    collected once at the rim.
@@ -50,9 +49,8 @@ Architecture invariants (per the Δ.10 hand-off):
 
 The cluster F existing helpers (``p_slope``, ``p_section``,
 ``p_flow_upper_existing``, ``p_state_upper``, ``p_process_existing_count``)
-remain in :mod:`._derived`; this module hosts only the new Δ.10
-helpers — verification of the existing helpers is a code-review pass,
-not a re-port.
+remain in :mod:`._derived`; this module hosts only the six helpers
+above.
 """
 from __future__ import annotations
 
@@ -176,7 +174,7 @@ def p_unitsize_from_source(source: "InputSource",
     """
     if pss is None or pss.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _enums = get_global_axis_enums()
     if _enums is not None:
         pss = cast_frame_axes(pss, _enums)
@@ -211,7 +209,7 @@ def p_state_unitsize_from_source(source: "InputSource",
     """
     if nodeState_df is None or nodeState_df.height == 0:
         return None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _enums = get_global_axis_enums()
     if _enums is not None:
         nodeState_df = cast_frame_axes(nodeState_df, _enums)
@@ -399,7 +397,7 @@ def _flow_coef_from_source(source: "InputSource",
         zero = None
     if indirect_pairs is None or indirect_pairs.height == 0:
         return zero, None
-    # Phase 4.8f: defend axis-aware join keys on incoming frame param.
+    # Defend axis-aware join keys on incoming frame param.
     _enums = get_global_axis_enums()
     if _enums is not None:
         indirect_pairs = cast_frame_axes(indirect_pairs, _enums)

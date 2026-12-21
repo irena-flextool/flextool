@@ -1,4 +1,4 @@
-"""Γ.3.E — the per-period active steps of the solve (the structure every storage and step-lag frame is
+"""The per-period active steps of the solve (the structure every storage and step-lag frame is
 built on)."""
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from flextool.engine.preprocess.params._derived._scope import (
 
 
 # ===========================================================================
-# Γ.3.E — Storage block algebra (audit §3.9)
+# Storage block algebra
 #
 # Eight sub-sections covering the multi-resolution timeline algebra used by
 # storage state, intra-period blocks, arc weighting, and rolling-handoff.
@@ -48,7 +48,7 @@ def _dt_period_active_steps_from_workdir(
 
     Returns ``None`` when the frames give no active step.
 
-    Path B Cat B: when ``ctx`` is provided, the in-memory
+    When ``ctx`` is provided, the in-memory
     :pyattr:`SolveContext.steps_in_use` and
     :pyattr:`SolveContext.period_in_use` frames are consulted first.
     """
@@ -62,7 +62,7 @@ def _dt_period_active_steps_from_workdir(
     if siu is None:
         sd = workdir / "solve_data"
         siu_path = sd / "steps_in_use.csv"
-        if not _provider_has_key(provider, siu_path):  # Phase E-j — seed-aware
+        if not _provider_has_key(provider, siu_path):  # seed-aware
             return None
         siu_raw = _provider_frame(provider, siu_path)
         if siu_raw.height == 0:
@@ -91,7 +91,7 @@ def _dt_period_active_steps_from_workdir(
                 seen.add(d)
     else:
         piu_path = sd / "period_in_use_set.csv"
-        if _provider_has_key(provider, piu_path):  # Phase E-j — seed-aware
+        if _provider_has_key(provider, piu_path):  # seed-aware
             piu_df = _provider_frame(provider, piu_path)
             if piu_df.height > 0 and "period" in piu_df.columns:
                 for d in piu_df["period"].to_list():

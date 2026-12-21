@@ -140,11 +140,10 @@ def commodity_realized_increment(
     if sol is None or "v_trade" not in getattr(sol, "_vars", {}):
         return None
 
-    # Finite ladder tiers — cumulative restriction set.  Phase 4 (Gap F):
-    # prefer in-memory ``flex_data.ci_ladder_cumulative`` over the workdir
+    # Finite ladder tiers — cumulative restriction set.  Prefer in-memory ``flex_data.ci_ladder_cumulative`` over the workdir
     # CSV when supplied.
     #
-    # B1 — also filter by quantity to mirror the legacy
+    # Also filter by quantity to mirror the legacy
     # ``_load_finite_ladder_tiers``:
     # tiers with the ``1e30`` infinity sentinel (quantity >= 1e29) are
     # dropped because their cap never binds and a 0-valued accumulator
@@ -153,7 +152,7 @@ def commodity_realized_increment(
     # 0.0 values and breach the test invariant in
     # ``tests/test_commodity_ladder_rolling.py``.
     #
-    # B1 — additionally union annual-ladder tiers from
+    # Additionally union annual-ladder tiers from
     # ``commodity__tier_ann``.  Annual fixtures may have an EMPTY
     # ``ci_ladder_cumulative`` (no cumulative ladder commodities) but
     # still need accumulator rows — the legacy
@@ -200,7 +199,7 @@ def commodity_realized_increment(
     if not finite_tiers:
         return None
 
-    # B1 — drop infinity-sentinel tiers (quantity >= 1e29).  The
+    # Drop infinity-sentinel tiers (quantity >= 1e29).  The
     # quantity column lives on ``input/commodity_ladder_cumulative`` and
     # ``input/commodity_ladder_annual``; a tier is "finite" if either
     # source carries a finite quantity for it (the annual cap evaluates

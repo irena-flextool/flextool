@@ -62,7 +62,7 @@ class OutputsMixin:
     def _open_or_raise_result_viewer(self) -> None:
         """Open a new ResultViewer or raise an existing one.
 
-        Phase B contract: pressing the "Update view scenarios" / "Results
+        Contract: pressing the "Update view scenarios" / "Results
         viewer" button is the single source of truth for the viewer
         scenarios set.  We collect whatever is currently checked in the
         executed-scenarios tree, translate it to on-disk subdir names, and

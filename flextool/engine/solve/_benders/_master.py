@@ -113,7 +113,7 @@ class _BendersMaster:
         self._build_flextool_master(data)
 
     # ------------------------------------------------------------------
-    # FlexTool-generated master (Phase 3a).
+    # FlexTool-generated master.
     # ------------------------------------------------------------------
 
     def _build_flextool_master(self, data: FlexData) -> None:
@@ -201,7 +201,7 @@ class _BendersMaster:
         # reduced data's ``p_flow_upper_existing`` is keyed
         # ``(p, source, sink, d[, t])`` and already unitsize-normalised
         # (existing unit count = capacity/unitsize), the SAME normalisation the master ``v_flow``
-        # lives in (Phase-1 §A.5), so it drops in cell-for-cell.
+        # lives in, so it drops in cell-for-cell.
         self._existing_cap_by_col: dict[int, float] = {}
         fue = getattr(reduced, "p_flow_upper_existing", None)
         ex_lookup: dict[tuple, float] = {}

@@ -1,4 +1,4 @@
-"""Storage results in the ``storage_*`` tables, keyed by the storage's name (data version 85, D4).
+"""Storage results in the ``storage_*`` tables, keyed by the storage's name (data version 85).
 
 Hand-built model (on ``tests/fixtures/tests.json``, alternative ``init``; never a checked-in ``.sqlite``): one period
 p2020, timeset ``2day`` cut to four 1-h steps t0001..t0004.  Node ``elec`` with demand 10 MW in every step; node

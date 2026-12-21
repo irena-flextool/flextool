@@ -1,19 +1,18 @@
-"""Δ.4 — second-wave Direct Param migration parity tests.
+"""Scalar Direct Param parity tests.
 
-Δ.4 extends ``params._direct`` (formerly ``first_wave_overrides``)
-with helpers for scalar Direct Params previously read by
-the flex_data CSV loaders only:
+``params._direct`` has helpers for scalar Direct Params that were
+previously read by the flex_data CSV loaders only:
 
 * ``p_state_self_discharge`` — ``node.self_discharge_loss``
 * ``p_state_start`` — ``node.storage_state_start``
 * ``p_connection_susceptance`` — ``connection.susceptance``
 * ``p_commodity_unitsize`` — ``commodity.unitsize``
 
-``p_min_load`` (``unit.min_load``) was formerly a Δ.4 scalar Direct Param
-here, but is now produced as a shape-correct (p, d, t) Param by
+``p_min_load`` (``unit.min_load``) is not a scalar Direct Param: it is
+produced as a shape-correct (p, d, t) Param by
 ``_derived.apply_derived_b`` so a period/time Map isn't summed in the
 minFlow_minload constraint (see ``specs/fix_map_reading.md`` §5).  Its
-coverage moved to ``test_min_load_pdt.py`` and the derived-producer unit test
+coverage is in ``test_min_load_pdt.py`` and the derived-producer unit test
 below.
 
 Each helper keeps "explicit rows only" semantics via
@@ -89,7 +88,7 @@ def test_p_state_start_inmemory_explicit():
 
 
 def test_p_min_load_pdt_inmemory_explicit_scalar():
-    """``p_min_load`` is now a derived (p, d, t) Param (not a Δ.4 scalar).
+    """``p_min_load`` is now a derived (p, d, t) Param (not a scalar Direct Param).
 
     A scalar min_load broadcasts to the full (d, t) grid — byte-identical
     floor to the old (p,) broadcast.  See ``specs/fix_map_reading.md`` §5.
@@ -240,7 +239,6 @@ def rebuilt(scenario_run):
     # ``p_min_load`` moved to the derived (p, d, t) path — see
     # ``test_min_load_pdt.py`` (specs/fix_map_reading.md §5).
     "p_commodity_unitsize",
-    # Δ.4b additions:
     "p_startup_cost",
     "p_co2_price",
     "p_co2_max_period",
@@ -297,7 +295,7 @@ def rebuilt(scenario_run):
     "p_ladder_cum_price",
     "p_ladder_cum_quantity",
 ])
-def test_delta4_field_rebuild_vs_cascade(scenario: str, field: str, rebuilt):
+def test_scalar_field_rebuild_vs_cascade(scenario: str, field: str, rebuilt):
     """For every (fixture × field), the rebuild from the post-solve provider and the cascade's own
     FlexData agree frame-for-frame (row sets; both ``None`` when the field is unused in that fixture).
     """

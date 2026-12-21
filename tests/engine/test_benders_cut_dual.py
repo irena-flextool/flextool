@@ -1,13 +1,12 @@
-"""Benders (Option C) Phase 1 — dual-verification harness.
+"""Benders (Option C) dual-verification harness.
 
 Proves the "pin boundary injection → extract dual" mechanism yields the
 CORRECT Benders cut slope on the prototype fixture
 ``lh2_three_region_trade_invest`` (regions A/B/C, greenfield investable
 ``pipe_AB`` / ``pipe_BC``).  NO Benders loop, NO master problem — this is a
-self-contained verification of the interface every Phase 2 cut depends on.
+self-contained verification of the interface every Benders cut depends on.
 
-Mechanism (see ``specs/benders_option_c.md`` §A–E + the PROCEED-WITH-CHANGES
-critique):
+Mechanism (see ``specs/benders_option_c.md`` §A–E):
 
 1. **Monolith reference.** ``build_flextool`` over the undecomposed fixture
    data, solve.  Read the optimal FORWARD trade flows ``f*`` per ``(d, t)``
@@ -100,8 +99,8 @@ _ATOL = 1e-3
 
 
 # ---------------------------------------------------------------------------
-# Fixtures (mirror the Phase 0 module: build from JSON via the session DB
-# fixture; never read a checked-in .sqlite).
+# Fixtures (mirror ``test_benders_greenfield_fixture.py``: build from JSON via
+# the session DB fixture; never read a checked-in .sqlite).
 # ---------------------------------------------------------------------------
 
 
@@ -416,7 +415,7 @@ def test_exporter_reduced_cost_sign_and_efficiency(ti_data, monolith) -> None:
     Δt`` — locking the sign + the SOURCE-side efficiency convention
     (slope = 1/0.95).
 
-    NOTE (Phase 1 finding): the exporter's REGION boundary dual does NOT equal
+    NOTE: the exporter's REGION boundary dual does NOT equal
     the MONOLITH's lh2_A dual — the monolith price is the delivered-to-C value
     back-propagated through the pipe efficiency chain, while the region dual is
     A's local marginal supply cost (the correct cut slope).  We therefore do
@@ -459,9 +458,9 @@ def test_exporter_reduced_cost_sign_and_efficiency(ti_data, monolith) -> None:
     mono_price_a = _node_block_dual(_parse_block_duals(monolith), "lh2_A")
     assert not np.isclose(region_price_a, mono_price_a, rtol=1e-3), (
         "UNEXPECTED: exporter region lh2_A dual matched the monolith — the "
-        "Phase 1 finding (region = local supply cost ≠ monolith delivered "
+        "finding (region = local supply cost ≠ monolith delivered "
         f"value) no longer holds (region={region_price_a}, "
-        f"monolith={mono_price_a}); revisit the design before Phase 2"
+        f"monolith={mono_price_a}); revisit the cut design"
     )
 
 

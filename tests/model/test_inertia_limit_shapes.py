@@ -520,7 +520,7 @@ def _vq(step) -> dict[tuple[str, str], float]:
 
 
 def test_time_map_binds_in_one_hour_only(tmp_path_factory) -> None:
-    """Hand derivation (oracle in the design's critique): coal_plant gives 1 · 500 MW = 500 MWs in every hour.
+    """Hand derivation: coal_plant gives 1 · 500 MW = 500 MWs in every hour.
     Outside t0005: 500 + vq · 200 ≥ 200 → vq = 0.  At t0005: 500 + vq · 800 ≥ 800 → vq = 300/800 = 0.375, a
     shortfall of 300 MWs, priced 300 · 5000 · Δt (1 h) · timestep_weight (1) = 1.5e6 CUR in that hour.
     At t0010 the map gives 0: no requirement, the slack is reported as 0 MWs (not blank) and costs 0.

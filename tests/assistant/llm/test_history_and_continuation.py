@@ -1,4 +1,4 @@
-"""What a request carries per level, and continuation with a fresh context (P3 §4.7).
+"""What a request carries per level, and continuation with a fresh context.
 
 The session runs against :class:`FakeBackend`, and the tests assert on the requests the backend received.  Basic
 sends each earlier question with its final answer as text, the last two of them; standard every one; advanced the
@@ -236,7 +236,7 @@ def test_a_question_at_its_limit_continues_with_the_note_and_the_kept_results(tm
 
 
 def test_a_keep_line_leaked_into_the_answer_is_left_out(tmp_path, tools):
-    """B1 T5: after a note request the final answer ends with the note's "Keep: 1" line.  The session leaves it out
+    """After a note request the final answer ends with the note's "Keep: 1" line.  The session leaves it out
     of the answer, of the stored message and of its Anthropic text block (replayed instead of the text); the
     answer's other lines, the next question's history and the note itself stay as they were."""
     from flextool.assistant.llm_adapter import ANTHROPIC_BLOCKS_KEY
@@ -391,7 +391,7 @@ def test_stop_during_a_continuation(tmp_path, tools, where):
         assert [m.kind for m in session.messages[-2:]] == ["note_request", "note"]
     else:
         assert session.messages[-1].role == "tool"
-    # The session's own message that got no answer is dropped when the turn ends (review G11, C5-1), so the saved
+    # The session's own message that got no answer is dropped when the turn ends, so the saved
     # history never ends with it; the stopped question goes with the next one.
     history_check.check_stored(session.messages)
     result = ask(session, "again")
@@ -435,7 +435,7 @@ def test_parse_note():
     assert parse_note("Keep the unit.\nFound x.") == ("Keep the unit.\nFound x.", None)
 
 
-# --- the session's own messages that got no answer (review G11) ---------------------------------------------------
+# --- the session's own messages that got no answer ---------------------------------------------------
 #: One step a part and one continuation: question one continues once and then reaches the limit in its last part.
 ONE_STEP = TurnCaps(max_rounds=1, max_calls_per_round=3, max_continuations=1)
 
@@ -455,7 +455,7 @@ def _tool_less_failure(kind: str) -> object:
 def test_a_failed_tool_less_request_does_not_take_the_next_question(tmp_path, tools, failure):
     """Question one reaches the limit in its last part and the tool-less request after the "tool limit reached"
     instruction fails.  Question two is its own turn, its fresh part starts with question two (question one, which
-    has no answer, goes before it: P1 m12), and `/new carry` lists both (C5-1).
+    has no answer, goes before it), and `/new carry` lists both.
 
     The instruction comes from the loop (the part's steps are used up), from the repeat stop (the fresh part asks
     again what part one asked), or from step 3 of the pre-send fit (a provider that replays data, a request with
@@ -510,7 +510,7 @@ def test_a_failed_tool_less_request_does_not_take_the_next_question(tmp_path, to
 
 def test_a_saved_legacy_limit_message_is_recognised(tmp_path):
     """A conversation saved before the instruction had its kind: the instruction alone reads as a ``limit``
-    message, and one with the next question merged into it reads as that question again (C5-1)."""
+    message, and one with the next question merged into it reads as that question again."""
     from flextool.assistant.store import message_from_json
 
     limit = SESSION_MESSAGES["limit"]
@@ -525,8 +525,8 @@ def test_a_saved_legacy_limit_message_is_recognised(tmp_path):
 
 
 def test_a_blank_note_is_not_kept(tmp_path, tools):
-    """The model's note is only whitespace: it is not stored, and no request carries a blank assistant message
-    (C5-9); the question ends as without a continuation."""
+    """The model's note is only whitespace: it is not stored, and no request carries a blank assistant message;
+    the question ends as without a continuation."""
     script = [calls(call("a")), say("\n"), say("What I have.")]
     session, backend, _ctx = make(tmp_path, script, tier="basic", caps=ONE_STEP)
     result = ask(session, "q")
@@ -550,7 +550,7 @@ def test_a_blank_answer_is_the_empty_answer(tmp_path, tools):
 
 def test_a_failure_after_the_repeat_stop_keeps_the_repeat_notice(tmp_path, tools):
     """A fresh part repeats an earlier call, then the tool-less request fails: the result says the question went
-    in circles and the notice is shown (C5-14)."""
+    in circles and the notice is shown."""
     script = [calls(call("a")), say("Note one."), calls(call("a")), ProviderError("broken", provider="Custom endpoint")]
     session, _backend, _ctx = make(tmp_path, script, tier="basic", caps=ONE_STEP)
     events: list = []
@@ -561,7 +561,7 @@ def test_a_failure_after_the_repeat_stop_keeps_the_repeat_notice(tmp_path, tools
 
 def test_a_name_in_another_case_is_another_call(tmp_path, tools):
     """FlexTool names are case-sensitive: part 1 asked for ``chp`` (unknown), part 2 asks for ``CHP``, which is
-    not a repeat and runs (C5-5).  A search query still compares without case and inner spacing."""
+    not a repeat and runs.  A search query still compares without case and inner spacing."""
     from flextool.assistant.session import call_signature
 
     def sig(name: str, **args) -> str:
@@ -580,7 +580,7 @@ def test_a_name_in_another_case_is_another_call(tmp_path, tools):
 def test_the_note_request_numbers_only_the_results_the_fit_kept(tmp_path, tools):
     """The pre-send fit shortens the oldest of the part's three results for the note request: the request lists
     the two the model can still see, numbered as it sees them, and "Keep: 1" carries the second call's result in
-    full (C5-11)."""
+    full."""
     script = [calls(call("a"), call("b"), call("c")), say("Found b.\nKeep: 1"), say("The answer.")]
     session, backend, _ctx = make(tmp_path, script, tier="basic", caps=ONE_STEP)
     session.budget = resolve_budget("small", 200_000, "model", local=False)

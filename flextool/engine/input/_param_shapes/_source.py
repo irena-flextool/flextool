@@ -65,7 +65,7 @@ def _try_parameter_frame(
     None-on-KeyError semantics.  Used by both the InMemory shape-info
     fallback and by :func:`resolve_param_shape` to fetch the data.
 
-    Δ.28 — when ``parameter_explicit`` returns an empty frame (no
+    When ``parameter_explicit`` returns an empty frame (no
     explicit overrides for any entity), fall through to ``parameter``
     so the schema default (e.g. ``availability = 1.0``) is consulted.
     Without this fall-through, the resolver dropped fields whose

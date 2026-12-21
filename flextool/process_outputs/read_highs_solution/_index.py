@@ -48,8 +48,8 @@ def _load_realized_list(
     """Return ``[(period, time), …]`` from the provider's ``realized_dispatch`` frame, in frame order.
 
     The frame's row order matches the canonical
-    ``for {(d, t) in dt_realize_dispatch}`` iteration order that every
-    dt-indexed phase-1 printf used — so synthesizing empty-frame rows
+    ``for {(d, t) in dt_realize_dispatch}`` iteration order of the
+    dt-indexed parameter CSVs — so synthesizing empty-frame rows
     in this order reproduces the CSV-read parameter's row order exactly.
 
     Item 163: ``realized_dispatch_csv`` is a key selector only (its ``<parent>/<stem>`` names the provider key) —

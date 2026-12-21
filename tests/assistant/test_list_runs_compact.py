@@ -1,10 +1,10 @@
-"""The token-lean tools on a project of many runs (agent feedback 2026-11-09, Cycle 1).
+"""The token-lean tools on a project of many runs.
 
 ``many_runs_project`` (``conftest.build_many_runs_project``): 67 run folders ``<scenario>_1`` from the first 67
 scenarios of ``tests/fixtures/tests.json`` — the first 43 hold a result file but no run record, the next 20
 succeeded, the last 4 failed (so 63 have usable results).  The succeeded runs hold ``cost_unit_annualized_d_ec``
 (3 periods × 16 units rows, 12 categories).  The size bounds are upper bounds on the text that is sent; the sizes
-before Cycle 1 are in the comments (measured at the medium result cap).
+before the compact rows are in the comments (measured at the medium result cap).
 """
 from __future__ import annotations
 
@@ -55,9 +55,9 @@ def _folders() -> list[str]:
 
 
 def test_list_runs_compact_lists_every_run(mctx) -> None:
-    """``all: true``: every run, compact.  Before Cycle 1: 44 of the 67 rows at the medium cap (19 661 characters,
-    about 9 000 tokens), the no-record note on each of the 43 rows, about ten nulls a row.  Cycle 2 added the
-    ``finished`` column (newest first; ``test_list_runs_scan`` checks the order)."""
+    """``all: true``: every run, compact.  Before the compact rows: 44 of the 67 rows at the medium cap
+    (19 661 characters, about 9 000 tokens), the no-record note on each of the 43 rows, about ten nulls a row.
+    Then came the ``finished`` column (newest first; ``test_list_runs_scan`` checks the order)."""
     text = _text(mctx, "list_runs", all=True)
     out = json.loads(text)
     assert out["total"] == MANY_RUNS == 67 and len(out["runs"]) == 67
@@ -75,12 +75,12 @@ def test_list_runs_compact_lists_every_run(mctx) -> None:
     assert [rows[names[-1]][i] for i in (1, 3)] == ["failed", False]
     assert out["notes"][0] == NO_RECORD_NOTE and text.count("no run record") == 1
     assert "null" not in text and "shown" not in out and "truncated" not in out
-    # Cycle 2: + the finished column and the order note (about 190 characters)
+    # The finished column and the order note add about 190 characters
     assert len(text) <= 5_000 and approx_tokens(text, "json") <= 2_800
 
 
 def test_list_runs_full_detail_states_shared_fields_only_when_every_row_has_them(mctx) -> None:
-    """Critique B1: a field stated once (``same_in_every_row``) holds for every row; a run without a record never
+    """A field stated once (``same_in_every_row``) holds for every row; a run without a record never
     seems to have a verdict or a version.  Before: ``detail`` was refused; the large cap sent 28 782 characters
     (about 13 700 tokens)."""
     text = _text(mctx, "list_runs", detail="full", all=True)
@@ -112,8 +112,8 @@ def test_list_runs_filters(mctx) -> None:
     # The 4 failed runs, at most five: with full detail.
     assert sorted(r["folder"] for r in unusable["runs"]) == sorted(_folders()[-4:])
     assert unusable["same_in_every_row"]["state"] == "failed"
-    # The filter hides the other 63 runs (43 without a record + 20 succeeded), all with usable results (B1, T1:
-    # a model that meant results_usable false as "no filter" sees what it hid).
+    # The filter hides the other 63 runs (43 without a record + 20 succeeded), all with usable results (a model
+    # that meant results_usable false as "no filter" sees what it hid).
     assert unusable["hidden_by_filters"] == ("Result folders hidden by the filters (results_usable): 63, 63 of them "
                                              "with usable results. Leave a filter out to see them.")
     assert "hidden_by_filters" not in _call(mctx, "list_runs", all=True)
@@ -134,7 +134,7 @@ def test_list_runs_filters(mctx) -> None:
     refused = call_tool(mctx, "list_runs", {"state": "finished"})
     assert not refused.ok and refused.message == ('There is no run state "finished". The states of this project\'s '
                                                   'runs are: "succeeded", "failed", "no_record".')
-    # An empty state is a placeholder (B1, T1): the call lists as one without the filter, with no hidden line.
+    # An empty state is a placeholder: the call lists as one without the filter, with no hidden line.
     assert _call(mctx, "list_runs", state="") == _call(mctx, "list_runs")
     # Any other enum is refused in plain English by the schema check, its values quoted as names.
     detail = call_tool(mctx, "list_runs", {"detail": "summary"})
@@ -179,7 +179,7 @@ def test_list_runs_pages_explicitly(mctx) -> None:
 
 
 def test_paging_is_measured_on_the_redacted_text(tmp_path: Path, tests_db: Path) -> None:
-    """Critique M3: the user name in 40 folder names is sent as <user> (three characters longer each).  A page fitted
+    """The user name in 40 folder names is sent as <user> (three characters longer each).  A page fitted
     on the names as stored would be longer than the cap once redacted, and fit_json would drop rows the page note
     says were sent.  Each page fits as sent, and the pages hold every folder once, newest files first (no run
     records: by the files' times, equal times by name)."""

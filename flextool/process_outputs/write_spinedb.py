@@ -444,7 +444,7 @@ def _top_up_schema_if_stale(db_url: str) -> None:
     # Gate: lock-free, read-only.  In the steady state (nothing missing) we
     # never take the lock and never write.  The gate mapping MUST be closed
     # before we take the lock: its item cache would otherwise go stale under
-    # another process's concurrent commit (critique BLOCKER #1).
+    # another process's concurrent commit.
     with open_database_mapping(db_url) as db:
         have_classes = {c["name"] for c in db.get_entity_class_items()}
         have_params = {(p["entity_class_name"], p["name"])
@@ -707,7 +707,7 @@ def _node_unit_payload(unit_ctx, alternative_name: str) -> tuple[list, list[tupl
     values = [("node", (node,), NODE_UNIT_PARAMETER, unit, alternative_name)
               for node, unit in sorted(unit_ctx.node_units.items())]
     if unit_ctx.storage_units:
-        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage (D57).
+        # A built-in storage's own unit: its state, capacity and the quantities measured at the storage.
         definitions.append(("storage", NODE_UNIT_PARAMETER, None, None, STORAGE_UNIT_DESCRIPTION))
         values += [("storage", (storage,), NODE_UNIT_PARAMETER, unit, alternative_name)
                    for storage, unit in sorted(unit_ctx.storage_units.items())]

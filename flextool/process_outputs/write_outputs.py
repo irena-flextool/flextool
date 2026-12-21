@@ -192,7 +192,7 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     ``FlexDataProvider`` keyed under ``"input/<basename>"`` /
     ``"solve_data/<basename>"`` — the writer→emitter refactor no longer
     flushes these to disk on the default cascade path, so there is no
-    on-disk fallback (matching the B6 ``_arc_unions`` precedent).
+    on-disk fallback (as for ``_arc_unions``).
 
     ``provider`` contract (STRICT): on an in-memory output path a
     Provider MUST exist.  This function is only reached on the in-memory
@@ -951,7 +951,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         except Exception as exc:
             logging.warning("Plot plan computation failed (non-fatal): %s", exc)
 
-        # Phase D: write per-scenario dispatch metadata so the viewer can
+        # Write per-scenario dispatch metadata so the viewer can
         # union ylims across scenarios on demand (without waiting for the
         # cross-scenario combine).  Loads the just-written parquets back
         # via the existing readers, restricted to this single scenario.
@@ -1205,7 +1205,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                           unit_ctx=unit_ctx)
         start = log_time('Wrote to SpineDB', start, timing_recorder)
 
-    # Phase F — write manifest.json describing the output bundle.
+    # Write manifest.json describing the output bundle.
     # Idempotent (safe to call multiple times); rooted at the work
     # folder (parent of output_raw/).  Failure is non-fatal so it can't
     # block a successful cascade.

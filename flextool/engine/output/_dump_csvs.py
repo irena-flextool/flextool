@@ -311,10 +311,10 @@ def _frame_of(value: Any) -> pl.DataFrame | None:
 def _frame_of_pdt(value: Any, dt: pl.DataFrame | None) -> pl.DataFrame | None:
     """Return an eager (entity, d, t, value)-shaped frame for a Param.
 
-    Phase E.1: flex_data Params keep their authored dims (``(entity,)``
+    flex_data Params keep their authored dims (``(entity,)``
     / ``(entity, d)`` / ``(entity, t)`` / ``(entity, d, t)``).  The CSV
     dump path needs the fully-expanded (entity, d, t) frame so the
-    output CSVs match the pre-Phase-E layout that downstream consumers
+    output CSVs keep the (entity, d, t) layout that downstream consumers
     (GUI inspection, parity tests) expect.  Promote via lazy joins on
     ``dt`` when the Param is narrower than (entity, d, t).
     """

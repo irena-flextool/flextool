@@ -1,4 +1,4 @@
-"""Where the data of a chat goes, and the line that tells the user (P1 §9.1, §9.2).
+"""Where the data of a chat goes, and the line that tells the user.
 
 :func:`route_for` computes the :class:`~flextool.assistant.llm_adapter.Route` of a connection once: the endpoint
 kind from the literal host of the base URL (never a name lookup), the proxy a remote endpoint goes through
@@ -9,7 +9,7 @@ to: an Ollama cloud model (or one a Modelfile forwards elsewhere) is **remote**,
 reads it when it opens); there an Ollama model counts as forwarded by its name only, and the probe before the first
 question settles it.
 
-**The data notice and the acknowledgements** (P1 §9.3).  Before the first question goes to a remote route (a
+**The data notice and the acknowledgements**.  Before the first question goes to a remote route (a
 service on the internet, a model a local server forwards, such as an Ollama cloud model), the user accepts
 :func:`consent_notice`.  The acceptance is kept in ``<config>/assistant/acknowledgements.json`` under its
 :class:`ConsentKey` — preset, normalised endpoint, proxy host, forwarded host and the hash of the notice's
@@ -51,7 +51,7 @@ INDICATOR_FORWARDED = "Data goes to: {forwarded_host}, forwarded by {server} {wh
 #: Where the forwarding server runs: on this computer, else its host.
 WHERE_HERE = "on this computer"
 WHERE_HOST = "at {host}"
-#: Added to the indicator and the data notice of a remote plain ``http://`` route (owner decision D2, option a).
+#: Added to the indicator and the data notice of a remote plain ``http://`` route.
 PLAIN_HTTP = " The connection is not encrypted: the key and the data can be read on the way."
 
 
@@ -110,7 +110,7 @@ def _indicator(route: Route) -> str:
 
 
 # --- the data notice ----------------------------------------------------------------------------------------------
-#: The data notice (outline §8, owner's draft; "e.g." written out, plain text without emphasis).
+#: The data notice (owner's draft; "e.g." written out, plain text without emphasis).
 NOTICE = (
     "Your questions, the case data the assistant reads (input parameters, results, logs) and the names of your "
     "project and scenarios are sent to {provider} at {endpoint}. FlexTool cannot guarantee how this data is "

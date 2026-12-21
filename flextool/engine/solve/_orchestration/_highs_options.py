@@ -122,8 +122,8 @@ def _highs_echo_translations(
 # Legacy ``scale_the_objective`` default — historically the
 # ``flextool_base.dat``'s ``param scale_the_objective default 1e-6`` and the
 # pre-autoscale analyser's fallback when the rough-objective heuristic
-# returned a non-finite value.  Phase 2b drops the legacy data-driven
-# analyser entirely; we keep the build-time cost multiplier so that:
+# returned a non-finite value.  The legacy data-driven analyser is
+# gone; we keep the build-time cost multiplier so that:
 #
 #   * The MPS export (post-Layer-2, pre-solve) still carries pre-scaled
 #     cost coefficients in the same magnitude as before — handoff to
@@ -315,7 +315,7 @@ def _solve_highs_options(
 
     solver_config = state.solve.solver_config_for(complete_solve_name)
     # A solve on a commercial solver has its solver_arguments in that solver's names, checked against that
-    # solver's list (resolve_commercial_options); they are not HiGHS options (item 240 B1).
+    # solver's list (resolve_commercial_options); they are not HiGHS options (item 240).
     solver_arguments = (
         state.solve.solver_settings.arguments.get(complete_solve_name, {}) if solver_config.name == "highs" else {}
     )
@@ -337,7 +337,7 @@ def _solve_highs_options(
         solve_name=complete_solve_name,
         # A plain file name the database gives a HiGHS file option lands in the solve's work folder.
         workspace=solver_workspace(state.paths.work_folder),
-        # A highs.opt found outside a workspace this computer set up gets the database's rules (item 240 B3).
+        # A highs.opt found outside a workspace this computer set up gets the database's rules (item 240).
         highs_opt_untrusted=files.untrusted_note("highs") if files is not None and highs_opt_text is not None else None,
     )
     return options
@@ -372,7 +372,7 @@ def _highs_option_layers(
 def _basis_cache_active(
     decomposition: "str | None", solver_name: str, run_options: "RunOptions | None" = None,
 ) -> bool:
-    """Gate for the Phase-4 in-process warm-start basis cache.
+    """Gate for the in-process warm-start basis cache.
 
     True only when (a) the operator opted in with ``--warm-start`` /
     ``FLEXTOOL_WARM_START=1`` (``run_options``; ``None`` reads the environment),
@@ -397,7 +397,7 @@ def _basis_cache_active(
 def _basis_cache_dir(
     work_folder: "Path | str | None", run_options: "RunOptions | None" = None,
 ) -> Path:
-    """Resolve the shared warm-start basis cache directory (Phase-2 pattern).
+    """Resolve the shared warm-start basis cache directory.
 
     The same resolution as the subprocess ``.bas`` arm
     (:func:`flextool.engine.solve._subprocess_solve.resolve_basis_cache_dir`), so the in-process ``.nbasis`` files

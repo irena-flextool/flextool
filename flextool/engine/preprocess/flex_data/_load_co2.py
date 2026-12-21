@@ -153,8 +153,8 @@ inp: Path, sd: Path, pss_eff: pl.DataFrame | None,
                   .select("g","c","n"))
     # Cross-axis join (Pattern 2): pss_eff.source is the entity-union
     # (``e``) axis; gcn.n is the node (``n``) axis.  Up-cast the
-    # narrower side to ``e`` so the join is a native Enum match under
-    # Phase 4 activation.
+    # narrower side to ``e`` so the join is a native Enum match when the
+    # axis Enums are active.
     gcn_e = gcn.with_columns(cast_dim(pl.col("n"), None, "e"))
     flow_from_co2_priced = None if pss_eff is None else (pss_eff
         .join(gcn_e, left_on="source", right_on="n", how="inner")

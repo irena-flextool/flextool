@@ -1,8 +1,8 @@
 """Tier-6 perturbation: ``p_period_share`` (=
 ``complete_period_share_of_year``) is a *denominator* on every
 operational (dispatch) objective term — slack, commodity, CO2,
-varCost, startup, online-section.  See ``audit/objective_audit.md``
-§1, §2, §4, §5, §6 (universal denominator).
+varCost, startup, online-section.  See §1, §2, §4, §5, §6
+of ``decomposition/_components.py`` (universal denominator).
 
 work_coal has only dispatch terms.  Scaling ``p_period_share`` × 2.0
 divides every obj coefficient by 2 → obj halves.  The LP optimum is

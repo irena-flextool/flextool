@@ -161,8 +161,8 @@ def test_group_entity_solve_data_only_no_input_fallback(tmp_path: Path):
     """Covers A16-group_entity_solve_data_precedence.
 
     ``group_entity`` reads only ``solve_data/group_entity.csv`` (written by every solve via
-    ``emit._mid_sets.emit_group_entity``; c24 S4-6 dropped the ``input/group__entity.csv``
-    fallback arm — nothing in production ever wrote that key, so it was dead).
+    ``emit._mid_sets.emit_group_entity``; there is no ``input/group__entity.csv``
+    fallback — nothing in production writes that key).
 
     Two passes share the same minimal cumulative-set CSV:
       (1) BOTH ``solve_data/group_entity.csv`` (g1,e1) AND
@@ -198,8 +198,8 @@ def test_g_invest_cumulative_alone_does_not_emit_and_max_capacity_is_none(
     must:
       * set ``g_invest_cumulative`` non-empty (so ``has_feature(d)``
         returns True for the gate),
-      * leave ``ed_cumulative_max_capacity = None`` per the Δ.12-drop
-        contract (override-only field; never seeded by the loader).
+      * leave ``ed_cumulative_max_capacity = None`` (an
+        override-only field; never seeded by the loader).
     Then call ``_eq_group_invest_cumulative`` with a stub data object
     where ``group_entity`` is None and no investment is in service — the
     all-three-required guard must early-return without emitting any

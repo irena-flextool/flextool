@@ -1,16 +1,15 @@
-"""Slice D — Phase D1 β narrowing: LineageFilterError.
+"""Recourse investment: LineageFilterError.
 
-Design: ``specs/sliceD_recourse_invest_design.md`` §6 / §18 D1.
 The four blanket ``except Exception`` swallows in ``apply_derived_c`` /
 ``apply_synthetic_invest_sets`` must re-raise a lineage failure instead
 of silently reverting to the unfiltered first-stage sets.  This pins:
 
-* ``LineageFilterError`` is a ``ValueError`` subclass (keeps Slice B's
-  ``pytest.raises(ValueError)`` pins green), and
-* the two Slice B lineage guards raise the precise type.
+* ``LineageFilterError`` is a ``ValueError`` subclass (keeps the
+  ``pytest.raises(ValueError)`` pins of the lineage guards green), and
+* the two lineage guards raise the precise type.
 
 The apply-site re-raise itself is exercised end-to-end once lineage is
-active (D4); at D1 the raise path is unreachable (lineage is None), so
+active; while lineage is None the raise path is unreachable, so
 this file pins the type contract that makes the re-raise selective.
 """
 from __future__ import annotations

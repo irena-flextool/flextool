@@ -40,7 +40,7 @@ DATA = HERE / "data"
 # ---------------------------------------------------------------------------
 
 
-# Phase 3d: curated parity sweep — replaces the legacy disk-discovery.
+# Curated parity sweep.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
 
 # Each tuple is (legacy_workdir_dirname, scenario, db_fixture).  The
@@ -118,7 +118,7 @@ def _csv_path_flow_n(workdir_path: Path, side: str) -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Per-fixture parity — flow_to_n block filter (Δ.3 gap closure)
+# Per-fixture parity — flow_to_n block filter
 # ---------------------------------------------------------------------------
 
 
@@ -143,7 +143,7 @@ def test_flow_n_parity(work: str, side: str, scenario_workdir) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Per-fixture parity — nodeState_last_dt (Δ.9 lift)
+# Per-fixture parity — nodeState_last_dt
 # ---------------------------------------------------------------------------
 
 
@@ -192,7 +192,7 @@ def test_nodeState_last_dt_parity(work: str, scenario_workdir) -> None:
 def test_multi_block_flow_to_n_keeps_every_arc(scenario_workdir) -> None:
     """On ``lh2_three_region`` (hourly + daily nodes) every arc enters the
     balance of its sink: the electrolysers' hourly→daily arcs and the
-    liquefiers' daily→daily arcs included.  Before c15b the block filter
+    liquefiers' daily→daily arcs included.  Before a fix the block filter
     dropped the arcs whose side block did not overlap the node's block."""
     work_lh2 = scenario_workdir("lh2_three_region", db_fixture="lh2")
     sd = work_lh2 / "solve_data"

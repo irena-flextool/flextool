@@ -108,7 +108,7 @@ def _delay_distributions_from_source(
 def p_process_delay_weight_from_source(
     source: "InputSource",
 ) -> "Param | None":
-    """Per-(p, td) delay weight — audit §3.15.2.
+    """Per-(p, td) delay weight.
 
     Algorithm — mirror of
     ``preprocessing/process_arc_unions.py:write_p_process_delay_weight:2105-2141``::
@@ -189,7 +189,7 @@ def apply_delay_params(flex_data: object, source: "InputSource") -> None:
 
 
 # ---------------------------------------------------------------------------
-# The time shift of the sub-solve (D1-D4 of specs/release_4.8.0/realized_store/r5/spec.md)
+# The time shift of the sub-solve
 # ---------------------------------------------------------------------------
 
 _EPS = 1e-9

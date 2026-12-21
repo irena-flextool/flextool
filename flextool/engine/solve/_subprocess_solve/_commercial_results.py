@@ -232,7 +232,7 @@ def _copt_status(stdout: str) -> str | None:
     ``INTERRUPTED`` when it names an interrupt, else ``STOPPED``; ``infeasible`` / ``unbounded`` as named.  Else
     an LP's last ``Status:`` word (:data:`_COPT_LP_STATUS_NAMES`; another word, e.g. ``Numerical``, becomes
     ``NUMERICAL``).  Only ``OPTIMAL`` is optimal: a MIP stopped by its time or node limit keeps its solution (the
-    D2 rule of :mod:`flextool.engine.solve._acceptance`, every search limit); an LP at a limit, an interrupt and
+    limit rule of :mod:`flextool.engine.solve._acceptance`, every search limit); an LP at a limit, an interrupt and
     an unnamed stop are rejected by name.
     """
     mip = _COPT_MIP_STATUS.findall(stdout)
@@ -279,7 +279,7 @@ def _parse_copt_sol(path: Path, stdout: str = "", *, is_mip: bool = False) -> _P
 
 #: CPLEX ``solutionStatusValue`` codes (``CPX_STAT_*`` for LP, ``CPXMIP_*`` for MIP; the CPLEX reference manual,
 #: "Solution status codes"), read first.  A limit or an abort is never optimal: a MIP with a solution at a time,
-#: node, solution or iteration limit keeps it (the D2 rule of :mod:`flextool.engine.solve._acceptance`, every
+#: node, solution or iteration limit keeps it (the limit rule of :mod:`flextool.engine.solve._acceptance`, every
 #: search limit); an LP at a limit, an objective-limit abort (12 / 21 / 22, LP only) and an interrupt are rejected
 #: by name.  (128 / 130 are the populate codes, unused by FlexTool and not verified here.)
 #: "Optimal with unscaled infeasibilities" (5, 115) breaks the feasibility tolerances once unscaled, and an

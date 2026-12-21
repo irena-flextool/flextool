@@ -319,7 +319,7 @@ class UnitSource(NamedTuple):
 
 #: The separator of a storage quantity's unit key (:func:`side_key`).
 SIDE_SEPARATOR = " / "
-#: The storage quantities measured at the storage's node, in the node's unit (D57): the discharge into the node,
+#: The storage quantities measured at the storage's node, in the node's unit: the discharge into the node,
 #: the charge loss (drawn from the node) and the discharging capacity.  Every other one is in the storage's unit.
 NODE_SIDE = frozenset({"discharge", "charge_loss"})
 

@@ -1,18 +1,18 @@
-"""Benders (Option C) Phase 3a — FLEXTOOL-GENERATED master acceptance gate.
+"""Benders (Option C) FLEXTOOL-GENERATED master acceptance gate.
 
-Phase 2 proved the HAND-built master converges to the monolith optimum.  Phase
-3a SWAPS the hand master for a FlexTool-generated one
+The HAND-built master converges to the monolith optimum
+(``test_benders_hand_master_loop.py``).  This module SWAPS the hand master for a FlexTool-generated one
 (:func:`flextool.engine.solve._region_filter.master_network_data` +
 ``build_flextool`` + appended ``η_r`` recourse columns), run through the SAME
 multi-cut loop on the SAME no-RP 3-region prototype, so the known answer
 isolates the reuse-master mechanics (the network-only producer, terminal
 omission, native flow / invest / capacity / cost emit) from RP / scale.
 
-GATE (spec ``benders_option_c.md`` §5 sub-stage 3a):
+GATE (spec ``benders_option_c.md`` §5):
 
 * converges (≤12 iters, tol 1e-4) to ``M = 4.6054965e9`` (rtol 1e-4) on the
-  re-tuned sibling ``lh2_trade_invest_retuned`` (both pipes built again since
-  c15b; tests/conftest.py);
+  re-tuned sibling ``lh2_trade_invest_retuned`` (both pipes built;
+  tests/conftest.py);
 * a VALID lower bound ``LB ≤ M·(1+1e-9)`` (the whole point vs the Lagrangian
   bug);
 * recovered invest ``C`` and trade ``f̄`` match the monolith;
@@ -20,7 +20,7 @@ GATE (spec ``benders_option_c.md`` §5 sub-stage 3a):
   terminals OMITTED from balance (the §1.2 unbalanced-terminal claim, executed
   here for the first time).
 
-The loop's Phase-2 self-checks (master kOptimal, LB monotone non-decreasing,
+The loop's self-checks (master kOptimal, LB monotone non-decreasing,
 each appended cut SATISFIED at the new master point, finite boundary penalties,
 LB ≤ M) run INSIDE ``solve_benders`` and raise on violation — so a green run is
 itself the self-check assertion.

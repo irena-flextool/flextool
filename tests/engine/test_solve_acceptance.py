@@ -398,7 +398,7 @@ def test_relative_ceiling_follows_the_tolerance(monkeypatch, tolerance, ceiling)
     assert primal_rel_ceiling(tolerance) == pytest.approx(ceiling, rel=1e-12)
 
 
-def _cyprus_like(tolerance: float) -> _StubSolution:
+def _reported_unknown_status(tolerance: float) -> _StubSolution:
     """The reported dual-simplex solve: status Unknown with 124 dual
     infeasibilities, 0 primal infeasibilities, max primal infeasibility
     9.93e-4 (relative 5.82e-5), primal-dual objective error 7.4e-13."""
@@ -419,7 +419,7 @@ def test_loose_tolerance_solve_accepted_near_optimal(monkeypatch) -> None:
     gap 7.4e-13 <= 1e-2 -> accepted.  5.82e-5 > 1e-6, so it passes only
     because of the tolerance-derived ceiling (the notice flag is set)."""
     monkeypatch.delenv("FLEXTOOL_ACCEPT_PRIMAL_REL", raising=False)
-    acc = classify_acceptance(_cyprus_like(1e-3), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-3), ranges_post=None, solve_name="s")
     assert acc.accepted and acc.near_optimal, acc.message
     assert acc.above_fixed_ceiling
 
@@ -427,7 +427,7 @@ def test_loose_tolerance_solve_accepted_near_optimal(monkeypatch) -> None:
 def test_default_tolerance_rejects_the_same_residual(monkeypatch) -> None:
     """tol 1e-7: ceiling 1e-6 < 5.82e-5 -> rejected as primal infeasible."""
     monkeypatch.delenv("FLEXTOOL_ACCEPT_PRIMAL_REL", raising=False)
-    acc = classify_acceptance(_cyprus_like(1e-7), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-7), ranges_post=None, solve_name="s")
     assert not acc.accepted
     assert "NOT feasible" in acc.message
     assert "5.82e-05 > 1.0e-06" in acc.message
@@ -454,13 +454,13 @@ def test_explicit_primal_rel_knob_wins_over_the_derived_ceiling(monkeypatch) -> 
 
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_REL", "1e-6")
     assert primal_rel_ceiling(1e-3) == 1e-6
-    acc = classify_acceptance(_cyprus_like(1e-3), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-3), ranges_post=None, solve_name="s")
     assert not acc.accepted
     assert "5.82e-05 > 1.0e-06" in acc.message
 
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_REL", "1e-4")
     monkeypatch.setenv("FLEXTOOL_ACCEPT_PRIMAL_ABS_MARGIN", "1e5")
-    acc = classify_acceptance(_cyprus_like(1e-7), ranges_post=None, solve_name="s")
+    acc = classify_acceptance(_reported_unknown_status(1e-7), ranges_post=None, solve_name="s")
     assert acc.accepted and acc.near_optimal
     assert not acc.above_fixed_ceiling  # the user's own limit, not the new rule
 
@@ -551,7 +551,7 @@ def test_model_empty_without_a_readable_lp_keeps_the_plain_message() -> None:
     assert acc.message == "solve for s has no variables or constraints"
 
 
-# --- time limit: a MIP keeps its incumbent with a warning, an LP stops (owner decision D2, every solver) -------
+# --- time limit: a MIP keeps its incumbent with a warning, an LP stops (every solver) ------------------------
 
 
 class _Var:
@@ -651,7 +651,7 @@ def test_time_limited_mip_without_a_solution_stops_the_run() -> None:
     assert not acc.accepted and acc.model_status == "kTimeLimit"
 
 
-# --- every search limit and the objective target / bound: the D2 rule extended (item 246) ------------------
+# --- every search limit and the objective target / bound: the time-limit rule extended (item 246) ----------
 
 
 def _limit_diag(status_name: str, *, primal_feasible: bool, **mip_gap: float) -> types.SimpleNamespace:
@@ -718,7 +718,7 @@ _WHERE = "in the solver's option file or the solve's solver_arguments"
      False, "kMemoryLimit", "solve for invest_2030 hit the memory limit before proving optimality"),
 ])
 def test_limit_verdict_oracle(name, sol, accepted, model_status, message) -> None:
-    """Oracle cases A-H (hand-written from the rule, critique_246): exact verdict and message."""
+    """Oracle cases A-H (hand-written from the rule, item 246): exact verdict and message."""
     acc = classify_acceptance(sol(), ranges_post=None, solve_name="invest_2030")
     assert (acc.accepted, acc.model_status, acc.message) == (accepted, model_status, message), name
     assert acc.limit_stopped is accepted and acc.near_optimal is accepted

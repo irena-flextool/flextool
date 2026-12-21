@@ -127,7 +127,7 @@ def minus_prior(cap: pl.DataFrame, key: str, prior: "pl.DataFrame | None") -> pl
 def group_scale(d) -> dict[str, float]:
     """``{state node: factor}`` of the capacity a group's investment, retirement and cumulative limits count for a
     built-in storage in its own unit of measure: 1 / its ``unit_conversion`` (its state node is in its node's
-    unit, the limit in the storage's; D60).  Empty without one (every other member counts as it is)."""
+    unit, the limit in the storage's).  Empty without one (every other member counts as it is)."""
     frame = getattr(d, "storage_group_scale", None)
     if not _has_rows(frame):
         return {}

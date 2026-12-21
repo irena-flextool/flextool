@@ -1,4 +1,4 @@
-"""Δ.31 — In-memory replacement for the CSV-based ``read_sets``.
+"""In-memory replacement for the CSV-based ``read_sets``.
 
 Translates the polars ``FlexData`` set-frames into the pandas
 :class:`pd.Index` / :class:`pd.MultiIndex` shapes the downstream
@@ -1039,10 +1039,9 @@ def read_sets(
         ("storage_bind_within_timeblock", "bind_within_timeblock"),
         ("storage_bind_within_period", "bind_within_period"),
         ("storage_bind_within_solve_blended_weights", "bind_within_solve_blended_weights"),
-        # Phase D — added with the constraint wiring.
         ("storage_bind_forward_only_blended_weights",
          "bind_forward_only_blended_weights"),
-        # Phase E — per-period cyclic-closure variant.
+        # Per-period cyclic-closure variant.
         ("storage_bind_within_period_blended_weights",
          "bind_within_period_blended_weights"),
     )
@@ -1121,7 +1120,6 @@ def read_sets(
     # (g, c, n) projection, so the union of source/sink-side commodity
     # nodes across the frames covers exactly the (c, n) pairs the LP
     # objective and downstream cost calculation reference.
-    # Regression introduced by e89bf53e (Δ.31 piece 2, in-memory readers).
     s.commodity_node = _commodity_node_from_flex(
         flex_data,
         attrs=(

@@ -1,4 +1,4 @@
-"""Δ.5 — Cluster A (annual integration / NPV) parity tests.
+"""Annual integration / NPV parity tests.
 
 Per-fixture parity check that the new lazy-polars NPV helpers in
 ``flextool.engine.preprocess.params._npv`` / ``_discount`` / ``_fixed_costs`` produce frame-equal output
@@ -49,8 +49,7 @@ def _lazy_inputs(run: ScenarioRun):
     return run.reader(), clone_provider(run.last.provider), run.load_folder
 
 
-# Phase 3d: curated parity sweep — replaces the legacy disk-discovery
-# function that walked ``data/work_*/``.  Each tuple drives
+# Curated parity sweep.  Each tuple drives
 # ``scenario_run`` (db_fixture column) to run the scenario's cascade
 # on demand under tmp.
 from _parity_sweep import PARITY_SWEEP_CASES  # noqa: E402
@@ -135,7 +134,7 @@ def test_npv_lazy_vs_eager_parity(
     # eager NPV fields via the existing apply_derived_f path.
     data_eager = load_scenario(run)
 
-    # Slice D (§11.4): the eager reference
+    # The eager reference
     # ``ed_entity_annual_family_from_source`` embeds its own period walk
     # and is NOT lineage-aware, so under ``recourse`` its per-leaf annuity
     # windows diverge from the lazy lineage-filtered path by design.  The
@@ -213,7 +212,7 @@ def test_npv_lazy_vs_eager_parity(
 # ---------------------------------------------------------------------------
 
 
-# Phase 3d: ``work_inflation_check`` rebuilt from
+# ``work_inflation_check`` is built from
 # ``wind_battery_invest_lifetime_renew_inflation_2pct`` via
 # ``scenario_run``.
 SCENARIO_INFLATION = "wind_battery_invest_lifetime_renew_inflation_2pct"

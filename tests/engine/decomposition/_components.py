@@ -6,11 +6,10 @@ the obj.  Components return ``0.0`` cleanly when their feature isn't
 active in ``data``.
 
 Mirrors the ``_obj_*`` steps of ``flextool/engine/model/core/``
-(OBJ. headers) term by term.  See ``audit/objective_audit.md`` for the
-mod-side reference.
+(OBJ. headers) term by term.
 
-NOTE: ``pdt_branch_weight`` is treated as 1.0 universally — both the
-audit and the current polar_high model/core/ emit it that way.
+NOTE: ``pdt_branch_weight`` is treated as 1.0 universally — the
+current polar_high model/core/ emits it that way.
 """
 
 from __future__ import annotations
@@ -53,7 +52,7 @@ def _op_factor_frame(d) -> pl.DataFrame:
 
 def _startup_factor_frame(d) -> pl.DataFrame:
     """Startup-cost multiplier (no step_duration — startups are point
-    events, see audit §6.1).
+    events).
     """
     return (
         d.p_timestep_weight.frame.rename({"value": "timestep_weight"})
@@ -129,7 +128,7 @@ def commodity_buy_eff_obj(data, sol) -> float:
     Mirrors OBJ. commodity_cost_eff (``model._obj_commodity``).
 
     NOTE: missing flow-coefficient ratio (sink/source) — currently
-    treated as 1.0 (matches polar_high).  See audit §2.2.
+    treated as 1.0 (matches polar_high).
     """
     fce = data.flow_from_commodity_eff
     if _is_empty(fce):

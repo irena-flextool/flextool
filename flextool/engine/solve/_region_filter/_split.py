@@ -233,7 +233,7 @@ def split(
         for r in frame.iter_rows(named=True):
             cross_arcs_by_pss.add((r["p"], r["source"], r["sink"]))
 
-    # Phase 4 — virtual half-flow entities ("hf_pipe_*" / "pipe_*__*__*")
+    # Virtual half-flow entities ("hf_pipe_*" / "pipe_*__*__*")
     # are created at runtime by ``_make_half_flows``; they are not in the
     # source DB and therefore not in the axis_enums vocabulary built by
     # ``build_axis_enums``.  Downstream filter operations like

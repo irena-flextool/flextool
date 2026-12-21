@@ -1,5 +1,5 @@
-"""Converting old storages from the FlexTool window after the upgrade to data version 85 (decision D76,
-``flextool.gui.storage_conversion``).
+"""Converting old storages from the FlexTool window after the upgrade to data version 85
+(``flextool.gui.storage_conversion``).
 
 The database is ``tests/update_flextool/_v84_storage_db.py`` (FlexTool 4.7, data version 84): after the upgrade
 ``bat`` converts to a built-in storage (*round_trip_simultaneous_allowed*) on ``elec`` and ``res`` does not (its node

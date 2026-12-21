@@ -99,8 +99,7 @@ def _build_region_data(
 #: real ``f ≤ C·unitsize`` limit lives in the master, so the per-region
 #: half-flow is uncapped: an existing capacity of ``inf`` is no limit, and
 #: the model leaves such a ``maxFlow`` row out (``core._flows._without_no_limit_rows``)
-#: — it cannot bind or leak a dual into the per-region subproblem (Phase-1
-#: Claim 4).  A finite stand-in (formerly 1e12) would instead be a real
+#: — it cannot bind or leak a dual into the per-region subproblem.  A finite stand-in (formerly 1e12) would instead be a real
 #: limit 12 decades above the flows: it widened the region's bound / RHS
 #: range for the autoscaler and the scaling guard for nothing.
 _BENDERS_UNCAP_SENTINEL: float = math.inf
@@ -133,7 +132,7 @@ def _inject_half_flows(
 
     # Capture the original arc rows so we can pull their (d, t) shape and
     # flow_upper Param values.
-    # Phase E.3: ``src.pss_dt`` is no longer materialised; build it on
+    # ``src.pss_dt`` is not materialised; build it on
     # demand from the constituents.  Half-flow injection always touches
     # the full arc-dt grid for the cross-region arcs, so a one-shot build
     # here is fine.
@@ -382,7 +381,7 @@ def _inject_half_flows(
     if new_2way_1var_rows:
         rd.process_source_sink_2way_1var = _concat(
             rd.process_source_sink_2way_1var, new_2way_1var_rows, _pss_schema)
-    # Phase E.3: ``rd.pss_dt`` is no longer persisted; the half-flow
+    # ``rd.pss_dt`` is not persisted; the half-flow
     # virtual (p, source, sink) rows already appended to
     # ``rd.process_source_sink`` will produce the matching cross-join
     # rows when ``compute_pss_dt(rd)`` runs downstream.  We build a
@@ -471,13 +470,13 @@ def _inject_half_flows(
     # value we set in p_flow_upper_existing.
     if rd.p_process_availability is not None and virtual_pss_dt.height > 0:
         # Add a (p, d, t) row for each (virtual_p, d, t) in
-        # virtual_pss_dt (Phase E.3: half-flow rows only, no need to
+        # virtual_pss_dt (half-flow rows only, no need to
         # filter the whole-region cross-join).
         avail_rows = (virtual_pss_dt
                       .select("p", "d", "t")
                       .with_columns(value=pl.lit(1.0)))
         if avail_rows.height > 0:
-            # Phase E.1: p_process_availability dims depend on authored
+            # p_process_availability dims depend on authored
             # shape — promote to (p, d, t) via virtual_pss_dt's d/t
             # axes so the concat lands at a uniform schema.
             avail_pdt = promote_param_to_dt(

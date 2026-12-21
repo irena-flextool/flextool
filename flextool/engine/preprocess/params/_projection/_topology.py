@@ -99,7 +99,7 @@ def nodeBalancePeriod(source: "InputSource") -> pl.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# Δ.17b Gap B — flextool preprocessing-style collapsed pss
+# flextool preprocessing-style collapsed pss
 # ---------------------------------------------------------------------------
 #
 # flextool's preprocessing produces ``solve_data/process_source_sink.csv``
@@ -129,13 +129,11 @@ def process_source_sink_collapsed(source: "InputSource",
     :func:`process_source_sink_canonical` minus the ``method`` column.
     Schema: ``[p, source, sink]``.
 
-    Δ.17b Gap B closure.  Prior to this, ``flex_data/_load_topology.py:_load_process_topology``
-    had to read the three preprocessed ``process_source_sink*.csv`` files
-    from disk because the canonical helper produced the *expanded*
-    ``process_source_sink`` shape (``unit__inputNode`` ∪ ``unit__outputNode``
-    — 2 arcs per direct+indirect unit) — not flextool's collapsed shape.
     This helper produces the same 10-way union flextool's
-    ``write_process_arc_unions`` builds.
+    ``write_process_arc_unions`` builds (not the *expanded*
+    ``unit__inputNode`` ∪ ``unit__outputNode`` shape with 2 arcs per
+    direct+indirect unit), so ``flex_data/_load_topology.py:_load_process_topology``
+    need not read the preprocessed ``process_source_sink*.csv`` files.
     """
     del classified  # canonical computes its own
     canonical = process_source_sink_canonical(source)
@@ -163,7 +161,7 @@ def process_source_sink_canonical(source: "InputSource",
 
     Schema: ``[p, source, sink, method]`` where ``method ∈ {'eff', 'noEff'}``.
 
-    Δ.17b Gap B: produces flextool's preprocessing-side **collapsed
+    Produces flextool's preprocessing-side **collapsed
     shape** (DIRECT methods flattened to ``(p, source, sink)``; INDIRECT
     methods kept as 2-arc form ``(p, source, p)``+``(p, p, sink)``).
     Partition keyed by internal METHOD (DIRECT → eff, else → noEff),
@@ -244,7 +242,7 @@ def _process_source_sink_canonical(source: "InputSource") -> pl.DataFrame:
     # Per-unit dispatch keyed by classified method.  Build empty-but-typed
     # source/sink LazyFrames when the entity-class is missing, so the
     # noConversion branches still see "no source rows" / "no sink rows"
-    # rather than skipping entirely.  Phase 4: dim columns must carry
+    # rather than skipping entirely.  The dim columns must carry
     # their canonical Enum dtype so joins against Enum-keyed frames
     # don't SchemaError on the empty branch.
     _enums_empty = get_global_axis_enums()
@@ -341,7 +339,7 @@ def _process_source_sink_canonical(source: "InputSource") -> pl.DataFrame:
                     pl.lit("noEff").alias("method")))
         parts.append(no_source_arcs)
 
-    # Phase 4.6: when activation is on, the empty fallback must use the
+    # When activation is on, the empty fallback must use the
     # canonical Enum dtypes so downstream joins against Enum-typed
     # frames don't SchemaError on the empty branch.
     _enums = get_global_axis_enums()
@@ -386,7 +384,7 @@ def process_source_sink_eff(source: "InputSource",
 
     Schema: ``[p, source, sink]``.
 
-    Δ.3: thin filter over :func:`process_source_sink_canonical`.
+    Thin filter over :func:`process_source_sink_canonical`.
     """
     canonical = process_source_sink_canonical(source, pss)
     if canonical.height == 0:
@@ -407,7 +405,7 @@ def process_source_sink_noEff(source: "InputSource",
 
     Schema: ``[p, source, sink]``.
 
-    Δ.3: thin filter over :func:`process_source_sink_canonical`.  The
+    Thin filter over :func:`process_source_sink_canonical`.  The
     legacy ``pss_eff`` parameter is accepted for backward compatibility
     but no longer used — the canonical frame already encodes the
     partition via the ``method`` column.

@@ -1,4 +1,4 @@
-"""Solve-iteration driver for net-load representative-period selection (Phase 4).
+"""Solve-iteration driver for net-load representative-period selection.
 
 This composes the single-shot net-load selector
 (:func:`flextool.representative_periods.preprocess.preprocess_representative_periods`

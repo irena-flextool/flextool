@@ -1,15 +1,15 @@
-"""Phase E.3 — on-demand cross-join helpers for the persistent scratch
+"""On-demand cross-join helpers for the persistent scratch
 frames ``pss_dt`` / ``nodeBalance_dt`` / ``nodeState_dt`` /
 ``process_indirect_dt`` (plus the RP-blended-weights
 ``nodeState_rp_block_first_dt``).
 
-Pre-E.3, :class:`FlexData` carried these as eager DataFrames built
-up-front in :mod:`flextool.engine.preprocess.flex_data`.  On y2050-scale
-fixtures the largest of them — ``pss_dt`` = ``process_source_sink × dt``
-— is ~1.75 GB and lives for the whole LP build alongside ``v_flow.frame``
-(which already carries the same ``(p, source, sink, d, t)`` key set after
-:func:`polar_high.Problem.add_var`).  Phase E.3 stops materialising them
-eagerly; consumers call the helpers below at the point of use.
+:class:`FlexData` does not carry these as eager DataFrames: on
+y2050-scale fixtures the largest of them — ``pss_dt`` =
+``process_source_sink × dt`` — is ~1.75 GB and would live for the whole
+LP build alongside ``v_flow.frame`` (which already carries the same
+``(p, source, sink, d, t)`` key set after
+:func:`polar_high.Problem.add_var`).  Consumers call the helpers below
+at the point of use.
 
 Each helper accepts a :class:`FlexData` instance and returns either an
 eager DataFrame (suitable as ``index=`` for ``add_var`` / ``over=`` for
@@ -105,9 +105,9 @@ def compute_nodeState_rp_block_first_dt(
     ``flex_data.nodeState_rp`` × ``flex_data.rp_block_first``.
 
     Index frame for the RP-blended-weights ``v_state_rp_start``
-    variable (Phase 5+): one variable per (n, d, t) with t restricted
+    variable: one variable per (n, d, t) with t restricted
     to the first step of each RP block.  ``rp_block_first`` already
-    carries the ``(d, t)`` schema (Phase 2), so a straight cross-join
+    carries the ``(d, t)`` schema, so a straight cross-join
     with the ``(n,)`` ``nodeState_rp`` set yields the desired index.
 
     Returns ``None`` when ``nodeState_rp`` or ``rp_block_first`` is

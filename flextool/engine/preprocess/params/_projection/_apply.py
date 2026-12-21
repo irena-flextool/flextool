@@ -81,10 +81,10 @@ if TYPE_CHECKING:
 # Catalog (used by parity tests)
 # ---------------------------------------------------------------------------
 
-# Reclassified-Derived list (audit row says "P" but the helper actually
-# requires method-aware preprocessing — see flextool's
+# Reclassified-Derived list (these look like Projections but need
+# method-aware preprocessing — see flextool's
 # preprocessing/process_arc_unions.py 10-way union of method-specific
-# arc tuples.  Flagged for Γ.3.):
+# arc tuples; built by the Derived helpers):
 #   process_source_sink, process_source_sink_eff, process_source_sink_noEff
 #   flow_to_commodity, flow_from_commodity_eff, flow_from_commodity_noEff
 #   flow_from_co2_priced/_capped (use the eff/noEff partitions)
@@ -140,7 +140,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "node_profile_upper": node_profile_upper,
     "node_profile_lower": node_profile_lower,
     "node_profile_fixed": node_profile_fixed,
-    # Δ.29 — process_profile_upper / _lower / _fixed.  The (p, source, sink, f)
+    # process_profile_upper / _lower / _fixed.  The (p, source, sink, f)
     # tuple the slow path's ``_load_profiles`` reconstructs from
     # ``process__source__sink__profile__profile_method.csv`` (itself a
     # 4-way union over ``profileProcess`` connection/direct + indirect
@@ -155,7 +155,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     # are covered via ``connection__profile`` × the connection's arcs.
     # Without this wiring on the fast path the wind upper-limit cap is
     # absent → the LP satisfies demand from unconstrained wind → coal
-    # flow stays at 0 → obj=0 (Δ.28's gap diagnosis).
+    # flow stays at 0 → obj=0.
     "process_profile_upper": process_profile_upper,
     "process_profile_lower": process_profile_lower,
     "process_profile_fixed": process_profile_fixed,
@@ -176,7 +176,7 @@ SIMPLE_PROJECTIONS: dict[str, callable] = {
     "commodity_with_ladder_cumulative": commodity_with_ladder_cumulative,
     "commodity__tier_ann": commodity__tier_ann,
     "commodity__tier_cum": commodity__tier_cum,
-    # Δ.17c Gap D — process_source_sink × ramp_method partitions.
+    # process_source_sink × ramp_method partitions.
     "process_source_sink_ramp_limit_source_up":
         process_source_sink_ramp_limit_source_up,
     "process_source_sink_ramp_limit_source_down":
@@ -232,19 +232,15 @@ _EMPTY_KEPT_SETS: tuple[str, ...] = ("process_unit",)
 
 def apply_projection_params(source: "InputSource",
                               flex_data: object) -> None:
-    """Apply the DB-direct construction for Γ.2 Projection Params,
+    """Apply the DB-direct construction for the Projection Params,
     mutating ``flex_data`` in place.
 
-    Δ.12b — defensive ``try / except: continue`` removed; helper
-    exceptions propagate.  The
+    No defensive ``try / except``: helper exceptions propagate.  The
     ``if v is None or v.height == 0: continue`` guard is retained:
     SIMPLE_PROJECTIONS' SET-frame helpers may return empty when the
     source has rows for a class but none match the projection's
     membership filter, in which case we want to keep the seed's
-    populated value rather than zero it out.  Per-helper coverage
-    audits (Δ.12-drop preparation) will fold this into helper-side
-    "produce-or-raise" once each helper's empty-vs-None semantics
-    are pinned.
+    populated value rather than zero it out.
 
     The sets in :data:`_AUTHORITATIVE_SETS` are the exception: an empty
     projection sets the field to None.  Their seed may mean something else

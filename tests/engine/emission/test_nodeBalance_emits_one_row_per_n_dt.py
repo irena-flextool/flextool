@@ -39,7 +39,7 @@ def test_nodeBalance_emits_one_row_per_n_dt(scenario_run) -> None:
     assert data.dt is not None
 
     # nodeBalance_dt = nodeBalance × dt; the constraint is one row per (n, d, t).
-    # Phase E.3: built on demand via the helper instead of pre-materialised.
+    # Built on demand via the helper, not pre-materialised.
     nb_dt = compute_nodeBalance_dt(data)
     expected = data.nodeBalance.height * data.dt.height
     assert nb_dt is not None and nb_dt.height == expected, (

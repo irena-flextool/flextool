@@ -1,16 +1,16 @@
-"""The AI assistant's small dialogs (P2 §8): the welcome, the data notice and the chat rename, and what every
+"""The AI assistant's small dialogs: the welcome, the data notice and the chat rename, and what every
 modal dialog of the assistant shares.
 
-* :class:`WelcomeDialog` — the owner-approved "How the AI assistant works" (§8.2), with [Open chat]
+* :class:`WelcomeDialog` — the owner-approved "How the AI assistant works", with [Open chat]
   [Open settings] [Close].  The first open of the chat window or of the settings shows it first
   (:func:`with_welcome`); any close records that it was seen (on a short daemon thread), then the chosen window
   opens: the chat, the settings, or none for Close.  [Open chat] stays disabled until the settings have been saved
   with a provider.  "How this works" in the chat window shows it again without recording anything.
-* :class:`ConsentDialog` — the data notice before the first question goes to a remote route (§8.3), and before
+* :class:`ConsentDialog` — the data notice before the first question goes to a remote route, and before
   the settings' model test sends to one.  Focus starts
   on Cancel, Return does not accept, and the accept button ignores activation for the first 500 ms after the
   dialog is mapped, so a key still being typed in the chat cannot accept it.
-* :class:`RenameChatDialog` — one entry for the chat's name (§4.3); empty goes back to the number.
+* :class:`RenameChatDialog` — one entry for the chat's name; empty goes back to the number.
 * :class:`ConfirmDialog` — one question with an action and Cancel (closing an unsaved chat, deleting a chat).
 
 The dialogs are callback-based (never ``wait_window``) and built on FlexTool's shared modal base
@@ -64,7 +64,7 @@ def is_aqua(widget: tk.Misc) -> bool:
 
 
 def settings_symbol(widget: tk.Misc) -> str:
-    """"⚙", or "…" on Windows when the font that has it (Segoe UI Symbol) is missing (P2-O8)."""
+    """"⚙", or "…" on Windows when the font that has it (Segoe UI Symbol) is missing."""
     if sys.platform.startswith("win"):
         try:
             families = set(tkfont.families(widget))
@@ -256,7 +256,7 @@ class ConsentDialog(_AssistantDialog):
         self._armed = False
         self.notice_label = self.paragraph(self.body, notice)
         self.indicator_label = self.paragraph(self.body, indicator, pady=(self.lh // 2, 0))
-        # No chat for the settings' model test (review G18, C7-n4): the notice and its guard are the same.
+        # No chat for the settings' model test: the notice and its guard are the same.
         self.chat_label = None if chat_label is None else self.paragraph(
             self.body, strings.NOTICE_CHAT.format(number=chat_label), pady=(self.lh // 2, 0))
         row = self.buttons()

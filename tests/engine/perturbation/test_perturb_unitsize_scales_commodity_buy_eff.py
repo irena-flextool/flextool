@@ -1,5 +1,5 @@
-"""Tier-6 perturbation: commodity-buy-eff obj term — see
-``audit/objective_audit.md`` §2.2.
+"""Tier-6 perturbation: commodity-buy-eff obj term — §2.2 of
+``decomposition/_components.py``.
 
 The §2.2 term is::
 
@@ -13,8 +13,7 @@ The §2.2 term is::
 Direct ``p_unitsize`` perturbation does not yield a clean closed-form
 prediction because ``p_unitsize`` simultaneously multiplies the cost
 coefficient and the nodeBalance coefficient on the same v_flow — so
-the LP rebalances and the obj is approximately invariant.  Per the
-proposal's fall-back guidance (Phase-1 instructions, test #1), we use
+the LP rebalances and the obj is approximately invariant.  So we use
 the equivalent perturbation that catches the same wired-partial
 multiplicative chain: scale ``p_commodity_price`` × 2.0.
 

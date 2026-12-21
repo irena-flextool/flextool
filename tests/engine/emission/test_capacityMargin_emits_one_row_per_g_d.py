@@ -8,8 +8,6 @@ dt``, not just per ``(g, d)``.  The proposal text originally said
 but that is the row count of the **parameter** (one per period), not of
 the constraint.  This test checks the emitted shape and the parameter
 shape separately so a future refactor does not silently break either.
-
-See ``audit/phase3_notes.md`` for the discrepancy note.
 """
 
 from __future__ import annotations

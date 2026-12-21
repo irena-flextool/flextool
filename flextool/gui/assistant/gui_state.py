@@ -1,16 +1,16 @@
-"""What the FlexTool window shows, for the AI assistant (P2 §6.2): the snapshot and the runtime-context publisher.
+"""What the FlexTool window shows, for the AI assistant: the snapshot and the runtime-context publisher.
 
 :func:`snapshot_from_main` reads the main window's selections on the Tk thread — the input sources checked and
 highlighted, the available scenarios checked and highlighted, the result rows checked and highlighted (with what
-their run record says, D5) and the open result viewer's :meth:`~flextool.gui.result_viewer.ResultViewer.view_state`.
+their run record says) and the open result viewer's :meth:`~flextool.gui.result_viewer.ResultViewer.view_state`.
 Every part is read on its own: one that cannot be read now (a tree being rebuilt, a window going away) is empty and
-logged once, the others still come.  Reading three trees of 500 rows costs about 2 ms (N3).
+logged once, the others still come.  Reading three trees of 500 rows costs about 2 ms.
 
 :class:`ContextPublisher` polls the snapshot once a second while a project is open and hands it to the runtime
-context writer only when something changed (P2-D4: no hooks in the main window, no callbacks in the viewer).  Each
+context writer only when something changed (no hooks in the main window, no callbacks in the viewer).  Each
 poll also ticks the writer, saying whether FlexTool has the keyboard focus: the writer's heartbeat goes on only
 while the poll runs, and the focus marks the window in use.  Each
-Send takes its own snapshot through the same function (P2-D3).
+Send takes its own snapshot through the same function.
 """
 from __future__ import annotations
 
@@ -168,7 +168,7 @@ def snapshot_from_main(main: Any) -> GuiState | None:
 
 
 def context_snapshot(main: Any, project_name: str | None = None) -> ContextSnapshot:
-    """The snapshot of a question sent now (P2-D3): the window's selections and the defaults they give."""
+    """The snapshot of a question sent now: the window's selections and the defaults they give."""
     from flextool.assistant.context import gui_snapshot
 
     name = project_name or getattr(main, "current_project", None) or ""
@@ -236,7 +236,7 @@ class ContextPublisher:
         self._after_id = None
         if not self.running:
             return
-        # The window's poll runs: the writer's heartbeat may go on (a hung Tk thread stops it, review G18 C3-m5).
+        # The window's poll runs: the writer's heartbeat may go on (a hung Tk thread stops it).
         try:
             self.writer.tick(self._has_focus())
         except Exception:  # noqa: BLE001 — the file then goes stale, as for a hung window

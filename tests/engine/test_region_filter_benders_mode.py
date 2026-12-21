@@ -4,8 +4,7 @@ In Benders decomposition the TRUE cross-region capacity limit
 ``f ≤ C·unitsize`` lives in the MASTER, so each region's cross-region
 virtual half-flow must be effectively UNCAPPED — otherwise a greenfield
 pipe (whose inherited ``existing`` is 0) pins its ``maxFlow`` row to zero
-trade, the original false-convergence bug (``specs/benders_option_c.md``
-Phase-2-revised Point 5).
+trade, the original false-convergence bug.
 
 These tests pin both halves of the contract on the
 ``lh2_three_region_trade_invest`` fixture (regions A/B/C, greenfield

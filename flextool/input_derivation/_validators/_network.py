@@ -586,7 +586,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
     """
     node_units = node_units_of_measure(db)
     # A built-in storage's internal state node carries a unit (the projection's): its storage's row is checked and
-    # named instead (D16).
+    # named instead.
     own_units = {(cls, tuple(pv["entity_byname"])[0]): str(pv["parsed_value"])
                  for cls in ("node", "storage") for pv in _pv_rows(db, cls, "unit_of_measure")
                  if pv["type"] is not None and not is_projected(pv)}
@@ -639,7 +639,7 @@ def validate_units_of_measure(db, logger: logging.Logger) -> None:
                for pv in db.find_parameter_values(entity_class_name="group", parameter_definition_name=limit)
                if pv["type"] is not None}
     # The storages in investment limits (group__storage; the storage view's group__storage_node holds the node of
-    # each), each counted in its own unit (D60): its unit_of_measure, else its state node's (its node's).
+    # each), each counted in its own unit: its unit_of_measure, else its state node's (its node's).
     state_of = {ent["entity_byname"][0]: ent["entity_byname"][1]
                 for ent in db.find_entities(entity_class_name="storage__state_node")}
     storage_units = {name: uom.normalise(value) for (cls, name), value in own_units.items() if cls == "storage"}

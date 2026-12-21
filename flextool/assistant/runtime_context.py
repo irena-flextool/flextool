@@ -1,6 +1,6 @@
-"""The runtime context file: what the FlexTool window shows, for an AI agent connected to the same project (P2 §6.4).
+"""The runtime context file: what the FlexTool window shows, for an AI agent connected to the same project.
 
-While a project is open in the FlexTool window (also without a chat window, P2-O1) its process keeps one file::
+While a project is open in the FlexTool window (also without a chat window) its process keeps one file::
 
     <config>/assistant/runtime/<project key>.<pid>.json
     {"format": 1, "pid": 4242, "started": 1793782680.25, "written_at": "2026-11-07T10:00:00Z",
@@ -13,7 +13,7 @@ temp file + replace): the newest published payload wins (``changed_at``: when th
 :meth:`RuntimeContextWriter.stop` makes the thread delete the file as its last action.  The window's 1 s poll
 calls :meth:`RuntimeContextWriter.tick` on the Tk thread, saying whether FlexTool has the keyboard focus
 (``active_at``: when it last had it — the window in use).  The heartbeat rewrites ``written_at`` every
-``heartbeat_s`` seconds only when the poll ticked since the last one (review G18, C3-m5): a Tk thread that hangs
+``heartbeat_s`` seconds only when the poll ticked since the last one: a Tk thread that hangs
 stops the ticks, so its file goes stale.  Tk's modal dialogs keep running ``after`` timers, so the ticks go on
 while one is open.
 

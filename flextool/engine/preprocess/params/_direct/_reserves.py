@@ -28,7 +28,7 @@ def pdtReserve_upDown_group_reservation_from_source(
     emits explicit rows only (zero values are NOT filtered), and the consumer's constraint RHS treats
     an absent entity as 0 (no reservation requirement).
 
-    Δ.17c-Tier3 — routes through ``resolve_param_shape`` +
+    Routes through ``resolve_param_shape`` +
     ``broadcast_to_period_time`` with a per-source-column rename dict
     mapping the 3-dim relationship class's ``(reserve, upDown, group)``
     columns to ``(r, ud, g)``.  ``filter_zero=False`` because an

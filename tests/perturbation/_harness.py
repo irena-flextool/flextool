@@ -1,14 +1,11 @@
 """Native-cascade harness for the Tier 6 perturbation tests.
 
-Δ.22 retired the legacy ``FlexToolRunner.write_input`` + ``run_model``
-path the original harness depended on (and the workdir-CSV-as-input
-contract was retired in Δ.22-P).  The native cascade derives every
-``solve_data/*.csv`` in memory from the SQLite DB on every solve, so
-mutating workdir CSVs after a baseline solve has no effect on the next
-solve's LP.
+The native cascade derives every ``solve_data/*.csv`` in memory from the
+SQLite DB on every solve, so mutating workdir CSVs after a baseline solve
+has no effect on the next solve's LP.
 
-The replacement strategy
-========================
+Strategy
+========
 
 Each perturbation scenario in this directory uses a **single-solve**
 fixture (no rolling-horizon cascade; one HiGHS call yields the entire
@@ -285,18 +282,18 @@ def _parse_costs_discounted_by_category(path: Path) -> dict[str, float]:
 
 def run_baseline(*args: object, **kwargs: object) -> tuple[None, float]:
     raise RuntimeError(
-        "tests.perturbation._harness.run_baseline is retired (Δ.22).  "
+        "tests.perturbation._harness.run_baseline is retired.  "
         "Use cascade_baseline(workdir, scenario, test_db_url) instead.")
 
 
 def rerun_and_get_obj(*args: object, **kwargs: object) -> float:
     raise RuntimeError(
-        "tests.perturbation._harness.rerun_and_get_obj is retired (Δ.22).  "
+        "tests.perturbation._harness.rerun_and_get_obj is retired.  "
         "Use perturbed_obj(flex_data, field_name, factor, ...) instead.")
 
 
 def scale_input_csv_column(*args: object, **kwargs: object) -> Callable[[], None]:
     raise RuntimeError(
-        "tests.perturbation._harness.scale_input_csv_column is retired (Δ.22).  "
+        "tests.perturbation._harness.scale_input_csv_column is retired.  "
         "Use perturbed_obj(flex_data, field_name, factor, ...) which mutates "
         "in-memory FlexData rather than workdir CSVs.")

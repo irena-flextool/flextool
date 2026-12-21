@@ -174,7 +174,7 @@ def test_flowgroup_period_frame_byte_identical_regression() -> None:
     """The unsigned per-period frame must be unchanged by the addition of the
     signed series — a regression guard of the whole frame.  The values are the
     hand values of ``test_flowgroup_indicators_basic_shape_and_values``
-    (annualised with the timestep weights since the item-3 label fix)."""
+    (annualised with the timestep weights)."""
     par, s, v, r = _build_fixture()
 
     results = flowGroup_indicators(par, s, v, r, debug=False)

@@ -196,8 +196,8 @@ def _make_half_flows(
 def _master_local_procs(
     pss: pl.DataFrame, master_local: pl.DataFrame,
 ) -> set[str]:
-    """Processes whose EVERY ``process_source_sink`` arc is master-local
-    (critique F3).  Those procs live wholly in the master: regions must
+    """Processes whose EVERY ``process_source_sink`` arc is master-local.
+    Those procs live wholly in the master: regions must
     carry neither their arcs NOR their entity rows (invest sets, annuity
     params, cost rows)."""
     if master_local.height == 0:

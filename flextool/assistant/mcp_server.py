@@ -2,7 +2,7 @@
 
 ``flextool-assistant --mcp`` runs :func:`run_stdio` on the protocol streams that ``flextool_assistant_entry`` kept
 before anything could write to stdout (stdout itself points at stderr while the server runs).  The server is
-mcp 2.x's low-level ``Server`` (P0-D1): the registry owns the tool schemas, and
+mcp 2.x's low-level ``Server``: the registry owns the tool schemas, and
 :func:`flextool.assistant.registry.call_tool` validates the arguments (mcp does not on stdio), runs the tool and
 fits its result into compact JSON text.  Every tool is read-only.  Tool calls run in a worker thread that takes the
 context's lock, so ``ping`` and ``tools/list`` answer while a slow call runs.
@@ -79,7 +79,7 @@ def build_server(ctx, *, tier: str | None = None):
             if refused:
                 return registry.error_outcome(ctx, "not_in_level", name=name)
             out = registry.call_tool(ctx, name, arguments)
-            # The result goes to the agent whole: a note in it reached the agent (review G7, C3-n5).
+            # The result goes to the agent whole: a note in it reached the agent.
             ctx.notes_sent |= unit_wording.delivered_notes([out.text], ctx.redact)
             ctx.notes_in_flight.clear()
             return out

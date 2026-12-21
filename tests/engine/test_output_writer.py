@@ -1,4 +1,4 @@
-"""Tests for the Δ.1 output writer adapter.
+"""Tests for the output writer adapter.
 
 The adapter (``flextool/engine/output/_writer.py``) takes a
 :class:`polar_high.Solution` from a polars-build LP solve and feeds
@@ -45,11 +45,11 @@ def test_native_cascade_emits_reference_output_raw_files(
     """The native cascade emits every parquet/csv name in the reference
     ``output_raw/`` tree.
 
-    Δ.1 acceptance bar: file-name set equality (no missing parquets,
+    Acceptance bar: file-name set equality (no missing parquets,
     no extras).  Value parity is loose at this layer because both
     runners use HiGHS and share the same LP scale, but the polars LP
     has a few documented gaps (v_ramp empty, nodeBalance_eq with arity
-    mismatch); see ``audit/native_data_path_design_output_writing.md``.
+    mismatch).
     """
     work = scenario_workdir(scenario)
     sqlite = work / "tests.sqlite"

@@ -1468,7 +1468,7 @@ def test_formulas_without_a_stored_value(tmp_path: Path) -> None:
 
 
 def test_report_says_online_stays_in_the_investment_solve(tmp_path: Path) -> None:
-    """D27: FT2 leaves online variables out of its investment run (flexModel.mod 187-189 ``not mode_invest``);
+    """FT2 leaves online variables out of its investment run (flexModel.mod 187-189 ``not mode_invest``);
     FT4 keeps them in the investment solve, and the report says so (mode invest 1, coal with a min load)."""
     xlsm = write_workbook(tmp_path / "model.xlsx", ft2_sheets())
     report = import_old_flextool_xlsm(str(xlsm), f"sqlite:///{tmp_path / 'm.sqlite'}", strict=True)
