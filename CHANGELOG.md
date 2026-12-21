@@ -170,7 +170,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   lost; entity and scenario descriptions were not exported.  The workbook now writes `(null)` for a null and
   `(empty)` for an empty array or map, an `entity description` column and a scenario `description` row
   (`docs/excel_interface.md`).  An export that Excel could not open (a dropdown list over 255 characters, a sheet
-  over 1 048 576 rows or 16 384 columns) stops with a message naming the sheet.
+  over 1 048 576 rows or 16 384 columns), or that would lose a null or empty commodity price ladder, stops with a
+  message naming the sheet or the value.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

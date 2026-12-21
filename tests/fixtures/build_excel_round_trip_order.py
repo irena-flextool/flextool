@@ -7,10 +7,12 @@ database initialised from the schema and exported.  Not a model to solve: every 
 - Orders that differ from text order: timeline ``tl`` steps ``t1`` … ``t12``; solve ``s1`` periods ``p5``,
   ``p10``; ``market_stages`` ``[stage_rt, stage_da]`` and ``contains_solves`` ``[s_b, s_a]``, each next to
   ``solver_arguments`` in the same alternative; in ``alt2`` two period maps of ``s1`` in opposite orders.
+- A price ladder by period with periods ``p10``, ``p5`` (tiers 1, 2, … in each).
 - Nulls: an entry of ``node.inflow`` (``Base``), the whole ``inflow`` and ``penalty_up`` of ``n1`` (``clear``).
 - Empty: ``solve.fixes`` of ``stage_da`` and ``contains_solves`` of ``s_a`` (``clear``).
 - Timeline ``tl`` inactive in ``alt2``; ``tl_empty`` without values, active in ``Base``.
-- Descriptions of entities (``tl``, ``n1``, the link ``g1, n1``) and of the scenario ``sc``.
+- Descriptions of entities (``tl``, ``n1``, the link ``g1, n1``) and of the scenario ``sc``; a scenario
+  ``sc_empty`` without alternatives or description.
 
 Run:  ~/venv-spi/bin/python tests/fixtures/build_excel_round_trip_order.py
 """
@@ -72,9 +74,19 @@ def _add_data(db) -> None:
     put("node", "n1", "inflow", "Base", Map(["p5", "p10"], [1.0, None], index_name="period"))
     put("node", "n1", "inflow", "clear", None)
     put("node", "n1", "penalty_up", "clear", None)
+    entity("commodity", ("fuel",))
+    put("commodity", "fuel", "price_method", "Base", "price_ladder_annual")
+
+    def tiers(prices: list[float]) -> Map:
+        return Map([str(n) for n in range(1, len(prices) + 1)],
+                   [Map(["price", "quantity"], [price, 10.0]) for price in prices], index_name="tier")
+
+    put("commodity", "fuel", "price_ladder_annual", "Base",
+        Map(["p10", "p5"], [tiers([3.0, 4.0]), tiers([1.0, 2.0, 5.0])], index_name="period"))
     entity("group", ("g1",))
     entity("group__node", ("g1", "n1"), "Membership with a description")
     db.add_scenario(name="sc", description="All three alternatives")
+    db.add_scenario(name="sc_empty")
     for rank, alt in enumerate(("Base", "alt2", "clear"), start=1):
         db.add_scenario_alternative(scenario_name="sc", alternative_name=alt, rank=rank)
 

@@ -125,6 +125,12 @@ def test_round_trip_keeps_orders_nulls_empties_and_descriptions(tmp_path: Path, 
                                                                              ("p5", ("str", "ts"))))
     assert values[("solve", ("s1",), "years_represented", "alt2")] == ("Map", (("p5", ("float", 2.0)),
                                                                                 ("p10", ("float", 2.0))))
+    # The ladder keeps its periods' order (p10 before p5); its tiers are 1, 2, ... (numeric order).
+    def tiers(prices: list[float]) -> tuple:
+        return ("Map", tuple((str(n), ("Map", (("price", ("float", p)), ("quantity", ("float", 10.0)))))
+                             for n, p in enumerate(prices, start=1)))
+    assert values[("commodity", ("fuel",), "price_ladder_annual", "Base")] == (
+        "Map", (("p10", tiers([3.0, 4.0])), ("p5", tiers([1.0, 2.0, 5.0]))))
     # Null: an entry of a map, a whole map-valued parameter, a whole scalar parameter; empty: a Map and an Array.
     assert values[("node", ("n1",), "inflow", "Base")] == ("Map", (("p5", ("float", 1.0)), ("p10", ("NoneType", None))))
     assert values[("node", ("n1",), "inflow", "clear")] == ("NoneType", None)
@@ -137,8 +143,25 @@ def test_round_trip_keeps_orders_nulls_empties_and_descriptions(tmp_path: Path, 
     assert after["entity"][("timeline", ("tl",))] == "Twelve unpadded steps"
     assert after["entity"][("node", ("n1",))] == "A node with a description"
     assert after["entity"][("group__node", ("g1", "n1"))] == "Membership with a description"
-    assert after["scenario"] == {"sc": "All three alternatives"}
+    assert after["scenario"] == {"sc": "All three alternatives", "sc_empty": None}
     assert after["scenario_alternative"] == {("sc", "Base"): 1, ("sc", "alt2"): 2, ("sc", "clear"): 3}
+
+
+def test_an_import_without_purging_sets_the_description_of_a_scenario_it_has(tmp_path: Path,
+                                                                            template_db: Path) -> None:
+    # The target already has the fixture's scenario sc, without a description; the workbook's description is set.
+    src = tmp_path / "src.sqlite"
+    json_to_db(FIXTURES / "excel_round_trip_order.json", src)
+    xlsx = tmp_path / "round_trip.xlsx"
+    export_to_excel(f"sqlite:///{src.as_posix()}", str(xlsx), include_advanced=True, verbose=False)
+    dst = tmp_path / "dst.sqlite"
+    shutil.copyfile(template_db, dst)
+    with open_database_mapping(f"sqlite:///{dst.as_posix()}") as db:
+        db.add_scenario(name="sc")
+        db.commit_session("scenario without description")
+    sheets = read_self_describing_excel(str(xlsx), skip_sheets={"navigate", "version"})
+    write_sheet_data_to_db(sheets, f"sqlite:///{dst.as_posix()}", purge_first=False)
+    assert _dump(dst)["scenario"]["sc"] == "All three alternatives"
 
 
 def test_merge_orders_keeps_each_sequence_order() -> None:

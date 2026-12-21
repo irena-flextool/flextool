@@ -318,6 +318,11 @@
   ],
   "entities": [
     [
+      "commodity",
+      "fuel",
+      null
+    ],
+    [
       "group",
       "g1",
       null
@@ -8744,6 +8749,26 @@
   ],
   "parameter_values": [
     [
+      "commodity",
+      "fuel",
+      "price_ladder_annual",
+      [
+        "eyJpbmRleF90eXBlIjogInN0ciIsICJyYW5rIjogMywgImRhdGEiOiBbWyJwMTAiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgInJhbmsiOiAyLCAiZGF0YSI6IFtbIjEiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgInJhbmsiOiAxLCAiZGF0YSI6IFtbInByaWNlIiwgMy4wXSwgWyJxdWFudGl0eSIsIDEwLjBdXX1dLCBbIjIiLCB7InR5cGUiOiAibWFwIiwgImluZGV4X3R5cGUiOiAic3RyIiwgInJhbmsiOiAxLCAiZGF0YSI6IFtbInByaWNlIiwgNC4wXSwgWyJxdWFudGl0eSIsIDEwLjBdXX1dXSwgImluZGV4X25hbWUiOiAidGllciJ9XSwgWyJwNSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAicmFuayI6IDIsICJkYXRhIjogW1siMSIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAicmFuayI6IDEsICJkYXRhIjogW1sicHJpY2UiLCAxLjBdLCBbInF1YW50aXR5IiwgMTAuMF1dfV0sIFsiMiIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAicmFuayI6IDEsICJkYXRhIjogW1sicHJpY2UiLCAyLjBdLCBbInF1YW50aXR5IiwgMTAuMF1dfV0sIFsiMyIsIHsidHlwZSI6ICJtYXAiLCAiaW5kZXhfdHlwZSI6ICJzdHIiLCAicmFuayI6IDEsICJkYXRhIjogW1sicHJpY2UiLCA1LjBdLCBbInF1YW50aXR5IiwgMTAuMF1dfV1dLCAiaW5kZXhfbmFtZSI6ICJ0aWVyIn1dXSwgImluZGV4X25hbWUiOiAicGVyaW9kIn0=",
+        "map"
+      ],
+      "Base"
+    ],
+    [
+      "commodity",
+      "fuel",
+      "price_method",
+      [
+        "InByaWNlX2xhZGRlcl9hbm51YWwi",
+        "str"
+      ],
+      "Base"
+    ],
+    [
       "node",
       "n1",
       "inflow",
@@ -8937,6 +8962,11 @@
       "sc",
       false,
       "All three alternatives"
+    ],
+    [
+      "sc_empty",
+      false,
+      null
     ]
   ],
   "scenario_alternatives": [

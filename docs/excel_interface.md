@@ -125,7 +125,9 @@ A few practical notes:
 - The rows of a map or an array are in its order, and the import keeps the row order: the order of the time steps
   of a timeline, of a solve's periods and of `market_stages` is the order of their rows, whatever the names (`t1`,
   `t2`, …, `t10`). The maps and arrays of one entity in one alternative share rows; one whose order differs from
-  the others' (or an array that repeats an element) is on rows of its own below them.
+  the others' (or an array that repeats an element) is on rows of its own below them. One exception on import: a
+  level of a ladder or of a multi-index map whose keys are all whole numbers (the tiers `1`, `2`, …, `10`) is put
+  in numeric order.
 - Two cell texts stand for values that have no cells of their own:
     - `(null)` is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
       with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
@@ -133,7 +135,9 @@ A few practical notes:
     - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
       nothing), in a row without an index or whose index cell is `(empty)`.
 
-    The export writes each whole null or empty value once, on the first sheet of its parameter. A null or empty
+    A column with a dropdown list accepts only its choices when typed: paste `(null)` there. The export writes
+    each whole null or empty value once, on the first sheet of its parameter. A null entry at an outer level of a
+    multi-index map (a whole period of a period-and-time map) cannot be written and is left out. A null or empty
     value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
     message: remove it in the database.
 - The sheet with a class's `entity existence` column (its first constant sheet, a link sheet, or for `timeline`
@@ -262,7 +266,7 @@ Workbooks from before FlexTool 4.8.0 import with every extension.
   them in the database when bulk data is involved.
 - The export stops with a message naming the sheet when Excel could not open the workbook: a sheet over
   1 048 576 rows or 16 384 columns (a time-series sheet has a column per entity, parameter and alternative), or a
-  dropdown list of choices over 255 characters.
+  dropdown list of choices over 255 characters or with a choice that holds a comma or a double quote.
 - The `--groups` flag drops sheets whose columns are *all* filtered out;
   if you need a structural sheet to stay around even when empty, add it
   to `always_include_with_groups` in `export_settings.yaml`.

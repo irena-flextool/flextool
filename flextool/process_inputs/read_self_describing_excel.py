@@ -766,6 +766,12 @@ def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
 
     if not scenario_names:
         return data
+    # Every named scenario, also one without alternatives: a description record (its text from the description row)
+    for scenario_name in scenario_names.values():
+        data.records.append({
+            "entity_class": "scenario", "entity_byname": (scenario_name,), "param_name": SCENARIO_DESCRIPTION,
+            "alternative": None, "value": None, "index_value": None, "index_name": None,
+        })
 
     # Row 3+ (0-based row 2+): row label in col A, alternative names in cols B+
     for r in range(2, max_row):

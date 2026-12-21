@@ -288,12 +288,11 @@ def _combine_facet_records(
         sample_pairs = entries[0][0]
         outer_axes = tuple(axis for axis, _ in sample_pairs)
 
-        # Sort entries deterministically by outer index tuple values.
-        # Numeric-aware: a 1-based integer tier axis must order 1,2,…,10,11
-        # (numeric), not the lexical 1,10,11,…,2 a plain string sort yields —
-        # the latter silently reorders the ladder versus its authored form
-        # and breaks DB round-trip byte-parity.
-        entries.sort(key=lambda e: tuple(_natural_key(v) for _, v in e[0]))
+        # The rows' order (the database's, from the export), except that a level whose keys are all whole numbers
+        # (the 1-based tiers) is put in numeric order, 1, 2, …, 10 (as _build_nested_map does).  A stable sort on
+        # those levels only: a level of names (periods p5, p10) keeps its row order.
+        numeric = [all(_natural_key(e[0][level][1])[0] == 0 for e in entries) for level in range(len(outer_axes))]
+        entries.sort(key=lambda e: tuple(_natural_key(v) if numeric[i] else (0, 0) for i, (_, v) in enumerate(e[0])))
 
         # Build the nested Map.  Inner-leaf Map: facet -> value (axis=
         # "price" per the DB encoding hack).
@@ -863,7 +862,8 @@ def _write_scenarios(
             continue
 
         if rec.get("param_name") == SCENARIO_DESCRIPTION:
-            descriptions[scenario_name] = rec["value"]
+            if rec["value"]:
+                descriptions[scenario_name] = rec["value"]
             scenario_alts.setdefault(scenario_name, [])
             continue
 
@@ -883,8 +883,13 @@ def _write_scenarios(
 
     # Write scenarios and their alternatives
     for scenario_name, alt_ranks in scenario_alts.items():
+        description = descriptions.get(scenario_name)
         try:
-            db.add_scenario(name=scenario_name, description=descriptions.get(scenario_name))
+            if db.get_scenario_item(name=scenario_name):  # (an import without purging into a database that has it)
+                if description:
+                    db.update_scenario(name=scenario_name, description=description)
+            else:
+                db.add_scenario(name=scenario_name, description=description)
         except SpineDBAPIError as exc:
             logger.warning("Could not add scenario '%s': %s", scenario_name, exc)
 
