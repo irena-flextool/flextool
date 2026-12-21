@@ -1389,11 +1389,6 @@ def _drive_cascade(
                     run_warnings.note("W-0553")
                     self._warm_disabled_softpromote_warned = True
                 _save_memory = True
-            if _bfinal is not None and _active_solver_cfg.name == "highs":
-                # The final solve of a Benders solve runs in the HiGHS child process (``cmd_solve_mps``): a model
-                # too big for the memory left after the Benders loop then fails that solve, which the run
-                # survives, instead of killing the run.
-                _save_memory = True
             warm_used = False
             warm_active = (
                 warm

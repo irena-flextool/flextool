@@ -134,7 +134,7 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
   in them: with uneven demand inside a roll's horizon the carried purchase was too low or too high, so a later roll
   could buy more of a cheap tier than its cap, or less (demand only in the last of four hours: 3 MWh of tiers bought
   for 2 MWh drawn).  Rolling and nested solves with a finite ladder tier can get a different result.
-- A solve run by the `--save-memory` HiGHS child (and the final solve of a Benders solve, which always runs there)
+- A solve run by the `--save-memory` HiGHS child
   that the interior point method without crossover leaves "Unknown" is accepted as near-optimal on the same
   conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.
   Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
@@ -176,6 +176,13 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 - Runs with many solves or rolls are faster: preprocessing that depends only on the input data (the method and arc
   sets, the existing capacity's replacement prices, the lifetime and coefficient readers) is done once per run, and
   the inflow scaling once per solve instead of once per roll.  The model and the results do not change.
+- Reading the input database is faster: a parameter's time series and maps are unrolled about five times faster and
+  each parameter once per run instead of once per read; the solve and timeline settings are read once per run; the
+  per-step variable-cost inputs are filtered in one pass.  The model and the results do not change.
+- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with `--save-memory`
+  in a separate HiGHS process.  Before, it always ran in a separate HiGHS process, whose start-up took longer than
+  the solve on small models.  If the whole model is close to the memory available, use `--save-memory` (a solver
+  process that runs out of memory is then a failed final solve, warning W-0572, not a stopped run).
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

@@ -356,10 +356,11 @@ through to the monolithic path** under the same solve name and the same
   region `WarmProblem`s are gone) and two console lines,
   `[benders <s>] final solve: the whole model with these investments fixed`
   and the `--benders-final-solve off` hint.
-- Cold build only (`warm_active = False`); on HiGHS forced through the
-  MPS subprocess (`_save_memory = True`), so a killed or out-of-memory
-  child is a failed final solve, not a lost run; commercial solvers take
-  their normal cold path with the solve's own options.
+- Cold build only (`warm_active = False`), solved on the solve's own path:
+  in process, or with `--save-memory` (HiGHS) in the MPS subprocess, where a
+  killed or out-of-memory child is a failed final solve, not a lost run;
+  commercial solvers take their normal cold path with the solve's own
+  options.
 - `pin_invest_decisions(pb, bres.invest_solution_vars)`
   (`engine/solve/_benders_final.py`) right after `build_flextool`, before
   Layer 2: `v_invest` / `v_divest` / `v_divest_built` / `v_extend` (`_p`,
