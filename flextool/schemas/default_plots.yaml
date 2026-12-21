@@ -1331,6 +1331,52 @@ plots:
           legend: shared
           max_subplots_per_file: 2
           base_length: 6
+  'Cost by group':
+    group: 3
+    order: 7
+    cost_group_annualized_d_ec:
+      default:
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR/a
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
+    cost_group_discounted_d_ec:
+      default:
+        plot_name: 'Cost by group discounted'
+        variant: p
+        bar_orientation: vertical
+        base_length: 6
+        map_dimensions_for_plots: [de_p, bu_s]
+        subplots_per_row: 2
+        max_items_per_plot: 40
+        max_subplots_per_file: 8
+        ylabel: M CUR
+        skip_data_with_only_zeroes: true
+        color_category: costs
+        comparison_overrides:
+          # Single mode already stacks the cost parameter ('s'); grouped+stacked
+          # on one axis is unsupported, so fold scenario in as an 'expand' bar
+          # dimension ('e') instead of grouped — one bar per (period × scenario),
+          # stacked by cost component.
+          map_dimensions_for_plots: [de_sp, bu_es]
+          legend: shared
+          max_subplots_per_file: 2
+          base_length: 6
 
   # Capacities for units and connections
   'Capacity units':
@@ -2582,10 +2628,12 @@ rename:
   cost_connection_annualized_d_ec: [cost_connection_annualized__d, true]
   cost_node_annualized_d_ec: [cost_node_annualized__d, true]
   cost_storage_annualized_d_ec: [cost_storage_annualized__d, true]
+  cost_group_annualized_d_ec: [cost_group_annualized__d, true]
   cost_unit_discounted_d_ec: [cost_unit_discounted__d, true]
   cost_connection_discounted_d_ec: [cost_connection_discounted__d, true]
   cost_node_discounted_d_ec: [cost_node_discounted__d, true]
   cost_storage_discounted_d_ec: [cost_storage_discounted__d, true]
+  cost_group_discounted_d_ec: [cost_group_discounted__d, true]
   discountFactors_d_p: [discount_factors__d, true]
   dual_invest_effective_connection_d_e: [connection_invest_marginal__d, true]
   dual_invest_effective_storage_d_e: [storage_invest_marginal__d, true]

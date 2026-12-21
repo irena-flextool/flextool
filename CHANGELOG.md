@@ -67,6 +67,11 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 - A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a
   period) is reported as the sum of what each roll realized.  Before, only the last roll's purchase was kept, so
   `commodity_cost` was too low.
+- The per-entity cost tables add up to the system cost tables: a market run's *flow fix slack penalty* and *reserve
+  fix slack penalty* are on the unit or connection whose fix the slack broke, and the new `cost_group_annualized__d`
+  / `cost_group_discounted__d` (`group` `cost_annualized` / `cost_discounted` in the results database) hold the
+  reserve, inertia, non-synchronous and capacity margin penalties of each group.  Before, these were in the system
+  tables only.
 - With `--save-memory`, an interior point solve without crossover that HiGHS leaves "Unknown" is accepted as
   near-optimal on the same conditions as in FlexTool's process; before, the run stopped.
 - Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has

@@ -34,7 +34,7 @@ Penalties are large on purpose, so a small slack can dominate the costs. See [Sl
 
 - `annualized_costs__d` [M CUR per year]: the costs of one year of each period by category (investment annuities, fixed costs, fuel, CO2, other operating costs, start-ups, penalties). Use it to compare periods.
 - `costs_discounted__d` and `costs_discounted` [M CUR]: the same costs discounted with `social_discount_rate` and multiplied by the years each period represents, per period and in total. This is what the model minimises.
-- `cost_unit_annualized__d`, `cost_connection_annualized__d`, `cost_node_annualized__d` and `cost_storage_annualized__d`: the costs of each entity.
+- `cost_unit_annualized__d`, `cost_connection_annualized__d`, `cost_node_annualized__d`, `cost_storage_annualized__d` and `cost_group_annualized__d`: the costs of each entity (the group table holds the group-level penalties).
 
 See [Costs](results.md#costs) and [Discounting between milestone years](advanced_concepts.md#discounting-between-milestone-years).
 

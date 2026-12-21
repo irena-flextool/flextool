@@ -149,14 +149,21 @@ def _linked_run(tmp_path):
     return run(tmp_path, _linked, solves, ["market"], timesets=("full", "full2"))
 
 
-def test_the_cost_tables_include_the_flow_fix_slack_and_add_up_to_the_objective(tmp_path):
+@pytest.fixture(scope="module")
+def linked_outputs(tmp_path_factory):
+    """``(steps, CSV folder)`` of the M2b user-constraint case with its result tables written."""
+    tmp_path = tmp_path_factory.mktemp("linked")
+    steps = _linked_run(tmp_path)
+    return steps, _write_outputs(tmp_path / "work", steps)
+
+
+def test_the_cost_tables_include_the_flow_fix_slack_and_add_up_to_the_objective(linked_outputs):
     """The M2b user-constraint case (``test_market_storage``): demand 150, wind 80 / 20 (odd / even steps), da fixes
     gen 50 at every step, gen + wind ≤ 100.  Odd steps: gen 20, gas 50, slack 30 at 10 000 → 200 + 1 500 + 300 000
     = 301 700; even steps: gen 50, gas 80 → 500 + 2 400 = 2 900.  The cost tables: flow fix slack penalty 300 000 at
     t01, t03, t05, t07; the steps sum to 4 · 304 600 = 1 218 400 CUR, × 8 760 / 8 discounted = the sum of the
     realization rolls' objectives (a one-hour horizon: each objective is its realized step)."""
-    steps = _linked_run(tmp_path)
-    folder = _write_outputs(tmp_path / "work", steps)
+    steps, folder = linked_outputs
     costs = _csv(folder, "costs__dt")
     assert costs["flow fix slack penalty"].tolist() == pytest.approx([300000.0, 0.0] * 4)
     lines = [c for c in costs.columns if c not in ("solve", "period", "time")]
@@ -168,14 +175,57 @@ def test_the_cost_tables_include_the_flow_fix_slack_and_add_up_to_the_objective(
     assert discounted.sum() * 1e6 == pytest.approx(objective, rel=1e-9)
 
 
+ENTITY_CLASSES = ("unit", "connection", "node", "storage", "group")
+
+
+def _entity_costs(folder: Path, flavour: str) -> dict[str, pd.DataFrame]:
+    """``{class: cost_<class>_<flavour>__d}`` indexed by (period, entity), for the classes the run wrote."""
+    out = {}
+    for cls in ENTITY_CLASSES:
+        path = folder / f"cost_{cls}_{flavour}__d.csv"
+        if path.exists():
+            out[cls] = pd.read_csv(path).drop(columns="solve").set_index(["period", cls])
+    return out
+
+
+def _assert_entities_add_up(folder: Path) -> None:
+    """Every category of the per-entity cost tables, summed over all entities of all classes, equals the system
+    line in each period, annualized and discounted."""
+    for flavour, system in (("annualized", "annualized_costs__d"), ("discounted", "costs_discounted__d")):
+        totals = pd.read_csv(folder / f"{system}.csv").drop(columns="solve").set_index("period")
+        tables = _entity_costs(folder, flavour)
+        summed = pd.concat([t.groupby(level=0).sum() for t in tables.values()], axis=1)
+        summed = summed.T.groupby(level=0).sum().T
+        for category in totals.columns:
+            got = summed[category] if category in summed.columns else pd.Series(0.0, index=totals.index)
+            assert got.reindex(totals.index).fillna(0.0).tolist() == pytest.approx(
+                totals[category].tolist(), rel=1e-9, abs=1e-12), (flavour, category)
+
+
+def test_the_flow_fix_slack_penalty_is_on_the_unit_whose_fix_it_breaks(linked_outputs):
+    """gen's fix takes the slack: 4 · 300 000 CUR over the 8 h that stand for a year (period share 8 / 8 760, no
+    discounting) = 1 200 000 · 1 095 / 1e6 = 1 314.0 M CUR(/a) on gen in both tables, nothing on wind or gas; every
+    category of the per-entity tables adds up to the system line."""
+    _steps, folder = linked_outputs
+    for flavour in ("annualized", "discounted"):
+        unit = _entity_costs(folder, flavour)["unit"]
+        penalty = unit["flow fix slack penalty"].xs("p1", level=0)
+        assert penalty.to_dict() == pytest.approx({"gas": 0.0, "gen": 1314.0, "wind": 0.0}, rel=1e-9)
+    _assert_entities_add_up(folder)
+
+
 def test_the_reserve_schedule_and_the_reserve_fix_slack_cost_line(tmp_path):
     """The award case of ``test_market_reserve`` (``test_an_award_the_fixed_flow_leaves_no_room_for_takes_the_slack``):
     da (2 h steps) fixes coal's flow and its award of ``primary`` up at ``elec``, 20 MW in every step.  At t02 and t06
-    (availability 0.1) rt holds flow 10 and no award: the award's slack takes 10 MW at the reserve penalty 50.
+    (availability 0.1) rt holds flow 10 and no award: the award's slack takes 10 MW at the reserve penalty 50, and the
+    requirement of ``area`` (20 MW) is short by 20 MW at ``penalty_reserve`` 50.
 
     * ``market_reserve__dt``: 20 MW at every clock step t01..t08;
     * ``market_imbalance_reserve__dt``: realized − scheduled = 0 − 20 = −20 at t02, t06, 0 elsewhere;
-    * ``costs__dt`` ``reserve fix slack penalty``: 10 MW · 50 CUR/MWh · 1 h = 500 at t02, t06, 0 elsewhere."""
+    * ``costs__dt`` ``reserve fix slack penalty``: 10 MW · 50 CUR/MWh · 1 h = 500 at t02, t06, 0 elsewhere;
+    * per entity (× 1 095 / 1e6, annualized = discounted): coal's ``reserve fix slack penalty`` 2 · 500 → 1.095,
+      group ``area``'s ``upward reserve slack penalty`` 2 · 20 · 50 = 2 000 → 2.19; every category of the
+      per-entity tables adds up to the system line."""
     from tests.engine.test_market_reserve import OUTAGE, _run
 
     steps = _run(tmp_path, OUTAGE, stage(1.0, 1.0), decisions={"reserve": "thermal", "flow": "thermal"})
@@ -190,6 +240,13 @@ def test_the_reserve_schedule_and_the_reserve_fix_slack_cost_line(tmp_path):
     costs = _csv(folder, "costs__dt")
     assert costs["reserve fix slack penalty"].tolist() == pytest.approx([0.0, 500.0, 0.0, 0.0] * 2)
     assert "flow fix slack penalty" not in costs.columns
+    for flavour in ("annualized", "discounted"):
+        tables = _entity_costs(folder, flavour)
+        unit = tables["unit"]["reserve fix slack penalty"].xs("p1", level=0)
+        assert unit.to_dict() == pytest.approx({"coal": 1.095, "gas": 0.0}, rel=1e-9)
+        group = tables["group"]["upward reserve slack penalty"].xs("p1", level=0)
+        assert group.to_dict() == pytest.approx({"area": 2.19, "thermal": 0.0}, rel=1e-9)
+    _assert_entities_add_up(folder)
 
 
 # ---------------------------------------------------------------------------

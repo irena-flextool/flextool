@@ -260,12 +260,13 @@ The system [Costs](#costs) above are also broken down **per entity at the period
 - *annualized* — M[CUR/a], scaled to a full year of operation (the same basis as `cost_annualized`)
 - *discounted* — M[CUR], net present value over the horizon (the same basis as `cost_discounted_total`)
 
-Each table is indexed by `(period, entity)` — the entity level is named after its type (`unit`, `connection`, `node` or `storage`) — and carries one column per cost `category`:
+Each table is indexed by `(period, entity)` — the entity level is named after its type (`unit`, `connection`, `node`, `storage` or `group`) — and carries one column per cost `category`:
 
 - `unit` entity `cost_annualized` / `cost_discounted` parameters — per-unit cost break-down
 - `connection` entity `cost_annualized` / `cost_discounted` parameters — per-connection cost break-down
 - `node` entity `cost_annualized` / `cost_discounted` parameters — per-node cost break-down (the balance slack penalties)
 - `storage` entity `cost_annualized` / `cost_discounted` parameters — per-storage cost break-down (investment-type and fixed costs)
+- `group` entity `cost_annualized` / `cost_discounted` parameters — per-group cost break-down (the group-level penalties)
 
 The categories mirror the system [Costs](#costs) decomposition, restricted to those that apply to the entity type:
 
@@ -278,13 +279,15 @@ The categories mirror the system [Costs](#costs) decomposition, restricted to th
 - *fixed cost pre-existing* / *fixed cost invested* / *fixed cost reduction of divestments* — M[CUR] fixed O&M for pre-existing, newly invested and divested capacity
 - in the *annualized* tables every category is the discounted one divided by the period's discount factor, as in the system [Costs](#costs)
 - *upward slack penalty* / *downward slack penalty* (`node` table only) — M[CUR] cost of involuntary demand reduction / increase at the node
+- *flow fix slack penalty* / *reserve fix slack penalty* (`unit`, `connection` and `storage` tables) — M[CUR] cost of the part of a flow or reserve award fixed by a stage of a market design that a later stage could not hold, on the unit or connection whose fix it is (a storage's built-in connection in the `storage` table); only in a run that used such a slack
+- *upward / downward reserve slack penalty*, *inertia slack penalty*, *non-synchronous slack penalty* and *capacity margin penalty* (`group` table only) — M[CUR] the cost of not meeting the group's reserve requirements (summed over its reserves), inertia limit, non-synchronous limit and capacity margin; the capacity margin penalty is the `penalty_cost` of `capacity_margin__d` in the realized investment periods
 
 Attribution rules (matching the LP objective):
 
 - **Fuel / commodity cost** is attributed to the **consuming process** — the unit or connection that draws the commodity — not to the source node.  A commodity bought on a price ladder is priced for the node's net purchase in the period; each process gets the period's average tier price times its own net purchase (what it takes from the node less what it delivers there, so a process that sells to the node gets a credit).  A solve buys from the ladder for its own time steps of the period; when several rolls or solves each realize a part of a period, each counts the part of its purchase that its realized time steps draw (their net purchase over the solve's whole purchase of the period, every tier in that proportion), as the purchase carried to the next roll is counted, and the period's ladder cost is their sum.
 - **CO2 cost** for a process is the **sum over every priced group the process touches**, so a flow that contributes emissions to several priced groups carries the full cost of each. A flow into a priced group's node (removal) carries a negative cost (credit) the same way.
 
-By construction these tables are purely additive collapses of the same per-entity intermediates the system summary uses, so **summing any category over all entities reproduces the system summary**: the `unit` + `connection` + `node` contributions for a given category and period add up to the matching `cost_annualized` / `cost_discounted_total` category value (`annualized_costs_d_p` / `costs_discounted_d_p` in the parquet store).
+By construction these tables are purely additive collapses of the same per-entity intermediates the system summary uses, so **summing any category over all entities reproduces the system summary**: the `unit` + `connection` + `node` + `storage` + `group` contributions for a given category and period add up to the matching `cost_annualized` / `cost_discounted_total` category value (`annualized_costs_d_p` / `costs_discounted_d_p` in the parquet store). The compliance fees (*user constraint fee*, *user constraint period fee*, *instant flow fee*, *cumulative flow fee*, *profile fee*, *CO2 fee*) are the exception: they are in the system tables only, and per user constraint, flow group, profile or group in their own fee tables (see [Compliance fees](#compliance-fees)).
 
 These are period-level tables only — there are no per-timestep per-entity cost tables.
 

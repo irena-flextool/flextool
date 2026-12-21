@@ -140,11 +140,12 @@ def compute_slacks(par, s, v, r) -> None:
     r.q_capacity_margin_d_not_annualized = q.reindex(
         index=q.index.union(s.period_in_use),
         columns=q.columns.union(pd.Index(list(s.groupCapacityMargin))))
-    r.costPenalty_capacity_margin_d = r.q_capacity_margin_d_not_annualized \
+    # By group (the group cost tables) and its sum (the system line).
+    r.costPenalty_capacity_margin_dg = r.q_capacity_margin_d_not_annualized \
         .mul(par.group_penalty_capacity_margin[s.groupCapacityMargin]) \
         .mul(1000.0) \
-        .mul(par.inflation_factor_operations_yearly, axis=0) \
-        .sum(axis=1)
+        .mul(par.inflation_factor_operations_yearly, axis=0)
+    r.costPenalty_capacity_margin_d = r.costPenalty_capacity_margin_dg.sum(axis=1)
 
     # vq_reserve is a fraction of the group's largest possible requirement
     # (``reserve_upDown_group_shortfall_scale``, the same multiplier the LP

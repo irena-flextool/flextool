@@ -112,6 +112,23 @@ def test_the_penalty_is_in_the_costs(chain_run) -> None:
     assert costs["capacity margin penalty"] == pytest.approx(50.0, rel=1e-9)
 
 
+def test_the_group_cost_tables_carry_the_penalty_of_the_capacity_margin_table(chain_run) -> None:
+    """The group cost tables put the 50 M CUR on ``cm`` in p2020 (no discounting: annualized = discounted), the
+    ``penalty_cost`` of ``capacity_margin__d`` and the system line; every category of the per-entity tables adds up
+    to the system line."""
+    from tests.engine.test_market_outputs import _assert_entities_add_up
+
+    _, csv, _ = chain_run
+    penalty_cost = pd.read_csv(csv / "capacity_margin__d.csv").set_index(["period", "group"])["penalty_cost"]
+    for flavour in ("annualized", "discounted"):
+        group = (pd.read_csv(csv / f"cost_group_{flavour}__d.csv").set_index(["period", "group"])
+                 ["capacity margin penalty"])
+        assert {k: v for k, v in group.to_dict().items() if v != 0.0} == pytest.approx({("p2020", "cm"): 50.0},
+                                                                                       rel=1e-9)
+        assert group[("p2020", "cm")] == pytest.approx(penalty_cost[("p2020", "cm")], rel=1e-12)
+    _assert_entities_add_up(csv)
+
+
 def test_the_capacity_margin_table_has_the_investment_solves_row(chain_run) -> None:
     _, csv, _ = chain_run
     table = pd.read_csv(csv / "capacity_margin__d.csv")

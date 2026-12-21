@@ -146,7 +146,7 @@
       "cost_annualized",
       null,
       null,
-      "per-entity annualized cost broken down by category (commodity cost, commodity sales, co2, other operational, starts, ramps, investment / retirement, investment pre-existing (the replacement of existing capacity at its end of life, where there is one), fixed cost pre-existing / invested / reduction of divestments and, for nodes, upward / downward slack penalty). Fuel / commodity cost is attributed to the consuming process and CO2 cost is summed over every priced group the process touches. Summing a category over all entities reproduces the system-wide cost_annualized.",
+      "per-entity annualized cost broken down by category (commodity cost, commodity sales, co2, other operational, starts, ramps, investment / retirement, investment pre-existing (the replacement of existing capacity at its end of life, where there is one), fixed cost pre-existing / invested / reduction of divestments and, for nodes, upward / downward slack penalty and, for a unit or connection, flow fix slack penalty / reserve fix slack penalty (the market stages' fixes it could hold only in part)). Fuel / commodity cost is attributed to the consuming process and CO2 cost is summed over every priced group the process touches. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_annualized.",
       null
     ],
     [
@@ -154,7 +154,7 @@
       "cost_discounted",
       null,
       null,
-      "per-entity net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all entities reproduces the system-wide cost_discounted_total.",
+      "per-entity net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_discounted_total.",
       null
     ],
     [
@@ -359,6 +359,22 @@
     ],
     [
       "group",
+      "cost_annualized",
+      null,
+      null,
+      "per-group annualized cost broken down by category: the group's upward / downward reserve slack penalty (summed over its reserves), inertia slack penalty, non-synchronous slack penalty and capacity margin penalty. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_annualized.",
+      null
+    ],
+    [
+      "group",
+      "cost_discounted",
+      null,
+      null,
+      "per-group net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_discounted_total.",
+      null
+    ],
+    [
+      "group",
       "slack_inertia_t",
       null,
       null,
@@ -538,7 +554,7 @@
       "cost_annualized",
       null,
       null,
-      "per-storage annualized cost broken down by category (investment / retirement, investment pre-existing, fixed cost pre-existing / invested / reduction of divestments). Summing a category over all units, connections, nodes and storages reproduces the system-wide cost_annualized.",
+      "per-storage annualized cost broken down by category (investment / retirement, investment pre-existing, fixed cost pre-existing / invested / reduction of divestments). Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_annualized.",
       null
     ],
     [
@@ -554,7 +570,7 @@
       "cost_discounted",
       null,
       null,
-      "per-storage net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes and storages reproduces the system-wide cost_discounted_total.",
+      "per-storage net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_discounted_total.",
       null
     ],
     [
@@ -658,7 +674,7 @@
       "cost_annualized",
       null,
       null,
-      "per-entity annualized cost broken down by category (commodity cost, commodity sales, co2, other operational, starts, ramps, investment / retirement, investment pre-existing (the replacement of existing capacity at its end of life, where there is one), fixed cost pre-existing / invested / reduction of divestments and, for nodes, upward / downward slack penalty). Fuel / commodity cost is attributed to the consuming process and CO2 cost is summed over every priced group the process touches. Summing a category over all entities reproduces the system-wide cost_annualized.",
+      "per-entity annualized cost broken down by category (commodity cost, commodity sales, co2, other operational, starts, ramps, investment / retirement, investment pre-existing (the replacement of existing capacity at its end of life, where there is one), fixed cost pre-existing / invested / reduction of divestments and, for nodes, upward / downward slack penalty and, for a unit or connection, flow fix slack penalty / reserve fix slack penalty (the market stages' fixes it could hold only in part)). Fuel / commodity cost is attributed to the consuming process and CO2 cost is summed over every priced group the process touches. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_annualized.",
       null
     ],
     [
@@ -666,7 +682,7 @@
       "cost_discounted",
       null,
       null,
-      "per-entity net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all entities reproduces the system-wide cost_discounted_total.",
+      "per-entity net present (discounted) cost over the horizon, same category break-down as cost_annualized. Summing a category over all units, connections, nodes, storages and groups reproduces the system-wide cost_discounted_total.",
       null
     ],
     [

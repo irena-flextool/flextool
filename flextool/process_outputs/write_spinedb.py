@@ -250,6 +250,12 @@ SPINEDB_OUTPUT_SPEC: dict[str, dict[str, Any]] = {
     "cost_storage_discounted_d_ec": dict(ec="storage", param="cost_discounted",
                                          entity_dims=1, has_time=False,
                                          category="header", entity_index="storage"),
+    "cost_group_annualized_d_ec": dict(ec="group", param="cost_annualized",
+                                       entity_dims=1, has_time=False,
+                                       category="header", entity_index="group"),
+    "cost_group_discounted_d_ec": dict(ec="group", param="cost_discounted",
+                                       entity_dims=1, has_time=False,
+                                       category="header", entity_index="group"),
     # --- model (cost) -----------------------------------------------------
     # The hours a year each realized step stands for (the ramp histogram weight); one value column.
     "timestep_hours_dt": dict(ec="model", param="timestep_hours_t", entity_dims=0,

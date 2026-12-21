@@ -56,21 +56,29 @@ def market_results(par, s, v, r, debug):
     return results
 
 
-def fix_slack_cost_lines(v, dt_index: pd.MultiIndex) -> dict[str, pd.Series]:
-    """``{line: Series}`` of the cost lines of the fixes' last-resort slacks (``engine.output._market_report.
-    SLACK_LINES``: ``flow fix slack penalty``, ``reserve fix slack penalty``): CUR in each step (MW · penalty · Δt ·
-    timestep_weight) on ``dt_index`` (period, time); only the lines of a run whose realized rolls used such a
-    slack, so the cost tables of the other runs keep their columns."""
+def fix_slack_process_costs(v, dt_index: pd.MultiIndex) -> dict[str, pd.DataFrame]:
+    """``{line: frame}`` of the cost lines of the fixes' last-resort slacks (``engine.output._market_report.
+    SLACK_LINES``: ``flow fix slack penalty``, ``reserve fix slack penalty``) by the process whose fix the slack broke:
+    CUR in each step (MW · penalty · Δt · timestep_weight), rows ``dt_index`` (period, time), columns ``process``;
+    only the lines of a run whose realized rolls used such a slack, so the cost tables of the other runs keep their
+    columns."""
     from flextool.engine.output._market_report import SLACK_LINES
 
     rows = getattr(v, "market_fix_slack", None)
     if rows is None or rows.height == 0:
         return {}
-    out: dict[str, pd.Series] = {}
+    out: dict[str, pd.DataFrame] = {}
     for kind, line in SLACK_LINES.items():
         part = rows.filter(pl.col("kind") == kind)
         if part.height == 0:
             continue
-        cost = part.group_by("period", "time").agg(pl.col("cost").sum()).to_pandas().set_index(["period", "time"])
-        out[line] = cost["cost"].reindex(dt_index).fillna(0.0)
+        cost = (part.group_by("period", "time", "process").agg(pl.col("cost").sum()).to_pandas()
+                .pivot_table(index=["period", "time"], columns="process", values="cost", aggfunc="sum"))
+        cost.columns.name = "process"
+        out[line] = cost.reindex(dt_index).fillna(0.0)
     return out
+
+
+def fix_slack_cost_lines(v, dt_index: pd.MultiIndex) -> dict[str, pd.Series]:
+    """``{line: Series}``: :func:`fix_slack_process_costs` summed over the processes."""
+    return {line: frame.sum(axis=1) for line, frame in fix_slack_process_costs(v, dt_index).items()}

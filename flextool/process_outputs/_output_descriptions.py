@@ -17,18 +17,22 @@ OUTPUT_DESCRIPTION: dict[str, str] = {
                             "categories in the period the event happens.",
     "costs_discounted_p_": "Discounted cost by cost category, totalled over all periods of the run.",
     "cost_unit_annualized_d_ec": "Annualized cost of each unit and period by cost category; summed over units, "
-                                 "connections, nodes and storages it gives the system annualized costs.",
+                                 "connections, nodes, storages and groups it gives the system annualized costs.",
     "cost_connection_annualized_d_ec": "Annualized cost of each connection and period by cost category.",
     "cost_node_annualized_d_ec": "Annualized cost of each node and period by cost category: its balance slack "
                                  "penalties.",
     "cost_storage_annualized_d_ec": "Annualized cost of each storage and period by cost category: its "
                                     "investment-type cost lines and fixed costs.",
+    "cost_group_annualized_d_ec": "Annualized cost of each group and period by cost category: its reserve, "
+                                  "inertia, non-synchronous and capacity margin penalties.",
     "cost_unit_discounted_d_ec": "Discounted cost of each unit and period by cost category; summed over units, "
-                                 "connections, nodes and storages it gives the system discounted costs.",
+                                 "connections, nodes, storages and groups it gives the system discounted costs.",
     "cost_connection_discounted_d_ec": "Discounted cost of each connection and period by cost category.",
     "cost_node_discounted_d_ec": "Discounted cost of each node and period by cost category (its balance slack "
                                  "penalties).",
     "cost_storage_discounted_d_ec": "Discounted cost of each storage and period by cost category.",
+    "cost_group_discounted_d_ec": "Discounted cost of each group and period by cost category (its reserve, "
+                                  "inertia, non-synchronous and capacity margin penalties).",
     "discountFactors_d_p": "Operations and investment discount factors of each period (written only in a debug "
                            "run).",
     "entity_annuity_d_p": "Discounted investment cost per MW of the capacity of each unit, connection and storage "
