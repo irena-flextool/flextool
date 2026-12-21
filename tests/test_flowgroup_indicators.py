@@ -329,3 +329,24 @@ def test_backfill_group_process_node_absent_stays_empty() -> None:
     wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
 
     assert len(s.group_process_node) == 0
+
+
+def test_backfill_group_process_from_provider() -> None:
+    """``read_sets`` leaves ``s.group_process`` empty; the backfill fills it from ``input/group__process`` (the
+    units and connections of each group), so the ``group_process`` table is no longer always empty."""
+    wo = importlib.import_module('flextool.process_outputs.write_outputs')
+
+    s = SimpleNamespace(
+        nodeGroupDispatch=pd.Index([], name='group'),
+        nodeGroupIndicators=pd.Index([], name='group'),
+        flowGroupIndicators=pd.Index([], name='group'),
+        group_process=pd.MultiIndex.from_tuples([], names=['group', 'process']),
+        group_process_node=pd.MultiIndex.from_tuples([], names=['group', 'process', 'node']),
+    )
+    gp_frame = pl.DataFrame({'group': ['gA', 'gA', 'gB'], 'process': ['coal_plant', 'west_east', 'wind_plant']})
+    provider = _FakeProvider({'input/group__process': gp_frame})
+
+    wo._backfill_group_indicator_sets(s, output_dir=None, provider=provider)
+
+    assert list(s.group_process.names) == ['group', 'process']
+    assert list(s.group_process) == [('gA', 'coal_plant'), ('gA', 'west_east'), ('gB', 'wind_plant')]

@@ -177,6 +177,8 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
     Provider key ``input/flowGroup__process__node``.  ``read_sets`` leaves it
     empty (no FlexData field carries it), so without this backfill the
     flowGroup indicators sum nothing and emit all-zero rows in production.
+    And ``s.group_process`` (the units and connections of each group, the
+    ``group_process`` table) from ``input/group__process``.
 
     Also backfills the 12 ``nodeGroupDispatch__*`` arc-union MultiIndex
     sets emitted by ``flextool/engine/preprocess/emit/_arc_unions/_node_group_dispatch.py``.
@@ -252,6 +254,15 @@ def _backfill_group_indicator_sets(s, output_dir, *, provider=None):
         gpn.columns = ['group', 'process', 'node']
         s.group_process_node = pd.MultiIndex.from_frame(
             gpn[['group', 'process', 'node']], names=['group', 'process', 'node'])
+
+    # --- group membership of units and connections (group_process) ----------
+    # ``read_sets`` leaves ``s.group_process`` empty (no FlexData field carries it); the Provider key
+    # ``input/group__process`` (group__unit ∪ group__connection) is the membership the input_sets table reports.
+    gp_pl = _provider_get(provider, "input/group__process")
+    if gp_pl is not None and not gp_pl.is_empty() and gp_pl.width >= 2:
+        gp = gp_pl.select(pl.all().cast(pl.Utf8)).to_pandas().iloc[:, :2]
+        gp.columns = ['group', 'process']
+        s.group_process = pd.MultiIndex.from_frame(gp, names=['group', 'process'])
 
     # --- 12 nodeGroupDispatch__* arc-union sets (from solve_data/) -----------
     # Each entry: (attr-on-s, filename, csv→multi-index column map).
