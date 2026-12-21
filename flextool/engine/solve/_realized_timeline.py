@@ -302,7 +302,9 @@ class RealizedTimeline:
         self._warned: set = set()
         #: quantity → scope (None: an unscoped total) → increments in write order
         self._totals: dict[str, dict[object, list[_Increment]]] = {q: {} for q in TOTALS}
-        #: (quantity, scope) → (the number of its increments folded, the fold): a read folds only what came after
+        #: (quantity, scope, whether the read is a sub-solve's) → (the number of its increments folded, the fold): a
+        #: read folds only what came after.  A sub-solve's reads and the reads of every increment (after a write) keep
+        #: separate folds: a realization sibling reads at its parent's start after the parent's write was read.
         self._folds: dict[tuple, tuple[int, dict]] = {}
         #: quantity → keys → ``(seq, cell, value)`` in write order
         self._series: dict[str, dict[tuple, list[tuple[int, Cell, float]]]] = {}
@@ -382,10 +384,11 @@ class RealizedTimeline:
         increments = self._totals[quantity].get(scope, [])
         upto = (len(increments) if solve is None else
                 bisect_left(increments, self._cutoff.get(solve, self._seq), key=_seq_of))
-        done, acc = self._folds.get((quantity, scope), (0, {}))
+        key = (quantity, scope, solve is not None)
+        done, acc = self._folds.get(key, (0, {}))
         if done <= upto:
             _fold_into(spec, acc, (inc.rows for inc in increments[done:upto]))
-            self._folds[(quantity, scope)] = (upto, acc)
+            self._folds[key] = (upto, acc)
         else:   # a reader that started before the last one read: fold its increments anew
             acc = _fold_into(spec, {}, (inc.rows for inc in increments[:upto]))
         return _frame(spec, acc)
