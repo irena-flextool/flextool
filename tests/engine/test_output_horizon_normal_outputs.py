@@ -161,8 +161,13 @@ def _manifest_files(path: Path) -> list[dict]:
 
 
 def _normalised(df: pl.DataFrame, scenario: str) -> pl.DataFrame:
-    return df.rename({c: "S" if c == scenario else c.replace(f"'{scenario}'", "'S'")
-                      for c in df.columns if c == scenario or f"'{scenario}'" in c})
+    """``df`` with the scenario name replaced by ``S``: in the column names of a wide frame and in the ``scenario``
+    column of a long one (``group_process``)."""
+    df = df.rename({c: "S" if c == scenario else c.replace(f"'{scenario}'", "'S'")
+                    for c in df.columns if c == scenario or f"'{scenario}'" in c})
+    if "scenario" in df.columns:
+        df = df.with_columns(pl.col("scenario").replace(scenario, "S"))
+    return df
 
 
 @pytest.mark.parametrize("off,on", [("stoch", "stoch_horizon"), ("recourse", "recourse_horizon"),
