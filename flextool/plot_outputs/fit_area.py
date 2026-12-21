@@ -83,6 +83,42 @@ def _height_model(plan: PlotPlan, file_index: int) -> tuple[float, Callable[[int
     return None
 
 
+def _bar_extents(plan: PlotPlan, file_index: int) -> list[float]:
+    """The bars-only length (:func:`~flextool.plot_outputs.plot_bars.bar_subplot_extents`) of each subplot of file
+    *file_index* of a bar plan, kept in ``plan.bar_extents`` (pages of a plan share it)."""
+    batch = plan.file_batches[file_index]
+    cache = getattr(plan, 'bar_extents', None)
+    if cache is None:
+        cache = {}
+        plan.bar_extents = cache
+    missing = [i for i in batch if i not in cache]
+    if missing:
+        from flextool.plot_outputs.plan._render import bar_value_format, subplot_frames
+        from flextool.plot_outputs.plot_bars import bar_subplot_extents
+
+        cache.update(zip(missing, bar_subplot_extents(
+            subplot_frames(plan, missing), plan.bar_orientation, bar_value_format(plan),
+            plan.grouped_bar_levels, plan.grouped_bar_level_names,
+            plan.expand_axis_levels, plan.expand_axis_level_names, plan.skip_data_with_only_zeroes)))
+    return [cache[i] for i in batch]
+
+
+def _horizontal_bar_page_height(plan: PlotPlan, file_index: int) -> Callable[[list[int], int], float] | None:
+    """For a horizontal-bar file: the figure height of the subplots at positions (in the file's batch) of a page,
+    in the columns that fit; ``None`` for other plans.  Their height is bars times a text-sized slot: nothing
+    shrinks, the rows that do not fit go to pages (:func:`page_to_area`)."""
+    if not (plan.chart_type == 'bar' and plan.layout_type == 'bar' and plan.bar_orientation == 'horizontal'):
+        return None
+    from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_height
+    from flextool.plot_outputs.subplot_helpers import BarLayoutParams
+
+    layout = BarLayoutParams(**plan.layout_params)
+    extents = _bar_extents(plan, file_index)
+    has_xlabel = bool(_file_xlabel(plan, file_index))
+    return lambda positions, n_cols: _horizontal_bar_figure_height(
+        layout, [extents[i] for i in positions], n_cols, has_xlabel)
+
+
 def fit_to_area(
     plan: PlotPlan, file_index: int, max_width_in: float | None, max_height_in: float | None,
 ) -> AreaFit:
@@ -99,10 +135,11 @@ def fit_to_area(
       :data:`MIN_FREE_LENGTH_IN`, until it fits the height (:func:`page_to_area` pages the rows that do not fit
       at that length).  Labels, titles, legends and gaps keep their size.
 
-    Bar plans keep their columns (their files are batched for ``subplots_per_row`` at plan time: no grid row
-    split, the per-column item limit); horizontal bars shrink their bar length to the width and keep their height
-    (bars × a text-sized slot), vertical bars (whose width comes from the number of bars) shrink their value axis to
-    the height.  A size ``None`` (a file written to disk: both ``None``) changes nothing in that direction.
+    A bar figure drops subplot columns the same way (its files are batched for ``subplots_per_row`` at plan time:
+    fewer columns re-flow the same subplots into more rows, which :func:`page_to_area` pages).  Then horizontal bars
+    shrink their bar length to the width and keep their height (bars × a text-sized slot); vertical bars (whose width
+    comes from the number of bars) shrink their value axis to the height.  A size ``None`` (a file written to disk:
+    both ``None``) changes nothing in that direction.
 
     A plan with ``fixed_layout`` keeps its columns (the drawing width still shrinks, then the area scrolls).
     """
@@ -131,18 +168,27 @@ def fit_to_area(
                                       max_width_in)
         columns = n_cols
     elif plan.chart_type == 'bar' and plan.layout_type == 'bar':
-        n_cols = max(min(spr, n_subs), 1)
-        columns = spr
-        if plan.bar_orientation == 'horizontal' and max_width_in is not None:
-            from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_width
-            from flextool.plot_outputs.subplot_helpers import BarLayoutParams
+        from flextool.plot_outputs.plot_bars import _horizontal_bar_figure_width, _vertical_bar_figure_width
+        from flextool.plot_outputs.subplot_helpers import BarLayoutParams
 
-            layout = BarLayoutParams(**plan.layout_params)
-            width_fit = fitted_length(
-                layout.base_bar_length, MIN_DRAWING_WIDTH_IN,
-                lambda b: _horizontal_bar_figure_width(replace(layout, base_bar_length=b), n_cols,
-                                                       plan.legend_position, has_ylabel),
-                max_width_in)
+        layout = BarLayoutParams(**plan.layout_params)
+        n_cols = max(min(spr, n_subs), 1)
+        if plan.bar_orientation == 'horizontal':
+            def bar_width(n: int, length: float) -> float:
+                return _horizontal_bar_figure_width(replace(layout, base_bar_length=length), n,
+                                                    plan.legend_position, has_ylabel)
+        else:
+            def bar_width(n: int, length: float) -> float:
+                return _vertical_bar_figure_width(layout, _bar_extents(plan, file_index), n, plan.legend_position,
+                                                  has_ylabel)
+        if max_width_in is not None:
+            while n_cols > 1 and not getattr(plan, 'fixed_layout', False) and \
+                    bar_width(n_cols, layout.base_bar_length) > max_width_in:
+                n_cols -= 1
+            if plan.bar_orientation == 'horizontal':
+                width_fit = fitted_length(layout.base_bar_length, MIN_DRAWING_WIDTH_IN,
+                                          lambda b: bar_width(n_cols, b), max_width_in)
+        columns = n_cols
     else:
         return AreaFit(spr, None, None)
     height_fit = None
@@ -158,8 +204,9 @@ def fit_to_area(
 def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: float | None) -> PlotPlan:
     """*plan* with each file whose subplot rows do not fit a plot area *max_height_in* inches tall at the shortest
     free length (:data:`MIN_FREE_LENGTH_IN`, or the configured length when shorter) split into pages of as many
-    rows as fit (at least one: a row taller than the area scrolls).  The columns are those that fit
-    *max_width_in* (:func:`fit_to_area`).
+    rows as fit (at least one: a row taller than the area scrolls).  Horizontal-bar rows have no free length: a
+    page takes rows of their own heights (the tallest subplot of the row) while they fit.  The columns are those
+    that fit *max_width_in* (:func:`fit_to_area`).
 
     A plan with ``fixed_layout`` keeps all rows of a file on one page (the free length shrinks to its minimum, then
     the area scrolls).  Returns *plan* itself when nothing is split, else a copy whose ``file_batches`` are the pages (with their
@@ -173,22 +220,29 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
     sources: list[int] = []
     split = False
     for f, batch in enumerate(plan.file_batches):
-        chunk = len(batch)
+        starts = [0]
         model = _height_model(plan, f) if batch else None
+        page_height = _horizontal_bar_page_height(plan, f) if batch else None
+        if model is not None or page_height is not None:
+            n_cols = fit_to_area(plan, f, max_width_in, None).columns
+            n_rows = -(-len(batch) // n_cols)
         if model is not None:
             preferred, height = model
-            n_cols = fit_to_area(plan, f, max_width_in, None).columns if plan.chart_type != 'bar' else (
-                max(min(max(plan.subplots_per_row, 1), len(batch)), 1))
-            n_rows = -(-len(batch) // n_cols)
             shortest = min(preferred, MIN_FREE_LENGTH_IN)
             if n_rows > 1 and height(n_rows, shortest) > max_height_in + 1e-9:
                 rows = next((r for r in range(n_rows - 1, 0, -1) if height(r, shortest) <= max_height_in + 1e-9),
                             1)
-                chunk = rows * n_cols
-                split = True
+                starts = list(range(0, len(batch), rows * n_cols))
+        elif page_height is not None and n_rows > 1:
+            # Rows of their own heights: each page takes rows while they fit (at least one).
+            for row_start in range(n_cols, len(batch), n_cols):
+                rows = list(range(starts[-1], min(row_start + n_cols, len(batch))))
+                if page_height(rows, n_cols) > max_height_in + 1e-9:
+                    starts.append(row_start)
+        split = split or len(starts) > 1
         base = plan.page_offsets[f] if getattr(plan, 'page_offsets', None) else 0
-        for start in range(0, max(len(batch), 1), max(chunk, 1)):
-            pages.append(batch[start:start + chunk])
+        for start, stop in zip(starts, [*starts[1:], len(batch)]):
+            pages.append(batch[start:stop])
             offsets.append(base + start)
             sources.append(f)
     if not split:

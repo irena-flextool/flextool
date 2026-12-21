@@ -133,6 +133,13 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   databases and Excel templates of the workspace ("N imports made", "Initialized …", "Export complete …").  Only
   warnings and errors show; a template or example database rebuilt from an earlier FlexTool's version is a warning
   that names where the old file was kept.  `flextool-update` still lists each file it makes.
+- Vertical bar plots of one subplot (the *Costs* plots, *Node group flows* and others) show their y-axis label.
+  Before, the figure had no room for it and the label was drawn outside the figure, in the result viewer and in
+  the PNG files (these are now 0.65 in wider).
+- Result viewer: bar plots fit the plot area like line plots.  A bar plot wider than the area drops subplot columns
+  first (the same subplots in more rows), and a horizontal-bar plot taller than the area is shown as pages of the
+  subplot rows that fit (File i/N).  Before, bar plots kept their columns and a horizontal scroll bar appeared, and
+  tall horizontal-bar plots scrolled.  PNG files keep the configured columns.
 
 ### Improvements
 - `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no

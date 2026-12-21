@@ -188,6 +188,10 @@ class PlotPlan:
     joined_members: bool = False
     batch_titles: list[str] | None = None
 
+    # The bars-only length of each bar subplot (plot_bars.bar_subplot_extents), by position in
+    # effective_plot_specs, filled on screen by fit_area when a fit needs it (never saved).
+    bar_extents: dict[int, float] | None = field(default=None, repr=False, compare=False)
+
 
 # ---------------------------------------------------------------------------
 #  save / load

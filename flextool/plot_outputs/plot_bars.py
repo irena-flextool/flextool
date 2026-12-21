@@ -389,6 +389,45 @@ def _horizontal_bar_figure_width(
     return total_width
 
 
+def _horizontal_bar_figure_height(layout: BarLayoutParams, extents: list[float], n_cols: int,
+                                  has_xlabel: bool) -> float:
+    """Height in inches of a horizontal-bar figure whose subplots' bars take *extents* (:func:`bar_subplot_extents`)
+    in rows of *n_cols*: per row the tallest subplot with its title, the gaps between rows, the figure title, the
+    bottom pad (and x-label), and the part of the legend that is taller than the shortest subplot."""
+    sizes = [extent + SUBPLOT_VPAD for extent in extents]
+    row_heights = [max(sizes[i:i + n_cols]) for i in range(0, len(sizes), n_cols)]
+    content_height = sum(row_heights) + INTER_ROW_GAP * max(0, len(row_heights) - 1)
+    bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if has_xlabel else 0)
+    total_height = content_height + TITLE_PAD + bottom_pad
+    if layout.legend_height > 0:
+        total_height += max(0, layout.legend_height - min(sizes) + SUBPLOT_VPAD)
+    return total_height
+
+
+def _vertical_bar_row_widths(layout: BarLayoutParams, extents: list[float], n_cols: int,
+                             legend_position) -> list[float]:
+    """Width in inches of each subplot row of a vertical-bar figure (without the left edge pad): per subplot the
+    value-axis labels, its bars (*extents*) and the right pad, the gaps between columns and the legend(s)."""
+    widths = []
+    for start in range(0, len(extents), n_cols):
+        stack = extents[start:start + n_cols]
+        w = sum(layout.value_axis_width + extent + RIGHT_PAD for extent in stack) + INTER_COL_GAP * (len(stack) - 1)
+        if layout.legend_width > 0 and legend_position == 'all' and len(stack) > 1:
+            w += (layout.legend_width + LEGEND_GAP) * len(stack)
+        elif layout.legend_width > 0:
+            w += layout.legend_width + LEGEND_GAP
+        widths.append(w)
+    return widths
+
+
+def _vertical_bar_figure_width(layout: BarLayoutParams, extents: list[float], n_cols: int, legend_position,
+                               has_ylabel: bool) -> float:
+    """Width in inches of a vertical-bar figure whose subplots' bars take *extents* (:func:`bar_subplot_extents`)
+    in rows of *n_cols*: the widest row and the left edge pad (with the y-label)."""
+    return max(_vertical_bar_row_widths(layout, extents, n_cols, legend_position)) + LEFT_PAD + (
+        YLABEL_WIDTH if has_ylabel else 0)
+
+
 def _vertical_bar_figure_height(layout: BarLayoutParams, n_rows: int, has_xlabel: bool) -> float:
     """Height in inches of a vertical-bar figure with *n_rows* subplot rows: per row the subplot title, the value
     axis (``base_bar_length``) and the rotated category labels, the gaps between rows, the figure title, the bottom
@@ -400,6 +439,165 @@ def _vertical_bar_figure_height(layout: BarLayoutParams, n_rows: int, has_xlabel
     if layout.legend_height > 0:
         total_height += max(0, layout.legend_height - layout.base_bar_length)
     return total_height
+
+
+def _bar_slot_floor(bar_orientation: str, value_fmt) -> float:
+    """The smallest slot of one bar label.
+
+    Per-position bar height: when grouped bars exceed 3, scale up the slot so each individual bar stays at least
+    1/3 of font height (~10pt).  The slot stays at the BAR_HEIGHT baseline whenever the bars + gaps fit; grows once
+    they don't.  Value labels sit at the bar tip; with one bar per label they are separated from their neighbours
+    by the slot height, not by bar thickness: the floor is raised to fit one label line so the labels clear each
+    other, while the bar stays thin (see :func:`_slot_height`'s n == 1 branch and _plot_simple_bars).  Grouped bars
+    (many labels per slot) instead rely on the thickness multiplier applied to their bar thickness.
+    """
+    slot_floor = BAR_HEIGHT * (
+        VERTICAL_SLOT_FLOOR_MULT if bar_orientation == 'vertical'
+        else HORIZONTAL_SLOT_FLOOR_MULT
+    )
+    if value_fmt:
+        slot_floor = max(slot_floor, VALUE_LABEL_SLOT_FLOOR)
+    return slot_floor
+
+
+def _bar_thickness_mult(value_fmt) -> float:
+    """When value labels are on, thicken GROUPED bars (and grow their slot to match) so each bar's label gains
+    separation — only grouped bars pack several labels into one slot.  Single bars per label keep the thin
+    thickness and get their label room from VALUE_LABEL_SLOT_FLOOR instead (fattening a lone bar would just bloat
+    it)."""
+    return VALUE_LABEL_BAR_THICKNESS_MULT if value_fmt else 1.0
+
+
+def _slot_height(n: int, slot_floor: float, thickness_mult: float) -> float:
+    """Bar slot height for n grouped bars at one label."""
+    if n <= 0:
+        return slot_floor
+    if n == 1:
+        # One bar per label: keep the bar thin even when value labels are
+        # on. Their room comes from the (value-label-aware) slot_floor, not
+        # from fattening the bar.  At least the gap between groups to its neighbours.
+        return max(slot_floor, SOLO_BAR_THICKNESS + GROUP_GAP)
+    # The group's bars with their gaps, and the (larger) gap between groups.
+    bar_t = REFERENCE_BAR_THICKNESS * thickness_mult
+    needed = n * bar_t + (n - 1) * BAR_GAP + GROUP_GAP
+    return max(slot_floor, needed)
+
+
+def _count_grouped_bars(df_check: pd.DataFrame, grouped_bar_levels, grouped_bar_level_names) -> int:
+    """Count grouped bar members in a DataFrame."""
+    if not grouped_bar_levels:
+        return 1
+    if isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_level_names:
+        if len(grouped_bar_level_names) == 1:
+            return len(df_check.columns.get_level_values(
+                grouped_bar_level_names[0]).unique())
+        gf = df_check.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
+        return len(gf)
+    elif not isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_levels:
+        return len(df_check.columns.unique())
+    return 1
+
+
+def _bar_subplot_extent(
+    df_sub_raw: pd.DataFrame, slot_height, grouped_bar_levels, grouped_bar_level_names,
+    expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes: bool,
+) -> float:
+    """Return bars_only_h for one subplot, applying pruning (*slot_height*: n grouped bars -> slot height)."""
+    df_s = df_sub_raw
+    if skip_data_with_only_zeroes:
+        df_s = df_s.loc[:, (df_s.abs() > 0).any(axis=0)]
+        df_s = df_s.loc[(df_s.abs() > 0).any(axis=1)]
+    if df_s.empty:
+        return BAR_HEIGHT  # minimum
+
+    def _sum_row_heights(df_data: pd.DataFrame, n_global: int) -> float:
+        """Sum per-row slot heights. Must match the render pass exactly.
+
+        * Simple bars (no ``grouped_bar_levels``): every kept (non-empty)
+          row gets ``slot_height(1)``; fully-empty rows
+          (under pruning) contribute nothing (they are not drawn).
+        * Grouped bars: every non-empty row reserves a slot for the
+          GLOBAL grouped count ``n_global`` (the same count
+          ``_plot_grouped_bars`` uses to position bars), so the slot is
+          consistent with what is drawn. Fully-empty rows fall back to
+          ``BAR_HEIGHT`` only if they are counted as rows; under pruning
+          they are removed and contribute nothing.
+        """
+        if df_data.empty:
+            return 0.0
+
+        # Boolean mask: True where |v| > 0 (row has any non-zero; noise is exactly 0 in the results).
+        row_has_data = (df_data.abs() > 0).any(axis=1)
+
+        # --- Case A: simple bars ---------------------------------------
+        if not grouped_bar_levels:
+            if skip_data_with_only_zeroes:
+                n_non_zero_rows = int(row_has_data.sum())
+            else:
+                n_non_zero_rows = len(df_data.index)
+            return n_non_zero_rows * slot_height(1)
+
+        # --- Case B: grouped bars --------------------------------------
+        # Every non-empty row reserves the GLOBAL-count slot; this is the
+        # render pass's behaviour (_row_height returns the global slot for
+        # any row with at least one non-zero bar).
+        slot_global = slot_height(n_global)
+        if skip_data_with_only_zeroes:
+            n_non_empty = int(row_has_data.sum())
+            return n_non_empty * slot_global
+        return len(df_data.index) * slot_global
+
+    # GLOBAL grouped count for this subplot — the same count
+    # _plot_grouped_bars uses (len(grouped_bars) over the full subplot
+    # columns). Every non-empty row reserves a slot for this count, so the
+    # estimation total matches the render pass's per-row slot sum.
+    n_global = _count_grouped_bars(df_s, grouped_bar_levels, grouped_bar_level_names) if grouped_bar_levels else 1
+
+    if not expand_axis_levels:
+        return max(_sum_row_heights(df_s, n_global), BAR_HEIGHT)
+
+    # Per expand group: extract slice, sum per-row heights
+    total_h = 0.0
+    if len(expand_axis_level_names) == 1:
+        groups_est = df_s.columns.get_level_values(expand_axis_level_names[0]).unique()
+    elif isinstance(df_s.columns, pd.MultiIndex):
+        gf = df_s.columns.to_frame()[expand_axis_level_names].drop_duplicates()
+        groups_est = [tuple(r) for r in gf.values]
+    else:
+        groups_est = [df_s.columns[0]] if len(df_s.columns) else []
+
+    for grp in groups_est:
+        try:
+            if not isinstance(df_s.columns, pd.MultiIndex):
+                df_g = df_s[[grp]] if grp in df_s.columns else None
+            elif len(expand_axis_level_names) == 1:
+                df_g = df_s.xs(grp, level=expand_axis_level_names[0], axis=1)
+            else:
+                df_g = df_s.xs(grp, level=expand_axis_level_names, axis=1)
+        except KeyError:
+            continue
+        if df_g is None:
+            continue
+        if isinstance(df_g, pd.Series):
+            df_g = df_g.to_frame()
+        total_h += _sum_row_heights(df_g, n_global)
+    return max(total_h, BAR_HEIGHT)
+
+
+def bar_subplot_extents(
+    effective_plots, bar_orientation: str, value_fmt,
+    grouped_bar_levels, grouped_bar_level_names,
+    expand_axis_levels, expand_axis_level_names,
+    skip_data_with_only_zeroes: bool,
+) -> list[float]:
+    """The length in inches the bars of each subplot of *effective_plots* take along the category axis (a
+    horizontal-bar subplot's height, a vertical-bar subplot's width; ``bars_only_h`` of :func:`_build_bar_figure`)."""
+    slot_floor = _bar_slot_floor(bar_orientation, value_fmt)
+    thickness_mult = _bar_thickness_mult(value_fmt)
+    return [_bar_subplot_extent(df_sub, lambda n: _slot_height(n, slot_floor, thickness_mult),
+                                grouped_bar_levels, grouped_bar_level_names,
+                                expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes)
+            for _, df_sub in effective_plots]
 
 
 def _build_bar_figure(
@@ -428,157 +626,26 @@ def _build_bar_figure(
     n_subs = len(effective_plots)
     n_rows, n_cols = _calculate_grid_layout(n_subs, subplots_per_row)
 
-    # When value labels are on, thicken GROUPED bars (and grow their slot to
-    # match) so each bar's label gains separation — only grouped bars pack
-    # several labels into one slot. Single bars per label keep the thin
-    # thickness and get their label room from VALUE_LABEL_SLOT_FLOOR instead
-    # (fattening a lone bar would just bloat it). thickness_mult is captured by
-    # the closures below and passed to the draw functions, so the estimation
-    # and render passes stay consistent. value_fmt is in scope here (it is also
-    # used to draw the labels further down).
-    thickness_mult = VALUE_LABEL_BAR_THICKNESS_MULT if value_fmt else 1.0
-
-    # Per-position bar height: when grouped bars exceed 3, scale up the slot
-    # so each individual bar stays at least 1/3 of font height (~10pt).
-    # Slot height for a label row containing n bars at the FIXED bar
-    # thickness (REFERENCE_BAR_THICKNESS for n>1, SOLO_BAR_THICKNESS for
-    # n==1). Slot stays at the BAR_HEIGHT baseline whenever the bars +
-    # gaps fit; grows once they don't.
-    slot_floor = BAR_HEIGHT * (
-        VERTICAL_SLOT_FLOOR_MULT if bar_orientation == 'vertical'
-        else HORIZONTAL_SLOT_FLOOR_MULT
-    )
-    # Value labels sit at the bar tip; with one bar per label they are
-    # separated from their neighbours by the slot height, not by bar thickness.
-    # Raise the floor to fit one label line so the labels clear each other,
-    # while the bar stays thin (see _slot_height_for_n_grouped's n==1 branch
-    # and _plot_simple_bars). Grouped bars (many labels per slot) instead rely
-    # on thickness_mult, applied to their bar thickness below.
-    if value_fmt:
-        slot_floor = max(slot_floor, VALUE_LABEL_SLOT_FLOOR)
+    # thickness_mult is passed to the draw functions, so the estimation and render passes stay consistent.
+    thickness_mult = _bar_thickness_mult(value_fmt)
+    slot_floor = _bar_slot_floor(bar_orientation, value_fmt)
 
     def _slot_height_for_n_grouped(n: int) -> float:
-        """Bar slot height for n grouped bars at one label."""
-        if n <= 0:
-            return slot_floor
-        if n == 1:
-            # One bar per label: keep the bar thin even when value labels are
-            # on. Their room comes from the (value-label-aware) slot_floor, not
-            # from fattening the bar.  At least the gap between groups to its neighbours.
-            return max(slot_floor, SOLO_BAR_THICKNESS + GROUP_GAP)
-        # The group's bars with their gaps, and the (larger) gap between groups.
-        bar_t = REFERENCE_BAR_THICKNESS * thickness_mult
-        needed = n * bar_t + (n - 1) * BAR_GAP + GROUP_GAP
-        return max(slot_floor, needed)
+        return _slot_height(n, slot_floor, thickness_mult)
 
     def _count_grouped(df_check: pd.DataFrame) -> int:
-        """Count grouped bar members in a DataFrame."""
-        if not grouped_bar_levels:
-            return 1
-        if isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_level_names:
-            if len(grouped_bar_level_names) == 1:
-                return len(df_check.columns.get_level_values(
-                    grouped_bar_level_names[0]).unique())
-            gf = df_check.columns.to_frame()[grouped_bar_level_names].drop_duplicates()
-            return len(gf)
-        elif not isinstance(df_check.columns, pd.MultiIndex) and grouped_bar_levels:
-            return len(df_check.columns.unique())
-        return 1
+        return _count_grouped_bars(df_check, grouped_bar_levels, grouped_bar_level_names)
 
     # Add extra bottom space when xlabel is present
     bottom_pad = BOTTOM_PAD + (XLABEL_HEIGHT if xlabel else 0)
     left_edge_pad = LEFT_PAD + (YLABEL_WIDTH if ylabel else 0)
 
-    # ── Height estimation pass ────────────────────────────────────
-    # Compute accurate bars_only_h per subplot (with pruning) so the
-    # figure is sized correctly. Pruning is cheap (column/row masks)
-    # and will be re-done in the render pass — no data is stored.
-    def _estimate_subplot_height(df_sub_raw: pd.DataFrame) -> float:
-        """Return bars_only_h for one subplot, applying pruning."""
-        df_s = df_sub_raw
-        if skip_data_with_only_zeroes:
-            df_s = df_s.loc[:, (df_s.abs() > 0).any(axis=0)]
-            df_s = df_s.loc[(df_s.abs() > 0).any(axis=1)]
-        if df_s.empty:
-            return BAR_HEIGHT  # minimum
-
-        def _sum_row_heights(df_data: pd.DataFrame, n_global: int) -> float:
-            """Sum per-row slot heights. Must match the render pass exactly.
-
-            * Simple bars (no ``grouped_bar_levels``): every kept (non-empty)
-              row gets ``_slot_height_for_n_grouped(1)``; fully-empty rows
-              (under pruning) contribute nothing (they are not drawn).
-            * Grouped bars: every non-empty row reserves a slot for the
-              GLOBAL grouped count ``n_global`` (the same count
-              ``_plot_grouped_bars`` uses to position bars), so the slot is
-              consistent with what is drawn. Fully-empty rows fall back to
-              ``BAR_HEIGHT`` only if they are counted as rows; under pruning
-              they are removed and contribute nothing.
-            """
-            if df_data.empty:
-                return 0.0
-
-            # Boolean mask: True where |v| > 0 (row has any non-zero; noise is exactly 0 in the results).
-            row_has_data = (df_data.abs() > 0).any(axis=1)
-
-            # --- Case A: simple bars ---------------------------------------
-            if not grouped_bar_levels:
-                if skip_data_with_only_zeroes:
-                    n_non_zero_rows = int(row_has_data.sum())
-                else:
-                    n_non_zero_rows = len(df_data.index)
-                return n_non_zero_rows * _slot_height_for_n_grouped(1)
-
-            # --- Case B: grouped bars --------------------------------------
-            # Every non-empty row reserves the GLOBAL-count slot; this is the
-            # render pass's behaviour (_row_height returns the global slot for
-            # any row with at least one non-zero bar).
-            slot_global = _slot_height_for_n_grouped(n_global)
-            if skip_data_with_only_zeroes:
-                n_non_empty = int(row_has_data.sum())
-                return n_non_empty * slot_global
-            return len(df_data.index) * slot_global
-
-        # GLOBAL grouped count for this subplot — the same count
-        # _plot_grouped_bars uses (len(grouped_bars) over the full subplot
-        # columns). Every non-empty row reserves a slot for this count, so the
-        # estimation total matches the render pass's per-row slot sum.
-        n_global = _count_grouped(df_s) if grouped_bar_levels else 1
-
-        if not expand_axis_levels:
-            return max(_sum_row_heights(df_s, n_global), BAR_HEIGHT)
-
-        # Per expand group: extract slice, sum per-row heights
-        total_h = 0.0
-        if len(expand_axis_level_names) == 1:
-            groups_est = df_s.columns.get_level_values(expand_axis_level_names[0]).unique()
-        elif isinstance(df_s.columns, pd.MultiIndex):
-            gf = df_s.columns.to_frame()[expand_axis_level_names].drop_duplicates()
-            groups_est = [tuple(r) for r in gf.values]
-        else:
-            groups_est = [df_s.columns[0]] if len(df_s.columns) else []
-
-        for grp in groups_est:
-            try:
-                if not isinstance(df_s.columns, pd.MultiIndex):
-                    df_g = df_s[[grp]] if grp in df_s.columns else None
-                elif len(expand_axis_level_names) == 1:
-                    df_g = df_s.xs(grp, level=expand_axis_level_names[0], axis=1)
-                else:
-                    df_g = df_s.xs(grp, level=expand_axis_level_names, axis=1)
-            except KeyError:
-                continue
-            if df_g is None:
-                continue
-            if isinstance(df_g, pd.Series):
-                df_g = df_g.to_frame()
-            total_h += _sum_row_heights(df_g, n_global)
-        return max(total_h, BAR_HEIGHT)
-
-    subplot_sizes: list[float] = [
-        _estimate_subplot_height(df_sub_raw) + SUBPLOT_VPAD
-        for _, df_sub_raw in effective_plots
-    ]
+    # Height estimation pass: the bars-only length of every subplot (with pruning) so the figure is sized
+    # correctly.  Pruning is cheap (column/row masks) and is re-done in the render pass.
+    extents = bar_subplot_extents(effective_plots, bar_orientation, value_fmt,
+                                  grouped_bar_levels, grouped_bar_level_names,
+                                  expand_axis_levels, expand_axis_level_names, skip_data_with_only_zeroes)
+    subplot_sizes: list[float] = [extent + SUBPLOT_VPAD for extent in extents]
 
     # Create figure and axes using layout-derived margins
     if n_subs == 1:
@@ -603,14 +670,7 @@ def _build_bar_figure(
             row_heights: list[float] = [
                 max(h for _, h in row) if row else 0.0 for row in row_data
             ]
-
-            content_height = sum(row_heights) + INTER_ROW_GAP * max(0, n_rows - 1)
-            total_height = content_height + TITLE_PAD + bottom_pad
-            # Add legend height excess
-            if layout and layout.legend_height > 0:
-                min_axes_h = min(subplot_sizes)  # smallest subplot
-                legend_excess = max(0, layout.legend_height - min_axes_h + SUBPLOT_VPAD)
-                total_height += legend_excess
+            total_height = _horizontal_bar_figure_height(layout, extents, n_cols, bool(xlabel))
             total_width = _horizontal_bar_figure_width(layout, n_cols, legend_position, bool(ylabel))
 
             fig = Figure(figsize=(total_width, total_height))
@@ -635,10 +695,7 @@ def _build_bar_figure(
             # --- Vertical bars: width varies per subplot, height uniform ---
             # For vertical: x-axis = bar labels (rotated), y-axis = values
             # Each subplot cell: value_axis_labels + bars + right_pad
-            vert_subplot_widths = [
-                layout.value_axis_width + (ss - SUBPLOT_VPAD) + RIGHT_PAD
-                for ss in subplot_sizes
-            ]
+            vert_subplot_widths = [layout.value_axis_width + extent + RIGHT_PAD for extent in extents]
             cell_height = layout.base_bar_length + layout.total_label_width + SUBPLOT_VPAD
 
             row_stacks: list[list[tuple[int, float]]] = [[] for _ in range(n_rows)]
@@ -646,20 +703,7 @@ def _build_bar_figure(
                 r = i // n_cols
                 row_stacks[r].append((i, vert_subplot_widths[i]))
 
-            row_total_widths: list[float] = []
-            for stack in row_stacks:
-                if stack:
-                    w = sum(s for _, s in stack) + INTER_COL_GAP * (len(stack) - 1)
-                    if layout.legend_width > 0 and legend_position == 'all' and len(stack) > 1:
-                        w += (layout.legend_width + LEGEND_GAP) * len(stack)
-                    elif layout.legend_width > 0:
-                        w += layout.legend_width + LEGEND_GAP
-                else:
-                    w = 0.0
-                row_total_widths.append(w)
-
-            total_width = max(row_total_widths) if row_total_widths else 1.0
-            total_width += left_edge_pad
+            total_width = _vertical_bar_figure_width(layout, extents, n_cols, legend_position, bool(ylabel))
             total_height = _vertical_bar_figure_height(layout, n_rows, bool(xlabel))
 
             fig = Figure(figsize=(total_width, total_height))
@@ -848,14 +892,12 @@ def _build_bar_figure(
                     bars_only_h / fig_h,
                 ])
             else:  # vertical
-                fig_w = layout.value_axis_width + bars_only_h + RIGHT_PAD
-                if layout.legend_width > 0:
-                    fig_w += layout.legend_width + LEGEND_GAP
+                fig_w = _vertical_bar_figure_width(layout, [bars_only_h], 1, legend_position, bool(ylabel))
                 fig_h = _vertical_bar_figure_height(layout, 1, bool(xlabel))
                 legend_excess = max(0.0, layout.legend_height - layout.base_bar_length)
                 fig = Figure(figsize=(fig_w, fig_h))
                 ax = fig.add_axes([
-                    layout.value_axis_width / fig_w,
+                    (left_edge_pad + layout.value_axis_width) / fig_w,
                     (bottom_pad + layout.total_label_width + legend_excess) / fig_h,
                     bars_only_h / fig_w,
                     layout.base_bar_length / fig_h,

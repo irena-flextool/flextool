@@ -108,4 +108,5 @@ def join_member_plans(plans: list[PlotPlan]) -> PlotPlan:
         subplot_y_ranges=ranges if len(ranges) == len(specs) else [],
         joined_members=True,
         batch_titles=titles,
+        bar_extents=None,
     )
