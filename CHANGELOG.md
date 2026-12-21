@@ -75,6 +75,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   extension in service).  Before, the per-period retirement limits applied only when the group's method also
   allowed investing and a member could invest, and the cumulative limits only in periods with a member's investment
   in service, so a retire-only group retired past its limits without a warning.
+- A group's `cumulative_max_capacity` period map needs a value only for the investment periods of the solve; a later
+  period without a value has no limit, as for `cumulative_min_capacity`.  Before, the run stopped when the map left
+  out a later period in which an investment was still in service or a retirement still counted.  A later period
+  with a value is still limited.
 - `reserve_duration` also applies to a unit with several inputs or outputs that draws on (upward reserve) or charges
   (downward reserve) a storage node: the store must hold the energy for the committed reserve, the whole change of
   the unit's input (output) counted on the storage node and scaled by the ratio of the two flows'

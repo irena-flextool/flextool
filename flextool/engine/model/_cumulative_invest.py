@@ -790,39 +790,32 @@ def _eq_group_invest_cumulative(b: _Build) -> None:
     #   has no row (the row would be a constant).
     # Keeps the capacity of a group in a period (existing + invested and still alive − every
     # retirement up to and including d) within its cumulative limits (schema
-    # "[MW or MWh]"); processes and storage nodes share one row.  Max rows: groups that author
-    # the cap at all (any period), restricted to periods the group actually has a candidate
-    # (g, d) row for; FA-12 (check_max_cap) then catches a period that same group's own map
-    # leaves out — mirrors the entity-level cumulative row (previously this
-    # family had no FA-12 check at all, unlike the entity-level row).  Min rows: the periods
-    # with a value other than 0 (a min of 0 is no floor).  A period map that leaves out an
-    # investment period of the solve cannot reach here: pass 1b refuses it
-    # (``require_period_coverage``).  Capacity invested by earlier solves of a chain is not
-    # counted (pre-existing, separate item).
+    # "[MW or MWh]"); processes and storage nodes share one row.  "A cap value": a period map
+    # must cover the investment periods of the solve (pass 1b refuses it otherwise,
+    # ``require_period_coverage``); a later period it leaves out has no row, no limit there
+    # (a limit the user did not give could make the model infeasible against a period-based
+    # existing).  A min of 0 has no row (no floor; the reader drops it).  Capacity invested by
+    # earlier solves of a chain is not counted (pre-existing, separate item).
     # Capacity in service: invested[e,d], retired[e,d] (and prebuilt[e,d]) of _capacity, the retirements of
     # existing capacity counting until its end of life (none for reinvest_automatic).
-    for name, sense, cap, param_name in (
-        ("maxInvestGroup_entity_cumulative", "<=", d.pd_group_cumulative_max_capacity,
-         "cumulative_max_capacity"),
-        ("minInvestGroup_entity_cumulative", ">=", d.pd_group_cumulative_min_capacity, None),
+    for name, sense, cap in (
+        ("maxInvestGroup_entity_cumulative", "<=", d.pd_group_cumulative_max_capacity),
+        ("minInvestGroup_entity_cumulative", ">=", d.pd_group_cumulative_min_capacity),
     ):
         if cap is None:
             continue
         cap_frame, over = align_join_dtypes(cap.frame, base_over, ("g",))
+        # The periods with a value: an investment period always has one (pass 1b, ``require_period_coverage``); a
+        # later period without one has no row (no limit there).
+        over = over.join(cap_frame.select("g", "d").unique(), on=["g", "d"], how="semi")
+        if over.height == 0:
+            continue
         if sense == "<=":
-            over = over.join(cap_frame.select("g").unique(), on="g", how="semi")
-            if over.height == 0:
-                continue
-            check_max_cap(over, cap_frame, "g", param_name=param_name)
             # A period with cumulative_max_capacity = inf has no row (no limit there).
             over = without_no_limit_rows(over, cap, "upper")
             if over.height == 0:
                 continue
             cap = drop_no_limit_rows(cap, "upper")
-        else:
-            over = over.join(cap_frame.select("g", "d").unique(), on=["g", "d"], how="semi")
-            if over.height == 0:
-                continue
         lhs: dict = {}
         for key, var, divest, axis in (("invest_p", b.v_invest_p, b.v_divest_p, "p"),
                                         ("invest_n", b.v_invest_n, b.v_divest_n, "n")):

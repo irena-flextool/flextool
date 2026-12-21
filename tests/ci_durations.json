@@ -729,6 +729,7 @@
  "tests/model/test_flatten_storages.py": 383.8,
  "tests/model/test_flowgroup_fees.py": 200.0,
  "tests/model/test_flowgroup_storage.py": 40.0,
+ "tests/model/test_group_cumulative_periods.py": 30.0,
  "tests/model/test_group_limit_gating.py": 180.1,
  "tests/model/test_group_retire_domains.py": 120.0,
  "tests/model/test_howto_csp.py": 20.1,
