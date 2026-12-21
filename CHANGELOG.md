@@ -8,169 +8,72 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 (where they are the shipped text) to state the DC power-flow input checks below.
 
 ### Behaviour changes — read before upgrading
-- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with `--save-memory`
-  in a separate HiGHS process.  Before, it always ran in a separate HiGHS process, whose start-up took longer than
-  the solve on small models.  A HiGHS final solve that the operating system stops for lack of memory now stops the
-  run (it was a failed final solve, warning W-0572): if the whole model is close to the memory available, use
-  `--save-memory`.  Results can differ in the last digits (the solver reads the model from memory, not from a file).
-- `use_reference_price` on a `*_blended_weights` storage in a solve with representative periods values the stored
-  level at the end of the storage's base-period chain (a `bind_forward_only_blended_weights` storage), per MWh as
-  without representative periods, as `use_reference_value` does, and no level for a storage whose chain closes on
-  itself (`bind_within_solve_blended_weights`, `bind_within_period_blended_weights`).  Before, it valued a state
-  inside the last representative block, whose offset the solve chooses freely: the solve collected the price for a full
-  store whatever it held at the end, and the chronological end level had no value.  The same holds for a
-  `fix_price` storage price handed to such a solve.
 - `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
-- Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  A unit
-  or connection that no region group lists (listing is optional) is in the region of its nodes; before, it was copied
-  into every region, so a forced flow (a `fixed` profile, a must-run) was paid once per region: the bounds, the gap,
-  the objective written with `--benders-final-solve off` were too high, and W-0572 fired.  A reserve requirement of a
-  group whose nodes are in one region is met in that region; before, any reserve stopped a Benders run with an internal error.  A user
-  constraint is in the region of its terms; before, one over flows of one region stopped the run with "User
-  constraints without any variable … cannot hold" from another region.
-- Benders decomposition: a CO2 cap, a reserve requirement, a flowGroup flow limit or a commodity price ladder over
-  members of more than one region is an error, named with its members per region, before any solve.  Before, each
-  region held the whole cap, requirement, limit or tier quantities over its own members: a CO2 cap over plants of
-  three regions that draw from one commodity node allowed three times the cap, and an investment plan built on that
-  cost 3.2 times the optimum in the final solve.  A unit or connection with no node in a region or in the master
-  (only commodity nodes) is an error too; before, it was copied into every region.  A user constraint with flow,
-  capacity or online terms in more than one region now holds: the Benders master holds the units and connections of
-  its terms whole, and the constraint, and each region sees their flows at its nodes as imports and exports fixed by
-  the master (a constraint per time step ties every step's flows to the master and can need many iterations: the
-  user constraint documentation recommends a period total or one constraint per region).  Before,
-  each region held its part of the sum against the whole constant, a relaxation (a `less_than` over two regions gave
-  a bound below half the optimum).  A user constraint with a node term (storage state, node capacity) in a region and
-  another term elsewhere is an error.  The investment of a connection between regions is in the master only; before,
-  each region it touches held a copy, and a minimum investment on it stopped the run with a region subproblem that
-  was not optimal.
-- A storage that had `invest_forced` (see the data version 89 note above) now builds that capacity when its
-  `invest_method` has period limits, and `invest_forced` 0 forbids investment in the period.  Before, the value had
-  no effect.
-- Time step and period names no longer need to sort as text in time order.  FlexTool takes the order of the
-  timeline for steps and the order of the solve for periods everywhere it looked for a first, last or next step
-  or period.  Before, step names without leading zeros (`t1` … `t48`, where `t10` sorts before `t9`) stopped every
-  solve with 11 or more steps with a false "steps that are not consecutive" error (and a timeset block could
-  cover the wrong steps), and period names like `p2` / `p10` or `winter` / `spring` tied a `bind_forward_only`
-  storage cyclically at the wrong first step, stopped `reinvest_automatic` investment runs with "the replacement
-  generations … do not cover the periods", and counted the years of `years_represented` in the wrong order.
-  The same holds for the storage rows and the values one solve hands to the next: the first step a stochastic
-  storage's forecasts are tied at, the level a cyclic storage scope or a representative-period storage chain
-  starts from and ends at (base periods are ordered by their start step on the timeline), the step a nested
-  solve's CO2 plan and a rolling solve's price ladder count hours up to, and which forecast the non-anticipativity
-  rows (units online, flows, reserves, storage use, investments) and a stochastic storage's equal-start and
-  equal-end rows tie the other forecasts to: now the first forecast in `stochastic_branches` order (the same
-  model, written against another forecast).  Error and warning messages name the first period or step
-  in time, not by name.  Models whose names sort in time order (such as `t0001` and `p2020`) solve the same LP as
-  before.
-  The result tables follow the same order: their period rows (and the steps of the time-step tables) come in the
-  order of the run, not by name, and a capacity that leaves service between two periods is reported as end of life
-  in the right period (with `p5` / `p10` it was missing from the retirement tables).
-- The results database names a two-way connection with its nodes in the input's order, `(west_east, west, east)`,
-  so `flow_to_first_node_t` is the flow to the first node of the input.  Before, it took the nodes in alphabetical
-  order (`(west_east, east, west)` with the values of the input's orientation).  The CSV and parquet results were
-  right.
-- A group whose members can only retire now gets its group limits.  `retire_max_period` / `retire_min_period` of a
-  group with a *retire …_period* `invest_method` and `cumulative_max_capacity` / `cumulative_min_capacity` of a
-  `cumulative_limits` group apply in every period where a member can retire (or has an investment or a life
-  extension in service).  Before, the per-period retirement limits applied only when the group's method also
-  allowed investing and a member could invest, and the cumulative limits only in periods with a member's investment
-  in service, so a retire-only group retired past its limits without a warning.
-- A group's `cumulative_max_capacity` period map needs a value only for the investment periods of the solve; a later
-  period without a value has no limit, as for `cumulative_min_capacity`.  Before, the run stopped when the map left
-  out a later period in which an investment was still in service or a retirement still counted.  A later period
-  with a value is still limited.
-- `reserve_duration` also applies to a unit with several inputs or outputs that draws on (upward reserve) or charges
-  (downward reserve) a storage node: the store must hold the energy for the committed reserve, the whole change of
-  the unit's input (output) counted on the storage node and scaled by the ratio of the two flows'
-  `conversion_flow_coeff`.  Before, such a unit could commit its full reserve from an empty store.
-- DC power flow: groups of `dc_power_flow_with_angles` that share a node are one network with one reference node
-  (the `reference_node` of a group in it, else the node with the largest existing capacity, then the first by
-  name).  Before, each group fixed the angle of its own reference node, so the lines between two references carried
-  nothing (demand went to slack).  Two groups naming different reference nodes in one network stop the run; a part
-  of a group not connected to its `reference_node` gets a reference of its own (its angles were free before).
-- These inputs now stop the run with an error that names them (before, they changed the results without a word):
-  a line of a DC power-flow group with no `reactance` or one not above 0 (its flow was held at 0; warning W-0404 is
-  retired); a `min_load_efficiency` unit without online variables (no `startup_method` and no
-  `minimum_time_method`; the unit was left out of the model); a `reinvest_automatic` replacement whose
-  `lifetime_technical` period map has no value for the period it comes online in (it was free and never ended); a
-  period map key that is no period on `construction_lead_time` (unit, connection, storage) and on the storage's
-  `fixed_cost_energy` and `storage_state_reference_price` (the period took the default); a line in several DC
-  power-flow groups with different `base_MVA` (the last group's value was taken); a constant existing capacity
-  whose `lifetime_technical` period map has no value for the first period of the run (a bounded `lifetime_method`
-  took it out of service at once, `reinvest_automatic` kept it to the end of the run without a price), and the same
-  for a period map of `existing` with `no_reinvestment` (its investment window ended at the run start).
-- Names the model cannot carry stop the run when it reads its input, all named in one message: an entity name with
-  a comma or starting or ending with `'` (its results were lost or renamed when read back from the solver), and a
-  solve name that cannot be part of a file name on every system (`/`, `\`, `< > : " | ? *`, a control character, a
-  trailing dot or space, a device name such as `CON`) or that ends with `_roll_<number>` (the names of the rolls of a
-  rolling solve; such a solve was read as a roll of another one).  The same holds for period names (a comma or an
-  edge `'`; also `/`, `\`, `< > : " | ? *`, a control character or an ending `_roll_<number>`, as a period ends the
-  name of a nested solve) and time step names (a comma or an edge `'`).  A display name in the `rename` section of the
-  output settings that cannot be a file name and an Excel sheet name (the same characters, and `[ ]`) stops the run
-  before the solve when CSV or Excel results are written; before, `node/balance` stopped the writing of the results
-  after the solve.
-- `--user-bound-scale N` / `FLEXTOOL_USER_BOUND_SCALE` reaches HiGHS one way: as an option of the run, above
-  `user_bound_scale` in `highs.opt` and in `solver_arguments`, with every `--scaling` mode.  A value outside
-  [-10, 0] is clamped with a warning naming both values; `0` pins 0 (no bound scaling).  Before, a second path gave
-  the autoscaler the unclamped value: `6` reached HiGHS as 6 and `0` let the autoscaler choose, a `highs.opt` value
-  won over the flag, and with `--scaling off` or `solver_only` a value outside [-10, 0] was clamped silently.  The
-  value now also applies to the Benders master problem, as to every HiGHS solve of the run.
-- A failure while writing the results of a solve stops the run with the error.  Before, it was logged and the run
-  went on: a result table or a solve's steps could be missing (or read as 0 in the combined tables), the Benders
-  investment results or the solve order of the rolls could be lost, and the run still ended without an error.  The
-  same holds for a failed unscaling of an autoscaled solution (the results were written in scaled units), a failed
-  read of the investments a solve carries on (later solves saw none), and a failed read of
-  `construction_lead_time` (read as "no lead time").  `flextool-write-outputs --debug` writes
-  `namespace_structure.txt` beside the scenario's parquet results, not into the current folder.
-- A commercial solver's result file with a value that is not a number, without some of the LP's columns (Gurobi
-  and COPT text solutions, CPLEX), or naming a column the LP does not have, stops the solve as on the HiGHS path.
-  Before, the missing values were 0 and the unknown names were skipped with a warning.
-- `run_chain_from_db` called from Python without logging configured shows the run's warnings on stderr.  Before, they
-  were counted for the end-of-run tally but not shown.
-- Note W-0710 names the storages whose `storage_binding_method` `storage_start_end_method` *fix_start_end* replaces
-  (once per solve); this line was not shown before.
-- Two solves that realize the same hours of a period with time steps of different lengths (`new_stepduration`) are
-  compared by time: the later solve keeps the hours it realizes and the earlier one drops every step those hours
-  cover.  Before, they were compared by step name, so an hourly solve kept the hours inside a later solve's longer
-  step except the first: those hours counted twice in the period's length, in the CO2, commodity-ladder, flow-group
-  and user-constraint totals carried to the later solves, and in the results.  A later solve that realizes only a
-  part of an earlier solve's step is an error before any solve: that step's results cannot be split by hour.
-- A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a period)
-  is reported as the sum of what each roll realized: each roll counts the part of its tier purchase that its realized
-  time steps draw (their net purchase from the node over the roll's whole purchase, every tier in that proportion).
-  Before, the results kept the purchase of the last roll of the period only, so the system `commodity_cost` and its
-  split over the units were too low (for a period of four hourly rolls, a quarter of the cost), and an upper solve
-  that only planned the period could replace what the rolls below it bought.
-- The ladder purchase a roll carries to the next roll (what the next roll's tier caps subtract) is the part its
-  realized time steps draw, as above.  Before, it was the part in proportion to the hours realized, whatever was drawn
-  in them: with uneven demand inside a roll's horizon the carried purchase was too low or too high, so a later roll
-  could buy more of a cheap tier than its cap, or less (demand only in the last of four hours: 3 MWh of tiers bought
-  for 2 MWh drawn).  Rolling and nested solves with a finite ladder tier can get a different result.
-- A solve run by the `--save-memory` HiGHS child
-  that the interior point method without crossover leaves "Unknown" is accepted as near-optimal on the same
-  conditions as an in-process solve: a feasible primal and a primal-dual objective error within the accepted gap.
-  Before, the child sent no diagnostics and the run stopped ("no solver diagnostics are available").
+- The ladder purchase a roll of a rolling solve carries to the next roll (what the next roll's tier caps subtract) is
+  the part its realized time steps draw: their net purchase from the node over the roll's whole purchase, every tier
+  in that proportion.  Before, it was the part in proportion to the hours realized, whatever was drawn in them: with
+  uneven demand inside a roll's horizon a later roll could buy more of a cheap tier than its cap, or less (demand
+  only in the last of four hours: 3 MWh of tiers bought for 2 MWh drawn).  Rolling and nested solves with a finite
+  ladder tier can get a different result.
 - Python library: `flextool.engine.run_chain` and `flextool.engine.ChainStep` are removed, with the development
   variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
   folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
-- Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has
-  `captured_vars` / `effective_solution`.  Pass the last step's `flex_data` and `solution`: a run with several solves
-  assembles its results from the per-solve slices it writes under `output_raw/`, as the `flextool` command does.
-- A roll of a rolling solve, or a nested sub-solve, that makes no investment bounds a unit's or connection's flow
-  by the capacity in service (existing, plus the investments earlier solves made, less retirements), as a single
-  solve does.  Before, it added the whole investment limit of the entity (1 000 000 MW with `invest_no_limit`) to
-  that bound.  The bound sizes the big-M of an `exclusive_mip` connection and the shortfall of a dynamic or n-1
-  reserve: the optimum stays the same, but the LP is tighter (a 200 MW `exclusive_mip` connection with
-  `invest_no_limit` had a big-M of 5001 units in each roll, now 1), which can change solve times and, in a MIP, which
-  of equally good solutions is reported.  The same holds for a solve that only retires capacity.
-- A solve that invests in several periods bounds a unit's or connection's flow in a period by the existing capacity
-  plus the investment limits of all its investments in service then.  Before, it counted only the limit of that
-  period's investment: with `invest_max_period` 100 MW in 2020 and 2025, an `exclusive_mip` connection could carry
-  at most existing + 100 MW in 2025 although 200 MW could be built, and a dynamic or n-1 reserve shortfall was sized
-  too small.
 
 ### Fixes
+- The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with
+  `--save-memory` in a separate HiGHS process (before, always in a separate process, slow to start on small models).
+  Results can differ in the last digits; if the whole model is close to the memory available, use `--save-memory`.
+- `use_reference_price` on a `*_blended_weights` storage with representative periods values the level at the end of
+  the storage's base-period chain, as `use_reference_value` does (no level for a chain that closes on itself).
+  Before, it valued a level inside the last representative block, which the solve chose freely.
+- Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  Before, a
+  unit or connection that no region group lists was copied into every region (a forced flow was paid once per
+  region), and any reserve stopped the run.
+- Benders decomposition: a CO2 cap, reserve requirement, flowGroup flow limit or commodity price ladder over members
+  of several regions is an error before any solve (before, each region held the whole limit); a user constraint
+  over several regions now holds, through the Benders master.
+- A storage's `invest_forced` (moved by the data version 89 upgrade, see above) now takes effect through
+  `invest_min_period` / `invest_max_period`; before, it had no effect.
+- Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
+  model and the result tables use the order of the timeline and of the solve.  Models whose names sort in time
+  order solve the same LP.
+- The results database names a two-way connection with its nodes in the input's order, so `flow_to_first_node_t`
+  is the flow to the input's first node (before, the nodes were in alphabetical order).
+- A group whose members can only retire gets its group limits: the per-period retirement limits, and the
+  cumulative limits in the investment periods.  Before, it retired past them without a warning.
+- `reserve_duration` also applies to a unit with several inputs or outputs that draws on or charges a storage node.
+  Before, such a unit could commit its full reserve from an empty store.
+- DC power flow: groups of `dc_power_flow_with_angles` that share a node are one network with one reference node.
+  Before, the lines between two reference nodes carried nothing.
+- Inputs that changed the results without a word now stop the run with an error naming them: a DC power-flow line
+  without a `reactance` above 0 (warning W-0404 is retired), a `min_load_efficiency` unit without online variables,
+  a `lifetime_technical` period map without a value the run needs, a period map key that is no period on
+  `construction_lead_time`, `fixed_cost_energy` or `storage_state_reference_price`, and different `base_MVA` for one
+  line.
+- Names the model cannot carry stop the run when it reads its input, all named in one message: entity, period and
+  time step names with a comma or an edge `'`, solve and period names that cannot be part of a file name or end
+  with `_roll_<number>`, and `rename` display names that cannot be a file or Excel sheet name.
+- `--user-bound-scale` / `FLEXTOOL_USER_BOUND_SCALE` reaches HiGHS one way, above `highs.opt` and
+  `solver_arguments`, and also in the Benders master; a value outside [-10, 0] is clamped with a warning.
+- A failure while writing a solve's results stops the run; before, it was logged and result tables could be missing.
+  `flextool-write-outputs --debug` writes `namespace_structure.txt` beside the parquet results.
+- A commercial solver's result file with a value that is not a number, missing columns or unknown column names
+  stops the solve; before, missing values were read as 0.
+- `run_chain_from_db` called from Python without logging configured shows the run's warnings on stderr.
+- Two solves that realize the same hours with time steps of different lengths are compared by time, not by step
+  name; before, hours inside a later solve's longer step could count twice.  A later solve that realizes only a part
+  of an earlier solve's step is an error.
+- A commodity bought on a price ladder by a rolling solve (or by several solves that each realize a part of a
+  period) is reported as the sum of what each roll realized.  Before, only the last roll's purchase was kept, so
+  `commodity_cost` was too low.
+- With `--save-memory`, an interior point solve without crossover that HiGHS leaves "Unknown" is accepted as
+  near-optimal on the same conditions as in FlexTool's process; before, the run stopped.
+- Python library: `write_outputs` no longer takes `solve_steps`, and `OrchestrationStep` no longer has
+  `captured_vars` / `effective_solution`; pass the last step's `flex_data` and `solution`.
+- A solve that invests in several periods bounds a unit's or connection's flow by the existing capacity plus the
+  investment limits of all its investments in service.  Before, only that period's limit counted, so an
+  `exclusive_mip` connection or a dynamic or n-1 reserve could be sized too small.
 - In a rolling solve nested under a solve that hands storage plans (`plans_to_lower_solve_periods`), a
   *bind_within_period* storage that the upper solve fixes (a level plan, *fix_quantity*, *fix_usage*,
   *follow_quantity*) now starts a period that begins inside a roll after the roll's first period (in its

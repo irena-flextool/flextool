@@ -33,10 +33,10 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 - Windows (CI runs it, local runs don't): no file names built from reprs or free text; compare `Path` objects, not
   path strings; close sqlite / DatabaseMapping handles in `finally`; `os.replace` over an existing file;
   `encoding="utf-8"` on text I/O and subprocess (ruff checks `open()`).
-- User-facing text (docs, CHANGELOG, messages, templates): a CHANGELOG entry under the release being built
-  (result-changing → "Behaviour changes"); no private model names (a local pre-commit hook checks); no session
-  labels ("critique #2", "fix 4(b)") in code, comments or test names — describe the behaviour.  Questions and
-  decisions for the owner never go in commits, PRs, CHANGELOG or code.
+- User-facing text (docs, CHANGELOG, messages, templates): a CHANGELOG entry under the release being built; no
+  private model names (a local pre-commit hook checks); no session labels ("critique #2", "fix 4(b)") in code,
+  comments or test names — describe the behaviour.  Questions and decisions for the owner never go in commits, PRs,
+  CHANGELOG or code.
 - Git: the owner edits in parallel.  A dirty file outside your working set is their work: leave it alone, never
   revert or stash it; stop only if a file you must edit is dirty.  Stage explicit paths.  `specs/`, `projects/` and
   `_audit_reports/` are local folders (gitignored).
