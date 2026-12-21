@@ -2,7 +2,7 @@
 
 The synthetic path (rolling rolls, nested sub-solves) runs ``apply_profile_cascade`` in every roll with the run's
 ``SpineDbReader``.  The time tier comes from the per-roll ``pt_profile.csv``; the other tiers read the DB.  They must
-unroll only their own profiles (never the long time-series ones) and only once per reader:
+unroll only their own profiles (never the long time-series ones) and, like every reader frame, only once per reader:
 
     rows unrolled per run = rows of the scalar + period + period x time profiles      (independent of #rolls)
 
@@ -69,12 +69,12 @@ def test_non_time_tiers_unroll_only_their_profiles_once(reader, monkeypatch) -> 
     monkeypatch.setattr(SpineDbReader, "_unroll_rows", spy)
     first = _values(p_profile_value_lf(reader, _dt()))
     # scalar, period and period x time tiers: one profile each; the time tier falls back to the DB (no workdir)
-    # and reads the N_TS time series, not memoised
+    # and reads the N_TS time series
     assert sorted(unrolled) == [1, 1, 1, N_TS], unrolled
     unrolled.clear()
     for _roll in range(3):
         assert _values(p_profile_value_lf(reader, _dt())) == first
-    assert unrolled == [N_TS] * 3, unrolled  # only the (uncached) time fallback; never the non-time profiles again
+    assert unrolled == [], unrolled  # the reader memoises every frame: no profile is unrolled again
 
     for d, share in zip(P, [0.2, 0.4]):
         for t in T:
@@ -108,8 +108,7 @@ def test_parameter_for_entities_matches_parameter(reader) -> None:
     sub = reader.parameter_for_entities("profile", "profile", names)
     assert sub.columns == ["name", "period", "value"]
     assert sub.sort("period")["value"].to_list() == [0.2, 0.4]
-    cached = reader.parameter_for_entities("profile", "profile", names, cache=True)
-    assert reader.parameter_for_entities("profile", "profile", set(names), cache=True) is cached
+    assert reader.parameter_for_entities("profile", "profile", set(names)) is sub
     whole = reader.parameter("profile", "profile").filter(pl.col("name") == "const")
     assert reader.parameter_for_entities("profile", "profile", ["const"])["value"].to_list() == \
         whole["value"].to_list()

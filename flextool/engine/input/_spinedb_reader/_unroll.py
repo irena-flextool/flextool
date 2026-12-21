@@ -63,6 +63,47 @@ def _coerce_value(v: Any) -> Any:
     return v
 
 
+#: Python leaf types that :func:`_coerce_value` returns unchanged.
+_PLAIN_LEAF_TYPES = frozenset({float, int, str, bool, type(None)})
+
+
+def _scalar_leaves(values: Any) -> "list | None":
+    """``[_coerce_value(x) for x in values]`` when no element of a Map's ``values`` is itself an indexed value
+    (Map / TimeSeries / Array), else ``None``.  The element types are checked once per level (one ``set(map(type,
+    ...))``), not per leaf: a numpy array of a non-object dtype converts in one ``tolist()`` (the same Python scalars
+    as ``.item()``), a list of plain Python scalars is returned as is."""
+    from spinedb_api.parameter_value import Array, Map, TimeSeries
+
+    if isinstance(values, np.ndarray) and values.dtype != object:
+        return values.tolist()
+    types = set(map(type, values))
+    if types <= _PLAIN_LEAF_TYPES:
+        return values if isinstance(values, list) else list(values)
+    if any(issubclass(t, (Map, TimeSeries, Array)) for t in types):
+        return None
+    return [_coerce_value(x) for x in values]
+
+
+def _level_lists(v: Any, values: list) -> tuple[list, list]:
+    """The coerced keys of one level of scalar leaves (a Map of scalars, a TimeSeries, an Array) and its coerced
+    *values*, paired as ``zip`` pairs them (cut to the shorter)."""
+    from spinedb_api.parameter_value import Array
+
+    if isinstance(v, Array):
+        return list(range(len(values))), values
+    idx = v.indexes
+    if isinstance(idx, np.ndarray) and idx.dtype != object:
+        keys = idx.tolist()
+    else:
+        keys = [_coerce_index(x) for x in idx]
+    n = min(len(keys), len(values))
+    if len(keys) != n:
+        keys = keys[:n]
+    if len(values) != n:
+        values = values[:n]
+    return keys, values
+
+
 # Default canonical column names per spec §4.2.  Used when a `Map.index_name`
 # is empty / generic.  Probed in order of nesting depth so the topmost
 # (period) gets the first slot.
@@ -415,6 +456,12 @@ class _ValueUnroll:
         if leaf_dtype == pl.Utf8:
             return
         vals = columns["value"]
+        # Nothing to coerce or reject when every leaf already has an accepted type (checked once per column).
+        types = set(map(type, vals))
+        if leaf_dtype == pl.Float64 and types <= {float, int, type(None)}:
+            return
+        if leaf_dtype == pl.Boolean and types <= {bool, type(None)}:
+            return
         if leaf_dtype == pl.Float64:
             for i, v in enumerate(vals):
                 if v is None or isinstance(v, (int, float)) and not isinstance(v, bool):
@@ -593,8 +640,8 @@ class _ValueUnroll:
         # discovery time; TimeSeries / Array fall through to the
         # depth-indexed slot (or ``i`` if we've outrun the discovered
         # index_cols, e.g. a shape-mixed parameter).
-        len(idx_path)
-        if isinstance(v, Map):
+        values = _scalar_leaves(v.values)
+        if values is None:
             for idx, child in zip(v.indexes, v.values):
                 idx_path.append(_coerce_index(idx))
                 self._unroll_value(
@@ -602,26 +649,41 @@ class _ValueUnroll:
                 )
                 idx_path.pop()
             return
+        # A level of scalar leaves (a Map of scalars, a TimeSeries, an Array): one column write per level.
+        keys, values = _level_lists(v, values)
+        self._emit_leaf_level(columns, ent_cols, ent_values, idx_path, index_cols, keys, values)
 
-        if isinstance(v, TimeSeries):
-            for idx, val in zip(v.indexes, v.values):
-                idx_path.append(_coerce_index(idx))
-                self._emit_leaf(
-                    columns, ent_cols, ent_values, idx_path, index_cols,
-                    _coerce_value(val),
-                )
-                idx_path.pop()
+    @staticmethod
+    def _emit_leaf_level(columns: dict[str, list],
+                         ent_cols: list[str],
+                         ent_values: list[str],
+                         idx_path: list[Any],
+                         index_cols: list[str],
+                         keys: list[Any],
+                         values: list[Any]) -> None:
+        """Append the leaves of one level at once: the rows :meth:`_emit_leaf` appends for each ``(key, value)``
+        with ``key`` at depth ``len(idx_path)`` (same padding and deepest-wins rule)."""
+        n = len(values)
+        if n == 0:
             return
-
-        if isinstance(v, Array):
-            for i, val in enumerate(v.values):
-                idx_path.append(i)
-                self._emit_leaf(
-                    columns, ent_cols, ent_values, idx_path, index_cols,
-                    _coerce_value(val),
-                )
-                idx_path.pop()
-            return
+        for col, val in zip(ent_cols, ent_values):
+            columns[col].extend([val] * n)
+        depth = len(idx_path)
+        varying = index_cols[depth] if depth < len(index_cols) else None
+        per_col_value: dict[str, Any] = {}
+        for i, col in enumerate(index_cols):
+            if i < depth:
+                per_col_value[col] = idx_path[i]
+            elif i > depth:
+                per_col_value.setdefault(col, None)
+        if varying is not None:
+            per_col_value[varying] = None
+        for col, v in per_col_value.items():
+            if col == varying:
+                columns[col].extend(keys)
+            else:
+                columns[col].extend([v] * n)
+        columns["value"].extend(values)
 
     def _emit_leaf(self, columns: dict[str, list],
                     ent_cols: list[str],
@@ -922,7 +984,8 @@ class _ValueUnroll:
             columns["value"].append(_coerce_value(v))
             return
         col = row_cols[level]
-        if isinstance(v, Map):
+        values = _scalar_leaves(v.values)
+        if values is None:
             for idx, child in zip(v.indexes, v.values):
                 pending[col] = _coerce_index(idx)
                 self._emit_pt_value(
@@ -931,26 +994,20 @@ class _ValueUnroll:
                 )
             pending.pop(col, None)
             return
-        if isinstance(v, TimeSeries):
-            for idx, val in zip(v.indexes, v.values):
-                pending[col] = _coerce_index(idx)
-                for c, ev in zip(ent_cols, ent_values):
-                    columns[c].append(ev)
-                for c in canonical:
-                    columns[c].append(pending.get(c))
-                columns["value"].append(_coerce_value(val))
-            pending.pop(col, None)
+        # A level of scalar leaves (a Map of scalars, a TimeSeries, an Array): one column write per level.
+        keys, values = _level_lists(v, values)
+        n = len(values)
+        pending.pop(col, None)
+        if n == 0:
             return
-        if isinstance(v, Array):
-            for i, val in enumerate(v.values):
-                pending[col] = i
-                for c, ev in zip(ent_cols, ent_values):
-                    columns[c].append(ev)
-                for c in canonical:
-                    columns[c].append(pending.get(c))
-                columns["value"].append(_coerce_value(val))
-            pending.pop(col, None)
-            return
+        for c, ev in zip(ent_cols, ent_values):
+            columns[c].extend([ev] * n)
+        for c in canonical:
+            if c == col:
+                columns[c].extend(keys)
+            else:
+                columns[c].extend([pending.get(c)] * n)
+        columns["value"].extend(values)
 
     # ------------------------------------------------------------------
     # Materialisation
