@@ -2,29 +2,26 @@
 fixture.
 
 This test runs the full input_derivation pipeline against
-``templates/examples.sqlite`` (scenario ``test_a_lot``) and asserts that
-the peak RSS during the run stays under a threshold.
+``examples.sqlite`` (built from its JSON, scenario ``test_a_lot``) and
+asserts that the peak RSS during the run stays under a threshold.
 
-Numbers (measured on a developer workstation under stock allocator
-settings, 2026-05-20):
+What bounds the memory of the parameter reads
+(``SpineDBBackend.parameter_values_many``): each value is decoded once
+without spinedb-api's per-item parse cache (``decode_value``), so no
+parsed series outlives the read of its value; the rows of a spec are
+held as text columns and moved to a polars frame when their
+``(class, parameter)`` has been read (or earlier, every 200 000 rows).
+The validators that read ``item["parsed_value"]`` drop the cached parse
+right after (``_parsed_then_evict``).
 
-- Baseline (pre-Track-A, parameter_value cache holds parsed Map / TimeSeries
-  for the lifetime of the backend): ``test_a_lot`` peak ≈ 350-400 MB.
-- Post-Track-A (per-row ``_parsed_value`` eviction): same fixture peak
-  unchanged in absolute terms (the fixture's parameter set is small and
-  the row-accumulator path dominates), but the SCALING behaviour against
-  larger fixtures changes substantially (see
-  ``specs/memory_diagnostic_results.md``).
+The threshold is generous so this acts as a *guardrail* -- catching
+regressions like "a parse cache kept alive for the whole backend
+lifetime", or "a copy of the parameter_value table at a hot site".  It
+is not a tight upper bound.
 
-The test threshold is set generously so this acts as a *guardrail* —
-catching regressions like "someone accidentally kept the parsed_value
-cache alive across the whole backend lifetime again", or "someone
-added a copy of the parameter_value table at a hot site".  It is not a
-tight upper bound.
-
-Why ``examples.sqlite`` and not H2_trade.sqlite: the H2 fixture lives
-outside the repo and is too large for CI runners.  ``examples.sqlite``
-is in-tree and small but still exercises the same code paths.
+Why ``examples.sqlite`` and not a large model: a large fixture is too
+big for CI runners; ``examples.sqlite`` is small but exercises the same
+code paths.
 """
 from __future__ import annotations
 

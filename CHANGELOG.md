@@ -165,7 +165,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200
   hourly series of a year, a quarter to a third of the time it took): each parameter is read once for every
-  table that uses it, each value is decoded once, and the tables are built column by column.
+  table that uses it, each value is decoded once, and the tables are built column by column.  A stored value
+  that cannot be decoded stops the run with an input error naming its class, entity, alternative and parameter.
 - Importing a FlexTool Excel file is faster (an exported workbook with 200 hourly series of a year: a third of the
   time it took): the file is read once, one pass per sheet, where it was read in full twice.  A FlexTool 3.x
   workbook is opened once for all its sheets instead of twice per sheet, which also lets an `.ods` file of that

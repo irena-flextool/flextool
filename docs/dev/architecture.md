@@ -268,14 +268,19 @@ SpineDB → SpineDBBackend → input_derivation → FlexDataProvider → cascade
 Key surface:
 
 - `SpineDBBackend.find_entities(entity_class, ...)` — entity rows.
-- `SpineDBBackend.parameter_values(entity_class, parameter, ...)` —
-  parameter rows with parsed values (Map / time-series / array / scalar).
+- `SpineDBBackend.parameter_values_many(specs)` — the all-text frame of
+  each `_PARAMETER_SPECS` entry (`parameter_values(**spec)` for one).
 - `SpineDBBackend.default_values(...)` — default-value lookups for
   cascade fallbacks.
 
-A handful of small caching layers (parameter-value row cache, parsed-value
-eviction, chunked accumulators) keep peak RSS bounded on continental-scale
-inputs.
+Memory on large inputs: the scenario's parameter values are read once
+into a `(class, parameter)` index; each `(class, parameter)` is read once
+for all the specs that use it and each value decoded once, without
+spinedb-api's per-item parse cache (`decode_value`), so no parsed series
+outlives its read.  A spec's rows are held as text columns and moved to a
+polars frame when their `(class, parameter)` has been read (or every
+200 000 rows within one).  A value that does not decode, or a type no
+spec writes, is an input error raised in the spec's value order.
 
 ### `flextool/input_derivation/` — once-per-run input checks and derivations
 

@@ -38,8 +38,9 @@ def _pv_rows(src, entity_class: str, parameter: str) -> Iterable:
 
 
 def _parsed_then_evict(pv):
-    """Parse ``pv``'s value and drop spinedb-api's cached parse right away (Track A eviction contract, see
-    ``SpineDBBackend.parameter_values``), so a validator never keeps every series of a class parsed at once."""
+    """Parse ``pv``'s value and drop spinedb-api's cached parse on the item right away, so a validator never
+    keeps every series of a class parsed at once (the backend's own reads never cache a parse, see
+    ``spinedb_backend._backend.decode_value``)."""
     value = pv["parsed_value"]
     item = getattr(pv, "mapped_item", None)
     if item is not None:

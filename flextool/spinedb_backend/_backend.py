@@ -513,6 +513,11 @@ class SpineDBBackend:
 
         ``filter_in_index`` is the mirror of ``filter_out_index``: a map is kept only when its outer
         ``index_name`` equals it (a scalar / array value is unaffected).
+
+        Errors are raised as one spec after the other would meet them: the first failing spec in *specs*,
+        its first failing value in ``cl_pars`` then database order.  A value that does not decode is a
+        ``FlexToolConfigError`` naming its class, entity, alternative and parameter; a type no spec writes
+        (duration, date-time, time pattern) is refused without being decoded.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -536,18 +541,36 @@ class SpineDBBackend:
                 ptype = item["type"]
                 if ptype is None:
                     continue
-                decoded: tuple[Any, int] | None = None
+                decoded: tuple[Any, int] | BaseException | None = None
                 for vs, pos in readers:
                     if vs.types and ptype not in vs.types:
                         continue
+                    if vs.error is not None and vs.error[:2] < (pos, i_item):
+                        continue  # the spec fails at an earlier value: nothing after it is read
                     if decoded is None:
-                        decoded = decode_value(item["value"], ptype)
-                    vs.add(pos, i_item, item, ptype, *decoded)
+                        # Only the types a spec writes out are decoded; any other is refused unread.
+                        decoded = (None, 0)
+                        if ptype in _WRITTEN_TYPES:
+                            try:
+                                decoded = decode_value(item["value"], ptype)
+                            except Exception as exc:  # noqa: BLE001 — becomes the spec's input error, in order
+                                decoded = _unreadable_value_error(item, exc)
+                    if isinstance(decoded, BaseException):
+                        vs.fail(pos, i_item, decoded)
+                        continue
+                    try:
+                        vs.add(pos, i_item, item, ptype, *decoded)
+                    except Exception as exc:  # noqa: BLE001 — raised below in the spec's value order
+                        vs.fail(pos, i_item, exc)
+            # The part of this parameter is complete: move its rows to polars before the next parameter is read.
+            for vs, pos in readers:
+                vs.flush(pos)
         for vs in prepared:
             if vs.error is not None:
-                message = vs.error[2]
-                logging.error(message)
-                raise FlexToolConfigError(message)
+                error = vs.error[2]
+                if isinstance(error, FlexToolConfigError):
+                    logging.error(str(error))
+                raise error
         frames = []
         for vs in prepared:
             frame = vs.frame()
@@ -731,8 +754,12 @@ def decode_value(raw: Any, value_type: str, *, map_ranks: Container[int] | None 
 
 
 #: Rows a column accumulator of :class:`_ValueSpec` holds as Python lists before it moves them to a polars chunk
-#: (bounds the in-flight Python objects of the multi-million-row specs, such as ``profile`` on large models).
+#: (bounds the in-flight Python objects of the multi-million-row parameters, such as ``profile`` on large models;
+#: every accumulator is also moved to polars when its ``(class, parameter)`` has been read).
 _ROWS_FLUSH_THRESHOLD = 200_000
+
+#: The value types a spec can write out (and so the only ones decoded); any other type is refused.
+_WRITTEN_TYPES = frozenset(("map", "array", "time_series", "str", "float", "bool"))
 
 _MAP_DIM_TYPES = ("1d_map", "2d_map", "3d_map", "4d_map", "5d_map")
 _STORAGE_BINDING_METHODS = (
@@ -788,20 +815,20 @@ class _ValueSpec:
         axis_enums: dict[str, pl.Enum] | None = None,
         contract: AxisContract | None = None,
     ) -> None:
-        from flextool.engine.input._solve_state import FlexToolConfigError
-
         self.cl_pars = [tuple(cl_par) for cl_par in cl_pars]
         self.cols = [c.strip() for c in header.split(",")]
         self.types: list[str] | None = None
         self.map_dim: int | None = None
+        #: ``(cl_pars position, value position, error)`` of the first value the spec fails on; ``(-1, -1, ...)``
+        #: for a spec that fails before reading (nothing is read for it).
+        self.error: tuple[int, int, BaseException] | None = None
         if filter_in_type is not None:
             self.types = [t for t in filter_in_type if t not in _MAP_DIM_TYPES]
             map_dims = [t for t in filter_in_type if t in _MAP_DIM_TYPES]
             if len(map_dims) > 1:
-                message = "Trying to have two different dimensionalities in the same parameter to be written out"
-                logging.error(message)
-                raise FlexToolConfigError(message)
-            if map_dims:
+                self.error = (-1, -1, _config_error(
+                    "Trying to have two different dimensionalities in the same parameter to be written out"))
+            elif map_dims:
                 self.map_dim = int(map_dims[0][0])
                 self.types.append("map")
         self.filter_out_index = filter_out_index
@@ -815,8 +842,6 @@ class _ValueSpec:
         self.axis_enums = axis_enums
         self.contract = contract
         self.parts = [_Part(len(self.cols)) for _ in self.cl_pars]
-        #: ``(cl_pars position, value position, message)`` of the first value the spec refuses.
-        self.error: tuple[int, int, str] | None = None
 
     # -- reading ---------------------------------------------------------------------------------------------------
 
@@ -871,7 +896,7 @@ class _ValueSpec:
             self._emit(pos, item, first_cols, tail, height, map_index)
         elif ptype in ("array", "time_series"):
             if item["entity_class_name"] == "node" and pname == "storage_binding_method":
-                self._refuse(pos, i_item, _storage_binding_array_message(item, value))
+                self.fail(pos, i_item, _config_error(_storage_binding_array_message(item, value)))
                 return
             values = list(map(str, value.values))
             self._emit(pos, item, entity_byname, [values], len(values), [str(i) for i in range(len(values))])
@@ -887,17 +912,18 @@ class _ValueSpec:
             self._emit(pos, item, first_cols, [] if self.no_value else [[str(value)]], 1, None)
         else:
             supported = self.types if self.types else ["bool", "str", "float", "array", "time_series", "map"]
-            self._refuse(pos, i_item, (
+            self.fail(pos, i_item, _config_error(
                 f"Input data found in a parameter not of supported type."
                 f"\nEntity: {','.join(map(str, entity_byname))}"
                 f"\nParameter: {pname}"
                 f"\nSupported types: {supported}"
                 f"\nParameter type: {ptype}"))
 
-    def _refuse(self, pos: int, i_item: int, message: str) -> None:
-        """Keep the refusal of the first value in the spec's order (``cl_pars`` position, then value position)."""
+    def fail(self, pos: int, i_item: int, error: BaseException) -> None:
+        """Keep the error of the first failing value in the spec's order (``cl_pars`` position, then value
+        position): the spec raises the error the legacy one-spec-at-a-time loop met first."""
         if self.error is None or (pos, i_item) < self.error[:2]:
-            self.error = (pos, i_item, message)
+            self.error = (pos, i_item, error)
 
     def _emit(self, pos: int, item: Any, first_cols: list[Any], tail: list[list[str]], height: int,
               map_index: list[str] | None) -> None:
@@ -919,9 +945,11 @@ class _ValueSpec:
                       "entity": "->".join(str(b) for b in item["entity_byname"])}
             part.origins.append((height, origin, map_index))
         if part.height >= _ROWS_FLUSH_THRESHOLD:
-            self._flush(part)
+            self.flush(pos)
 
-    def _flush(self, part: _Part) -> None:
+    def flush(self, pos: int) -> None:
+        """Move the rows of ``cl_pars[pos]`` held as text lists to a polars chunk."""
+        part = self.parts[pos]
         if part.height == 0:
             return
         part.chunks.append(pl.DataFrame(dict(zip(self.cols, part.columns)), schema=self._schema()))
@@ -936,8 +964,8 @@ class _ValueSpec:
     def frame(self) -> pl.DataFrame:
         """The spec's all-Utf8 frame: the parts in ``cl_pars`` order."""
         chunks: list[pl.DataFrame] = []
-        for part in self.parts:
-            self._flush(part)
+        for pos, part in enumerate(self.parts):
+            self.flush(pos)
             chunks.extend(part.chunks)
         if not chunks:
             return pl.DataFrame(schema=self._schema())
@@ -951,6 +979,26 @@ class _ValueSpec:
                     return origin if map_index is None else {**origin, "map_index": map_index[row]}
                 row -= height
         return None
+
+
+def _config_error(message: str) -> Exception:
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    return FlexToolConfigError(message)
+
+
+def _unreadable_value_error(item: Any, exc: Exception) -> Exception:
+    """The input error of a parameter value whose stored form does not decode (*exc* is spinedb-api's error)."""
+    error = _config_error(
+        "Input data found in a parameter could not be read."
+        f"\nEntity class: {item['entity_class_name']}"
+        f"\nEntity: {','.join(map(str, item['entity_byname']))}"
+        f"\nAlternative: {item['alternative_name']}"
+        f"\nParameter: {item['parameter_definition_name']}"
+        f"\nParameter type: {item['type']}"
+        f"\nReason: {exc}")
+    error.__cause__ = exc
+    return error
 
 
 def _storage_binding_array_message(item: Any, value: Any) -> str:

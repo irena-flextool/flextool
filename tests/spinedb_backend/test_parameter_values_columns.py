@@ -131,3 +131,111 @@ def test_decode_value_matches_spinedb_api() -> None:
         assert rank == from_database_to_dimension_count(raw, typ)
     raw, typ = to_database(Map(["p1"], [Map(["t1"], [1.0])]))
     assert decode_value(raw, typ, map_ranks=(1,)) == (None, 2)
+
+
+class _CountedBucket(list):
+    """A parameter's values that count how often they are iterated."""
+
+    reads = 0
+
+    def __iter__(self):
+        type(self).reads += 1
+        return super().__iter__()
+
+
+def test_each_parameter_is_read_and_each_value_decoded_once(backend, monkeypatch) -> None:
+    """The seven specs read ``coef`` (four values) and ``coef2`` (one value): two bucket reads and five decodes,
+    however many specs use a parameter."""
+    from flextool.spinedb_backend import _backend
+
+    index = backend._get_parameter_value_index()
+    for key in list(index):
+        index[key] = _CountedBucket(index[key])
+    _CountedBucket.reads = 0
+    decodes: list[str] = []
+    real_decode = _backend.decode_value
+
+    def counting_decode(raw, value_type, **kwargs):
+        decodes.append(value_type)
+        return real_decode(raw, value_type, **kwargs)
+
+    monkeypatch.setattr(_backend, "decode_value", counting_decode)
+    frames = backend.parameter_values_many(SPECS)
+    assert all(got.equals(want) for got, want in zip(frames, EXPECTED))
+    assert _CountedBucket.reads == 2
+    assert sorted(decodes) == ["float", "float", "map", "map", "map"]
+
+
+def _build_bad_db(sqlite_path: Path) -> str:
+    """Classes ``w`` (entity ``w1``) and ``w__v`` (entity ``w1, v1``); in alternative ``Base``:
+
+    * ``p`` of ``w1``: a map whose stored text is not JSON
+    * ``q`` of ``w1, v1``: a duration whose stored text is not a duration
+    * ``r`` of ``w1``: 2.0
+    """
+    url = f"sqlite:///{sqlite_path.as_posix()}"
+    with open_database_mapping(url, create=True) as db:
+        db.add_scenario_item(name="Base")
+        db.add_scenario_alternative_item(scenario_name="Base", alternative_name="Base", rank=1)
+        for name in ("w", "v"):
+            db.add_entity_class_item(name=name)
+        db.add_entity_class_item(name="w__v", dimension_name_list=("w", "v"))
+        db.add_entity_item(entity_class_name="w", name="w1")
+        db.add_entity_item(entity_class_name="v", name="v1")
+        db.add_entity_item(entity_class_name="w__v", element_name_list=("w1", "v1"))
+        for cls, par in (("w", "p"), ("w__v", "q"), ("w", "r")):
+            db.add_parameter_definition_item(name=par, entity_class_name=cls)
+        for cls, par, byname, value, typ in (
+            ("w", "p", ("w1",), b"{not json", "map"),
+            ("w__v", "q", ("w1", "v1"), b"{\"data\": \"three hours\"}", "duration"),
+            ("w", "r", ("w1",), b"2.0", "float"),
+        ):
+            db.add_parameter_value_item(
+                entity_class_name=cls, parameter_definition_name=par, entity_byname=byname,
+                alternative_name="Base", value=value, type=typ)
+        db.commit_session("seed")
+    return url
+
+
+@pytest.fixture
+def bad_backend(tmp_path: Path):
+    from flextool.spinedb_backend import SpineDBBackend
+
+    b = SpineDBBackend(_build_bad_db(tmp_path / "bad.sqlite"), "Base")
+    yield b
+    b.close()
+
+
+def test_an_unreadable_value_is_an_input_error_naming_it(bad_backend) -> None:
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError) as info:
+        bad_backend.parameter_values(cl_pars=[("w", "p")], header="w,i,v")
+    assert str(info.value).splitlines()[:5] == [
+        "Input data found in a parameter could not be read.",
+        "Entity class: w", "Entity: w1", "Alternative: Base", "Parameter: p"]
+
+
+def test_a_type_no_spec_writes_is_refused_without_reading_it(bad_backend) -> None:
+    """A duration is never decoded: its (malformed) text gives the "not of supported type" refusal."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    with pytest.raises(FlexToolConfigError) as info:
+        bad_backend.parameter_values(cl_pars=[("w__v", "q")], header="w,v,x")
+    assert str(info.value).splitlines()[:3] == [
+        "Input data found in a parameter not of supported type.", "Entity: w1,v1", "Parameter: q"]
+
+
+def test_a_spec_raises_the_error_of_its_first_failing_value(bad_backend) -> None:
+    """``q`` comes first in ``cl_pars``: its refusal is raised, not the ``IndexError`` that ``dimens=[1, 0]``
+    meets on the one-dimensional ``r`` read after it, nor ``p``'s decode error of a later spec."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    specs = [
+        dict(cl_pars=[("w__v", "q"), ("w", "r")], header="v,w,x", dimens=[1, 0]),
+        dict(cl_pars=[("w", "p")], header="w,i,v"),
+    ]
+    with pytest.raises(FlexToolConfigError, match="not of supported type"):
+        bad_backend.parameter_values_many(specs)
+    with pytest.raises(IndexError):
+        bad_backend.parameter_values(cl_pars=[("w", "r")], header="v,w,x", dimens=[1, 0])
