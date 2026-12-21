@@ -55,7 +55,7 @@ from flextool.engine.solve._recursive_solve import (
     ParentSolveInfo,
     RecursiveSolveBuilder,
 )
-from flextool.engine.solve._stochastic import StochasticSolver, realized_analysis_times
+from flextool.engine.solve._stochastic import RealizedTimes, StochasticSolver
 from flextool.engine.solve import _carry_routing
 from flextool.engine.solve import _realization
 from flextool.engine.solve import _realization_tail
@@ -496,12 +496,15 @@ def native_run_model(state, solver) -> int:
         flat_time_start_lists[s] = [(d, ts, READ_FIRST_FLAT) for d in periods for ts in times]
 
     _det_timelines = _solve_timelines(state, all_solves, complete_solve, active_time_lists, deterministic_branches)
+    _det_times: dict[str, RealizedTimes] = {}   # per complete solve: its realized analysis times, found once
     for _s in all_solves:
         _info = deterministic_branches.get(complete_solve[_s])
         _steps = [(_p, _e.timestep) for _p, _ats in active_time_lists[_s].items() for _e in _ats]
         if not _info or not _steps:
             continue
-        _times = realized_analysis_times(_info, _det_timelines[complete_solve[_s]], _steps[0])
+        if complete_solve[_s] not in _det_times:
+            _det_times[complete_solve[_s]] = RealizedTimes(_info, _det_timelines[complete_solve[_s]])
+        _times = _det_times[complete_solve[_s]].at(_steps[0])
         if not _times:
             _name = state.solve.map2d_duplicate_of.get(complete_solve[_s], (complete_solve[_s],))[0]
             raise FlexToolConfigError(

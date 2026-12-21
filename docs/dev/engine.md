@@ -1669,7 +1669,7 @@ A top-level rolling solve (or the realization stage of a market design) with `st
 author-declared realization solve or nested solves) is
 solved as realization rolls R_k (`roll_tail_plan` → `RollTail`, keyed on the
 sub-solve). R_k dispatches its jump once with the `realized: yes` branch's
-data, read as one timeline (`realized_analysis_times`), under the period's
+data, read as one timeline (`RealizedTimes`), under the period's
 own name (the label), and after the jump looks ahead with every forecast
 made at the end of the jump (`roll_branch_rows`): each forecast copy `p_f`
 holds the steps after the jump, so the path of forecast f is the jump plus

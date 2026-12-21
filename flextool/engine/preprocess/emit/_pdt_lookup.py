@@ -182,7 +182,7 @@ def _read_pbt_3(path: Path,
 # * a period of a solve that runs ``dispatch_realization_method`` ``deterministic`` with ``stochastic_branches``
 #   (``read_first`` = ``flat``): the realized branch flattened into one timeline.  Its rows list the analysis times
 #   of the ``realized: yes`` rows, the one nearest to the solve's or roll's start first (``_stochastic.
-#   realized_analysis_times``), one tier each: a value cell reads the nearest analysis time whose realized series
+#   RealizedTimes``), one tier each: a value cell reads the nearest analysis time whose realized series
 #   has a value for it.  A step no realized series covers is an input error
 #   (:func:`_check_pre_reveal_reads_have_forecast`).
 #

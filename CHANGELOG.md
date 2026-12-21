@@ -184,6 +184,12 @@ the upgrade prints each storage it changed.  Without `invest_forced` values a da
 - Reading the input database is faster: a parameter's time series and maps are unrolled about five times faster and
   each parameter once per run instead of once per read; the solve and timeline settings are read once per run; the
   per-step variable-cost inputs are filtered in one pass.  The model and the results do not change.
+- A rolling solve with many rolls (an hourly rolling year has 8760) no longer slows down roll by roll: each roll
+  reads the storage levels, the unit states and the running totals (CO2, ladder purchases, flow groups, storage use)
+  that the rolls before it realized from what the previous roll read, and a stochastic rolling solve looks up the
+  forecasts of its own start instead of going through every roll's forecasts.  At 4000 rolls this bookkeeping took
+  about two minutes and the stochastic set-up half a minute; both now take about a second.  The model and the
+  results do not change.
 
 ### Fixes
 - Result tables write a zero as `0`, never `-0` (a negated or clipped zero, such as excess load or commodity sales

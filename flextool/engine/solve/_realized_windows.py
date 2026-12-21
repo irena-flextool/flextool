@@ -28,7 +28,7 @@ import math
 
 import polars as pl
 
-from flextool.engine.solve._realized_timeline import RealizedTimeline
+from flextool.engine.solve._realized_timeline import RealizedTimeline, SeqsRead
 
 _EPS = 1e-6
 
@@ -83,17 +83,17 @@ def carried_frames(timeline: RealizedTimeline, solve: str, *, produced: bool = F
     ``RealizedTimeline.state_at``): ``window_start_state``, ``window_realized``, ``holding_history``.  ``produced``:
     the frames a solve that continues ``solve``'s own end would read (the ends ``solve`` read and its own end; for
     the ``produced_handoff/*`` keys, inspection only)."""
-    ends = timeline.ends_read(solve)
-    if produced:
-        own = timeline.end_write(solve)
-        ends = ends + ([own] if own is not None else [])
-    seqs = frozenset(w.seq for w in ends)
+    holders = timeline.levels_read(solve)
+    own = timeline.end_write(solve) if produced else None
+    if own is not None:
+        holders.update({node: own for node in own.levels or ()})
+    seqs = timeline.seqs_read(solve, also=own.seq if own is not None else None)
     return {"window_start_state": _window_starts(timeline, seqs),
             "window_realized": _window_parts(timeline, seqs),
-            "holding_history": _holding(timeline, ends, seqs)}
+            "holding_history": _holding(timeline, holders)}
 
 
-def _open_keys(timeline: RealizedTimeline, quantity: str, seqs: frozenset) -> list[tuple]:
+def _open_keys(timeline: RealizedTimeline, quantity: str, seqs: SeqsRead) -> list[tuple]:
     """Per (kind, entity, period) the key of the latest window written (the one a reader may still be inside)."""
     latest: dict[tuple, tuple] = {}
     for key in timeline.series_keys(quantity, seqs=seqs):
@@ -103,7 +103,7 @@ def _open_keys(timeline: RealizedTimeline, quantity: str, seqs: frozenset) -> li
     return [latest[k] for k in sorted(latest)]
 
 
-def _window_starts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame | None":
+def _window_starts(timeline: RealizedTimeline, seqs: SeqsRead) -> "pl.DataFrame | None":
     """``[kind, entity, period, start, value]``: the start state of each storage window, its latest visible point."""
     rows = []
     for key in _open_keys(timeline, WINDOW_START, seqs):
@@ -113,7 +113,7 @@ def _window_starts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame
     return pl.DataFrame(rows, schema=WINDOW_START_SCHEMA, orient="row") if rows else None
 
 
-def _window_parts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame | None":
+def _window_parts(timeline: RealizedTimeline, seqs: SeqsRead) -> "pl.DataFrame | None":
     """``[kind, entity, period, start, value, hours, limit]``: the realized part of each window limit's window, the
     history of its Δ·X and Δ over the window's hours, and its limit (the latest visible point; null without one).
     The part begins with the write that resolved the limit (it holds the window's start, or started the window anew
@@ -121,7 +121,7 @@ def _window_parts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame 
     rows = []
     for key in _open_keys(timeline, WINDOW_HOURS, seqs):
         limit = timeline.latest(WINDOW_LIMIT, key, seqs=seqs)
-        since = frozenset(q for q in seqs if limit is None or q >= limit[0])
+        since = seqs if limit is None else seqs.at_least(limit[0])
         hours = timeline.cells(WINDOW_HOURS, key, "energy", seqs=since)
         if not hours:
             continue
@@ -133,15 +133,6 @@ def _window_parts(timeline: RealizedTimeline, seqs: frozenset) -> "pl.DataFrame 
     return pl.DataFrame(rows, schema=WINDOW_REALIZED_SCHEMA, orient="row") if rows else None
 
 
-def _level_end(ends: list, node: str):
-    """The latest of ``ends`` holding a storage level for ``node``; None without one."""
-    found = None
-    for write in ends:
-        if write.state is not None and node in set(write.state["node"].cast(pl.Utf8).to_list()):
-            found = write
-    return found
-
-
 def _holding_row(write, node: str) -> "dict | None":
     held = write.realized.holding_end
     if held is None or held.height == 0:
@@ -150,16 +141,16 @@ def _holding_row(write, node: str) -> "dict | None":
     return rows.row(0, named=True) if rows.height > 0 else None
 
 
-def _holding(timeline: RealizedTimeline, ends: list, seqs: frozenset) -> "pl.DataFrame | None":
+def _holding(timeline: RealizedTimeline, holders: dict) -> "pl.DataFrame | None":
     """``[node, period, start, duration, q_in, q_out, baseline]``: per node the holding history of the latest end it
     continues its level from (none when that end has none for it): that end's steps that end after the start of its
     longest holding window and, where that end continued the history of the end it read (``continues``), that end's
-    steps before its first hour, and so on back; each q decayed by the steps after it (× e^{Σ lnk})."""
-    nodes = sorted({str(n) for w in ends if w.state is not None for n in w.state["node"].cast(pl.Utf8).to_list()})
+    steps before its first hour, and so on back; each q decayed by the steps after it (× e^{Σ lnk}).  ``holders``:
+    per node the end it continues its level from (``RealizedTimeline.levels_read``)."""
     rows = []
-    for node in nodes:
-        write = _level_end(ends, node)
-        head = _holding_row(write, node) if write is not None else None
+    for node in sorted(holders):
+        write = holders[node]
+        head = _holding_row(write, node)
         if head is None:
             continue
         period, from_hour, baseline = str(head["period"]), float(head["from_hour"]), head["baseline"]
@@ -186,7 +177,7 @@ def _holding(timeline: RealizedTimeline, ends: list, seqs: frozenset) -> "pl.Dat
             if reached or info is None or not info["continues"]:
                 break
             until = float(info["first_hour"])
-            write = _level_end(timeline.ends_read(write.writer), node)
+            write = timeline.level_end(write.writer, node)
             if write is None or _holding_row(write, node) is None:
                 break
         rows.extend(sorted(chain, key=lambda r: (r[2], r[3])))

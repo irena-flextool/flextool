@@ -88,7 +88,7 @@ def delay_history(timeline: RealizedTimeline, solve: str, first_hours: dict, max
     step in each base period it holds, ``max_delay`` the longest delay (h).  None without a realized cell before."""
     if max_delay <= 0.0 or not first_hours:
         return None
-    seqs = frozenset(w.seq for w in timeline.ends_read(solve))
+    seqs = timeline.seqs_read(solve)
     if not seqs:
         return None
     rows = []

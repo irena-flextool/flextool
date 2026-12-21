@@ -112,15 +112,30 @@ def _planning_stage(solve_cfg, solve: str) -> bool:
     return is_planning_stage(solve_cfg, solve)
 
 
-def fan_start(info: list, active_time_list: dict) -> tuple[str, str] | None:
-    """The ``(period, step)`` where a solve (or roll) with the ``stochastic_branches`` rows *info* fans out: the
+class BranchRows:
+    """The ``stochastic_branches`` rows ``(period, branch, analysis time, realized, weight)`` of a solve (or a
+    realization roll), indexed once: by period and by cohort ``(period, analysis time)``, each in row order, and the
+    analysis times of each period (periods in order of first appearance).  A rolling solve's rolls look their rows
+    up here instead of scanning every roll's rows."""
+    __slots__ = ("rows", "by_period", "by_cohort", "declared")
+
+    def __init__(self, rows: list) -> None:
+        self.rows = rows
+        self.by_period: dict[str, list] = {}
+        self.by_cohort: dict[tuple[str, str], list] = {}
+        self.declared: dict[str, set] = {}
+        for row in rows:
+            self.by_period.setdefault(row[0], []).append(row)
+            self.by_cohort.setdefault((row[0], row[2]), []).append(row)
+            self.declared.setdefault(row[0], set()).add(row[2])
+
+
+def fan_start(rows: BranchRows, active_time_list: dict) -> tuple[str, str] | None:
+    """The ``(period, step)`` where a solve (or roll) with the ``stochastic_branches`` rows *rows* fans out: the
     first step of its active time, periods in order, at which a row of that period starts (``None``: no row
     starts in its active time)."""
-    declared: defaultdict[str, set] = defaultdict(set)
-    for row in info:
-        declared[row[0]].add(row[2])
     for period, active_time in active_time_list.items():
-        starts = declared.get(period)
+        starts = rows.declared.get(period)
         if starts:
             for step in active_time:
                 if step.timestep in starts:
@@ -129,7 +144,7 @@ def fan_start(info: list, active_time_list: dict) -> tuple[str, str] | None:
 
 
 def realized_branch_rows(
-    info: list, active_time_list: dict, branch_start: tuple[str, str] | None,
+    rows_of: BranchRows, active_time_list: dict, branch_start: tuple[str, str] | None,
     logger: logging.Logger | None = None, solve: str | None = None,
 ) -> list[tuple[str, str]]:
     """The ``solve_branch__time_branch`` rows ``(period, realized branch)`` of a solve's real periods.
@@ -142,11 +157,10 @@ def realized_branch_rows(
     """
     rows: list[tuple[str, str]] = []
     for period, active_time in active_time_list.items():
-        found = [(period, row[1]) for row in info
-                 if row[0] == period and row[2] == active_time[0].timestep and row[3] == "yes"]
+        found = ([(period, row[1]) for row in rows_of.by_cohort.get((period, active_time[0].timestep), ())
+                  if row[3] == "yes"] if period in rows_of.by_period else [])
         if not found and branch_start is not None:
-            found = [(period, row[1]) for row in info
-                     if row[0] == branch_start[0] and row[2] == branch_start[1] and row[3] == "yes"]
+            found = [(period, row[1]) for row in rows_of.by_cohort.get(tuple(branch_start), ()) if row[3] == "yes"]
         if len(found) > 1:
             message = (f"Each period should have at most one realized branch. Found: {len(found)} in period "
                        f"'{period}'" + (f" of solve '{solve}'." if solve is not None else "."))
@@ -157,23 +171,40 @@ def realized_branch_rows(
     return rows
 
 
-def realized_analysis_times(info: list, timeline: list[tuple[str, str]], start: tuple[str, str]) -> list[str]:
-    """The analysis times of the ``realized: yes`` rows of *info*, the one nearest to *start* first: the tiers a
-    solve (or roll) that runs ``dispatch_realization_method`` ``deterministic`` reads its realized branch through,
-    flattened into one timeline (``_pdt_lookup.ts_tiers``, ``read_first`` = ``flat``).
+class RealizedTimes:
+    """The analysis times of the ``realized: yes`` rows of *info*, the one nearest to a start first (:meth:`at`): the
+    tiers a solve (or roll) that runs ``dispatch_realization_method`` ``deterministic`` reads its realized branch
+    through, flattened into one timeline (``_pdt_lookup.ts_tiers``, ``read_first`` = ``flat``).
 
     Distance is counted in steps of *timeline*, the ``(period, step)`` order of the full timeline of every period
     of the solve (all steps of each period's timeline, also those no roll uses), so an analysis time before the
     solve's or a roll's start counts as well; of two at the same distance the earlier one comes first.  Whether a
     series covers a step is checked later (``_check_pre_reveal_reads_have_forecast``).  A row whose
-    ``(period, analysis time)`` is not on *timeline* is left out; each step is listed once.
+    ``(period, analysis time)`` is not on *timeline* is left out; each step is listed once.  The positions are found
+    once per solve; each start walks out from its own position.
     """
-    position = {ps: i for i, ps in enumerate(timeline)}
-    origin = position[start]
-    made = sorted({position[(row[0], row[2])] for row in info
-                   if row[3] == "yes" and (row[0], row[2]) in position},
-                  key=lambda i: (abs(i - origin), i))
-    return list(dict.fromkeys(timeline[i][1] for i in made))
+
+    def __init__(self, info: list, timeline: list[tuple[str, str]]) -> None:
+        self._timeline = timeline
+        self._position = {ps: i for i, ps in enumerate(timeline)}
+        self._made = sorted({self._position[(row[0], row[2])] for row in info
+                             if row[3] == "yes" and (row[0], row[2]) in self._position})
+
+    def at(self, start: tuple[str, str]) -> list[str]:
+        """The analysis times nearest to *start* first, the earlier of two at the same distance first."""
+        origin = self._position[start]
+        made = self._made
+        right = bisect.bisect_left(made, origin)
+        left = right - 1
+        order = []
+        while left >= 0 or right < len(made):
+            if right >= len(made) or (left >= 0 and origin - made[left] <= made[right] - origin):
+                order.append(made[left])
+                left -= 1
+            else:
+                order.append(made[right])
+                right += 1
+        return list(dict.fromkeys(self._timeline[i][1] for i in order))
 
 
 def connect_two_timelines(
@@ -400,32 +431,19 @@ class StochasticSolver:
     # create_stochastic_periods — main entry point
     # ------------------------------------------------------------------
 
-    def _validate_cohort(self, info, period, step, descr, realized_suffix=""):
+    def _validate_cohort(self, cohort, descr, realized_suffix=""):
         """Enforce the fan invariants on one reveal cohort: at most one
         ``realized:yes`` branch and at least one nonzero-weight forecast.
 
-        ``step`` restricts the count to that start-step (the triggering
-        cohort); ``step=None`` counts every step of ``period`` (the
-        single-solve per-reveal sweep).  ``descr`` / ``realized_suffix``
-        carry the differing message fragments so the raised text stays
-        byte-identical to the two original call sites.  Raises
-        FlexToolConfigError on violation.
+        ``cohort``: the rows of the cohort (``BranchRows.by_cohort``, the
+        triggering cohort) or of every step of a period
+        (``BranchRows.by_period``, the single-solve per-reveal sweep).
+        ``descr`` / ``realized_suffix`` carry the differing message
+        fragments so the raised text stays byte-identical to the two
+        original call sites.  Raises FlexToolConfigError on violation.
         """
-        n_real = sum(
-            1
-            for r in info
-            if r[0] == period
-            and (step is None or r[2] == step)
-            and r[3] == "yes"
-        )
-        n_forecast = sum(
-            1
-            for r in info
-            if r[0] == period
-            and (step is None or r[2] == step)
-            and r[3] != "yes"
-            and float(r[4]) != 0.0
-        )
+        n_real = sum(1 for r in cohort if r[3] == "yes")
+        n_forecast = sum(1 for r in cohort if r[3] != "yes" and float(r[4]) != 0.0)
         if n_real > 1:
             message = (
                 f"{descr} must have at most one realized:yes branch per "
@@ -806,6 +824,14 @@ class StochasticSolver:
         cohort_realized: dict[str, dict[tuple[str, str], list[str]]] = dict()
         # The first planned (realization) roll of each complete solve, in run order.
         first_planned_roll: dict[str, str] = dict()
+        # The rows of each complete solve, indexed once (``BranchRows``).
+        indexed: dict[str, BranchRows] = dict()
+
+        def rows_of(complete: str) -> BranchRows:
+            if complete not in indexed:
+                indexed[complete] = BranchRows(stochastic_branches.get(complete) or [])
+            return indexed[complete]
+
         self._warn_branches_named_like_periods(
             stochastic_branches, solves, complete_solves, active_time_lists, realized_time_lists)
 
@@ -817,7 +843,9 @@ class StochasticSolver:
             # A realization roll reads its own rows (``_realization_tail.roll_branch_rows``); otherwise the
             # complete solve's.
             planned = plan_branch_rows(getattr(self.state, "solve", None), solve)
-            info = planned if planned is not None else stochastic_branches[complete_solves[solve]]
+            if planned is None:
+                stochastic_branches[complete_solves[solve]]   # as read before the index (a defaultdict adds the key)
+            info = BranchRows(planned) if planned is not None else rows_of(complete_solves[solve])
             # A split realization roll fans out at the end of its jump, inside the period: the period keeps its
             # jump steps under its own name (its label has steps), the forecasts get the rest of it.
             tail = (getattr(getattr(self.state, "solve", None), "roll_tail_plan", None) or {}).get(solve)
@@ -874,14 +902,12 @@ class StochasticSolver:
                 == "rolling_window"
             )
 
-            declared_start_steps: defaultdict[str, set] = defaultdict(set)
-            for row in info:
-                declared_start_steps[row[0]].add(row[2])
+            declared_start_steps = info.declared
 
             trig_period, trig_step = fan_start(info, active_time_list) or (None, None)
 
             if trig_period is None:
-                if info and not is_rolling_sub_solve:
+                if info.rows and not is_rolling_sub_solve:
                     message = (
                         "A single (non-rolling) stochastic solve declares "
                         "stochastic_branches but none reveal at a reachable "
@@ -909,7 +935,7 @@ class StochasticSolver:
                         )
                     self.logger.error(message)
                     raise FlexToolConfigError(message)
-                if info and is_rolling_sub_solve:
+                if info.rows and is_rolling_sub_solve:
                     steps_r = [
                         (p, e.timestep) for p, ats in active_time_list.items() for e in ats
                     ]
@@ -941,9 +967,7 @@ class StochasticSolver:
                     self.logger.error(message)
                     raise FlexToolConfigError(message)
                 self._validate_cohort(
-                    info,
-                    trig_period,
-                    trig_step,
+                    info.by_cohort.get((trig_period, trig_step), []),
                     f"The triggering stochastic branching cohort (period "
                     f"{str(trig_period)!r}, start_step {str(trig_step)!r})",
                     realized_suffix=(
@@ -976,9 +1000,7 @@ class StochasticSolver:
                                 self.logger.error(message)
                                 raise FlexToolConfigError(message)
                         self._validate_cohort(
-                            info,
-                            period_k,
-                            None,
+                            info.by_period.get(period_k, []),
                             f"Stochastic branching period {str(period_k)!r}",
                         )
 
@@ -1003,15 +1025,10 @@ class StochasticSolver:
                         trig_step_index = -1
                     first_planned_roll.setdefault(complete, solve)
                 if complete not in cohort_rows:
-                    rows_by_cohort: defaultdict[tuple[str, str], list] = (
-                        defaultdict(list)
-                    )
                     # Every authored cohort, also for a realization roll that reads only the forecasts made at the
                     # end of its jump: a cohort no roll fans out at is still reported (each roll's tail start is
                     # its fan point, so the cohorts the rolls read are not).
-                    for row in ((stochastic_branches.get(complete) or []) if planned is not None else info):
-                        rows_by_cohort[(row[0], row[2])].append(row)
-                    cohort_rows[complete] = dict(rows_by_cohort)
+                    cohort_rows[complete] = rows_of(complete).by_cohort
                     cohort_forecasts[complete] = dict()
                     cohort_realized[complete] = dict()
                 rows_by_cohort_c = cohort_rows[complete]
@@ -1086,17 +1103,13 @@ class StochasticSolver:
             for period, active_time in active_time_list.items():
                 if not branched:
                     period__branch_lists[solve].append((period, period))
-                    # Get all start times: row[0]=period, row[1]=branch,
-                    # row[2]=start_step, row[3]=realized_yn, row[4]=weight.
-                    start_times: defaultdict[str, list] = defaultdict(list)
-                    for row in info:
-                        if row[0] == period:
-                            start_times[row[2]].append((row[1], row[4], row[3]))
-
-                    # Trigger branching at the first step that appears
-                    # in start_times.
+                    # Trigger branching at the first step at which a row of
+                    # the period starts (its cohort: row[0]=period,
+                    # row[1]=branch, row[2]=start_step, row[3]=realized_yn,
+                    # row[4]=weight).
                     for step in active_time:
-                        if step.timestep in start_times.keys():
+                        fan_rows = info.by_cohort.get((period, step.timestep))
+                        if fan_rows:
                             branched = True
                             branch_start_time_lists[solve] = (period, step.timestep)
                             cut = active_time.index(step) if (period, step.timestep) == split_at else 0
@@ -1112,8 +1125,8 @@ class StochasticSolver:
 
                             # Create branches: each gets active time but
                             # NOT realized/plan.
-                            for branch__weight__real in start_times[step.timestep]:
-                                branch = branch__weight__real[0]
+                            for row in fan_rows:
+                                branch = row[1]
                                 branches.append(branch)
                                 solve_branch = period + "_" + branch
 
@@ -1124,8 +1137,8 @@ class StochasticSolver:
                                 # at input time: SolveConfig.
                                 # _check_branches_named_like_their_fan_period.)
                                 if (
-                                    float(branch__weight__real[1]) != 0.0
-                                    and branch__weight__real[2] != "yes"
+                                    float(row[4]) != 0.0
+                                    and row[3] != "yes"
                                 ):
                                     active_branches.append(branch)
                                     new_active_time_list[solve_branch] = active_time[cut:]
@@ -1238,6 +1251,8 @@ class StochasticSolver:
 
 
 __all__ = [
+    "BranchRows",
+    "RealizedTimes",
     "StochasticSolver",
     "connect_two_timelines",
     "fan_start",

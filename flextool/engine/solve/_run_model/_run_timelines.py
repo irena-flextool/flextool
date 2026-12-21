@@ -21,7 +21,7 @@ def _roll_tail_plans(solve_cfg, rolls: dict, timelines: dict) -> dict:
 def _solve_timelines(state, solves, complete_solve: dict, active_time_lists: dict,
                      wanted) -> dict[str, list[tuple[str, str]]]:
     """``{complete solve: [(period, step), ...]}`` for each complete solve in *wanted*: the timeline its realized
-    branch is read on, flattened (``_stochastic.realized_analysis_times``).
+    branch is read on, flattened (``_stochastic.RealizedTimes``).
 
     Per period, every step of the timeline of the period's timeset (also those the solve does not use), so a
     realized series made before the solve's first step counts; the steps the rolls of *solves* use when they are
