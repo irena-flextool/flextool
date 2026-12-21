@@ -754,15 +754,17 @@ def write_spinedb(results, s, db_url, scenario_name, solve_name,
     int
         The ``import_data`` count for the parameter-value write.
     """
-    ensure_results_db(db_url)
     alternative_name = derive_alternative_name(scenario_name, solve_name)
-
-    if purge_alternative:
-        _purge_alternative(db_url, alternative_name)
-
+    # The whole payload first: a table that cannot be converted stops the write before the database is created,
+    # purged or written.
     entities, parameter_values, entity_alternatives = collect_spinedb_payload(
         results, s, alternative_name, solve_name, par=par,
     )
+
+    ensure_results_db(db_url)
+    if purge_alternative:
+        _purge_alternative(db_url, alternative_name)
+
     unit_definitions, unit_values = _node_unit_payload(unit_ctx, alternative_name)
     if unit_values:
         parameter_values = parameter_values + unit_values
@@ -826,14 +828,16 @@ def collect_spinedb_payload(results, s, alternative_name, solve_name,
         if isinstance(df, pd.DataFrame) and df.empty:
             logger.debug("spinedb: table '%s' empty — skipped", table_name)
             continue
+        # A table that cannot be converted stops the write (write_spinedb builds the payload before it touches
+        # the database, so the database gets nothing of this run rather than a part of it).  The error names
+        # the table; the original error is its cause.
         try:
             pvs = df_to_spine_maps(df, spec, s, solve_name, par=par, table_name=table_name,
                                    alternative_name=alternative_name)
-        except Exception:
-            logger.exception(
-                "spinedb: failed to serialize table '%s' — skipped",
-                table_name)
-            continue
+        except Exception as exc:  # re-raised with the table's name, never swallowed
+            raise RuntimeError(
+                f"The results database was not written: result table '{table_name}' could not be converted: "
+                f"{type(exc).__name__}: {exc}") from exc
         for ec, byname, value in pvs:
             parameter_values.append(
                 (ec, byname, spec["param"], value, alternative_name))

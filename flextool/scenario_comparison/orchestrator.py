@@ -10,6 +10,7 @@ import pandas as pd
 import yaml
 
 from flextool import project_paths
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
 from flextool.process_outputs._sheet_names import excel_sheet_name
@@ -478,9 +479,12 @@ def run(
         write_timeline_breaks(comparison_parquet_dir, break_times)
         print(f"Wrote comparison parquets to: {comparison_parquet_dir}")
 
+    # The result viewer's files: a failure in one is collected, every other output of the comparison is still
+    # written, and the collected failures fail the comparison at the end (ViewerFilesFailed).
+    viewer_failures = ViewerFailures("Scenario comparison")
     # Compute and save dispatch metadata (cross-scenario ylims) for the viewer
     if combined_mapping_dfs and comparison_parquet_dir:
-        try:
+        with viewer_failures.item("the dispatch metadata (_dispatch_metadata.json)"):
             from flextool.scenario_comparison.dispatch_plots import compute_dispatch_metadata
             # Use same timeline as dispatch plots
             if plot_rows and len(plot_rows) >= 2:
@@ -495,13 +499,11 @@ def run(
             with open(meta_path, "w", encoding="utf-8") as f:
                 _json.dump(dispatch_meta, f, indent=2)
             print(f"Wrote dispatch metadata to: {meta_path}")
-        except Exception as exc:
-            import logging as _logging
-            _logging.warning("Dispatch metadata computation failed (non-fatal): %s", exc)
 
     # Compute plot plans for the viewer (always in comparison parquet dir)
     if comparison_parquet_dir:
-        try:
+        # The per-result plans are collected one by one inside; this item collects a failure around them.
+        with viewer_failures.item("the plot plans"):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
             compute_all_plot_plans(
                 combined_dfs, settings.get('plots', {}), comparison_parquet_dir,
@@ -510,11 +512,9 @@ def run(
                 strip_scenario_level=False,
                 color_path=color_path,
                 unit_ctx=unit_ctx,
+                failures=viewer_failures,
             )
             print("Computed plot plans for viewer")
-        except Exception as exc:
-            import logging as _logging
-            _logging.warning("Plot plan computation failed (non-fatal): %s", exc)
 
     # Generate comparison plots from the merged settings derived above.
     # Plotted data as CSV: the flag, or ``write_plot_data: true`` in plot_settings.yaml.
@@ -573,4 +573,5 @@ def run(
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')
 
+    viewer_failures.raise_collected()
     print('\nDone!')

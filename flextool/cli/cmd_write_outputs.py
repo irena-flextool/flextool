@@ -1,4 +1,5 @@
 from flextool.cli._console import run_tool
+from flextool.common_utils.viewer_failures import ViewerFilesFailed
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.process_outputs.write_outputs import write_outputs
 from flextool.run_record import EarlierResultsError
@@ -98,6 +99,8 @@ def main():
             else:
                 subdir = scenario_names[0]
 
+            # A scenario whose result viewer files failed: the others are still written, the command fails at the end.
+            viewer_failed: list[ViewerFilesFailed] = []
             for i, scenario_name in enumerate(scenario_names):
                 if not input_db_url and output_locations_db_url:
                     param_value = db_map.get_parameter_value_item(
@@ -112,24 +115,31 @@ def main():
                         raise FileNotFoundError(f"Could not find output data location directory for scenario {scenario_name} from db {output_locations_db_url}.")
                     subdir = scenario_name
 
-                write_outputs(
-                    scenario_name=scenario_name,
-                    output_config_path=args.config_path,
-                    active_configs=args.active_configs,
-                    output_funcs=None,
-                    output_location=output_location,
-                    subdir=subdir,
-                    read_parquet_dir=read_parquet_dir,
-                    write_methods=args.write_methods,
-                    plot_rows=tuple(args.plot_rows) if args.plot_rows else None,
-                    debug=args.debug,
-                    single_result=tuple(args.single_result) if args.single_result else None,
-                    settings_db_url=args.settings_db_url,
-                    plot_file_format=args.plot_file_format,
-                    only_first_file=args.only_first_file_per_plot,
-                    write_plot_data=args.write_plot_data,
-                    results_db_url=args.results_db_url,
-                )
+                try:
+                    write_outputs(
+                        scenario_name=scenario_name,
+                        output_config_path=args.config_path,
+                        active_configs=args.active_configs,
+                        output_funcs=None,
+                        output_location=output_location,
+                        subdir=subdir,
+                        read_parquet_dir=read_parquet_dir,
+                        write_methods=args.write_methods,
+                        plot_rows=tuple(args.plot_rows) if args.plot_rows else None,
+                        debug=args.debug,
+                        single_result=tuple(args.single_result) if args.single_result else None,
+                        settings_db_url=args.settings_db_url,
+                        plot_file_format=args.plot_file_format,
+                        only_first_file=args.only_first_file_per_plot,
+                        write_plot_data=args.write_plot_data,
+                        results_db_url=args.results_db_url,
+                    )
+                except ViewerFilesFailed as exc:
+                    viewer_failed.append(exc)
+            if viewer_failed:
+                for exc in viewer_failed:
+                    logging.error("%s", exc.summary)
+                sys.exit(1)
         except (FlexToolConfigError, EarlierResultsError) as exc:  # e.g. a results-database server URL in the
             # settings database; results written by an earlier FlexTool
             logging.error("%s", exc)

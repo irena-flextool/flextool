@@ -286,6 +286,7 @@ def main() -> None:
     plot_dir = project_paths.PLOT_COMPARISONS if plot_dir_is_default else args.plot_dir
 
     from flextool.run_record import EarlierResultsError
+    from flextool.common_utils.viewer_failures import ViewerFilesFailed
     try:
         orchestrator.run(
             db_url=db_url,
@@ -311,6 +312,9 @@ def main() -> None:
         )
     except EarlierResultsError as exc:
         logging.error("%s", exc)
+        sys.exit(1)
+    except ViewerFilesFailed as exc:
+        logging.error("%s", exc.summary)
         sys.exit(1)
 
 

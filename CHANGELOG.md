@@ -21,6 +21,13 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
 
 ### Fixes
+- A failure while writing the result viewer's files (the plot plans of a result, their list, the dispatch metadata)
+  is no longer only a warning line in a run that ends as successful: every other output is still written, then the
+  run ends as failed (exit code 1) with each failed file and its error in the log.  The same in
+  `flextool-write-outputs` (the other scenarios are still written) and in the scenario comparison.  A result table
+  that cannot be written to the results database (`results.sqlite`) stops the run before the database is touched
+  (before: the table was left out and the run succeeded); a failure writing `output_raw/manifest.json` stops the run;
+  a missing file while writing the outputs fails the run (before: "outputs skipped" and exit code 0).
 - The final solve of a Benders solve runs like the run's other solves: in FlexTool's process, or with
   `--save-memory` in a separate HiGHS process (before, always in a separate process, slow to start on small models).
   Results can differ in the last digits; if the whole model is close to the memory available, use `--save-memory`.

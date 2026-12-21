@@ -23,6 +23,7 @@ matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
 import logging
 from flextool import project_paths
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.format_helpers import (
     generate_split_filename, split_into_chunks, _chunk_average_df, _break_positions,
     file_member_period,
@@ -1146,8 +1147,13 @@ def compute_all_plot_plans(
     strip_scenario_level: bool = True,
     color_path: Path | None = None,
     unit_ctx=None,
+    failures: ViewerFailures | None = None,
 ) -> None:
     """Compute and save PlotPlans for all results.
+
+    A result whose plans fail, or the availability list failing, is collected in *failures* and the other results
+    go on; without *failures* (a caller with nothing else to write) the collected failures are raised at the end
+    (:class:`~flextool.common_utils.viewer_failures.ViewerFilesFailed`).
 
     *unit_ctx* (the run's UnitContext, or one per compared scenario) fills
     the axis labels' unit tokens from the nodes' unit_of_measure.
@@ -1211,6 +1217,7 @@ def compute_all_plot_plans(
             manifest_scenario_name = None
 
     available: list[list[str]] = []
+    collected = failures if failures is not None else ViewerFailures(f"the plot plans in {output_dir}")
 
     for key, df in results_dict.items():
         if key not in plot_settings or df.empty:
@@ -1220,7 +1227,7 @@ def compute_all_plot_plans(
         # Comparison plans keep the scenario level — the config expects it.
         if strip_scenario_level and isinstance(df.columns, pd.MultiIndex) and 'scenario' in df.columns.names:
             df = df.droplevel('scenario', axis=1)
-        try:
+        with collected.item(f"the plot plans of '{key}'"):
             pairs = compute_plot_plans_for_result(
                 df, key, plot_settings, plan_dir,
                 plot_rows, break_times, active_settings,
@@ -1231,13 +1238,11 @@ def compute_all_plot_plans(
                 unit_ctx=unit_ctx,
             )
             available.extend([k, s] for k, s in pairs)
-        except Exception as exc:
-            logger.warning("Failed to compute plot plan for '%s': %s", key, exc)
 
     # Write availability manifest atomically (write to temp, then rename)
     plan_dir.mkdir(parents=True, exist_ok=True)
     avail_path = plan_dir / "_availability.json"
-    try:
+    with collected.item("the plot plan list (_availability.json)"):
         fd, tmp_path = tempfile.mkstemp(
             dir=str(plan_dir), prefix="_avail_", suffix=".tmp",
         )
@@ -1248,10 +1253,11 @@ def compute_all_plot_plans(
         except BaseException:
             Path(tmp_path).unlink(missing_ok=True)
             raise
-    except Exception as exc:
-        logger.warning("Failed to write availability manifest: %s", exc)
 
     # Write the cross-scenario axis-bounds manifest (only populated for
     # per-scenario runs — see manifest_accumulator setup above).
     if manifest_accumulator is not None:
         manifest_accumulator.write()
+
+    if failures is None:
+        collected.raise_collected()

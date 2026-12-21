@@ -806,6 +806,7 @@
  "tests/process_outputs/test_capacity_margin_outputs.py": 16.1,
  "tests/process_outputs/test_group_co2_reporting.py": 11.0,
  "tests/process_outputs/test_nodegroup_shares.py": 0.3,
+ "tests/process_outputs/test_output_failures_are_reported.py": 30.0,
  "tests/process_outputs/test_period_solve_labels.py": 0.0,
  "tests/process_outputs/test_ramp_envelope_calc.py": 4.2,
  "tests/process_outputs/test_ramp_envelope_engine.py": 136.2,

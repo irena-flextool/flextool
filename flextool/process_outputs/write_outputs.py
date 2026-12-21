@@ -90,6 +90,7 @@ from flextool.process_outputs.union_realized_slice import (
     union_params,
     union_sets,
 )
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.process_outputs.write_spinedb import write_spinedb
 from flextool.sqlite_url import sqlite_url_string
 
@@ -934,9 +935,13 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                                   os.path.join(parquet_dir, 'namespace_structure.txt'))
         start = log_time("Wrote debugging files", start, timing_recorder)
 
+    # The result viewer's files: a failure in one is collected, every other output is still written, and the
+    # collected failures fail the call at the end (ViewerFilesFailed).
+    viewer_failures = ViewerFailures(f"Scenario '{subdir or scenario_name}'")
     # Compute plot plans for the viewer (always, when parquets exist)
     if 'parquet' in write_methods or read_parquet_dir:
-        try:
+        # The per-result plans are collected one by one inside; this item collects a failure around them.
+        with viewer_failures.item("the plot plans"):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
             plan_results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
             single_plot_settings = settings.get('plots', {})
@@ -946,16 +951,15 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 break_times=break_index,
                 color_path=resolve_plot_settings_path(Path(output_location)),
                 unit_ctx=unit_ctx,
+                failures=viewer_failures,
             )
             start = log_time("Computed plot plans", start, timing_recorder)
-        except Exception as exc:
-            logging.warning("Plot plan computation failed (non-fatal): %s", exc)
 
         # Write per-scenario dispatch metadata so the viewer can
         # union ylims across scenarios on demand (without waiting for the
         # cross-scenario combine).  Loads the just-written parquets back
         # via the existing readers, restricted to this single scenario.
-        try:
+        with viewer_failures.item("the dispatch metadata (_dispatch_metadata.json)"):
             import json as _json
             from flextool.scenario_comparison.db_reader import (
                 build_scenario_folders_from_dir,
@@ -1008,11 +1012,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
             with open(meta_path, "w", encoding="utf-8") as f:
                 _json.dump(disp_meta, f, indent=2)
             start = log_time("Wrote dispatch metadata", start, timing_recorder)
-        except Exception as exc:
-            logging.warning(
-                "Per-scenario dispatch metadata computation failed (non-fatal): %s",
-                exc,
-            )
 
     # Plot results
     if 'plot' in write_methods:
@@ -1207,8 +1206,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
 
     # Write manifest.json describing the output bundle.
     # Idempotent (safe to call multiple times); rooted at the work
-    # folder (parent of output_raw/).  Failure is non-fatal so it can't
-    # block a successful cascade.
+    # folder (parent of output_raw/).
     #
     # Skip on the parquet-replay path: the manifest documents the raw
     # SOLVE bundle (output_raw/ LP-variable shards), which does not exist
@@ -1216,12 +1214,10 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # only emits a stray output_raw/ scaffold and warns about every
     # (legitimately absent) raw shard.
     if not read_parquet_dir:
-        try:
-            from flextool.engine.output._parquet_bundle import write_manifest
-            raw_dir = raw_output_dir or 'output_raw'
-            bundle_root = os.path.dirname(raw_dir) or '.'
-            write_manifest(bundle_root)
-            start = log_time('Wrote manifest.json', start, timing_recorder)
-        except Exception as exc:  # noqa: BLE001
-            logging.warning("Manifest write failed (non-fatal): %s", exc)
+        from flextool.engine.output._parquet_bundle import write_manifest
+        raw_dir = raw_output_dir or 'output_raw'
+        bundle_root = os.path.dirname(raw_dir) or '.'
+        write_manifest(bundle_root)
+        start = log_time('Wrote manifest.json', start, timing_recorder)
+    viewer_failures.raise_collected()
     return summary_text

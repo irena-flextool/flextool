@@ -1,0 +1,306 @@
+"""A failure in an output step is shown, never only logged as a warning.
+
+The result viewer's files (plot plans, dispatch metadata): a failure in one is collected, every other output is still
+written, and the run (or the scenario comparison) then fails with each collected failure at error level and a
+non-zero exit.  The results database: a table that cannot be converted stops the write before the database is
+touched.  ``output_raw/manifest.json``: a failure stops the run.  The command line run: a missing-file error while
+writing the outputs fails the run (before: "outputs skipped" and exit 0).
+
+One injected failure per site; ``base`` is solved once for the module.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from flextool.common_utils.viewer_failures import ViewerFilesFailed
+from flextool.engine import run_chain_from_db
+from flextool.process_outputs.write_outputs import write_outputs
+from flextool.sqlite_url import sqlite_url_string
+from flextool.update_flextool.db_handle import open_database_mapping
+
+REPO = Path(__file__).resolve().parents[2]
+OUTPUT_CONFIG = REPO / "flextool" / "schemas" / "default_plots.yaml"
+SCENARIO = "base"
+
+
+class _Injected(RuntimeError):
+    """The failure a test injects."""
+
+
+def _raise(*_a, **_k):
+    raise _Injected("injected failure")
+
+
+@pytest.fixture(scope="module")
+def solved(test_db_url, tmp_path_factory):
+    work = tmp_path_factory.mktemp("f7_work")
+    steps = run_chain_from_db(input_db_url=test_db_url, scenario_name=SCENARIO, work_folder=work, warm=False)
+    last = next(reversed(list(steps.values())))
+    return work, last
+
+
+def _write(solved, out: Path, *, methods=("parquet", "csv"), results_db_url=None):
+    work, last = solved
+    return write_outputs(
+        SCENARIO,
+        output_location=str(out),
+        subdir=SCENARIO,
+        output_config_path=str(OUTPUT_CONFIG),
+        write_methods=list(methods),
+        raw_output_dir=str(work / "output_raw"),
+        flex_data=last.flex_data,
+        solution=last.solution,
+        solve_name=last.solve_name,
+        flex_data_provider=last.flex_data_provider,
+        results_db_url=results_db_url,
+    )
+
+
+def _csvs(out: Path) -> list[str]:
+    return sorted(p.name for p in (out / "output_csv" / SCENARIO).glob("*.csv"))
+
+
+def _parquet_dir(out: Path) -> Path:
+    return out / "output_parquet" / SCENARIO
+
+
+# ---------------------------------------------------------------------------
+# Result viewer files: collected, the rest written, the call fails at the end
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_plot_plan_is_reported_and_the_other_outputs_are_written(solved, tmp_path, monkeypatch, caplog):
+    """Before: one warning line, that result's plots missing in the viewer, the run successful."""
+    import flextool.plot_outputs.plan as plan_mod
+
+    real = plan_mod.compute_plot_plans_for_result
+    failed: list[str] = []
+
+    def first_fails(df, key, *a, **k):
+        if not failed:
+            failed.append(key)
+            raise _Injected("injected failure")
+        return real(df, key, *a, **k)
+
+    monkeypatch.setattr(plan_mod, "compute_plot_plans_for_result", first_fails)
+    out = tmp_path / "out"
+    with caplog.at_level(logging.ERROR), pytest.raises(ViewerFilesFailed) as info:
+        _write(solved, out)
+    key = failed[0]
+    assert [what for what, _ in info.value.failures] == [f"the plot plans of '{key}'"]
+    assert f"'{key}'" in str(info.value) and "injected failure" in str(info.value)
+    assert any(f"'{key}'" in r.getMessage() and "injected failure" in r.getMessage()
+               for r in caplog.records if r.levelno == logging.ERROR)
+    # Everything else is written: the other plans, the dispatch metadata, the CSVs.
+    available = json.loads((_parquet_dir(out) / "plot_plans" / "_availability.json").read_text(encoding="utf-8"))
+    keys = {k for k, _ in available["available"]}
+    assert keys and key not in keys
+    assert (_parquet_dir(out) / "_dispatch_metadata.json").is_file()
+    assert "summary_solve.csv" in _csvs(out)
+
+
+def test_failed_dispatch_metadata_is_reported_and_the_other_outputs_are_written(solved, tmp_path, monkeypatch,
+                                                                                 caplog):
+    import flextool.scenario_comparison.dispatch_plots as dp
+
+    monkeypatch.setattr(dp, "compute_dispatch_metadata_for_scenario", _raise)
+    out = tmp_path / "out"
+    with caplog.at_level(logging.ERROR), pytest.raises(ViewerFilesFailed) as info:
+        _write(solved, out)
+    assert [what for what, _ in info.value.failures] == ["the dispatch metadata (_dispatch_metadata.json)"]
+    assert any("dispatch metadata" in r.getMessage() and "injected failure" in r.getMessage()
+               for r in caplog.records if r.levelno == logging.ERROR)
+    assert not (_parquet_dir(out) / "_dispatch_metadata.json").exists()
+    assert (_parquet_dir(out) / "plot_plans" / "_availability.json").is_file()
+    assert "summary_solve.csv" in _csvs(out)
+
+
+def test_a_failed_plot_plan_list_is_reported(tmp_path, monkeypatch):
+    """The ``_availability.json`` write; a caller without a collector gets the failure raised at the end."""
+    import tempfile
+
+    from flextool.plot_outputs.orchestrator import compute_all_plot_plans
+
+    monkeypatch.setattr(tempfile, "mkstemp", _raise)
+    df = pd.DataFrame({"x": [1.0, 2.0]}, index=pd.Index(["a", "b"], name="t"))
+    with pytest.raises(ViewerFilesFailed) as info:
+        compute_all_plot_plans({"rk": df}, {}, tmp_path / "comparison")
+    assert [what for what, _ in info.value.failures] == ["the plot plan list (_availability.json)"]
+
+
+# ---------------------------------------------------------------------------
+# Manifest and results database: the failure stops the call
+# ---------------------------------------------------------------------------
+
+
+def test_a_failed_manifest_stops_the_write(solved, tmp_path, monkeypatch):
+    """Before: a warning, the run successful without ``output_raw/manifest.json``."""
+    import flextool.engine.output._parquet_bundle as bundle
+
+    monkeypatch.setattr(bundle, "write_manifest", _raise)
+    out = tmp_path / "out"
+    with pytest.raises(_Injected):
+        _write(solved, out)
+    assert "summary_solve.csv" in _csvs(out)
+
+
+def test_a_results_table_that_cannot_be_converted_leaves_the_database_untouched(solved, tmp_path, monkeypatch):
+    """Before: the table was logged and left out of ``results.sqlite``, the run successful.  After: the error names
+    the table and the database keeps the earlier write of the alternative (no purge, no partial write)."""
+    import flextool.process_outputs.write_spinedb as ws
+
+    db_path = tmp_path / "results.sqlite"
+    db_url = sqlite_url_string(str(db_path))
+    _write(solved, tmp_path / "out1", methods=("parquet", "spinedb"), results_db_url=db_url)
+
+    def values() -> int:
+        with open_database_mapping(db_url) as db:
+            return len(db.find_parameter_values(alternative_name=SCENARIO))
+
+    before = values()
+    assert before > 0
+    real = ws.df_to_spine_maps
+    failed: list[str] = []
+
+    def first_fails(df, spec, s, solve_name, *, table_name, **k):
+        if not failed:
+            failed.append(table_name)
+            raise _Injected("injected failure")
+        return real(df, spec, s, solve_name, table_name=table_name, **k)
+
+    monkeypatch.setattr(ws, "df_to_spine_maps", first_fails)
+    with pytest.raises(RuntimeError, match="result table '") as info:
+        _write(solved, tmp_path / "out2", methods=("parquet", "spinedb"), results_db_url=db_url)
+    assert f"'{failed[0]}'" in str(info.value) and isinstance(info.value.__cause__, _Injected)
+    assert values() == before
+
+
+def test_a_results_database_that_fails_is_not_created(solved, tmp_path, monkeypatch):
+    import flextool.process_outputs.write_spinedb as ws
+
+    monkeypatch.setattr(ws, "df_to_spine_maps", _raise)
+    db_path = tmp_path / "results.sqlite"
+    with pytest.raises(RuntimeError, match="could not be converted"):
+        _write(solved, tmp_path / "out", methods=("parquet", "spinedb"),
+               results_db_url=sqlite_url_string(str(db_path)))
+    assert not db_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# Scenario comparison
+# ---------------------------------------------------------------------------
+
+
+def test_comparison_plot_plan_failure_is_reported_after_the_other_files(solved, tmp_path, monkeypatch):
+    from unittest.mock import patch
+
+    import flextool.plot_outputs.orchestrator as plot_orch
+    from flextool.scenario_comparison.orchestrator import run
+
+    out = tmp_path / "out"
+    _write(solved, out, methods=("parquet",))
+    monkeypatch.setattr(plot_orch, "compute_all_plot_plans", _raise)
+    comparison = tmp_path / "comparison"
+    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes") as plots, \
+            pytest.raises(ViewerFilesFailed) as info:
+        run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(OUTPUT_CONFIG),
+            active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
+            write_to_ods=False, show_plots=False, dispatch_plots=False,
+            scenario_folders={SCENARIO: str(out / "output_parquet")}, comparison_parquet_dir=str(comparison))
+    assert [what for what, _ in info.value.failures] == ["the plot plans"]
+    assert info.value.context == "Scenario comparison"
+    assert (comparison / "_metadata.json").is_file()
+    assert plots.called
+
+
+def test_combined_comparison_parquets_report_a_plot_plan_failure(solved, tmp_path, monkeypatch):
+    import flextool.gui.project_utils as pu
+    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
+
+    project = tmp_path / "project"
+    _write(solved, project, methods=("parquet",))
+    monkeypatch.setattr(pu, "get_projects_dir", _raise)
+    with pytest.raises(ViewerFilesFailed, match="the plot plans"):
+        combine_scenario_parquets(project, [SCENARIO])
+    assert (project / "output_parquet_comparison" / "_metadata.json").is_file()
+
+
+def test_the_comparison_command_exits_non_zero(monkeypatch, caplog):
+    import flextool.cli.cmd_scenario_results as csr
+
+    def fails(**_kw):
+        raise ViewerFilesFailed("Scenario comparison", [("the plot plans", _Injected("injected failure"))])
+
+    monkeypatch.setattr(csr, "read_scenario_folders", lambda url: {"base": "/p/base"})
+    monkeypatch.setattr(csr.orchestrator, "run", fails)
+    monkeypatch.setattr(sys, "argv", ["flextool-scenario-results", "sqlite:///members.sqlite"])
+    with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as exit_info:
+        csr.main()
+    assert exit_info.value.code == 1
+    assert "result viewer file(s) could not be written" in caplog.text
+
+
+# ---------------------------------------------------------------------------
+# The command line run: exit code and run record
+# ---------------------------------------------------------------------------
+
+
+def _cli_run(test_db_url: str, tmp_path: Path, inject: str) -> subprocess.CompletedProcess:
+    script = textwrap.dedent(f"""
+        import sys
+        {inject}
+        from flextool.cli.cmd_run_flextool import main
+        sys.argv = ["flextool", {test_db_url!r}, "--scenario-name", {SCENARIO!r},
+                    "--work-folder", {str(tmp_path / "w")!r}, "--output-location", {str(tmp_path / "out")!r},
+                    "--write-methods", "parquet", "csv"]
+        main()
+    """)
+    return subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, encoding="utf-8",
+                          cwd=str(tmp_path), timeout=600)
+
+
+def _status(tmp_path: Path) -> dict:
+    found = sorted((tmp_path / "out").rglob("_run_status.json"))
+    assert found, "no _run_status.json"
+    return json.loads(found[0].read_text(encoding="utf-8"))
+
+
+def test_the_run_command_fails_after_writing_the_results_when_a_plot_plan_fails(test_db_url, tmp_path):
+    inject = textwrap.dedent("""
+        import flextool.plot_outputs.plan as plan_mod
+        def _fail(df, key, *a, **k):
+            raise RuntimeError("injected failure for " + key)
+        plan_mod.compute_plot_plans_for_result = _fail
+    """).replace("\n", "\n        ")
+    proc = _cli_run(test_db_url, tmp_path, inject)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    text = proc.stdout + proc.stderr
+    assert "the plot plans of '" in text and "injected failure for" in text
+    assert "result viewer file(s) could not be written" in text
+    assert (tmp_path / "out" / "output_csv" / SCENARIO / "summary_solve.csv").is_file()
+    status = _status(tmp_path)
+    assert status["state"] == "failed" and status["exit_code"] == 1
+    assert status["outputs"]["parquet_state"] == "written"
+
+
+def test_the_run_command_fails_on_a_missing_file_while_writing_the_outputs(test_db_url, tmp_path):
+    """Before: a warning, "outputs skipped" in the run record, exit 0."""
+    inject = textwrap.dedent("""
+        import importlib
+        wo = importlib.import_module("flextool.process_outputs.write_outputs")  # the package exports a function of that name
+        def _fail(*a, **k):
+            raise FileNotFoundError("injected missing file")
+        wo.post_process_results = _fail
+    """).replace("\n", "\n        ")
+    proc = _cli_run(test_db_url, tmp_path, inject)
+    assert proc.returncode != 0, proc.stdout + proc.stderr
+    assert "injected missing file" in proc.stdout + proc.stderr
+    assert _status(tmp_path)["state"] == "failed"

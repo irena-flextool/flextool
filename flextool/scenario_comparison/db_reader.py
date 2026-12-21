@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 from flextool import project_paths
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
@@ -447,8 +448,10 @@ def combine_scenario_parquets(
     # Read the merged single-mode YAML and derive comparison configs from
     # each entry's ``scenario_rule`` (or an explicit
     # ``comparison_overrides.map_dimensions_for_plots``); entries with
-    # neither have no comparison rendering and are dropped.
-    try:
+    # neither have no comparison rendering and are dropped.  A failure is collected (the per-result plans one by
+    # one inside, this item around them) and fails the call after everything else is written.
+    viewer_failures = ViewerFailures("Scenario comparison")
+    with viewer_failures.item("the plot plans"):
         import yaml
         from flextool.plot_outputs.orchestrator import compute_all_plot_plans
         from flextool.plot_outputs.color_template import resolve_plot_settings_path
@@ -471,12 +474,9 @@ def combine_scenario_parquets(
                 plot_rows=(0, 167), break_times=bt,
                 strip_scenario_level=False,
                 color_path=resolve_plot_settings_path(project_path),
+                failures=viewer_failures,
             )
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).warning(
-            "Comparison plot plan computation failed (non-fatal): %s", exc
-        )
+    viewer_failures.raise_collected()
 
     # 7. Return the output directory
     return output_dir

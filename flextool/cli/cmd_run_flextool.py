@@ -41,6 +41,7 @@ except (AttributeError, ValueError, OSError):
 from flextool._safe_text import make_printable
 from flextool._mem_sampler import start_mem_sampler
 from flextool.process_outputs.write_outputs import print_solve_summary, resolve_output_settings, write_outputs
+from flextool.common_utils.viewer_failures import ViewerFilesFailed
 from flextool import project_paths
 from flextool import run_record
 from flextool.cli._console import run_tool
@@ -1267,6 +1268,7 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
 
     # If successful and requested, write outputs
     solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run
+    viewer_failed = None  # ViewerFilesFailed: every result written, result viewer files missing; fails the run at its end
     if return_code == 0:
         t_write_outputs = time.perf_counter()
         # Pass the last step's flex_data + solution so
@@ -1334,20 +1336,12 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                     settings_warnings=False,  # shown once, after the run record started
                     last_solve_investment_only=_benders_results == "invest_slice",
                 )
-                if 'parquet' not in write_methods:
-                    rec.outputs_not_requested()
-            except FileNotFoundError as exc:
-                # The in-memory parameter / set path doesn't read
-                # ``solve_data/`` CSVs, but ``read_variables`` still
-                # reads ``output_raw/`` parquets.  Catch missing-parquet
-                # cases here (rare) and exit cleanly.
-                logging.warning(
-                    "write_outputs failed (%s).  output_raw/ artefacts "
-                    "ARE produced; downstream output_csv/, output_parquet/, "
-                    "output_excel/, output_plots/ are skipped on this run.",
-                    exc,
-                )
-                rec.outputs_skipped(f"writing the outputs failed: {exc}")
+            except ViewerFilesFailed as exc:
+                # Every result was written; only result viewer files are missing (each logged at error level).
+                # The run goes on (output-info database, clean-up) and fails at its end.
+                viewer_failed = exc
+            if 'parquet' not in write_methods:
+                rec.outputs_not_requested()
         timing_recorder.record('write_outputs', subphase='total',
                                seconds=time.perf_counter() - t_write_outputs,
                                t_start=t_write_outputs)
@@ -1451,6 +1445,11 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 output_db.commit_session("Added/updated scenario information")
             except NothingToCommit:
                 pass
+
+    if viewer_failed is not None:
+        logging.error("%s", viewer_failed.summary)
+        rec.finish("failed", exit_code=1, error={"type": type(viewer_failed).__name__, "message": str(viewer_failed)})
+        sys.exit(1)
 
 
 
