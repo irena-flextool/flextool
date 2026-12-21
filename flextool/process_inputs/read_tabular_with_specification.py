@@ -32,12 +32,17 @@ _VALUE_REMAP: dict[str, str] = {
 # is_active here, and ``_add_parameters`` intercepts ``is_active`` and writes
 # an ``entity_alternative`` row directly (the import schema has no is_active
 # definition, so it can't be stored as a parameter).
+# The group_c columns of the FlexTool 3.17+ template (never in a database schema):
+#   invest_max_cumulative -> cumulative_max_capacity (group)
+#   invest_min_cumulative -> cumulative_min_capacity (group)
 _PARAMETER_NAME_REMAP: dict[str, str] = {
     "period_timeblockSet": "period_timeset",
     "block_duration": "timeset_duration",
     "has_state": "has_storage",
     "variable_cost": "other_operational_cost",
     "can_provide": "is_active",
+    "invest_max_cumulative": "cumulative_max_capacity",
+    "invest_min_cumulative": "cumulative_min_capacity",
 }
 
 # Older specification-format Excels name the time-structure sheets with the
@@ -88,12 +93,17 @@ _HEADER_ALIASES: dict[str, str] = {
 # Parameter-specific remapping of legacy *values* (a global remap would also
 # rewrite an entity or alternative that happens to carry the same name).
 # Older templates named the solve modes by what they did; the schema knows
-# only how the solve is sequenced.
+# only how the solve is sequenced.  The FlexTool 3.17-3.19 model read a group's
+# cumulative capacity limits with the invest_method 'invest_cumulative' (never in
+# the value list), the same limits later versions read with 'cumulative_limits'.
 _PARAMETER_VALUE_REMAP: dict[str, dict[str, str]] = {
     "solve_mode": {
         "invest": "single_solve",
         "dispatch_single": "single_solve",
         "dispatch_rolling": "rolling_window",
+    },
+    "invest_method": {
+        "invest_cumulative": "cumulative_limits",
     },
 }
 

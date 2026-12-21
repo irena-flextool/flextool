@@ -118,6 +118,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 - The model builder (`flextool/model_builder`) stops with an error when the target database refuses a value it
   writes (a parameter name or value-list member the database lacks).  Before, it printed a warning and saved the
   model without those values.
+- Importing a FlexTool 3.x Excel file keeps a group's `invest_max_cumulative` and `invest_min_cumulative` (the
+  template's group_c columns since 3.17): they become the group's `cumulative_max_capacity` and
+  `cumulative_min_capacity`, and the `invest_method` `invest_cumulative` becomes `cumulative_limits`.  Before, the
+  import reported errors for them and dropped the values.
 
 ### Improvements
 - `cmd_export_to_tabular` no longer has the `--old-format` option (and the Python function `export_to_excel` no

@@ -328,3 +328,29 @@ def test_period_data_beyond_the_solves(tmp_path, capsys):
     assert isinstance(available, Array)
     assert list(available.values) == ["p3", "p4"]
     assert "added to model.periods_available" in capsys.readouterr().out
+
+
+def test_group_cumulative_columns_of_the_3x_template(tmp_path):
+    """The FlexTool 3.17+ template's group_c columns ``invest_max_cumulative`` / ``invest_min_cumulative`` (and the
+    ``invest_method`` value ``invest_cumulative`` its model read them with) are the group's
+    ``cumulative_max_capacity`` / ``cumulative_min_capacity`` with ``cumulative_limits``."""
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    _write_column_sheet(wb, "group_c", _current_columns("group_c"), [
+        dict(alternative="Base", group="g1", invest_method="invest_cumulative", invest_max_cumulative=500,
+             invest_min_cumulative=100),
+        dict(alternative="Base", group="g2", invest_method="cumulative_limits", invest_max_cumulative=40),
+    ])
+    xlsx = tmp_path / "group_cumulative.xlsx"
+    wb.save(xlsx)
+    db = tmp_path / "group_cumulative.sqlite"
+    reader = _import(xlsx, db)
+    assert reader.error_count == 0
+    v = _values(db)
+    assert v[("group", "g1", "invest_method", "Base")] == "cumulative_limits"
+    assert v[("group", "g1", "cumulative_max_capacity", "Base")] == 500.0
+    assert v[("group", "g1", "cumulative_min_capacity", "Base")] == 100.0
+    assert v[("group", "g2", "invest_method", "Base")] == "cumulative_limits"
+    assert v[("group", "g2", "cumulative_max_capacity", "Base")] == 40.0
+    assert ("group", "g2", "cumulative_min_capacity", "Base") not in v
+    assert not any(k[2] in ("invest_max_cumulative", "invest_min_cumulative") for k in v)
