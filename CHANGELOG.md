@@ -135,7 +135,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   that names where the old file was kept.  `flextool-update` still lists each file it makes.
 - Vertical bar plots of one subplot (the *Costs* plots, *Node group flows* and others) show their y-axis label.
   Before, the figure had no room for it and the label was drawn outside the figure, in the result viewer and in
-  the PNG files (these are now 0.65 in wider).
+  the PNG files.  These figures now have the left margin of the other bar plots: 0.65 in wider with a y-axis label,
+  0.25 in without.
 - Result viewer: bar plots fit the plot area like line plots.  A bar plot wider than the area drops subplot columns
   first (the same subplots in more rows), and a horizontal-bar plot taller than the area is shown as pages of the
   subplot rows that fit (File i/N).  Before, bar plots kept their columns and a horizontal scroll bar appeared, and

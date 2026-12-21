@@ -86,8 +86,8 @@ class _FakeViewer:
     def _dispatch_view_name(self):
         return ResultViewer._dispatch_view_name(self)
 
-    def _display_ramp(self, scenario, kind, entity, view):
-        return ResultViewer._display_ramp(self, scenario, kind, entity, view)
+    def _display_ramp(self, scenario, kind, entity, view, page=0):
+        return ResultViewer._display_ramp(self, scenario, kind, entity, view, page)
 
     def _offer_dispatch_views(self, scenario, kind, entity):
         return ResultViewer._offer_dispatch_views(self, scenario, kind, entity)
@@ -247,3 +247,15 @@ def test_colors_button_and_view_selector_do_not_overlap(tk_root):
         assert button.winfo_parent() == combo.winfo_parent() == str(row)
         assert button.winfo_x() + button.winfo_reqwidth() <= combo.winfo_x()
         outer.destroy()
+
+
+def test_a_ramp_view_without_a_figure_leaves_one_page(tk_root, tmp_path):
+    """After a ramp frequency page (File 3/3), an item that shows only a message has no pages to step through."""
+    fake = _FakeViewer(tk_root, tmp_path, _DISPATCH_VIEWS[1])
+    fake._file_count, fake._file_index = 3, 2
+    fake._start_var.set(1)
+    fake._duration_var.set(0)               # an empty window: no envelope figure
+    ResultViewer._display_dispatch_iid(fake, SCEN, IIDS["group"])
+    assert fake._plot_canvas.figure is None and fake._plot_canvas.message
+    assert (fake._file_count, fake._file_index) == (1, 0)
+

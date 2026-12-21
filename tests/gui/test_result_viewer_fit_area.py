@@ -141,3 +141,20 @@ def test_a_resize_repages_a_ramp_frequency_figure_keeping_its_period_on_screen()
     viewer._plot_canvas.size = (8.0, 9.0)
     viewer._on_plot_size_changed()
     assert viewer.replots == 1 and viewer._file_index == 1      # page [2] of [[0, 1], [2]]
+
+
+def test_the_time_window_keeps_the_ramp_frequency_page():
+    """Start / Duration do not change the ramp frequency view (every period): a change keeps its page; elsewhere
+    it starts from the first file."""
+    import types
+
+    from flextool.gui.result_viewer._helpers import _DISPATCH_VIEWS
+
+    for mode, view, page in (("dispatch", _DISPATCH_VIEWS[2], 2), ("dispatch", _DISPATCH_VIEWS[1], 0),
+                             ("single", _DISPATCH_VIEWS[2], 0)):
+        stub = types.SimpleNamespace(
+            _updating_time_range=False, _suppress_duration_save=True, _file_index=2, replots=0,
+            _mode=_Var(mode), _dispatch_view_name=lambda view=view: view)
+        stub._trigger_replot = lambda stub=stub: setattr(stub, "replots", stub.replots + 1)
+        ResultViewer._on_time_range_changed(stub)
+        assert (stub._file_index, stub.replots) == (page, 1)

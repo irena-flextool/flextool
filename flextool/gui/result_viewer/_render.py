@@ -15,7 +15,9 @@ from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.settings_io import save_project_settings
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 from flextool.sqlite_url import sqlite_url_string
-from flextool.gui.result_viewer._helpers import _is_dispatch_iid, _scenario_unit_context, logger
+from flextool.gui.result_viewer._helpers import (
+    _DISPATCH_VIEWS, _is_dispatch_iid, _scenario_unit_context, logger,
+)
 
 if TYPE_CHECKING:
     from flextool.gui.data_models import PlotSettings
@@ -318,7 +320,9 @@ class RenderMixin:
                     plot_settings = self._active_plot_settings()
                     plot_settings.variant_durations[letter] = intent
                     self._schedule_settings_save()
-        self._file_index = 0
+        # The ramp frequency view shows every period whatever the window: it keeps its page.
+        if not (self._mode.get() == "dispatch" and self._dispatch_view_name() == _DISPATCH_VIEWS[2]):
+            self._file_index = 0
         self._trigger_replot()
 
     def _schedule_settings_save(self, delay_ms: int = 500) -> None:
@@ -470,6 +474,9 @@ class RenderMixin:
             message = f"No plottable data for {variant.full_name}"
         self._render_gen += 1           # an earlier build still running must not replace the message
         self._cancel_placeholder()
+        self._file_count = 1
+        self._file_index = 0
+        self._update_file_nav()
         self._plot_canvas.show_message(message)
 
     def _build_figure_from_plan_async(
@@ -487,7 +494,8 @@ class RenderMixin:
         try:
             fig = build_figure_from_plan(plan, file_index, plot_rows, area)
         except Exception as exc:
-            self.after(0, self._on_figure_error, generation, str(exc), variant.result_key)
+            logger.error("Plot %s: the plot could not be built", variant.result_key, exc_info=True)
+            self.after(0, self._on_figure_error, generation, str(exc))
             return
         t1 = time.perf_counter()
         logger.info(
@@ -507,12 +515,11 @@ class RenderMixin:
         else:
             self._plot_canvas.show_message(f"No plottable data for {variant.full_name}")
 
-    def _on_figure_error(self, generation: int, error_msg: str, result_key: str) -> None:
-        """Main-thread callback: show error if still current."""
+    def _on_figure_error(self, generation: int, error_msg: str) -> None:
+        """Main-thread callback: show the error (logged with its traceback by the build) if still current."""
         if generation != self._render_gen:
             return
         self._cancel_placeholder()
-        logger.error("Plot %s: the plot could not be built: %s", result_key, error_msg)
         self._plot_canvas.show_message(f"Plot error: {error_msg}")
 
     # ── Deferred "Rendering…" placeholder ────────────────────────────────

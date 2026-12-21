@@ -271,6 +271,11 @@ class DispatchMixin:
         "Ungrouped nodes" parent is a pure container with no plot of its
         own, so selecting it shows a hint.
         """
+        # One page unless the ramp frequency view pages its periods (it starts from the page shown).
+        page = self._file_index
+        self._file_count = 1
+        self._file_index = 0
+        self._update_file_nav()
         if iid.startswith(_DISPATCH_NODE_PREFIX):
             node = self._dispatch_node_iids.get(iid)
             if node is not None:
@@ -279,7 +284,7 @@ class DispatchMixin:
                 if view == _DISPATCH_VIEWS[0]:
                     self._display_node_dispatch(scenario, node)
                 else:
-                    self._display_ramp(scenario, "node", node, view)
+                    self._display_ramp(scenario, "node", node, view, page)
             return
         if iid.startswith(_DISPATCH_GROUP_PREFIX):
             label = iid[len(_DISPATCH_GROUP_PREFIX):]
@@ -294,7 +299,7 @@ class DispatchMixin:
             if view == _DISPATCH_VIEWS[0]:
                 self._display_dispatch(scenario, label)
             else:
-                self._display_ramp(scenario, "group", label, view)
+                self._display_ramp(scenario, "group", label, view, page)
 
     def _dispatch_view_name(self) -> str:
         """The view the user chose for the dispatch-tree items (one of ``_DISPATCH_VIEWS``; Dispatch by default).
@@ -351,9 +356,10 @@ class DispatchMixin:
         if scenarios and iid and self._plot_tree.exists(iid):
             self._display_dispatch_iid(scenarios[0], iid)
 
-    def _display_ramp(self, scenario: str, kind: str, entity: str, view: str) -> None:
-        """Render the ramp envelope (over the Start / Duration window) or the ramp frequency (every period) of
-        the node or nodeGroup *entity* (*kind* ``"node"`` / ``"group"``)."""
+    def _display_ramp(self, scenario: str, kind: str, entity: str, view: str, page: int = 0) -> None:
+        """Render the ramp envelope (over the Start / Duration window) or the ramp frequency (every period; its
+        page *page* when the periods do not fit the plot area) of the node or nodeGroup *entity* (*kind*
+        ``"node"`` / ``"group"``)."""
         from flextool.plot_outputs.color_template import load_color_template
         from flextool.scenario_comparison.ramp_plots import (
             build_ramp_envelope_figure,
@@ -422,7 +428,7 @@ class DispatchMixin:
             # The periods that do not fit the plot area's height are pages (File i/N).
             pages = ramp_histogram_pages(len(data), area[1] if area else None)
             self._file_count = len(pages)
-            self._file_index = min(self._file_index, len(pages) - 1)
+            self._file_index = min(page, len(pages) - 1)
             self._update_file_nav()
             periods = pages[self._file_index]
             fig = build_ramp_histogram_figure(data, f"{entity} \u2014 {scenario}: ramp frequency", unit=unit,

@@ -433,6 +433,9 @@ def test_display_dispatch_iid_records_last_iid():
         _display_node_dispatch=lambda scen, node: rendered.append(("node", node)),
         _plot_canvas=types.SimpleNamespace(show_message=lambda m: None),
         _offer_dispatch_views=lambda scen, kind, entity: "Dispatch",
+        _file_index=0,
+        _file_count=1,
+        _update_file_nav=lambda: None,
     )
     route = types.MethodType(ResultViewer._display_dispatch_iid, stub)
 
@@ -515,6 +518,8 @@ def test_a_plot_without_a_plan_shows_why(tk_root, tmp_path, monkeypatch, plan_re
 
     monkeypatch.setattr(plan_mod, "compute_live_plan", _live_plan)
     viewer = _RecolorViewer(tk_root, proj, plot_cfg, settings_path)
+    viewer._file_count, viewer._file_index = 5, 2          # the previous plot's pages
     viewer._display_from_parquet(SCEN, None, _Variant())
     assert viewer._plot_canvas.figure is None
     assert viewer._plot_canvas.message == message
+    assert (viewer._file_count, viewer._file_index) == (1, 0)
