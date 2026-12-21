@@ -311,3 +311,35 @@ def test_synthetic_varCost_branch_period_inherits_anchor(tmp_path):
         inp, sdd, provider=provider)
     assert set(eff_src["period"].to_list()) == {"d1", "d1_b"}, eff_src
     assert set(eff_snk["period"].to_list()) == {"d1", "d1_b"}, eff_snk
+
+
+def test_value_lookup_reads_like_the_row_scan():
+    """The lookup the varCost emits read their ``other_operational_cost`` rows through: the rows of the named
+    parameter only; one row per key with the key's LAST value, in the order of the keys' first rows; a value that is
+    not a number (text, null) drops its row; a null key cell is the key ``""``.  Rows (process, param, period, time,
+    value), all text as the emit writes them:
+
+        pA other_operational_cost p1 t1 "1.5"   -> (pA, p1, t1) 1.5, replaced below
+        pA efficiency             p1 t1 "0.4"   -> other parameter: dropped
+        pB other_operational_cost p1 t1 "x"     -> not a number: dropped
+        pA other_operational_cost p1 t1 "2.5"   -> (pA, p1, t1) = 2.5 (last wins)
+        pC other_operational_cost p1 null "3"   -> (pC, p1, "") = 3.0
+    """
+    from flextool.engine.preprocess.emit._period_params._entity_period import _value_lookup
+
+    df = pl.DataFrame({
+        "process": ["pA", "pA", "pB", "pA", "pC"],
+        "param": ["other_operational_cost", "efficiency", "other_operational_cost", "other_operational_cost",
+                  "other_operational_cost"],
+        "period": ["p1"] * 5,
+        "time": ["t1", "t1", "t1", "t1", None],
+        "value": ["1.5", "0.4", "x", "2.5", "3"],
+    })
+    got = _value_lookup(df, (0, 2, 3), 4, ["process", "period", "time"], "v",
+                        param=(1, "other_operational_cost"))
+    assert got.schema == {"process": pl.Utf8, "period": pl.Utf8, "time": pl.Utf8, "v": pl.Float64}
+    assert got.rows() == [("pA", "p1", "t1", 2.5), ("pC", "p1", "", 3.0)]
+    # Non-empty keys only (the varCost frame the filters read): the null-time row goes.
+    keyed = _value_lookup(df, (0, 2, 3), 4, ["process", "period", "time"], "v", nonempty_keys=True)
+    assert keyed.rows() == [("pA", "p1", "t1", 2.5)]
+    assert _value_lookup(None, (0,), 1, ["process"], "v").height == 0

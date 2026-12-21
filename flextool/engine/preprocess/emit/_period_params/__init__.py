@@ -30,7 +30,6 @@ from flextool.engine.preprocess._provider_io import _cell_str
 from flextool.engine.preprocess.emit._period_params._entity_period import (
     _derive_pssdt_varCost_filters,
     _derive_varCost_pair,
-    _read_pdt_at_param,
     emit_ed_period_params,
     emit_pdtProcess__source__sink__dt_varCost_pair,
     emit_pssdt_varCost_filters,
@@ -59,7 +58,6 @@ __all__ = [
     "_derive_conversion_trio",
     "_derive_pssdt_varCost_filters",
     "_derive_varCost_pair",
-    "_read_pdt_at_param",
     "derive_pdGroup",
     "derive_pdtCommodity",
     "derive_pdtGroup",
