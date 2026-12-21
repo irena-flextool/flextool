@@ -1,5 +1,5 @@
-"""The periodic and nested-periodic sheets, with their index column names, the time
-structure classes the export sets (``_time_structure_classes``) and the empty-collection marker.
+"""The periodic and nested-periodic sheets, with their index column names and the time
+structure classes the export sets (``_time_structure_classes``).
 
 Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstring)."""
 
@@ -28,11 +28,15 @@ from flextool.export_to_tabular.sheet_config import SheetSpec
 from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
     _get_direction,
+    _index_texts,
     _is_array,
     _is_map,
     _is_scalar,
     _is_time_indexed_map,
+    _leaf,
     _to_native,
+    home_marker,
+    merge_orders,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _build_entity_def_label,
@@ -47,14 +51,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _write_metadata_rows,
     _write_param_reference,
 )
-
-
-# Index-cell marker written for a zero-length Array/Map parameter value so
-# the round-trip can rebuild an *empty* collection rather than dropping it
-# (a positional layout emits no rows for a collection with no elements).
-# The reader side mirrors this literal in
-# write_self_describing_to_db._group_map_records — keep the two in sync.
-EMPTY_COLLECTION_SENTINEL = "(empty)"
 
 
 def write_nested_periodic_sheet_v2(
@@ -133,43 +129,34 @@ def write_nested_periodic_sheet_v2(
                 if not nested_data:
                     continue
 
-                row_combos: set[tuple[str, str]] = set()
+                # Each value's (outer, inner) index pairs and leaves in its own order; the rows keep every
+                # value's order (merge_orders), a value that cannot share them gets rows of its own.
+                pairs: list[tuple[str, list[tuple[str, str]], list[Any]]] = []
                 for pname, outer_map in nested_data.items():
+                    keys: list[tuple[str, str]] = []
+                    leaves: list[Any] = []
                     for oi, inner_val in zip(outer_map.indexes, outer_map.values):
-                        outer_str = str(_to_native(oi))
                         if _is_map(inner_val):
-                            for ii in inner_val.indexes:
-                                inner_str = str(_to_native(ii))
-                                row_combos.add((outer_str, inner_str))
+                            outer_str = str(_to_native(oi))
+                            keys.extend((outer_str, inner) for inner in _index_texts(inner_val.indexes))
+                            leaves.extend(_leaf(iv) for iv in inner_val.values)
+                    pairs.append((pname, keys, leaves))
+                order, apart = merge_orders([keys for _pname, keys, _leaves in pairs])
+                left = [alt, *(str(_to_native(elem)) for elem in entity_byname)]
+                shared = {pname: dict(zip(keys, leaves))
+                          for n, (pname, keys, leaves) in enumerate(pairs) if n not in apart}
+                for outer_idx, inner_idx in order:
+                    data_rows.append([*left, outer_idx, inner_idx, None,
+                                      *(shared.get(pname, {}).get((outer_idx, inner_idx)) for pname in nested_params)])
+                for n in apart:
+                    pname, keys, leaves = pairs[n]
+                    for (outer_idx, inner_idx), leaf in zip(keys, leaves):
+                        data_rows.append([*left, outer_idx, inner_idx, None,
+                                          *(leaf if p == pname else None for p in nested_params)])
 
-                for outer_idx, inner_idx in sorted(row_combos):
-                    row: list[Any] = [alt]
-                    for elem in entity_byname:
-                        row.append(str(_to_native(elem)))
-                    row.append(outer_idx)
-                    row.append(inner_idx)
-                    row.append(None)  # def column
-
-                    for pname in nested_params:
-                        outer_map = nested_data.get(pname)
-                        if outer_map is not None:
-                            found = False
-                            for oi, inner_val in zip(outer_map.indexes, outer_map.values):
-                                if str(_to_native(oi)) == outer_idx and _is_map(inner_val):
-                                    for ii, iv in zip(inner_val.indexes, inner_val.values):
-                                        if str(_to_native(ii)) == inner_idx:
-                                            row.append(_to_native(iv))
-                                            found = True
-                                            break
-                                    break
-                            if not found:
-                                row.append(None)
-                        else:
-                            row.append(None)
-
-                    data_rows.append(row)
-
-    data_rows.sort(key=lambda r: tuple(str(v) if v is not None else "" for v in r))
+    # Sorted by alternative and entity (stable: an entity-alternative's rows keep their order)
+    n_left = 1 + len(spec.entity_columns)
+    data_rows.sort(key=lambda r: tuple(str(v) for v in r[:n_left]))
 
     # --- Write data rows ---
     for row_idx, row_data in enumerate(data_rows, start=data_start_row):
@@ -339,78 +326,41 @@ def write_periodic_sheet_v2(
             )
 
             for alt in alts:
-                all_indexes: set[str] = set()
-                param_maps: dict[str, Map] = {}
-                param_arrays: dict[str, list[str]] = {}
-                param_scalars: dict[str, Any] = {}
-                empty_collections: list[str] = []
+                # Each Map's and Array's index texts and cells, in the value's own order; the scalars and the
+                # markers of null and empty values (on their home sheet) go on a row without an index.
+                indexed: list[tuple[str, list[str], list[Any]]] = []
+                unindexed: list[tuple[int, Any]] = []
 
                 for pname in spec.parameter_names:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        unindexed.append((param_col_map[pname], marker))
+                        continue
                     value = db_contents.parameter_values.get(key)
                     if value is None:
                         continue
                     if _is_map(value):
-                        is_nested = any(_is_map(mv) for mv in value.values)
-                        if is_nested:
-                            continue
+                        if not len(value.indexes) or any(_is_map(mv) for mv in value.values):
+                            continue  # an empty Map is written on its home sheet, a nested one on solve_period_period
                         # Skip time-indexed maps on periodic sheets — unless
                         # the entity class defines time structure itself
                         if _is_time_indexed_map(value) and entity_class not in _time_structure_classes:
                             continue
-                        if not value.indexes:
-                            # Empty Map carries no rows in the positional
-                            # layout — record it for the sentinel row below
-                            # so the empty value survives the round-trip
-                            # instead of vanishing into "no value".
-                            empty_collections.append(pname)
-                            continue
-                        param_maps[pname] = value
-                        for idx in value.indexes:
-                            all_indexes.add(str(_to_native(idx)))
+                        indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
                     elif _is_array(value):
-                        period_names = [str(_to_native(v)) for v in value.values]
-                        if not period_names:
-                            # Empty Array — same problem as the empty Map: a
-                            # positional array of zero elements emits no rows
-                            # and is indistinguishable from an absent value
-                            # unless we mark it explicitly.  An absent value
-                            # inherits the lower-ranked alternative; an empty
-                            # override (e.g. solve.contains_solves = []) must
-                            # NOT, so the distinction is load-bearing.
-                            empty_collections.append(pname)
-                            continue
-                        param_arrays[pname] = period_names
+                        # One row per element: the element in the index cell and in the value cell, which the
+                        # importer rebuilds into the Array in row order.
+                        elements = _index_texts(value.values)
+                        if elements:
+                            indexed.append((pname, elements, elements))
                     elif _is_scalar(value):
-                        # Scalar values on a periodic-layout sheet — captured
-                        # so the entity-alt still produces an export row even
-                        # when no Map/Array index is present.  Necessary for
-                        # split-params sheets like 'solve' that mix scalars
-                        # (solve_mode, solver, ...) with 1d-map params
-                        # (solver_arguments).
-                        #
-                        # BUT skip params that also live on a sibling constant
-                        # sheet (e.g. node.existing on node_c + node_p): the
-                        # constant writer already emits the scalar there, so a
-                        # scalar-only row here would duplicate the value and
-                        # collide on import round-trip.
+                        # A scalar on a periodic sheet (the 'solve' sheet mixes solve_mode, solver, ... with the
+                        # map solver_arguments) — unless the parameter's scalars are on a sibling constant sheet
+                        # (node.existing on node_c and node_p), which writes them.
                         if pname in spec.scalar_params_on_constant_sibling:
                             continue
-                        param_scalars[pname] = _to_native(value)
-
-                # If no Map indexes but we have Array values, use the array
-                # values as indexes (they contain period names)
-                if not all_indexes and param_arrays:
-                    for arr_vals in param_arrays.values():
-                        all_indexes.update(arr_vals)
-
-                # Build dict lookups from Maps for O(1) access (avoids O(n²))
-                param_map_dicts: dict[str, dict[str, Any]] = {}
-                for pname, m in param_maps.items():
-                    param_map_dicts[pname] = {
-                        str(_to_native(mi)): _to_native(mv)
-                        for mi, mv in zip(m.indexes, m.values)
-                    }
+                        unindexed.append((param_col_map[pname], _to_native(value)))
 
                 def _build_left_cells(idx_val: str | None) -> list[tuple[int, Any]]:
                     cells: list[tuple[int, Any]] = [(col_alt, alt)]
@@ -423,61 +373,27 @@ def write_periodic_sheet_v2(
                         cells.append((index_data_col, idx_val))
                     return cells
 
-                for idx_val in sorted(all_indexes):
+                if unindexed:
+                    data_rows.append(_build_left_cells(None) + unindexed)
+
+                # The rows follow every value's own index order (the engine takes step, period and market-stage
+                # order from it); a value whose order cannot share the rows gets rows of its own below.
+                order, apart = merge_orders([texts for _pname, texts, _cells in indexed])
+                shared = [(param_col_map[pname], dict(zip(texts, cells)))
+                          for n, (pname, texts, cells) in enumerate(indexed) if n not in apart]
+                for idx_val in order:
                     cells = _build_left_cells(idx_val)
-
-                    for pname in spec.parameter_names:
-                        md = param_map_dicts.get(pname)
-                        if md is not None:
-                            val = md.get(idx_val)
-                            if val is not None:
-                                cells.append((param_col_map[pname], val))
-                        elif pname in param_arrays:
-                            if idx_val in param_arrays[pname]:
-                                # Round-trip preservation: emit the period
-                                # name as the cell value (not "TRUE") so the
-                                # importer reconstructs a Map<period,period>.
-                                # The engine reads Array values via
-                                # ``param_value.values`` and treats each
-                                # value as a period token (see
-                                # ``_solve_config.periods_to_tuples``); using
-                                # the period name keeps that contract intact
-                                # even though the type morphs Array→Map on
-                                # round-trip.  Axis-enum vocab is built from
-                                # *both* map keys and array values
-                                # (``_build_period_vocab``), so the period
-                                # token survives in either representation.
-                                cells.append((param_col_map[pname], idx_val))
-
+                    for col, by_index in shared:
+                        if idx_val in by_index:
+                            cells.append((col, by_index[idx_val]))
                     data_rows.append(cells)
+                for n in apart:
+                    pname, texts, values = indexed[n]
+                    for idx_val, value in zip(texts, values):
+                        data_rows.append(_build_left_cells(idx_val) + [(param_col_map[pname], value)])
 
-                # Emit a scalar-only row when the entity-alt has scalar
-                # parameter values that no period-indexed row carries.
-                # Without this, periodic sheets that bundle scalar params
-                # (e.g. the split-params 'solve' sheet's solve_mode/solver/
-                # contains_solves) silently drop those values on entities
-                # that never set the periodic params.
-                if param_scalars:
-                    cells = _build_left_cells(None)
-                    for pname, val in param_scalars.items():
-                        cells.append((param_col_map[pname], val))
-                    data_rows.append(cells)
-
-                # Emit a sentinel row for empty Array/Map parameter values.
-                # The index cell carries EMPTY_COLLECTION_SENTINEL so the
-                # importer can rebuild a zero-length collection (see
-                # write_self_describing_to_db._group_map_records); the
-                # data-type row already distinguishes Array from Map.
-                if empty_collections:
-                    cells = _build_left_cells(EMPTY_COLLECTION_SENTINEL)
-                    for pname in empty_collections:
-                        cells.append((param_col_map[pname], EMPTY_COLLECTION_SENTINEL))
-                    data_rows.append(cells)
-
-    # --- Sort rows ---
-    data_rows.sort(key=lambda r: tuple(
-        str(v) if v is not None else "" for _, v in r
-    ))
+    # --- Sort rows by alternative and entity (stable: an entity-alternative's rows keep their order) ---
+    data_rows.sort(key=lambda r: tuple(str(v) for col, v in r if col < index_data_col))
 
     # --- Write data rows ---
     for row_idx, row_cells in enumerate(data_rows, start=data_start_row):

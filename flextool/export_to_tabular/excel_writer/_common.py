@@ -7,7 +7,7 @@ Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstrin
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Hashable, Iterable, Sequence
 from typing import Any
 
 import numpy as np
@@ -19,6 +19,7 @@ from spinedb_api import Map, Array
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 from flextool.export_to_tabular.sheet_config import SheetSpec
+from flextool.process_inputs.read_self_describing_excel import EMPTY_MARKER, NULL_MARKER
 
 
 def _to_native(value: Any) -> Any:
@@ -49,6 +50,78 @@ def _index_texts(indexes: Any) -> list[str]:
     if isinstance(indexes, np.ndarray) and indexes.dtype.kind == "U":
         return indexes.tolist()
     return [str(_to_native(index)) for index in indexes]
+
+
+def value_marker(value: Any) -> str | None:
+    """The marker cell of a value that has no cells of its own: :data:`NULL_MARKER` for a null,
+    :data:`EMPTY_MARKER` for an empty Array or Map; None for any other value."""
+    if value is None:
+        return NULL_MARKER
+    if isinstance(value, Map) and len(value.indexes) == 0:
+        return EMPTY_MARKER
+    if isinstance(value, Array) and len(value.values) == 0:
+        return EMPTY_MARKER
+    return None
+
+
+def _leaf(value: Any) -> Any:
+    """The cell of a Map's leaf *value*: :data:`NULL_MARKER` for a null entry, else :func:`_to_native`."""
+    return NULL_MARKER if value is None else _to_native(value)
+
+
+def home_marker(spec: SheetSpec, db_contents: DatabaseContents, key: tuple) -> str | None:
+    """The marker of the value at *key* (class, byname, parameter, alternative) when *spec* is its parameter's home
+    sheet (:func:`sheet_config.assign_marker_homes`) and the value is null or an empty collection."""
+    if (key[0], key[2]) not in spec.marker_params or key not in db_contents.parameter_values:
+        return None
+    return value_marker(db_contents.parameter_values[key])
+
+
+def merge_orders(sequences: Sequence[Sequence[Hashable]]) -> tuple[list[Any], list[int]]:
+    """One row order for the indexes of *sequences* (each a value's indexes in its own order) that keeps the order
+    of every sequence, and the positions of the sequences that cannot keep theirs in it.
+
+    The importer rebuilds each value from its rows in sheet order, so a value keeps its order when its indexes
+    come in that order on the rows (the engine takes step, period and market-stage order from it).  A new index
+    goes right before the next index of its sequence that is already placed (at the end without one).  A sequence
+    with a repeated index, or whose placed indexes come in another order, cannot share the rows: the caller gives
+    it rows of its own.
+    """
+    order: list[Any] = []
+    position: dict[Any, int] = {}
+    apart: list[int] = []
+    for i, seq in enumerate(sequences):
+        if seq == order:
+            continue
+        last = -1
+        fits = len(set(seq)) == len(seq)
+        for key in seq if fits else ():
+            placed = position.get(key)
+            if placed is not None:
+                if placed <= last:
+                    fits = False
+                    break
+                last = placed
+        if not fits:
+            apart.append(i)
+            continue
+        before: dict[Any, list[Any]] = {}
+        pending: list[Any] = []
+        for key in seq:
+            if key in position:
+                if pending:
+                    before[key], pending = pending, []
+            else:
+                pending.append(key)
+        if before:
+            order = [new for key in order for new in (*before.get(key, ()), key)]
+            order.extend(pending)
+            position = {key: n for n, key in enumerate(order)}
+        else:
+            for key in pending:
+                position[key] = len(order)
+                order.append(key)
+    return order, apart
 
 
 def _write_row(ws: Worksheet, row: int, first_col: int, values: Iterable[Any]) -> None:

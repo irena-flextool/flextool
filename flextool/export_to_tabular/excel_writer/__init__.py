@@ -38,7 +38,6 @@ from flextool.export_to_tabular.excel_writer._meta_sheets import (
     write_scenario_sheet,
 )
 from flextool.export_to_tabular.excel_writer._periodic import (
-    EMPTY_COLLECTION_SENTINEL,
     write_nested_periodic_sheet_v2,
     write_periodic_sheet_v2,
 )
@@ -50,7 +49,6 @@ from flextool.export_to_tabular.excel_writer._transposed import (
 from flextool.export_to_tabular.excel_writer._v2_metadata import is_pure_array_param
 
 __all__ = [
-    "EMPTY_COLLECTION_SENTINEL",
     "IndexClassifier",
     "is_pure_array_param",
     "write_alternative_sheet",

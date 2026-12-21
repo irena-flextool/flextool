@@ -48,6 +48,9 @@ class SheetSpec:
     period_time: bool | None = None
     # Parameters left off the sheet by --omit-empty-columns: still listed in the reference block.
     omitted_params: list[str] = field(default_factory=list)
+    # (class, parameter) pairs whose null or empty values this sheet writes as markers: it is their home sheet
+    # (assign_marker_homes).
+    marker_params: set[tuple[str, str]] = field(default_factory=set)
 
 
 def load_settings() -> dict:
@@ -891,6 +894,40 @@ def fit_sheet_names(names: list[str]) -> list[str]:
             name = fitted
         out.append(name)
     return out
+
+
+# The layouts whose writers write the markers of a null or empty value.
+MARKER_LAYOUTS = ("constant", "periodic", "timeseries", "stochastic")
+
+
+def assign_marker_homes(specs: list[SheetSpec], db_contents: DatabaseContents) -> None:
+    """Give each (class, parameter) one home sheet for its null and empty values: the first of *specs* (in sheet
+    order) of a :data:`MARKER_LAYOUTS` layout that lists the parameter for that class.  Such a value has no cells
+    of its own, so it is written once, as a marker, on that sheet (``SheetSpec.marker_params``).
+
+    Raises ValueError for a null or empty value of a parameter that is on the workbook's sheets but on none of
+    those layouts (a tier ladder), which the workbook could not carry.
+    """
+    from flextool.export_to_tabular.excel_writer._common import value_marker
+
+    homes: dict[tuple[str, str], SheetSpec] = {}
+    on_sheets: set[tuple[str, str]] = set()
+    for spec in specs:
+        for cls in spec.entity_classes:
+            for pname in (*spec.pre_ea_params, *spec.parameter_names):
+                on_sheets.add((cls, pname))
+                if spec.layout in MARKER_LAYOUTS:
+                    homes.setdefault((cls, pname), spec)
+    for spec in specs:
+        spec.marker_params = set()
+    for pair, spec in homes.items():
+        spec.marker_params.add(pair)
+    for (cls, byname, pname, alt), value in db_contents.parameter_values.items():
+        if (cls, pname) in on_sheets and (cls, pname) not in homes and value_marker(value) is not None:
+            raise ValueError(
+                f"The workbook cannot hold the {'null' if value is None else 'empty'} value of {cls} "
+                f"{', '.join(map(str, byname))} {pname} in alternative {alt}: its sheet has no place for one.  "
+                "Remove the value (or give it content) in the database and export again.")
 
 
 def _filter_specs_by_groups(

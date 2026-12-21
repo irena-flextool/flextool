@@ -23,16 +23,15 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
 from flextool.process_inputs.alternative_sheet import is_alternative_sheet_data, write_alternatives
-from flextool.process_inputs.read_self_describing_excel import LADDER_ROW, SheetData
+from flextool.process_inputs.read_self_describing_excel import (
+    EMPTY_MARKER,
+    ENTITY_EXISTENCE,
+    LADDER_ROW,
+    SheetData,
+)
 
 logger = logging.getLogger(__name__)
 
-# The special pseudo-parameter that maps to entity_alternative rows.
-_ENTITY_EXISTENCE = "entity existence"
-
-# Index-cell marker the exporter writes for a zero-length Array/Map value.
-# Mirrors excel_writer.EMPTY_COLLECTION_SENTINEL — keep the two in sync.
-_EMPTY_COLLECTION_SENTINEL = "(empty)"
 
 
 # ---------------------------------------------------------------------------
@@ -518,7 +517,7 @@ def _group_map_records(
     map_templates: dict[tuple, dict[str, Any]] = {}
 
     for rec in records:
-        if rec["param_name"] == _ENTITY_EXISTENCE:
+        if rec["param_name"] == ENTITY_EXISTENCE:
             scalars.append(rec)
             continue
 
@@ -557,16 +556,14 @@ def _group_map_records(
         # from the source so the engine's axis labels stay intact.
         dtype = (rec.get("data_type") or "").lower()
         is_array_dtype = "(array)" in dtype or dtype.endswith(" array") or dtype == "array"
-        if indexes and all(i == _EMPTY_COLLECTION_SENTINEL for i in indexes):
-            # Sentinel row written by the exporter for a zero-length
-            # Array/Map (excel_writer.EMPTY_COLLECTION_SENTINEL): rebuild an
-            # empty collection so an explicit empty override (e.g.
-            # solve.contains_solves = []) round-trips instead of collapsing
-            # into "no value" and inheriting a lower-ranked alternative.
+        if indexes and all(i == EMPTY_MARKER for i in indexes):
+            # The marker of an empty Array or Map: an explicit empty override (solve.contains_solves = [],
+            # solve.fixes = {}) is a value, not "no value", which would inherit a lower-ranked alternative's.
             if is_array_dtype:
-                value = Array(values=[])
+                value = Array(values=[], index_name=index_name)
             else:
-                value = Map(indexes=[], values=[])
+                # Text indexes: spinedb_api cannot deduce an index type from no indexes.
+                value = Map(indexes=[], values=[], index_type=str, index_name=index_name)
         elif is_array_dtype:
             value = Array(values=values, index_name=index_name)
         else:
@@ -673,7 +670,7 @@ def _write_sheet(
 
     # -- Entity existence (entity_alternative) ------------------------------
     for rec in scalars:
-        if rec["param_name"] != _ENTITY_EXISTENCE:
+        if rec["param_name"] != ENTITY_EXISTENCE:
             continue
         ec_name = rec["entity_class"]
         byname = rec["entity_byname"]
@@ -697,7 +694,7 @@ def _write_sheet(
 
     # -- Scalar parameter values --------------------------------------------
     for rec in scalars:
-        if rec["param_name"] == _ENTITY_EXISTENCE:
+        if rec["param_name"] == ENTITY_EXISTENCE:
             continue
         if not rec["param_name"]:
             continue  # entity-only record — no param to write
@@ -855,7 +852,7 @@ def _write_scenarios(
         alt_name = rec.get("alternative")
         value = rec.get("value")
 
-        if not alt_name or alt_name == _ENTITY_EXISTENCE:
+        if not alt_name or alt_name == ENTITY_EXISTENCE:
             continue
 
         if isinstance(value, (int, float)):
@@ -993,7 +990,7 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
             if not cls:
                 continue
             classes.add(cls)
-            if record.get("param_name") and record["param_name"] != _ENTITY_EXISTENCE:
+            if record.get("param_name") and record["param_name"] != ENTITY_EXISTENCE:
                 definitions.add((cls, record["param_name"]))
                 if isinstance(record.get("value"), str):
                     choices.add((cls, record["param_name"], record["value"]))

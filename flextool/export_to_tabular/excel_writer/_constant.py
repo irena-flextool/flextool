@@ -8,7 +8,6 @@ from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
 
-from spinedb_api import Map
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
@@ -24,10 +23,14 @@ from flextool.export_to_tabular.excel_writer._common import (
     _find_alternatives_for_entity,
     _get_direction,
     _get_extra_columns_for_entity,
+    _index_texts,
     _is_array,
     _is_map,
     _is_scalar,
+    _leaf,
     _to_native,
+    home_marker,
+    merge_orders,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _add_data_validation,
@@ -190,10 +193,8 @@ def write_constant_sheet_v2(
             param_col_map=param_col_map,
         )
 
-    # --- Sort rows ---
-    data_rows.sort(key=lambda r: tuple(
-        str(v) if v is not None else "" for _, v in r
-    ))
+    # --- Sort rows by alternative and entity (stable: the rows of an entity-alternative keep their order) ---
+    data_rows.sort(key=lambda r: tuple(str(v) for col, v in r if col < def_col and col != unpack_data_col))
 
     # --- Write data rows (starting at data_start_row) ---
     for row_idx, row_cells in enumerate(data_rows, start=data_start_row):
@@ -332,6 +333,10 @@ def _collect_constant_rows_v2(
 
                 for pname in all_params:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        param_values[pname] = marker
+                        continue
                     value = db_contents.parameter_values.get(key)
 
                     if value is None:
@@ -390,22 +395,35 @@ def _collect_unpack_rows_v2(
             )
 
             for alt in alts:
-                # Collect all map indexes across all unpack params
-                all_indexes: set[str] = set()
-                param_maps: dict[str, Map] = {}
-
+                # Each Map's index texts and cells in its own order; the rows keep every value's order
+                # (merge_orders), a value that cannot share them gets rows of its own.  The markers of null and
+                # empty values (on their home sheet) go on a row without an index.
+                indexed: list[tuple[str, list[str], list[Any]]] = []
+                markers: list[tuple[int, str]] = []
                 for pname in spec.parameter_names:
                     key = (entity_class, entity_byname, pname, alt)
+                    marker = home_marker(spec, db_contents, key)
+                    if marker is not None:
+                        markers.append((param_col_map[pname], marker))
+                        continue
                     value = db_contents.parameter_values.get(key)
-                    if value is not None and _is_map(value):
-                        param_maps[pname] = value
-                        for idx in value.indexes:
-                            all_indexes.add(str(_to_native(idx)))
+                    if value is not None and _is_map(value) and len(value.indexes):
+                        indexed.append((pname, _index_texts(value.indexes), [_leaf(v) for v in value.values]))
 
-                if not all_indexes:
-                    continue
+                order, apart = merge_orders([texts for _pname, texts, _cells in indexed])
+                shared = [(param_col_map[pname], dict(zip(texts, cells)))
+                          for n, (pname, texts, cells) in enumerate(indexed) if n not in apart]
+                rows: list[tuple[str | None, list[tuple[int, Any]]]] = []
+                if markers:
+                    rows.append((None, markers))
+                for idx_val in order:
+                    rows.append((idx_val, [(col, by_index[idx_val]) for col, by_index in shared
+                                           if idx_val in by_index]))
+                for n in apart:
+                    pname, texts, values = indexed[n]
+                    rows.extend((idx_val, [(param_col_map[pname], value)]) for idx_val, value in zip(texts, values))
 
-                for idx_val in sorted(all_indexes):
+                for idx_val, value_cells in rows:
                     cells: list[tuple[int, Any]] = []
 
                     # Alternative
@@ -430,7 +448,7 @@ def _collect_unpack_rows_v2(
                         cells.append((filter_data_col, direction))
 
                     # Unpack index value
-                    if unpack_data_col is not None:
+                    if unpack_data_col is not None and idx_val is not None:
                         cells.append((unpack_data_col, idx_val))
 
                     # Entity existence
@@ -440,14 +458,7 @@ def _collect_unpack_rows_v2(
                         if ea_val is not None:
                             cells.append((ea_data_col, ea_val))
 
-                    # Parameter values from maps
-                    for pname in spec.parameter_names:
-                        m = param_maps.get(pname)
-                        if m is not None:
-                            for mi, mv in zip(m.indexes, m.values):
-                                if str(_to_native(mi)) == idx_val:
-                                    cells.append((param_col_map[pname], _to_native(mv)))
-                                    break
+                    cells.extend(value_cells)
 
                     # Pre-EA scalar params (these are not maps)
                     for pname in spec.pre_ea_params:

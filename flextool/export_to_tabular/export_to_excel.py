@@ -16,7 +16,7 @@ from openpyxl import Workbook
 from openpyxl.worksheet.worksheet import Worksheet
 
 from flextool.export_to_tabular.db_reader import DatabaseContents, read_database
-from flextool.export_to_tabular.sheet_config import SheetSpec, build_sheet_specs, load_settings
+from flextool.export_to_tabular.sheet_config import SheetSpec, assign_marker_homes, build_sheet_specs, load_settings
 from flextool.export_to_tabular.excel_writer import (
     IndexClassifier,
     write_array_transposed_sheet_v2,
@@ -267,6 +267,8 @@ def _export(
 
         specs = [s for s in specs
                  if s.sheet_name not in advanced_sheets or _has_data(s)]
+
+    assign_marker_homes(specs, db_contents)
 
     # Load info rows setting
     _transposed._info_rows = settings.get("info_rows", {})

@@ -63,6 +63,27 @@ COL_DEF_PREFIXES = (
 # aliases (the old ``"entity alternative"`` header is rejected so users see
 # a clear error rather than silent renames).
 ENTITY_EXISTENCE = "entity existence"
+# The column (after ``entity existence``) and the scenario-sheet row that hold descriptions.
+ENTITY_DESCRIPTION = "entity description"
+SCENARIO_DESCRIPTION = "description"
+# Value-cell markers.  ``(null)``: a null — an entry of a map on a row with an index, the whole value on a row whose
+# index cell is empty or holds the marker (and on a sheet without an index column).  ``(empty)``: an empty array or
+# map, written as a whole value.  See docs/excel_interface.md.
+NULL_MARKER = "(null)"
+EMPTY_MARKER = "(empty)"
+_MARKERS = (NULL_MARKER, EMPTY_MARKER)
+
+
+def _record_index(val: str, index_val: str | None) -> str | None:
+    """The index of the record of the value cell *val* on a row with the index *index_val*.
+
+    A marker on a row without an index, or whose index cell holds a marker, is a whole value: a null gets no index
+    (a scalar record, written as a null), an empty collection the :data:`EMPTY_MARKER` (the writer rebuilds the
+    empty Array or Map from its group).  Anything else keeps the row's index.
+    """
+    if val in _MARKERS and (not index_val or index_val in _MARKERS):
+        return EMPTY_MARKER if val == EMPTY_MARKER else None
+    return index_val
 # Strings the exporter EVER emits for a boolean-valued cell (case-insensitive
 # match).  Anything else is treated as a data error and raised — silent
 # coercion of ``"yes"`` / ``"no"`` / ``"1"`` would mask data corruption.
@@ -916,6 +937,14 @@ def _extract_stochastic(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
             level_vals: list[tuple[str, str | None]] = []
             for col_idx, axis in meta.stoch_index_cols:
                 level_vals.append((axis, _cell_value(ws, r, col_idx) or None))
+            if val in _MARKERS and level_vals and level_vals[0][1] in _MARKERS:
+                # A null or empty value as a whole: a record of its own, without index levels
+                data.records.append({
+                    "alternative": alt, "entity_class": entity_class.class_name, "entity_byname": entity_byname,
+                    "param_name": pname, "value": _convert_value(val, leaf_dtype),
+                    "index_value": _record_index(val, None), "index_name": None, "data_type": leaf_dtype,
+                })
+                continue
             # A row missing any index level is malformed — skip it.
             if any(v is None for _, v in level_vals):
                 continue
@@ -1165,7 +1194,7 @@ def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "entity_byname": entity_byname,
                 "param_name": pname,
                 "value": converted,
-                "index_value": index_val,
+                "index_value": _record_index(val, index_val),
                 "index_name": meta.index_names.get(c) or meta.index_name,
                 "data_type": dtype,
             }
@@ -1335,7 +1364,7 @@ def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
         for r in range(meta.data_start_row, max_row):
             index_val = _cell_value(ws, r, 0) if meta.index_col_transposed == 0 else None
             val = _cell_value(ws, r, c)
-            if not val or not index_val:
+            if not val or not (index_val or val in _MARKERS):
                 continue
 
             # The column / triplet data type converts the value: a string series of numeric-looking entries
@@ -1348,7 +1377,7 @@ def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
                 "entity_byname": entity_byname,
                 "param_name": pname,
                 "value": converted,
-                "index_value": index_val,
+                "index_value": _record_index(val, index_val),
                 "index_name": meta.index_names.get(c) or meta.index_name,
                 "data_type": col_dtype,
             })
@@ -1387,7 +1416,7 @@ def _parse_strict_bool(
 
 
 def _convert_value(val: str, dtype: str) -> Any:
-    """Convert a string cell value to the appropriate Python type.
+    """Convert a string cell value to the appropriate Python type (:data:`NULL_MARKER` to None).
 
     ``float`` cells accept the IEEE non-finite sentinels ``inf`` /
     ``-inf`` / ``nan`` (case-insensitive) — the export writer emits
@@ -1406,6 +1435,8 @@ def _convert_value(val: str, dtype: str) -> Any:
     token (the round-trip preservation form, see _extract_standard) and
     must stay raw.
     """
+    if val == NULL_MARKER:
+        return None
     base = dtype.split("(", 1)[0].strip().lower() if dtype else ""
     base_tokens = base.replace("/", " ").split()
     if "float" in base_tokens:
