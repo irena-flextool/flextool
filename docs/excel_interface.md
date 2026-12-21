@@ -122,6 +122,23 @@ A few practical notes:
 - The `index:` column holds the index of the sheet's maps (period, time step, solver argument, ...). When the
   parameters of one sheet have different index names, an `index name` row under the data types gives each
   column's own.
+- The rows of a map or an array are in its order, and the import keeps the row order: the order of the time steps
+  of a timeline, of a solve's periods and of `market_stages` is the order of their rows, whatever the names (`t1`,
+  `t2`, …, `t10`). The maps and arrays of one entity in one alternative share rows; one whose order differs from
+  the others' (or an array that repeats an element) is on rows of its own below them.
+- Two cell texts stand for values that have no cells of their own:
+    - `(null)` is a null value, which clears the value of a lower-ranked alternative of the scenario. In a row
+      with an index it is a null entry of that map; in a row without one (or whose index cell is `(null)` too,
+      as on the time-series sheets) it is the whole value.
+    - `(empty)` is an empty array or map (`solve.contains_solves` with no solves, `solve.fixes` that fixes
+      nothing), in a row without an index or whose index cell is `(empty)`.
+
+    The export writes each whole null or empty value once, on the first sheet of its parameter. A null or empty
+    value of a parameter that has only a ladder sheet (the commodity price ladders) stops the export with a
+    message: remove it in the database.
+- The sheet with a class's `entity existence` column (its first constant sheet, a link sheet, or for `timeline`
+  its periodic sheet) has an `entity description` column next to it: the description is on the entity's first
+  row. The `scenario` sheet has a `description` row below the alternative rows.
 - A parameter that takes a ladder of tiers, each with a `price` and a `quantity` (the commodity price ladders, the
   compliance fees `fee_above` / `fee_below` of a user constraint and of a profile, the four compliance fees of a
   flow group and the two of a CO2 cap), has a ladder sheet of its own: an `index: tier`
@@ -243,6 +260,9 @@ Workbooks from before FlexTool 4.8.0 import with every extension.
 - Very large time-series sheets (tens of thousands of rows) render slowly
   in both Excel and LibreOffice. Consider editing them as CSV or keeping
   them in the database when bulk data is involved.
+- The export stops with a message naming the sheet when Excel could not open the workbook: a sheet over
+  1 048 576 rows or 16 384 columns (a time-series sheet has a column per entity, parameter and alternative), or a
+  dropdown list of choices over 255 characters.
 - The `--groups` flag drops sheets whose columns are *all* filtered out;
   if you need a structural sheet to stay around even when empty, add it
   to `always_include_with_groups` in `export_settings.yaml`.

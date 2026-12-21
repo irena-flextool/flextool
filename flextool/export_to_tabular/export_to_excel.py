@@ -319,6 +319,8 @@ def _export(
             print(f"  Warning: unknown layout '{layout}' for sheet '{spec.sheet_name}', skipping.")
             continue
 
+        _common.check_sheet_size(ws.title, ws.max_row, ws.max_column)
+
         # Set tab color from navigate group config
         if spec.sheet_name in tab_color_map:
             ws.sheet_properties.tabColor = tab_color_map[spec.sheet_name]

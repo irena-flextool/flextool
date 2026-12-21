@@ -86,6 +86,20 @@ def add_entity_description(data_rows: list[list[tuple[int, Any]]], first_row: in
         data_rows[first_row].append((col, entity["description"]))
 
 
+# The largest sheet Excel opens.
+EXCEL_MAX_ROWS = 1_048_576
+EXCEL_MAX_COLUMNS = 16_384
+
+
+def check_sheet_size(sheet: str, rows: int, columns: int) -> None:
+    """Raise ValueError when a sheet of *rows* rows and *columns* columns is larger than Excel opens."""
+    if rows > EXCEL_MAX_ROWS or columns > EXCEL_MAX_COLUMNS:
+        raise ValueError(
+            f"Sheet '{sheet}' would have {rows} rows and {columns} columns, more than Excel opens "
+            f"({EXCEL_MAX_ROWS} rows, {EXCEL_MAX_COLUMNS} columns).  Keep this data in the database, or export "
+            "fewer alternatives or entities to the workbook.")
+
+
 def merge_orders(sequences: Sequence[Sequence[Hashable]]) -> tuple[list[Any], list[int]]:
     """One row order for the indexes of *sequences* (each a value's indexes in its own order) that keeps the order
     of every sequence, and the positions of the sequences that cannot keep theirs in it.

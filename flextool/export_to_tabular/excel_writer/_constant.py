@@ -38,6 +38,7 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     ENTITY_COLUMNS_METADATA,
     _add_data_validation,
     _build_entity_def_label,
+    list_validation,
     _build_filter_label,
     _get_param_data_type,
     _get_param_default_string,
@@ -235,16 +236,9 @@ def write_constant_sheet_v2(
 
     # --- Filter dropdown for merged classes ---
     if filter_col_pos is not None and spec.direction_map:
-        from openpyxl.worksheet.datavalidation import DataValidation
         from openpyxl.utils import get_column_letter
         filter_values = sorted(set(spec.direction_map.values()))
-        filter_list = ",".join([""] + filter_values)
-        dv_filter = DataValidation(
-            type="list",
-            formula1=f'"{filter_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv_filter = list_validation(filter_values, ws.title, spec.direction_column or "the filter")
         dv_filter.error = f"Select: {', '.join(filter_values)}"
         dv_filter.errorTitle = spec.direction_column or "Filter"
         cl = get_column_letter(filter_col_pos)

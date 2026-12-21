@@ -161,6 +161,16 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   solves finished, but writing the results failed: …".  Before, it ended with exit code 1, which the command line
   help gave as an infeasible or unbounded model.  The return codes in `--help` and `docs/terminal_workflow.md` now
   also list 2 (a frozen database) and say that 1 is any run that stopped before its results.
+- An Excel export followed by an import gives back the database.  Before: index values were sorted as text, so time
+  steps `t1` … `t10`, periods `p2` / `p10` and `market_stages` came back in another order (a market design then
+  realized its first stage; a model with such step names solved another model); `market_stages` and an array
+  `contains_solves` were lost when the solve had `solver_arguments` in the same alternative; a null value (one that
+  clears a lower alternative's value), whole or inside a map, was lost; an empty map (`solve.fixes` that fixes
+  nothing) made the whole import fail; a timeline's activity per alternative and a timeline without values were
+  lost; entity and scenario descriptions were not exported.  The workbook now writes `(null)` for a null and
+  `(empty)` for an empty array or map, an `entity description` column and a scenario `description` row
+  (`docs/excel_interface.md`).  An export that Excel could not open (a dropdown list over 255 characters, a sheet
+  over 1 048 576 rows or 16 384 columns) stops with a message naming the sheet.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

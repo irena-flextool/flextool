@@ -874,6 +874,7 @@
  "tests/test_entity_universe_carrier.py": 0.0,
  "tests/test_env_check.py": 7.0,
  "tests/test_env_knob_registry.py": 22.9,
+ "tests/test_excel_round_trip_values.py": 8.0,
  "tests/test_excel_text_cells.py": 5.1,
  "tests/test_execution_log_lint.py": 151.1,
  "tests/test_export_to_tabular.py": 42.1,

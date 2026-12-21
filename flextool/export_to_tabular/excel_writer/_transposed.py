@@ -33,6 +33,7 @@ from flextool.export_to_tabular.index_names import (
 from flextool.export_to_tabular.sheet_config import SheetSpec, is_ladder_value, map_depth
 from flextool.export_to_tabular.excel_writer._common import (
     _leaf,
+    check_sheet_size,
     home_marker,
     merge_orders,
     _get_direction,
@@ -45,6 +46,7 @@ from flextool.export_to_tabular.excel_writer._common import (
     _write_row,
 )
 from flextool.export_to_tabular.excel_writer._v2_metadata import (
+    list_validation,
     _build_entity_def_label,
     _build_filter_label,
     _get_param_data_type,
@@ -360,6 +362,8 @@ def write_stochastic_sheet_v2(
     column_markers = [markers.get(id(c)) for c in columns]
     column_tuples = [[idx_tuple for idx_tuple, _val in flat] for _alt, _bn, _ec, flat in columns]
     ordered_tuples, apart = merge_orders(column_tuples)
+    check_sheet_size(ws.title, len(ordered_tuples) + sum(len(column_tuples[n]) for n in apart),
+                     def_col + len(columns))
     apart_set = set(apart)
     col_lookups: list[dict[tuple[str, ...], Any]] = [
         {} if n in apart_set else dict(flat) for n, (_alt, _bn, _ec, flat) in enumerate(columns)
@@ -537,6 +541,7 @@ def write_timeseries_sheet_v2(
     # a series that cannot share them gets rows of its own below, then one row per marker.
     column_texts = [_index_texts(m.indexes) if m is not None else [] for _ec, _bn, _p, _a, m in columns]
     sorted_times, apart = merge_orders(column_texts)
+    check_sheet_size(ws.title, len(sorted_times) + sum(len(column_texts[n]) for n in apart), len(columns) + 2)
 
     single_param = len(spec.parameter_names) == 1
     has_direction = spec.direction_column is not None
@@ -667,18 +672,11 @@ def write_timeseries_sheet_v2(
     )
 
     # ── Dropdowns ─────────────────────────────────────────────────
-    from openpyxl.worksheet.datavalidation import DataValidation
     from openpyxl.utils import get_column_letter
 
     # Parameter dropdown for multi-param transposed sheets
     if param_row_num is not None and len(spec.parameter_names) > 1:
-        param_list = ",".join([""] + list(spec.parameter_names))
-        dv = DataValidation(
-            type="list",
-            formula1=f'"{param_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv = list_validation(list(spec.parameter_names), ws.title, "the parameter row")
         dv.error = "Select a parameter"
         dv.errorTitle = "Parameter"
         first_col = get_column_letter(3)
@@ -689,13 +687,7 @@ def write_timeseries_sheet_v2(
     # Filter dropdown for merged classes (input/output etc.)
     if filter_row_num is not None and has_direction:
         filter_values = sorted(set(spec.direction_map.values()))
-        filter_list = ",".join([""] + filter_values)
-        dv_filter = DataValidation(
-            type="list",
-            formula1=f'"{filter_list}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv_filter = list_validation(filter_values, ws.title, spec.direction_column or "the filter")
         dv_filter.error = f"Select: {', '.join(filter_values)}"
         dv_filter.errorTitle = spec.direction_column
         first_col = get_column_letter(3)

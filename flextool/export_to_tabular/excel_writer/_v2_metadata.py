@@ -10,6 +10,7 @@ import math
 from typing import Any
 
 from openpyxl.worksheet.worksheet import Worksheet
+from openpyxl.worksheet.datavalidation import DataValidation
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
@@ -350,6 +351,26 @@ def _build_filter_label(spec: SheetSpec) -> str | None:
     return f"filter: {{{pairs}}}"
 
 
+# Excel's limit on the text of a list dropdown (its choices joined by commas).
+MAX_LIST_CHARS = 255
+
+
+def list_validation(choices: list[str], sheet: str, what: str) -> DataValidation:
+    """A dropdown of *choices*, an empty choice first (to clear a cell), for the *what* column(s) of *sheet*.
+
+    Raises ValueError when Excel could not hold the list (it reports the workbook damaged and drops the
+    dropdown): its text over :data:`MAX_LIST_CHARS` characters, or a choice with a comma or a double quote.
+    """
+
+    text = ",".join(["", *choices])
+    bad = [c for c in choices if "," in c or '"' in c]
+    if bad or len(text) > MAX_LIST_CHARS:
+        reason = (f"the choice {bad[0]!r} has a comma or a double quote" if bad
+                  else f"its choices take {len(text)} characters, more than the {MAX_LIST_CHARS} Excel allows")
+        raise ValueError(f"Sheet '{sheet}': Excel cannot hold the dropdown list of {what}: {reason}.")
+    return DataValidation(type="list", formula1=f'"{text}"', allow_blank=True, showDropDown=False)
+
+
 def _add_data_validation(
     ws: Worksheet,
     param_names: list[str],
@@ -365,7 +386,6 @@ def _add_data_validation(
     Applies validation from *data_start_row* down to a reasonable limit
     (not the entire column) to avoid bloating the file.
     """
-    from openpyxl.worksheet.datavalidation import DataValidation
 
     last_row = min(data_start_row + max_data_rows, data_start_row + 500)
 
@@ -392,15 +412,7 @@ def _add_data_validation(
 
         if not values:
             continue
-        # Add empty choice so user can clear a selection
-        all_values = [""] + values
-        formula = ",".join(all_values)
-        dv = DataValidation(
-            type="list",
-            formula1=f'"{formula}"',
-            allow_blank=True,
-            showDropDown=False,
-        )
+        dv = list_validation([str(v) for v in values], ws.title, pname)
         dv.error = f"Value must be one of: {', '.join(values)}"
         dv.errorTitle = f"Invalid {pname}"
         col_letter = get_column_letter(col)
