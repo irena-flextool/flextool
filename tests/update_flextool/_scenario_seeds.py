@@ -33,6 +33,73 @@ def _entity(db, cls: str, *names: str) -> None:
         db.add_entity(entity_class_name=cls, element_name_list=names)
 
 
+def _version(db) -> int:
+    stamp = db.get_item("parameter_definition", entity_class_name="model", name="version")
+    return int(from_database(stamp["default_value"], stamp["default_type"]))
+
+
+def seed_v36(db) -> None:
+    """Unit flows (version 25-35; ``coefficient`` before 35): ``u_cap`` → ``n_cap_out`` 2.0 [lo], 1.0 [hi];
+    ``n_cap_in`` → ``u_cap`` 0.5 [lo], 1.0 [hi]."""
+    name = "coefficient" if _version(db) < 35 else "flow_coefficient"
+    _entity(db, "unit", "u_cap")
+    for node in ("n_cap_in", "n_cap_out"):
+        _entity(db, "node", node)
+    _entity(db, "unit__outputNode", "u_cap", "n_cap_out")
+    _entity(db, "unit__inputNode", "u_cap", "n_cap_in")
+    for cls, byname, lower in (("unit__outputNode", ("u_cap", "n_cap_out"), 2.0),
+                               ("unit__inputNode", ("u_cap", "n_cap_in"), 0.5)):
+        _value(db, cls, byname, name, LO, lower)
+        _value(db, cls, byname, name, HI, 1.0)
+
+
+def seed_v38(db) -> None:
+    """A node (version 25-37), active in [lo]: ``n_split`` ``has_storage`` yes [lo], ``has_balance`` yes [hi]."""
+    _entity(db, "node", "n_split")
+    db.add_entity_alternative(entity_class_name="node", entity_byname=("n_split",), alternative_name=LO, active=True)
+    _value(db, "node", ("n_split",), "has_storage", LO, "yes")
+    _value(db, "node", ("n_split",), "has_balance", HI, "yes")
+
+
+def seed_v50(db) -> None:
+    """Solves that switch timesets per alternative (version 25-49): ``s_step`` ``period_timeset`` {p1: ts_fine} [lo],
+    {p1: ts_coarse} [hi], ``ts_coarse`` ``new_stepduration`` 3 [lo]; ``s_two`` {p1: ts_two_a} [lo], {p1: ts_two_b}
+    [hi], ``ts_two_a`` 2 [lo] and ``ts_two_b`` 3 [lo] (two coarse timesets of one solve)."""
+    for timeset in ("ts_fine", "ts_coarse", "ts_two_a", "ts_two_b"):
+        _entity(db, "timeset", timeset)
+    for solve, (lower, higher) in (("s_step", ("ts_fine", "ts_coarse")), ("s_two", ("ts_two_a", "ts_two_b"))):
+        _entity(db, "solve", solve)
+        _value(db, "solve", (solve,), "period_timeset", LO, Map(["p1"], [lower], index_name="period"))
+        _value(db, "solve", (solve,), "period_timeset", HI, Map(["p1"], [higher], index_name="period"))
+    for timeset, step in (("ts_coarse", 3.0), ("ts_two_a", 2.0), ("ts_two_b", 3.0)):
+        _value(db, "timeset", (timeset,), "new_stepduration", LO, step)
+
+
+def seed_v56(db) -> None:
+    """Version 52-55 (``solver_options`` from 52): solve ``s_solver`` ``highs_method`` simplex and
+    ``solver_arguments`` [presolve=off] in [lo], ``solver_options`` {parallel: on} in [hi]; ``unit__node__profile``
+    (u_prof, n_prof, p_prof) ``profile_method`` upper_limit [hi]; reserve provisions (r_seed, up, u_prof, n_prof)
+    active in [hi] and (r_seed, up, u_res, n_prof) active in ``Base``, which no scenario has (made when missing)."""
+    _entity(db, "solve", "s_solver")
+    _value(db, "solve", ("s_solver",), "highs_method", LO, "simplex")
+    _value(db, "solve", ("s_solver",), "solver_arguments", LO, Array(["presolve=off"]))
+    _value(db, "solve", ("s_solver",), "solver_options", HI, Map(["parallel"], ["on"]))
+    for cls, name in (("unit", "u_prof"), ("unit", "u_res"), ("node", "n_prof"), ("profile", "p_prof"),
+                      ("reserve", "r_seed")):
+        _entity(db, cls, name)
+    if not db.get_item("entity", entity_class_name="upDown", name="up"):
+        _entity(db, "upDown", "up")
+    _entity(db, "unit__node__profile", "u_prof", "n_prof", "p_prof")
+    _value(db, "unit__node__profile", ("u_prof", "n_prof", "p_prof"), "profile_method", HI, "upper_limit")
+    if not db.get_item("alternative", name="Base"):
+        db.add_alternative(name="Base")
+    for unit, alternative in (("u_prof", HI), ("u_res", "Base")):
+        byname = ("r_seed", "up", unit, "n_prof")
+        _entity(db, "reserve__upDown__unit__node", *byname)
+        db.add_entity_alternative(entity_class_name="reserve__upDown__unit__node", entity_byname=byname,
+                                  alternative_name=alternative, active=True)
+
+
 def seed_v58(db) -> None:
     """Groups with flow membership (version 42-57): ``g_flow_no`` ``flow_aggregator`` yes [lo], no [hi];
     ``g_flow_pair`` ``flow_aggregator`` yes [lo], ``output_flowGroup_indicators`` yes [hi]."""
@@ -86,6 +153,10 @@ def seed_v89(db) -> None:
 #: ``{step: (first data version, last data version, seed, (class, entity) the seed adds)}``: the versions at which
 #: the seed is valid input; the entity tells that it is there.
 STEP_SEEDS = {
+    36: (25, 35, seed_v36, ("unit", "u_cap")),
+    38: (25, 37, seed_v38, ("node", "n_split")),
+    50: (25, 49, seed_v50, ("solve", "s_step")),
+    56: (52, 55, seed_v56, ("solve", "s_solver")),
     58: (42, 57, seed_v58, ("group", "g_flow_no")),
     65: (56, 64, seed_v65, ("group", "g_margin")),
     88: (84, 87, seed_v88, ("solve", "s_sd")),

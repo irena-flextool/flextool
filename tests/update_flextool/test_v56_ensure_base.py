@@ -1,10 +1,12 @@
 """The v56 backfills of a database without a ``Base`` alternative (item 292).
 
-v56 writes ``profile_method`` / ``ramp_method`` = ``none`` on the entities without a value and ``is_enabled = no`` on
-the reserve provisions that were inactive by default into ``Base`` (v87 makes those inactive Base entity
-alternatives).  A database without ``Base`` (every one made from the pre-v26 templates: the v25 template has only a
-lower-case ``base``) gets a ``Base`` at the lowest rank of every scenario, so that the values keep the older
-behaviour in every scenario and any value of another alternative wins.
+v56 D.1 writes ``profile_method`` / ``ramp_method`` = ``none`` on the entities without a value into ``Base``.  A
+database without ``Base`` (every one made from the pre-v26 templates: the v25 template has only a lower-case
+``base``) gets a ``Base`` at the lowest rank of every scenario, so that the values keep the older behaviour in every
+scenario and any value of another alternative wins.  D.2 (``unit__node__profile.profile_method`` = ``none``) and
+Batch F (``is_enabled = no`` on the reserve provisions, inactive by default before; v87 makes those inactive entity
+alternatives) write into the floor alternative ``former_defaults_from_v56_migration``, one rank below that, for every
+entity.
 
 The seed: the v25 template, alternative ``a1``, profiles on a node, a connection and a unit flow, two reserve
 provisions (one active in ``a1`` by an entity_alternative row, one without a row: inactive before v56), a node
@@ -29,6 +31,7 @@ from tests.update_flextool._rerun import (commit_messages, copy_db, diff, kill_a
 
 TEMPLATES = package_data_path("schemas/pre_v26")
 FLOOR = "default_node_type_from_migration"
+V56_FLOOR = "former_defaults_from_v56_migration"
 PROVISION_ACTIVE = ("r1", "up", "u1", "n_out")
 PROVISION_INACTIVE = ("r1", "up", "u2", "n_out")
 SCENARIOS = ("s1", "s2", "s_base", "s_empty")
@@ -87,29 +90,33 @@ def _ranks(path: Path) -> dict:
 def test_base_is_at_the_bottom_of_every_scenario(chain) -> None:
     assert version_of(chain["end"]) == FLEXTOOL_DB_VERSION
     assert _ranks(chain["end"]) == {
-        "s1": [(-1, "Base"), (0, FLOOR), (1, "a1")],
-        "s2": [(-1, "Base"), (0, FLOOR), (1, "base"), (2, "a1")],
-        "s_base": [(-1, "Base"), (0, FLOOR), (1, "base")],
-        "s_empty": [(1, "Base")],
+        "s1": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "a1")],
+        "s2": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "base"), (2, "a1")],
+        "s_base": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "base")],
+        "s_empty": [(0, V56_FLOOR), (1, "Base")],
     }
 
 
-def test_base_holds_the_v56_values(chain) -> None:
+def test_base_and_the_floor_hold_the_v56_values(chain) -> None:
+    def held(db, alternative):
+        values = {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"]):
+                  v["parsed_value"] for v in db.get_items("parameter_value") if v["alternative_name"] == alternative}
+        inactive = {(ea["entity_class_name"], tuple(ea["entity_byname"])) for ea in db.get_items("entity_alternative")
+                    if ea["alternative_name"] == alternative and not ea["active"]}
+        return values, inactive
+
     with open_database_mapping(url_of(chain["end"])) as db:
-        in_base = {(v["entity_class_name"], tuple(v["entity_byname"]), v["parameter_definition_name"]):
-                   v["parsed_value"] for v in db.get_items("parameter_value") if v["alternative_name"] == "Base"}
-        inactive_in_base = {(ea["entity_class_name"], tuple(ea["entity_byname"])) for ea in
-                            db.get_items("entity_alternative") if ea["alternative_name"] == "Base" and not ea["active"]}
+        in_base, in_floor = held(db, "Base"), held(db, V56_FLOOR)
     # v85 drops the state profile of n_in (no storage node) with the class node__profile.
-    assert in_base == {
+    assert in_base == ({
         ("connection__profile", ("c1", "p1"), "profile_method"): "none",
-        ("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none",
         ("unit__inputNode", ("u1", "n_in"), "ramp_method"): "none",
         ("unit__outputNode", ("u1", "n_out"), "ramp_method"): "none",
-    }
-    # v87 turns v56's Base ``is_enabled = no`` into inactive Base entity alternatives.
-    assert inactive_in_base == {("reserve__upDown__unit__node", PROVISION_ACTIVE),
-                                ("reserve__upDown__unit__node", PROVISION_INACTIVE)}
+    }, set())
+    # v87 turns v56's ``is_enabled = no`` into inactive entity alternatives of the floor.
+    assert in_floor == ({("unit__node__profile", ("u1", "n_out", "p1"), "profile_method"): "none"},
+                        {("reserve__upDown__unit__node", PROVISION_ACTIVE),
+                         ("reserve__upDown__unit__node", PROVISION_INACTIVE)})
 
 
 def _resolved(path: Path, scenario: str) -> tuple[set, dict]:
@@ -183,20 +190,21 @@ def test_an_empty_base_in_no_scenario_is_put_at_the_bottom(tmp_path) -> None:
     migrate(path, up_to=56)
     with open_database_mapping(url_of(path)) as db:
         assert db.get_item("alternative", name="Base")["description"] == "Base alternative"
-        provisions = {tuple(v["entity_byname"]): v["parsed_value"] for v in db.find_parameter_values(
-            entity_class_name="reserve__upDown__unit__node", parameter_definition_name="is_enabled",
+        profiles = {tuple(v["entity_byname"]): v["parsed_value"] for v in db.find_parameter_values(
+            entity_class_name="connection__profile", parameter_definition_name="profile_method",
             alternative_name="Base")}
-    assert provisions == {PROVISION_ACTIVE: "no", PROVISION_INACTIVE: "no"}
+    assert profiles == {("c1", "p1"): "none"}
     assert _ranks(path) == {
-        "s1": [(-1, "Base"), (0, FLOOR), (1, "a1")],
-        "s2": [(-1, "Base"), (0, FLOOR), (1, "base"), (2, "a1")],
-        "s_base": [(-1, "Base"), (0, FLOOR), (1, "base")],
-        "s_empty": [(1, "Base")],
+        "s1": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "a1")],
+        "s2": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "base"), (2, "a1")],
+        "s_base": [(-2, V56_FLOOR), (-1, "Base"), (0, FLOOR), (1, "base")],
+        "s_empty": [(0, V56_FLOOR), (1, "Base")],
     }
 
 
 def test_nothing_to_backfill_makes_no_base(tmp_path) -> None:
-    """A database without entities of the v56 classes gets no ``Base``: v56 has nothing to write into it."""
+    """A database without entities of the v56 classes gets no ``Base`` and no v56 floor: v56 has nothing to write
+    into them."""
     path = tmp_path / "db.sqlite"
     quiet(initialize_database, str(TEMPLATES / "flextool_template_v25.json"), str(path))
     with open_database_mapping(url_of(path)) as db:

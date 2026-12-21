@@ -873,12 +873,13 @@ def plan_scenario_writes(scenarios, wanted, *, current=None, fallback=None, igno
         unmet=unmet)
 
 
-def add_floor_alternative(db, name: str, description: str) -> None:
+def add_floor_alternative(db, name: str, description: str, *, empty_scenarios: bool = False) -> None:
     """The alternative *name* at one rank below the lowest of every scenario that has alternatives (a scenario that
     already has it is left as it is): values written there are what a scenario reads where none of its own
-    alternatives has a value, in every scenario.  No commit."""
+    alternatives has a value, in every scenario.  *empty_scenarios*: a scenario without alternatives gets it at rank
+    1 too (it read the definition defaults that the floor keeps).  No commit."""
     db.add_update_item("alternative", name=name, description=description)
-    lowest: dict[str, int] = {}
+    lowest: dict[str, int] = {s["name"]: 2 for s in db.find_scenarios()} if empty_scenarios else {}
     holding = set()
     for sa in db.find_scenario_alternatives():
         lowest[sa["scenario_name"]] = min(lowest.get(sa["scenario_name"], sa["rank"]), sa["rank"])

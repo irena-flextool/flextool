@@ -183,6 +183,17 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   `solve_mode`; before, it became a deterministic solve that ignored its forecasts while the upgrade printed
   "Results are the same".  Where one alternative cannot give every scenario its old value, the upgrade names the
   scenarios.
+- Upgrading a FlexTool 3 or early FlexTool 4 database also keeps each scenario's values in four older steps.
+  `has_storage` in one alternative and `has_balance` in a higher one (data versions up to 37) give a storage node
+  where a scenario has both; before, a balance node, and the storage was lost.  A solve whose `period_timeset`
+  changes per alternative (up to 49) gets each scenario's `new_stepduration` (before: the coarse step in every
+  scenario, or the upgrade stopped when two timesets of one solve had different steps).  An explicit flow
+  `coefficient` 1 over another value (up to 35) keeps the default capacity coefficients in that scenario.
+  `solver_options` and `highs_method` / `highs_parallel` / `highs_presolve` (52–55) are combined with
+  `solver_arguments` along each scenario's alternatives.  The values that keep `unit__node__profile` without a
+  profile method, and reserve provisions and constraints off where no alternative switched them on (up to 55), go
+  into a new alternative `former_defaults_from_v56_migration` at the bottom of every scenario; before, they were
+  written into `Base`, which did not cover a scenario without it.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

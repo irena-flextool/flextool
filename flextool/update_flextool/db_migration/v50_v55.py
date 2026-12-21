@@ -12,8 +12,49 @@ from flextool.update_flextool.db_migration.common import (
     _pdef_or_none,
     _unless_renamed,
     add_value_list_manual,
-    FlexToolMigrationError,
+    plan_scenario_writes,
+    scenario_alternatives,
+    scenarios_text,
+    winning_alternative,
 )
+
+
+def _v50_stepduration_plan(period_timesets: dict[str, set[str]], steps: dict[str, dict[str, object]],
+                           scenarios: dict[str, list[str]]):
+    """Where ``solve.new_stepduration`` goes for one solve whose ``period_timeset`` names the timesets
+    *period_timesets* ``{alternative: {timeset, ...}}``, with the ``timeset.new_stepduration`` values *steps*
+    ``{timeset: {alternative: value}}``.  Pure; returns the plan and ``{scenario: [values]}`` of the scenarios whose
+    timesets have different step durations (FlexTool refused to run them; they are left to the plan).
+
+    In each scenario the solve's ``period_timeset`` and each named timeset's ``new_stepduration`` resolve along the
+    ranking; the one step duration is written in the highest-ranked of the winning alternatives (the
+    ``period_timeset`` one and those of the timesets with a value).  A scenario whose timesets have no step
+    duration keeps the solve without one.  An alternative that decides no scenario gets the step of its own timeset
+    value where its own ``period_timeset`` (else any) names that timeset, as long as that gives one value."""
+    wanted = {}
+    conflicts = {}
+    for scenario, alts in scenarios.items():
+        pt_win = winning_alternative(alts, period_timesets)
+        if pt_win is None:
+            continue
+        found = []
+        for timeset in period_timesets[pt_win]:
+            step_win = winning_alternative(alts, steps.get(timeset, {}))
+            if step_win is not None:
+                found.append((step_win, steps[timeset][step_win]))
+        values = sorted({value for _alt, value in found}, key=str)
+        if len(values) > 1:
+            conflicts[scenario] = values
+        elif values:
+            wanted[scenario] = (max([pt_win, *(alt for alt, _value in found)], key=alts.index), values[0])
+    any_alt = set().union(*period_timesets.values()) if period_timesets else set()
+    own: dict[str, set] = {}
+    for timeset, by_alt in steps.items():
+        for alternative, value in by_alt.items():
+            if timeset in period_timesets.get(alternative, any_alt):
+                own.setdefault(alternative, set()).add(value)
+    fallback = {alternative: values.pop() for alternative, values in own.items() if len(values) == 1}
+    return plan_scenario_writes(scenarios, wanted, fallback=fallback, ignored=conflicts), conflicts
 
 
 def _migrate_v50_new_stepduration_to_solve(db) -> None:
@@ -36,13 +77,14 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
        carries identical metadata.
     2. Add ``solve.new_stepduration`` with the captured metadata, under
        the ``timeline`` parameter_group if it exists.
-    3. For every existing ``timeset.new_stepduration`` parameter_value,
-       find the solves that use that timeset via their
-       ``solve.period_timeset`` map and copy the value onto each such
-       solve under the same alternative.  If two timesets used by the
-       same solve carry different values under the same alternative,
-       raise :class:`FlexToolMigrationError` — the pre-v50 runtime
-       would have errored on that config too.
+    3. In each scenario, the solve's ``period_timeset`` names the
+       timesets it runs and their ``new_stepduration`` the step: the
+       solve gets it in the highest-ranked of those alternatives
+       (:func:`_v50_stepduration_plan`), so a solve that switches its
+       timesets per scenario keeps each scenario's step.  A scenario
+       whose timesets have different steps (the pre-v50 runtime
+       refused it) and a scenario one alternative cannot serve are
+       printed.
     4. Remove ``timeset.new_stepduration`` (cascades to its values).
     """
 
@@ -104,88 +146,53 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
         )
 
     # --- Step 3: propagate values from timesets to their solves -----
-
-    # Build timeset -> list[(solve, alternative)] from every
-    # solve.period_timeset map.  A period_timeset map has index =
-    # period and value = timeset_name; we only care about the set of
-    # timesets each solve refers to per alternative.
-    solves_by_timeset_alt: dict[tuple[str, str], set[str]] = {}
+    # Per scenario: the solve's winning period_timeset names the
+    # timesets it runs, each timeset's winning new_stepduration
+    # gives the step (_v50_stepduration_plan).
+    period_timesets: dict[str, dict[str, set[str]]] = {}
     for pv in db.find_parameter_values(
         entity_class_name="solve", parameter_definition_name="period_timeset",
     ):
-        solve_name = pv["entity_byname"][0]
-        alt = pv["alternative_name"]
         parsed = from_database(pv["value"], pv["type"])
         # parsed is a spinedb_api.Map: indexes=periods, values=timesets.
         try:
-            timesets_in_map = list(parsed.values)
+            timesets_in_map = {str(ts) for ts in parsed.values}
         except AttributeError:
             # Unexpected scalar — skip (no timeset reference).
             continue
-        for ts in timesets_in_map:
-            ts_name = str(ts)
-            solves_by_timeset_alt.setdefault((ts_name, alt), set()).add(solve_name)
-
-    # Also index period_timeset values by solve so we can propagate
-    # across alternatives when a timeset value's alternative doesn't
-    # match any period_timeset alternative on the same solve.
-    timesets_of_solve_any_alt: dict[str, set[str]] = {}
-    for (ts_name, alt), solves in solves_by_timeset_alt.items():
-        for solve_name in solves:
-            timesets_of_solve_any_alt.setdefault(solve_name, set()).add(ts_name)
-
-    # Walk every existing timeset.new_stepduration value and derive
-    # the corresponding solve.new_stepduration values.
-    # Track assignments so we can detect conflicts.
-    written: dict[tuple[str, str], tuple[bytes, str]] = {}
-
-    for pv in list(db.find_parameter_values(
-        entity_class_name="timeset",
-        parameter_definition_name="new_stepduration",
-    )):
-        timeset_name = pv["entity_byname"][0]
-        ts_alt = pv["alternative_name"]
-        value = pv["value"]
-        vtype = pv["type"]
-
-        # Which solves reference this timeset?  Match by alternative
-        # first; fall back to "any alternative" when the timeset value
-        # is defined in an alt where the solve didn't also define its
-        # period_timeset.  (Common when both live under the scenario's
-        # timeline alternative only.)
-        candidate_solves = solves_by_timeset_alt.get((timeset_name, ts_alt), set())
-        if not candidate_solves:
-            candidate_solves = {
-                s for s, ts_set in timesets_of_solve_any_alt.items()
-                if timeset_name in ts_set
-            }
-
-        for solve_name in candidate_solves:
-            key = (solve_name, ts_alt)
-            if key in written:
-                prev_value, prev_type = written[key]
-                if (prev_value, prev_type) != (value, vtype):
-                    raise FlexToolMigrationError(
-                        f"solve '{solve_name}' (alternative '{ts_alt}') "
-                        f"has timesets with conflicting "
-                        f"new_stepduration values.  The pre-v50 runtime "
-                        f"rejected this configuration at solve time; "
-                        f"the v50 migration cannot reconcile it "
-                        f"automatically.  Set a single consistent value "
-                        f"on all timesets used by this solve before "
-                        f"re-running the migration."
-                    )
-                continue
+        period_timesets.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = timesets_in_map
+    steps: dict[str, dict[str, object]] = {}
+    for pv in db.find_parameter_values(
+        entity_class_name="timeset", parameter_definition_name="new_stepduration",
+    ):
+        value = from_database(pv["value"], pv["type"])
+        if value is not None:
+            steps.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = value
+    scenarios = scenario_alternatives(db)
+    unreproduced = []
+    for solve_name, by_alt in sorted(period_timesets.items()):
+        plan, conflicts = _v50_stepduration_plan(by_alt, steps, scenarios)
+        for scenario, values in sorted(conflicts.items()):
+            unreproduced.append(f"  solve {solve_name} in {scenarios_text([scenario])}: its timesets have the step "
+                                f"durations {', '.join(str(v) for v in values)}, which FlexTool refused")
+        if plan.unmet:
+            unreproduced.append(f"  solve {solve_name} in {scenarios_text(sorted(plan.unmet))}")
+        for alternative, step in plan.writes.items():
+            value, vtype = to_database(step)
             db.add_update_item(
                 "parameter_value",
                 entity_class_name="solve",
                 entity_byname=(solve_name,),
                 parameter_definition_name="new_stepduration",
-                alternative_name=ts_alt,
+                alternative_name=alternative,
                 value=value,
                 type=vtype,
             )
-            written[key] = (value, vtype)
+    if unreproduced:
+        print("v50: new_stepduration moves from the timeset to the solve; set it on these solves in a higher "
+              "alternative of these scenarios:")
+        for line in unreproduced:
+            print(line)
 
     # --- Step 4: drop timeset.new_stepduration ---------------------
     if timeset_def is not None:
