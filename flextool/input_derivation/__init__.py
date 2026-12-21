@@ -331,45 +331,21 @@ def run(
         # Step 3 — write_input-time native preprocessing emitters.
         # Each emit_* threads the Provider directly so frames flow into
         # memory rather than disk.
+        from flextool.engine.preprocess.emit import _calc_params as _calc
         from flextool.engine.preprocess.emit import _leaf_sets as _leaf
         from flextool.engine.preprocess.emit import _mid_sets as _mid
-        from flextool.engine.preprocess.emit import _calc_params as _calc
-        from flextool.engine.preprocess.emit import _arc_unions as _arc
-        from flextool.engine.preprocess.emit import _dispatchers as _disp
+        from flextool.engine.preprocess.emit._solve_time import emit_run_sets
         input_dir = wf / "input"
         solve_data_dir = wf / "solve_data"
         os.makedirs(solve_data_dir, exist_ok=True)
-        _leaf.emit_period_param_sets(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_invest_method_sets(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_co2_method_sets(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_optional_yes(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_reserve_upDown_group(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_node_type_sets(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_process_ct_method(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_node_inflow_method(input_dir, solve_data_dir, provider=provider)
+        # The sets of the input frames (a run emits them again once its cascade has rewritten some of those
+        # frames, :func:`emit_run_sets`), then the ones only the input derivation emits.
+        emit_run_sets(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_storage_binding_method(input_dir, solve_data_dir, provider=provider)
         _mid.emit_node_penalty_method(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_group_entity(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_process_delayed__duration(input_dir, solve_data_dir, provider=provider)
         _calc.emit_entity_total_caps(input_dir, solve_data_dir, provider=provider)
-        _calc.emit_process_method_projections(input_dir, provider=provider)
         warn_existing_not_whole_units(db, provider)
-        _calc.emit_process_arc_method_joins(input_dir, provider=provider)
-        _calc.emit_process_profile_method_joins(input_dir, provider=provider)
-        _mid.emit_reserve_partitions(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_commodity_node_co2(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_process_delayed(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_simple_setof_projections(input_dir, solve_data_dir, provider=provider)
-        # emit_period_solve depends on solve_data outputs from
-        # emit_simple_setof_projections, so must run after.
-        _leaf.emit_period_solve(solve_data_dir, provider=provider)
-        _leaf.emit_time_set(input_dir, solve_data_dir, provider=provider)
-        _leaf.emit_enable_optional_outputs(solve_data_dir, provider=provider)
         _leaf.emit_node_state_subsets(solve_data_dir, provider=provider)
-        _mid.emit_invest_total_sets(input_dir, solve_data_dir, provider=provider)
-        _mid.emit_ci_ladder_cumulative(input_dir, solve_data_dir, provider=provider)
-        _disp.emit_process_arc_unions(input_dir, solve_data_dir, provider=provider)
-        _arc.emit_param_in_use_sets(input_dir, solve_data_dir, provider=provider)
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")
 

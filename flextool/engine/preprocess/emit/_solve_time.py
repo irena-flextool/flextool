@@ -231,12 +231,13 @@ def run(
 
 def emit_run_sets(input_dir: "Path", solve_data_dir: "Path", *, provider: object) -> None:
     """Emit the sets that the input frames of the run alone determine (methods, arc unions, period and parameter
-    sets), once per run, onto the cascade input Provider that seeds every level Provider.
+    sets) onto ``provider``: the one list of them.
 
-    ``native_run_model`` calls it after its own once-per-run writes (``input/timesets_in_use``,
-    ``input/timesets__timeline``, the ``input/pd_*`` / ``input/pt_*`` split), which the input derivation's emit of
-    the same sets precedes.  No sub-solve rewrites an input these read: the one per-sub-solve input of this family,
-    ``input/node__storage_binding_method``, is emitted per sub-solve by :func:`run`.
+    The input derivation emits them first; ``native_run_model`` emits them again, once, onto the cascade input
+    Provider that seeds every level Provider, after its own once-per-run input writes (``input/timesets_in_use``
+    read by ``solve_period`` / ``period_solve``, the ``input/pd_*`` split read by the period parameter sets).  No
+    sub-solve rewrites an input these read: the per-sub-solve input of the family,
+    ``input/node__storage_binding_method``, has its sets emitted per sub-solve by :func:`run`.
     """
     from flextool.engine.preprocess.emit import _arc_unions as _arc
     from flextool.engine.preprocess.emit import _calc_params as _calc
