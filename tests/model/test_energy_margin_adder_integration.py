@@ -488,16 +488,15 @@ def test_case2_creates_rows_on_zero_inflow_node(case2_cascades):
 
 
 # ---------------------------------------------------------------------------
-# AUTOSCALE_STRICT: the energy_margin_adder PARAMETER_TYPES entry is
-# complete on a real solve (no silent revert to an un-scaled LP)
+# AUTOSCALE_STRICT: the variable / constraint families of an adder-carrying
+# solve are registered (no silent revert to an un-scaled LP)
 # ---------------------------------------------------------------------------
 
 @pytest.mark.nightly_heavy  # PR CI skips it; runs nightly (pyproject markers)
 def test_autoscale_strict_registers_adder_param(tmp_path_factory, monkeypatch):
     """With ``FLEXTOOL_AUTOSCALE_STRICT=1`` an adder-carrying solve completes
-    without the autoscale silent-revert — proving the
-    ``('energy_margin_adder', 'node')`` PARAMETER_TYPES entry is registered
-    (CLAUDE.md invariant #1).  Under strict mode a registry gap re-raises,
+    without the autoscale silent-revert — proving the variable and
+    constraint families of the solve are registered (CLAUDE.md invariant #1).  Under strict mode a registry gap re-raises,
     so a clean all-optimal run with the adder present is the positive
     signal."""
     monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")

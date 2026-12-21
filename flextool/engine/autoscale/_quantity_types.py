@@ -1,15 +1,16 @@
 """Quantity-type lookup table for FlexTool parameters.
 
-Derived from parameter_definition.description in
-templates/input_data_template.sqlite (see specs/h2_trade_scaling_regression_handoff.md
-and the autoscaler design).  This module maps every (parameter_name, entity_class)
-pair declared in the template to a QuantityType so the autoscaler can apply a
-semantically appropriate scaling factor per quantity.
+Derived from parameter_definition.description in the input data template.  This
+module maps every (parameter_name, entity_class) pair declared in the template to a
+QuantityType.  ``PARAMETER_TYPES`` is read by the docs build (the unit words of the
+parameter reference, :mod:`flextool.docs_build.parameters`) and by the assistant
+(``resolve_group_capacity_type``); Layer 2 autoscaling never reads it — it types
+the LP's variables and constraints from :mod:`._layer2_types`.  The
+``QuantityType`` enum itself is shared with Layer 2.
 
 UNKNOWN entries are intentional: the source description either gives no unit or
 gives a context-dependent unit (e.g. [MW or MWh] on a group whose composition
-decides the unit).  The autoscaler MUST refuse to scale UNKNOWN parameters and
-instead surface them to the operator.
+decides the unit).
 """
 from __future__ import annotations
 

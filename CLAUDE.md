@@ -44,8 +44,9 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
   *solve / roll* = one LP run of a solve hierarchy; `full_dt` = the union of `(d,t)` over the rolls of a solve.
 
 ## Invariants (detail in the folder CLAUDE.md; checked where noted)
-1. New `add_var` / `add_cstr` and new schema parameters are registered for autoscale — `engine/model/CLAUDE.md`;
-   `test_registry_coverage`, strict mode on in tests.
+1. New `add_var` / `add_cstr` are registered in the autoscale variable / constraint registries, which Layer 2
+   reads on every solve; new schema parameters get a `PARAMETER_TYPES` entry, which serves the docs build and the
+   assistant (Layer 2 never reads it) — `engine/model/CLAUDE.md`; `test_registry_coverage`, strict mode on in tests.
 2. A parameter's `(d,t)` shape comes from `_param_shapes`, never from column names — `engine/CLAUDE.md`;
    `tests/test_invariant_guards.py`.
 3. Tests build their DB from JSON, never read a template `.sqlite` — `tests/CLAUDE.md`; invariant guards.

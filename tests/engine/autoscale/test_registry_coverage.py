@@ -1,21 +1,17 @@
-"""Registry coverage: every parameter / variable / constraint named in
-FlexTool must have a Layer-2 quantity-type / family registration.
+"""Registry coverage: every parameter has a quantity type, every variable /
+constraint named in FlexTool has a Layer-2 family registration.
 
-This test is the future-proofing layer for the autoscaler.  Phase 0c
-populated :data:`flextool.engine.autoscale._quantity_types.
-PARAMETER_TYPES` from the parameter_definition descriptions in
-``templates/input_data_template.sqlite``; phase 1c populated
-:data:`VARIABLE_FAMILIES` and :data:`CONSTRAINT_FAMILIES` from every
-``add_var`` / ``add_cstr`` call site in ``flextool/engine/``.
+:data:`flextool.engine.autoscale._quantity_types.PARAMETER_TYPES` holds the
+quantity types of the schema parameters (read by the docs build and the
+assistant, not by Layer 2); :data:`VARIABLE_FAMILIES` and
+:data:`CONSTRAINT_FAMILIES` the Layer-2 families of every ``add_var`` /
+``add_cstr`` call site in ``flextool/engine/``.
 
 What this test pins:
 
 * **Parameter coverage** — for every ``(parameter_name, entity_class)``
-  pair the template DB declares, ``PARAMETER_TYPES`` must have an
-  entry.  A new parameter added by a model author MUST also be
-  registered here, otherwise Layer 2 would silently skip its scaling
-  contribution.  Phase 0c was exhaustive; this test guards against
-  drift.
+  pair the schema declares, ``PARAMETER_TYPES`` must have an entry, so
+  the parameter reference shows its unit.
 * **Variable coverage** — every string literal passed to ``add_var``
   in non-test, non-autoscale engine sources must appear in
   ``VARIABLE_FAMILIES``.  A new variable that the autoscaler does not
@@ -26,7 +22,10 @@ What this test pins:
   ``_p`` / ``_n`` / ``_linear`` / ``_integer`` suffix-strip rules).
   Dynamic constraint names (``f"maxOnline_{suffix}"``) are out of
   scope for the static grep — the prefix entry in
-  ``CONSTRAINT_FAMILIES`` covers them transparently.
+  ``CONSTRAINT_FAMILIES`` covers them transparently.  The prefix step
+  also resolves a literal that merely extends a registered key
+  (``maxFlow_new`` → ``maxFlow``), so this test cannot flag such a
+  name: register it under its own name.
 
 We deliberately use a regex scan rather than AST parsing: the
 ``add_var`` / ``add_cstr`` call shape is unambiguous (the name is

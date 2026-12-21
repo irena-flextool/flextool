@@ -271,17 +271,16 @@ def test_only_invest_target_changes(cascades):
 
 
 # ---------------------------------------------------------------------------
-# (4) AUTOSCALE_STRICT: the energy_margin PARAMETER_TYPES entries are
-#     complete on a real solve (no silent revert to an un-scaled LP)
+# (4) AUTOSCALE_STRICT: the variable / constraint families of a margin-carrying
+#     solve are registered (no silent revert to an un-scaled LP)
 # ---------------------------------------------------------------------------
 
 def test_autoscale_strict_completes_with_margin(
     tmp_path_factory, monkeypatch,
 ):
     """With ``FLEXTOOL_AUTOSCALE_STRICT=1`` a margin-carrying solve
-    completes without the autoscale silent-revert — proving the
-    ``('energy_margin_multiplier','node')`` / ``('energy_margin_method','node')``
-    PARAMETER_TYPES entries are registered (CLAUDE.md invariant #1).
+    completes without the autoscale silent-revert — proving the variable and
+    constraint families of the solve are registered (CLAUDE.md invariant #1).
 
     Under strict mode an autoscale-registry gap re-raises (see
     ``_orchestration._autoscale_hooks._autoscale_apply_layer2_pre_solve``), so a clean,

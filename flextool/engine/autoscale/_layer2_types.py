@@ -7,8 +7,10 @@ group.
 The registry is populated by walking every ``add_var(...)`` and
 ``add_cstr(...)`` call site in ``flextool/engine/`` (see comments
 on each entry).  An unregistered name raises :class:`KeyError` at
-lookup time — Layer 2 refuses to silently default, on principle (see
-``feedback_no_shortcuts`` user memory).
+lookup time — Layer 2 refuses to silently default.  One exception: a
+constraint name that extends a registered key (``name.startswith(key +
+"_")``, :func:`resolve_cstr_key`'s last step) resolves to that key, so a
+new row named that way must be registered under its own name.
 
 Per :class:`CstrFamily` semantics:
 
