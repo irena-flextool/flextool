@@ -743,7 +743,13 @@ def _drive_cascade(
                 f"{_tag} {_status} after {result.iterations}/{max_iter} "
                 f"iterations"
             )
-            _emit(f"{_tag}   lower bound (valid) = {_lb:.6g}")
+            _master_near = result.master_near_optimal
+            if _master_near is None:
+                _emit(f"{_tag}   lower bound (valid) = {_lb:.6g}")
+            else:   # the bound is the objective of a master solve that HiGHS did not certify optimal (W-0542)
+                _off = ("" if _master_near.pd_error is None
+                        else f" by up to {_master_near.pd_error:.2g} of the master objective")
+                _emit(f"{_tag}   lower bound (from a near-optimal master, can be off{_off}) = {_lb:.6g}")
             _emit(f"{_tag}   upper bound (best)  = {_ub:.6g}")
             _emit(
                 f"{_tag}   optimality gap      = {result.gap:.4g} "

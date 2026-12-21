@@ -13,6 +13,8 @@ control-flow contract:
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from flextool.engine import run_chain_from_db
@@ -232,11 +234,12 @@ def test_interior_point_solve_left_unknown_is_accepted_in_process_and_in_the_chi
     assert objectives[1] == pytest.approx(objectives[0], rel=1e-9)
 
 
-def test_benders_master_left_unknown_is_accepted_near_optimal(tmp_path, monkeypatch, coded_log) -> None:
+def test_benders_master_left_unknown_is_accepted_near_optimal(tmp_path, monkeypatch, coded_log, capsys) -> None:
     """The LH2 Benders solve with the options above: the master ends Unknown with a feasible primal and a small
     primal-dual error.  The master accepts it by the run's rule (as the final solve does), the loop converges and the
     run completes with one W-0542 for the solve and no W-0572.  (Before, the master raised "did not solve to
-    optimality (solver status kUnknown ...)" and the run stopped.)
+    optimality (solver status kUnknown ...)" and the run stopped.)  The run log's summary does not call the lower
+    bound valid: it comes from a master solve HiGHS did not certify, and says by how much it can be off.
 
     Expected objective: the fixture's crossover-on Benders optimum is 1.22178811e10 minus the annuity shift of the
     recovered pipe (33 786.88 x 0.0157, ``test_benders_trajectory_pin``) = 1.2217880e10.  The near-optimal run
@@ -262,6 +265,10 @@ def test_benders_master_left_unknown_is_accepted_near_optimal(tmp_path, monkeypa
     assert printed.count("[W-0542]") == 1
     assert "W-0542 in 'lh2_trade_invest': Accepted near-optimal solve for lh2_trade_invest Benders master" in printed
     assert "W-0572" not in printed
+    run_log = capsys.readouterr().out
+    assert "lower bound (valid)" not in run_log
+    assert re.search(r"lower bound \(from a near-optimal master, can be off by up to [0-9.e-]+ of the master "
+                     r"objective\) = ", run_log), run_log[-2000:]
     (step,) = steps.values()
     assert step.obj == pytest.approx(1.2217880e10, rel=1e-3)
 

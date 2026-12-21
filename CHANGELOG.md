@@ -43,7 +43,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   Before, it valued a level inside the last representative block, which the solve chose freely.
 - Benders decomposition: a master problem that HiGHS ends `Unknown` (interior point without crossover) is judged
   like any other solve: with a feasible solution and a small primal-dual gap it is used near-optimal (note W-0542);
-  before, the run stopped.  An infeasible master still stops the run.
+  before, the run stopped.  An infeasible master still stops the run.  The run log's Benders summary then gives the
+  lower bound as "from a near-optimal master" and how much it can be off, not as "valid".
 - Benders decomposition: each region keeps only its own units, connections, groups and user constraints.  Before, a
   unit or connection that no region group lists was copied into every region (a forced flow was paid once per
   region), and any reserve stopped the run.

@@ -248,7 +248,9 @@ each region subproblem is solved with `WarmProblem.solve(retry_on_unknown=
 run; a region that still ends other than optimal stops the loop (its cut
 would come from uncertified duals).  The master is judged by the run's
 acceptance rule (architecture.md "Solve acceptance"): a `kUnknown` with a
-feasible primal and a small primal-dual error is used near-optimal (W-0542). Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
+feasible primal and a small primal-dual error is used near-optimal (W-0542); its objective, and with it the
+lower bound and the gap, can be off by up to that error, so the run log's summary then labels the bound "from
+a near-optimal master" with the largest such error instead of "valid". Each `η_r` is lower-bounded by a large-NEGATIVE finite floor (NOT a
 hard `η ≥ 0`): FlexTool region costs can be negative, so a blind zero floor
 could cut off the optimum; the finite floor is a provably valid global
 under-estimate that keeps the cut-less iter-0 master optimal.
