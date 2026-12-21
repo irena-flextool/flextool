@@ -178,10 +178,19 @@ def process_source_sink_canonical(source: "InputSource",
     The legacy ``pss`` parameter is accepted for backward compatibility
     but ignored when the classifier is available — the classifier dictates
     both the shape (collapsed vs expanded) and the eff/noEff partition.
+
+    Built once per run: a function of the reader's entities and the run's classification
+    (:func:`._derived._process_method.memo_on_process_methods`).
     """
     del pss  # legacy parameter
-
     # Late import to avoid a circular reference.
+    from flextool.engine.preprocess.params._derived._process_method import memo_on_process_methods
+    return memo_on_process_methods(source, ("process_source_sink_canonical",),
+                                   lambda: _process_source_sink_canonical(source))
+
+
+def _process_source_sink_canonical(source: "InputSource") -> pl.DataFrame:
+    """:func:`process_source_sink_canonical`, computed."""
     from flextool.engine.preprocess.params._derived._process_method import process_methods
     classified = process_methods()
 

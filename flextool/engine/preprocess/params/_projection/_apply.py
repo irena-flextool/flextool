@@ -252,9 +252,9 @@ def apply_projection_params(source: "InputSource",
     method / flag / value set read from the DB is complete, so "nothing in
     the DB" must not fall back to the seed.
     """
+    simple, reserve_partitions = _source_projections(source)
     # First pass: simple no-deps projections.
-    for field_name, fn in SIMPLE_PROJECTIONS.items():
-        v = fn(source)
+    for field_name, v in simple.items():
         if v is None or (hasattr(v, "height") and v.height == 0):
             if field_name in _AUTHORITATIVE_SETS:
                 setattr(flex_data, field_name, None)
@@ -279,12 +279,30 @@ def apply_projection_params(source: "InputSource",
 
     # Reserve-method partitions — applied unconditionally; emit only
     # when the DB-side computes a non-empty frame.
-    for method, field_name in (
-        ("timeseries", "reserve_upDown_group_method_timeseries"),
-        ("dynamic", "reserve_upDown_group_method_dynamic"),
-        ("n_1", "reserve_upDown_group_method_n_1"),
-    ):
-        v = reserve_upDown_group_method(source, method)
+    for field_name, v in reserve_partitions.items():
         if v is not None and v.height > 0:
             setattr(flex_data, field_name, v)
     return {}
+
+
+_RESERVE_PARTITIONS: tuple[tuple[str, str], ...] = (
+    ("timeseries", "reserve_upDown_group_method_timeseries"),
+    ("dynamic", "reserve_upDown_group_method_dynamic"),
+    ("n_1", "reserve_upDown_group_method_n_1"),
+)
+
+
+def _source_projections(source: "InputSource") -> "tuple[dict[str, object], dict[str, object]]":
+    """``({field: SIMPLE_PROJECTIONS[field](source)}, {reserve partition field: its frame})``, built once per run.
+
+    Every function of :data:`SIMPLE_PROJECTIONS` and :func:`reserve_upDown_group_method` takes only ``source``:
+    entity and method parameters without a period or time dimension, read raw (no period filter, no solve) and,
+    for the arc sets, the run's process classification.  So the values are those of the reader's data and the
+    classification alone (:func:`._derived._process_method.memo_on_process_methods`); the frames are only
+    assigned to FlexData fields, never changed in place, so every load of the run can share them."""
+    from flextool.engine.preprocess.params._derived._process_method import memo_on_process_methods
+
+    def build():
+        return ({name: fn(source) for name, fn in SIMPLE_PROJECTIONS.items()},
+                {field: reserve_upDown_group_method(source, method) for method, field in _RESERVE_PARTITIONS})
+    return memo_on_process_methods(source, ("source_projections",), build)

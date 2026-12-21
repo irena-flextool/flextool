@@ -42,8 +42,14 @@ def _solve_inflation_scalars(source: "InputSource"
     """Read ``model.social_discount_rate`` / ``model.discount_offset_investment`` /
     ``model.discount_offset_operations`` scalars, falling back to
     flextool's CSV-side defaults when the Spine reader returned
-    only-default rows.
+    only-default rows.  Read once per run (``model`` values only).
     """
+    from flextool.engine.input._param_shapes import _run_memo
+    return _run_memo(source, ("solve_inflation_scalars",), lambda: _read_inflation_scalars(source))
+
+
+def _read_inflation_scalars(source: "InputSource") -> tuple[float, float, float]:
+    """:func:`_solve_inflation_scalars`, read."""
     def _explicit_max(par: str, default: float) -> float:
         try:
             df = source.parameter("model", par)

@@ -152,7 +152,11 @@ from flextool.engine.input._param_shapes._broadcast import (
 # Private names that modules outside the package import.
 from flextool.engine.input._param_shapes._types import _SHAPE_AXES as _SHAPE_AXES
 from flextool.engine.input._param_shapes._table import _FACET_SHAPES as _FACET_SHAPES
-from flextool.engine.input._param_shapes._source import _run_memo as _run_memo, _view_without as _view_without
+from flextool.engine.input._param_shapes._source import (
+    _run_memo as _run_memo,
+    _run_memo_on as _run_memo_on,
+    _view_without as _view_without,
+)
 from flextool.engine.input._param_shapes._labels import (
     _SHAPE_LABELS as _SHAPE_LABELS,
     _infer_silent_default_labels as _infer_silent_default_labels,

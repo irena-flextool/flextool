@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 from flextool.engine.preprocess.params._derived._scope import _enums, _try_entities, _try_param, _try_param_explicit
 from flextool.engine.preprocess.params._derived._unitsize import _entity_unitsize_lf
+from flextool.engine.preprocess.params._lifetime_inputs import _run_frame
 from flextool.engine.preprocess.params._derived._process_method import (
     _piecewise_flags,
     process_methods,
@@ -66,8 +67,14 @@ def _arc_max_capacity_coef_lf(source: "InputSource",
     Connections don't carry these parameters (the per-arc coefficient is
     unit-only; connections always default to 1 — flextool.mod L686-687),
     so only unit-arc rows are emitted; callers fill the default 1.0 via
-    left-join.
+    left-join.  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("arc_max_capacity_coef", side, explicit),
+                      lambda: _read_arc_max_capacity_coef_lf(source, side, explicit))
+
+
+def _read_arc_max_capacity_coef_lf(source: "InputSource", side: str, explicit: bool) -> pl.LazyFrame:
+    """:func:`_arc_max_capacity_coef_lf`, read."""
     if side == "source":
         ec = "unit__inputNode"
         pname = "input_share_max"
@@ -106,8 +113,13 @@ def _arc_conversion_coef_lf(source: "InputSource",
     """Per-(p, node) ``conversion_flow_coeff`` from ``unit__inputNode``
     (``side='source'`` → ``[p, source, coef]``) or ``unit__outputNode``
     (``side='sink'`` → ``[p, sink, coef]``).  Only authored rows are
-    returned; callers fill the default 1.0 via left-join.
+    returned; callers fill the default 1.0 via left-join.  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("arc_conversion_coef", side), lambda: _read_arc_conversion_coef_lf(source, side))
+
+
+def _read_arc_conversion_coef_lf(source: "InputSource", side: str) -> pl.LazyFrame:
+    """:func:`_arc_conversion_coef_lf`, read."""
     ec = "unit__inputNode" if side == "source" else "unit__outputNode"
     df = _try_param(source, ec, "conversion_flow_coeff")
     if df is None or df.height == 0:
@@ -670,8 +682,13 @@ def _indirect_fuel_width_lf(source: "InputSource") -> pl.LazyFrame:
     ``= 0`` ones are the uncapped pass-through edges, outside the
     conversion equation and the sum cap) and are left out.  Only
     unit output edges (``unit__outputNode``) contribute; processes
-    without any are absent (callers treat them as ``W = 0``).
+    without any are absent (callers treat them as ``W = 0``).  Built once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("indirect_fuel_width",), lambda: _read_indirect_fuel_width_lf(source))
+
+
+def _read_indirect_fuel_width_lf(source: "InputSource") -> pl.LazyFrame:
+    """:func:`_indirect_fuel_width_lf`, built."""
     empty = pl.LazyFrame(schema={"p": schema_dtype(_enums, "p"),
                                  "fuel_width": pl.Float64})
     outs = _try_entities(source, "unit__outputNode")

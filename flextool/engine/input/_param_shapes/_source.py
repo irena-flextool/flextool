@@ -20,6 +20,15 @@ def _run_memo(source: "InputSource", key: tuple, factory):
     return memo(key, factory) if memo is not None else factory()
 
 
+def _run_memo_on(source: "InputSource", key: tuple, anchors: tuple, factory):
+    """:func:`_run_memo` under ``key`` and the identity of each object of ``anchors``: the state of the load
+    being built that the value depends on besides the reader's data (the live axis-enum vocabulary, the load's
+    process classification frame).  One run shares the same anchor objects across its loads (the level Providers
+    copy the cascade's frames by reference), so they hit; a load with other anchors computes, and memoises, its
+    own value.  The entry holds the anchors, so no other object can take their ids while it lives."""
+    return _run_memo(source, (*key, *(id(a) for a in anchors)), lambda: (anchors, factory()))[1]
+
+
 def _view_without(source: "InputSource", entity_class: str, parameter_name: str,
                   entities: "frozenset[tuple[str, ...]]", tag: str) -> "InputSource":
     """``source`` without ``entities``' values of ``(entity_class, parameter_name)``, memoised on the run's

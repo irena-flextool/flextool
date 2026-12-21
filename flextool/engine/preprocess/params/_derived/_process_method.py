@@ -11,7 +11,7 @@ import polars as pl
 
 from polar_high import Param
 
-from flextool.engine.input._axis_enums import alias_to_axis, cast_dim, rename_to_axis, schema_dtype
+from flextool.engine.input._axis_enums import alias_to_axis, cast_dim, get_global_axis_enums, rename_to_axis, schema_dtype
 from flextool.input_derivation._method_constants import METHOD_INDIRECT
 
 if TYPE_CHECKING:
@@ -98,6 +98,20 @@ def process_methods() -> pl.DataFrame:
 def dc_power_flow_lines() -> frozenset[str]:
     """The lines of the ``dc_power_flow_with_angles`` groups (``input/connection_dc_power_flow``)."""
     return _active().dc_lines()
+
+
+def memo_on_process_methods(source: "InputSource", key: tuple, factory):
+    """``factory()`` memoised on the run's reader for a value built from the reader's data and the load's process
+    classification only (:func:`process_methods`, :func:`dc_power_flow_lines`), in the live axis-enum vocabulary.
+    Keyed on the identity of the load's ``input/process_method`` and ``input/connection_dc_power_flow`` frames:
+    the input derivation writes them once per run and every level Provider holds the same objects, so every load
+    of a run hits; a load from other frames computes its own value
+    (:func:`flextool.engine.input._param_shapes._run_memo_on`)."""
+    from flextool.engine.input._param_shapes import _run_memo_on
+    provider = _active()._provider
+    frames = tuple(provider.get(k) if provider is not None and provider.has(k) else None
+                   for k in ("input/process_method", "input/connection_dc_power_flow"))
+    return _run_memo_on(source, key, (*frames, get_global_axis_enums()), factory)
 
 
 def _piecewise_flags(source: "InputSource") -> pl.DataFrame:

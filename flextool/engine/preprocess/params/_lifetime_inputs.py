@@ -41,8 +41,21 @@ def _entity_class_lf(source: "InputSource") -> pl.LazyFrame:
     Entity classes: ``unit``, ``node``, ``connection``.  ``unit ∪
     connection`` forms flextool's ``process_set``; ``node`` is its own
     class.  The frame supports the per-entity-class gates of the
-    lifetime and annuity readers.
+    lifetime and annuity readers.  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("entity_class",), lambda: _read_entity_class_lf(source))
+
+
+def _run_frame(source: "InputSource", key: tuple, build) -> pl.LazyFrame:
+    """``build()`` (a lazy frame of the reader's data alone, in the live axis-enum vocabulary) collected once per
+    run on the reader under ``key`` (:func:`flextool.engine.input._param_shapes._run_memo_on`), as a lazy frame."""
+    from flextool.engine.input._axis_enums import get_global_axis_enums
+    from flextool.engine.input._param_shapes import _run_memo_on
+    return _run_memo_on(source, key, (get_global_axis_enums(),), lambda: build().collect()).lazy()
+
+
+def _read_entity_class_lf(source: "InputSource") -> pl.LazyFrame:
+    """:func:`_entity_class_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:
@@ -111,7 +124,16 @@ def _per_entity_param_lf(source: "InputSource",
     / ``construction_lead_time`` / ``virtual_unitsize`` row would be
     invisible in every branch and fall back to the ``fill`` of
     :func:`_resolve_per_period_lf`.
+
+    Read once per run and set of active branch-anchor pairs (:func:`_run_frame`).
     """
+    from flextool.engine.preprocess.params._branch import active_branch_anchor_key
+    return _run_frame(source, ("per_entity_param", parameter_name, active_branch_anchor_key()),
+                      lambda: _read_per_entity_param_lf(source, parameter_name))
+
+
+def _read_per_entity_param_lf(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """:func:`_per_entity_param_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:
@@ -222,8 +244,14 @@ def _entity_method_lf(source: "InputSource",
     valued methods); we preserve all rows.  The ``invest_method`` default
     is ``not_allowed``; the ``lifetime_method`` default and the rule for an
     entity without a lifetime are applied at the consumer site
-    (:func:`_lifetime_method_with_default_lf`).
+    (:func:`_lifetime_method_with_default_lf`).  Read once per run (:func:`_run_frame`).
     """
+    return _run_frame(source, ("entity_method", parameter_name),
+                      lambda: _read_entity_method_lf(source, parameter_name))
+
+
+def _read_entity_method_lf(source: "InputSource", parameter_name: str) -> pl.LazyFrame:
+    """:func:`_entity_method_lf`, read."""
     parts: list[pl.LazyFrame] = []
     for ec in ("unit", "node", "connection"):
         try:

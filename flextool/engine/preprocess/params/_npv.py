@@ -458,7 +458,24 @@ def generation_prices(source: "InputSource",
 
     (:func:`_per_method_annuity_lf` with ``level``; the invest_cost of an entity with several invest methods
     counts once per method, as for its investment, or once with ``per_plant``: the replacement of existing
-    capacity, whose entity may not invest).  0 without an invest_cost; no salvage without a lifetime."""
+    capacity, whose entity may not invest).  0 without an invest_cost; no salvage without a lifetime.
+
+    Memoised on the run's reader under ``rows`` (columns, dtypes and rows), ``per_plant`` and the active
+    branch-anchor pairs: the prices read the entities' period values at the periods of ``rows`` (a branch period
+    inheriting its anchor's value) and the model's discount scalars, nothing of the solve besides those pairs, so
+    the replacements every sub-solve prices again (:func:`._existing_salvage.existing_replacement_prices`) are
+    priced once."""
+    from flextool.engine.input._axis_enums import get_global_axis_enums
+    from flextool.engine.input._param_shapes import _run_memo_on
+    from flextool.engine.preprocess.params._branch import active_branch_anchor_key
+    key = ("generation_prices", per_plant, tuple(rows.columns), tuple(str(t) for t in rows.dtypes),
+           tuple(rows.iter_rows()), active_branch_anchor_key())
+    return _run_memo_on(source, key, (get_global_axis_enums(),),
+                        lambda: _generation_prices(source, rows, per_plant))
+
+
+def _generation_prices(source: "InputSource", rows: pl.DataFrame, per_plant: bool) -> pl.DataFrame:
+    """:func:`generation_prices`, computed."""
     from flextool.engine.preprocess._annuity import salvage_credit
     keys = rows.select("e", "d").unique(maintain_order=True)
     prices = _utf8_ed(_per_method_annuity_lf(

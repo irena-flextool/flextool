@@ -520,7 +520,12 @@ class _InvestMethodOverlay:
     """Overlay source: delegates ``entities`` / ``parameter`` /
     everything else to the wrapped reader, but injects
     ``("unit", "invest_method")`` rows so an otherwise-vacuous invest
-    grid becomes non-empty (design §9.2 W7 F5)."""
+    grid becomes non-empty (design §9.2 W7 F5).
+
+    Its data differ from the reader's, so it has no run memo of its own to share (as a reader view from
+    ``without_entities`` gets a fresh one): ``run_memo`` is not delegated."""
+
+    run_memo = None
 
     def __init__(self, reader, rows: pl.DataFrame):
         self._reader = reader
