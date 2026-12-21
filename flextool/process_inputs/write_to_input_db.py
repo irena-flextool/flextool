@@ -83,12 +83,22 @@ def _import_legacy_timeset_timeline(db, input_path: str) -> None:
             f"({added} (timeset, alternative) pairs) from 'timeblockSet_timeline'."
         )
 
-def _read_table(tabular_reader, input_path, table_name, input_type):
-    """Read one sheet/CSV table with its columns in the spec's layout (``None`` if absent)."""
+def _open_source(input_path, input_type):
+    """The source the tables are read from, as a context manager: the workbook opened once (Excel / ODS), or the
+    folder of CSV files."""
     if input_type == 'excel':
-        raw_df, column_types = tabular_reader.read_excel_sheet(input_path, table_name)
+        from flextool.process_inputs.read_tabular_with_specification import open_workbook
+        return open_workbook(input_path)
+    return contextlib.nullcontext(input_path)
+
+
+def _read_table(tabular_reader, source, table_name, input_type):
+    """Read one sheet/CSV table with its columns in the spec's layout (``None`` if absent).  *source*: the open
+    workbook (Excel / ODS) or the folder of CSV files (:func:`_open_source`)."""
+    if input_type == 'excel':
+        raw_df, column_types = tabular_reader.read_excel_sheet(source, table_name)
     elif input_type == 'csv':
-        csv_file = os.path.join(input_path, f"{table_name}.csv")
+        csv_file = os.path.join(source, f"{table_name}.csv")
         if not os.path.exists(csv_file):
             return None, {}
         raw_df, column_types = tabular_reader.read_csv_file(csv_file)
@@ -99,7 +109,7 @@ def _read_table(tabular_reader, input_path, table_name, input_type):
     return raw_df, column_types
 
 
-def _model_periods(tabular_reader, input_path, input_type) -> list:
+def _model_periods(tabular_reader, source, input_type) -> list:
     """Periods named in the solve_period table, in order of appearance."""
     layout = tabular_reader.get_table_layout('solve_period')
     columns = layout.get('columns', [])
@@ -109,7 +119,7 @@ def _model_periods(tabular_reader, input_path, input_type) -> list:
     saved_warnings = tabular_reader.warning_count
     try:
         with contextlib.redirect_stderr(io.StringIO()):
-            raw_df, _ = _read_table(tabular_reader, input_path, 'solve_period', input_type)
+            raw_df, _ = _read_table(tabular_reader, source, 'solve_period', input_type)
     except Exception:
         return []
     finally:
@@ -256,7 +266,8 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
         print("No sqlite file at " + target_db_url)
         exit(-1)
 
-    with open_database_mapping(db_url, create = False, upgrade = True) as db:
+    with open_database_mapping(db_url, create = False, upgrade = True) as db, \
+            _open_source(input_path, input_type) as source:
         sq = db.object_parameter_definition_sq
         version_parameter = db.query(sq).filter(sq.c.object_class_name == "model").filter(sq.c.parameter_name == "version").one_or_none()
         if version_parameter is None:
@@ -287,7 +298,7 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
 
         # Periods of the model: a period sheet's blank cells are completed
         # against these (see TabularReader._add_parameters).
-        tabular_reader.model_periods = _model_periods(tabular_reader, input_path, input_type)
+        tabular_reader.model_periods = _model_periods(tabular_reader, source, input_type)
 
         # Process each table one at a time
         for table_name in selected_tables:
@@ -300,7 +311,7 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                         os.path.join(input_path, f"{table_name}.csv")):
                     print("Skipping - no CSV file")
                     continue
-                raw_df, column_types = _read_table(tabular_reader, input_path, table_name, input_type)
+                raw_df, column_types = _read_table(tabular_reader, source, table_name, input_type)
 
                 # Skip if sheet not found in the file
                 if raw_df is None:

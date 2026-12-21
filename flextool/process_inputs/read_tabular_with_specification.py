@@ -121,6 +121,18 @@ _ACTIVE_TRUE = frozenset({"yes", "true", "1", "1.0"})
 _ACTIVE_FALSE = frozenset({"no", "false", "0", "0.0", ""})
 
 
+def open_workbook(path: str | Path) -> pd.ExcelFile:
+    """The workbook *path* (.xlsx or .ods), opened once for all the sheets an import reads (calamine; openpyxl for a
+    file calamine cannot open)."""
+    try:
+        return pd.ExcelFile(path, engine='calamine')
+    except Exception:
+        try:
+            return pd.ExcelFile(path, engine='openpyxl')
+        except Exception as exc:
+            raise ValueError(f"'{path}' cannot be read as an Excel or ODS workbook: {exc}") from exc
+
+
 def _parse_activity(value: Any) -> Optional[bool]:
     """Read an entity-alternative activity cell; ``None`` if it is not a yes/no value."""
     if isinstance(value, np.generic):
@@ -775,26 +787,14 @@ class TabularReader:
 
     # ==================== Reading Methods ====================
 
-    def read_excel_sheet(self, excel_file_path: str, sheet_name: str) -> Tuple[pd.DataFrame, Dict, Dict]:
-        """Read a single Excel/ODS sheet and return raw DataFrame with metadata.
-
-        Consolidates the functionality of read_excel_with_spec and _read_excel_with_options
-        into a single method for simplicity.
-
-        Args:
-            excel_file_path: Path to Excel (.xlsx) or ODS (.ods) file
-            sheet_name: Name of sheet to read
+    def read_excel_sheet(self, workbook: pd.ExcelFile, sheet_name: str) -> Tuple[pd.DataFrame, Dict, Dict]:
+        """Read a single sheet of an Excel/ODS workbook (:func:`open_workbook`) as a raw DataFrame.
 
         Returns:
             Tuple of (raw_df, column_types)
-            - raw_df: Raw pandas DataFrame with no header processing
+            - raw_df: Raw pandas DataFrame with no header processing (``None`` when the workbook lacks the sheet)
             - column_types: Dictionary mapping column indices to types
-
-        Raises:
-            ValueError: If sheet not in specification
         """
-        Path(excel_file_path)
-
         # Check if table is selected for processing
         if not self.is_table_selected(sheet_name):
             self.logger.info(f"Skipping {sheet_name} - not in selected tables")
@@ -807,18 +807,10 @@ class TabularReader:
         # gives them: numbers stay numbers and text stays text.
         table_column_types = dict(self.get_table_column_types(sheet_name.lower()))
 
-        # Check if the sheet exists in the file before trying to read it
-        import openpyxl
-        try:
-            wb_check = openpyxl.load_workbook(excel_file_path, read_only=True, data_only=True)
-            available_sheets = wb_check.sheetnames
-            wb_check.close()
-        except Exception:
-            available_sheets = []
-
         # Resolve the physical sheet to read.  The spec table name and the
         # sheet name are normally identical, but legacy Excels name the
         # time-structure sheets differently — fall back to a known alias.
+        available_sheets = workbook.sheet_names
         physical_sheet = sheet_name
         if physical_sheet not in available_sheets:
             physical_sheet = next(
@@ -830,11 +822,12 @@ class TabularReader:
                 return None, {}
 
         try:
-            raw_df = pd.read_excel(excel_file_path, sheet_name=physical_sheet, engine='calamine', header=None, na_filter=True)
+            raw_df = workbook.parse(sheet_name=physical_sheet, header=None, na_filter=True)
         except Exception:
             try:
                 self.logger.info(f"Calamine engine could not read sheet '{physical_sheet}', trying openpyxl.")
-                raw_df = pd.read_excel(excel_file_path, sheet_name=physical_sheet, engine='openpyxl', header=None, na_filter=True)
+                raw_df = pd.read_excel(workbook.io, sheet_name=physical_sheet, engine='openpyxl', header=None,
+                                       na_filter=True)
             except Exception as e2:
                 raise ValueError(f"Both calamine and openpyxl engines failed for sheet '{physical_sheet}'") from e2
 
@@ -1487,13 +1480,14 @@ if __name__ == "__main__":
     logger.info(f"Processing {len(selected_tables)} selected tables")
 
     tables_read = 0
+    workbook = open_workbook(args.input) if args.mode == 'excel' else None
     for table_name in selected_tables:
         try:
             if args.mode == 'csv':
                 csv_file = Path(args.input) / f"{table_name}.csv"
                 df, mappings, column_types = reader.read_csv_file(str(csv_file))
             elif args.mode == 'excel':
-                df, mappings, column_types = reader.read_excel_sheet(args.input, table_name)
+                df, mappings, column_types = reader.read_excel_sheet(workbook, table_name)
             else:
                 continue
 

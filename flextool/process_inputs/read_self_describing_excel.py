@@ -15,10 +15,12 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import openpyxl
-from openpyxl.worksheet.worksheet import Worksheet
+
+if TYPE_CHECKING:
+    from openpyxl.worksheet._read_only import ReadOnlyWorksheet
 
 logger = logging.getLogger(__name__)
 
@@ -173,32 +175,51 @@ class SheetMetadata:
     stoch_index_cols: list[tuple[int, str]] = field(default_factory=list)
 
 
+@dataclass(eq=False)
+class SheetGrid:
+    """The cell values of one worksheet, read in one pass (:func:`read_sheet_grid`).
+
+    ``max_row`` / ``max_column`` (1-based, as openpyxl counts) reach the last row / column holding a cell in the
+    file, a cell without a value included (a formatted one); 1 when the sheet holds none.
+    """
+    title: str
+    rows: list[tuple[Any, ...]]  # row r (0-based): the values of columns 0.. up to the row's last cell
+    max_row: int
+    max_column: int
+
+
+def read_sheet_grid(ws: ReadOnlyWorksheet) -> SheetGrid:
+    """The values of a worksheet of a workbook loaded ``read_only``, read row by row in one pass.
+
+    The size the file declares is not used: a sheet without one, or with a wrong one, is read to its last cell.
+    """
+    ws.reset_dimensions()
+    rows: list[tuple[Any, ...]] = []
+    max_row = max_column = 1
+    for r, row in enumerate(ws.iter_rows(values_only=True), start=1):
+        if row:  # a row runs to its last cell (with or without a value); a row without cells is empty
+            max_row = r
+            max_column = max(max_column, len(row))
+        rows.append(row)
+    return SheetGrid(ws.title, rows, max_row, max_column)
+
+
 # ---------------------------------------------------------------------------
 # Crossing point detection
 # ---------------------------------------------------------------------------
 
 
-def _cell_value(ws: Worksheet, row: int, col: int) -> str:
+def _cell_value(ws: SheetGrid, row: int, col: int) -> str:
     """Get cell value as stripped string (0-based row/col)."""
-    val = ws.cell(row=row + 1, column=col + 1).value  # openpyxl is 1-based
+    if row < 0 or col < 0:
+        raise ValueError(f"Sheet '{ws.title}': no cell at row {row + 1}, column {col + 1}")
+    try:
+        val = ws.rows[row][col]
+    except IndexError:
+        return ""
     if val is None:
         return ""
     return str(val).strip()
-
-
-def _actual_max_row(ws: Worksheet) -> int:
-    """Get the actual last row with data (not the Excel theoretical max)."""
-    # ws.max_row in non-read-only mode should be correct, but guard against
-    # sheets where it reports 1048576
-    max_r = ws.max_row or 0
-    if max_r > 100000:
-        # Scan backwards from a reasonable limit
-        for r in range(min(max_r, 10000), 0, -1):
-            for c in range(1, min((ws.max_column or 1) + 1, 50)):
-                if ws.cell(row=r, column=c).value is not None:
-                    return r
-        return 0
-    return max_r
 
 
 def _is_info_row(text: str) -> bool:
@@ -217,7 +238,7 @@ def _is_keyword(text: str) -> bool:
     return False
 
 
-def find_crossing_point(ws: Worksheet) -> tuple[int, int]:
+def find_crossing_point(ws: SheetGrid) -> tuple[int, int]:
     """Find the crossing point of the definition row and definition column.
 
     Algorithm:
@@ -232,7 +253,7 @@ def find_crossing_point(ws: Worksheet) -> tuple[int, int]:
     Raises:
         ValueError: if no crossing point can be found.
     """
-    max_col = ws.max_column or 1
+    max_col = ws.max_column
 
     # Step 1: scan row 0 rightward for a keyword
     def_col = None
@@ -249,7 +270,7 @@ def find_crossing_point(ws: Worksheet) -> tuple[int, int]:
         )
 
     # Step 2: scan definition column downward until empty cell
-    max_row = _actual_max_row(ws)
+    max_row = ws.max_row
     def_row = 0
     for r in range(max_row):
         val = _cell_value(ws, r, def_col)
@@ -417,7 +438,7 @@ def _extract_triplet_field(text: str, field: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
+def parse_sheet_metadata(ws: SheetGrid) -> SheetMetadata | None:
     """Parse a sheet's embedded metadata.
 
     Returns None if the sheet has no recognisable metadata (e.g. navigate, version).
@@ -471,7 +492,7 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 
     # --- Parse parameter columns (definition row, right of crossing) ---
     # Stop at the first empty cell (separator column before parameter reference)
-    max_col = ws.max_column or 1
+    max_col = ws.max_column
     for c in range(def_col + 1, max_col):
         val = _cell_value(ws, def_row, c)
         if not val:
@@ -545,7 +566,7 @@ def parse_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
     return meta
 
 
-def parse_link_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
+def parse_link_sheet_metadata(ws: SheetGrid) -> SheetMetadata | None:
     """Parse a link-only sheet (no parameters, just entity dimensions).
 
     Link sheets have a simpler format:
@@ -557,13 +578,13 @@ def parse_link_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
     meta = SheetMetadata(sheet_name=ws.title)
 
     # Look for entity definition in column A, rows 1-3
-    for r in range(min(3, ws.max_row or 1)):
+    for r in range(min(3, ws.max_row)):
         val = _cell_value(ws, r, 0)
         if val.lower().startswith("entity"):
             meta.entity_classes = _parse_entity_def(val)
             meta.def_row = r
             meta.data_start_row = r + 1
-            for c in range(1, ws.max_column or 1):
+            for c in range(1, ws.max_column):
                 label = _cell_value(ws, r, c).lower()
                 if label == "alternative":
                     meta.alt_col = c
@@ -574,7 +595,7 @@ def parse_link_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
     return None
 
 
-def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
+def parse_transposed_sheet_metadata(ws: SheetGrid) -> SheetMetadata | None:
     """Parse a transposed (timeseries-style) sheet.
 
     In transposed sheets, column B serves as the row definition column:
@@ -584,7 +605,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
     - Column A has "index: time" and time values below
     """
     meta = SheetMetadata(sheet_name=ws.title, is_transposed=True)
-    max_row = _actual_max_row(ws)
+    max_row = ws.max_row
 
     # Scan column A for "index:" definition (skip INFO rows)
     for r in range(min(10, max_row)):
@@ -639,7 +660,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 
     # Read per-column data types (one per transposed data column, C+).
     if datatype_row is not None:
-        max_col = ws.max_column or 1
+        max_col = ws.max_column
         for c in range(2, max_col):
             dt = _cell_value(ws, datatype_row, c)
             if dt:
@@ -647,7 +668,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 
     # Per-column index names (columns whose index names differ).
     if index_name_row is not None:
-        for c in range(2, ws.max_column or 1):
+        for c in range(2, ws.max_column):
             name = _cell_value(ws, index_name_row, c)
             if name:
                 meta.index_names[c] = name
@@ -668,7 +689,7 @@ def parse_transposed_sheet_metadata(ws: Worksheet) -> SheetMetadata | None:
 # ---------------------------------------------------------------------------
 
 
-def _is_scenario_sheet(ws: Worksheet) -> bool:
+def _is_scenario_sheet(ws: SheetGrid) -> bool:
     """Check if the worksheet is a scenario sheet.
 
     Scenario sheets have "Scenario names" in row 1, col 2 (0-based: row 0, col 1).
@@ -677,7 +698,7 @@ def _is_scenario_sheet(ws: Worksheet) -> bool:
     return val.lower() == "scenario names" if val else False
 
 
-def parse_scenario_sheet(ws: Worksheet) -> SheetData:
+def parse_scenario_sheet(ws: SheetGrid) -> SheetData:
     """Parse a scenario sheet into SheetData records.
 
     Scenario sheet layout (Excel rows, 1-based):
@@ -698,8 +719,8 @@ def parse_scenario_sheet(ws: Worksheet) -> SheetData:
     meta.entity_classes = [EntityClassDef("scenario", ["scenario"])]
     data = SheetData(sheet_name=ws.title, metadata=meta)
 
-    max_row = _actual_max_row(ws)
-    max_col = ws.max_column or 1
+    max_row = ws.max_row
+    max_col = ws.max_column
 
     # Row 2 (0-based row 1): scenario names in cols B+ (0-based col 1+)
     scenario_names: dict[int, str] = {}
@@ -747,7 +768,7 @@ def _is_index_label(text: str) -> bool:
     return text.lower().startswith("index:") or text.lower() == "index"
 
 
-def _find_stochastic_def_col(ws: Worksheet) -> int | None:
+def _find_stochastic_def_col(ws: SheetGrid) -> int | None:
     """Locate the definition column of a stochastic (_s) sheet, or None.
 
     A stochastic sheet is a transposed sheet whose nested-Map index is
@@ -764,8 +785,8 @@ def _find_stochastic_def_col(ws: Worksheet) -> int | None:
     handled by the existing transposed path and is explicitly NOT matched
     here (it has fewer than two ``index:`` columns).
     """
-    max_row = _actual_max_row(ws)
-    max_col = ws.max_column or 1
+    max_row = ws.max_row
+    max_col = ws.max_column
     scan_rows = min(8, max_row)
 
     # The role-definition row is the one carrying the ``alternative`` label
@@ -791,7 +812,7 @@ def _find_stochastic_def_col(ws: Worksheet) -> int | None:
     return None
 
 
-def parse_stochastic_sheet_metadata(ws: Worksheet, def_col: int) -> SheetMetadata:
+def parse_stochastic_sheet_metadata(ws: SheetGrid, def_col: int) -> SheetMetadata:
     """Parse a stochastic (_s) sheet's embedded metadata.
 
     ``def_col`` is the 0-based definition column index (= the number of
@@ -805,7 +826,7 @@ def parse_stochastic_sheet_metadata(ws: Worksheet, def_col: int) -> SheetMetadat
         sheet_name=ws.title, is_transposed=True, is_stochastic=True,
     )
     meta.def_col = def_col
-    max_row = _actual_max_row(ws)
+    max_row = ws.max_row
     scan_rows = min(8, max_row)
 
     # Index columns (left of def_col), in order.  Axis name comes from the
@@ -857,7 +878,7 @@ def parse_stochastic_sheet_metadata(ws: Worksheet, def_col: int) -> SheetMetadat
     return meta
 
 
-def _extract_stochastic(ws: Worksheet, meta: SheetMetadata) -> SheetData:
+def _extract_stochastic(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     """Extract per-leaf records from a stochastic (_s) sheet.
 
     Each data column (def_col+1 onward) is one (entity, alternative)
@@ -869,8 +890,8 @@ def _extract_stochastic(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     full ``Map(idx0 -> Map(idx1 -> ... -> leaf))``.
     """
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
-    max_row = _actual_max_row(ws)
-    max_col = ws.max_column or 1
+    max_row = ws.max_row
+    max_col = ws.max_column
     def_col = meta.def_col
 
     leaf_dtype = meta.default_data_type or "string"
@@ -922,7 +943,7 @@ def _extract_stochastic(ws: Worksheet, meta: SheetMetadata) -> SheetData:
 # ---------------------------------------------------------------------------
 
 
-def detect_and_parse_sheet(ws: Worksheet) -> tuple[SheetMetadata | None, bool]:
+def detect_and_parse_sheet(ws: SheetGrid) -> tuple[SheetMetadata | None, bool]:
     """Auto-detect sheet type and parse its metadata.
 
     Tries scenario first, then standard (constant/periodic), then link,
@@ -933,8 +954,8 @@ def detect_and_parse_sheet(ws: Worksheet) -> tuple[SheetMetadata | None, bool]:
         is_scenario is True when the sheet is a scenario sheet (needs special
         extraction via parse_scenario_sheet).
     """
-    # Skip very small sheets
-    if (ws.max_row or 0) < 2 or (ws.max_column or 0) < 2:
+    # A sheet of one row holds no data (a sheet of one column can: a link sheet of a one-dimensional class)
+    if ws.max_row < 2:
         return None, False
 
     # Check for scenario sheet: "Scenario names" in row 1, col B
@@ -950,7 +971,7 @@ def detect_and_parse_sheet(ws: Worksheet) -> tuple[SheetMetadata | None, bool]:
         return parse_stochastic_sheet_metadata(ws, stoch_def_col), False
 
     # Check for transposed sheet first: "alternative" or "parameter" in column B (row 0-4)
-    for r in range(min(5, _actual_max_row(ws))):
+    for r in range(min(5, ws.max_row)):
         val_a = _cell_value(ws, r, 0)
         if val_a and _is_info_row(val_a):
             continue  # skip INFO rows
@@ -961,19 +982,19 @@ def detect_and_parse_sheet(ws: Worksheet) -> tuple[SheetMetadata | None, bool]:
                 return parse_transposed_sheet_metadata(ws), False
 
     # Check for standard sheet (has keywords like "description" in row 1)
-    for c in range(2, min(20, ws.max_column or 1)):  # start at col C (skip A=navigate, B)
+    for c in range(2, min(20, ws.max_column)):  # start at col C (skip A=navigate, B)
         val = _cell_value(ws, 0, c)
         if val and _is_keyword(val) and val.lower() != "navigate":
             return parse_sheet_metadata(ws), False
 
     # Check for link sheet (entity: in column A)
-    for r in range(min(5, ws.max_row or 1)):
+    for r in range(min(5, ws.max_row)):
         val = _cell_value(ws, r, 0)
         if val.lower().startswith("entity:") or val.lower().startswith("entity "):
             return parse_link_sheet_metadata(ws), False
 
     # Check for transposed sheet (column B has keywords like "alternative", "parameter")
-    for r in range(min(10, ws.max_row or 1)):
+    for r in range(min(10, ws.max_row)):
         val = _cell_value(ws, r, 1)
         if val and val.lower() in ("alternative", "parameter"):
             return parse_transposed_sheet_metadata(ws), False
@@ -1002,7 +1023,7 @@ class SheetData:
     link_entities: list[tuple[str, ...]] = field(default_factory=list)
 
 
-def extract_sheet_data(ws: Worksheet, meta: SheetMetadata) -> SheetData:
+def extract_sheet_data(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     """Extract data records from a parsed sheet."""
     if meta.is_stochastic:
         return _extract_stochastic(ws, meta)
@@ -1014,10 +1035,10 @@ def extract_sheet_data(ws: Worksheet, meta: SheetMetadata) -> SheetData:
         return _extract_standard(ws, meta)
 
 
-def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
+def _extract_standard(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     """Extract data from a standard (constant/periodic) sheet."""
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
-    max_row = _actual_max_row(ws)
+    max_row = ws.max_row
 
     # The entity def column ("entity:" in col_defs) and the dimension columns after it (as many as the
     # entity_classes definitions have dimensions) name the entity.
@@ -1188,13 +1209,14 @@ def _extract_standard(ws: Worksheet, meta: SheetMetadata) -> SheetData:
     return data
 
 
-def _extract_link(ws: Worksheet, meta: SheetMetadata) -> SheetData:
+def _extract_link(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     """Extract entity relationships from a link sheet."""
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
-    max_row = _actual_max_row(ws)
-    max_col = ws.max_column or 1
+    max_row = ws.max_row
+    max_col = ws.max_column
     activity_cols = {c for c in (meta.alt_col, meta.entity_existence_col) if c is not None}
     entity_class = meta.entity_classes[0].class_name if meta.entity_classes else None
+    linked: set[tuple[str, ...]] = set()
 
     for r in range(meta.data_start_row, max_row):
         elements = []
@@ -1207,7 +1229,8 @@ def _extract_link(ws: Worksheet, meta: SheetMetadata) -> SheetData:
         if not elements:
             continue
         byname = tuple(elements)
-        if byname not in data.link_entities:  # an entity has one row per alternative that sets its activity
+        if byname not in linked:  # an entity has one row per alternative that sets its activity
+            linked.add(byname)
             data.link_entities.append(byname)
         if meta.alt_col is not None and meta.entity_existence_col is not None and entity_class:
             alt = _cell_value(ws, r, meta.alt_col)
@@ -1236,7 +1259,7 @@ def _filtered_class(meta: SheetMetadata, filter_val: str | None, where: str) -> 
     return meta.entity_classes[0] if meta.entity_classes else None
 
 
-def _entity_rows(meta: SheetMetadata, ws: Worksheet | None = None, label_col: int = 0) -> list[int]:
+def _entity_rows(meta: SheetMetadata, ws: SheetGrid | None = None, label_col: int = 0) -> list[int]:
     """The header rows of a transposed sheet that name the entity: one per dimension from the entity row on, and
     the filter row.  With *ws*, each further dimension row must be labelled with its dimension's name in *label_col*
     (a sheet of FlexTool 4.8 or earlier wrote one entity row on an _s sheet); otherwise the sheet's columns are
@@ -1254,7 +1277,7 @@ def _entity_rows(meta: SheetMetadata, ws: Worksheet | None = None, label_col: in
     return rows + ([meta.filter_row] if meta.filter_row is not None else [])
 
 
-def _column_entity(ws: Worksheet, meta: SheetMetadata,
+def _column_entity(ws: SheetGrid, meta: SheetMetadata,
                    c: int) -> tuple[EntityClassDef, tuple[str, ...]] | None:
     """The entity class and byname of data column *c* of a transposed (_t / _s) sheet: one element per dimension,
     from the entity row and the rows after it, and the class from the filter row of merged classes."""
@@ -1271,11 +1294,11 @@ def _column_entity(ws: Worksheet, meta: SheetMetadata,
     return (entity_class, byname) if all(byname) else None
 
 
-def _extract_transposed(ws: Worksheet, meta: SheetMetadata) -> SheetData:
+def _extract_transposed(ws: SheetGrid, meta: SheetMetadata) -> SheetData:
     """Extract data from a transposed (timeseries) sheet."""
     data = SheetData(sheet_name=meta.sheet_name, metadata=meta)
-    max_row = _actual_max_row(ws)
-    max_col = ws.max_column or 1
+    max_row = ws.max_row
+    max_col = ws.max_column
 
     # Each data column (from col 2 onwards) is one data series
     data_col_start = 2  # columns C+ (0-based index 2)
@@ -1429,7 +1452,7 @@ def read_behaviour_markers(file_path: str) -> list[tuple[str, str]]:
     from flextool.process_inputs import workbook_metadata_rows
     from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
 
-    wb = openpyxl.load_workbook(file_path, data_only=True)
+    wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)  # reads only the metadata sheets
     try:
         return workbook_metadata_rows(wb, BEHAVIOUR_CHANGE_MARKER_PREFIX)
     finally:
@@ -1452,38 +1475,37 @@ def read_self_describing_excel(
     if skip_sheets is None:
         skip_sheets = {"navigate", "version"}
 
+    # One read-only pass per sheet: each sheet's values are read row by row into a grid, used, and dropped.
+    wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+    results: list[SheetData] = []
+    try:
+        for sheet_name in wb.sheetnames:
+            if sheet_name in skip_sheets:
+                continue
+            sheet_data = _read_sheet(read_sheet_grid(wb[sheet_name]))
+            if sheet_data is not None:
+                results.append(sheet_data)
+    finally:
+        wb.close()
+    return results
+
+
+def _read_sheet(ws: SheetGrid) -> SheetData | None:
+    """The data of one sheet of a self-describing workbook, ``None`` for a sheet that is none of its kinds."""
     from flextool.process_inputs.alternative_sheet import is_alternative_sheet, parse_alternative_sheet
 
-    # Note: do NOT use read_only=True — it reports max_row=1048576 for
-    # sheets without explicit dimensions, which makes iteration hang.
-    wb = openpyxl.load_workbook(file_path, data_only=True)
-    results: list[SheetData] = []
-
-    for sheet_name in wb.sheetnames:
-        if sheet_name in skip_sheets:
-            continue
-
-        ws = wb[sheet_name]
-        if is_alternative_sheet(ws):    # every alternative with its description
-            results.append(parse_alternative_sheet(ws))
-            continue
-        meta, is_scenario = detect_and_parse_sheet(ws)
-        if is_scenario:
-            sheet_data = parse_scenario_sheet(ws)
-            results.append(sheet_data)
-            logger.info("Sheet '%s' (scenario): %d records", sheet_name, len(sheet_data.records))
-            continue
-
-        if meta is None:
-            logger.debug("Skipping sheet '%s': no metadata found", sheet_name)
-            continue
-
-        sheet_data = extract_sheet_data(ws, meta)
-        results.append(sheet_data)
-        logger.info(
-            "Sheet '%s': %d records, %d links",
-            sheet_name, len(sheet_data.records), len(sheet_data.link_entities),
-        )
-
-    wb.close()
-    return results
+    sheet_name = ws.title
+    if is_alternative_sheet(ws):    # every alternative with its description
+        return parse_alternative_sheet(ws)
+    meta, is_scenario = detect_and_parse_sheet(ws)
+    if is_scenario:
+        sheet_data = parse_scenario_sheet(ws)
+        logger.info("Sheet '%s' (scenario): %d records", sheet_name, len(sheet_data.records))
+        return sheet_data
+    if meta is None:
+        logger.debug("Skipping sheet '%s': no metadata found", sheet_name)
+        return None
+    sheet_data = extract_sheet_data(ws, meta)
+    logger.info("Sheet '%s': %d records, %d links", sheet_name, len(sheet_data.records),
+                len(sheet_data.link_entities))
+    return sheet_data

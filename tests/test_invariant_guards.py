@@ -112,6 +112,9 @@ LARGE_MODULES: dict[str, int] = {
     "flextool/plot_outputs/plot_bars.py": 1543,
     # One coherent class (the specification-driven tabular reader), two lines over the limit.
     "flextool/process_inputs/read_tabular_with_specification.py": 1502,
+    # One topic (the self-describing workbook reader: sheet layouts, their parsing and the one-pass sheet read),
+    # eleven lines over the limit.
+    "flextool/process_inputs/read_self_describing_excel.py": 1511,
     # One topic: the proof that a split only moved code; the class-into-mixins check (check 8) shares its
     # resolution, scope and order logic.
     "tools/split_check.py": 1530,

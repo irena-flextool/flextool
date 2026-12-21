@@ -354,3 +354,19 @@ def test_group_cumulative_columns_of_the_3x_template(tmp_path):
     assert v[("group", "g2", "cumulative_max_capacity", "Base")] == 40.0
     assert ("group", "g2", "cumulative_min_capacity", "Base") not in v
     assert not any(k[2] in ("invest_max_cumulative", "invest_min_cumulative") for k in v)
+
+
+def test_the_workbook_is_opened_once_for_all_its_sheets(tmp_path, monkeypatch):
+    import pandas as pd
+
+    opened = []
+
+    class CountingExcelFile(pd.ExcelFile):
+        def __init__(self, path, *args, **kwargs):
+            opened.append(Path(path))
+            super().__init__(path, *args, **kwargs)
+
+    monkeypatch.setattr(pd, "ExcelFile", CountingExcelFile)
+    xlsx = _current_layout_workbook(tmp_path / "current.xlsx")
+    _import(xlsx, tmp_path / "current.sqlite")
+    assert opened == [xlsx]

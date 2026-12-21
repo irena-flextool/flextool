@@ -9,14 +9,13 @@ from __future__ import annotations
 
 import logging
 
-from openpyxl.worksheet.worksheet import Worksheet
 from spinedb_api import DatabaseMapping, SpineDBAPIError
 
 from flextool.process_inputs.read_self_describing_excel import (
     EntityClassDef,
     SheetData,
+    SheetGrid,
     SheetMetadata,
-    _actual_max_row,
     _cell_value,
 )
 
@@ -26,19 +25,19 @@ logger = logging.getLogger(__name__)
 ALTERNATIVE_SHEET_MARKER = "Alternative names"
 
 
-def is_alternative_sheet(ws: Worksheet) -> bool:
+def is_alternative_sheet(ws: SheetGrid) -> bool:
     """Whether the worksheet is the alternative sheet (:data:`ALTERNATIVE_SHEET_MARKER` in cell B1)."""
     val = _cell_value(ws, 0, 1)
     return bool(val) and val.lower() == ALTERNATIVE_SHEET_MARKER.lower()
 
 
-def parse_alternative_sheet(ws: Worksheet) -> SheetData:
+def parse_alternative_sheet(ws: SheetGrid) -> SheetData:
     """The alternatives of the sheet, in its order, as records of class ``alternative`` whose ``value`` is the
     description (``None`` when empty)."""
     meta = SheetMetadata(sheet_name=ws.title)
     meta.entity_classes = [EntityClassDef("alternative", ["alternative"])]
     data = SheetData(sheet_name=ws.title, metadata=meta)
-    for r in range(2, _actual_max_row(ws)):
+    for r in range(2, ws.max_row):
         name = _cell_value(ws, r, 0)
         if not name:
             continue

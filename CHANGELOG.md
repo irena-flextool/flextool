@@ -166,6 +166,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 - Reading the input database before a run is faster on models with long time series (on a model with 200
   hourly series of a year, a quarter to a third of the time it took): each parameter is read once for every
   table that uses it, each value is decoded once, and the tables are built column by column.
+- Importing a FlexTool Excel file is faster (an exported workbook with 200 hourly series of a year: a third of the
+  time it took): the file is read once, one pass per sheet, where it was read in full twice.  A FlexTool 3.x
+  workbook is opened once for all its sheets instead of twice per sheet, which also lets an `.ods` file of that
+  format be imported (before, its import stopped with an error).
 - The capacity plots (*Capacity units*, *Capacity connections*, *Storage capacity*, *Storage flow capacity*) show
   a subplot per capacity kind (existing, invested, in_construction, divested, total: those with data, in that
   order) and the periods as side-by-side bars in each entity's row, one colour per period, so the change between
