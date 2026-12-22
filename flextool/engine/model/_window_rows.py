@@ -414,7 +414,8 @@ def add_window_total(b, cns: list[str], step_terms: list, capacity_terms: list, 
 
 
 def _check_empty(b, rows: pl.DataFrame, sense: str) -> None:
-    """The window rows without a variable in the solve (``0 sense value``): an error where they break, else W-0004."""
+    """The window rows without a variable in the solve (``0 sense value``): an error where they break, else W-0004
+    (for a constraint with a coefficient, ``warn_constraints_without_variables``)."""
     if rows.height == 0:
         return
     tol = 1e-9
@@ -432,6 +433,5 @@ def _check_empty(b, rows: pl.DataFrame, sense: str) -> None:
             f"User constraints without any variable in {where} cannot hold: {', '.join(failing)}. Their "
             "coefficients only refer to flows, units online, investments or retirements that this solve does not "
             "have. Remove the constraint from the solve, or give it a term that the solve has.")
-    from flextool import run_warnings
-    run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
-                              details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
+    from flextool.engine.model.core._user_constraints import warn_constraints_without_variables
+    warn_constraints_without_variables(b, holding)

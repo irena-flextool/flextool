@@ -1,6 +1,6 @@
 # Connections
 
-Connections can transfer energy between two nodes. Parameters for the connection are defined in the `connection` entity, but the two `nodes` it connects are defined by establishing an entity between `connection--leftNode--rightNode`.
+Connections can transfer energy between two nodes. Parameters for the connection are defined in the `connection` entity, but the two `nodes` it connects are defined by establishing an entity between `connection--leftNode--rightNode`. A connection has one such entity: a connection with two or more node pairs stops the run with an input error (model each path as a connection of its own).
 
 ## Defining how the connection functions
 

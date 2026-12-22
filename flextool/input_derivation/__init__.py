@@ -110,6 +110,19 @@ def _drop_timestep_keyed_rows(backend, kwargs: dict, frame: pl.DataFrame, *, key
     )
 
 
+def _raise_together(checks) -> None:
+    """Run every check of *checks* (callables); :class:`FlexToolConfigError` with the errors of all that raised one,
+    each check's message a block of its own, in the order of *checks*."""
+    errors: list[str] = []
+    for check in checks:
+        try:
+            check()
+        except FlexToolConfigError as err:
+            errors.append(str(err))
+    if errors:
+        raise FlexToolConfigError("\n\n".join(errors))
+
+
 def run(
     backend_or_db_url,
     provider: "FlexDataProvider",
@@ -129,21 +142,22 @@ def run(
     --------
 
     1. **Spec loops and input checks** — the value types are checked
-       first (every value against the schema's type list, before anything
-       reads a value); the default-value and entity spec loops
+       first and alone (every value against the schema's type list, before
+       anything reads a value); the default-value and entity spec loops
        (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their frames under
        ``input/<stem>``; the checks of the user's data (timeline durations,
-       time-series and period keys, names, profile links, basic sanity) run
-       next and report together; then the parameter spec loop
+       inflow and time-series keys, names, connection node pairs,
+       constraint keys, period keys, profile links, basic sanity) run next
+       and report together; then the parameter spec loop
        (``_PARAMETER_SPECS``).
-    2. **DB-driven derivations** (DC power flow, process method, commodity
-       ladder cumulative + annual + sets), with the checks that need the
-       process method.
+    2. **DB-driven derivations** — DC power flow and process method (each
+       stops the run alone: the later steps read their frames), then every
+       remaining check (those that need the process method or the DC lines,
+       and the group, membership and unit-of-measure checks), reporting
+       together, then the commodity ladders (cumulative, annual, sets).
     3. **Input-frame emitters** — the run's sets and the few frames only
        the input derivation emits
        (:mod:`flextool.engine.preprocess.emit`), each into the Provider.
-    4. **Remaining checks** that read the database (capacity margin
-       groups, group flags and memberships, units of measure).
 
     Parameters
     ----------
@@ -177,6 +191,8 @@ def run(
         validate_period_keys,
         validate_names,
         validate_value_types,
+        validate_connection_node_pairs,
+        validate_constraint_keys,
         database_time_facts,
         storages_with_values,
         warn_inactive_storages,
@@ -268,27 +284,24 @@ def run(
             )
             provider.put(_provider_key(spec.filename), frame)
 
-        validate_timeline_timestep_duration(backend)
+        # The checks of the input values report together: one FlexToolConfigError with the errors of all of them
+        # (their warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
         time_vocab = _scenario_time_vocab(backend)
-        validate_node_inflow_not_period(backend, time_vocab)
-        validate_time_series_keys(backend, time_vocab, whole_db.get("time"))
-        # The input-value checks report together: one FlexToolConfigError with the errors of all four (their
-        # warnings are printed as they go), so a database with several kinds of mistake needs one rerun.
-        input_errors: list[str] = []
         name_periods = _period_universe(backend, time_vocab[0]) | _branch_periods(backend)
         name_steps = set().union(*time_vocab[1].values())
-        for check in (lambda: validate_names(stored_db, name_periods, name_steps),
-                      lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
-                      lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
-                      lambda: validate_basic_sanity(backend)):
-            try:
-                check()
-            except FlexToolConfigError as err:
-                input_errors.append(str(err))
-        validate_zero_conversion_coeff(db)
-        warn_inactive_storages(db, whole_db.get("storages"))
-        if input_errors:
-            raise FlexToolConfigError("\n\n".join(input_errors))
+        _raise_together((
+            lambda: validate_timeline_timestep_duration(backend),
+            lambda: validate_node_inflow_not_period(backend, time_vocab),
+            lambda: validate_time_series_keys(backend, time_vocab, whole_db.get("time")),
+            lambda: validate_names(stored_db, name_periods, name_steps),
+            lambda: validate_connection_node_pairs(stored_db),
+            lambda: validate_constraint_keys(stored_db, whole_db.get("constraints")),
+            lambda: validate_period_keys(backend, whole_db.get("time"), time_vocab),
+            lambda: validate_profile_links(db, whole_db.get("profile_alternatives")),
+            lambda: validate_basic_sanity(backend),
+            lambda: validate_zero_conversion_coeff(db),
+            lambda: warn_inactive_storages(db, whole_db.get("storages")),
+        ))
 
         # Every time step of the scenario's timelines (``_scenario_time_vocab``, the steps ``input/timeline.csv``
         # holds); read before the parameter specs because ``pd_node`` precedes ``timeline.csv`` among them.
@@ -311,7 +324,7 @@ def run(
             provider.put(_provider_key(spec["filename"]), frame)
         # The startup classes (no_startup / linear / binary) in place of the startup_method members.
         write_startup_classes(provider)
-        warn_profiles_as_percent(backend, provider)
+        warn_profiles_as_percent(backend)
         _mem("spine_db_read_end", "Spine DB loaded")
 
         # Step 2 — DB-driven derivations.
@@ -320,18 +333,28 @@ def run(
             backend, provider, logger,
             ct_method_overrides=ct_method_overrides,
         )
-        # Once per scenario: input shares and output floors (need the
-        # process method for the online / indirect classification).
-        validate_unit_input_shares(db, provider, logger)
-        validate_startup_inputs(db, provider, logger)
-        validate_min_load_efficiency_inputs(db, logger)
-        validate_piecewise_linear_inputs(db, logger)
-        validate_output_min_coeff(db, provider, logger)
-        validate_ladder_methods(db, logger)
-        validate_connection_delay(db, logger)
-        validate_connection_startup(db, provider)
-        validate_group_increase_reserve_ratio(db, logger)
-        validate_reserve_links_without_max_share(db)
+        # The checks that read the process method or the DC power-flow lines (and the others that read the
+        # database only), together: one FlexToolConfigError with the errors of all of them, before the ladder
+        # derivations (which need validate_ladder_methods to have passed).
+        _raise_together((
+            lambda: validate_unit_input_shares(db, provider, logger),
+            lambda: validate_startup_inputs(db, provider, logger),
+            lambda: validate_min_load_efficiency_inputs(db, logger),
+            lambda: validate_piecewise_linear_inputs(db, logger),
+            lambda: validate_output_min_coeff(db, provider, logger),
+            lambda: validate_ladder_methods(db, logger),
+            lambda: validate_connection_delay(db, logger),
+            lambda: validate_connection_startup(db, provider),
+            lambda: validate_group_increase_reserve_ratio(db, logger),
+            lambda: validate_reserve_links_without_max_share(db),
+            lambda: validate_capacity_margin_groups(db, logger),
+            lambda: validate_group_limit_flags(db, logger),
+            lambda: validate_non_sync_one_variable_connections(db, provider, logger),
+            lambda: validate_group_output_memberships(db, logger),
+            lambda: validate_connection_node_memberships(db, logger),
+            lambda: warn_node_connections(db),
+            lambda: validate_units_of_measure(db, logger),
+        ))
         derive_commodity_ladder_cumulative(backend, provider, logger)
         derive_commodity_ladder_annual(backend, provider, logger)
         derive_commodity_ladder_sets(backend, provider)
@@ -358,15 +381,6 @@ def run(
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")
 
-        # Step 4 — validators that need DB access.
-        validate_capacity_margin_groups(db, logger)
-        validate_group_limit_flags(db, logger)
-        validate_non_sync_one_variable_connections(db, provider, logger)
-        validate_group_output_memberships(db, logger)
-        validate_connection_node_memberships(db, logger)
-        warn_node_connections(db)
-        validate_units_of_measure(db, logger)
-
     # Accept either a backend, a DatabaseMapping or a URL string.
     if isinstance(backend_or_db_url, str):
         scen_config = (
@@ -381,6 +395,7 @@ def run(
             whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
             whole_db["time"] = database_time_facts(db)
             whole_db["storages"] = storages_with_values(db, scenario_name)
+            whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
             if scen_config is not None:
                 api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
             os.makedirs(wf / "input", exist_ok=True)

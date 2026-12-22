@@ -24,7 +24,7 @@ User constraints are a database extension (`user_constraints`): the `constraint`
 
 ## The coefficient parameters
 
-**Map parameters.** Every coefficient is a map: the index is the name of a `constraint`, the value is the coefficient. One entity can take part in several constraints with different coefficients. An entity takes part in a constraint only if it has a coefficient for it.
+**Map parameters.** Every coefficient is a map: the index is the name of a `constraint`, the value is the coefficient. An index that is no `constraint` of the database (a typing mistake) stops the run with an input error naming it. One entity can take part in several constraints with different coefficients. An entity takes part in a constraint only if it has a coefficient for it.
 
 **The row.** The model multiplies each variable by its coefficient and adds the terms up on the left-hand side. The `sense` compares that sum with the `constant`. The unit of the row is your choice: the coefficients carry it (for example, a coefficient of 1 on a flow keeps the row in MW).
 

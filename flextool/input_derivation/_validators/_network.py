@@ -55,7 +55,7 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
     of storage nodes only has no demand to cover: an error.  A storage node of the group with demand (a negative
     inflow, e.g. a heat node with a tank) has that demand left out of the margin: a warning.  A
     ``balance_within_period`` node balances its energy over the period, not at each time step, so the per-step
-    margin cannot hold for it: an error.
+    margin cannot hold for it: an error.  The errors of every group come in one message.
     """
     capacity_margin_groups: dict[str, list[str]] = {}
     for pv in db.find_parameter_values(
@@ -75,10 +75,11 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
     ):
         node_type[pv["entity_byname"][0]] = pv["parsed_value"]
     inflow = _explicit_values(db, "node", "inflow")
+    errors: list[str] = []
     for g, nodes in sorted(capacity_margin_groups.items()):
         storage_in_group = [n for n in nodes if node_type.get(n) == "storage"]
         if storage_in_group and len(storage_in_group) == len(nodes):
-            raise FlexToolConfigError(
+            errors.append(
                 f"Capacity margin group '{g}' contains only storage nodes "
                 f"({', '.join(storage_in_group)}). The capacity margin covers the demand of the group's "
                 f"other nodes, so this group has none. Add the nodes whose demand the margin is for."
@@ -88,12 +89,14 @@ def validate_capacity_margin_groups(db, logger: logging.Logger) -> None:
             run_warnings.warn("W-0100", g, details={g: f"storage nodes with demand: {', '.join(with_demand)}"})
         period_nodes = sorted(n for n in nodes if node_type.get(n) == "balance_within_period")
         if period_nodes:
-            raise FlexToolConfigError(
+            errors.append(
                 f"Capacity margin group '{g}' contains balance_within_period nodes "
                 f"({', '.join(period_nodes)}). Their energy balances over the period, not at each time step, "
                 f"so the capacity margin, which holds at each time step, cannot apply to them. Leave them out "
                 f"of the group."
             )
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 def _explicit_value_alternatives(db, entity_class: str, parameter: str) -> dict[str, str]:
@@ -202,7 +205,7 @@ def validate_non_sync_one_variable_connections(db, provider, logger: logging.Log
 
 
 def validate_ladder_methods(db, logger: logging.Logger) -> None:
-    """Raise FlexToolConfigError if any commodity declares a ladder
+    """Raise FlexToolConfigError listing every commodity that declares a ladder
     ``price_method`` but does not have the corresponding ladder parameter
     set.  Runs before the ladder writers so errors name the offending
     commodity and expected parameter.
@@ -233,23 +236,26 @@ def validate_ladder_methods(db, logger: logging.Logger) -> None:
             continue
         have_annual.add(pv["entity_byname"][0])
 
-    for commodity, method in commodities_needing_ladder.items():
+    errors: list[str] = []
+    for commodity, method in sorted(commodities_needing_ladder.items()):
         expected_param = method  # parameter name matches method name
         if method == "price_ladder_cumulative" and commodity not in have_cumulative:
-            raise FlexToolConfigError(
+            errors.append(
                 f"commodity '{commodity}' has "
                 f"price_method='price_ladder_cumulative' but no "
                 f"'{expected_param}' value is set.  Add a "
                 f"Map(tier -> {{price, quantity}}) on that parameter."
             )
         if method == "price_ladder_annual" and commodity not in have_annual:
-            raise FlexToolConfigError(
+            errors.append(
                 f"commodity '{commodity}' has "
                 f"price_method='price_ladder_annual' but no "
                 f"'{expected_param}' value is set.  Add either a 2d "
                 f"Map(tier -> {{price, quantity}}) or a 3d "
                 f"Map(period -> Map(tier -> {{price, quantity}}))."
             )
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 def validate_group_output_memberships(db, logger: logging.Logger) -> None:
@@ -398,6 +404,23 @@ def validate_connection_node_memberships(db, logger: logging.Logger) -> None:
         name = byname[0]
         if name not in connected:
             run_warnings.warn("W-0219", name)
+
+
+def validate_connection_node_pairs(db) -> None:
+    """:class:`FlexToolConfigError` listing every connection with more than one ``connection__node__node`` row in the
+    scenario (``db``: the names as stored).  A connection transfers between two nodes (``connections.md``); a second
+    pair made it a forked process the model has no method for, and it was left out of the methods without an error.
+    """
+    pairs: dict[str, list[tuple[str, str]]] = {}
+    for ent in db.find_entities(entity_class_name="connection__node__node"):
+        conn, n1, n2 = tuple(ent["entity_byname"])[:3]
+        pairs.setdefault(conn, []).append((n1, n2))
+    errors = [f"connection '{conn}': " + ", ".join(f"({a}, {b})" for a, b in sorted(nodes))
+              for conn, nodes in sorted(pairs.items()) if len(nodes) > 1]
+    if errors:
+        raise FlexToolConfigError(
+            "Connections with more than one pair of nodes (connection__node__node); a connection transfers between "
+            "two nodes: keep one pair and model each other path as a connection of its own:\n  " + "\n  ".join(errors))
 
 
 def _node_flow_sides(db) -> tuple[set[str], set[str]]:

@@ -1,5 +1,6 @@
 """User-defined constraints (process_constraint_*)."""
 
+import logging
 from typing import NamedTuple
 
 import polars as pl
@@ -798,6 +799,42 @@ def _user_constraint_live_keys(terms: list) -> set[str]:
     return keys
 
 
+#: The FlexData coefficients of the user constraints (each has a ``cn`` column).
+_COEFFICIENT_FIELDS = (
+    "p_flow_constraint_coef", "p_process_constraint_online_coeff", "p_node_constraint_state_coeff",
+    *(f"p_{axis}_constraint_{kind}_coeff" for axis in ("node", "process")
+      for kind in ("capacity", "prebuilt_capacity", "invested_capacity", "in_construction_capacity",
+                   "retired_capacity")),
+)
+
+
+def constraints_with_coefficients(d) -> set[str]:
+    """The user constraints that have a coefficient in the data of the solve (*d*, a FlexData): W-0004 names only
+    those.  A constraint without any (its coefficients are on entities of other scenarios, or it has none) is left
+    out of the solve without a warning: it has nothing to say there."""
+    out: set[str] = set()
+    for field in _COEFFICIENT_FIELDS:
+        param = getattr(d, field, None)
+        if param is not None and "cn" in param.dims:
+            out.update(param.frame.get_column("cn").cast(pl.Utf8).unique().to_list())
+    return out
+
+
+def warn_constraints_without_variables(b: _Build, holding: dict[str, list[str]]) -> None:
+    """W-0004 for the constraints of *holding* (``{constraint: its rows that hold}``) that have a coefficient
+    (:func:`constraints_with_coefficients`); the others go to the debug log."""
+    with_coefficients = constraints_with_coefficients(b.d)
+    named = {cn: cases for cn, cases in holding.items() if cn in with_coefficients}
+    silent = sorted(set(holding) - set(named))
+    if silent:
+        logging.getLogger(__name__).debug("User constraints without a coefficient in solve %r left out: %s",
+                                          b.solve_name, ", ".join(silent))
+    if named:
+        from flextool import run_warnings
+        run_warnings.warn_grouped("W-0004", sorted(named), solve=b.solve_name or "this solve", per_run=True,
+                                  details={cn: "; ".join(cases) for cn, cases in sorted(named.items())})
+
+
 def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.DataFrame, str]],
                                           const_terms: list, fees: "dict | None" = None,
                                           constant: "Param | None" = None) -> set[str]:
@@ -806,7 +843,8 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
     variable): a row whose constants break it, with a fee on the side they break (the fee prices the gap), and a
     row that holds, with a fee on either side (a fee on its free side prices the distance to the constant).  The
     other rows are left out: an error where the constants break the row (with no fee on that side), else warning
-    W-0004 (one line per solve, each constraint once per run).  ``constant``: the right side when it is not the
+    W-0004 for a constraint with a coefficient (:func:`warn_constraints_without_variables`; one line per solve, each
+    constraint once per run).  ``constant``: the right side when it is not the
     constraint's ``constant`` (a period_total row of a part of a period)."""
     d = b.d
     empty = [(rows, sense) for rows, sense in empty_rows if rows.height > 0]
@@ -865,9 +903,7 @@ def _check_user_constraints_without_terms(b: _Build, empty_rows: list[tuple[pl.D
             "coefficients only refer to flows, storage states, units online, investments or retirements that this "
             "solve does not have. Remove the constraint from the solve, or give it a term that the solve has.")
     if holding:
-        from flextool import run_warnings
-        run_warnings.warn_grouped("W-0004", sorted(holding), solve=b.solve_name or "this solve", per_run=True,
-                                  details={cn: "; ".join(cases) for cn, cases in sorted(holding.items())})
+        warn_constraints_without_variables(b, holding)
     return build
 
 

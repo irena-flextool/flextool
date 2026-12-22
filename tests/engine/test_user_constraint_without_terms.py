@@ -6,7 +6,8 @@
 
 * When that cannot hold (0 >= 600, 0 = 3, 0 <= -1, or one period of a period-map constant at 5 with >=), the
   build stops with a configuration error naming the constraint, the solve and the period.
-* When it always holds (0 >= 0, 0 <= 5), the constraint gets no row and one warning (W-0004) per run names it.
+* When it always holds (0 >= 0, 0 <= 5), the constraint gets no row and one warning (W-0004) per run names it.  The
+  fixture's other constraints, which have no coefficient in these scenarios, are left out without a warning.
 * The outcome does not depend on other constraints: ``c_other`` (``coal_plant`` invested coefficient, a variable
   in every period) is added beside it in the parametrised twin.
 
@@ -107,9 +108,11 @@ def test_vanished_constraint_that_always_holds_warns_once_and_has_no_row(tmp_pat
     assert len(lines) == 1, lines
     assert lines[0].startswith("Warning: user constraint has no variable in solve '"), lines
     assert lines[0].endswith("[W-0004]"), lines
-    # The fixture's other constraints are idle too: the line names the first, the debug log every one.
+    # The fixture's other constraints are idle too, but none of them has a coefficient in this scenario: the line
+    # names c_chk only (no "all cases" list), the debug log gives its rows once.
+    assert "'c_chk'" in lines[0] and "cases" not in lines[0], lines
     debug = [r.getMessage() for r in records if r.levelno == logging.DEBUG]
-    assert any(m.startswith("W-0004 all cases") and "c_chk" in m.split(": ", 1)[1].split("; ") for m in debug), debug
+    assert not any(m.startswith("W-0004 all cases") for m in debug), debug
     assert sum(m.startswith("W-0004 c_chk: period ") for m in debug) == 1, debug
     for step in steps.values():
         pb = build(step.flex_data)

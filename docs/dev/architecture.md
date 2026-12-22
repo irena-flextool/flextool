@@ -290,15 +290,17 @@ preprocessing step (commodity ladder, DC power flow, process methods,
 period sets, ...). The package's `run` in `__init__.py`:
 
 1. The value-type check (every value against the shipped schema's `parameter_types`,
-   `update_flextool/shipped_schema.py`; first, because the other checks read values by
+   `update_flextool/shipped_schema.py`; first and alone, because the other checks read values by
    their schema types), the spec-driven entity / default-value loops over the backend,
-   then the checks of the user's data (most validators run here, before any derivation,
-   and report together in one `FlexToolConfigError`), then the parameter spec loop.  The
+   then the checks of the user's data (time structure and keys, names, node pairs, constraint
+   keys, period keys, profile links, value ranges: before any derivation, reporting together in
+   one `FlexToolConfigError`, `_raise_together`), then the parameter spec loop.  The
    period-key check reads its parameters from `_param_shapes.PERIOD_AXIS_PARAMS`.
-2. DB-driven derivations (DC power flow, process method, commodity ladders) and
-   the checks that need the process method.
+2. DB-driven derivations: DC power flow and process method (each stops the run alone, the
+   later steps read their frames), then every remaining check (those that need the process
+   method, and the group, membership and unit-of-measure checks), reporting together, then the
+   commodity ladders.
 3. The input-frame emitters (the run's sets).
-4. The remaining checks that read the database.
 
 Its output is the frames it puts into a `FlexDataProvider`; the engine builds
 each solve's `FlexData` from that Provider.

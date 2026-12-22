@@ -31,6 +31,8 @@ from flextool.input_derivation._validators._time import _RAW_NESTED_LEVEL, _Step
 # The first key of a Map's database JSON (the outermost level's: nested levels sit inside its data).
 _RAW_FIRST_KEY = re.compile(rb'"data"\s*:\s*\[\s*\[\s*"([^"\\]*)"')
 _DIGIT_RUN = re.compile(r"\d+")
+#: The keys of the innermost level of a tier ladder (tier → {price, quantity}).
+_FACETS = frozenset(("price", "quantity"))
 
 
 def _digit_run(key: str) -> str:
@@ -80,12 +82,15 @@ def _shown(keys: list[str]) -> str:
 
 def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
                         timesteps: frozenset[str] | set[str], timesteps_b: frozenset[bytes], step_forms=None,
-                        ladder: bool = False):
+                        ladder: bool = False, period_time: bool = False):
     """``(code, level keys, offending keys)`` of one Map value of a period-axis parameter, or None when its keys
     are fine (or not period keys; rank 3 and deeper are not checked, except the period level of a per-period
     ladder: ``ladder``, a parameter that takes period → tier → {price, quantity}, whose rank-3 value has its
     outer level, unnamed or named ``period``, checked as periods; its rank-2 value, when the parameter takes no time
-    map or the outer level is named ``tier``, is tier → {price, quantity} and has no period level).  A value of a time-capable parameter whose
+    map or the outer level is named ``tier``, is tier → {price, quantity} and has no period level).  ``period_time``:
+    the parameter takes a period x time map (``Shape.MAP_PERIOD_TIME``), so the unnamed outer level of a rank-2
+    value is its period level (the readers take it so) and every key of it is checked, also when none is a period
+    (unless the inner level is a {price, quantity} facet level: a fee ladder).  A value of a time-capable parameter whose
     first key is a time step is a time series: it is never parsed (one regex on the database JSON).  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
     key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
@@ -125,10 +130,15 @@ def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
     if rank == 3:
         return None
     if rank == 2:
-        # The outer level of a period x time map (a silent outer level reads as period when its keys hit periods
-        # and no time step; else it is a branch or time level, not checked).
-        if label is None and takes_time and not universe.isdisjoint(keys) and timesteps.isdisjoint(keys):
-            return unknown()
+        # The outer level of a period x time map: for a parameter that takes one, the readers take an unnamed outer
+        # level for the period level whatever its keys (keys that are no period are dropped); otherwise a silent
+        # outer level reads as period when its keys hit periods and no time step (else it is a branch or time
+        # level, not checked).
+        if label is None and takes_time:
+            if period_time and not set(levels[1][1]) <= _FACETS:
+                return unknown()
+            if not universe.isdisjoint(keys) and timesteps.isdisjoint(keys):
+                return unknown()
         return None
     if label in ("time", "t"):
         return None if takes_time else ("time", keys, keys)
@@ -239,7 +249,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     ``co2_max_period`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
     the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
     by hours are not period maps; a part-load curve's period level is checked with the curve,
-    ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only), the period level of a
+    ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only; an unnamed one of a
+    parameter that takes a period x time map is its period level, also when none of its keys is a period), the period level of a
     per-period ladder (period → tier → {price, quantity}); the other rank-3 maps (stochastic time) are not checked.
     A Spine time series is no parameter's type (``validate_value_types`` refuses it first).
 
@@ -313,6 +324,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
         if Shape.MAP_PERIOD_LOAD in shapes:
             continue  # a part-load curve: its period level is checked with the curve (validate_piecewise_linear_inputs)
         ladder = Shape.MAP_PERIOD_TIER_FACET in shapes
+        period_time = Shape.MAP_PERIOD_TIME in shapes
         for pv in _pv_rows(src, cls, par):
             if is_projected(pv):
                 continue  # a storage's value on its node: checked (and named) as the storage's own row
@@ -357,11 +369,11 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
                     else:
                         run_warnings.warn("W-0310", entity, details={
                             entity: f"alternative '{pv['alternative_name']}': no value for {', '.join(names)}"})
-            cache_key = (raw, takes_time)
+            cache_key = (raw, takes_time, ladder, period_time)
             finding = seen.get(cache_key, False)
             if finding is False:
                 finding = seen[cache_key] = _period_key_finding(raw, takes_time, universe, timesteps, timesteps_b,
-                                                                   step_forms, ladder)
+                                                                   step_forms, ladder, period_time)
             if (cls, par) == _ANNUAL_LADDER:
                 if ladder_priced is None:
                     ladder_priced = {byname[0] for byname, method in _str_values(src, "commodity", "price_method").items()

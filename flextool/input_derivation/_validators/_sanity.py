@@ -24,6 +24,7 @@ from flextool.engine.input._lifetime_roles import (
     role_sources,
 )
 from flextool.engine.input._db_reader import parameter_definition_default
+from flextool.engine.input._storage_view import NODE_PARAMETERS
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.engine.preprocess.params._existing import (
     DIVEST_NOT_ALLOWED,
@@ -32,10 +33,11 @@ from flextool.engine.preprocess.params._existing import (
     REQUIRED_MAXIMA,
 )
 from flextool import run_warnings
+from flextool.input_derivation._method_constants import RAMP_LIMIT_METHOD
+from flextool.spinedb_backend._storage_view_mapping import is_projected
 from flextool.input_derivation._validators._common import (
     _bad_hit,
     _entity_names,
-    _first_bad,
     _has_hit,
     _parsed_then_evict,
     _pv_rows,
@@ -208,7 +210,33 @@ _PERCENT_SUSPECT = 1.5
 
 
 # The classes whose negative ``existing`` validate_basic_sanity warns about (W-0223 explains what it means).
-_NEGATIVE_EXISTING = ("unit", "connection", "node")
+_NEGATIVE_EXISTING = ("unit", "connection", "node", "storage")
+
+#: The classes of the capacity checks: the processes, the nodes and the storages (under their own names).
+_CAPACITY_CLASSES = ("unit", "connection", "node", "storage")
+
+#: ``{node parameter: storage parameter}``: the name a storage gives a node parameter the storage view projects.
+_STORAGE_NAME = {node_name: storage_name for storage_name, node_name in NODE_PARAMETERS.items()}
+
+#: The storage shares documented as between 0 and 1.
+_STORAGE_SHARES = ("storage_state_start", "storage_state_end", "storage_state_reference_value")
+
+
+class _UserRows:
+    """The values of a validator source as the user gave them: without the rows the storage view projects (a
+    storage's values on its node, the internal parts of a built-in storage, which would be named ``S|state`` /
+    ``S|flow``), and the ``storage`` class under its own parameter names (``existing`` reads
+    ``number_of_existing_storages``, :data:`NODE_PARAMETERS`), so a check of a node parameter run on ``storage``
+    names the storage and its own parameter."""
+
+    def __init__(self, src) -> None:
+        self._src = src
+        self._db = getattr(src, "_db", src)
+
+    def parameter_value_items(self, cls: str, param: str) -> list:
+        if cls == "storage":
+            param = _STORAGE_NAME.get(param, param)
+        return [pv for pv in _pv_rows(self._src, cls, param) if not is_projected(pv)]
 
 
 # invest_method values that forbid investing / retiring: the one definition in preprocess/params/_existing.py.
@@ -260,7 +288,7 @@ def _existing_age_errors(src) -> list[str]:
             f"{m} {v:g} (alternative '{alt}')" for m, (v, alt) in sorted(starts.items()))
             + "; give the models one start year.")
     start = next(iter(starts.values()))[0] if starts else None
-    for cls in ("unit", "connection", "node"):
+    for cls in _CAPACITY_CLASSES:
         ages = _constant_rows(src, cls, AGE_AT_MODEL_START)
         built = _constant_rows(src, cls, BUILD_YEAR)
         for name in sorted(set(ages) | set(built)):
@@ -284,6 +312,8 @@ def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
     """
     with_payback = set(role_sources(PAYBACK_TIME, _entities_with(src, cls)))
     invest_cost = _nonzero_names(src, cls, "invest_cost")
+    if cls == "storage":
+        invest_cost |= _nonzero_names(src, cls, "invest_cost_flow")  # the storage's flow capacity is invested too
     salvage = _nonzero_names(src, cls, NET_SALVAGE_VALUE)
     errors: list[str] = []
     for ent in sorted(methods):
@@ -362,17 +392,21 @@ def validate_basic_sanity(src) -> None:
     constant, a map or a time series; the first bad element is named.  The values are screened from their database
     JSON (numpy over the numbers); only a value with a hit is parsed.  Errors (one FlexToolConfigError listing all):
 
-    * unit / connection ``efficiency`` ≤ 0 (no output, or paid to run);
-    * unit ``min_load`` outside [0, 1]; ``availability`` < 0 (unit, connection, node);
+    * unit / connection / storage ``efficiency`` ≤ 0 (no output, or paid to run);
+    * unit ``min_load`` outside [0, 1]; ``availability`` < 0 (unit, connection, node, storage); storage
+      ``storage_state_start`` / ``_end`` / ``_reference_value`` outside [0, 1] (shares of the energy capacity);
+    * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
+      ``ramp_method`` (explicit or the default) is ``ramp_limit`` or ``both`` (the engine reads 0 as no limit, the
+      documented formula as no change at all; empty is no limit in that direction);
     * unit__outputNode ``capacity_max_coeff`` < 0;
     * a minimum above its maximum, both explicit, when the entity's ``invest_method`` uses the pair:
       ``invest_min/max_period``, ``retire_min/max_period``, ``cumulative_min/max_capacity`` (per period: a constant
       applies to every period, a period that only one of the two names is not compared), ``invest_min/max_total``,
-      ``retire_min/max_total`` (unit, connection, node, group); the problem would be infeasible;
+      ``retire_min/max_total`` (unit, connection, node, storage, group); the problem would be infeasible;
     * a maximum the entity's ``invest_method`` reads and the scenario does not give (:func:`_missing_maxima`):
       ``invest_max_period``, ``retire_max_period``, ``invest_max_total``, ``retire_max_total``, or for
       ``cumulative_limits`` neither ``cumulative_max_capacity`` nor ``cumulative_min_capacity`` (unit, connection,
-      node, group; a storage under its node's name); 0 and ``inf`` are values;
+      node, storage, group); 0 and ``inf`` are values;
     * ``lifetime_technical`` or ``payback_time`` ≤ 0 on a unit / connection / node that can invest or retire
       (``invest_method`` other than ``not_allowed``): the investment would be charged for no years.
     * no ``lifetime_technical`` on a unit / connection / node whose annuity needs it (:func:`_missing_lifetime`):
@@ -388,13 +422,19 @@ def validate_basic_sanity(src) -> None:
 
     ``existing`` as a time series, keyed by time steps or by numbers is :func:`validate_period_keys`'.
 
+    The values are read as the user gave them (:class:`_UserRows`): a storage is checked and named as the
+    ``storage`` with its own parameter names, never by the node or the internal parts the storage view projects it
+    into (node / unit / connection checks apply to the storage under the names of :data:`NODE_PARAMETERS`).
+
     Warnings: ``availability`` above 1.5 (entered as percent?); connection ``efficiency`` > 1 (creates energy);
-    ``virtual_unitsize`` ≤ 0 (ignored); ``existing`` < 0 (unit, connection, node; :data:`_NEGATIVE_EXISTING`):
+    ``virtual_unitsize`` ≤ 0 (ignored; a storage's ``unit_size_energy`` / ``unit_size_flow``); ``existing`` < 0
+    (unit, connection, node, a storage's ``number_of_existing_storages``; :data:`_NEGATIVE_EXISTING`):
     supported (a unit with a negative capacity is an "anti-energy" unit), but more often a typing mistake, and with
     a profile, min_load or invest / retire limits it can make the problem infeasible; a life extension on an entity
     without ``lifetime_technical`` (never extended).  Profiles above 1.5 are
     :func:`warn_profiles_as_percent`' (after the read).  The warnings (W-0222..W-0226) are coded.
     """
+    src = _UserRows(src)
     errors: list[str] = []
 
     def scan(cls: str, param: str, checks, only: set[str] | None = None) -> None:
@@ -411,7 +451,7 @@ def validate_basic_sanity(src) -> None:
                 hit = _bad_hit(pv, bad, numbers)
                 if hit is None:
                     continue
-                value = f"{param} = {hit[1]:g} {_where(pv['alternative_name'], hit[0])}"
+                value = f"{pv['parameter_definition_name']} = {hit[1]:g} {_where(pv['alternative_name'], hit[0])}"
                 if isinstance(sink, str):
                     run_warnings.warn(sink, name, cls=cls, details={name: value})
                 else:
@@ -426,21 +466,40 @@ def validate_basic_sanity(src) -> None:
         (lambda v: v > 1.0, "", "W-0222")])
     scan("unit", "min_load", [(lambda v: (v < 0.0) | (v > 1.0),
          "min_load is a share of the online capacity and must lie in [0, 1] (e.g. 0.3 for 30 %).", errors)])
-    for cls in ("unit", "connection", "node"):
+    scan("storage", "efficiency", [(lambda v: v <= 0.0,
+         "efficiency must be above 0 (it is the share of the energy kept over a charge and a discharge).", errors)])
+    for cls in _CAPACITY_CLASSES:
         scan(cls, "availability", [
             (lambda v: v < 0.0, "availability must be 0 or above.", errors),
             (lambda v: v > _PERCENT_SUSPECT, "", "W-0226")])
     scan("unit__outputNode", "capacity_max_coeff", [(lambda v: v < 0.0,
          "capacity_max_coeff must be 0 or above (it is the share of the capacity this output may use).", errors)])
-    for cls in ("unit", "connection", "node"):
+    for cls in _CAPACITY_CLASSES:
         scan(cls, "virtual_unitsize", [(lambda v: v <= 0.0, "", "W-0224")])
+    scan("storage", "unit_size_flow", [(lambda v: v <= 0.0, "", "W-0224")])
+    for name in _STORAGE_SHARES:
+        scan("storage", name, [(lambda v: (v < 0.0) | (v > 1.0),
+             f"{name} is a share of the storage's energy capacity and must lie in [0, 1] (e.g. 0.5 for half full).",
+             errors)])
+    for cls in ("unit__inputNode", "unit__outputNode"):
+        db = getattr(src, "_db", src)
+        default = parameter_definition_default(db, cls, "ramp_method")
+        methods = _str_values(src, cls, "ramp_method")
+        limited = {", ".join(ent["entity_byname"]) for ent in db.find_entities(entity_class_name=cls)
+                   if methods.get(tuple(ent["entity_byname"]), str(default)) in RAMP_LIMIT_METHOD}
+        for name in ("ramp_speed_up", "ramp_speed_down"):
+            scan(cls, name, [(lambda v: v < 0.0, f"{name} must be above 0 (a share of the capacity per minute); "
+                              "leave it empty for no limit in that direction.", errors)])
+            scan(cls, name, [(lambda v: v == 0.0, f"{name} 0 with ramp_method ramp_limit or both is not supported "
+                              "(the flow could not change); give a positive speed (a share of the capacity per "
+                              "minute), or leave it empty for no limit in that direction.", errors)], only=limited)
     for cls in _NEGATIVE_EXISTING:
         scan(cls, "existing", [(lambda v: v < 0.0, "", "W-0223")])
 
     methods: dict[str, dict[str, str]] = {
         cls: {k[0]: v for k, v in _str_values(src, cls, "invest_method").items()}
-        for cls in ("unit", "connection", "node", "group")}
-    for cls in ("unit", "connection", "node", "group"):
+        for cls in (*_CAPACITY_CLASSES, "group")}
+    for cls in (*_CAPACITY_CLASSES, "group"):
         for lo, hi, word, kind in _INVEST_PAIRS:
             using = {e for e, m in methods[cls].items() if word in m and kind in m}
             if not using:
@@ -466,9 +525,9 @@ def validate_basic_sanity(src) -> None:
                             f"{lo} or raise {hi}.")
                         break
 
-    for cls in ("unit", "connection", "node", "group"):
+    for cls in (*_CAPACITY_CLASSES, "group"):
         errors.extend(_missing_maxima(src, cls, methods[cls]))
-    for cls in ("unit", "connection", "node"):
+    for cls in _CAPACITY_CLASSES:
         investing = {e for e, m in methods[cls].items() if m != "not_allowed"}
         for name in (LIFETIME_TECHNICAL, PAYBACK_TIME):
             scan(cls, name, [(lambda v: v <= 0.0,
@@ -490,22 +549,16 @@ def validate_basic_sanity(src) -> None:
         raise FlexToolConfigError("Input values out of range:\n  " + "\n  ".join(errors))
 
 
-_PROFILE_FRAMES = (("input/p_profile", "p_profile"), ("input/pd_profile", "pd_profile"),
-                   ("input/pt_profile", "pt_profile"), ("input/pbt_profile", "pbt_profile"))
-
-
-def warn_profiles_as_percent(src, provider) -> None:
+def warn_profiles_as_percent(src) -> None:
     """Warn about a profile above 1.5 that limits a unit flow (#170: capacity factors entered as percent, 35 for
     0.35).  Capacity factors slightly above 1 (rounding, over-performance in measured or reanalysis series) are
     common and not reported.
 
-    Runs after the parameter read, on the profile frames the reader built (``input/p_profile``, ``pd_profile``,
-    ``pt_profile``, ``pbt_profile``: a polars filter, no second parse of the series); only a profile with a hit is
-    parsed again, to name the alternative and the first key above 1.5.  Profiles of ``unit__node__profile`` links
-    with ``profile_method`` (authored or the default) ``upper_limit`` or ``fixed`` only.  ``src``: the
-    scenario-filtered ``SpineDBBackend`` or a DatabaseMapping."""
-    import polars as pl
-
+    Profiles of ``unit__node__profile`` links with ``profile_method`` (authored or the default) ``upper_limit`` or
+    ``fixed`` only.  Every stored value of such a profile is screened, whatever its shape (constant, period map,
+    time series, period x time, stochastic): the numbers are read from the value's database JSON
+    (:func:`_raw_numbers`) and only a value with a hit is parsed, to name the alternative and the first key above
+    1.5.  ``src``: the scenario-filtered ``SpineDBBackend`` or a DatabaseMapping."""
     db = getattr(src, "_db", src)
     authored = _str_values(src, "unit__node__profile", "profile_method")
     default = parameter_definition_default(db, "unit__node__profile", "profile_method")
@@ -513,18 +566,10 @@ def warn_profiles_as_percent(src, provider) -> None:
                 if authored.get(tuple(ent["entity_byname"]), str(default)) in ("upper_limit", "fixed")}
     if not limiting:
         return
-    hits: set[str] = set()
-    for key, column in _PROFILE_FRAMES:
-        frame = provider.get(key) if provider.has(key) else None
-        if frame is None or frame.height == 0 or column not in frame.columns:
-            continue
-        over = frame.filter(pl.col("profile").cast(pl.Utf8).is_in(sorted(limiting))
-                            & (pl.col(column).cast(pl.Float64, strict=False) > _PERCENT_SUSPECT))
-        hits.update(over.get_column("profile").cast(pl.Utf8).unique().to_list())
     for pv in _pv_rows(src, "profile", "profile"):
-        if pv["type"] is None or pv["entity_byname"][0] not in hits:
+        if pv["type"] is None or pv["entity_byname"][0] not in limiting:
             continue
-        hit = _first_bad(_parsed_then_evict(pv), lambda v: v > _PERCENT_SUSPECT)
+        hit = _bad_hit(pv, lambda v: v > _PERCENT_SUSPECT)
         if hit is not None:
             name = pv["entity_byname"][0]
             run_warnings.warn("W-0307", name, details={name: f"{hit[1]:g} {_where(pv['alternative_name'], hit[0])}"})

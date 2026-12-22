@@ -28,13 +28,16 @@ Modules, by topic:
 - ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period annual
   ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
-  units of measure, connection delay and start-up, reserves, ladder methods).
+  connection node pairs, units of measure, connection delay and start-up, reserves, ladder methods).
 - ``_processes``: unit inputs (min-load and piecewise efficiency, whole units, start-up inputs, input shares,
   output minimum coefficients, zero conversion coefficients).
-- ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves).
+- ``_names``: entity and solve names the model cannot carry (``,``, quotes; file-name rules for solves; a unit and a
+  connection of one name).
+- ``_constraint_keys``: keys of the user-constraint coefficients that name no constraint.
 - ``_sanity``: storages with values, profile links, the basic value checks and profiles entered as percent.
 
-The validators keep no module state.  ``input_derivation.run`` calls them one by one, in its own order.
+The validators keep no module state.  ``input_derivation.run`` calls them in its own order, in stages whose errors
+come in one message (``_raise_together``).
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ from flextool.input_derivation._validators._time import (
     validate_timeline_timestep_duration,
 )
 from flextool.input_derivation._validators._names import validate_names
+from flextool.input_derivation._validators._constraint_keys import validate_constraint_keys
 from flextool.input_derivation._validators._value_types import validate_value_types
 from flextool.input_derivation._validators._period_keys import (
     validate_period_keys,
@@ -59,6 +63,7 @@ from flextool.input_derivation._validators._network import (
     validate_capacity_margin_groups,
     validate_connection_delay,
     validate_connection_node_memberships,
+    validate_connection_node_pairs,
     validate_connection_startup as validate_connection_startup,
     validate_group_increase_reserve_ratio as validate_group_increase_reserve_ratio,
     validate_group_limit_flags,
@@ -97,6 +102,8 @@ __all__ = [
     "validate_ladder_methods",
     "validate_group_output_memberships",
     "validate_connection_node_memberships",
+    "validate_connection_node_pairs",
+    "validate_constraint_keys",
     "warn_node_connections",
     "validate_units_of_measure",
     "validate_connection_delay",

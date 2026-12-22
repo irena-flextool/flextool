@@ -236,6 +236,17 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   have a ladder for every period of the solves that run, and its period keys are checked like those of the other
   period maps: a missing or mistyped period stops the run.  Before, the commodity was free and unlimited in that
   period, without a word.
+- More input mistakes stop the run with an input error instead of being dropped or failing later: a
+  `constraint_*_coeff` / `constraint_flow_coeff` key that is no constraint (the constraint lost that term); a
+  `ramp_speed_up` / `ramp_speed_down` below 0, or 0 with `ramp_method` *ramp_limit* / *both* (both set no limit;
+  no value is still no limit in that direction); a unit and a connection of one name (the run crashed); a
+  connection with more than one `connection__node__node` (it was left out of the model's methods); a period x
+  time map whose unnamed outer keys are all no period (the value was dropped); `storage_state_start`, `_end` or
+  `_reference_value` outside [0, 1] (a solver error).  The input checks of each stage report together (before,
+  the time checks and each check after the process method stopped the run alone), and errors about a storage name
+  the storage, not its internal node or connection.  A two-level (period x time) profile above 1.5 gets the
+  "entered as percent" warning (W-0307).  W-0004 (user constraint without variables in a solve) no longer names
+  the constraints that have no coefficient in the scenario.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200
