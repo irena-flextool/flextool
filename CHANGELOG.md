@@ -433,6 +433,12 @@ a parameter of your own uses stays).
   X without one leave the file as it was, its comments included (an edit still writes it without comments).  A file
   with a YAML error opens a window that says why and offers Close only; before, Close replaced it with the default
   colours, your own colours and order gone.
+- Representative periods are picked as documented: each next one is the base period furthest from the convex hull
+  of those picked so far.  The shortcut that skipped recomputing a distance could keep a period at a distance it no
+  longer had, so a period nearer the hull was picked (on synthetic sets the representative sets reproduced the year
+  5–25 % worse).  The weights of each base period (`representative_period_weights`) are now the exact best convex
+  combination; before, the fit stopped after 200 steps short of it (distances off by up to 0.23 on a [0, 1] scale).
+  Re-run the representative-period selection for new periods and weights.
 
 ### Improvements
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping

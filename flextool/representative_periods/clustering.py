@@ -6,9 +6,12 @@ Implements Algorithm 2 from:
 
 The algorithm greedily selects representative periods by iteratively
 picking the base period whose feature vector is furthest from the
-convex hull of already-selected representatives. A caching optimisation
-avoids recomputing hull distances when the new representative cannot
-have improved the approximation for a given candidate.
+convex hull of already-selected representatives.  Adding a point to the hull
+never moves it away from a candidate, so a candidate's last computed hull
+distance is an upper bound on its current one: the greedy loop recomputes only
+the candidate with the largest bound until a freshly computed distance is the
+largest (lazy greedy), which picks exactly what recomputing every candidate
+would.
 """
 
 import numpy as np
@@ -27,9 +30,10 @@ def greedy_convex_hull_clustering(
       1. Compute the mean of all columns of C.
       2. Select the column furthest from the mean as the first RP.
       3. Greedily add the column furthest from the current convex hull.
-      4. Use caching: if dist(c_d, c_{r_new}) >= cached_dist[d],
-         the cached hull distance is still valid (the hull only gets
-         closer or stays the same when a point is added, never farther).
+         Cached distances are upper bounds (the hull only gets closer when a
+         point is added): the candidate with the largest bound is recomputed
+         against the current hull and taken once its fresh distance is still
+         the largest (ties go to the earlier column, as ``argmax``).
 
     When ``seed_indices`` is supplied, steps 1–2 are skipped: those columns
     form the *initial* hull (force-included periods), and the greedy loop
@@ -85,8 +89,6 @@ def greedy_convex_hull_clustering(
             f"{rep_indices}"
         )
         # Exact distance of every base period to the (multi-point) seed hull.
-        # This is the cached-distance invariant the greedy loop relies on: it
-        # only ever decreases as points are added, never increases.
         R_seed = C[:, rep_indices]
         cached_dist = np.array(
             [distance_to_hull(R_seed, C[:, d])[0] for d in range(n_base)]
@@ -124,35 +126,21 @@ def greedy_convex_hull_clustering(
         first_k = 2
 
     # ------------------------------------------------------------------
-    # Step 3: greedily add the column furthest from current hull
+    # Step 3: greedily add the column furthest from current hull (lazy)
     # ------------------------------------------------------------------
+    # ``fresh_at[d]`` is the hull size ``cached_dist[d]`` was computed for; a
+    # value computed for the current hull is the exact distance, any other an
+    # upper bound.
+    fresh_at = np.full(n_base, len(rep_indices), dtype=np.int64)
     for k in range(first_k, n_rp + 1):
-        # The previous iteration chose rep_indices[-1] as r_new.
-        r_new = rep_indices[-1]
-        c_new = C[:, r_new]
-
-        # Build the representative sub-matrix for hull distance queries
+        hull_size = len(rep_indices)
         R = C[:, rep_indices]  # shape (n_features, len(rep_indices))
-
-        for d in range(n_base):
-            if cached_dist[d] < 0.0:
-                # Already selected as an RP — skip
-                continue
-
-            # Caching check: if the new RP is at least as far from c_d
-            # as the cached hull distance, adding it cannot help.
-            dist_to_new = float(np.linalg.norm(C[:, d] - c_new))
-            if dist_to_new >= cached_dist[d]:
-                # Cached value is still a valid upper bound and the hull
-                # distance cannot have decreased — keep cached value.
-                continue
-
-            # Need to recompute hull distance with the updated hull
-            hull_dist, _ = distance_to_hull(R, C[:, d])
-            cached_dist[d] = hull_dist
-
-        # Pick the candidate with the largest hull distance
-        best_idx = int(np.argmax(cached_dist))
+        while True:
+            best_idx = int(np.argmax(cached_dist))
+            if fresh_at[best_idx] == hull_size:
+                break
+            cached_dist[best_idx] = distance_to_hull(R, C[:, best_idx])[0]
+            fresh_at[best_idx] = hull_size
         best_dist = cached_dist[best_idx]
         rep_indices.append(best_idx)
         cached_dist[best_idx] = -1.0  # mark as selected
