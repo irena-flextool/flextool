@@ -31,7 +31,7 @@ from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
 from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, _wrap_for_memory_cap
-from flextool.gui.execution_manager._aux_stop import stop_aux_tree
+from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
 
 
@@ -365,12 +365,18 @@ class ExecutionManager(_JobCommands):
         *,
         source_path: Path | None = None,
         insert_before_source: bool = False,
+        pending: bool = False,
     ) -> ExecutionJob:
         """Create a non-scenario job (conversion, output action, etc.).
 
         Auxiliary jobs are **not** managed by the scheduler — the caller is
         responsible for running them in a thread and calling
         :meth:`append_stdout` / :meth:`finish_job`.
+
+        A job queued behind others of its kind (*pending*: the calibrations and
+        representative-period runs, one at a time) is listed PENDING at once, so
+        "Kill all", "Kill selected" and a project switch stop it before it
+        starts; its worker starts it with :meth:`start_auxiliary_job`.
 
         If a finished or running job with the same *action_key* already
         exists, it is killed (if running) and removed first.
@@ -383,6 +389,7 @@ class ExecutionManager(_JobCommands):
                 (:meth:`remove_jobs_for_source`).
             insert_before_source: Insert the job right before the first SCENARIO job of *source_path* (used for
                 conversion jobs).  Otherwise appended at end.
+            pending: List the job PENDING (it starts later, :meth:`start_auxiliary_job`) instead of RUNNING.
         """
         with self._lock:
             # Kill and remove old job with the same action_key
@@ -397,8 +404,8 @@ class ExecutionManager(_JobCommands):
                 display_name=display_name,
                 action_key=action_key,
                 source_path=source_path,
-                status=JobStatus.RUNNING,
-                start_time=datetime.now(),
+                status=JobStatus.PENDING if pending else JobStatus.RUNNING,
+                start_time=None if pending else datetime.now(),
             )
             self._next_id += 1
 
@@ -420,6 +427,19 @@ class ExecutionManager(_JobCommands):
 
         self._notify_status_change(job)
         return job
+
+    def start_auxiliary_job(self, job: ExecutionJob) -> bool:
+        """Start the PENDING auxiliary job *job* (``add_auxiliary_job(pending=True)``): RUNNING from now.  False,
+        and nothing changes, when it was stopped (KILLED) or removed from the list while it waited: its worker then
+        does not run it."""
+        with self._lock:
+            if job.status is not JobStatus.PENDING or all(j is not job for j in self._jobs):
+                return False
+            job.status = JobStatus.RUNNING
+            job.start_time = datetime.now()
+            self._pending_select_job_id = job.job_id
+        self._notify_status_change(job)
+        return True
 
     def append_stdout(self, job_id: int, line: str) -> None:
         """Thread-safe append of a stdout line to a job (control characters shown as ``\\xNN``)."""
@@ -954,7 +974,7 @@ class ExecutionManager(_JobCommands):
         if job.stop_file is not None:
             job.stop_started = True
             thread = threading.Thread(
-                target=self._stop_aux_job, args=(job.process, job.stop_file, job.kill_reason),
+                target=self._stop_aux_job, args=(job.process, job.stop_file, job.kill_reason, job.graceful_stop),
                 name=f"flextool-stop-job-{job.job_id}", daemon=True,
             )
             self._live_waits.add(thread)
@@ -963,10 +983,11 @@ class ExecutionManager(_JobCommands):
         kill_process_tree(job.process)
         return None
 
-    def _stop_aux_job(self, proc: subprocess.Popen, stop_file: Path, reason: str) -> None:
-        """The stop thread of an auxiliary job (see :func:`stop_aux_tree`)."""
+    def _stop_aux_job(self, proc: subprocess.Popen, stop_file: Path, reason: str, graceful: bool) -> None:
+        """The stop thread of an auxiliary job (see :func:`stop_aux_tree`; *graceful*: the job's own process ends
+        on the stop file itself and gets ``AUX_RESTORE_GRACE_S`` first)."""
         try:
-            stop_aux_tree(proc, stop_file, reason)
+            stop_aux_tree(proc, stop_file, reason, own_grace_s=AUX_RESTORE_GRACE_S if graceful else None)
         except Exception:
             logger.exception("Could not stop an auxiliary job's processes")
             kill_process_tree(proc)

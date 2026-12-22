@@ -29,6 +29,11 @@ runner, not an incidental side effect — submitting M jobs enqueues M callables
 that the one worker thread drains sequentially. Separate runners for RP and
 calibration mean the two kinds don't block each other, only themselves.
 
+Each job is listed PENDING in the execution window when it is queued
+(``add_auxiliary_job(pending=True)``), and its callable starts it only through
+``ExecutionManager.start_auxiliary_job``: a job stopped while it waits ("Kill
+all", "Kill selected", a project switch) or removed from the list never starts.
+
 Watchdog interaction
 --------------------
 ``MemoryWatchdog`` picks its kill victim as the RUNNING job with the largest
@@ -72,11 +77,13 @@ from flextool.gui.calibrate_commands import (
 )
 from flextool.gui.execution_manager import (
     KILL_REASON_WINDOW,
+    ExecutionJob,
     ExecutionManager,
     JobStatus,
     JobType,
     stop_aux_tree,
 )
+from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S
 from flextool.run_record import RUN_STOP_FILE_ENV
 from flextool.scenario_key import format_subdir
 
@@ -281,16 +288,38 @@ _RP_RUNNER = _SerialRunner("flextool-rp")
 # The worker body: run one aux-job subprocess to completion
 # --------------------------------------------------------------------------- #
 
-def _run_aux_subprocess(
+def _queue_aux_job(
     mgr: ExecutionManager,
+    run: _SerialRunner,
     *,
     display_name: str,
     action_key: str,
     argv: list[str],
     cwd: str,
     on_success: Callable[[], None] | None = None,
+    graceful_stop: bool = False,
 ) -> None:
-    """Register an auxiliary job, run ``argv`` as a subprocess, stream + finalise.
+    """List the job PENDING now and queue its run on *run* (see the module docstring).  *graceful_stop*: the
+    process ends cleanly on its stop file (a calibration), so a stop waits for it before killing it."""
+    job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, display_name, action_key, pending=True)
+    # Mark exempt from the memory watchdog (long run, no cap estimate).
+    job.watchdog_exempt = True
+    job.graceful_stop = graceful_stop
+    run.submit(lambda: _run_aux_subprocess(mgr, job, argv=argv, cwd=cwd, on_success=on_success))
+
+
+def _run_aux_subprocess(
+    mgr: ExecutionManager,
+    job: ExecutionJob,
+    *,
+    argv: list[str],
+    cwd: str,
+    on_success: Callable[[], None] | None = None,
+) -> None:
+    """Start the queued auxiliary *job*, run ``argv`` as a subprocess, stream + finalise.
+
+    Nothing runs when the job was stopped or removed while it waited
+    (``ExecutionManager.start_auxiliary_job`` says no).
 
     Robust by construction: any exception is caught, logged into the job's own
     stream, and the job is finalised FAILED — this never raises out of the
@@ -311,9 +340,9 @@ def _run_aux_subprocess(
     started, its stop thread owns the folder and removes it; otherwise this
     worker removes it at the end.
     """
-    job = mgr.add_auxiliary_job(JobType.OUTPUT_ACTION, display_name, action_key)
-    # Mark exempt from the memory watchdog (long run, no cap estimate).
-    job.watchdog_exempt = True
+    if not mgr.start_auxiliary_job(job):
+        return
+    display_name = job.display_name
 
     # Log the exact command first, mirroring the scenario runner.
     mgr.append_stdout(job.job_id, command_to_display_string(argv))
@@ -343,7 +372,8 @@ def _run_aux_subprocess(
                 job.process = proc
                 job.stop_file = stop_file
         if stop_now:
-            stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW)
+            stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW,
+                          own_grace_s=AUX_RESTORE_GRACE_S if job.graceful_stop else None)
         assert proc.stdout is not None
         for line in proc.stdout:
             mgr.append_stdout(job.job_id, line.rstrip("\n"))
@@ -446,15 +476,8 @@ def launch_rp_jobs(
         on_success = (
             (lambda h=hook, s=scenario: h(s)) if hook is not None else None
         )
-        run.submit(
-            lambda mgr=mgr, dn=display_name, ak=action_key, av=argv,
-            os_=on_success: (
-                _run_aux_subprocess(
-                    mgr, display_name=dn, action_key=ak, argv=av, cwd=cwd,
-                    on_success=os_,
-                )
-            )
-        )
+        _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
+                       on_success=on_success)
 
 
 def launch_calibration_jobs(
@@ -501,10 +524,6 @@ def launch_calibration_jobs(
         )
         display_name = f"Calibrate: {spec.scenario}"
         action_key = f"calibrate:{output_subdir}"
-        run.submit(
-            lambda mgr=mgr, dn=display_name, ak=action_key, av=argv: (
-                _run_aux_subprocess(
-                    mgr, display_name=dn, action_key=ak, argv=av, cwd=cwd
-                )
-            )
-        )
+        # The calibrator ends cleanly on its stop file (it puts the earlier calibration back): a stop waits.
+        _queue_aux_job(mgr, run, display_name=display_name, action_key=action_key, argv=argv, cwd=cwd,
+                       graceful_stop=True)

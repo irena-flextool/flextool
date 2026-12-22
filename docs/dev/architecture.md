@@ -139,8 +139,8 @@ The contract:
    The calibrator, the representative-period iteration and the workflow runner start the supervisor with
    `env=None`. **A second exception:** `FLEXTOOL_RUN_STOP_FILE` is set only by the GUI, in the `env=` of an
    auxiliary job's process (a calibration, a representative-period iteration), passed on by inheritance and read
-   only by the `flextool-run` supervisor, which drops it from the engine's `env=`. It is the job's stop channel
-   (see "Run record"), never a run choice.
+   by the `flextool-run` supervisor, which drops it from the engine's `env=`, and by the calibrator's loop. It is
+   the job's stop channel (see "Run record"), never a run choice.
 5. Process-level variables (`MALLOC_ARENA_MAX`, `_RJEM_MALLOC_CONF`, `POLARS_*`) keep `setdefault` semantics: a
    value already in the environment wins.  The exception is `POLARS_MAX_THREADS` while `flextool/__init__.py`
    imports polars: see "Thread budget" below.
@@ -771,10 +771,12 @@ realised investments (sharper than the demand-match default about which periods 
   timesets: its purge+rewrite replaces the single net-load timeset, so N iterations leave exactly one.
 - **Subset runs via `model.solves`.** `cmd_run_flextool` has no `--solves` flag; the driver writes a dedicated
   `model.solves` OVERRIDE alternative at the top of the stack (as `calibrate._db_alt` does) — the invest solve(s)
-  for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.
+  for an invest-only pass, the dispatch solves (or the scenario's full chain) for a dispatch pass.  The override
+  alternative is removed in a `finally` (also on a failure): afterwards the scenario runs its own chain.
 - **Fail-closed guards.** `_guard_no_timed_energy_margin` refuses a node whose `energy_margin_method` is
   `inflow_adder` with a timed (2-D) `energy_margin_adder` (exclusive with the cap feedback). Every iteration solve is
-  `assess_solve`-gated on its required outputs; an untrusted solve raises `NetloadIterError`. Basis caches are cold
+  `assess_solve`-gated (exit 0, a run record that says succeeded with its parquet written, the required outputs
+  present); an untrusted solve raises `NetloadIterError`. Basis caches are cold
   per solve (the LP columns change with the set); `--warm-start` opts into one shared cache when the grid is stable.
 
 ## Public API surface
@@ -920,7 +922,12 @@ Every engine run (`cmd_run_flextool.main`, once its scenario and output folder a
   `flextool-run` supervisors, which own those records, so the GUI does not kill them with the rest: it gives the
   job's process `FLEXTOOL_RUN_STOP_FILE` (a file in a private temp folder, inherited by each supervisor), writes
   the reason into that file, kills the job's process and everything not under a supervisor, gives the
-  supervisors 10 s to kill their engines and record `killed`, then kills what is left (`stop_aux_tree`).
+  supervisors 10 s to kill their engines and record `killed`, then kills what is left (`stop_aux_tree`).  A
+  calibration's own process is not killed first (`ExecutionJob.graceful_stop`): it reads the same file, ends
+  through its restore (the database keeps the latest calibration that finished) and gets 20 s for that after its
+  supervisors stopped.  Calibrations and representative-period runs wait their turn one at a time; each is listed
+  PENDING when queued and started only through `ExecutionManager.start_auxiliary_job`, so "Kill all" and a
+  project switch stop the queued ones too.
   The stop thread is the file's only owner and removes its folder at the end. A job's worker finishes the record
   before the job's output folder is free for the next job, and closing FlexTool waits (at most 15 s) for those
   records.

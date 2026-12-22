@@ -454,6 +454,30 @@ a parameter of your own uses stays).
   selection with a message naming it; before, the selection stopped with "too many values to unpack".  A unit
   `existing` given per period counts in the net-load signal with its first period's value (said in the output);
   before, it counted as 0 MW without a word.
+- The calibrator (`python -m flextool.calibrate`, the window's *Calibrate*) no longer replaces an energy margin you
+  set on a node: a node with `energy_margin_method` *inflow_multiplier* (multiplier other than 1) or *inflow_adder*
+  (adder other than 0) gets no calibrated margin, the run names it at its start and the summary lists it with its
+  remaining shortfall.  Before, the calibrator wrote *inflow_adder* over it, so the user's margin was dropped
+  without a word and the step was sized on a model that had it.
+- The calibrator and `python -m flextool.representative_periods.netload_iterate` trust a solve only when it exited
+  with 0 and its run record says it succeeded and wrote its parquet.  Before, a solve that ended with exit code 3
+  (writing the results failed, the parquet partial) counted as successful when the slack table was there.
+- `python -m flextool.calibrate` exits with a non-zero code when it did not finish its job, and says why: 4 when the
+  calibration did not converge (stalled, or out of iterations; the margins of the last solve stay in the database),
+  3 when the requested final outputs (csv, excel, plots) could not be made from the parquet (the parquet stays).
+  Before, both ended with 0, and the window showed such a calibration as successful.  The option
+  `--over-build-tightness`, which did nothing since the guard freezes on `--stall-fraction`, is removed.
+- `python -m flextool.representative_periods.netload_iterate` removes its `model.solves` override alternative
+  (`<alternative>_solves`) when it ends, also when it fails.  Before, it stayed at the top of the scenario: after a
+  failed iteration the scenario ran only its investment solve, after `--dispatch-solves` only the dispatch.  Remove
+  a `<alternative>_solves` alternative an earlier run left in a scenario.
+- Calibrations and representative-period runs started together from the window are listed at once, waiting their
+  turn, and "Kill all", "Kill selected" (or removing a waiting one) and a project switch stop the waiting ones too.
+  Before, only the running one was listed and stopped; the others then started by themselves, after a project
+  switch invisibly, and went on writing to the old project's database.
+- Stopping a calibration in the window puts the earlier calibration of the scenario back, as an interrupted
+  calibration from the command line does.  Before, the stop killed the calibrator at once: the earlier calibration
+  was lost and the scenario kept the stopped iteration's margins, which no solve had checked.
 
 ### Improvements
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping

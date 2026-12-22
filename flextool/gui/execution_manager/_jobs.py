@@ -93,6 +93,9 @@ class ExecutionJob:
     # (``FLEXTOOL_RUN_STOP_FILE``), and whether a stop through it has started (its stop thread then owns the file).
     stop_file: Path | None = None
     stop_started: bool = False
+    # The job's own process reads ``stop_file`` too and ends cleanly on it (a calibration puts the earlier
+    # calibration back): a stop waits for it (``_aux_stop.AUX_RESTORE_GRACE_S``) before killing it.
+    graceful_stop: bool = False
     # Opaque per-platform handle returned by `_wrap_for_memory_cap` post_spawn
     # (e.g. Windows Job Object). Must outlive the Popen, else the cap is
     # released when the last handle closes. None on platforms that don't need it.

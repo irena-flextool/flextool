@@ -396,6 +396,86 @@ def test_stopping_a_calibration_job_records_the_engine_run_as_killed(tmp_path: P
     assert record["state"] == "killed"
     assert record["error"]["message"] == "stopped from the FlexTool window"
     assert job.status == JobStatus.KILLED
-    assert "calibrator went on" not in job.stdout_lines  # the calibrator itself was stopped first
+    # The calibrator is not killed with its supervisors: it goes on after its solve stopped (the real one then
+    # puts the earlier calibration back) and ends by itself.
+    assert "calibrator went on" in job.stdout_lines
     assert not any(p.is_running() and p.status() != psutil.STATUS_ZOMBIE for p in tree)
     assert stop_file is not None and not stop_file.parent.exists()
+
+
+def test_a_stopped_calibration_that_does_not_end_is_killed_after_its_grace(tmp_path: Path, monkeypatch) -> None:
+    """A calibrator that ignores its stop file is killed once its grace (here 0.5 s) is over."""
+    import threading
+    import time
+
+    monkeypatch.setattr(em, "AUX_RESTORE_GRACE_S", 0.5)
+    script = "import time; print('started', flush=True); time.sleep(60)"
+    monkeypatch.setattr(cj, "build_calibrate_command", lambda *a, **k: _fake_argv(script))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path,
+                            jobs=[_calib_spec("base")], runner=runner)
+    job = _find_job(mgr, "calibrate:base_1")
+    deadline = time.monotonic() + 30
+    while "started" not in job.stdout_lines:
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    proc = job.process
+    started = time.monotonic()
+    mgr.kill_job(job.job_id)
+    for stopper in [w for w in mgr._live_waits if isinstance(w, threading.Thread)]:
+        stopper.join(30)
+    runner.wait(timeout=30)
+    assert proc.poll() is not None
+    assert time.monotonic() - started < 20  # the grace, not the script's 60 s
+    assert job.status == JobStatus.KILLED
+
+
+# --------------------------------------------------------------------------- #
+# Queued jobs are listed at once and stopped by "Kill all"
+# --------------------------------------------------------------------------- #
+
+def test_kill_all_stops_the_queued_calibrations(tmp_path: Path, monkeypatch) -> None:
+    """Calibrations a, b, c (2 s each): all three are listed at once (a RUNNING, b and c PENDING); "Kill all" while
+    a runs stops all three and b and c never start (before, only a was listed and stopped, then b and c ran).  A
+    project switch stops the old project's jobs with the same ``kill_all``."""
+    import time
+
+    marker = tmp_path / "started.txt"
+    script = "import sys, time; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n'); time.sleep(2)"
+    names = iter(["a", "b", "c"])
+    monkeypatch.setattr(cj, "build_calibrate_command",
+                        lambda *a, **k: _fake_argv(script, str(marker), next(names)))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_calibration_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+                            jobs=[_calib_spec("a"), _calib_spec("b"), _calib_spec("c")])
+    deadline = time.monotonic() + 30
+    while not marker.exists():
+        assert time.monotonic() < deadline
+        time.sleep(0.05)
+    assert [(j.display_name, j.status) for j in mgr.get_jobs()] == [
+        ("Calibrate: a", JobStatus.RUNNING), ("Calibrate: b", JobStatus.PENDING), ("Calibrate: c", JobStatus.PENDING)]
+    assert mgr.has_pending_or_running()
+
+    mgr.kill_all()
+    runner.wait(timeout=60)
+    assert [j.status for j in mgr.get_jobs()] == [JobStatus.KILLED] * 3
+    assert marker.read_text(encoding="utf-8").split() == ["a"]
+    assert not mgr.has_pending_or_running()
+
+
+def test_a_removed_queued_rp_run_does_not_start(tmp_path: Path, monkeypatch) -> None:
+    """An RP run removed from the list while it waits is not run."""
+    marker = tmp_path / "ran.txt"
+    script = "import sys, time; time.sleep(0.5); open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')"
+    names = iter(["first", "second"])
+    monkeypatch.setattr(cj, "build_rp_command", lambda *a, **k: _fake_argv(script, str(marker), next(names)))
+    mgr = _make_manager(tmp_path)
+    runner = _SerialRunner("test")
+    launch_rp_jobs(mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+                   jobs=[RpJobSpec(db_url="sqlite:///m.sqlite", scenario=s, n_rp=2, period_length=24)
+                         for s in ("first", "second")])
+    mgr.remove_job(_find_job(mgr, "rp:second").job_id)
+    runner.wait(timeout=30)
+    assert marker.read_text(encoding="utf-8").split() == ["first"]

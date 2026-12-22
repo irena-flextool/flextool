@@ -17,6 +17,9 @@ from flextool.run_record import write_stop_request
 #: How long the ``flextool-run`` supervisors of a stopped auxiliary job get to stop their engines and record the
 #: runs as killed, before what is left of the job's processes is killed.
 AUX_STOP_GRACE_S = 10.0
+#: How long the own process of a job that ends cleanly on its stop file (a calibration: it puts the earlier
+#: calibration back) gets after its supervisors stopped, before it is killed.
+AUX_RESTORE_GRACE_S = 20.0
 
 
 def _is_run_supervisor(process: psutil.Process) -> bool:
@@ -42,6 +45,7 @@ def _kill_quietly(process: psutil.Process) -> None:
 
 def stop_aux_tree(
     proc: subprocess.Popen, stop_file: Path, reason: str, *, grace_s: float = AUX_STOP_GRACE_S,
+    own_grace_s: float | None = None,
 ) -> None:
     """Stop an auxiliary job (a calibration, a representative-period iteration) so that each engine run under it
     is recorded as ``killed`` with *reason*.
@@ -52,6 +56,10 @@ def stop_aux_tree(
     processes an engine started, so its pipe closes at once), each supervisor gets *grace_s* to kill its engine
     and finish the record, and then whatever is left is killed.  The folder of *stop_file* (the job's own,
     from ``tempfile.mkdtemp``) is removed at the end.  Blocking: run it in its own thread.
+
+    With *own_grace_s* the job's own process reads *stop_file* itself and ends cleanly on it (a calibration ends
+    through its restore, so the database keeps the latest calibration that finished): it is not killed with the
+    rest, but given *own_grace_s* after its supervisors stopped, and killed only if it is still running then.
     """
     try:
         write_stop_request(stop_file, reason)
@@ -83,10 +91,11 @@ def stop_aux_tree(
                 return depth
         return 0
 
-    try:
-        proc.kill()
-    except OSError:
-        pass
+    if own_grace_s is None:
+        try:
+            proc.kill()
+        except OSError:
+            pass
     for process in snapshot:
         if process.pid in supervisor_pids:
             continue
@@ -98,6 +107,15 @@ def stop_aux_tree(
         if alive:
             logger.warning("%d flextool-run supervisor(s) did not stop within %.0f s; their run records stay as "
                            "they are.", len(alive), grace_s)
+    if own_grace_s is not None:
+        try:
+            proc.wait(timeout=own_grace_s)
+        except subprocess.TimeoutExpired:
+            logger.warning("A stopped job did not end within %.0f s of its stop; killing it.", own_grace_s)
+            try:
+                proc.kill()
+            except OSError:
+                pass
     for process in snapshot:
         _kill_quietly(process)
     shutil.rmtree(stop_file.parent, ignore_errors=True)
