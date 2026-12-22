@@ -171,6 +171,16 @@ class InputSourceManager:
             return (self.project_path / source.external_rel_path).resolve()
         return self.input_dir / source.name
 
+    def database_paths(self) -> list[Path]:
+        """The database each input source of the project is read from: a sqlite file itself, a workbook its
+        intermediate database (``project_paths.intermediate_db``, which may not exist yet)."""
+        paths = []
+        for source in self.scan_input_sources():
+            path = self.resolve_path(source)
+            is_workbook = source.name.lower().endswith((".xlsx", ".xls", ".ods"))
+            paths.append(project_paths.intermediate_db(self.project_path, path) if is_workbook else path)
+        return paths
+
     def add_external_ref(self, filepath: Path) -> tuple[str, str]:
         """Register an external file as an input source.
 

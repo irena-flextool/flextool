@@ -52,25 +52,21 @@ class _PickerDiscovery:
 
     def _merge_scenarios_from_folders(self) -> None:
         """Add newly discovered scenario folder names to the working
-        ``scenarios`` section with a default palette color (add-only — never
-        prunes, never overwrites an existing/edited color).  Called on open so
+        ``scenarios`` section, each with the first tab10 color unused in it
+        (add-only — never prunes, never overwrites an existing/edited color).  Called on open so
         the always-shown scenarios tab is immediately useful.
         """
         names = self._discover_scenario_names()
         if not names:
             return
         from flextool.scenario_comparison.config_builder import (
-            assign_palette_colors,
+            add_names_with_unused_colors,
         )
 
         scenarios = self._data.get("scenarios")
         scenarios = scenarios if isinstance(scenarios, dict) else {}
-        new_names = [n for n in names if n not in scenarios]
-        if not new_names:
-            return
-        for name, color in assign_palette_colors(new_names).items():
-            scenarios[name] = color
-        self._data["scenarios"] = scenarios
+        if add_names_with_unused_colors(scenarios, names, use_tab10=True):
+            self._data["scenarios"] = scenarios
 
     def _merge_categories_from_default(self) -> None:
         """Add every category section of :data:`_CATEGORY_SECTIONS` that the
@@ -308,8 +304,8 @@ class _PickerDiscovery:
         (:meth:`_discover_all_entities`).  **Add-only**: newly discovered
         names (per class) are appended, ORDERED among themselves by std dev
         (:meth:`_order_new_names_by_std` — a one-time default matching the
-        dispatch render's stacking order) with a default palette color
-        (:func:`assign_palette_colors`); existing entries — including any
+        dispatch render's stacking order), each with the first palette color
+        unused in its class (:func:`add_names_with_unused_colors`); existing entries — including any
         edited color and the current order — are never touched, and nothing
         is pruned.  Node is not seeded from parquet (file-driven; see
         :meth:`_discover_dispatch_sources`).
@@ -329,7 +325,7 @@ class _PickerDiscovery:
             return
 
         from flextool.scenario_comparison.config_builder import (
-            assign_palette_colors,
+            add_names_with_unused_colors,
         )
 
         entities = self._data.get("entities")
@@ -347,8 +343,7 @@ class _PickerDiscovery:
             )
             if not new_names:
                 continue
-            for name, color in assign_palette_colors(new_names, entity_class=cls).items():
-                section[name] = color
+            add_names_with_unused_colors(section, new_names, entity_class=cls)
             entities[cls] = section
             changed = True
         if changed:

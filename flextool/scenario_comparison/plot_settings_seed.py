@@ -20,8 +20,10 @@ This module provides the single read/modify/write helper used by both seeds:
 
 Add semantics (always): for each entity class / scenario, names not already
 present (case-insensitive) are appended AFTER the existing entries in that
-subsection.  Existing entry ORDER and existing VALUES are never disturbed (a
-user's hand-picked color or order is preserved).
+subsection, each with the first palette color no entry of the subsection has
+(:func:`~flextool.scenario_comparison.config_builder.add_names_with_unused_colors`).
+Existing entry ORDER and existing VALUES are never disturbed (a user's
+hand-picked color or order is preserved).
 
 Prune semantics (opt-in, ``prune_entities``): names whose lowercased form is
 NOT in the supplied full set for that class are removed from ``entities.<class>``.
@@ -86,26 +88,6 @@ def _existing_lc(section: dict) -> set[str]:
     return {str(k).lower() for k in section}
 
 
-def _add_entries(
-    section: dict,
-    wanted: dict[str, str],
-) -> bool:
-    """Append names from *wanted* not already in *section* (case-insensitive).
-
-    Mutates *section* in place; existing entries (order + value) are left
-    untouched.  Returns ``True`` if anything was added.
-    """
-    existing = _existing_lc(section)
-    added = False
-    for name, color in wanted.items():
-        if str(name).lower() in existing:
-            continue
-        section[name] = color
-        existing.add(str(name).lower())
-        added = True
-    return added
-
-
 def _prune_entries(section: dict, keep_lc: set[str]) -> bool:
     """Remove keys of *section* whose lowercase is NOT in *keep_lc*.
 
@@ -119,22 +101,22 @@ def _prune_entries(section: dict, keep_lc: set[str]) -> bool:
 
 def seed_colors_into_plot_settings(
     path: Path,
-    entity_colors: dict[str, dict[str, str]],
-    scenario_colors: dict[str, str],
+    entity_names: dict[str, list[str]],
+    scenario_names: list[str],
     prune_entities: dict[str, set[str]] | None = None,
 ) -> bool:
     """Structurally add (and optionally prune) colors in ``plot_settings.yaml``.
 
-    *entity_colors* maps entity class (``nodeGroup`` / ``flowGroup`` /
-    ``unit`` / ``connection`` / ``node``) to an ordered ``{name -> color}``
-    mapping (unknown classes are ignored); *scenario_colors* is
-    the ``{name -> color}`` mapping for the ``scenarios`` section.  Color
-    values are written verbatim (``"#RRGGBB"`` strings, matplotlib color
-    names, or ``{color, neg_color}`` dicts — whatever the caller supplies).
+    *entity_names* maps entity class (``nodeGroup`` / ``flowGroup`` /
+    ``unit`` / ``connection`` / ``node`` / ``storage``) to the names to add, in
+    order (unknown classes are ignored); *scenario_names* are the names for the
+    ``scenarios`` section.
 
     ADD: names not already present (active key, case-insensitively) in their
-    target (sub)section are appended AFTER the existing entries.  Existing
-    entries — their order and their values — are never overwritten.
+    target (sub)section are appended AFTER the existing entries, each with the
+    first color of the section's palette that no entry has (tab10 for the
+    scenarios; :func:`~flextool.scenario_comparison.config_builder.add_names_with_unused_colors`).
+    Existing entries — their order and their values — are never overwritten.
 
     PRUNE (only when *prune_entities* is given): for each class present in
     *prune_entities*, entity names in ``entities.<class>`` whose lowercased
@@ -152,6 +134,8 @@ def seed_colors_into_plot_settings(
     added or pruned (the no-op / idempotent case — the file is left untouched
     on disk so a still-commented fresh copy keeps its comments).
     """
+    from flextool.scenario_comparison.config_builder import add_names_with_unused_colors
+
     path = Path(path)
     data = _load_mapping(path)
 
@@ -164,7 +148,7 @@ def seed_colors_into_plot_settings(
         entities = {}
 
     for cls in _ENTITY_CLASSES:
-        wanted = entity_colors.get(cls) or {}
+        wanted = entity_names.get(cls) or []
         do_prune = prune_entities is not None and cls in prune_entities
         if not wanted and not do_prune:
             continue
@@ -174,7 +158,7 @@ def seed_colors_into_plot_settings(
             class_map = {}
 
         changed_here = False
-        if wanted and _add_entries(class_map, wanted):
+        if wanted and add_names_with_unused_colors(class_map, wanted, entity_class=cls):
             changed_here = True
         if do_prune and _prune_entries(class_map, prune_entities[cls]):
             changed_here = True
@@ -190,11 +174,11 @@ def seed_colors_into_plot_settings(
         data["entities"] = entities
 
     # --- Scenarios: add only -------------------------------------------------
-    if scenario_colors:
+    if scenario_names:
         scenarios = data.get("scenarios")
         if not isinstance(scenarios, dict):
             scenarios = {}
-        if _add_entries(scenarios, scenario_colors):
+        if add_names_with_unused_colors(scenarios, scenario_names, use_tab10=True):
             data["scenarios"] = scenarios
             modified = True
 

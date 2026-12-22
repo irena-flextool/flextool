@@ -16,10 +16,7 @@ from flextool.process_outputs._output_settings import _parse_rename_entry, check
 from flextool.process_outputs._sheet_names import excel_sheet_name
 from flextool.process_outputs._excel_writer import reserved_sheet_names, write_excel_with_metadata
 
-from flextool.scenario_comparison.config_builder import (
-    assign_palette_colors,
-    discover_dispatch_entities,
-)
+from flextool.scenario_comparison.config_builder import discover_dispatch_entities
 from flextool.scenario_comparison.data_models import DispatchMappings
 from flextool.scenario_comparison.db_reader import (
     comparison_members,
@@ -53,9 +50,9 @@ def _seed_dispatch_colors_into_plot_settings(
 
     Relocates ``config_builder``'s color-seeding intent from ``config.yaml``
     to the project ``plot_settings.yaml``: discover the run's group / unit /
-    connection / scenario names, assign each a default palette color, and
-    splice the genuinely-new ones into the project settings file without
-    disturbing existing content.
+    connection / scenario names and splice the genuinely-new ones into the
+    project settings file, each with the first palette color unused in its
+    section, without disturbing existing content.
 
     When *color_path* is the bundled fallback (the project has no own
     ``plot_settings.yaml`` yet), seed the project copy first via
@@ -73,15 +70,9 @@ def _seed_dispatch_colors_into_plot_settings(
 
     try:
         discovered = discover_dispatch_entities(mappings, dispatch_scenarios)
-        entity_colors: dict[str, dict[str, str]] = {}
-        for cls in ("nodeGroup", "flowGroup", "unit", "connection"):
-            names = discovered.get(cls) or []
-            if names:
-                entity_colors[cls] = assign_palette_colors(names, entity_class=cls)
-        scenario_colors = assign_palette_colors(
-            discovered.get("scenarios") or [], use_tab10=True
-        )
-        if not any(entity_colors.values()) and not scenario_colors:
+        entity_names = {cls: discovered.get(cls) or [] for cls in ("nodeGroup", "flowGroup", "unit", "connection")}
+        scenario_names = discovered.get("scenarios") or []
+        if not any(entity_names.values()) and not scenario_names:
             return
 
         # Resolve to the project's own file; if the resolver handed back the
@@ -92,9 +83,7 @@ def _seed_dispatch_colors_into_plot_settings(
             from flextool.gui.project_utils import seed_plot_settings
             target = seed_plot_settings(project_path)
 
-        changed = seed_colors_into_plot_settings(
-            target, entity_colors, scenario_colors
-        )
+        changed = seed_colors_into_plot_settings(target, entity_names, scenario_names)
         if changed:
             # The settings file changed on disk — drop the mtime-keyed cache
             # so downstream readers in this same process see the new colors.

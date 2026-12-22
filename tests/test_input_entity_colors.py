@@ -413,10 +413,13 @@ def test_seed_storage_defaults_never_equal_connection_defaults(tmp_path):
     after = _load(pf)["entities"]
     tab20 = [to_hex(c) for c in colormaps["tab20"].colors]
     tab20b = [to_hex(c) for c in colormaps["tab20b"].colors]
-    # By hand: the names sorted, each class from the start of its palette, cycling after 20.
+    # By hand: the names sorted, each takes the first color of its class's palette that the class has not used,
+    # then the least used (the palette again from its start).  Connections: c00..c19 tab20[0..19], c20..c24
+    # tab20[0..4].  Storages: s00 keeps the user's color (not in tab20b), so s01..s20 take tab20b[0..19] and
+    # s21..s24 tab20b[0..3].
     assert after["connection"] == {name: tab20[i % 20] for i, name in enumerate(connections)}
     assert after["storage"]["s00"] == "#1f77b4"
     assert {k: v for k, v in after["storage"].items() if k != "s00"} == {
-        name: tab20b[i % 20] for i, name in enumerate(storages) if name != "s00"
+        name: tab20b[(i - 1) % 20] for i, name in enumerate(storages) if name != "s00"
     }
     assert not set(tab20) & set(tab20b)

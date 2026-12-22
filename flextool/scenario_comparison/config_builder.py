@@ -1,7 +1,7 @@
 """Discover dispatch entity / scenario names and assign palette colors.
 
 Reads dispatch mappings to enumerate the group / unit / connection / scenario
-names present in a run, and assigns default palette colors.  These feed the
+names present in a run, and gives new names default palette colors.  These feed the
 additive seeding of the project ``plot_settings.yaml`` (the durable colors
 file the renderers read); the legacy ``config.yaml`` system has been removed.
 """
@@ -135,32 +135,56 @@ def discover_dispatch_entities(
 _CLASS_PALETTES: dict[str, str] = {"storage": "tab20b"}
 
 
-def assign_palette_colors(
-    names: list[str],
-    start_index: int = 0,
-    use_tab10: bool = False,
+def palette_colors(entity_class: str | None = None, use_tab10: bool = False) -> list[str]:
+    """The default palette of a section of ``plot_settings.yaml``, as ``'#rrggbb'``: tab10 for the scenarios
+    (*use_tab10*), tab20b for the storages and tab20 for the other entity classes (:data:`_CLASS_PALETTES`)."""
+    name = "tab10" if use_tab10 else _CLASS_PALETTES.get(entity_class or "", "tab20")
+    return [matplotlib.colors.rgb2hex(c) for c in plt.colormaps[name].colors]
+
+
+def _hex(value) -> str | None:
+    """The ``'#rrggbb'`` of a colour entry of ``plot_settings.yaml`` (a colour, or a ``{color, neg_color}``
+    mapping: its ``color``); None when it is not a colour."""
+    if isinstance(value, dict):
+        value = value.get("color")
+    try:
+        return matplotlib.colors.to_hex(value).lower()
+    except (ValueError, TypeError):
+        return None
+
+
+def add_names_with_unused_colors(
+    section: dict,
+    names,
+    *,
     entity_class: str | None = None,
-) -> dict[str, str]:
-    """Assign default palette colors to *names*, in order.
+    use_tab10: bool = False,
+) -> bool:
+    """Append each of *names* that *section* does not hold (case-insensitively) with a default colour; an entry
+    already there, its colour and its place, is never changed.
 
-    Special-token names get their fixed ``DEFAULT_SPECIAL_COLORS`` value;
-    everything else cycles the tab20 (or tab10 for scenarios) matplotlib
-    palette starting at *start_index* so the assigned colors are stable and
-    visually sensible.  The entities of *entity_class* ``storage`` cycle tab20b
-    instead (:data:`_CLASS_PALETTES`).
-
-    Returns an ordered ``{name -> '#RRGGBB'}`` mapping for *names*.
+    A new name takes the first colour of its palette (:func:`palette_colors`) that no entry of the section has, so
+    names added by different comparisons or input sources never share a colour while the palette lasts; after
+    that, the palette colour the section has least often (the first such).  A special dispatch token
+    (``LossOfLoad``, ``internal_losses``, ...) takes its fixed colour.  Returns ``True`` when a name was added.
     """
-    if use_tab10:
-        colors = plt.colormaps["tab10"].colors
-    else:
-        colors = plt.colormaps[_CLASS_PALETTES.get(entity_class or "", "tab20")].colors
-    out: dict[str, str] = {}
-    idx = start_index
+    palette = palette_colors(entity_class, use_tab10)
+    counts = {c: 0 for c in palette}
+    for value in section.values():
+        h = _hex(value)
+        if h in counts:
+            counts[h] += 1
+    existing = {str(k).lower() for k in section}
+    added = False
     for name in names:
-        if name in DEFAULT_SPECIAL_COLORS:
-            out[name] = DEFAULT_SPECIAL_COLORS[name]
+        if str(name).lower() in existing:
             continue
-        out[name] = matplotlib.colors.rgb2hex(colors[idx % len(colors)])
-        idx += 1
-    return out
+        if name in DEFAULT_SPECIAL_COLORS:
+            color = DEFAULT_SPECIAL_COLORS[name]
+        else:
+            color = min(palette, key=lambda c: counts[c])  # the first of the least used: unused while one is left
+            counts[color] += 1
+        section[name] = color
+        existing.add(str(name).lower())
+        added = True
+    return added

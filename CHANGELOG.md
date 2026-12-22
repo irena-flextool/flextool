@@ -412,6 +412,12 @@ a parameter of your own uses stays).
   failed, was stopped or wrote no results, with one line naming the reason, as the window's comparison does, and
   ends with an error when none is left.  Before, it compared the results an earlier run had left in the folder,
   without a word.
+- Default colours in `plot_settings.yaml`: a new scenario, unit, connection, node or group takes the first colour of
+  its palette that no entry of its section has, and an entry already there keeps its colour and place.  Before, the
+  names of each comparison or batch were coloured by their position in it, so scenarios of different comparisons
+  got the same colour for good (`coal_1` and `coal_chp_1` both blue), and running one input source's scenarios
+  deleted the colours you picked for the entities only another input source has.  The colours of entities that no
+  input source of the project has any more are still removed, but only when every source could be read.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
