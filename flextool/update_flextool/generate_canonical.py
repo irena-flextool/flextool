@@ -44,7 +44,6 @@ will pick up recipes one at a time in follow-up commits.
 from __future__ import annotations
 
 import argparse
-import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -53,6 +52,7 @@ import yaml
 
 from flextool.update_flextool.db_migration import migrate_repository_database
 from flextool.update_flextool.export_database import export_database
+from flextool.update_flextool.fixture_schema import report_drift
 
 
 # ``Path(__file__).resolve().parents[1]`` -> ``flextool/`` package root
@@ -180,33 +180,6 @@ def generate_all() -> list[Path]:
     return written
 
 
-def _summarise_diff(committed: Path, regenerated: Path) -> str:
-    """Short top-level-section summary for ``verify``.
-
-    Lists every key whose list length differs (or that's missing on one
-    side).  Value-level drift inside a same-length list is reported as
-    ``length match, value-level drift``.
-    """
-    with open(committed, encoding="utf-8") as f:
-        a = json.load(f)
-    with open(regenerated, encoding="utf-8") as f:
-        b = json.load(f)
-    keys = sorted(set(a) | set(b))
-    lines: list[str] = []
-    for key in keys:
-        av = a.get(key)
-        bv = b.get(key)
-        if av == bv:
-            continue
-        la = len(av) if isinstance(av, list) else "?"
-        lb = len(bv) if isinstance(bv, list) else "?"
-        if la == lb:
-            lines.append(f"  {key}: length match ({la}) — value-level drift")
-        else:
-            lines.append(f"  {key}: committed={la} regenerated={lb}")
-    return "\n".join(lines) if lines else "  (top-level sections match — check whitespace)"
-
-
 def verify_all() -> int:
     """Regenerate every recipe to a temp dir and diff against committed.
 
@@ -225,16 +198,8 @@ def verify_all() -> int:
         with tempfile.TemporaryDirectory() as tmp:
             regenerated = Path(tmp) / f"{name}.json"
             generate_one(name, output_path=regenerated)
-            with open(committed, encoding="utf-8") as f:
-                a = f.read()
-            with open(regenerated, encoding="utf-8") as f:
-                b = f.read()
-            if a == b:
-                print(f"ok: {name}.json")
-            else:
+            if not report_drift(committed, regenerated, f"{name}.json"):
                 mismatches += 1
-                print(f"DRIFT: {name}.json")
-                print(_summarise_diff(committed, regenerated))
     if mismatches:
         print(
             f"\n{mismatches} canonical database(s) out of sync. "

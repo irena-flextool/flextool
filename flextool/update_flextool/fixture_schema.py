@@ -215,6 +215,44 @@ def section_diffs(data: dict, fmt: Format) -> list[str]:
     return _diff_normal(normalise_sections(data, fmt), normalise_sections(schema_sections(fmt), fmt))
 
 
+def drift_summary(committed: Path, regenerated: Path, fmt: Format | None = None) -> str:
+    """A short summary of how two repository JSONs differ, for the ``verify`` commands (no flood of the CI log).
+
+    One line per top-level section that differs: its lengths, or "value-level drift" when they match.  With
+    *fmt* and a committed file that has definitions, also the first 20 schema-section differences from the schema
+    (:func:`section_diffs`)."""
+    with open(committed, encoding="utf-8") as f:
+        a = json.load(f)
+    with open(regenerated, encoding="utf-8") as f:
+        b = json.load(f)
+    lines: list[str] = []
+    for key in sorted(set(a) | set(b)):
+        av, bv = a.get(key), b.get(key)
+        if av == bv:
+            continue
+        la = len(av) if isinstance(av, list) else "?"
+        lb = len(bv) if isinstance(bv, list) else "?"
+        lines.append(f"  {key}: length match ({la}) — value-level drift" if la == lb
+                     else f"  {key}: committed={la} regenerated={lb}")
+    if fmt is not None and "parameter_definitions" in a:
+        diffs = section_diffs(a, fmt)
+        lines += [f"    {line}" for line in diffs[:20]]
+        if len(diffs) > 20:
+            lines.append(f"    ... {len(diffs) - 20} more schema-section differences")
+    return "\n".join(lines) if lines else "  (top-level sections match — check whitespace)"
+
+
+def report_drift(committed: Path, regenerated: Path, name: str, fmt: Format | None = None) -> bool:
+    """Whether the two files have the same text (read as text: a checkout's line endings do not count); prints
+    ``ok: <name>``, or ``DRIFT: <name>`` and :func:`drift_summary`."""
+    if committed.read_text(encoding="utf-8") == regenerated.read_text(encoding="utf-8"):
+        print(f"ok: {name}")
+        return True
+    print(f"DRIFT: {name}")
+    print(drift_summary(committed, regenerated, fmt))
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Sync
 # ---------------------------------------------------------------------------

@@ -39,7 +39,7 @@ from flextool.update_flextool.db_migration import migrate_repository_database
 from flextool.update_flextool.fixture_schema import (
     dump_fixture_json,
     fixture_version,
-    section_diffs,
+    report_drift,
     sync_schema_sections,
 )
 
@@ -153,47 +153,6 @@ def migrate_all(fixtures_dir: Path | None = None) -> None:
         print(f"migrated test fixture: {src.name}")
 
 
-def _summarise_diff(committed: Path, regenerated: Path) -> str:
-    """Return a short human-readable summary of which top-level sections
-    differ between two fixture JSONs, with the schema-section differences.
-
-    Used by ``verify`` to surface drift without flooding the CI log.
-    """
-    with open(committed, encoding="utf-8") as f:
-        a = json.load(f)
-    with open(regenerated, encoding="utf-8") as f:
-        b = json.load(f)
-    keys = sorted(set(a) | set(b))
-    lines = []
-    for key in keys:
-        av = a.get(key)
-        bv = b.get(key)
-        if av == bv:
-            continue
-        la = len(av) if isinstance(av, list) else "?"
-        lb = len(bv) if isinstance(bv, list) else "?"
-        lines.append(f"  {key}: committed={la} regenerated={lb}")
-    if "parameter_definitions" in a:
-        diffs = section_diffs(a, "packed")
-        lines += [f"    {line}" for line in diffs[:20]]
-        if len(diffs) > 20:
-            lines.append(f"    ... {len(diffs) - 20} more schema-section differences")
-    return "\n".join(lines) if lines else "  (no top-level section differs — check value-level)"
-
-
-def _compare(src: Path, regenerated: Path) -> bool:
-    with open(src, encoding="utf-8") as f:
-        committed_text = f.read()
-    with open(regenerated, encoding="utf-8") as f:
-        regenerated_text = f.read()
-    if committed_text == regenerated_text:
-        print(f"ok: {src.name}")
-        return True
-    print(f"DRIFT: {src.name}")
-    print(_summarise_diff(src, regenerated))
-    return False
-
-
 def verify_all(fixtures_dir: Path | None = None) -> int:
     """Verify that every fixture is byte-stable through migrate + schema sync.
 
@@ -210,7 +169,7 @@ def verify_all(fixtures_dir: Path | None = None) -> int:
                 mismatches += 1
                 print(f"DRIFT: {src.name}\n  {exc}")
                 continue
-            if not _compare(src, regenerated):
+            if not report_drift(src, regenerated, src.name, "packed"):
                 mismatches += 1
     if mismatches:
         print(

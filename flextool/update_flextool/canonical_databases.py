@@ -45,7 +45,7 @@ from pathlib import Path
 from flextool._resources import package_data_path
 from flextool.update_flextool.db_migration import migrate_repository_database
 from flextool.update_flextool.export_database import dump_canonical_json, export_database
-from flextool.update_flextool.fixture_schema import sync_schema_sections
+from flextool.update_flextool.fixture_schema import report_drift, sync_schema_sections
 from flextool.update_flextool.initialize_database import initialize_database
 
 
@@ -224,43 +224,6 @@ def migrate_all() -> None:
         print(f"migrated canonical JSON: {db.json_name}")
 
 
-def _summarise_diff(committed: Path, regenerated: Path) -> str:
-    """Return a short human-readable summary of which top-level sections
-    differ between two canonical JSONs.
-
-    Used by ``verify`` to surface drift without flooding the CI log.
-    Mirrors :func:`flextool.update_flextool.test_fixtures._summarise_diff`.
-    """
-    with open(committed, encoding="utf-8") as f:
-        a = json.load(f)
-    with open(regenerated, encoding="utf-8") as f:
-        b = json.load(f)
-    keys = sorted(set(a) | set(b))
-    lines = []
-    for key in keys:
-        av = a.get(key)
-        bv = b.get(key)
-        if av == bv:
-            continue
-        la = len(av) if isinstance(av, list) else "?"
-        lb = len(bv) if isinstance(bv, list) else "?"
-        lines.append(f"  {key}: committed={la} regenerated={lb}")
-    return "\n".join(lines) if lines else "  (no top-level section differs — check value-level)"
-
-
-def _compare(json_abs: Path, regenerated: Path, name: str) -> bool:
-    with open(json_abs, encoding="utf-8") as f:
-        committed_text = f.read()
-    with open(regenerated, encoding="utf-8") as f:
-        regenerated_text = f.read()
-    if committed_text == regenerated_text:
-        print(f"ok: {name}")
-        return True
-    print(f"DRIFT: {name}")
-    print(_summarise_diff(json_abs, regenerated))
-    return False
-
-
 def _report(mismatches: int) -> int:
     if mismatches:
         print(
@@ -295,7 +258,7 @@ def verify_all() -> int:
                 mismatches += 1
                 print(f"DRIFT: {db.json_name}\n  {exc}")
                 continue
-            if not _compare(json_abs, regenerated, db.json_name):
+            if not report_drift(json_abs, regenerated, db.json_name, "decoded"):
                 mismatches += 1
     return _report(mismatches)
 
