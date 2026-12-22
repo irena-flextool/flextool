@@ -22,13 +22,11 @@ on:
       - "docs/**"
       - "mkdocs.yml"
       - ".github/workflows/docs.yml"
-      # The formulation page and the results catalogue are generated from the code (tools/mkdocs_hooks.py).
-      - "flextool/engine/model/**"
-      - "flextool/engine/solve/_benders/**"
-      - "flextool/process_outputs/_output_meta/**"
-      - "flextool/process_outputs/write_spinedb.py"
-      - "flextool/schemas/default_plots.yaml"
-      - "flextool/docs_build/**"
+      # The formulation page, the results catalogue, the parameter catalogue and the warnings page are generated from
+      # the code (tools/mkdocs_hooks.py): the model's headers, the output metadata, the schema, the shape and unit
+      # registries, the warning registry and what those import, which is most of the package, so any change to it
+      # redeploys (tests/docs/test_generated_docs.py checks that these paths cover what the pages import).
+      - "flextool/**"
       - "tools/mkdocs_hooks.py"
   workflow_dispatch:
 

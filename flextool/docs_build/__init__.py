@@ -7,8 +7,9 @@ flextool.docs_build`` and for the assistant's documentation cache (``index.gener
 ``scope.WEB_ONLY_PAGES``).  ``scope`` lists what the documentation ships.
 
 Private names: when the local, git-ignored list ``.private_names`` (``scope.PRIVATE_NAMES_FILE``) exists at the
-repository root, a generated page or a shipped Markdown file that matches one of its lines fails the build
-(:class:`PrivateNameError`); without the file the check is skipped.
+repository root, a generated page or a Markdown page of the Markdown root (mkdocs publishes every page of ``docs/``,
+the developer pages too) that matches one of its lines fails the build (:class:`PrivateNameError`); without the file
+the check is skipped.
 """
 from __future__ import annotations
 
@@ -101,19 +102,16 @@ def check_private_names(pages: dict[str, str], patterns: list[re.Pattern[str]] |
         raise PrivateNameError("Private names in the documentation:\n  " + "\n  ".join(hits))
 
 
-def shipped_markdown(markdown_root: Path) -> dict[str, str]:
-    """The curated Markdown files the documentation ships, ``{relative path: text}`` (missing files skipped)."""
-    out: dict[str, str] = {}
-    for rel in scope.CURATED_DOCS:
-        path = markdown_root / rel
-        if path.exists():
-            out[rel] = path.read_text(encoding="utf-8")
-    return out
+def published_markdown(markdown_root: Path) -> dict[str, str]:
+    """Every Markdown page under *markdown_root*, ``{relative path: text}``: mkdocs publishes all of ``docs/``, not
+    only the curated pages the package ships (``scope.CURATED_DOCS``)."""
+    return {path.relative_to(markdown_root).as_posix(): path.read_text(encoding="utf-8")
+            for path in sorted(markdown_root.rglob("*.md"))}
 
 
 def check_documentation(markdown_root: Path, pages: dict[str, str], private_names: Path | None) -> None:
-    """The private-names check over the generated pages and the shipped Markdown files."""
-    check_private_names({**shipped_markdown(markdown_root), **pages}, load_private_names(private_names))
+    """The private-names check over the generated pages and every Markdown page of the Markdown root."""
+    check_private_names({**published_markdown(markdown_root), **pages}, load_private_names(private_names))
 
 
 # ---------------------------------------------------------------------------

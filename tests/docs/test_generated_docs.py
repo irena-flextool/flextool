@@ -8,6 +8,7 @@ exactly the curated Markdown of the scope into the package, and the sdist and pa
 from __future__ import annotations
 
 import fnmatch
+import json
 import os
 import subprocess
 import tomllib
@@ -88,6 +89,38 @@ def test_private_names_also_check_the_shipped_markdown(tmp_path: Path) -> None:
     names.write_text("Choosing an interface\n", encoding="utf-8")       # a heading of a shipped user page
     with pytest.raises(PrivateNameError, match=r"interface_overview\.md:\d+"):
         write_pages(tmp_path / "out", DOCS, private_names=names)
+
+
+def test_private_names_check_every_published_page(tmp_path: Path) -> None:
+    """mkdocs publishes every page of docs/, the developer pages of docs/dev/ too (dev/testing.md is not in the
+    curated set the package ships)."""
+    assert "dev/testing.md" not in scope.CURATED_DOCS
+    names = tmp_path / "names"
+    names.write_text("multi-layer test pyramid\n", encoding="utf-8")   # dev/testing.md, line 3
+    with pytest.raises(PrivateNameError, match=r"dev/testing\.md:3 "):
+        write_pages(tmp_path / "out", DOCS, private_names=names)
+
+
+def test_the_docs_deploy_runs_on_every_input_of_the_generated_pages() -> None:
+    """The deploy workflow's path filters cover every file the generated pages are built from: the flextool modules
+    rendering them imports (checked in a fresh interpreter) and the Markdown and settings they read."""
+    workflow = yaml.safe_load((REPO / ".github" / "workflows" / "docs.yml").read_text(encoding="utf-8"))
+    on = workflow.get("on", workflow.get(True))
+    filters = on["push"]["paths"]
+    code = ("import sys, json; from pathlib import Path; from flextool.docs_build import render_pages; "
+            "render_pages(Path(sys.argv[1])); "
+            "print(json.dumps(sorted(m.__file__ for m in list(sys.modules.values()) "
+            "if getattr(m, '__file__', None) and m.__name__.startswith('flextool'))))")
+    out = subprocess.run([sys.executable, "-c", code, str(DOCS)], capture_output=True, text=True, encoding="utf-8",
+                         check=True, env={**os.environ, "PYTHONPATH": str(REPO)}, cwd=str(REPO))
+    inputs = [Path(f).resolve().relative_to(REPO).as_posix() for f in json.loads(out.stdout.strip().splitlines()[-1])]
+    inputs += ["docs/results.md", "flextool/schemas/spinedb_schema.json", "flextool/schemas/default_plots.yaml",
+               "mkdocs.yml", "tools/mkdocs_hooks.py"]
+
+    def covered(path: str) -> bool:
+        return any(fnmatch.fnmatch(path, f) or (f.endswith("/**") and path.startswith(f[:-2])) for f in filters)
+    missing = [p for p in inputs if not covered(p)]
+    assert not missing, f"docs.yml paths miss inputs of the generated pages: {missing}"
 
 
 def test_the_private_names_list_of_a_worktree_is_the_main_checkouts(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""Reserves in the stages of a market design (``specs/market_simulation/design.md`` §4 "Reserve", ``m3/spec.md``).
+"""Reserves in the stages of a market design: the reserve awards a planning stage fixes for the later stages.
 
 A planning stage fixes the reserve awards ``v_reserve`` of the units and connections its ``fixes`` ``reserve``
 selects (``solve._fix_ledger``); every later roll of any stage holds them (``p_fix_reserve``, MW, after the lowering

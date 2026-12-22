@@ -129,6 +129,13 @@ def test_brackets_and_lists_expand() -> None:
     ("# ─── EQ. ─── maxFlow,\n# formula\n", "do not end in '─'"),
     ("# ─── EQ. ─── maxFlow{tail} ───\n", "declared placeholder"),
     ("# ─── EQN. ─── maxFlow ───\n", "unknown header kind"),
+    # Near misses of the header rule are errors, not comments: the family would vanish from the page.
+    ("#  ─── EQ. ─── maxFlow ───\n", "not a header"),
+    ("# ─── EQ ─── maxFlow ───\n", "not a header"),
+    ("# ──── EQ. ─── maxFlow ───\n", "not a header"),
+    ("# ─── Eq. ─── maxFlow ───\n", "not a header"),
+    ("# --- EQ. --- maxFlow ---\n", "not a header"),
+    ("    #─── VAR. ─── v_flow ───\n", "not a header"),
 ])
 def test_grammar_errors_name_the_line(snippet: str, message: str) -> None:
     with pytest.raises(HeaderGrammarError, match="snippet.py:1") as err:
@@ -141,7 +148,7 @@ def test_grammar_errors_name_the_line(snippet: str, message: str) -> None:
 
 
 def _sources() -> list[tuple[str, Path]]:
-    return formulation.model_sources() + [("_benders", formulation.BENDERS_FILE)]
+    return formulation.model_sources()
 
 
 def _functions(tree: ast.AST) -> list[ast.FunctionDef]:
@@ -305,8 +312,6 @@ def test_every_objective_step_has_an_obj_header() -> None:
     """Ratchet (c): every `_obj_*` step and every `objective_terms` has an OBJ. header in its body."""
     missing: list[str] = []
     for module, path in _sources():
-        if module == "_benders":
-            continue
         source = path.read_text(encoding="utf-8")
         headers = parse_headers(source, path.name, module)
         for fn in _functions(ast.parse(source)):
@@ -319,12 +324,25 @@ def test_every_objective_step_has_an_obj_header() -> None:
 
 def test_the_formulation_page_renders() -> None:
     """Ratchet (d): the generator runs over the installed code; every module with headers has its section and
-    every header its source line."""
+    every header its source line; every section has an entry; no section title names a local spec path."""
     page = render_page(scope.FORMULATION_PAGE, REPO / "docs")
     assert page.startswith("# Model formulation\n")
     assert f"## {scope.FORMULATION_PREAMBLE_SECTION}\n" in page
-    assert f"## {formulation.BENDERS_TITLE}\n" in page
     for h in formulation.all_headers():
         assert f"`{h.file}:{h.line}`" in page
+    sections = [s for s in page.split("\n## ")[1:] if not s.startswith(scope.FORMULATION_PREAMBLE_SECTION)]
+    empty = [s.splitlines()[0] for s in sections if "\n### " not in s]
+    assert not empty, f"sections without an entry: {empty}"
+    titles = [line for line in page.splitlines() if line.startswith("## ")]
+    assert not [t for t in titles if "specs/" in t or "spec.md" in t]
     order = [m for m in formulation.module_order()]
     assert order[0] == "core" and order.index("_online") < order.index("_non_anticipativity")
+
+
+def test_a_section_title_naming_a_local_spec_is_refused() -> None:
+    """``specs/`` is a local, git-ignored folder: a model module whose docstring's first line names it would put the
+    path into a published section title."""
+    with pytest.raises(ValueError, match="specs/"):
+        formulation.section_title("_x", "Reserves of a market design (``specs/market/design.md`` §4).")
+    assert formulation.section_title("_x", "Reserves of a market design: the stages.") == \
+        "Reserves of a market design"
