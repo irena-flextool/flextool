@@ -84,19 +84,18 @@ def _stale_version(sqlite_abs: Path) -> int | None:
 
     Stale: a data version older than this FlexTool's; a newer one (a newer FlexTool upgraded the file, which this
     FlexTool cannot run); and at the current version, entity classes, definitions or list members other than the
-    schema's with core and its installed extensions (``db_migration.head.schema_differs_ro``: a file left by an earlier build of the release) or a
-    superseded shipped default and description pair (``db_migration.head._head_defaults_stale_ro``, the test the
-    refresh uses).  Read read-only.  A frozen file, or one whose version, schema or marker cannot be read, is never
+    schema's with core and its installed extensions (``db_migration.head.schema_differs_ro``: a file left by an
+    earlier build of the release).  Read read-only.  A frozen file, or one whose version, schema or marker cannot be read, is never
     stale: it is left as it is.
     """
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
-    from flextool.update_flextool.db_migration.head import _head_defaults_stale_ro, schema_differs_ro
+    from flextool.update_flextool.db_migration.head import schema_differs_ro
     from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, read_frozen
 
     version = read_db_version_ro(sqlite_abs)
     if version is None:
         return None
-    if version == FLEXTOOL_DB_VERSION and not (schema_differs_ro(sqlite_abs) or _head_defaults_stale_ro(sqlite_abs)):
+    if version == FLEXTOOL_DB_VERSION and not schema_differs_ro(sqlite_abs):
         return None
     try:
         if read_frozen(sqlite_abs) is not None:

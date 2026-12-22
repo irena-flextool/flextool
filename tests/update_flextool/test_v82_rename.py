@@ -13,33 +13,25 @@ of 1 and a default of its own, 0.25, on ``inflation_offset_operations``.  Throug
   shipped ones, and no shipped description names an old name;
 * nothing else differs from a migration of the same database without those values.
 
-A database migrated to 81 by a development build (a superseded shipped ``payback_time`` description, a v81
-definition missing) reaches the same state.  Each part, the whole step and the refresh of a database at 82 commit
-nothing on a rerun; a version reset to 80 or 55 migrates to the same state.  The step is checked where it ends,
+Each part and the whole step commit nothing on a rerun; a version reset to 80 or 55 migrates to the same state.  The step is checked where it ends,
 ``up_to=82``: from 85 the node storage definitions are ``storage`` ones, and the shipped schema is read under their
 node names (``tests.db_utils.name_at_v85``, a moved text as v85 writes it).  An old definition that is back beside
 the new one (the user added a new name, a template was re-applied, old-named data was imported) gives its values to
 the new name where it has none, the ones it has are kept and printed, and the old definition goes.
-
-The refresh of superseded development texts ("a database at 82 with an earlier build's text gets the current one")
-is, since 85, the 4.7.0 refresh of a database stamped 84 before step 85 (``head._refresh_v84_release``): those tests
-start from the seed at 84 and migrate it to the current version.
 """
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import pytest
 from spinedb_api import Map, import_data, to_database
 from spinedb_api.exception import NothingToCommit
 
 from flextool._resources import package_data_path
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
-from flextool.update_flextool.db_migration import head, runner, v81, v82
+from flextool.update_flextool.db_migration import v82
 from flextool.update_flextool.db_migration import migrate_database
 
-from tests.db_utils import as_written_now, before_v87_text, name_at_v85, name_now
+from tests.db_utils import as_written_now, before_v87_text, name_now
 
 from tests.update_flextool._rerun import v75b_url
 from tests.update_flextool._rerun import patch_migration
@@ -161,8 +153,8 @@ def test_descriptions_are_the_shipped_ones(renamed) -> None:
 
 
 def test_no_shipped_description_names_an_old_name() -> None:
-    """Neither the schema nor a text the v81 refresh writes on a database at 82 names an old parameter."""
-    texts = list(_shipped().values()) + list({**v81._v81_texts(), **v82._v82_texts()}.values())
+    """Neither the schema nor a text v82 writes names an old parameter."""
+    texts = list(_shipped().values()) + list(v82._v82_texts().values())
     for old in OLD:
         assert not [t for t in texts if old in (t or "")], old
 
@@ -177,21 +169,6 @@ def test_changes_nothing_else(renamed) -> None:
     assert after["defs"][own][:4] == clean["defs"][own][:4]
     assert ({k: v for k, v in after["values"].items() if not (k[0] == "model" and k[2] in NEW)}
             == {k: v for k, v in clean["values"].items() if not (k[0] == "model" and k[2] in NEW)})
-
-
-def test_development_v81_database_reaches_the_same_state(tmp_path_factory, renamed) -> None:
-    """A database migrated to 81 by a development build of v81: the superseded shipped ``payback_time`` description
-    on unit and a missing ``node.build_year``.  Migrated to 82 it equals the database above."""
-    url = _seed(tmp_path_factory, "v82_dev81", 81)
-    with open_database_mapping(url) as db:
-        _plant(db)
-        pdef = db.get_item("parameter_definition", entity_class_name="unit", name="payback_time")
-        db.update_parameter_definition(id=pdef["id"], description=v81._v81_superseded()[("unit", "payback_time")][1])
-        db.remove_item("parameter_definition",
-                       db.get_item("parameter_definition", entity_class_name="node", name="build_year")["id"])
-        db.commit_session("a development v81 database")
-    migrate_database(url, up_to=82)
-    assert _state(url) == renamed["after"]
 
 
 def _no_commit(db, step, monkeypatch) -> None:
@@ -302,112 +279,3 @@ def test_empty_old_definition_back_at_82_is_removed(tmp_path_factory, renamed) -
     _set_version(url, 81)
     migrate_database(url, up_to=82)
     assert _state(url) == renamed["after"]
-
-
-def _not_current(path: Path) -> None:
-    """The precondition of a refresh test on a database stamped 84: the database is not left as it is.  At the
-    current version that came from :func:`head._head_defaults_stale_ro` (the superseded texts of the current
-    release, none at 85); at 84 the walk to the current version runs, with :func:`head._refresh_v84_release`, so
-    :func:`runner._current_version_ro`, which the staleness probe fed, is ``None``."""
-    assert runner._current_version_ro(path, None) is None
-
-
-def _payback_texts(db) -> dict[str, str]:
-    """``{class: payback_time description}`` at the current version (node's on ``storage`` from 85)."""
-    return {cls: db.get_item("parameter_definition", entity_class_name=c, name=n)["description"]
-            for cls in ("unit", "connection", "node") for c, n in [name_at_v85((cls, "payback_time"))]}
-
-
-def test_head_refresh_writes_the_v82_text_for_a_superseded_pair(tmp_path_factory) -> None:
-    """A database stamped 84 whose ``payback_time`` still has the description a development build of v82 shipped gets
-    the v82 description (by text alone) on its way to the current version, where it is not stale."""
-    url = _seed(tmp_path_factory, "v82_head_superseded", 84)
-    with open_database_mapping(url) as db:
-        for cls in ("unit", "connection", "node"):
-            pdef = db.get_item("parameter_definition", entity_class_name=cls, name="payback_time")
-            db.update_parameter_definition(id=pdef["id"], description=v82._v82_superseded()[(cls, "payback_time")][1])
-        db.commit_session("a superseded payback_time text")
-    path = Path(url.removeprefix("sqlite:///"))
-    _not_current(path)
-    migrate_database(url)
-    with open_database_mapping(url) as db:
-        texts = _payback_texts(db)
-    for cls, text in texts.items():
-        key = (cls, "payback_time")
-        assert text == as_written_now(key, v82._v82_texts()[key]) == _shipped()[name_at_v85(key)]
-        assert "inflation_rate" not in text
-    assert not head._head_defaults_stale_ro(path)
-    assert runner._current_version_ro(path, None) == FLEXTOOL_DB_VERSION
-
-
-#: The ``discount_offset_operations`` description an earlier development build of v82 shipped (no 0-1 range).
-_DEV_V82_OPERATIONS_TEXT = (
-    "[years] Where in each year operating and fixed costs are weighed by social_discount_rate, counted from the start "
-    "of the year: 0.5 (default) the middle of the year, standing for costs spread over the year. No effect when "
-    "social_discount_rate is 0. Constant.")
-
-
-@pytest.mark.parametrize("edited", [False, True])
-def test_head_refresh_replaces_the_superseded_operations_offset_text(tmp_path_factory, edited) -> None:
-    """A database stamped 84 with the discount_offset_operations description of an earlier development build (and
-    the shipped default 0.5) gets the current one, which gives the 0-1 range; a description the user edited is kept.
-    At the current version it is not stale."""
-    url = _seed(tmp_path_factory, f"v82_ops_text_{edited}", 84)
-    old = _DEV_V82_OPERATIONS_TEXT + (" My note." if edited else "")
-    with open_database_mapping(url) as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
-        db.update_parameter_definition(id=pdef["id"], description=old)
-        db.commit_session("the operations offset text of a development build")
-    path = Path(url.removeprefix("sqlite:///"))
-    # Edited or not, a database at 84 is migrated (the edited text is told apart by the refresh, below).
-    _not_current(path)
-    migrate_database(url)
-    with open_database_mapping(url) as db:
-        pdef = db.get_item("parameter_definition", entity_class_name="model", name="discount_offset_operations")
-        if edited:
-            assert pdef["description"] == old
-        else:
-            assert pdef["description"] == _shipped()[("model", "discount_offset_operations")]
-            assert "between 0 and 1" in pdef["description"]
-    assert not head._head_defaults_stale_ro(path)
-
-
-#: The definitions whose descriptions v82 rewrote for the replacement of reinvest_automatic capacity.
-_REPLACEMENT_TEXTS = ("lifetime_method", "lifetime_technical", "invest_cost", "age_at_model_start",
-                      "net_salvage_value", "end_of_life_method", "payback_time")
-
-
-@pytest.mark.parametrize("edited", [False, True])
-def test_head_refresh_writes_the_replacement_texts(tmp_path_factory, edited) -> None:
-    """A database made by a development build before v82 described the replacement of reinvest_automatic capacity,
-    stamped 84: its descriptions of these definitions are the v81 ones (payback_time the shipped v82 one), with the
-    shipped defaults.  It gets the current ones (a node one as v85 writes it on ``storage``, with the v86 edits); a
-    description the user edited (here unit.lifetime_method) keeps its text apart from the parts v86 replaces.  At the current version it is not stale."""
-    url = _seed(tmp_path_factory, f"v82_replacement_texts_{edited}", 84)
-    old = {key: pair[1] for key, pair in v82._v82_superseded().items() if key[1] in _REPLACEMENT_TEXTS}
-    assert len(old) == 3 * len(_REPLACEMENT_TEXTS)
-    defaults = {key: pair[0] for key, pair in v82._v82_superseded().items() if key in old}
-    with open_database_mapping(url) as db:
-        for (cls, name), text in old.items():
-            pdef = db.get_item("parameter_definition", entity_class_name=cls, name=name)
-            mine = edited and (cls, name) == ("unit", "lifetime_method")
-            fields = {} if defaults[(cls, name)] is None else dict(zip(("default_value", "default_type"),
-                                                                       to_database(defaults[(cls, name)])))
-            db.update_parameter_definition(id=pdef["id"], description=text + (" My note." if mine else ""),
-                                           **fields)
-        db.commit_session("a development build's texts and the shipped defaults")
-    path = Path(url.removeprefix("sqlite:///"))
-    _not_current(path)
-    migrate_database(url)
-    with open_database_mapping(url) as db:
-        for (cls, name), text in old.items():
-            now_cls, now_name = name_now((cls, name))
-            got = db.get_item("parameter_definition", entity_class_name=now_cls, name=now_name)["description"]
-            if edited and (cls, name) == ("unit", "lifetime_method"):
-                # The v82 refresh keeps the edited text; v86 still replaces its parts (reinvest_choice is the
-                # default) and keeps the note.
-                assert got == as_written_now((cls, name), text + " My note.") and got.endswith(" My note.")
-            else:
-                assert (got == as_written_now((cls, name), v82._v82_texts()[(cls, name)])
-                        == _shipped()[(now_cls, now_name)] != as_written_now((cls, name), text))
-    assert not head._head_defaults_stale_ro(path)

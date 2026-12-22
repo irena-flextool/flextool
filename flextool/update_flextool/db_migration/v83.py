@@ -23,7 +23,6 @@ from flextool.update_flextool.db_migration.common import (
     scenario_alternatives,
 )
 from flextool.update_flextool.db_migration.v77 import _merge_marker_lists, _unit_count_vu_text, _v77_set_marker
-from flextool.update_flextool.db_migration.v82 import _v82_definitions_part, _v82_superseded_texts
 
 
 # --- Version 83 part 1: minimum_time_method (C rev 3 §6) --------------------------------------------------------
@@ -619,12 +618,6 @@ def _v83_realization_notices(db) -> None:
 
 # --- Version 83: the batch ---------------------------------------------------------------------------------------
 
-#: The members v83 adds to each value list (parts 1, 2 and 5): what a database at 83 has on the lists it has.
-_V83_NEW_MEMBERS: dict[str, tuple[str, ...]] = {"minimum_time_methods": _V83_MIN_TIME_METHODS,
-                                                "startup_methods": _V83_STARTUP_METHODS,
-                                                "dispatch_realization_methods": (_V83_DETERMINISTIC,)}
-
-
 #: Part 4 of v83 (item 278): the descriptions whose shipped text names an old member or an old set of value shapes,
 #: ``{(class, name): (old, new)}``.  The old texts are what the v25 template has at 82; the new ones name the current
 #: members and the shapes each parameter takes.
@@ -771,19 +764,10 @@ def _v83_superseded_texts() -> dict[tuple[str, str], tuple[str, str]]:
     return {**_v83_startup_texts(), **_v83_dispatch_realization_texts(), **_v83_description_texts()}
 
 
-def _v83_carry_over(db) -> None:
-    """Part 0 of v83: a database migrated to 82 by a development build of v82 gets the v82 definitions it lacks
-    (an existing definition keeps its fields) and the current description in place of a superseded shipped one
-    (:func:`_v82_superseded_texts`, by text alone).  After a full v82 it changes nothing.  Idempotent."""
-    _v82_definitions_part(db, update=False)
-    _replace_text_pairs(db, _v82_superseded_texts())
-
-
 def _migrate_v83_schema_batch(db) -> None:
     """All schema changes of database version 83 (v82 -> v83), in one step.  The parts are numbered by name and
     run in the order below; each is idempotent, and the step commits once at the end.
 
-    0. The v82 carry-over (:func:`_v83_carry_over`).
     1. ``minimum_time_method`` now decides whether a unit's min up/down times apply: the method is written where a
        unit relied on a time alone (results unchanged), with the marker ``minimum_time_method_written``
        (:func:`_v83_minimum_time_method`).
@@ -803,7 +787,6 @@ def _migrate_v83_schema_batch(db) -> None:
     member's text reads as nothing, and a description written on its definition stores it as ``NULL``; it read as
     nothing before too.
     """
-    _v83_carry_over(db)
     _v83_minimum_time_method(db)
     _v83_startup_method(db)
     _v83_dispatch_realization_method(db)

@@ -83,8 +83,7 @@ def test_an_unreadable_file_gives_no_finding(tmp_path: Path) -> None:
 
 
 def _step_blocks() -> dict[int, str]:
-    """``{N: source of step N}``, the helper functions it calls included (four levels deep: step 82 reaches
-    the member appends through ``_v81_refresh`` → ``_v81_value_lists`` → ``_append_list_members``)."""
+    """``{N: source of step N}``, the helper functions it calls included (four levels deep)."""
     parts = re.split(r"elif next_version == (\d+):", inspect.getsource(runner._apply_step))
 
     package = db_migration.__name__
@@ -103,13 +102,15 @@ def _step_blocks() -> dict[int, str]:
 
 def test_touch_and_append_match_the_migration_steps() -> None:
     """Every step whose code imports or looks up list values is in TOUCH (53 binds a list to a definition, the
-    design's survey); every APPEND list is named by its step."""
+    design's survey; 82 of FlexTool 4.6.x - 4.8.0 appended the v81 list members a development build of v81 had
+    left out, a repair since removed: TOUCH records what released code did); every APPEND list is named by its
+    step."""
     marks = ("add_value_list_manual(", "add_new_parameters(", "change_optional_output_type(", '"list_value"',
              "'list_value'", "update_timestructure(")
     blocks = _step_blocks()
     touching = {n for n, text in blocks.items() if any(m in text for m in marks)}
     assert touching - vlh.TOUCH == set()
-    assert vlh.TOUCH - touching - set(range(1, 12)) <= {53}
+    assert vlh.TOUCH - touching - set(range(1, 12)) <= {53, 82}
     for step, lists in vlh.APPEND.items():
         assert "add_value_list_manual(" in blocks[step]
         assert all(f'"{name}"' in blocks[step] for name in lists), step

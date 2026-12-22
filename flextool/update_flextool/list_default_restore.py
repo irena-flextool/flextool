@@ -301,12 +301,17 @@ def has_fingerprint(commits: dict[int, tuple[str, str]]) -> bool:
     return any(c == FINGERPRINT and d >= FINGERPRINT_SINCE for d, c in commits.values())
 
 
+#: The comment of the current-version refresh that ``migrate_database`` of FlexTool 4.8.0 committed on a database
+#: already at the current version.  The refresh is gone, but databases carry such commits: they are FlexTool's own,
+#: not hand edits (:func:`changed_by_hand`).
+REFRESH_COMMIT = ("Refreshed existing / virtual_unitsize descriptions, added the current version's new definitions "
+                  "and replaced its superseded defaults")
+
+
 @functools.cache
 def flextool_commits() -> tuple[str, ...]:
     """The comments of FlexTool's own commits after a version commit: the current-version refresh of
-    ``migrate_database`` and the repair tool's.  (``db_migration`` imports spinedb_api: only the repair tool
-    calls this.)"""
-    from flextool.update_flextool.db_migration import REFRESH_COMMIT
+    ``migrate_database`` (:data:`REFRESH_COMMIT`) and the repair tool's."""
     from flextool.update_flextool.value_list_history import REPAIR_COMMIT
 
     return (REFRESH_COMMIT, REPAIR_COMMIT)

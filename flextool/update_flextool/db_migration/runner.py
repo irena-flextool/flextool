@@ -21,10 +21,6 @@ from flextool.update_flextool.db_migration.common import (
     MigrationCancelled,
     remove_parameters_manual,
 )
-from flextool.update_flextool.db_migration.head import (
-    _head_defaults_stale_ro,
-    _refresh_v84_release,
-)
 from flextool.update_flextool.db_migration.v85 import _migrate_v85_schema_batch
 from flextool.update_flextool.db_migration.v86 import _migrate_v86_schema_batch
 from flextool.update_flextool.db_migration.v87 import _migrate_v87_schema_batch
@@ -102,11 +98,7 @@ from flextool.update_flextool.db_migration.v70_v76 import (
     _migrate_v75,
     _migrate_v76_dispatch_realization_method,
 )
-from flextool.update_flextool.db_migration.v77 import (
-    _migrate_v77_schema_batch,
-    _refresh_unit_count_texts,
-    _SUPERSEDED_UNIT_COUNT_TEXTS,
-)
+from flextool.update_flextool.db_migration.v77 import _migrate_v77_schema_batch
 from flextool.update_flextool.db_migration.v78 import _migrate_v78_unit_prefixes
 from flextool.update_flextool.db_migration.v79 import _migrate_v79_schema_batch
 from flextool.update_flextool.db_migration.v80 import _migrate_v80_schema_batch
@@ -248,10 +240,8 @@ def _current_version_ro(path, up_to: int | None) -> int | None:
 
     Nothing to do means: the current data version (and not below *up_to*), no list default stored as text that
     :func:`~flextool.update_flextool.list_default_repair.repair_list_defaults` repairs (checked first: the later
-    probes parse defaults), a current SpineDB schema revision, no superseded unit-count description
-    (:func:`_refresh_unit_count_texts` would rewrite one) and no superseded shipped default and description pair or
-    description (:func:`_head_defaults_stale_ro`).  Anything that cannot be read gives ``None``: it is decided under
-    the lock.
+    probes parse defaults) and a current SpineDB schema revision.  Anything that cannot be read gives ``None``: it is
+    decided under the lock.
     """
     from flextool.update_flextool.frozen import read_db_version_ro, schema_outdated_ro
     from flextool.update_flextool.list_default_repair import list_defaults_repairable_ro
@@ -259,33 +249,9 @@ def _current_version_ro(path, up_to: int | None) -> int | None:
     version = read_db_version_ro(path)
     if version != FLEXTOOL_DB_VERSION or (up_to is not None and up_to > version):
         return None
-    if (list_defaults_repairable_ro(path) or schema_outdated_ro(path) or _unit_count_texts_stale_ro(path)
-            or _head_defaults_stale_ro(path)):
+    if list_defaults_repairable_ro(path) or schema_outdated_ro(path):
         return None
     return version
-
-
-def _unit_count_texts_stale_ro(path) -> bool:
-    """Whether *path* carries a superseded ``existing`` / ``virtual_unitsize`` description (read-only; ``True`` when
-    it cannot be read)."""
-    import sqlite3
-
-    from flextool.update_flextool.frozen import _connect_ro
-
-    try:
-        con = _connect_ro(path)
-    except sqlite3.Error:
-        return True
-    try:
-        rows = con.execute(
-            "SELECT ec.name, pd.name, pd.description FROM parameter_definition pd "
-            "JOIN entity_class ec ON pd.entity_class_id = ec.id WHERE pd.name IN ('existing', 'virtual_unitsize')"
-        ).fetchall()
-    except sqlite3.Error:
-        return True
-    finally:
-        con.close()
-    return any(desc in _SUPERSEDED_UNIT_COUNT_TEXTS.get((cls, name), ()) for cls, name, desc in rows)
 
 
 def _frozen_check(database_path, allow_frozen: bool):
@@ -337,9 +303,6 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
             print(database_path+ " updated to version "+ str(new_version))
             _commit_step(db,"Updated Flextool data structure to version " + str(new_version))
         else:
-            if int(version) == FLEXTOOL_DB_VERSION:
-                _refresh_unit_count_texts(db)
-                _commit_step(db, REFRESH_COMMIT)
             print(database_path+ " already up-to-date at version "+ str(version))
 
 
@@ -589,7 +552,6 @@ def _apply_step(db, next_version: int) -> None:
     elif next_version == 84:
         _migrate_v84_schema_batch(db)
     elif next_version == 85:
-        _refresh_v84_release(db)
         _migrate_v85_schema_batch(db)
     elif next_version == 86:
         _migrate_v86_schema_batch(db)
@@ -632,12 +594,6 @@ def _stage_version(db, version: int) -> None:
         db.update_item("parameter_definition", id=pdef["id"], default_value=val, default_type=typ)
     else:
         import_data(db, object_parameters=[["model", "version", version, None, VERSION_TEXT]])
-
-
-#: The commit of the current-version refresh (``migrate_database`` on a current database); the repair tool does not
-#: count it as a hand edit (``list_default_restore.changed_by_hand``).
-REFRESH_COMMIT = ("Refreshed existing / virtual_unitsize descriptions, added the current version's new definitions "
-                  "and replaced its superseded defaults")
 
 
 def remove_behaviour_change_markers(db) -> int:

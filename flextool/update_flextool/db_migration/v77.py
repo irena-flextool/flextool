@@ -92,60 +92,6 @@ def _unit_count_vu_text(cls: str) -> str:
         "without it.")
 
 
-# Descriptions FlexTool has shipped for ``existing`` / ``virtual_unitsize`` before the
-# unit-count texts (FlexTool 4.0 - 4.1 schema and the earlier v77 texts).  A database
-# already at v77 has one of these unless the user edited it.
-_SUPERSEDED_UNIT_COUNT_TEXTS: dict[tuple[str, str], tuple[str, ...]] = {
-    ("unit", "existing"): (
-        "[MW] Existing capacity. Constant or Period",
-        "[MW] Existing capacity. Constant or period.",
-        "[MW] Capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("connection", "existing"): (
-        "[MW] Existing capacity. Constant or Period",
-        "[MW] Existing capacity. Constant or period.",
-        "[MW] Capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("node", "existing"): (
-        "[MWh] Existing storage capacity. Constant or Period",
-        "[MWh] Existing storage capacity. Constant or period.",
-        "[MWh] Storage capacity that already exists. With virtual_unitsize, the number of units is existing / "
-        "virtual_unitsize. Constant or period.",
-    ),
-    ("unit", "virtual_unitsize"): (
-        "[MW] Size of a single unit - used for integer investments (lumped investments), minimum loads and "
-        "start-up costs. If not given, assumed from the existing unit capacity.",
-        "[MW] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MW without it.",
-    ),
-    ("connection", "virtual_unitsize"): (
-        "[MW] Size of single connection - used for integer (lumped) investments.",
-        "[MW] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MW without it.",
-    ),
-    ("node", "virtual_unitsize"): (
-        "[MWh] Size of a single storage unit - used for integer investments (lumped investments). If not "
-        "given, assumed from the existing storage capacity.",
-        "[MWh] Size of one unit. Investments, retirements and binary startups move whole units of this size. "
-        "No value: the existing capacity, or 1000 MWh without it.",
-    ),
-}
-
-
-def _refresh_unit_count_texts(db) -> None:
-    """Rewrite superseded ``existing`` / ``virtual_unitsize`` descriptions of a database
-    already at the current version.  Only a description equal to one FlexTool shipped
-    (:data:`_SUPERSEDED_UNIT_COUNT_TEXTS`) is replaced; an edited one is kept.  Idempotent."""
-    for (cls, name), old_texts in _SUPERSEDED_UNIT_COUNT_TEXTS.items():
-        pdef = _pdef_or_none(db, cls, name)
-        if pdef is None or pdef["description"] not in old_texts:
-            continue
-        text = _unit_count_existing_text(cls) if name == "existing" else _unit_count_vu_text(cls)
-        db.update_parameter_definition(id=pdef["id"], description=text)
-
-
 def _v77_texts() -> dict[tuple[str, str], str]:
     """Descriptions written by v77 (owner-reviewed texts, 2026-11-03)."""
     t: dict[tuple[str, str], str] = {}

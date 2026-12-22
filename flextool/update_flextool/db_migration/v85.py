@@ -75,10 +75,6 @@ V85_CLASSES: tuple[tuple, ...] = (
      "negative).", None, True),
 )
 
-#: ``{class: its earlier v85 descriptions}``: a database already at 85 gets the current text.
-V85_FORMER_CLASS_TEXTS: dict[str, tuple[str, ...]] = {
-    "storage__profile": ("A profile limit on the state of a storage.",)}
-
 _UNIT_SIZE_TEXT = (
     "[MWh] Energy capacity of one unit of the storage.\n"
     "- The existing capacity is `number_of_existing_storages` times this.\n"
@@ -274,8 +270,6 @@ def _v85_classes(db) -> None:
     for name, dims, description, icon, by_default in V85_CLASSES:
         existing = db.get_item("entity_class", name=name)
         if existing:
-            if existing["description"] in V85_FORMER_CLASS_TEXTS.get(name, ()):
-                db.update_entity_class(id=existing["id"], description=description)
             continue
         if all(dim == "storage" or db.get_item("entity_class", name=dim) for dim in dims):
             db.add_entity_class(name=name, dimension_name_list=dims, description=description, display_icon=icon,

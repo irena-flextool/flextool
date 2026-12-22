@@ -13,10 +13,9 @@ from flextool.update_flextool.db_migration.head import RERUNNABLE_HEAD_STEP
 from flextool.update_flextool.db_migration.runner import (
     migrate_database,
     migrate_repository_database,
-    REFRESH_COMMIT,
     remove_behaviour_change_markers,
 )
 
 __all__ = ["migrate_database", "migrate_repository_database", "MigrationCancelled", "FlexToolMigrationError",
-           "BEHAVIOUR_CHANGE_MARKER_PREFIX", "ALREADY_APPLIED_PREFIX", "REFRESH_COMMIT", "RERUNNABLE_HEAD_STEP",
+           "BEHAVIOUR_CHANGE_MARKER_PREFIX", "ALREADY_APPLIED_PREFIX", "RERUNNABLE_HEAD_STEP",
            "remove_behaviour_change_markers"]

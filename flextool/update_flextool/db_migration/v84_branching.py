@@ -58,10 +58,10 @@ def _v84_dispatch_realization_texts() -> dict[tuple[str, str], tuple[str, str]]:
         "warning."))}
 
 
-def _v84_definitions_part(db, *, update: bool = True) -> None:
+def _v84_definitions_part(db) -> None:
     """Part 1 of v84: the value list ``invest_solve_branching_methods`` (members appended when missing) and the
     definition ``solve.invest_solve_branching_method`` (default ``operations_only``, group ``solve_advanced``),
-    or (``update``) its fields.  ``update=False`` only adds what is missing.  No value is written.  Idempotent."""
+    or its fields.  No value is written.  Idempotent."""
     if not db.get_item("entity_class", name="solve"):
         return
     if not db.get_item("parameter_value_list", name=_V84_LIST):
@@ -74,8 +74,8 @@ def _v84_definitions_part(db, *, update: bool = True) -> None:
             val, typ = to_database(_V84_METHODS[0])
             db.add_parameter_definition(entity_class_name=cls, name=name, default_value=val, default_type=typ,
                                         **fields)
-        elif update and any((tuple(pdef[k] or ()) if k == "parameter_type_list" else (pdef[k] or "")) != v
-                            for k, v in fields.items()):
+        elif any((tuple(pdef[k] or ()) if k == "parameter_type_list" else (pdef[k] or "")) != v
+                 for k, v in fields.items()):
             db.update_parameter_definition(id=pdef["id"], **fields)
 
 

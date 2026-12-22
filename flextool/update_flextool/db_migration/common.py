@@ -630,8 +630,7 @@ def _append_list_members(db, name: str, members) -> None:
 
 def _replace_superseded_texts(db, superseded: dict[tuple[str, str], str], texts: dict[tuple[str, str], str]) -> None:
     """Replace the description of each definition ``(class, name)`` of *superseded* that is exactly the old shipped
-    text with the text of *texts*, whatever its default (a description-only update; :func:`_replace_superseded_pairs`
-    is for a default and description pair).  A description the user edited is kept.  Idempotent."""
+    text with the text of *texts*, whatever its default (a description-only update).  A description the user edited is kept.  Idempotent."""
     for key, old in superseded.items():
         pdef = _pdef_or_none(db, *key)
         if pdef is not None and (pdef["description"] or "") == old:
@@ -676,32 +675,6 @@ def _apply_text_edits(db, edits: dict[tuple[str, str], tuple[tuple[str, str], ..
         new = edited_text(parts, text)
         if new != text:
             db.update_parameter_definition(id=pdef["id"], description=new)
-
-
-def _pair_is(old: tuple[object, str] | None, default, description: str | None) -> bool:
-    """Whether a parsed default and a description are exactly the shipped pair *old* (``None``: no pair)."""
-    return old is not None and (default, description or "") == old
-
-
-def _replace_superseded_pairs(db, superseded: dict[tuple[str, str], tuple[str | None, str]],
-                              current: dict[tuple[str, str], dict], texts: dict[tuple[str, str], str]) -> None:
-    """Replace each definition that has exactly a *superseded* shipped ``(default, description)`` pair: with the
-    default and description of *current* where the step defines the whole definition, else with the description
-    of *texts* (the default stays).  An edited description or default is kept.  Idempotent."""
-    for (cls, name), old in superseded.items():
-        pdef = _pdef_or_none(db, cls, name)
-        if pdef is None:
-            continue
-        default = (from_database(pdef["default_value"], pdef["default_type"])
-                   if pdef["default_value"] is not None else None)
-        if not _pair_is(old, default, pdef["description"]):
-            continue
-        fields = current.get((cls, name))
-        if fields is None:  # a definition the step does not add: only its description was superseded
-            db.update_parameter_definition(id=pdef["id"], description=texts[(cls, name)])
-        else:
-            db.update_parameter_definition(id=pdef["id"], default_value=fields["default_value"],
-                                           default_type=fields["default_type"], description=fields["description"])
 
 
 # --- unit sizes and counts (v85, the storage flattening tool) -----------------------------------------------------

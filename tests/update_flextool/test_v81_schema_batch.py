@@ -40,14 +40,11 @@ connection and a node), ``salvage_value`` (a constant and a ``period`` map) and 
   invest_no_limit only; not city: retire_no_limit without a lifetime_method).
 
 Nothing else changes, and a rerun commits nothing.  Where a database already has a value under a new name, that
-value is kept (and printed).  A database migrated to 81 by a development build gets the v81 definitions and list
-members it lacks inside step 82 (:func:`db_migration.v81._v81_refresh`); since data version 83 the refresh of a database
-already at the current version no longer covers the v81 entries (``test_v83_schema_batch.py`` tests that refresh).
+value is kept (and printed).
 """
 from __future__ import annotations
 
 import contextlib
-import functools
 import io
 import json
 from pathlib import Path
@@ -349,12 +346,10 @@ def _rerun_changes_nothing(db, step, monkeypatch) -> None:
 @pytest.mark.parametrize("part", ["_v81_value_lists", "_v81_definitions_part", "_v81_move_values",
                                   "_v81_list_member_renames", "_v81_descriptions", "_v81_annuity_marker",
                                   "_v81_end_of_life_marker", "_v81_fixed_cost_marker", "_v81_annuity_timing_marker",
-                                  "_v81_net_salvage_marker", "_migrate_v81_schema_batch", "_v81_refresh"])
+                                  "_v81_net_salvage_marker", "_migrate_v81_schema_batch"])
 def test_rerun_commits_nothing(migrated, part: str, monkeypatch) -> None:
-    """Each part, the whole step and the v81 refresh (with the v81 texts) change nothing on a database at 81."""
+    """Each part and the whole step change nothing on a database at 81."""
     step = getattr(v81, part)
-    if part == "_v81_refresh":
-        step = functools.partial(step, texts={})
     with open_database_mapping(migrated["url"]) as db:
         _rerun_changes_nothing(db, step, monkeypatch)
         assert _defs(db) == migrated["after"]["defs"] and _values(db) == migrated["after"]["values"]
