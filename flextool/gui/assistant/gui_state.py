@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import tkinter as tk
 from collections.abc import Callable
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -68,8 +69,8 @@ def _source_names(main: Any) -> dict[int, str]:
     """Input source number → name, from the available scenarios and the project's source numbers."""
     names: dict[int, str] = {}
     settings = getattr(main, "project_settings", None)
-    for name, number in (getattr(settings, "input_source_numbers", None) or {}).items():
-        names[int(number)] = name
+    for path, number in (getattr(settings, "input_source_numbers", None) or {}).items():
+        names[int(number)] = PurePosixPath(path).name
     manager = getattr(main, "avail_scenario_mgr", None)
     if manager is not None:
         for info in manager.scenarios:
@@ -102,7 +103,7 @@ def _result_ref(main: Any, iid: str) -> ResultRef | None:
     """The result row *iid* with what its run record says (``None`` for a row without its scan record)."""
     from flextool import run_record
     from flextool.assistant.context import ResultRef
-    from flextool.gui.scenario_key import resolve_subdir_for_read
+    from flextool.scenario_key import resolve_subdir_for_read
 
     info = (getattr(main, "_executed_row_info", None) or {}).get(iid)
     if info is None:

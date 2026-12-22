@@ -20,7 +20,7 @@ from flextool.safe_names import describe_name, output_name_problem, require_stri
 from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log, terminal_command
 from flextool.gui.data_models import TIMESTAMP_FORMAT, GlobalSettings, ProjectSettings, ScenarioInfo
-from flextool.gui.scenario_key import choose_output_subdir_for_write
+from flextool.scenario_key import format_subdir
 from flextool.run_record import (
     RUN_LOG_OWNER_ENV,
     ExpectedRun,
@@ -285,13 +285,6 @@ class ExecutionManager(_JobCommands):
     def max_workers(self, value: int) -> None:
         self._max_workers = max(1, value)
 
-    def _resolve_source_path(self, source_name: str) -> Path:
-        """Return the absolute path to a source file, honouring external refs."""
-        rel = self.settings.external_refs.get(source_name)
-        if rel is not None:
-            return (self.project_path / rel).resolve()
-        return self.project_path / "input_sources" / source_name
-
     # ------------------------------------------------------------------
     # Job management
     # ------------------------------------------------------------------
@@ -299,7 +292,6 @@ class ExecutionManager(_JobCommands):
     def add_jobs(self, scenarios: list[ScenarioInfo]) -> list[ExecutionJob]:
         """Add scenarios to the execution queue. Returns the created jobs."""
         new_jobs: list[ExecutionJob] = []
-        ownership_changed = False
         with self._lock:
             for scenario in scenarios:
                 # The name becomes work/, output_parquet/... folder names: never queue one that is not a plain
@@ -311,7 +303,7 @@ class ExecutionManager(_JobCommands):
                 is_xlsx = scenario.source_name.lower().endswith(
                     (".xlsx", ".xls", ".ods")
                 )
-                source_path = self._resolve_source_path(scenario.source_name)
+                source_path = scenario.source_path
                 if is_xlsx:
                     xlsx_path = source_path
                     stem = Path(scenario.source_name).stem
@@ -322,15 +314,7 @@ class ExecutionManager(_JobCommands):
                     xlsx_path = None
                     input_db_url = sqlite_url_string(source_path)
 
-                prev_owners = dict(self.settings.bare_output_owners)
-                output_subdir = choose_output_subdir_for_write(
-                    self.project_path,
-                    self.settings.bare_output_owners,
-                    scenario.source_number,
-                    scenario.name,
-                )
-                if self.settings.bare_output_owners != prev_owners:
-                    ownership_changed = True
+                output_subdir = format_subdir(scenario.source_number, scenario.name)
 
                 job = ExecutionJob(
                     job_id=self._next_id,
@@ -345,16 +329,6 @@ class ExecutionManager(_JobCommands):
                 self._next_id += 1
                 self._jobs.append(job)
                 new_jobs.append(job)
-
-        if ownership_changed:
-            try:
-                from flextool.gui.settings_io import save_project_settings
-                save_project_settings(self.project_path, self.settings)
-            except Exception:
-                logger.warning(
-                    "Could not persist bare_output_owners to settings.yaml",
-                    exc_info=True,
-                )
 
         # Upfront, additive seeding of input-DB entity colors into the
         # project plot_settings.yaml (Stage 5).  This runs ONCE here in the

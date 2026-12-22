@@ -10,7 +10,6 @@ from pathlib import Path
 
 from flextool.project_package._common import (
     AXIS_BOUNDS_NAME,
-    INPUT_DIR,
     RESULTS_DIR,
     RunInfo,
     _folder_bytes,
@@ -20,21 +19,19 @@ from flextool.project_package._common import (
 
 def _source_file_of_run(project_dir: Path, run: str, settings: dict) -> Path | None:
     """The input file in the project (as it would be shipped) that the run *run* was made from."""
-    from flextool.gui.scenario_key import LEGACY_SOURCE_NUMBER, resolve_source_number
+    from flextool.scenario_key import LEGACY_SOURCE_NUMBER, folder_source
 
     owners = {str(k): int(v) for k, v in (settings.get("bare_output_owners") or {}).items()}
-    number, _scenario = resolve_source_number(run, owners)
+    number, _scenario = folder_source(project_dir / RESULTS_DIR / run, owners)
     if number == LEGACY_SOURCE_NUMBER:
         return None
     record = (settings.get("source_registry") or {}).get(str(number)) or {}
     rel = record.get("path") if isinstance(record, dict) else None
     if not rel:
-        names = {v: k for k, v in (settings.get("input_source_numbers") or {}).items()}
-        name = names.get(number)
-        if name is None:
+        paths = {v: k for k, v in (settings.get("input_source_numbers") or {}).items()}
+        rel = paths.get(number)
+        if rel is None:
             return None
-        external = (settings.get("external_refs") or {}).get(name)
-        rel = external or f"{INPUT_DIR}/{name}"
     return (project_dir / rel).resolve()
 
 

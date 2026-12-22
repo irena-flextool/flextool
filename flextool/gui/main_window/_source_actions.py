@@ -781,13 +781,9 @@ class SourceActionsMixin:
                     "Close any program that uses the file and try again.",
                     kind="error",
                 )
-            if source_name in self.project_settings.input_source_numbers:
-                del self.project_settings.input_source_numbers[source_name]
 
         for source_name in external_names:
             self.input_source_mgr.remove_external_ref(source_name)
-            if source_name in self.project_settings.input_source_numbers:
-                del self.project_settings.input_source_numbers[source_name]
 
         save_project_settings(project_path, self.project_settings)
 

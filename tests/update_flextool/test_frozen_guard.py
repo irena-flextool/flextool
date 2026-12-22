@@ -555,7 +555,8 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     _copy(old_schema_db_template, mgr.input_dir, "schema.sqlite")
     (mgr.input_dir / "junk.sqlite").write_bytes(b"not a database" * 100)
     mgr.refresh()
-    scenarios = [ScenarioInfo(name="s", source_number=i, source_name=name) for i, name in
+    scenarios = [ScenarioInfo(name="s", source_number=i, source_name=name, source_path=mgr.input_dir / name)
+                 for i, name in
                  enumerate(("current.sqlite", "old.sqlite", "schema.sqlite", "junk.sqlite", "book.xlsx"), 1)]
     host = SimpleNamespace(input_source_mgr=mgr)
     stale = mw.MainWindow._sqlite_sources_not_current(host, scenarios)

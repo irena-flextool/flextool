@@ -4,6 +4,8 @@ Covers the persistent-identity behaviour that keeps a source's number
 stable across settings loss and surfaces deleted-but-not-empty sources:
 
 * a fresh source gets the lowest free number;
+* numbers are keyed by the source's path: an internal and an external file
+  of the same name keep their own numbers;
 * a source whose ``input_source_numbers`` entry was lost reclaims its
   original number from ``source_registry`` (by path, then name) instead of
   drifting onto a new one and orphaning its own results — the renumbering
@@ -59,7 +61,7 @@ def test_fresh_source_gets_number_one(tmp_path: Path) -> None:
     sources = mgr.refresh()
 
     assert [s.number for s in sources] == [1]
-    assert settings.input_source_numbers == {"examples.sqlite": 1}
+    assert settings.input_source_numbers == {"input_sources/examples.sqlite": 1}
     assert settings.source_registry["1"] == SourceRecord(
         name="examples.sqlite", path="input_sources/examples.sqlite"
     )
@@ -81,7 +83,7 @@ def test_reclaims_original_number_after_settings_loss(tmp_path: Path) -> None:
 
     live = [s for s in sources if not s.retired]
     assert [s.number for s in live] == [1]  # reclaimed, NOT bumped to 2
-    assert settings.input_source_numbers == {"examples.sqlite": 1}
+    assert settings.input_source_numbers == {"input_sources/examples.sqlite": 1}
     assert not [s for s in sources if s.retired]  # no orphan: 1 is live again
 
 
@@ -152,7 +154,7 @@ def test_delete_then_readd_reclaims_number_and_relinks(tmp_path: Path) -> None:
     _add_file(project, "b.sqlite")
     mgr, settings = _mgr(project)
     mgr.refresh()
-    assert settings.input_source_numbers == {"a.sqlite": 1, "b.sqlite": 2}
+    assert settings.input_source_numbers == {"input_sources/a.sqlite": 1, "input_sources/b.sqlite": 2}
 
     # b produced results, then its file is deleted (registry kept).
     _add_results(project, "scen", number=2, count=1)
@@ -268,3 +270,83 @@ def test_reclaim_prefers_path_over_name(tmp_path: Path) -> None:
 
     live = [s for s in sources if not s.retired]
     assert [s.number for s in live] == [5]
+
+
+def _two_same_named_sources(project: Path) -> Path:
+    """``input_sources/model.sqlite`` and the external ``../elsewhere/model.sqlite`` (R05 B1)."""
+    _add_file(project, "model.sqlite")
+    elsewhere = project.parent / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "model.sqlite").write_bytes(b"")
+    return elsewhere / "model.sqlite"
+
+
+def test_same_named_internal_and_external_sources_keep_their_numbers(tmp_path: Path) -> None:
+    """Refresh 1 numbers the internal file 1 and the external 2 (the scan lists internal files first).  Before,
+    the numbers were keyed by the file name: the second refresh wrote ``{"model.sqlite": 2}`` and the third swapped
+    the two (internal 2, external 1).  Keyed by path they stay 1 / 2."""
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    external = _two_same_named_sources(project)
+    mgr, settings = _mgr(project)
+    mgr.add_external_ref(external)
+    for _refresh in range(3):
+        rows = mgr.refresh()
+        assert [(r.name, r.external_rel_path, r.number) for r in rows] == [
+            ("model.sqlite", None, 1), ("model.sqlite", "../elsewhere/model.sqlite", 2)]
+    assert settings.input_source_numbers == {"input_sources/model.sqlite": 1, "../elsewhere/model.sqlite": 2}
+    # Each source's scenarios carry its own file.
+    assert load_project_settings(project).input_source_numbers == settings.input_source_numbers
+
+
+def test_same_named_sources_reclaim_by_path_after_the_numbers_are_lost(tmp_path: Path) -> None:
+    """Only the registry is left: external 1, internal 2 (the reverse of the scan order).  Each reclaims its own
+    number by path."""
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    _two_same_named_sources(project)
+    settings = ProjectSettings()
+    settings.external_refs = {"model.sqlite": "../elsewhere/model.sqlite"}
+    settings.source_registry = {
+        "1": SourceRecord(name="model.sqlite", path="../elsewhere/model.sqlite"),
+        "2": SourceRecord(name="model.sqlite", path="input_sources/model.sqlite"),
+    }
+    mgr = InputSourceManager(project, settings)
+    rows = mgr.refresh()
+    assert [(r.external_rel_path, r.number) for r in rows] == [(None, 2), ("../elsewhere/model.sqlite", 1)]
+
+
+def test_a_name_match_never_takes_the_record_of_another_live_path(tmp_path: Path) -> None:
+    """The external ``model.sqlite`` has record 1 and is live; a new internal ``model.sqlite`` must not take 1 by
+    name.  It gets the lowest free number, 2."""
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    _two_same_named_sources(project)
+    settings = ProjectSettings()
+    settings.external_refs = {"model.sqlite": "../elsewhere/model.sqlite"}
+    settings.source_registry = {"1": SourceRecord(name="model.sqlite", path="../elsewhere/model.sqlite")}
+    mgr = InputSourceManager(project, settings)
+    rows = mgr.refresh()
+    assert [(r.external_rel_path, r.number) for r in rows] == [(None, 2), ("../elsewhere/model.sqlite", 1)]
+
+
+def test_scenarios_carry_their_own_sources_file(tmp_path: Path) -> None:
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    external = _two_same_named_sources(project)
+    mgr, _settings = _mgr(project)
+    mgr.add_external_ref(external)
+    mgr.refresh()
+    for source in mgr._sources:          # the empty files read no scenarios: give each one
+        source.status, source.scenarios = "ok", ["base"]
+    assert [(s.name, s.source_number, s.source_path) for s in mgr.get_all_scenarios()] == [
+        ("base", 1, project / "input_sources" / "model.sqlite"), ("base", 2, external.resolve())]
+
+
+def test_file_name_keys_of_earlier_settings_load_as_paths(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    (project / "settings.yaml").write_text(
+        "input_source_numbers:\n  model.sqlite: 1\n  ext.sqlite: 2\n"
+        "external_refs:\n  ext.sqlite: ../x/ext.sqlite\n", encoding="utf-8")
+    assert load_project_settings(project).input_source_numbers == {
+        "input_sources/model.sqlite": 1, "../x/ext.sqlite": 2}

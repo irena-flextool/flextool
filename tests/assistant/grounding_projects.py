@@ -271,7 +271,7 @@ def _number_sources(project: Path) -> int:
     settings = load_project_settings(project)
     InputSourceManager(project, settings).refresh()
     save_project_settings(project, settings)
-    number = settings.input_source_numbers.get(SOURCE_NAME)
+    number = settings.input_source_numbers.get(f"input_sources/{SOURCE_NAME}")
     if number is None:
         raise GroundingBuildError(f"{SOURCE_NAME} got no source number")
     return int(number)

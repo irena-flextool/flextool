@@ -360,7 +360,16 @@ def _load_settings(project_dir: Path) -> dict:
             data = yaml.safe_load(handle)
     except (OSError, yaml.YAMLError) as exc:
         raise PackageError(f"Unable to read {path}: {exc}") from exc
-    return data if isinstance(data, dict) else {}
+    if not isinstance(data, dict):
+        return {}
+    if isinstance(data.get("input_source_numbers"), dict):
+        # Keyed by the source's path, as the FlexTool window reads them (a file name key of an earlier FlexTool
+        # becomes the path).
+        from flextool.scenario_key import path_keyed_numbers
+
+        data["input_source_numbers"] = path_keyed_numbers(data["input_source_numbers"],
+                                                          data.get("external_refs") or {})
+    return data
 
 
 def pip_line(manifest: Manifest) -> str | None:

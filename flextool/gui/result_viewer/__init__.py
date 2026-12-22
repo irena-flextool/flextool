@@ -441,7 +441,7 @@ class ResultViewer(
         folder on disk is listed.  Results written by a later FlexTool are
         listed after a warning dialog, once per folder in a session.
         """
-        from flextool.gui.scenario_key import resolve_source_number, format_key
+        from flextool.scenario_key import folder_source, format_key
         from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
         parquet_dir = project_paths.parquet_dir(self._project_path)
         if not parquet_dir.is_dir():
@@ -455,7 +455,7 @@ class ResultViewer(
             bare_owners = self._settings.bare_output_owners
             on_disk = [
                 s for s in on_disk
-                if format_key(*resolve_source_number(s, bare_owners)) in checked_keys
+                if format_key(*folder_source(parquet_dir / s, bare_owners)) in checked_keys
             ]
 
         saved_order = list(self._settings.executed_scenario_order)
@@ -588,7 +588,7 @@ class ResultViewer(
         — it derives ``desired`` from the persisted main-window-checked
         list.
         """
-        from flextool.gui.scenario_key import (
+        from flextool.scenario_key import (
             parse_key, resolve_subdir_for_read,
         )
         bare_owners = self._settings.bare_output_owners

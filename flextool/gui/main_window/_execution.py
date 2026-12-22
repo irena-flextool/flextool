@@ -370,24 +370,24 @@ class ExecutionMixin:
         def _resolve_db_url(scenario: Any) -> str:
             # Mirrors ExecutionManager.add_jobs: xlsx sources run against the
             # regenerated intermediate sqlite, sqlite sources against the
-            # resolved source path (honouring external refs).
-            source_path = mgr._resolve_source_path(scenario.source_name)
+            # source's own file.
             if scenario.is_xlsx:
                 stem = Path(scenario.source_name).stem
                 return sqlite_url_string(
                     project_path / "intermediate" / f"{stem}.sqlite"
                 )
-            return sqlite_url_string(source_path)
+            return sqlite_url_string(scenario.source_path)
 
         # The dialog reads only ``name``, ``is_xlsx`` and ``source_number`` (the
-        # calibration's check of the bare result folder) off each scenario, and
-        # ``resolve_db_url`` reads ``source_name``; wrap each ScenarioInfo so it
-        # exposes exactly those.
+        # calibration's result folder ``<name>_<source_number>``) off each
+        # scenario, and ``resolve_db_url`` reads ``source_name`` and
+        # ``source_path``; wrap each ScenarioInfo so it exposes exactly those.
         scenarios = [
             SimpleNamespace(
                 name=info.name,
                 is_xlsx=_is_xlsx(info.source_name),
                 source_name=info.source_name,
+                source_path=info.source_path,
                 source_number=info.source_number,
             )
             for info in checked

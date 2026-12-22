@@ -220,6 +220,9 @@ flextool/                          The installed Python package
 │                                    canonical-database JSONs, the axis
 │                                    contract (flextool_axis_contract.json).
 ├── run_options.py                 Option resolver + env-variable registry.
+├── scenario_key.py                The identity of a result folder (<scenario>_<source
+│                                    number>, read with its run record) and of an
+│                                    input source (its project-relative path).
 └── lean_parquet.py                Tiny parquet loader used by the GUI
                                      ResultViewer.
 
@@ -664,7 +667,7 @@ plot_cache.py                    Plot cache.
 plot_config_reader.py            Plot-config YAML parser.
 network_graph.py                 Network-topology figure builder.
 check_tree.py                    CheckTreeController.
-hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / scenario_key.py / config_parser.py
+hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
 dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).

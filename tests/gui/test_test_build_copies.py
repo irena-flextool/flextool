@@ -193,7 +193,7 @@ def test_settings_kept_apart(tmp_path, schema_db_url, active):
     before = _fingerprint(project / "settings.yaml")
 
     settings = load_project_settings(project)
-    assert settings.input_source_numbers == {"a.sqlite": 7}
+    assert settings.input_source_numbers == {"input_sources/a.sqlite": 7}   # a file-name key loads as its path
     InputSourceManager(project, settings).refresh()
     save_project_settings(project, settings)
 

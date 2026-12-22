@@ -15,7 +15,6 @@ from pathlib import Path
 
 from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
 from flextool.gui.project_utils import get_projects_dir
-from flextool.gui.settings_io import save_project_settings
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
@@ -583,8 +582,7 @@ class ConversionMixin:
                 final_path = target_path
 
             mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._conversion_finished,
-                              success, source_name, source_path, final_path)
+            self.post_to_main(self._conversion_finished, success, source_path, final_path)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
@@ -666,7 +664,6 @@ class ConversionMixin:
     def _conversion_finished(
         self,
         success: bool,
-        source_name: str,
         source_path: Path,
         target_path: Path,
     ) -> None:
@@ -681,12 +678,8 @@ class ConversionMixin:
 
         project_path = get_projects_dir() / self.current_project
         converted_dir = project_path / "converted"
-        moved = self._move_to_converted(source_path, converted_dir)
-
-        if moved and source_name in self.project_settings.input_source_numbers:
-            del self.project_settings.input_source_numbers[source_name]
-            save_project_settings(project_path, self.project_settings)
-
+        self._move_to_converted(source_path, converted_dir)
+        # The refresh drops the moved file's number (it is no longer a live source).
         self._refresh_input_sources()
 
     # ── xlsx pre-conversion pipeline (before execution) ──────────
@@ -707,8 +700,7 @@ class ConversionMixin:
             if s.source_name not in seen:
                 seen.add(s.source_name)
                 self.execution_mgr._converted_xlsx.discard(s.source_name)
-                xlsx_path = self.execution_mgr._resolve_source_path(s.source_name)
-                queue.append((s.source_name, xlsx_path))
+                queue.append((s.source_name, s.source_path))
 
         self._xlsx_pending_scenarios = list(scenarios)
 

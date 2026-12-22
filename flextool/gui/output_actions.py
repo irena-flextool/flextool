@@ -16,7 +16,7 @@ from flextool.gui.config_parser import parse_plot_configs
 from flextool.gui.data_models import PlotSettings, ProjectSettings
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
-from flextool.gui.scenario_key import resolve_subdir_for_read
+from flextool.scenario_key import resolve_subdir_for_read
 from flextool.gui.scenario_lists import folder_results_usable, scenario_workbooks
 from flextool.safe_names import output_name_problem
 

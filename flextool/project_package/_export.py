@@ -92,12 +92,13 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
                        left_out: list[str] | None = None) -> dict:
     """*settings* without the machine-specific keys; bundled external sources point at ``input_sources/``,
     under their own source numbers.  The registry path of an external source left out of the package is blanked
-    (it named a place on the sender's computer); its name and number stay, so its runs keep their source."""
+    and its ``input_source_numbers`` entry (keyed by that path) dropped: the path named a place on the sender's
+    computer.  Its name and number stay in the registry, so its runs keep their source."""
     out = {k: v for k, v in settings.items() if k not in DROPPED_SETTINGS}
     left_rels = {external[name] for name in (left_out or []) if name in external}
     if not bundled and not left_rels:
         return out
-    numbers = dict(out.get("input_source_numbers") or {})
+    numbers = {k: v for k, v in (out.get("input_source_numbers") or {}).items() if k not in left_rels}
     registry = {k: dict(v) if isinstance(v, dict) else v for k, v in (out.get("source_registry") or {}).items()}
     for record in registry.values():
         if isinstance(record, dict) and record.get("path") in left_rels:
@@ -105,10 +106,10 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
     checked = list(out.get("checked_input_sources") or [])
     for old, new in bundled.items():
         rel = external[old]
-        if old in numbers and new != old:
-            numbers[new] = numbers.pop(old)
-        number = numbers.get(new)
         new_rel = f"{INPUT_DIR}/{new}"
+        if rel in numbers:
+            numbers[new_rel] = numbers.pop(rel)
+        number = numbers.get(new_rel)
         for key, record in registry.items():
             if isinstance(record, dict) and (record.get("path") == rel or (
                     number is not None and key == str(number))):

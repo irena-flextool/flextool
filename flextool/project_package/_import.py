@@ -236,8 +236,9 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
 
     A package made by :func:`export_project` has no ``external_refs`` (they name files on the sender's computer),
     but a package made by hand could point a source at any file on this computer, which a run would then migrate
-    and the assistant read.  Dropped: every ``external_refs`` entry whose path leaves the project, and the path
-    (not the name or number) of every ``source_registry`` record outside the project.
+    and the assistant read.  Dropped: every ``external_refs`` entry whose path leaves the project, the path
+    (not the name or number) of every ``source_registry`` record outside the project, and every
+    ``input_source_numbers`` entry keyed by such a path (the numbers are keyed by the source's path).
     """
     path = project_dir / SETTINGS_FILE
     if not path.is_file():
@@ -265,7 +266,12 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
                 name = str(record.get("name") or "")
                 if name and name not in dropped:
                     dropped.append(name)
-    if not dropped:
+    numbers = data.get("input_source_numbers")
+    outside_numbers = ([k for k in numbers if _ref_outside(project_dir, str(k))]
+                       if isinstance(numbers, dict) else [])
+    for key in outside_numbers:
+        del numbers[key]
+    if not dropped and not outside_numbers:
         return []
     gone = set(dropped) - {p.name for p in _files_under(project_dir / INPUT_DIR)}
     if isinstance(data.get("checked_input_sources"), list):

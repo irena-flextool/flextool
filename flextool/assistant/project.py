@@ -3,7 +3,7 @@
 The sources are the spreadsheets and databases in ``input_sources/`` plus the files added from elsewhere
 (``external_refs`` in ``settings.yaml``), as ``gui.input_sources.InputSourceManager.scan_input_sources`` lists
 them.  The number of a source is the one in ``settings.yaml`` (the suffix of its result folders,
-``gui.scenario_key``).  The settings are read, never saved, and the window's ``refresh`` (which saves them) is never
+``scenario_key``).  The settings are read, never saved, and the window's ``refresh`` (which saves them) is never
 called.  A spreadsheet is read through its conversion ``intermediate/<stem>.sqlite``, which FlexTool writes when one
 of its scenarios runs.
 """
@@ -51,6 +51,7 @@ def sources(ctx: AssistantContext) -> list[Source]:
     """Every input source of the project, in the window's order.  A source from outside the project is registered
     with the redaction: its path becomes its file name in every text sent."""
     from flextool.gui.input_sources import InputSourceManager
+    from flextool.scenario_key import source_key
 
     project_settings = settings(ctx)
     manager = InputSourceManager(ctx.project_path, project_settings)
@@ -59,8 +60,8 @@ def sources(ctx: AssistantContext) -> list[Source]:
     out: list[Source] = []
     for info in manager.scan_input_sources():
         path = manager.resolve_path(info)
-        rel = info.external_rel_path or f"input_sources/{info.name}"
-        number = numbers.get(info.name)
+        rel = source_key(info.name, info.external_rel_path)
+        number = numbers.get(rel)
         if number is None:
             number = by_path.get(rel)
         out.append(Source(info.name, int(number) if number is not None else None, info.file_type, path,

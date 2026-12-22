@@ -221,12 +221,12 @@ def _has_record(folder: Path) -> bool:
         return True
 
 
-def _source_of(ctx: AssistantContext, folder: str, settings, sources: list[project.Source]
+def _source_of(ctx: AssistantContext, folder: Path, settings, sources: list[project.Source]
                ) -> tuple[int | None, str | None, str]:
-    """``(source number, source name, scenario name from the folder name)``."""
-    from flextool.gui.scenario_key import LEGACY_SOURCE_NUMBER, resolve_source_number
+    """``(source number, source name, scenario name)`` of the result folder *folder*."""
+    from flextool.scenario_key import LEGACY_SOURCE_NUMBER, folder_source
 
-    number, scenario = resolve_source_number(folder, dict(settings.bare_output_owners))
+    number, scenario = folder_source(folder, dict(settings.bare_output_owners))
     if number == LEGACY_SOURCE_NUMBER:
         return None, None, scenario
     name = next((s.name for s in sources if s.number == number), None)
@@ -327,7 +327,7 @@ def newest_first(found: list[Run]) -> list[Run]:
 def _run(ctx: AssistantContext, folder: Path, settings, sources: list[project.Source],
          installed: str | None) -> Run:
     status = read_status(folder)
-    number, source_name, folder_scenario = _source_of(ctx, folder.name, settings, sources)
+    number, source_name, folder_scenario = _source_of(ctx, folder, settings, sources)
     source = next((s for s in sources if number is not None and s.number == number), None)
     effective = run_record.effective_state(status)
     usable = run_record.results_usable(status)

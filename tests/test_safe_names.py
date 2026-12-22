@@ -129,7 +129,8 @@ def test_the_window_does_not_queue_such_a_name(tmp_path: Path) -> None:
 
     (tmp_path / "input_sources").mkdir()
     mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
-    scenarios = [ScenarioInfo(name=n, source_number=1, source_name="a.sqlite") for n in ("../../x", "base")]
+    scenarios = [ScenarioInfo(name=n, source_number=1, source_name="a.sqlite",
+                              source_path=tmp_path / "input_sources" / "a.sqlite") for n in ("../../x", "base")]
     jobs = mgr.add_jobs(scenarios)
     assert [j.scenario_name for j in jobs] == ["base"]
     assert [j.output_subdir for j in jobs] == ["base_1"]

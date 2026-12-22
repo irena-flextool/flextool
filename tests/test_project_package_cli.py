@@ -80,7 +80,7 @@ def workspace(tmp_path: Path, db_template: Path) -> dict:
     settings = {
         "auto_generate_scen_plots": True,
         "solver_log_level": "verbose",
-        "input_source_numbers": {"model.sqlite": 1, "ext.sqlite": 2},
+        "input_source_numbers": {"input_sources/model.sqlite": 1, "../../data/ext.sqlite": 2},
         "source_registry": {"1": {"name": "model.sqlite", "path": "input_sources/model.sqlite"},
                             "2": {"name": "ext.sqlite", "path": "../../data/ext.sqlite"}},
         "external_refs": {"ext.sqlite": "../../data/ext.sqlite"},
@@ -161,6 +161,8 @@ def test_round_trip_keeps_files_times_numbers_and_frozen(workspace: dict) -> Non
         assert key not in shipped
         original.pop(key)
     original["source_registry"]["2"]["path"] = "input_sources/ext.sqlite"
+    # The bundled external's number is keyed by its path in the package.
+    original["input_source_numbers"] = {"input_sources/model.sqlite": 1, "input_sources/ext.sqlite": 2}
     assert shipped == original
 
     # The bundled external database keeps its source number 2, so the shipped B_2 pairs with a re-run of it.
@@ -441,6 +443,7 @@ def test_disk_space_external_left_out_and_partial_hidden(workspace: dict, monkey
     assert any("ext.sqlite was not in the package" in w for w in report.warnings)
     shipped = yaml.safe_load((report.project_path / "settings.yaml").read_text(encoding="utf-8"))
     assert shipped["source_registry"]["2"] == {"name": "ext.sqlite", "path": ""}   # the sender's layout is gone
+    assert shipped["input_source_numbers"] == {"input_sources/model.sqlite": 1}     # keyed by that path: dropped
 
     from flextool.gui import project_utils
 
@@ -524,7 +527,8 @@ def test_export_leaves_out_a_solver_option_folder_inside_the_project(workspace: 
 def test_import_drops_input_files_outside_the_project(tmp_path: Path) -> None:
     """A hand-made package cannot point an input source at a file elsewhere on this computer."""
     settings = {
-        "input_source_numbers": {"model.sqlite": 1, "far.sqlite": 2, "abs.sqlite": 3, "inside.sqlite": 4},
+        "input_source_numbers": {"input_sources/model.sqlite": 1, "../../secret/far.sqlite": 2,
+                                 "/etc/abs.sqlite": 3, "input_sources/inside.sqlite": 4},
         "source_registry": {"1": {"name": "model.sqlite", "path": "input_sources/model.sqlite"},
                             "2": {"name": "far.sqlite", "path": "../../secret/far.sqlite"},
                             "3": {"name": "abs.sqlite", "path": "/etc/abs.sqlite"}},
@@ -542,7 +546,8 @@ def test_import_drops_input_files_outside_the_project(tmp_path: Path) -> None:
     assert shipped["source_registry"]["2"] == {"name": "far.sqlite", "path": ""}
     assert shipped["source_registry"]["3"] == {"name": "abs.sqlite", "path": ""}
     assert shipped["checked_input_sources"] == ["model.sqlite"]
-    assert shipped["input_source_numbers"] == settings["input_source_numbers"]
+    # Numbers are keyed by the source's path: those of the paths outside the project go with them.
+    assert shipped["input_source_numbers"] == {"input_sources/model.sqlite": 1, "input_sources/inside.sqlite": 4}
     (warning,) = [w for w in report.warnings if "outside the project folder" in w]
     assert "far.sqlite" in warning and "abs.sqlite" in warning and "inside.sqlite" not in warning
 # --- Item 231: the project's own solver_config, file by file ------------------------------------------------------

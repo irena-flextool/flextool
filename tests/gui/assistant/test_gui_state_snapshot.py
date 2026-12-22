@@ -51,10 +51,12 @@ class FakeMain(tk.Toplevel):
         self.input_sources_tree = ttk.Treeview(self, columns=("check", "name", "number", "status"))
         self.available_tree = ttk.Treeview(self, columns=("check", "number", "name"))
         self.executed_tree = ttk.Treeview(self, columns=("check", "number", "name", "view", "time"))
-        self.project_settings = SimpleNamespace(input_source_numbers={"north.sqlite": 1, "south.xlsx": 2},
+        self.project_settings = SimpleNamespace(input_source_numbers={"input_sources/north.sqlite": 1,
+                                                                      "../south.xlsx": 2},
                                                 bare_output_owners={"legacy": 1})
-        self.avail_scenario_mgr = SimpleNamespace(scenarios=[ScenarioInfo("base", 1, "north.sqlite"),
-                                                             ScenarioInfo("wet", 2, "south.xlsx")])
+        self.avail_scenario_mgr = SimpleNamespace(scenarios=[
+            ScenarioInfo("base", 1, "north.sqlite", Path("/p/input_sources/north.sqlite")),
+            ScenarioInfo("wet", 2, "south.xlsx", Path("/south.xlsx"))])
         self._executed_row_info: dict[str, ExecutedScenarioInfo] = {}
         self._result_viewer: FakeViewer | None = None
         sources = self.input_sources_tree

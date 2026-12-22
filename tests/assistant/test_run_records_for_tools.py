@@ -942,7 +942,10 @@ def test_list_sources_gives_a_scenarios_alternatives_highest_first(ctx) -> None:
 
 def test_list_runs_counts_runs_whose_input_changed(tmp_path: Path, tests_db: Path) -> None:
     """The compact listing has no stale_vs_input column, so its header counts those runs."""
-    project = _project_with(tmp_path, tests_db, *((f"r{i}_1", succeed) for i in range(6)))
+    # Six runs of source 1 as the window names their folders: <scenario>_1 (the run record names the scenario).
+    project = make_project(tmp_path, tests_db)
+    for i in range(6):
+        record_run(project, f"r{i}_1", f"r{i}", succeed)
     db = project / "input_sources" / "tests.sqlite"
     later = time.time() + 5
     os.utime(db, (later, later))

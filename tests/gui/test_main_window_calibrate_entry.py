@@ -88,11 +88,7 @@ class _AvailMgr:
 
 
 class _ExecMgr:
-    def __init__(self, source_path: Path) -> None:
-        self._source_path = source_path
-
-    def _resolve_source_path(self, _source_name: str) -> Path:
-        return self._source_path
+    """The execution manager: the handler passes it to the dialog (no method of it is called here)."""
 
 
 def _make_host(tk_root, tmp_path: Path, monkeypatch, checked):
@@ -105,7 +101,7 @@ def _make_host(tk_root, tmp_path: Path, monkeypatch, checked):
     host.avail_scenario_mgr = _AvailMgr(checked)
     host.current_project = "proj"
     host.available_tree = None
-    host.execution_mgr = _ExecMgr(db_file)
+    host.execution_mgr = _ExecMgr()
     host.project_settings = ProjectSettings()
     host._calibrate_dialog = None
     host._ensure_execution_mgr = lambda: None
@@ -118,7 +114,8 @@ def test_handler_builds_dialog_for_checked_scenario(
     tk_root, tmp_path: Path, monkeypatch
 ):
     scen = ScenarioInfo(
-        name=SCENARIO, source_number=1, source_name="mysource.sqlite"
+        name=SCENARIO, source_number=1, source_name="mysource.sqlite",
+        source_path=tmp_path / "mysource.sqlite",
     )
     host = _make_host(tk_root, tmp_path, monkeypatch, [scen])
 
@@ -151,7 +148,7 @@ def test_handler_noops_when_nothing_checked(
 
 def test_handler_marks_xlsx_source(tk_root, tmp_path: Path, monkeypatch):
     scen = ScenarioInfo(
-        name=SCENARIO, source_number=1, source_name="book.xlsx"
+        name=SCENARIO, source_number=1, source_name="book.xlsx", source_path=tmp_path / "book.xlsx"
     )
     host = _make_host(tk_root, tmp_path, monkeypatch, [scen])
 
@@ -170,7 +167,8 @@ def test_handler_marks_xlsx_source(tk_root, tmp_path: Path, monkeypatch):
 
 def test_handler_leaves_out_sources_that_stay_not_current(tk_root, tmp_path: Path, monkeypatch):
     """As a normal run, the dialog first migrates the sources; none left runnable → no dialog."""
-    scen = ScenarioInfo(name=SCENARIO, source_number=1, source_name="mysource.sqlite")
+    scen = ScenarioInfo(name=SCENARIO, source_number=1, source_name="mysource.sqlite",
+                        source_path=tmp_path / "mysource.sqlite")
     host = _make_host(tk_root, tmp_path, monkeypatch, [scen])
     seen: list = []
     host._migrate_sources_before_run = lambda scenarios: seen.append(list(scenarios)) or []

@@ -333,7 +333,7 @@ class TreesMixin:
 
     def _collect_checked_executed_scenarios(self) -> None:
         """Read checked executed scenario keys from the tree into project settings."""
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         checked: list[str] = []
         for item in self.executed_tree.get_children():
             values = self.executed_tree.item(item, "values")

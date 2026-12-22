@@ -110,7 +110,7 @@ class OutputsMixin:
         tree order.  Used to derive the *desired viewer scenarios* set
         passed to :class:`ResultViewer` on cold-open or refresh.
         """
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         bare_owners = self.project_settings.bare_output_owners
         result: list[str] = []
         for item in self.executed_tree.get_children():
@@ -160,7 +160,7 @@ class OutputsMixin:
           external references)
         - .xlsx files use the converted .sqlite from intermediate/
         """
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         db_map: dict[str, Path] = {}
         if self.input_source_mgr is None:
             return db_map
@@ -202,7 +202,7 @@ class OutputsMixin:
             return
 
         # Check per-scenario outputs (keyed by compound key)
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         outputs = self.exec_scenario_mgr.check_outputs(checked_ids)
         checked_keys = [format_key(sn, name) for sn, name in checked_ids]
 
@@ -334,7 +334,7 @@ class OutputsMixin:
     @safe_callback
     def _on_gen_comp_plots(self) -> None:
         """Generate comparison plots for checked executed scenarios."""
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         ids = self._start_output_action("comp_plots")
         if ids and self.output_action_mgr:
             self.project_settings.comp_plots_scenarios = [
@@ -346,7 +346,7 @@ class OutputsMixin:
     @safe_callback
     def _on_gen_comp_excel(self) -> None:
         """Generate comparison Excel for checked executed scenarios."""
-        from flextool.gui.scenario_key import format_key
+        from flextool.scenario_key import format_key
         ids = self._start_output_action("comp_excel")
         if ids and self.output_action_mgr:
             self.project_settings.comp_excel_scenarios = [
@@ -463,7 +463,7 @@ class OutputsMixin:
         ids = self._get_checked_executed_ids()
         if not ids:
             return
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         project_path = get_projects_dir() / self.current_project
         if len(ids) == 1:
             subdir = resolve_subdir_for_read(

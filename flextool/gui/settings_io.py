@@ -7,6 +7,7 @@ from typing import Callable
 import yaml
 
 from flextool import project_paths
+from flextool.scenario_key import path_keyed_numbers
 from flextool.gui.data_models import (
     DEFAULT_FONT_SIZE_PT,
     SOLVER_SETTINGS_REVISION,
@@ -218,9 +219,6 @@ def load_project_settings(
     if isinstance(_c_keep, bool):
         settings.calib_keep_artifacts = _c_keep
 
-    settings.input_source_numbers = data.get(
-        "input_source_numbers", settings.input_source_numbers
-    )
 
     # Per-number source identity. Keys are stringified numbers; values are
     # {name, path} dicts. Tolerate a hand-edited / malformed map by
@@ -240,6 +238,10 @@ def load_project_settings(
         settings.source_registry = registry
 
     settings.external_refs = data.get("external_refs", settings.external_refs)
+    # Keyed by the source's path; a file name key of an earlier FlexTool becomes the path.
+    settings.input_source_numbers = path_keyed_numbers(
+        data.get("input_source_numbers") or {}, settings.external_refs
+    )
     settings.bare_output_owners = data.get(
         "bare_output_owners", settings.bare_output_owners
     )

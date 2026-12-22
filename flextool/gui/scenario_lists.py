@@ -10,9 +10,11 @@ from flextool import project_paths
 from flextool import run_record
 from flextool.gui.data_models import TIMESTAMP_FORMAT, ExecutedScenarioInfo, ProjectSettings, ScenarioInfo
 from flextool.safe_names import require_strictly_inside, result_workbook_name
-from flextool.gui.scenario_key import (
+from flextool.scenario_key import (
+    folder_source,
     format_key,
     parse_key,
+    recorded_scenario,
     release_bare_owner,
     resolve_source_number,
     resolve_subdir_for_read,
@@ -80,7 +82,7 @@ def scenario_workbooks(
     if parquet_root.is_dir():
         for entry in parquet_root.iterdir():
             if (entry.name != subdir and entry.is_dir() and not entry.name.startswith("_")
-                    and resolve_source_number(entry.name, bare_owners)[1] == scenario_name):
+                    and folder_source(entry, bare_owners)[1] == scenario_name):
                 return found
     return found + [old]
 
@@ -285,7 +287,7 @@ class ExecutedScenarioManager:
                 parquet_state = outputs.get("parquet_state") if isinstance(outputs, dict) else None
 
             source_number, scenario_name = resolve_source_number(
-                entry.name, self._bare_owners
+                entry.name, self._bare_owners, recorded_scenario(status)
             )
             info = ExecutedScenarioInfo(
                 name=scenario_name,
@@ -399,9 +401,7 @@ class ExecutedScenarioManager:
             for entry in parquet_root.iterdir():
                 if not entry.is_dir() or entry.name.startswith("_"):
                     continue
-                src, scen_name = resolve_source_number(
-                    entry.name, self._bare_owners
-                )
+                src, scen_name = folder_source(entry, self._bare_owners)
                 on_disk[(src, scen_name)] = entry.name
                 on_disk_by_name.setdefault(scen_name, []).append(entry.name)
 
@@ -654,7 +654,7 @@ def prune_dangling_scenario_state(
         if scen_name in executed_subdirs:
             new_owners[scen_name] = src
             continue
-        from flextool.gui.scenario_key import format_subdir
+        from flextool.scenario_key import format_subdir
         if format_subdir(src, scen_name) in executed_subdirs:
             new_owners[scen_name] = src
             continue

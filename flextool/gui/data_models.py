@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 #: The UI body font size, in points, until the user picks another (UI settings -> UI font size).
 DEFAULT_FONT_SIZE_PT = 9
@@ -176,7 +177,8 @@ class ProjectSettings:
     single_plot_settings: PlotSettings = field(default_factory=PlotSettings)
     comparison_plot_settings: PlotSettings = field(default_factory=PlotSettings)
 
-    # Input source numbers: source name -> number (live sources only).
+    # Input source numbers of the live sources, keyed by the source's project-relative path
+    # (``scenario_key.source_key``: ``input_sources/<file>`` or the external reference's path).
     input_source_numbers: dict[str, int] = field(default_factory=dict)
 
     # Persistent per-number source identity: str(number) -> SourceRecord.
@@ -189,10 +191,9 @@ class ProjectSettings:
     # Files are read in place (not copied into input_sources/).
     external_refs: dict[str, str] = field(default_factory=dict)
 
-    # Bare-name ownership for executed scenario folders.
-    # Maps scenario_name -> source_number. Scenarios in this map write to
-    # ``output_parquet/<name>/`` (no suffix); other sources with the same
-    # scenario name write to ``output_parquet/<name>_<src#>/``.
+    # The source of a bare result folder ``output_parquet/<name>/`` written by a FlexTool version that wrote
+    # bare folders from the window: scenario_name -> source_number.  Read only; new runs write
+    # ``output_parquet/<name>_<src#>/`` (``scenario_key``).
     bare_output_owners: dict[str, int] = field(default_factory=dict)
 
     # Ordered list of scenario names for execution
@@ -303,7 +304,7 @@ class SourceRecord:
     """Persistent identity of an input source, keyed by its source number.
 
     Stored in ``ProjectSettings.source_registry`` as ``str(number) ->
-    SourceRecord``. Unlike ``input_source_numbers`` (a live name→number
+    SourceRecord``. Unlike ``input_source_numbers`` (a live path→number
     index), this record **survives deletion of the underlying file** so
     that:
 
@@ -354,10 +355,12 @@ class InputSourceInfo:
 
 @dataclass
 class ScenarioInfo:
-    """Information about an available scenario."""
+    """Information about an available scenario.  ``source_path`` is the source's file (an external reference
+    resolved), which a run reads: two sources may have the same ``source_name``."""
     name: str
     source_number: int
     source_name: str
+    source_path: Path
 
 
 @dataclass

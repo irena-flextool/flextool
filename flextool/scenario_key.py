@@ -1,0 +1,175 @@
+"""The identity of a result folder and of an input source in a FlexTool project.
+
+A project's results live in ``output_parquet/<folder>/``.  The FlexTool window names the folder of a run
+``<scenario>_<source number>`` (:func:`format_subdir`), so that two input sources with a scenario of the same name
+never share a folder, and the folder name alone says which source it came from.  A run started elsewhere (the
+command line, Spine Toolbox, the calibrator) writes the folder its ``--output-subdir`` names, by default the bare
+scenario name.
+
+Encodings
+---------
+
+* **Folder** (on disk) -- ``<scenario>_<source number>`` (e.g. ``base_2``).
+* **Compound key** (settings lists) -- ``"<source number>|<scenario>"`` (:func:`format_key`); ``|`` cannot appear
+  in a scenario name.
+* **Source key** -- an input source is identified by its project-relative POSIX path (:func:`source_key`:
+  ``input_sources/<file>`` or the external reference's path), never by its file name: an internal and an external
+  file may have the same name.
+
+Reading a folder back
+---------------------
+
+:func:`folder_source` gives ``(source number, scenario)`` of a folder.  The run record (``_run_status.json``) names
+the scenario the run solved, so a folder ``<scenario>_<N>`` is source *N* and a folder named exactly after its
+scenario is a bare folder (:data:`LEGACY_SOURCE_NUMBER`), whatever digits the name ends in: a bare ``base_2030``
+from the command line is scenario ``base_2030``, not ``base`` of source 2030.  A folder without a record (results of
+a FlexTool before run records) is read by its suffix (:func:`parse_subdir`).  Before both, the project's
+``bare_output_owners`` (folders of FlexTool versions that wrote bare folders from the window) names the source of a
+bare folder.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+LEGACY_SOURCE_NUMBER = 0
+
+#: The folder of input sources inside a project (the source key of an internal file starts with it).
+INPUT_SOURCES_DIR = "input_sources"
+
+#: The parameter of a ``scenario`` entity in the Output-info database (``--output-db-url`` of a run) that records
+#: the run's result folder under ``output_parquet/`` (``--output-subdir``; the scenario name by default).
+OUTPUT_SUBDIR_PARAMETER = "output_subdir"
+
+
+def format_subdir(source_number: int, scenario_name: str) -> str:
+    """The result folder of *scenario_name* run from input source *source_number*: ``<scenario>_<N>``."""
+    return f"{scenario_name}_{source_number}"
+
+
+def parse_subdir(subdir: str, recorded_scenario: str | None = None) -> tuple[int, str]:
+    """``(source number, scenario)`` of the folder name *subdir*.
+
+    *recorded_scenario* is the scenario the folder's run record names (:func:`recorded_scenario`).  With it, the
+    folder is source *N* only when it is ``<recorded_scenario>_<N>``; any other folder (the bare scenario name, or
+    a name given with ``--output-subdir``) is ``(LEGACY_SOURCE_NUMBER, subdir)``.  Without it (a folder from before
+    run records), a trailing ``_<digits>`` is read as the source number.
+    """
+    if recorded_scenario is not None:
+        prefix = f"{recorded_scenario}_"
+        suffix = subdir[len(prefix):]
+        if subdir.startswith(prefix) and suffix.isdigit():
+            return int(suffix), recorded_scenario
+        return LEGACY_SOURCE_NUMBER, subdir
+    base, sep, suffix = subdir.rpartition("_")
+    if sep and suffix.isdigit():
+        return int(suffix), base
+    return LEGACY_SOURCE_NUMBER, subdir
+
+
+def format_key(source_number: int, scenario_name: str) -> str:
+    """Return the settings-level compound key."""
+    return f"{source_number}|{scenario_name}"
+
+
+def parse_key(key: str) -> tuple[int, str]:
+    """Split a compound key into ``(source_number, scenario_name)``."""
+    prefix, sep, rest = key.partition("|")
+    if sep and prefix.isdigit():
+        return int(prefix), rest
+    return LEGACY_SOURCE_NUMBER, key
+
+
+# ---------------------------------------------------------------------------
+# Folder -> (source, scenario)
+# ---------------------------------------------------------------------------
+
+def recorded_scenario(status: Mapping | None) -> str | None:
+    """The scenario a run record (``_run_status.json`` as a dict) names, or ``None`` when it names none."""
+    if not isinstance(status, Mapping):
+        return None
+    run_input = status.get("input")
+    if not isinstance(run_input, Mapping):
+        return None
+    scenario = run_input.get("scenario")
+    return scenario if isinstance(scenario, str) and scenario else None
+
+
+def resolve_source_number(
+    subdir: str,
+    bare_output_owners: Mapping[str, int],
+    recorded: str | None = None,
+) -> tuple[int, str]:
+    """``(source number, scenario)`` of the folder *subdir* whose run record names the scenario *recorded*.
+
+    A ``bare_output_owners`` entry for the folder wins (folders of FlexTool versions that wrote bare folders from
+    the window, including a scenario literally named ``foo_1``); otherwise :func:`parse_subdir`.
+    """
+    if subdir in bare_output_owners:
+        return bare_output_owners[subdir], subdir
+    return parse_subdir(subdir, recorded)
+
+
+def folder_source(folder: Path, bare_output_owners: Mapping[str, int]) -> tuple[int, str]:
+    """``(source number, scenario)`` of the result folder *folder*, read with its run record.
+
+    See :func:`resolve_source_number`.  A record that cannot be read counts as none (the folder is then read by
+    its suffix).
+    """
+    from flextool.run_record import read_status_file
+
+    return resolve_source_number(folder.name, bare_output_owners, recorded_scenario(read_status_file(folder)))
+
+
+def resolve_subdir_for_read(
+    bare_output_owners: Mapping[str, int],
+    source_number: int,
+    scenario_name: str,
+) -> str:
+    """The folder that holds *scenario_name* of source *source_number*: the bare folder that
+    ``bare_output_owners`` gives the source, else ``<scenario>_<N>``."""
+    if bare_output_owners.get(scenario_name) == source_number:
+        return scenario_name
+    return format_subdir(source_number, scenario_name)
+
+
+def release_bare_owner(
+    bare_output_owners: dict[str, int],
+    source_number: int,
+    scenario_name: str,
+) -> bool:
+    """Drop the ownership record if *source_number* owns ``scenario_name``.
+
+    Returns True if a record was removed.
+    """
+    if bare_output_owners.get(scenario_name) == source_number:
+        del bare_output_owners[scenario_name]
+        return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Input-source identity
+# ---------------------------------------------------------------------------
+
+def source_key(name: str, external_rel_path: str | None) -> str:
+    """The identity of an input source: its project-relative POSIX path (the external reference's path, else
+    ``input_sources/<name>``)."""
+    return external_rel_path or f"{INPUT_SOURCES_DIR}/{name}"
+
+
+def path_keyed_numbers(numbers: Mapping, external_refs: Mapping) -> dict[str, int]:
+    """``input_source_numbers`` keyed by :func:`source_key`.
+
+    Earlier FlexTool versions keyed the numbers by file name; a key without ``/`` is such a name
+    and becomes the external reference's path when one has that name, else ``input_sources/<name>``.  (An external
+    file in the project folder itself keeps its key: its path is its name.)
+    """
+    out: dict[str, int] = {}
+    for key, number in numbers.items():
+        key = str(key)
+        if "/" not in key:
+            key = source_key(key, external_refs.get(key))
+        out[key] = int(number)
+    return out

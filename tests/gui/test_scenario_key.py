@@ -5,8 +5,10 @@ input sources from colliding on disk while keeping the common case
 prefix-free:
 
 * round-trip of suffix / compound-key encodings (including legacy names)
-* bare-name ownership: first source to run a name "owns" the bare folder;
-  later runs from other sources get ``<name>_<src#>`` suffix
+* legacy bare folders: ``bare_output_owners`` names their source
+* a folder read with its run record: ``<scenario>_<N>`` is source N, the bare
+  scenario name is source 0 whatever digits it ends in (no ghost sources)
+* input sources keyed by path, and the migration of file-name keys
 * :class:`ExecutedScenarioManager` resolves bare folders back to their
   owner source via the ownership map
 * :class:`ExecutionManager` keeps jobs for same-named scenarios from
@@ -24,15 +26,19 @@ from flextool.gui.execution_manager import (
     ExecutionManager,
     JobStatus,
 )
-from flextool.gui.scenario_key import (
-    choose_output_subdir_for_write,
+from flextool import run_record
+from flextool.scenario_key import (
+    folder_source,
     format_key,
     format_subdir,
     parse_key,
     parse_subdir,
+    path_keyed_numbers,
+    recorded_scenario,
     release_bare_owner,
     resolve_source_number,
     resolve_subdir_for_read,
+    source_key,
 )
 from flextool.gui.scenario_lists import ExecutedScenarioManager
 
@@ -101,44 +107,91 @@ class TestOwnershipResolution:
         # overwrites an unclaimed bare folder by accident.
         assert resolve_subdir_for_read({}, 2, "base") == "base_2"
 
-    def test_choose_for_write_always_suffixes_for_unclaimed(self, tmp_path):
-        # New writes always use the source-number suffix so folder names
-        # are self-describing; the owners map is never mutated by writes.
-        owners: dict[str, int] = {}
-        result = choose_output_subdir_for_write(tmp_path, owners, 1, "base")
-        assert result == "base_1"
-        assert owners == {}
-
-    def test_choose_for_write_always_suffixes_even_with_legacy_owner(self, tmp_path):
-        # Even when the legacy owners map records source 1 as bare-owner
-        # of "base", a new write still goes to the suffixed folder. The
-        # legacy bare folder remains on the read side only.
-        owners = {"base": 1}
-        result = choose_output_subdir_for_write(tmp_path, owners, 1, "base")
-        assert result == "base_1"
-        assert owners == {"base": 1}  # owners map is read-only now
-
-    def test_choose_for_write_suffixes_non_owner(self, tmp_path):
-        owners = {"base": 1}
-        result = choose_output_subdir_for_write(tmp_path, owners, 2, "base")
-        assert result == "base_2"
-        assert owners == {"base": 1}
-
-    def test_choose_for_write_existing_suffixed_folder(self, tmp_path):
-        # Always-suffix means we'd reuse the suffixed folder anyway —
-        # the path matches what we'd compute fresh.
-        (tmp_path / "output_parquet" / "base_1").mkdir(parents=True)
-        owners: dict[str, int] = {}
-        result = choose_output_subdir_for_write(tmp_path, owners, 1, "base")
-        assert result == "base_1"
-        assert owners == {}
-
     def test_release_bare_owner_only_releases_when_source_matches(self):
         owners = {"base": 1}
         assert release_bare_owner(owners, 2, "base") is False
         assert owners == {"base": 1}
         assert release_bare_owner(owners, 1, "base") is True
         assert owners == {}
+
+
+# ---------------------------------------------------------------------------
+# A folder read with its run record (no ghost sources)
+# ---------------------------------------------------------------------------
+
+def _record(folder: Path, scenario: str) -> None:
+    """A minimal ``_run_status.json`` naming *scenario* as the run's scenario."""
+    import json
+
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / run_record.RUN_STATUS_FILE).write_text(
+        json.dumps({"state": "succeeded", "input": {"scenario": scenario}}), encoding="utf-8")
+
+
+class TestRecordedScenario:
+    def test_recorded_folder_of_the_window_is_its_source(self):
+        # base_2 written for scenario base → source 2.
+        assert parse_subdir("base_2", "base") == (2, "base")
+        # A scenario whose name ends in digits, run from source 3: base_2030_3.
+        assert parse_subdir("base_2030_3", "base_2030") == (3, "base_2030")
+
+    def test_recorded_bare_folder_is_no_source_whatever_digits_it_ends_in(self):
+        # A command-line run (or a calibration before --output-subdir) of scenario base_2030 → bare folder.
+        assert parse_subdir("base_2030", "base_2030") == (0, "base_2030")
+        # A folder named with --output-subdir is not a source folder either.
+        assert parse_subdir("custom", "base") == (0, "custom")
+        assert parse_subdir("base_x", "base") == (0, "base_x")
+
+    def test_without_a_record_the_suffix_is_read(self):
+        assert parse_subdir("base_2030") == (2030, "base")
+
+    def test_recorded_scenario_of_a_status(self):
+        assert recorded_scenario({"input": {"scenario": "base"}}) == "base"
+        assert recorded_scenario({"state": "unreadable"}) is None
+        assert recorded_scenario(None) is None
+        assert recorded_scenario({"input": {"scenario": None}}) is None
+
+    def test_owners_map_wins_over_the_record(self):
+        assert resolve_source_number("base", {"base": 1}, "base") == (1, "base")
+
+    def test_folder_source_reads_the_run_record(self, tmp_path):
+        _record(tmp_path / "base_2030", "base_2030")
+        _record(tmp_path / "base_2", "base")
+        (tmp_path / "old_3").mkdir()                    # no record: suffix
+        assert folder_source(tmp_path / "base_2030", {}) == (0, "base_2030")
+        assert folder_source(tmp_path / "base_2", {}) == (2, "base")
+        assert folder_source(tmp_path / "old_3", {}) == (3, "old")
+
+    def test_a_bare_recorded_folder_makes_no_ghost_source(self, tmp_path):
+        """R05 B5: ``output_parquet/base_2030/`` of a command-line run next to ``model.sqlite`` (source 1).
+        Before: a retired row "(source 2030)" and number 2030 reserved.  Now: only source 1, nothing reserved."""
+        from flextool.gui.input_sources import InputSourceManager
+
+        (tmp_path / "input_sources").mkdir()
+        (tmp_path / "input_sources" / "model.sqlite").write_bytes(b"")
+        _record(tmp_path / "output_parquet" / "base_2030", "base_2030")
+        mgr = InputSourceManager(tmp_path, ProjectSettings())
+        assert mgr._disk_source_counts() == {}
+        rows = mgr.refresh()
+        assert [(r.name, r.number, r.retired) for r in rows] == [("model.sqlite", 1, False)]
+        executed = ExecutedScenarioManager(tmp_path, ProjectSettings()).scan_executed()
+        assert [(e.source_number, e.name) for e in executed] == [(0, "base_2030")]
+
+
+class TestSourceKey:
+    def test_source_key_is_the_project_relative_path(self):
+        assert source_key("model.sqlite", None) == "input_sources/model.sqlite"
+        assert source_key("model.sqlite", "../elsewhere/model.sqlite") == "../elsewhere/model.sqlite"
+
+    def test_file_name_keys_of_earlier_settings_become_paths(self):
+        numbers = {"model.sqlite": 1, "ext.sqlite": 2, "input_sources/new.xlsx": 3, "root.sqlite": 4}
+        refs = {"ext.sqlite": "../x/ext.sqlite", "root.sqlite": "root.sqlite"}
+        assert path_keyed_numbers(numbers, refs) == {
+            "input_sources/model.sqlite": 1,     # internal file
+            "../x/ext.sqlite": 2,                # the external reference of that name
+            "input_sources/new.xlsx": 3,         # already a path
+            "root.sqlite": 4,                    # external file in the project folder: its path is its name
+        }
 
 
 # ---------------------------------------------------------------------------
@@ -249,7 +302,8 @@ def _make_mgr(project_path: Path) -> ExecutionManager:
 
 
 def _make_scenario(name: str, source_number: int, source_name: str) -> ScenarioInfo:
-    return ScenarioInfo(name=name, source_number=source_number, source_name=source_name)
+    return ScenarioInfo(name=name, source_number=source_number, source_name=source_name,
+                        source_path=Path("/project/input_sources") / source_name)
 
 
 class TestExecutionManagerCompoundIdentity:
@@ -279,6 +333,23 @@ class TestExecutionManagerCompoundIdentity:
             ]
         )
         assert jobs[0].input_db_url != jobs[1].input_db_url
+
+    def test_each_job_reads_its_own_sources_file_of_the_same_name(self, tmp_path):
+        """R05 B1: ``input_sources/model.sqlite`` (source 1) and an external ``model.sqlite`` (source 2).  Each
+        job reads the file of its source; before, both read the external one (it was looked up by name)."""
+        from flextool.sqlite_url import sqlite_url_string
+
+        settings = ProjectSettings()
+        settings.external_refs = {"model.sqlite": "../elsewhere/model.sqlite"}
+        mgr = ExecutionManager(tmp_path, settings)
+        internal = tmp_path / "input_sources" / "model.sqlite"
+        external = (tmp_path / ".." / "elsewhere" / "model.sqlite").resolve()
+        jobs = mgr.add_jobs([
+            ScenarioInfo("base", 1, "model.sqlite", internal),
+            ScenarioInfo("base", 2, "model.sqlite", external),
+        ])
+        assert [(j.output_subdir, j.input_db_url) for j in jobs] == [
+            ("base_1", sqlite_url_string(internal)), ("base_2", sqlite_url_string(external))]
 
     def test_prune_does_not_cross_source(self, tmp_path):
         mgr = _make_mgr(tmp_path)

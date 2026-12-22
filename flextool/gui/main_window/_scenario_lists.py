@@ -74,7 +74,7 @@ class ScenarioListsMixin:
     def _open_run_log(self, item: str) -> None:
         """Show the ``_run.log`` of an executed row's folder in a log window."""
         from flextool.gui.output_log_window import OutputLogWindow
-        from flextool.gui.scenario_key import resolve_subdir_for_read
+        from flextool.scenario_key import resolve_subdir_for_read
         from flextool.run_record import RUN_LOG_FILE, read_log_excerpt
 
         if not self.current_project:
@@ -330,7 +330,7 @@ class ScenarioListsMixin:
 
         # On first load (no items were in tree), restore from saved settings
         if not previously_checked:
-            from flextool.gui.scenario_key import parse_key
+            from flextool.scenario_key import parse_key
             for k in self.project_settings.checked_executed_scenarios:
                 previously_checked.add(parse_key(k))
 

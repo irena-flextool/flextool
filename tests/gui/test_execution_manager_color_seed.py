@@ -49,7 +49,7 @@ def test_add_jobs_seeds_sqlite_source(tmp_path: Path) -> None:
 
     mgr = ExecutionManager(project_path=project, settings=ProjectSettings())
     jobs = mgr.add_jobs([
-        ScenarioInfo(name="base", source_number=1, source_name="in.sqlite"),
+        ScenarioInfo(name="base", source_number=1, source_name="in.sqlite", source_path=db_path),
     ])
     assert len(jobs) == 1
 
@@ -66,7 +66,8 @@ def test_add_jobs_skips_xlsx_intermediate_not_built(tmp_path: Path) -> None:
 
     mgr = ExecutionManager(project_path=project, settings=ProjectSettings())
     jobs = mgr.add_jobs([
-        ScenarioInfo(name="base", source_number=1, source_name="data.xlsx"),
+        ScenarioInfo(name="base", source_number=1, source_name="data.xlsx",
+                     source_path=project / "input_sources" / "data.xlsx"),
     ])
     # Job is still queued (best-effort: skipping the seed never blocks it).
     assert len(jobs) == 1
