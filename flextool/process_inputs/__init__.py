@@ -204,7 +204,10 @@ def read_specification_changelog_version(file_path) -> int | None:
         sheet_names_lower = {s.lower(): s for s in wb.sheet_names}
         if "version" not in sheet_names_lower:
             return None
-        column = wb.parse(sheet_name=sheet_names_lower["version"], header=None, usecols=[0]).iloc[:, 0].tolist()
+        sheet = wb.parse(sheet_name=sheet_names_lower["version"], header=None)
+        if sheet.empty:
+            return None
+        column = sheet.iloc[:, 0].tolist()
     # The changelog starts after its header row (``Version number``; row 3 of the template).
     header = next((i for i, cell in enumerate(column) if str(cell).strip().lower().startswith("version number")),
                   None)

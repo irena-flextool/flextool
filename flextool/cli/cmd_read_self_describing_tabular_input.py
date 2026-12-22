@@ -70,15 +70,18 @@ def main() -> None:
     settle_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions,
                                new_target=args.new_target)
     print(f"Writing to database: {args.target_db_url}")
+    incomplete = None
     try:
         write_sheet_data_to_db(
             sheets, args.target_db_url,
             purge_first=not args.no_purge,
             keep_entities=args.keep_entities,
         )
-    except IncompleteImport as exc:
-        sys.exit(str(exc))
+    except IncompleteImport as exc:     # the rest is written: its markers follow it
+        incomplete = exc
     restore_behaviour_markers(args.target_db_url, read_behaviour_markers(args.xlsx_path))
+    if incomplete is not None:
+        sys.exit(str(incomplete))
     print("Import complete!")
 
 

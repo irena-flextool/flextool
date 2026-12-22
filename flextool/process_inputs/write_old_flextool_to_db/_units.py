@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
-from spinedb_api import DatabaseMapping, Map, SpineDBAPIError
+from spinedb_api import DatabaseMapping, Map
 
 from flextool.process_inputs.read_old_flextool import (
     OldFlexToolData,
@@ -18,6 +18,7 @@ from flextool.process_inputs.write_old_flextool_to_db._report import (
     _Counters,
 )
 from flextool.process_inputs.write_old_flextool_to_db._helpers import (
+    _add_entity_and_activity,
     _add_entity,
     _add_param,
     _add_param_if_set,
@@ -858,27 +859,9 @@ def _write_inflow_units(
 
         # Create the entity but set it inactive — it's not connected to any
         # unit, so having it active would cause infeasibilities/penalties.
-        key = ("node", (node_name,))
-        if key not in entities_added:
-            entities_added.add(key)
-            try:
-                db.add_entity(entity_class_name="node", name=node_name)
-                counters.entities += 1
-            except SpineDBAPIError:
-                pass
-        ea_key = ("node", (node_name,), alt_name)
-        if ea_key not in entity_alts_added:
-            entity_alts_added.add(ea_key)
-            try:
-                db.add_entity_alternative(
-                    entity_class_name="node",
-                    entity_byname=(node_name,),
-                    alternative_name=alt_name,
-                    active=False,
-                )
-                counters.entity_alternatives += 1
-            except SpineDBAPIError:
-                pass
+        if _add_entity_and_activity(db, "node", (node_name,), alt_name, counters, entities_added,
+                                    entity_alts_added, active=False):
+            counters.entities += 1
 
         _add_param(db, "node", (node_name,), "node_type", "storage",
                    alt_name, counters)

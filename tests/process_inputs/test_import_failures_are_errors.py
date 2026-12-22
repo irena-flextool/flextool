@@ -209,3 +209,21 @@ def test_a_refused_ft2_entity_is_reported(tmp_path):
         assert counters.entities == 1
         with pytest.raises(ImportStrictError, match="Could not add no_such_class y"):
             _add_entity(db, "no_such_class", "y", "Base", _Counters(strict=True), set(), set())
+
+
+def test_a_table_that_cannot_be_read_is_an_error_not_a_missing_table(tmp_path):
+    folder = tmp_path / "csv"
+    folder.mkdir()
+    (folder / "node_c.csv").write_bytes(b"\xff\xfe\x00not,a\x00csv\xff")   # there, but not text
+    url = _v25_db(tmp_path / "db.sqlite")
+    with pytest.raises(IncompleteImport, match=r"Import finished with 1 error"):
+        write_to_flextool_input_db(str(folder), TabularReader(str(_SPEC)), url, "csv")
+
+
+def test_an_empty_version_sheet_has_no_changelog(tmp_path):
+    from flextool.process_inputs import read_specification_changelog_version
+
+    wb = openpyxl.Workbook()
+    wb.active.title = "version"
+    wb.save(tmp_path / "empty_version.xlsx")
+    assert read_specification_changelog_version(tmp_path / "empty_version.xlsx") is None

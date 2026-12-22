@@ -49,9 +49,10 @@ def _add_entity_and_activity(
     counters: _Counters,
     entities_added: set[tuple[str, tuple[str, ...]]],
     entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+    active: bool = True,
 ) -> bool:
-    """Add the entity *byname* of *class_name* (unless this import or the database has it) and its activity in
-    *alt_name*; a refused write is listed (:func:`_refused`).  Whether the entity was added now."""
+    """Add the entity *byname* of *class_name* (unless this import or the database has it) and its activity
+    *active* in *alt_name*; a refused write is listed (:func:`_refused`).  Whether the entity was added now."""
     added = False
     named = f"{class_name} {'/'.join(byname)}"
     key = (class_name, byname)
@@ -72,7 +73,7 @@ def _add_entity_and_activity(
                 entity_class_name=class_name,
                 entity_byname=byname,
                 alternative_name=alt_name,
-                active=True,
+                active=active,
             )
             counters.entity_alternatives += 1
         except SpineDBAPIError as exc:

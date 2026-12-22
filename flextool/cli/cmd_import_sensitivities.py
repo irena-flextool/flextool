@@ -87,6 +87,10 @@ def main() -> None:
     report = ImportReport()
     report.add("sensitivities", counters)
     print(report.format())
+    if report.failed:
+        print(f"Error: {len(report.failed)} item(s) could not be written (listed above); the import is incomplete.",
+              file=sys.stderr)
+        sys.exit(1)
     print("Sensitivity import complete!")
 
 

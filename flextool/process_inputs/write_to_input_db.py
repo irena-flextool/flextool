@@ -328,14 +328,15 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
                         os.path.join(input_path, f"{table_name}.csv")):
                     print("Skipping - no CSV file")
                     continue
+                tables_read += 1    # the source has it (taken back below when the workbook lacks the sheet)
                 raw_df, column_types = _read_table(tabular_reader, source, table_name, input_type)
 
                 # Skip if sheet not found in the file
                 if raw_df is None:
+                    tables_read -= 1
                     print(f"Skipping {table_name} - no sheet found")
                     continue
 
-                tables_read += 1
                 # Skip if no data (e.g., sheet not selected)
                 if raw_df.empty:
                     print(f"  Skipping {table_name} - no data")
