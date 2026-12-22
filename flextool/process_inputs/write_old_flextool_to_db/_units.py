@@ -37,8 +37,9 @@ from flextool.process_inputs.write_old_flextool_to_db._helpers import (
     _make_time_map,
     _needs_charger_discharger,
     _positive,
-    _storage_max_invest,
+    _inflow_storage_node,
     _unit_flag,
+    _unit_max_invest,
     logger,
 )
 
@@ -281,19 +282,33 @@ def _write_storage_start_end(
                alt_name, counters)
 
 
-def _write_ramps(db: DatabaseMapping, data: OldFlexToolData, unit: UnitInstance, arc: tuple[str, str],
-                 alt_name: str, counters: _Counters) -> None:
-    """The unit type's ramp limits on the ``unit__outputNode`` *arc*: ``ramp_method ramp_limit`` when either
-    limit is above 0 (FT2 ``unit_rampUp`` / ``unit_rampDown`` are separate), and each limit above 0."""
-    ramp_up = _get_unit_type_param(data, unit, "ramp up (p.u. per min)")
-    ramp_down = _get_unit_type_param(data, unit, "ramp down (p.u. per min)")
-    if not (_positive(ramp_up) or _positive(ramp_down)):
+#: FT2 ``unit_type`` ramp columns, (up, down).
+RAMP_COLUMNS = ("ramp up (p.u. per min)", "ramp down (p.u. per min)")
+
+#: A ramp speed that never binds (1 p.u. per minute over a step of a minute or longer): FT2's "no limit" in one
+#: direction of a ramp-limited arc (``flexModel.mod`` 109-110, 240-241: a speed of 0, or one of 1 / step or more).
+_NO_RAMP_LIMIT = 1.0
+
+
+def _write_ramps(db: DatabaseMapping, arc: tuple[str, str], speeds: tuple[Any, Any], alt_name: str,
+                 counters: _Counters, *, base: tuple[Any, Any] | None = None) -> None:
+    """FT2 ramp limits (up, down) *speeds* on the ``unit__outputNode`` *arc*: ``ramp_method ramp_limit`` when either
+    is above 0 (FT2 ``unit_rampUp`` / ``unit_rampDown`` are separate sets, ``flexModel.mod`` 240-241), and each
+    speed above 0.  *base* (a sensitivity: the speeds the base alternative wrote, None where it wrote none) makes
+    the scenario's choice explicit over the base: an arc without a limit gets ``ramp_method none``, and a direction
+    the base limits and the scenario does not a speed that never binds."""
+    limited = [_positive(speed) for speed in speeds]
+    written = [_positive(speed) for speed in (base or (None, None))]
+    if not any(limited):
+        if base is not None:
+            _add_param(db, "unit__outputNode", arc, "ramp_method", "none", alt_name, counters)
         return
     _add_param(db, "unit__outputNode", arc, "ramp_method", "ramp_limit", alt_name, counters)
-    if _positive(ramp_up):
-        _add_param(db, "unit__outputNode", arc, "ramp_speed_up", ramp_up, alt_name, counters)
-    if _positive(ramp_down):
-        _add_param(db, "unit__outputNode", arc, "ramp_speed_down", ramp_down, alt_name, counters)
+    for key, speed, on, was in zip(("ramp_speed_up", "ramp_speed_down"), speeds, limited, written):
+        if on:
+            _add_param(db, "unit__outputNode", arc, key, speed, alt_name, counters)
+        elif was:
+            _add_param(db, "unit__outputNode", arc, key, _NO_RAMP_LIMIT, alt_name, counters)
 
 
 def _write_charge_limit(db: DatabaseMapping, charger: str, storage_node: str, eff_charge: Any, alt_name: str,
@@ -338,6 +353,7 @@ def _write_storage_units(
 
         unit_name = _get_unit_name(unit)
         _get_unit_type(data, unit)
+        ramps = tuple(_get_unit_type_param(data, unit, column) for column in RAMP_COLUMNS)
         storage_node = f"{unit_name}_storage"
         charger_name = f"{unit_name}_charger"
         discharger_name = f"{unit_name}_discharger"
@@ -418,7 +434,7 @@ def _write_storage_units(
 
         # Charger ramps
         if use_ramps:
-            _write_ramps(db, data, unit, (charger_name, storage_node), alt_name, counters)
+            _write_ramps(db, (charger_name, storage_node), ramps, alt_name, counters)
 
         # Charger inertia on inputNode (the grid side); an input always counts as demand in the non-synchronous
         # limit, so only the discharger gets is_non_synchronous.
@@ -467,7 +483,7 @@ def _write_storage_units(
 
         # Discharger ramps
         if use_ramps:
-            _write_ramps(db, data, unit, (discharger_name, output_node), alt_name, counters)
+            _write_ramps(db, (discharger_name, output_node), ramps, alt_name, counters)
 
         # ── Investment params ──────────────────────────────────────
         inv_cost_kw = _get_unit_type_param(data, unit, "inv.cost/kw")
@@ -500,10 +516,10 @@ def _write_storage_units(
 
         # 'invested capacity (MW)' / 'invested storage (MWh)' are in existing
         # (_ft2_capacity); 'max invest' is the FT2 v_invest limit, the one
-        # not given derived through the kW/kWh ratio (_storage_max_invest).
+        # not given derived through the kW/kWh ratio, else no limit under a
+        # unitGroup maximum (_ft2_max_invest).
         kw_kwh_ratio = _get_unit_type_param(data, unit, "fixed kw/kwh ratio")
-        max_mw, max_mwh = _storage_max_invest(
-            unit.max_invest_mw, unit.max_invest_mwh, kw_kwh_ratio)
+        max_mw, max_mwh = _unit_max_invest(data, unit)
         if max_mw > 0:
             for target in (discharger_name, charger_name):
                 _add_param(db, "unit", (target,), "invest_method",
@@ -641,15 +657,14 @@ def _write_units(
         _add_param_if_set(db, "unit", (unit_name,), "discount_rate", interest_rate,
                           alt_name, counters, skip_zero=False)
 
-        # -- investment: FT2 v_invest <= max invest (MW) --
-        has_max_invest = (
-            unit.max_invest_mw is not None and unit.max_invest_mw > 0
-        )
-        if has_max_invest:
+        # -- investment: FT2 v_invest <= p_unit_max_invest_MW (_ft2_max_invest: the own max invest (MW), else
+        # through the kW/kWh ratio, else no limit under a unitGroup maximum) --
+        max_mw, _ = _unit_max_invest(data, unit)
+        if max_mw > 0:
             _add_param(db, "unit", (unit_name,), "invest_method", "invest_total",
                        alt_name, counters)
             _add_param(db, "unit", (unit_name,), "invest_max_total",
-                       unit.max_invest_mw, alt_name, counters)
+                       max_mw, alt_name, counters)
 
         # -- Unit relationships --
 
@@ -702,8 +717,9 @@ def _write_units(
                           "inertia_constant", inertia_const, alt_name, counters)
 
         # Ramp parameters
+        ramps = tuple(_get_unit_type_param(data, unit, column) for column in RAMP_COLUMNS)
         if use_ramps:
-            _write_ramps(db, data, unit, (unit_name, unit.output_node), alt_name, counters)
+            _write_ramps(db, (unit_name, unit.output_node), ramps, alt_name, counters)
 
     logger.info("Wrote %d units.", len(data.units))
 
@@ -749,6 +765,46 @@ def _write_profiles(
     logger.info("Wrote %d CF profiles.", count)
 
 
+def _write_inflow_storage_invest(
+    data: OldFlexToolData,
+    db: DatabaseMapping,
+    unit: UnitInstance,
+    unit_name: str,
+    node: str,
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+) -> None:
+    """The storage investment of an inflow unit (a reservoir) on its storage *node*, as FT2 has it for every unit
+    with a storage: ``v_investStorage <= p_unit_max_invest_MWh`` (``flexModel.mod`` 257-266, 316), at
+    ``inv.cost/kWh`` with the unit type's annuity (397), in the storage limit (576-602), tied to ``v_invest`` by the
+    ``fixed kW/kWh ratio`` (673-677: ``<unit>_storage_link``, as for a storage unit) and counted in the unitGroup MWh
+    limits (928-939: the node is in ``<unitGroup>_storage``).  Lifetime and interest are always written, so that a
+    sensitivity can turn the investment on."""
+    _add_param_if_set(db, "node", (node,), "invest_cost",
+                      _get_unit_type_param(data, unit, "inv.cost/kwh"), alt_name, counters)
+    _add_param_if_set(db, "node", (node,), "lifetime",
+                      _get_unit_type_param(data, unit, "lifetime"), alt_name, counters)
+    _add_param_if_set(db, "node", (node,), "discount_rate",
+                      _get_unit_type_param(data, unit, "interest"), alt_name, counters, skip_zero=False)
+    _, max_mwh = _unit_max_invest(data, unit)
+    if max_mwh > 0:
+        _add_param(db, "node", (node,), "invest_method", "invest_total", alt_name, counters)
+        _add_param(db, "node", (node,), "invest_max_total", max_mwh, alt_name, counters)
+    ratio = _get_unit_type_param(data, unit, "fixed kw/kwh ratio")
+    if not _positive(ratio):
+        return
+    link = f"{unit_name}_storage_link"
+    _add_entity(db, "constraint", link, alt_name, counters, entities_added, entity_alts_added)
+    _add_param(db, "constraint", (link,), "sense", "equal", alt_name, counters)
+    _add_param(db, "constraint", (link,), "constant", 0.0, alt_name, counters)
+    _add_param(db, "unit", (unit_name,), "constraint_invested_capacity_coeff",
+               Map([link], [1.0], index_name="constraint"), alt_name, counters)
+    _add_param(db, "node", (node,), "constraint_invested_capacity_coeff",
+               Map([link], [-ratio], index_name="constraint"), alt_name, counters)
+
+
 def _write_inflow_units(
     data: OldFlexToolData,
     db: DatabaseMapping,
@@ -786,7 +842,7 @@ def _write_inflow_units(
             continue
 
         unit_name = _get_unit_name(unit)
-        inflow_node = _get_unit_node_name(unit)
+        inflow_node = _get_unit_node_name(unit, data)
 
         # Apply inflow multiplier if set
         ts_data = inflow_ts.data
@@ -824,6 +880,10 @@ def _write_inflow_units(
         # Connect as unit__inputNode
         _add_relationship(db, "unit__inputNode", (unit_name, inflow_node),
                           alt_name, counters, entities_added, entity_alts_added)
+
+        if _inflow_storage_node(data, unit) == inflow_node:
+            _write_inflow_storage_invest(data, db, unit, unit_name, inflow_node, alt_name, counters,
+                                         entities_added, entity_alts_added)
 
         count += 1
 

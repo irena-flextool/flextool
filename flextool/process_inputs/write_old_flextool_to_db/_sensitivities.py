@@ -23,17 +23,18 @@ from flextool.process_inputs.write_old_flextool_to_db._helpers import (
     _add_param,
     _find_inflow_profile,
     _ft2_capacity,
+    _ft2_has_storage,
+    _ft2_max_invest,
     _get_master_param,
     _get_reserve_method,
     _get_unit_name,
     _get_unit_node_name,
-    _get_unit_type,
     _get_unit_type_param,
+    _inflow_storage_node,
     _make_time_map,
     _needs_charger_discharger,
     _norm_key,
     _positive,
-    _storage_max_invest,
     _add_scenario,
     logger,
 )
@@ -43,6 +44,7 @@ from flextool.process_inputs.write_old_flextool_to_db._units import (
     _write_charge_limit,
     _write_online_params,
     _write_ramps,
+    RAMP_COLUMNS,
 )
 from flextool.process_inputs.write_old_flextool_to_db._unmapped import (
     _UNMAPPED,
@@ -50,6 +52,7 @@ from flextool.process_inputs.write_old_flextool_to_db._unmapped import (
     _sensitivity_invested_capacity_items,
 )
 from flextool.process_inputs.write_old_flextool_to_db._network import (
+    NO_STORAGE_MEMBER,
     _constraint_groups,
     _node_group_name,
     unit_group_storage_clashes,
@@ -195,30 +198,7 @@ def _apply_master_override(
         pass  # with the units' online parameters, in _apply_online_overrides
 
     elif "use ramps" in param or "use_ramps" in ov.param_name.lower():
-        # The base writes the ramps only with use_ramps on: switched on here, the limits come with the method.
-        enabled = float(value) == 1 if isinstance(value, (int, float)) else False
-        for unit in data.units:
-            if unit.output_node is None:
-                continue
-            ut = _get_unit_type(data, unit)
-            ramp_up = ut.params.get("ramp up (p.u. per min)") if ut else None
-            ramp_down = ut.params.get("ramp down (p.u. per min)") if ut else None
-            if not (_positive(ramp_up) or _positive(ramp_down)):
-                continue
-            unit_name = _get_unit_name(unit)
-            if _needs_charger_discharger(unit, data):
-                arcs = [(f"{unit_name}_charger", f"{unit_name}_storage"),
-                        (f"{unit_name}_discharger", unit.output_node)]
-            else:
-                arcs = [(unit_name, unit.output_node)]
-            for rel in arcs:
-                if not _entity_exists(existing_entities, "unit__outputNode", rel):
-                    continue
-                if enabled:
-                    _write_ramps(db, data, unit, rel, alt_name, counters)
-                else:
-                    _add_param(db, "unit__outputNode", rel,
-                               "ramp_method", "none", alt_name, counters)
+        pass  # with the units' ramp limits, in _apply_ramp_overrides
 
     elif "use non synchronous" in param or "use_non_synchronous" in ov.param_name.lower():
         enabled = float(value) == 1 if isinstance(value, (int, float)) else False
@@ -386,6 +366,115 @@ def _apply_online_overrides(
                              has_cf=unit.cf_profile is not None, base=base)
 
 
+def _apply_ramp_overrides(
+    overrides: list[SensitivityOverride],
+    data: OldFlexToolData,
+    effective_master: dict[str, float],
+    db: DatabaseMapping,
+    alt_name: str,
+    counters: _Counters,
+    existing_entities: set[tuple[str, tuple[str, ...]]],
+) -> None:
+    """A scenario's ``use ramps`` and unit_type ramp overrides → the ramp limits of each unit they touch, from the
+    scenario's speeds (unit_type override, else base) and its ``use ramps`` (FT2 has no ramp limit without it,
+    ``flexModel.mod`` 240-241), written over what the base wrote (:func:`_write_ramps` with the base's speeds).
+    A storage unit's charger and discharger arcs both get them, as in the base."""
+    use_ramps = [value for key, value in effective_master.items() if _norm_key(key) == "use ramps"][-1:] == [1]
+    base_use_ramps = _get_master_param(data, "use ramps") == 1
+    touches_all = any(ov.section == "master" and _norm_key(ov.param_name) == "use ramps" for ov in overrides)
+    for unit in data.units:
+        if unit.output_node is None:
+            continue
+        typed: dict[int, Any] = {}
+        for ov in overrides:
+            key = _norm_key(ov.param_name)
+            if ov.section == "unit_type" and ov.entity_ids.get("unit type") == unit.unit_type:
+                if "ramp up" in key:
+                    typed[0] = ov.value
+                elif "ramp down" in key:
+                    typed[1] = ov.value
+        if not (touches_all or typed):
+            continue
+        base = tuple(_get_unit_type_param(data, unit, column) for column in RAMP_COLUMNS)
+        scenario = tuple(typed.get(i, value) for i, value in enumerate(base))
+        if not any(_positive(speed) for speed in base + scenario):
+            continue  # no ramp limit in the base or the scenario: nothing to write
+        speeds = scenario if use_ramps else (None, None)
+        name = _get_unit_name(unit)
+        arcs = ([(f"{name}_charger", f"{name}_storage"), (f"{name}_discharger", unit.output_node)]
+                if _needs_charger_discharger(unit, data) else [(name, unit.output_node)])
+        for arc in arcs:
+            if _entity_exists(existing_entities, "unit__outputNode", arc):
+                _write_ramps(db, arc, speeds, alt_name, counters,
+                             base=base if base_use_ramps else (None, None))
+
+
+def _write_invest_limit(db: DatabaseMapping, class_name: str, targets: tuple[str, ...], limit: float,
+                        alt_name: str, counters: _Counters) -> None:
+    """``invest_max_total`` *limit* on *targets*, with ``invest_method invest_total`` when it is above 0 (0 forbids
+    the investment, whatever method the base gave)."""
+    for target in targets:
+        _add_param(db, class_name, (target,), "invest_max_total", limit, alt_name, counters)
+        if limit > 0:
+            _add_param(db, class_name, (target,), "invest_method", "invest_total", alt_name, counters)
+
+
+def _scenario_group_max(data: OldFlexToolData, overrides: list[SensitivityOverride],
+                        group: str | None) -> tuple[float | None, float | None]:
+    """The scenario's (max invest MW, max invest MWh) of unitGroup *group*: its override, else the workbook's."""
+    base = next((ug for ug in data.unit_groups if group and ug.name == group), None)
+    limits = {False: None if base is None else base.max_invest_mw,
+              True: None if base is None else base.max_invest_mwh}
+    for ov in overrides:
+        kind = _unit_group_limit(ov) if ov.section == "unitGroup" and ov.entity_ids.get("unitGroup") == group else None
+        if kind is not None and kind[1]:
+            limits[kind[0]] = float(ov.value) if isinstance(ov.value, (int, float)) else None
+    return limits[False], limits[True]
+
+
+def _apply_invest_limit_overrides(
+    overrides: list[SensitivityOverride],
+    data: OldFlexToolData,
+    db: DatabaseMapping,
+    alt_name: str,
+    counters: _Counters,
+    existing_entities: set[tuple[str, tuple[str, ...]]],
+) -> None:
+    """A scenario's units ``max invest (MW)`` / ``max invest (MWh)`` and unitGroup maximum overrides → the (MW, MWh)
+    investment limits of each unit they touch (the group's members for a group override), from the scenario's
+    values (:func:`_ft2_max_invest`: the own limit, else through the kW/kWh ratio, else no limit under a unitGroup
+    maximum); MW on the unit (charger and discharger), MWh on its storage node while it has a storage."""
+    groups = {ov.entity_ids.get("unitGroup") for ov in overrides
+              if ov.section == "unitGroup" and (_unit_group_limit(ov) or (False, False))[1]}
+    for unit in data.units:
+        if unit.output_node is None:
+            continue
+        ids = {"unittype": unit.unit_type, "output node": unit.output_node}
+        own = any(ov.section == "units" and all(ov.entity_ids.get(k) == v for k, v in ids.items())
+                  and _units_override_kind(ov.param_name.lower()) in ("max_invest_mw", "max_invest_mwh")
+                  for ov in overrides)
+        if not own and not (unit.unit_group and unit.unit_group in groups):
+            continue
+        max_mw, _ = _scenario_override(overrides, ids, "max_invest_mw", unit.max_invest_mw)
+        max_mwh, _ = _scenario_override(overrides, ids, "max_invest_mwh", unit.max_invest_mwh)
+        storage, _ = _scenario_override(overrides, ids, "storage_mwh", unit.storage_mwh)
+        invested, _ = _scenario_override(overrides, ids, "invested_mwh", unit.invested_storage_mwh)
+        ratio = _get_unit_type_param(data, unit, "fixed kw/kwh ratio")
+        group_mw, group_mwh = _scenario_group_max(data, overrides, unit.unit_group)
+        limit_mw, limit_mwh = _ft2_max_invest(max_mw, max_mwh, ratio, group_max_mw=group_mw, group_max_mwh=group_mwh)
+        if not _ft2_has_storage(_ft2_capacity(storage, invested), None, max_mw, max_mwh, ratio):
+            limit_mwh = 0.0
+        name = _get_unit_name(unit)
+        if _needs_charger_discharger(unit, data):
+            units, node = (f"{name}_charger", f"{name}_discharger"), f"{name}_storage"
+        else:
+            units, node = (name,), (_get_unit_node_name(unit, data) if unit.inflow_profile else None)
+        _write_invest_limit(db, "unit", tuple(u for u in units if _entity_exists(existing_entities, "unit", (u,))),
+                            limit_mw, alt_name, counters)
+        if node is not None and _entity_exists(existing_entities, "node", (node,)):
+            _write_invest_limit(db, "node", (node,), limit_mwh, alt_name, counters)
+
+
 def _apply_unit_type_override(
     ov: SensitivityOverride,
     data: OldFlexToolData,
@@ -424,6 +513,7 @@ def _apply_unit_type_override(
             if not _entity_exists(existing_entities, "unit", (unit_name,)):
                 logger.warning("Unit '%s' not found in DB; skipping.", unit_name)
                 continue
+        storage_node = f"{unit_name}_storage" if is_storage else _inflow_storage_node(data, unit)
 
         if "efficiency" == param_lower:
             if is_storage:
@@ -446,8 +536,8 @@ def _apply_unit_type_override(
             ))
         elif "inv.cost/kwh" in param_lower:
             # The storage cost: on the storage node, as in the base import.
-            if is_storage:
-                _add_param(db, "node", (f"{unit_name}_storage",), "invest_cost",
+            if storage_node is not None:
+                _add_param(db, "node", (storage_node,), "invest_cost",
                            value, alt_name, counters)
             else:
                 _unknown_sensitivity(counters, alt_name, "unit_type",
@@ -458,12 +548,13 @@ def _apply_unit_type_override(
         elif "fixed cost" in param_lower:
             target = discharger if is_storage else unit_name
             _add_param(db, "unit", (target,), "fixed_cost", value, alt_name, counters)
-        elif "lifetime" == param_lower:
-            target = discharger if is_storage else unit_name
-            _add_param(db, "unit", (target,), "lifetime", value, alt_name, counters)
-        elif "interest" == param_lower:
-            target = discharger if is_storage else unit_name
-            _add_param(db, "unit", (target,), "discount_rate", value, alt_name, counters)
+        elif "lifetime" == param_lower or "interest" == param_lower:
+            # On every entity the base gives them: the unit (charger and discharger) and its storage.
+            key = "lifetime" if param_lower == "lifetime" else "discount_rate"
+            for target in ((charger, discharger) if is_storage else (unit_name,)):
+                _add_param(db, "unit", (target,), key, value, alt_name, counters)
+            if storage_node is not None:
+                _add_param(db, "node", (storage_node,), key, value, alt_name, counters)
         elif "o&m cost" in param_lower:
             if is_storage:
                 rel = (discharger, unit.output_node)
@@ -472,30 +563,8 @@ def _apply_unit_type_override(
             if _entity_exists(existing_entities, "unit__outputNode", rel):
                 _add_param(db, "unit__outputNode", rel,
                            "other_operational_cost", value, alt_name, counters)
-        elif "ramp up" in param_lower:
-            if is_storage:
-                for sub, node in ((charger, f"{unit_name}_storage"), (discharger, unit.output_node)):
-                    rel = (sub, node)
-                    if _entity_exists(existing_entities, "unit__outputNode", rel):
-                        _add_param(db, "unit__outputNode", rel,
-                                   "ramp_speed_up", value, alt_name, counters)
-            else:
-                rel = (unit_name, unit.output_node)
-                if _entity_exists(existing_entities, "unit__outputNode", rel):
-                    _add_param(db, "unit__outputNode", rel,
-                               "ramp_speed_up", value, alt_name, counters)
-        elif "ramp down" in param_lower:
-            if is_storage:
-                for sub, node in ((charger, f"{unit_name}_storage"), (discharger, unit.output_node)):
-                    rel = (sub, node)
-                    if _entity_exists(existing_entities, "unit__outputNode", rel):
-                        _add_param(db, "unit__outputNode", rel,
-                                   "ramp_speed_down", value, alt_name, counters)
-            else:
-                rel = (unit_name, unit.output_node)
-                if _entity_exists(existing_entities, "unit__outputNode", rel):
-                    _add_param(db, "unit__outputNode", rel,
-                               "ramp_speed_down", value, alt_name, counters)
+        elif "ramp up" in param_lower or "ramp down" in param_lower:
+            pass  # with use_ramps, in _apply_ramp_overrides
         elif "self discharge" in param_lower:
             storage_node = f"{unit_name}_storage"
             if _entity_exists(existing_entities, "node", (storage_node,)):
@@ -604,8 +673,7 @@ def _apply_unit_group_override(
     if not _entity_exists(existing_entities, "group", (target,)):
         counters.unmapped.append(UnmappedItem(
             "Sensitivity definitions / unitGroup", ov.param_name, [f"{group_name} [{alt_name}]"],
-            "the unit group has no storage unit (a unit type with 'eff charge'), so FlexTool 4 has no storage "
-            "investment for the limit to apply to."))
+            NO_STORAGE_MEMBER))
         return
     pair = [o for o in scenario_overrides
             if o.section == "unitGroup" and o.entity_ids.get("unitGroup") == group_name
@@ -728,26 +796,6 @@ def _apply_units_override(
 
     ratio = (None if base_unit is None
              else _get_unit_type_param(data, base_unit, "fixed kw/kwh ratio"))
-    has_ratio = ratio is not None and ratio > 0
-
-    def max_invest() -> tuple[float, float, bool, bool]:
-        """The scenario's (MW, MWh) investment limits (_storage_max_invest)
-        and whether the scenario overrides each ``max invest``."""
-        mw, mw_ov = _scenario_override(overrides, ids, "max_invest_mw",
-                                       base_of("max_invest_mw"))
-        mwh, mwh_ov = _scenario_override(overrides, ids, "max_invest_mwh",
-                                         base_of("max_invest_mwh"))
-        max_mw, max_mwh = _storage_max_invest(mw, mwh, ratio)
-        return max_mw, max_mwh, mw_ov, mwh_ov
-
-    def write_invest_limit(class_name: str, targets: tuple[str, ...],
-                           limit: float) -> None:
-        for target in targets:
-            _add_param(db, class_name, (target,), "invest_max_total", limit,
-                       alt_name, counters)
-            if limit > 0:
-                _add_param(db, class_name, (target,), "invest_method",
-                           "invest_total", alt_name, counters)
 
     def write_node_type(storage_target: str) -> None:
         """``storage`` while the node has capacity or can invest in it, else
@@ -766,8 +814,9 @@ def _apply_units_override(
                                         base_of("storage_mwh"))
         invested, _ = _scenario_override(overrides, ids, "invested_mwh",
                                          base_of("invested_storage_mwh"))
-        _, max_mwh, _, _ = max_invest()
-        has_storage = (_ft2_capacity(storage, invested) or 0.0) > 0 or max_mwh > 0
+        max_mw, _ = _scenario_override(overrides, ids, "max_invest_mw", base_of("max_invest_mw"))
+        max_mwh, _ = _scenario_override(overrides, ids, "max_invest_mwh", base_of("max_invest_mwh"))
+        has_storage = _ft2_has_storage(_ft2_capacity(storage, invested), None, max_mw, max_mwh, ratio)
         _add_param(db, "node", (storage_target,), "node_type",
                    "storage" if has_storage else "balance", alt_name, counters)
 
@@ -784,21 +833,9 @@ def _apply_units_override(
             for target in ((charger, discharger) if is_storage else (unit_name,)):
                 _add_param(db, "unit", (target,), "existing", existing, alt_name, counters)
     elif "max invest (mw)" in param_lower and "mwh" not in param_lower:
-        if is_storage:
-            # FT2 derives the MWh limit from this one (kW/kWh ratio) when the
-            # scenario and the base give no 'max invest (MWh)'.
-            max_mw, max_mwh, _, mwh_ov = max_invest()
-            write_invest_limit("unit", (charger, discharger), max_mw)
-            if has_ratio and not mwh_ov and _entity_exists(
-                    existing_entities, "node", (storage_node,)):
-                write_invest_limit("node", (storage_node,), max_mwh)
-        else:
-            _add_param(db, "unit", (unit_name,), "invest_max_total", value, alt_name, counters)
-            if isinstance(value, (int, float)) and float(value) > 0:
-                _add_param(db, "unit", (unit_name,), "invest_method", "invest_total",
-                           alt_name, counters)
+        pass  # with the unit's other investment limits, in _apply_invest_limit_overrides
     elif "invested storage" in param_lower:
-        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit)
+        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit, data)
         existing = capacity_pair(
             "invested_mwh", "storage_mwh",
             None if base_unit is None else base_unit.storage_mwh)
@@ -808,19 +845,14 @@ def _apply_units_override(
                            alt_name, counters)
             write_node_type(storage_target)
     elif "max invest (mwh)" in param_lower:
-        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit)
+        # The limits with the unit's others, in _apply_invest_limit_overrides; here whether it stays a storage.
+        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit, data)
         if _entity_exists(existing_entities, "node", (storage_target,)):
-            max_mw, max_mwh, mw_ov, _ = max_invest()
-            write_invest_limit("node", (storage_target,), max_mwh)
             write_node_type(storage_target)
-            # FT2 derives the MW limit from this one (kW/kWh ratio) when the
-            # scenario and the base give no 'max invest (MW)'.
-            if is_storage and has_ratio and not mw_ov:
-                write_invest_limit("unit", (charger, discharger), max_mw)
     elif "storage (mwh)" in param_lower or (
         "storage" in param_lower and "invest" not in param_lower and "start" not in param_lower and "finish" not in param_lower
     ):
-        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit)
+        storage_target = storage_node if is_storage else _get_unit_node_name(base_unit, data)
         existing = capacity_pair(
             "storage_mwh", "invested_mwh",
             None if base_unit is None else base_unit.invested_storage_mwh)
@@ -849,7 +881,7 @@ def _apply_units_override(
             if inflow_ts and inflow_ts.data:
                 scaled = {k: v * multiplier for k, v in inflow_ts.data.items()}
                 inflow_map = _make_time_map(scaled)
-                inflow_node = _get_unit_node_name(base_unit)
+                inflow_node = _get_unit_node_name(base_unit, data)
                 if _entity_exists(existing_entities, "node", (inflow_node,)):
                     _add_param(db, "node", (inflow_node,), "inflow",
                                inflow_map, alt_name, counters)
@@ -1115,9 +1147,12 @@ def write_sensitivities_to_db(
                     _unknown_sensitivity(counters, scenario_name, ov.section,
                                          ov.param_name, None)
 
-            # 4b. The online parameters of the units the scenario changes
+            # 4b. The online parameters, ramp limits and investment limits of the units the scenario changes
             _apply_online_overrides(overrides, data, effective_master, db, scenario_name,
                                     counters, existing_entities)
+            _apply_ramp_overrides(overrides, data, effective_master, db, scenario_name,
+                                  counters, existing_entities)
+            _apply_invest_limit_overrides(overrides, data, db, scenario_name, counters, existing_entities)
 
             # 5. Apply mode overrides if present
             if has_mode_override:

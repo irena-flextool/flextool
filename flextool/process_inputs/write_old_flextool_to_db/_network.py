@@ -29,6 +29,7 @@ from flextool.process_inputs.write_old_flextool_to_db._helpers import (
     _get_reserve_method,
     _get_unit_name,
     _get_unit_type_param,
+    _inflow_storage_node,
     _make_time_map,
     _needs_charger_discharger,
     _positive,
@@ -234,6 +235,11 @@ def _constraint_groups(data: OldFlexToolData, counters: _Counters | None = None)
     return groups
 
 
+#: Report text for unitGroup MWh limits without a storage member.
+NO_STORAGE_MEMBER = ("the unit group has no unit with a storage (a unit type with 'eff charge', or an inflow unit with "
+                     "a storage), so FlexTool 4 has no storage investment for the limit to apply to.")
+
+
 def unit_group_storage_name(unit_group: str) -> str:
     """The group that holds a FlexTool 2 unitGroup's MWh investment limits."""
     return f"{unit_group}_storage"
@@ -405,10 +411,14 @@ def _write_groups(
                 _add_relationship(db, "group__unit__node",
                                   (ug.name, unit_name, unit.output_node),
                                   alt_name, counters, entities_added, entity_alts_added)
+                reservoir = _inflow_storage_node(data, unit)
+                if reservoir is not None:
+                    storage_nodes.append(reservoir)
 
-        # FT2 maximum_MWh_unitGroup / minimum_MWh_unitGroup: sum of v_investStorage of the members.  A FlexTool
-        # group has one investment limit for its units and storages alike, so the MWh limits get a group of
-        # their own over the storage nodes (a sensitivity may set them later).
+        # FT2 maximum_MWh_unitGroup / minimum_MWh_unitGroup: sum of v_investStorage of the members (storage units
+        # and inflow units with a storage).  A FlexTool group has one investment limit for its units and storages
+        # alike, so the MWh limits get a group of their own over the storage nodes (a sensitivity may set them
+        # later).
         has_mwh = _positive(ug.max_invest_mwh) or _positive(ug.min_invest_mwh)
         if storage_nodes and unit_group_storage_clashes(data, ug.name):
             if has_mwh:
@@ -423,8 +433,7 @@ def _write_groups(
         elif has_mwh:
             counters.unmapped.append(UnmappedItem(
                 "unitGroup", "max invest MWh / min invest MWh", [ug.name],
-                "the unit group has no storage unit (a unit type with 'eff charge'), so FlexTool 4 has no "
-                "storage investment for the limit to apply to."))
+                NO_STORAGE_MEMBER))
 
     logger.info("Wrote %d unit groups.", len(data.unit_groups))
 

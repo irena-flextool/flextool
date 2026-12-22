@@ -259,7 +259,11 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   `<unitGroup>_storage` of the storages (before: dropped without a report line), and a limit with only a minimum gets
   an unlimited maximum.  A storage unit type with only a ramp-down limit is ramp limited, and a `use_ramps`
   sensitivity switches the ramps of storage units too.  An alternative or scenario the database refuses is in the
-  failure report (before: skipped silently).
+  failure report (before: skipped silently).  A unit without its own `max invest` in a unitGroup with a maximum may
+  invest up to the group's limit, as in FlexTool 2 (before: no investment); a reservoir (an inflow unit with a
+  storage) gets its storage investment, its kW/kWh ratio and its place in `<unitGroup>_storage` (before: none); a
+  unit_type ramp sensitivity sets the ramp method (before: the speed alone, so no limit, and a speed of 0 stopped
+  the run).
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

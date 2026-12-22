@@ -1688,3 +1688,189 @@ def test_refused_alternative_is_in_the_report(tmp_path: Path, monkeypatch: pytes
     fresh = f"sqlite:///{tmp_path / 'fresh.sqlite'}"
     report = import_old_flextool_xlsm(str(xlsm), fresh, master=str(master), migrate=False)
     assert "alternative Margin: refused for the test" in report.failed
+
+
+def _set_master(sheets: dict[str, list[list]], **values: float) -> None:
+    """Set master parameters (``use_ramps=1`` …) of *sheets*."""
+    for row in sheets["master"]:
+        if row[0] in values:
+            row[1] = values[row[0]]
+
+
+@pytest.mark.solver
+def test_unit_group_limit_lets_a_unit_without_its_own_max_invest_invest(
+    test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FT2 p_unit_max_invest_MW (flexModel.mod 247-255): a unit without its own max invest whose unitGroup has a
+    'max invest MW' may invest without a limit of its own (10e100); maximum_MW_unitGroup bounds the group.  Demand
+    50 MW for 2 h, gas 10 MW existing at 20 per MWh in GasGroup (max invest MW 25), loss of load 10 000 per MWh:
+    gas invests the group's 25 MW, 15 MW stays unserved.  Before: no investment (40 MW unserved)."""
+    import polars as pl
+
+    sheets = _dispatch_sheets(
+        [50, 50], [0, 0],
+        [_unit_type("gas", **{"efficiency": 1, "availability": 1, "inv.cost/kW": 1, "lifetime": 20,
+                              "interest": 0.05})],
+        [_unit(**{"unitGroup": "GasGroup", "unit type": "gas", "fuel": "gas", "output grid": "elec",
+                  "output node": "nodeA", "capacity (MW)": 10})])
+    _set_master(sheets, mode_invest=1)
+    sheets["unitGroup"].append(["GasGroup", 25, None, None, None, None])
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    assert not import_old_flextool_xlsm(str(xlsm), url, strict=True).failed
+    assert _values(url, "unit", "invest_method")[(("gas_nodeA",), "base")] == "invest_total"
+    assert _values(url, "unit", "invest_max_total")[(("gas_nodeA",), "base")] == float("inf")
+    assert _values(url, "group", "invest_max_total")[(("GasGroup",), "base")] == 25.0
+    work = tmp_path / "run"
+    work.mkdir()
+    raw = _solve(url, test_solver_config_dir, work, monkeypatch)
+    invest = pl.read_parquet(raw / "v_invest__invest.parquet")
+    # v_invest is per unitsize, the existing 10 MW.
+    assert invest["gas_nodeA"][0] * 10 == pytest.approx(25.0, abs=1e-6)
+
+
+def test_unit_group_limits_on_a_storage_unit_without_its_own_max_invest(tmp_path: Path) -> None:
+    """The battery (10 MW, invested storage 20 MWh, so a storage) without its own max invest in BatGroup (max invest
+    MW 10, MWh 30): FT2 gives it no limit of its own in either (247-266), so charger, discharger and storage get
+    invest_total with inf and the groups bound them.  Scenarios: NoGroupMax (unitGroup max invest MW 0, FT2: no
+    group maximum, so no MW investment) gives the units 0, the storage stays inf; OwnMax (units max invest (MW) 5)
+    gives the units 5, the storage stays inf (MWh: no own limit, no ratio, the group's)."""
+    sheets = ft2_sheets()
+    _battery_in_unit_group(sheets, **{"max invest MW": 10, "max invest MWh": 30})
+    col = UNITS_HEADER.index
+    battery = next(row for row in sheets["units"] if row[col("unit type")] == "battery")
+    battery[col("max invest (MW)")] = None
+    battery[col("max invest (MWh)")] = None
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    master = write_workbook(tmp_path / "flexTool.xlsx", {"Sensitivity definitions": [
+        ["Scenario definitions unitGroup:", "Sheet", "unitGroup", "max invest MW"],
+        ["NoGroupMax", "unitGroup", "BatGroup", 0], [],
+        ["Scenario definitions units:", "Sheet", "unittype", "output node", "max invest (MW)"],
+        ["OwnMax", "units", "battery", "nodeA", 5], []]})
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    assert not import_old_flextool_xlsm(str(xlsm), url, master=str(master), strict=True).failed
+    unit_max = _values(url, "unit", "invest_max_total")
+    unit_method = _values(url, "unit", "invest_method")
+    storage_max = _values(url, "storage", "invest_max_total")
+    storage = ("battery_nodeA_storage",)
+    for part in ("battery_nodeA_charger", "battery_nodeA_discharger"):
+        assert unit_method[((part,), "base")] == "invest_total"
+        assert unit_max[((part,), "base")] == float("inf")
+        assert unit_max[((part,), "NoGroupMax")] == 0.0
+        assert unit_max[((part,), "OwnMax")] == 5.0
+    assert storage_max[(storage, "base")] == float("inf")
+    assert storage_max[(storage, "NoGroupMax")] == float("inf")
+    assert storage_max[(storage, "OwnMax")] == float("inf")
+
+
+def test_unit_type_ramp_sensitivity_sets_the_ramp_method(tmp_path: Path) -> None:
+    """FT2 limits ramps only with use_ramps 1 (flexModel.mod 240-241), and a ramp speed of 0 is no limit (109-110).
+    Coal has no ramps in the workbook.  Base use_ramps 0: CoalRamp (coal ramp up 0.5) has no limit, ramp_method
+    none; RampsOn (use_ramps 1 and coal ramp up 0.5) ramp_limit with up 0.5 (before: the speed without a method, so
+    no limit).  Base use_ramps 1 with coal ramp up 0.5, down 0.4: FreeUp (ramp up 0) keeps ramp_limit with an up
+    speed that never binds, 1 per minute (before: 0, an input error); Free (both 0) ramp_method none."""
+    master = write_workbook(tmp_path / "flexTool.xlsx", {"Sensitivity definitions": [
+        ["Scenario definitions master:", "Sheet", "use_ramps"],
+        ["RampsOn", "master", 1], [],
+        ["Scenario definitions unit_type:", "Sheet", "unit type", "ramp up (p.u. per min)",
+         "ramp down (p.u. per min)"],
+        ["CoalRamp", "unit_type", "coal", 0.5, None],
+        ["RampsOn", "unit_type", "coal", 0.5, None],
+        ["FreeUp", "unit_type", "coal", 0, None],
+        ["Free", "unit_type", "coal", 0, 0], []]})
+    edge = ("coal_nodeA", "nodeA")
+
+    off = tmp_path / "off.sqlite"
+    xlsm = write_workbook(tmp_path / "off.xlsx", ft2_sheets())
+    assert not import_old_flextool_xlsm(str(xlsm), f"sqlite:///{off}", master=str(master), strict=True).failed
+    method = _values(f"sqlite:///{off}", "unit__outputNode", "ramp_method")
+    up = _values(f"sqlite:///{off}", "unit__outputNode", "ramp_speed_up")
+    assert (edge, "base") not in method
+    assert method[(edge, "CoalRamp")] == "none"
+    assert (edge, "CoalRamp") not in up
+    assert method[(edge, "RampsOn")] == "ramp_limit"
+    assert up[(edge, "RampsOn")] == 0.5
+
+    sheets = ft2_sheets()
+    _set_master(sheets, use_ramps=1)
+    coal = next(row for row in sheets["unit_type"] if row[0] == "coal")
+    coal[UNIT_TYPE_HEADER.index("ramp up (p.u. per min)")] = 0.5
+    coal[UNIT_TYPE_HEADER.index("ramp down (p.u. per min)")] = 0.4
+    on = tmp_path / "on.sqlite"
+    xlsm = write_workbook(tmp_path / "on.xlsx", sheets)
+    assert not import_old_flextool_xlsm(str(xlsm), f"sqlite:///{on}", master=str(master), strict=True).failed
+    method = _values(f"sqlite:///{on}", "unit__outputNode", "ramp_method")
+    up = _values(f"sqlite:///{on}", "unit__outputNode", "ramp_speed_up")
+    down = _values(f"sqlite:///{on}", "unit__outputNode", "ramp_speed_down")
+    assert (method[(edge, "base")], up[(edge, "base")], down[(edge, "base")]) == ("ramp_limit", 0.5, 0.4)
+    assert method[(edge, "FreeUp")] == "ramp_limit"
+    assert up[(edge, "FreeUp")] == 1.0
+    assert down[(edge, "FreeUp")] == 0.4
+    assert method[(edge, "Free")] == "none"
+
+
+def _reservoir_sheets(**unit_cols: float) -> dict[str, list[list]]:
+    """Demand 10 / 50 MW; reservoir hydro (efficiency 1, 50 MW, storage 10 MWh, inflow 60 / 0 MWh, inv.cost/kWh 1)
+    with *unit_cols*; investments on."""
+    sheets = _dispatch_sheets(
+        [10, 50], [0, 0],
+        [_unit_type("hydro", **{"efficiency": 1, "availability": 1, "inv.cost/kWh": 1, "lifetime": 40,
+                                "interest": 0.05})],
+        [_unit(**{"unit type": "hydro", "inflow": "river", "output grid": "elec", "output node": "nodeA",
+                  "capacity (MW)": 50, "storage (MWh)": 10, **unit_cols})])
+    _set_master(sheets, mode_invest=1)
+    sheets["ts_inflow"] = [[None, "inflow", "river"], ["time"], ["t0000", None, 60], ["t0001", None, 0]]
+    return sheets
+
+
+@pytest.mark.solver
+def test_reservoir_storage_investment_is_in_its_unit_group(
+    test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FT2 v_investStorage of an inflow unit with a storage (flexModel.mod 257-266, 316, 397, 576): reservoir hydro
+    (max invest (MWh) 100) in HydroGroup (max invest MWh 30).  Of the 60 MWh inflow at t0000, 10 serve the demand
+    and 50 would be stored for t0001's 50 MW; a storage of 10 + 30 MWh keeps 40 (10 spilled), so the investment is
+    the group's 30 MWh and 10 MW stays unserved.  Before: no storage investment (40 MW unserved) and the group's
+    MWh limit reported as having no storage."""
+    import polars as pl
+
+    sheets = _reservoir_sheets(**{"unitGroup": "HydroGroup", "max invest (MWh)": 100})
+    sheets["unitGroup"].append(["HydroGroup", None, None, 30, None, None])
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    report = import_old_flextool_xlsm(str(xlsm), url, strict=True)
+    assert not report.failed
+    assert not any(u.sheet == "unitGroup" for u in report.unmapped)
+    storage = ("hydro_nodeA_storage",)
+    assert _values(url, "storage", "invest_max_total")[(storage, "base")] == 100.0
+    assert _values(url, "storage", "invest_cost_energy")[(storage, "base")] == 1.0
+    assert (("hydro_nodeA",), "base") not in _values(url, "unit", "invest_method")
+    with open_database_mapping(url) as db:
+        nodes = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__node")}
+    assert ("HydroGroup_storage", "hydro_nodeA_storage") in nodes
+    assert _values(url, "group", "invest_max_total")[(("HydroGroup_storage",), "base")] == 30.0
+    work = tmp_path / "run"
+    work.mkdir()
+    raw = _solve(url, test_solver_config_dir, work, monkeypatch)
+    invest = pl.read_parquet(raw / "v_invest__invest.parquet")
+    # v_invest is per unitsize, the existing 10 MWh.
+    assert invest["hydro_nodeA_storage"][0] * 10 == pytest.approx(30.0, abs=1e-6)
+
+
+def test_reservoir_storage_investment_follows_the_kw_kwh_ratio(tmp_path: Path) -> None:
+    """FT2 investStorage_kW_per_kWh (flexModel.mod 673-677) holds for an inflow unit with a storage too: hydro with
+    max invest (MW) 20 and ratio 0.5 invests MW = 0.5 x MWh, its MWh limit derived as 20 / 0.5 = 40."""
+    sheets = _reservoir_sheets(**{"max invest (MW)": 20})
+    hydro = next(row for row in sheets["unit_type"] if row[0] == "hydro")
+    hydro[UNIT_TYPE_HEADER.index("fixed kW/kWh ratio")] = 0.5
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    assert not import_old_flextool_xlsm(str(xlsm), url, strict=True).failed
+    link = "hydro_nodeA_storage_link"
+    unit = _values(url, "unit", "constraint_invested_capacity_coeff")[(("hydro_nodeA",), "base")]
+    assert dict(zip(unit.indexes, unit.values)) == {link: 1.0}
+    storage = ("hydro_nodeA_storage",)
+    coeff = _values(url, "storage", "constraint_energy_invested_capacity_coeff")[(storage, "base")]
+    assert dict(zip(coeff.indexes, coeff.values)) == {link: -0.5}
+    assert _values(url, "unit", "invest_max_total")[(("hydro_nodeA",), "base")] == 20.0
+    assert _values(url, "storage", "invest_max_total")[(storage, "base")] == 40.0

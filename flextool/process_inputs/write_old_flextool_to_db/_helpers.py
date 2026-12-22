@@ -225,13 +225,18 @@ def _get_unit_name(unit: UnitInstance) -> str:
     return f"{unit.unit_type}_{unit.output_node}"
 
 
-def _unit_has_storage(unit: UnitInstance) -> bool:
-    """Return True if the unit has existing or investable storage capacity."""
-    return (
-        (unit.storage_mwh is not None and unit.storage_mwh != 0)
-        or (unit.invested_storage_mwh is not None and unit.invested_storage_mwh > 0)
-        or (unit.max_invest_mwh is not None and unit.max_invest_mwh > 0)
-    )
+def _ft2_has_storage(storage: float | None, invested: float | None, max_mw: float | None,
+                     max_mwh: float | None, ratio: float | None) -> bool:
+    """FT2 ``unit_storage`` (``flexModel.mod`` 190-195): a storage, invested storage or ``max invest (MWh)``, or a
+    ``max invest (MW)`` with a ``fixed kW/kWh ratio``.  A unitGroup MWh limit does not make one."""
+    return (bool(storage) or _positive(invested) or _positive(max_mwh)
+            or (_positive(max_mw) and _positive(ratio)))
+
+
+def _unit_has_storage(unit: UnitInstance, data: OldFlexToolData) -> bool:
+    """Whether *unit* has a storage in FlexTool 2 (:func:`_ft2_has_storage`)."""
+    return _ft2_has_storage(unit.storage_mwh, unit.invested_storage_mwh, unit.max_invest_mw, unit.max_invest_mwh,
+                            _get_unit_type_param(data, unit, "fixed kw/kwh ratio"))
 
 
 def _ft2_capacity(capacity: float | None, invested: float | None) -> float | None:
@@ -250,32 +255,62 @@ def _ft2_capacity(capacity: float | None, invested: float | None) -> float | Non
     return (capacity or 0.0) + (invested or 0.0)
 
 
-def _storage_max_invest(
-    max_mw: float | None, max_mwh: float | None, ratio: float | None,
+def _ft2_max_invest(
+    max_mw: float | None, max_mwh: float | None, ratio: float | None, *,
+    group_max_mw: float | None = None, group_max_mwh: float | None = None,
 ) -> tuple[float, float]:
-    """(MW, MWh) investment limits of an FT2 storage unit.
+    """(MW, MWh) investment limits of an FT2 unit, ``inf`` for no limit and 0 for no investment.
 
-    ``flexModel.mod`` ``p_unit_max_invest_MW`` / ``p_unit_max_invest_MWh``:
-    each is its own ``max invest`` when given, else the other one through the
-    ``fixed kW/kWh ratio`` (MW = ratio x MWh), else 0.  (The unitGroup
-    fallback is not per unit.)
+    ``flexModel.mod`` ``p_unit_max_invest_MW`` / ``p_unit_max_invest_MWh`` (247-266): each is the unit's own
+    ``max invest`` when given, else the other one through the ``fixed kW/kWh ratio`` (MW = ratio x MWh), else no
+    limit (``10e100``) when the unit's unitGroup has a maximum of that kind (``maximum_MW_unitGroup`` /
+    ``maximum_MWh_unitGroup`` then bound the members together), else 0.  The MWh limit is for a unit with a storage
+    (:func:`_ft2_has_storage`) only; the caller decides that.
     """
-    mw = max_mw if max_mw is not None and max_mw > 0 else 0.0
-    mwh = max_mwh if max_mwh is not None and max_mwh > 0 else 0.0
-    has_ratio = ratio is not None and ratio > 0
-    out_mw = mw if mw > 0 else (mwh * ratio if has_ratio and mwh > 0 else 0.0)
-    out_mwh = mwh if mwh > 0 else (mw / ratio if has_ratio and mw > 0 else 0.0)
+    mw = max_mw if _positive(max_mw) else 0.0
+    mwh = max_mwh if _positive(max_mwh) else 0.0
+    has_ratio = _positive(ratio)
+    out_mw = (mw if mw > 0 else mwh * ratio if has_ratio and mwh > 0
+              else float("inf") if _positive(group_max_mw) else 0.0)
+    out_mwh = (mwh if mwh > 0 else mw / ratio if has_ratio and mw > 0
+               else float("inf") if _positive(group_max_mwh) else 0.0)
     return out_mw, out_mwh
 
 
-def _get_unit_node_name(unit: UnitInstance) -> str:
+def _unit_group_max(data: OldFlexToolData, unit: UnitInstance) -> tuple[float | None, float | None]:
+    """(max invest MW, max invest MWh) of *unit*'s unitGroup, (None, None) without one."""
+    group = next((ug for ug in data.unit_groups if unit.unit_group and ug.name == unit.unit_group), None)
+    return (None, None) if group is None else (group.max_invest_mw, group.max_invest_mwh)
+
+
+def _unit_max_invest(data: OldFlexToolData, unit: UnitInstance) -> tuple[float, float]:
+    """The workbook's (MW, MWh) investment limits of *unit* (:func:`_ft2_max_invest`); MWh 0 without a storage."""
+    group_mw, group_mwh = _unit_group_max(data, unit)
+    mw, mwh = _ft2_max_invest(unit.max_invest_mw, unit.max_invest_mwh,
+                              _get_unit_type_param(data, unit, "fixed kw/kwh ratio"),
+                              group_max_mw=group_mw, group_max_mwh=group_mwh)
+    return mw, mwh if _unit_has_storage(unit, data) else 0.0
+
+
+def _get_unit_node_name(unit: UnitInstance, data: OldFlexToolData) -> str:
     """Generate the input node name for a non-charger/discharger unit.
 
-    Uses '_storage' if the unit has storage capacity or investment,
+    Uses '_storage' if the unit has a storage (:func:`_unit_has_storage`),
     '_node' otherwise (pure inflow / run-of-river).
     """
-    suffix = "_storage" if _unit_has_storage(unit) else "_node"
+    suffix = "_storage" if _unit_has_storage(unit, data) else "_node"
     return f"{_get_unit_name(unit)}{suffix}"
+
+
+def _inflow_storage_node(data: OldFlexToolData, unit: UnitInstance) -> str | None:
+    """The storage node of an inflow unit (a reservoir: an inflow, a storage, no ``eff charge``), the node
+    ``_write_inflow_units`` writes for it; None for any other unit."""
+    if not (unit.inflow_profile and unit.output_node) or _has_eff_charge(unit, data):
+        return None
+    inflow = _find_inflow_profile(data, unit.inflow_profile)
+    if inflow is None or not inflow.data or not _unit_has_storage(unit, data):
+        return None
+    return _get_unit_node_name(unit, data)
 
 
 def _get_master_param(data: OldFlexToolData, key: str, default: float = 0.0) -> float:
