@@ -8,10 +8,10 @@
   release, and no code that repairs development-stamped databases.  Branch code migrates only copies in tmp
   folders, never a real database.  Repository databases (fixtures, canonical JSONs, seeds) are regenerated with the
   finished step before the release (`CONTRIBUTING.md` "Updating the Data Structure").
-- **A schema rename** updates the engine readers, `PARAMETER_TYPES` (carry old + new names during the migration
-  window), the migration step in `db_migration/`, and — for a parameter on an exported class — `split_params` in
-  `flextool/export_to_tabular/export_settings.yaml` (or its exempt list; `TestSplitParamsSchemaSync` in
-  `tests/test_export_to_tabular.py` catches drift).
+- **A schema rename** updates the engine readers, `PARAMETER_TYPES` (the new name only: every run migrates first,
+  so no reader meets the old one), the migration step in `db_migration/`, and — for a parameter on an exported
+  class — `split_params` in `flextool/export_to_tabular/export_settings.yaml` (or its exempt list;
+  `TestSplitParamsSchemaSync` in `tests/test_export_to_tabular.py` catches drift).
 - Versions ≤ 24 use the `_pre_v26_template` JSON path, ≥ 25 the add_update_item path; the one canonical v25 template
   is `flextool/schemas/pre_v26/flextool_template_v25.json`.
 - `db_migration/` is a package: one module per data-version step (`v01_v25` .. `v83`, `v84_branching`, `v85`, `v86`, `v87`, `v88` with its part `v88_separate_dispatch`, `v89`; `v87_layout` combines the descriptions v87 lays out from its parts `v87_layout_units`, `v87_layout_connections`, `v87_layout_system`), shared

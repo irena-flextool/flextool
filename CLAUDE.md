@@ -25,8 +25,8 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 - Module size (ratchet in `tests/test_invariant_guards.py`): put code where it belongs by topic; when that module
   is over its limit, raise its `LARGE_MODULES` entry and say why in the commit.  Never split code out just to get
   under the limit; an oversized module is refactored as a planned task.
-- Delete what a change makes obsolete — the old code path, its helpers, tests and docs — in the same change.  Keep
-  an old name only where users' databases still carry it (the migration window).
+- Delete what a change makes obsolete — the old code path, its helpers, tests and docs — in the same change.  An old
+  database name lives only in the migration step that renames it: every run migrates first, so no reader meets it.
 - No new dependencies: polars / numpy only, also for packages that arrive transitively (scipy via spinedb-api).
 - Never make a test pass by loosening it (tolerance, skip / xfail, deleted assert, golden regenerated "to match");
   report instead.  Expected values are derived by hand from the fixture and the docs, never copied from new output.

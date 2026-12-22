@@ -2,8 +2,8 @@
 constraint named in FlexTool has a Layer-2 family registration.
 
 :data:`flextool.engine.autoscale._quantity_types.PARAMETER_TYPES` holds the
-quantity types of the schema parameters (read by the docs build and the
-assistant, not by Layer 2); :data:`VARIABLE_FAMILIES` and
+quantity types of the schema parameters (read by the docs build, not by
+Layer 2); :data:`VARIABLE_FAMILIES` and
 :data:`CONSTRAINT_FAMILIES` the Layer-2 families of every ``add_var`` /
 ``add_cstr`` call site in ``flextool/engine/``.
 
@@ -122,6 +122,22 @@ def test_parameter_registry_covers_schema(schema_db_url: str) -> None:
         "flextool/engine/autoscale/_quantity_types.py with the "
         "QuantityType matching the parameter's description unit."
     )
+
+
+def test_parameter_registry_names_only_current_parameters() -> None:
+    """Every ``PARAMETER_TYPES`` key is a parameter of the shipped schema or a node parameter the storage view
+    makes of a ``storage`` parameter (``NODE_PARAMETERS``, ``BUILT_IN_ENGINE_PARAMETERS``, the ``node__profile``
+    method and fees).  A name of an older data version has no reader: every run migrates the database first."""
+    from flextool.engine.autoscale._quantity_types import PARAMETER_TYPES
+    from flextool.engine.input._storage_view import BUILT_IN_ENGINE_PARAMETERS, NODE_PARAMETERS, PROFILE_FEES
+    from flextool.update_flextool.shipped_schema import shipped_schema
+
+    allowed = {(name, cls) for (cls, name) in shipped_schema().parameters}
+    allowed |= {(name, "node") for name in NODE_PARAMETERS.values()}
+    allowed |= {(name, cls) for (cls, name) in BUILT_IN_ENGINE_PARAMETERS.values()}
+    allowed |= {(name, "node__profile") for name in ("profile_method", *PROFILE_FEES)}
+    stale = sorted(set(PARAMETER_TYPES) - allowed)
+    assert not stale, f"PARAMETER_TYPES keys that name no current parameter: {stale}"
 
 
 def test_variable_registry_covers_engine_sources() -> None:
