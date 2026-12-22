@@ -299,6 +299,13 @@ a parameter of your own uses stays).
 - A workbook written by the old-format Excel export of an earlier FlexTool (its `version` sheet starts with
   "Generated from FlexTool sqlite version") is refused with a message: export it again from its database with this
   FlexTool.  Before, it was taken for a self-describing workbook and the import wrote no values and succeeded.
+- Developers: `tools/lp_snapshot.py` builds the engine of the checkout it sits in, whatever `PYTHONPATH` and an
+  editable install say (each worker checks the import; `provenance.json` records the engine path); before, a
+  snapshot run from a second checkout without `PYTHONPATH` built the first checkout's LP.  It also captures the
+  Benders region and master LPs, and fails a fixture whose build bypassed the capture.  `compare` (also
+  `tools/output_snapshot.py compare`) fails a fixture that failed in either snapshot and a compare of two empty
+  folders.  `coverage` checks every equation family the `EQ.` headers declare and fails on a family no fixture
+  emits.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

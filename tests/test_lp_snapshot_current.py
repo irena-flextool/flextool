@@ -51,7 +51,7 @@ def _repo(tmp_path: Path) -> Path:
 
 
 def _record(tool, repo: Path) -> dict:
-    return tool.provenance(tool.tree_state(repo), repo, *DEFINITION, "plain")
+    return tool.provenance(tool.tree_state(repo), repo, *DEFINITION, "plain", engine=str(repo.resolve() / "flextool"))
 
 
 def test_provenance_records_head_and_which_changes_were_uncommitted(tmp_path: Path) -> None:
@@ -164,6 +164,12 @@ def test_only_a_complete_plain_snapshot_with_provenance_is_installable(tmp_path:
     tool.write_provenance(fx, {"mode": "plain"})
     assert tool.installable(fx) == "no manifest.json (the run failed)"
     (fx / "manifest.json").write_text("[]\n", encoding="utf-8")
+    assert tool.installable(fx).startswith("no engine path in provenance.json")
+    # a worker that imported another checkout's flextool built that tree's LP, not the snapshotted one's
+    checkout, other = tmp_path / "wt", tmp_path / "main"
+    tool.write_provenance(fx, {"mode": "plain", "checkout": str(checkout), "engine": str(other / "flextool")})
+    assert tool.installable(fx).startswith("built with the flextool of")
+    tool.write_provenance(fx, {"mode": "plain", "checkout": str(checkout), "engine": str(checkout / "flextool")})
     assert tool.installable(fx) == ""
 
 

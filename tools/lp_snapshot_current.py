@@ -7,6 +7,9 @@ library versions.  ``compare --against-current`` and ``current`` read it back an
 entry may no longer be the LP of HEAD (:func:`staleness`), so a difference not caused by the change at hand is
 traceable to the commit that caused it.
 
+The record also names the checkout and the ``flextool`` package the worker imported (``checkout``, ``engine``): the
+tool snapshots its own tree, and :func:`installable` refuses an entry built from another one.
+
 Provenance is a file of its own, not part of ``manifest.json``: a Tier A compare compares the manifests byte for
 byte, and a commit hash inside them would make every manifest differ.
 
@@ -90,13 +93,15 @@ def library_versions() -> dict[str, str | None]:
 
 def tree_state(repo: Path) -> dict:
     """The repository part of a provenance record, taken once per snapshot run."""
-    return {"commit": head_commit(repo), "dirty": bool(dirty_paths(repo)),
+    return {"commit": head_commit(repo), "checkout": str(repo.resolve()), "dirty": bool(dirty_paths(repo)),
             "dirty_lp_paths": dirty_paths(repo, LP_PATHS), "versions": library_versions()}
 
 
-def provenance(state: dict, repo: Path, json_rel: str, scenario: str, patch: str, mode: str) -> dict:
-    """The provenance record of one fixture snapshotted in tree *state* and work-folder *mode*."""
-    return {**state, "mode": mode, "fixture_json": json_rel, "scenario": scenario, "patch": patch,
+def provenance(state: dict, repo: Path, json_rel: str, scenario: str, patch: str, mode: str, *,
+               engine: str) -> dict:
+    """The provenance record of one fixture snapshotted in tree *state* and work-folder *mode*; *engine* is the
+    ``flextool`` package folder the worker imported."""
+    return {**state, "engine": engine, "mode": mode, "fixture_json": json_rel, "scenario": scenario, "patch": patch,
             "fixture_json_sha256": fixture_json_hash(repo / json_rel),
             "snapshot_utc": _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
 
@@ -151,6 +156,11 @@ def installable(fixture_dir: Path) -> str:
         return f"mode {record.get('mode')}, not plain"
     if not (fixture_dir / "manifest.json").is_file():
         return "no manifest.json (the run failed)"
+    engine, checkout = record.get("engine"), record.get("checkout")
+    if not engine or not checkout:
+        return "no engine path in provenance.json (taken before the tool checked which flextool it imported)"
+    if Path(engine) != Path(checkout) / "flextool":
+        return f"built with the flextool of {engine}, not of the snapshotted checkout {checkout}"
     return ""
 
 

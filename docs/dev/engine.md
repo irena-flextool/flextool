@@ -897,9 +897,10 @@ Known gaps (not exercised, or not Enum, in this mode):
   (`engine/_csv_reload/load.py`), and the sub-solve provider that
   `_run_model.native_run_model` builds when the run state carries none.
 - Engine Benders inherits the vocabulary through `FlexData`
-  (`_region_filter.split` widens it per region), but no lp_snapshot
-  fixture runs it; only the Benders / master-hosted region tests that
-  load with `axis_enums=True` cover it.
+  (`_region_filter.split` widens it per region); the lp_snapshot fixture
+  `lh2_three_region_invest` captures its region and master builds, but
+  only the Benders / master-hosted region tests that load with
+  `axis_enums=True` run it in axis-Enum mode.
 - Intended narrowing casts null labels outside the scenario's
   vocabulary: `d` casts of periods outside the solve (`_retire_settlement.py`,
   `params/_derived/`) and the `constraint` cast in `_spinedb_reader/_unroll.py`. No
