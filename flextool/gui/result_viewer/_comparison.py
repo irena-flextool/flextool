@@ -226,7 +226,7 @@ class ComparisonMixin:
             return
 
         checked_from_settings = [
-            s for s in self._settings.comp_viewer_scenarios if s in scenarios
+            s for s in self._key_folders(list(self._settings.comp_viewer_scenarios)) if s in scenarios
         ]
         if checked_from_settings:
             checked_set: set[str] = set(checked_from_settings)
@@ -255,7 +255,7 @@ class ComparisonMixin:
         its own lifecycle events — we save here so the state survives a
         viewer crash or mode switch.
         """
-        self._settings.comp_viewer_scenarios = self._get_comparison_scenarios()
+        self._settings.comp_viewer_scenarios = self._folder_keys(self._get_comparison_scenarios())
         try:
             from flextool.gui.settings_io import save_project_settings
             save_project_settings(self._project_path, self._settings)
@@ -289,7 +289,7 @@ class ComparisonMixin:
 
     def _on_comp_tree_reordered(self, new_order: list[str]) -> None:
         """Persist a new tree order and refresh comparison figures."""
-        self._settings.executed_scenario_order = list(new_order)
+        self._settings.executed_scenario_order = self._folder_keys(list(new_order))
         self._schedule_settings_save()
         # Re-render so the figures reflect the new order. The comparison
         # combine itself doesn't need to re-run (data is unchanged); the

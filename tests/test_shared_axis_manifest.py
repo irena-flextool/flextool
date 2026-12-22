@@ -960,6 +960,8 @@ class TestViewerActiveScenarioWiring:
         # Bind the unbound methods from the class onto our shim so
         # ``self`` resolves to ``shim``.
         shim._scan_scenarios = ResultViewer._scan_scenarios.__get__(shim)
+        shim._folder_keys = ResultViewer._folder_keys.__get__(shim)
+        shim._key_folders = ResultViewer._key_folders.__get__(shim)
         shim._get_axis_manifest = (
             ResultViewer._get_axis_manifest.__get__(shim)
         )

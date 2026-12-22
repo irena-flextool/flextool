@@ -342,8 +342,15 @@ class _JobCommands:
             self.append_stdout(job.job_id, "Comparison failed with exception")
         finally:
             self.finish_job(job.job_id, success)
-            # Record which scenarios were compared so the Show button works
-            if do_comp_plots:
-                settings.comp_plots_scenarios = list(all_scenarios)
+        # A comparison that succeeded is recorded (its folders, and the workbook it wrote: no --excel-dir, so in
+        # the plot folder) by the window, on its own thread; a failed or killed one changes no record.
+        if success and self._on_comparison_done is not None:
+            workbook = None
             if do_comp_excel:
-                settings.comp_excel_scenarios = list(all_scenarios)
+                workbook = (project_paths.plot_comparisons_dir(self.project_path)
+                            / project_paths.comparison_workbook(len(all_scenarios))
+                            ).relative_to(self.project_path).as_posix()
+            try:
+                self._on_comparison_done(self.project_path, list(all_scenarios), do_comp_plots, workbook)
+            except Exception:
+                logger.exception("on_comparison_done callback failed")

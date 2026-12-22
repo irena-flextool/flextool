@@ -312,6 +312,7 @@ class ExecutionMixin:
             global_settings=self.global_settings,
             # The GUI finished a job's run record after the job's status notify (a kill, a failure): show it.
             on_run_record_closed=lambda job: self.post_to_main(self._refresh_executed_scenarios),
+            on_comparison_done=lambda *done: self.post_to_main(self._record_auto_comparison, *done),
         )
         # ExecutionManager seeds max_workers from ProjectSettings (with
         # the legacy GlobalSettings.max_workers as fallback) in its

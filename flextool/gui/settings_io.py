@@ -251,6 +251,7 @@ def load_project_settings(
     )
     settings.comp_plots_scenarios = data.get("comp_plots_scenarios", [])
     settings.comp_excel_scenarios = data.get("comp_excel_scenarios", [])
+    settings.comp_excel_workbook = str(data.get("comp_excel_workbook") or "")
     settings.comp_viewer_scenarios = data.get("comp_viewer_scenarios", [])
     # Source keys (paths); a file name of an earlier FlexTool becomes the path, as for the numbers.
     settings.checked_input_sources = path_keyed_sources(

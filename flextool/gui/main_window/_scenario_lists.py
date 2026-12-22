@@ -9,8 +9,8 @@ import tkinter as tk
 from flextool import project_paths
 from flextool import run_record
 from flextool.gui.project_utils import get_projects_dir
-from flextool.gui.settings_io import save_project_settings
 from flextool.gui._menus import popup_at_pointer
+from flextool.scenario_key import format_key
 from flextool.gui.data_models import ExecutedScenarioInfo
 from flextool.gui.scenario_lists import row_check_glyph, row_state_tag
 from flextool.gui.dialogs import message_box
@@ -67,8 +67,8 @@ class ScenarioListsMixin:
         try:
             src_num = int(values[1])
         except (ValueError, IndexError):
-            src_num = None
-        self._view_scenario_plots(values[2], src_num)
+            return
+        self._view_scenario_plots(src_num, values[2])
 
     def _open_run_log(self, item: str) -> None:
         """Show the ``_run.log`` of an executed row's folder in a log window."""
@@ -253,7 +253,7 @@ class ScenarioListsMixin:
 
         saved_checked_avail = set(self.project_settings.checked_available_scenarios)
         for scenario in scenarios:
-            key = f"{scenario.source_number}|{scenario.name}"
+            key = format_key(scenario.source_number, scenario.name)
             check_char = CHECK_ON if key in saved_checked_avail else CHECK_OFF
             tags: tuple[str, ...] = ()
             if scenario.source_number in editing_source_numbers:
@@ -452,14 +452,6 @@ class ScenarioListsMixin:
                     self.available_tree.selection_add(new_children[idx])
 
         self._update_add_to_execution_style()
-
-    def _save_scenario_order(self) -> None:
-        """Persist the current scenario order to project settings."""
-        if not self.avail_scenario_mgr or not self.current_project:
-            return
-        self.project_settings.scenario_order = self.avail_scenario_mgr.get_order()
-        project_path = get_projects_dir() / self.current_project
-        save_project_settings(project_path, self.project_settings)
 
     # ── Delete results handler ───────────────────────────────────
 

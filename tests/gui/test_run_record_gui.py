@@ -447,17 +447,20 @@ def test_a_failed_folder_with_an_earlier_runs_parquet_is_not_checkable(project):
 
 def test_the_viewer_leaves_out_failed_folders_and_keeps_their_place(project):
     settings = ProjectSettings()
-    settings.executed_scenario_order = ["bad_1", "good_1", "old_1"]
+    # The saved order holds the settings keys (source|scenario) of the folders bad_1, good_1, old_1.
+    settings.executed_scenario_order = ["1|bad", "1|good", "1|old"]
     saves: list[int] = []
     viewer = SimpleNamespace(_project_path=project, _settings=settings,
                              _schedule_settings_save=lambda: saves.append(1))
+    viewer._folder_keys = ResultViewer._folder_keys.__get__(viewer)
+    viewer._key_folders = ResultViewer._key_folders.__get__(viewer)
 
     listed = ResultViewer._scan_scenarios(viewer)
 
     # Nothing checked: every folder on disk, minus those whose latest run did not succeed, in the saved order
-    # with the new folders (alphabetical) after it.
+    # with the new folders (alphabetical) after it.  The list holds folders, the settings their keys.
     assert listed == ["good_1", "old_1"]
-    assert settings.executed_scenario_order == ["bad_1", "good_1", "old_1", "csv_1", "live_1"]
+    assert settings.executed_scenario_order == ["1|bad", "1|good", "1|old", "1|csv", "1|live"]
     assert saves == [1]
 
 
@@ -513,6 +516,35 @@ def test_the_post_batch_comparison_leaves_out_a_success_without_new_parquet(mana
     (aux,) = [j for j in manager._jobs if j.job_type is JobType.OUTPUT_ACTION]
     assert aux.stdout_lines[0] == "Left out a: the run wrote no parquet"
     assert manager._comparison_scenarios == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succeeded(manager, monkeypatch, exit_code):
+    """The comparison of b and c with pngs and a workbook: on success the window's callback gets the folders and
+    the workbook (in the plot folder, of 2 members); the manager never writes the settings itself (before, it
+    wrote folder names into the key lists, also after a failed comparison, from its own thread)."""
+    _run_folder(manager.project_path, "b", state="succeeded")
+    _run_folder(manager.project_path, "c", state="succeeded")
+    manager.settings.auto_generate_comp_plots = True
+    manager.settings.auto_generate_comp_excel = True
+    manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
+    done: list[tuple] = []
+    manager._on_comparison_done = lambda *args: done.append(args)
+
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
+            self.stdout = iter(())
+            self.pid = 0
+
+        def wait(self):
+            return exit_code
+
+    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
+    manager._run_post_execution()
+
+    expected = [(manager.project_path, ["b", "c"], True, "output_plot_comparisons/compare_2_scens.xlsx")]
+    assert done == (expected if exit_code == 0 else [])
+    assert (manager.settings.comp_plots_scenarios, manager.settings.comp_excel_scenarios) == ([], [])
 
 
 @pytest.fixture

@@ -11,7 +11,9 @@ Encodings
 
 * **Folder** (on disk) -- ``<scenario>_<source number>`` (e.g. ``base_2``).
 * **Compound key** (settings lists) -- ``"<source number>|<scenario>"`` (:func:`format_key`); ``|`` cannot appear
-  in a scenario name.
+  in a scenario name.  Every scenario list of the project settings holds this form; a folder written from outside
+  the window (source 0) is ``0|<folder>``.  :func:`folder_key` and :func:`key_folder` convert between a folder and
+  its key.
 * **Source key** -- an input source is identified by its project-relative POSIX path (:func:`source_key`:
   ``input_sources/<file>`` or the external reference's path), never by its file name: an internal and an external
   file may have the same name.
@@ -125,10 +127,24 @@ def resolve_subdir_for_read(
     scenario_name: str,
 ) -> str:
     """The folder that holds *scenario_name* of source *source_number*: the bare folder that
-    ``bare_output_owners`` gives the source, else ``<scenario>_<N>``."""
-    if bare_output_owners.get(scenario_name) == source_number:
+    ``bare_output_owners`` gives the source, a bare folder itself for :data:`LEGACY_SOURCE_NUMBER` (the window
+    numbers sources from 1, so source 0 is a folder written from outside it, its "scenario" being the folder name:
+    :func:`parse_subdir`), else ``<scenario>_<N>``.  The inverse of :func:`resolve_source_number`."""
+    if source_number == LEGACY_SOURCE_NUMBER or bare_output_owners.get(scenario_name) == source_number:
         return scenario_name
     return format_subdir(source_number, scenario_name)
+
+
+def folder_key(folder: Path, bare_output_owners: Mapping[str, int]) -> str:
+    """The settings key (:func:`format_key`) of the result folder *folder*, read with its run record
+    (:func:`folder_source`)."""
+    return format_key(*folder_source(folder, bare_output_owners))
+
+
+def key_folder(key: str, bare_output_owners: Mapping[str, int]) -> str:
+    """The result folder name of the settings key *key* (:func:`resolve_subdir_for_read`).  A folder name stored by
+    an earlier FlexTool (no ``|``) reads as itself."""
+    return resolve_subdir_for_read(bare_output_owners, *parse_key(key))
 
 
 def release_bare_owner(

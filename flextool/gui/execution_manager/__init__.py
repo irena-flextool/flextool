@@ -66,6 +66,7 @@ class ExecutionManager(_JobCommands):
         on_all_finished: Callable[[], None] | None = None,
         global_settings: GlobalSettings | None = None,
         on_run_record_closed: Callable[[ExecutionJob], None] | None = None,
+        on_comparison_done: Callable[[Path, list[str], bool, str | None], None] | None = None,
     ):
         """
         Args:
@@ -83,6 +84,10 @@ class ExecutionManager(_JobCommands):
                 job's status notify came earlier, while the record still said
                 ``running``: this one is when the executed list can show the
                 final state.
+            on_comparison_done: Callback, from the post-batch thread, after the comparison made after a batch
+                succeeded: ``(project path, compared result folders, comparison pngs made, workbook written
+                relative to the project or None)``.  The settings are the caller's to change (on its own
+                thread), never this thread's.
         """
         self._lock = threading.Lock()
         # Separate lock for settings.yaml saves so worker threads don't
@@ -121,6 +126,7 @@ class ExecutionManager(_JobCommands):
         self._on_status_change = on_status_change
         self._on_all_finished = on_all_finished
         self._on_run_record_closed = on_run_record_closed
+        self._on_comparison_done = on_comparison_done
         self._scheduler_thread: threading.Thread | None = None
         self._comparison_scenarios: list[str] = []
         self._pending_select_job_id: int | None = None  # for auto-selecting new jobs in UI

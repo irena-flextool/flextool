@@ -415,21 +415,31 @@ class ResultViewer(
     # Scenario discovery
     # ------------------------------------------------------------------
 
-    def _scan_scenarios(self) -> list[str]:
-        """List scenario subdirectories in output_parquet/ that are checked.
+    def _folder_keys(self, folders: list[str]) -> list[str]:
+        """The settings keys (``N|scenario``) of the result folders *folders*, read with their run records
+        (``scenario_key.folder_key``): the viewer lists folders, the settings hold keys."""
+        from flextool.scenario_key import folder_key
 
-        Subdirectories are either the bare scenario name (when this
-        source owns it) or ``<scenario_name>_<source_number>`` (when
-        another source owns the bare name). The checked set in project
-        settings uses the compound key ``<source_number>|<scenario_name>``
-        — we translate between the two forms here using the
-        bare-ownership map so the viewer's internal identifier remains
-        the on-disk subdir.
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        return [folder_key(parquet_dir / f, self._settings.bare_output_owners) for f in folders]
+
+    def _key_folders(self, keys: list[str]) -> list[str]:
+        """The result folders of the settings keys *keys* (``scenario_key.key_folder``)."""
+        from flextool.scenario_key import key_folder
+
+        return [key_folder(k, self._settings.bare_output_owners) for k in keys]
+
+    def _scan_scenarios(self) -> list[str]:
+        """List the result folders in output_parquet/ that are checked.
+
+        The checked set and the order in project settings hold the keys ``<source_number>|<scenario_name>``
+        (``scenario_key``); the viewer's own identifier is the folder, so each folder is read with its run record
+        (:meth:`_folder_keys`) and each saved key resolved to its folder (:meth:`_key_folders`).
 
         Order is taken from ``settings.executed_scenario_order``: saved
-        names that still exist on disk come first (in saved order),
-        followed by any newly-seen names in alphabetical order. The
-        settings list is rewritten to match (drops missing names, appends
+        folders that still exist on disk come first (in saved order),
+        followed by any newly-seen folders in alphabetical order. The
+        settings list is rewritten to match (drops missing ones, appends
         new ones) and persisted via the debounced save path.
 
         A folder whose latest run did not succeed (its run record says
@@ -441,7 +451,6 @@ class ResultViewer(
         folder on disk is listed.  Results written by a later FlexTool are
         listed after a warning dialog, once per folder in a session.
         """
-        from flextool.scenario_key import folder_source, format_key
         from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
         parquet_dir = project_paths.parquet_dir(self._project_path)
         if not parquet_dir.is_dir():
@@ -450,23 +459,21 @@ class ResultViewer(
             d.name for d in parquet_dir.iterdir()
             if d.is_dir() and not d.name.startswith("_")
         )
+        keys = dict(zip(on_disk, self._folder_keys(on_disk)))
         checked_keys = set(self._settings.checked_executed_scenarios)
         if checked_keys:
-            bare_owners = self._settings.bare_output_owners
-            on_disk = [
-                s for s in on_disk
-                if format_key(*folder_source(parquet_dir / s, bare_owners)) in checked_keys
-            ]
+            on_disk = [s for s in on_disk if keys[s] in checked_keys]
 
-        saved_order = list(self._settings.executed_scenario_order)
+        saved_order = self._key_folders(list(self._settings.executed_scenario_order))
         on_disk_set = set(on_disk)
-        ordered: list[str] = [s for s in saved_order if s in on_disk_set]
+        ordered: list[str] = list(dict.fromkeys(s for s in saved_order if s in on_disk_set))
         ordered_set = set(ordered)
         new_names = [s for s in on_disk if s not in ordered_set]
         resolved = ordered + new_names
 
-        if saved_order != resolved:
-            self._settings.executed_scenario_order = list(resolved)
+        resolved_keys = [keys[s] for s in resolved]
+        if self._settings.executed_scenario_order != resolved_keys:
+            self._settings.executed_scenario_order = resolved_keys
             try:
                 self._schedule_settings_save()
             except Exception:  # noqa: BLE001
@@ -503,8 +510,8 @@ class ResultViewer(
         self._scenario_listbox.see(idx)
         self._scenario_listbox.event_generate("<<ListboxSelect>>")
 
-    def show_scenario_in_single_mode(self, scenario_name: str) -> None:
-        """Switch to single mode and select *scenario_name* in the list.
+    def show_scenario_in_single_mode(self, folder: str) -> None:
+        """Switch to single mode and select the result folder *folder* in the list (its entries are folders).
 
         Used by the main window's "view" button so a click on one
         executed scenario lands the user on its single-mode view. The
@@ -519,9 +526,9 @@ class ResultViewer(
             entries = list(self._scenario_listbox.get(0, "end"))
         except tk.TclError:
             return
-        if scenario_name not in entries:
+        if folder not in entries:
             return
-        idx = entries.index(scenario_name)
+        idx = entries.index(folder)
         self._scenario_listbox.selection_clear(0, "end")
         self._scenario_listbox.selection_set(idx)
         self._scenario_listbox.see(idx)
@@ -736,10 +743,6 @@ class ResultViewer(
             self._viewer_settings.scenario_pane_height = self._left_paned.sashpos(0)
         except (tk.TclError, IndexError):
             pass
-
-        # Save comparison scenarios if in comparison mode
-        if self._mode.get() == "comparison":
-            self._settings.comp_plots_scenarios = self._get_comparison_scenarios()
 
         # Persist all settings
         try:

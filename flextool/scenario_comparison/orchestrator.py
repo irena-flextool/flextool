@@ -552,7 +552,7 @@ def run(
 
     # Write to Excel (combined results)
     if write_to_xlsx:
-        filename = 'compare_' + str(len(scenario_folders)) + '_scens.xlsx'
+        filename = project_paths.comparison_workbook(len(scenario_folders))
         target_dir = excel_dir if excel_dir is not None else plot_dir
         excel_path = os.path.join(target_dir, filename)
         # Build list of (sheet_name, raw_key, df) sorted alphabetically; the raw key gives the units.

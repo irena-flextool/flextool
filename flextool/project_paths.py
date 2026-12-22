@@ -113,6 +113,13 @@ def project_subdirs() -> list[str]:
             *(name(base) for base in (PLOTS, PARQUET, CSV, EXCEL, PLOT_COMPARISONS))]
 
 
+def comparison_workbook(member_count: int) -> str:
+    """The file name of the comparison workbook of *member_count* result folders (``scenario_results.py
+    --write-to-xlsx``): ``compare_<N>_scens.xlsx``.  Two comparisons of as many folders share it, so the FlexTool
+    window records which file its last comparison wrote (``comp_excel_workbook`` of the project settings)."""
+    return f"compare_{member_count}_scens.xlsx"
+
+
 def intermediate_db(project_path: Path, source_path: Path) -> Path:
     """The database a workbook input source *source_path* is converted to before its scenarios run (and that its
     runs read): ``intermediate/<stem>.sqlite`` for a workbook in ``input_sources/``, ``intermediate/<stem>.external

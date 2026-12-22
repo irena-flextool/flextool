@@ -675,16 +675,19 @@ class SettingsMixin:
                 for scen_name in source.scenarios:
                     available_keys.add((source.number, scen_name))
 
-        # executed_subdirs: direct children of output_parquet/, skipping
-        # underscore-prefixed manifest entries.
-        executed_subdirs: set[str] = set()
+        # folder_keys: each direct child of output_parquet/ (underscore-prefixed manifest entries left out) and its
+        # settings key, read with its run record.
+        from flextool.scenario_key import folder_key
+
+        folder_keys: dict[str, str] = {}
         project_path = get_projects_dir() / self.current_project
         parquet_root = project_paths.parquet_dir(project_path)
         if parquet_root.is_dir():
+            owners = self.project_settings.bare_output_owners
             for entry in parquet_root.iterdir():
                 if entry.is_dir() and not entry.name.startswith("_"):
-                    executed_subdirs.add(entry.name)
+                    folder_keys[entry.name] = folder_key(entry, owners)
 
         return prune_dangling_scenario_state(
-            self.project_settings, available_keys, executed_subdirs
+            self.project_settings, available_keys, folder_keys
         )

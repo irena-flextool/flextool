@@ -353,6 +353,21 @@ a parameter of your own uses stays).
   `intermediate/<name>.sqlite` and one source's scenarios ran on the other's data), and deleting a source removes
   only its own jobs from the execution list.  The Spine DB Editor is tracked by the file it opened, so an open
   `results.sqlite` of one project no longer stops opening that of another.
+- Same-named scenarios of two input sources are two runs in the window: queueing `base` of one source while `base`
+  of the other waits or runs adds it (before, it was refused as "already waiting or running"), and a finished run
+  ticks its own row and writes its finish time there (before, the first row of that name, perhaps the other
+  source's).  ▶ and **View results** of an executed row select its result folder in the viewer; before, the viewer
+  switched to single mode and kept showing whatever scenario was selected.
+- The comparison records in `settings.yaml` say what was compared: the comparison made after a batch records its
+  scenarios (as `<source>|<scenario>`, the form the Status cells compare) only when it succeeded, and closing the
+  result viewer in comparison mode no longer overwrites the record of the last comparison pngs, so their ✓ no
+  longer goes blank.  **Open** of Comparison Excel opens the workbook the last comparison wrote and its ✓ needs that
+  workbook (before, the alphabetically first `compare_*.xlsx` of the project, perhaps an older comparison of
+  another number of scenarios, and any such file gave the ✓); the workbook of a comparison made after a batch, in
+  `output_plot_comparisons/`, now opens too.  Every scenario list of `settings.yaml` holds the same
+  `<source>|<scenario>` form (a folder from a run outside the window is `0|<folder>`); a list of an earlier
+  version is converted when the project opens, and the order of the available scenarios is no longer emptied
+  then.
 - A calibration started from the window writes the scenario's own result folder, `output_parquet/<scenario>_<source
   number>/`, and its report under `calibration_reports/<scenario>_<source number>/`.  Before, it wrote the bare
   `output_parquet/<scenario>/`, which the window listed as a separate result of an unknown source, and when the

@@ -268,7 +268,7 @@ class PlotLoadMixin:
                     meta_path, exc_info=True,
                 )
         # Fall back to the persisted viewer-tree state.
-        return list(self._settings.comp_viewer_scenarios)
+        return self._key_folders(list(self._settings.comp_viewer_scenarios))
 
     def _apply_axis_manifest(
         self, plan, result_key: str, sub_config: str,

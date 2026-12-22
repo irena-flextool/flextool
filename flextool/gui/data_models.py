@@ -196,18 +196,24 @@ class ProjectSettings:
     # ``output_parquet/<name>_<src#>/`` (``scenario_key``).
     bare_output_owners: dict[str, int] = field(default_factory=dict)
 
-    # Ordered list of scenario names for execution
+    # Every scenario list below holds the keys "<source number>|<scenario>" (scenario_key.format_key; a result
+    # folder written from outside the window is "0|<folder>").
+
+    # The order of the available scenarios
     scenario_order: list[str] = field(default_factory=list)
 
-    # User-ordered list of executed-scenario names for the result viewer
-    # tree (drag/Alt+Up/Down reordering). New scenarios are appended at the
-    # end of this list when first seen. Names that no longer exist on disk
+    # User-ordered list of the result folders for the result viewer's comparison
+    # tree (drag/Alt+Up/Down reordering). New folders are appended at the
+    # end of this list when first seen. Folders that no longer exist on disk
     # are pruned at next scan.
     executed_scenario_order: list[str] = field(default_factory=list)
 
     # Scenarios used for the last comparison outputs
     comp_plots_scenarios: list[str] = field(default_factory=list)
     comp_excel_scenarios: list[str] = field(default_factory=list)
+    # The workbook the last comparison Excel wrote, relative to the project folder
+    # (project_paths.comparison_workbook: its name gives only the member count).
+    comp_excel_workbook: str = ""
 
     # Scenarios ticked in the result-viewer comparison mode. Distinct from
     # comp_plots_scenarios (which tracks the last run) because the viewer's

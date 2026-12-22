@@ -351,6 +351,9 @@ class OutputsMixin:
             self.project_settings.comp_excel_scenarios = [
                 format_key(sn, name) for sn, name in ids
             ]
+            # The workbook it writes into the project folder (its name gives the number of folders compared).
+            self.project_settings.comp_excel_workbook = project_paths.comparison_workbook(
+                len(self.output_action_mgr.comparison_folders(ids)))
             self._save_current_settings()
             self.output_action_mgr.run_comparison_excel(ids)
 
@@ -402,6 +405,25 @@ class OutputsMixin:
         self._spinner_timer_ids[key] = self.after(
             500, self._animate_spinner, key, next_idx
         )
+
+    def _record_auto_comparison(self, project_path: Path, folders: list[str], plots: bool,
+                                workbook: str | None) -> None:
+        """Record the comparison the execution manager made after a batch (on the Tk thread): the keys of its
+        *folders* as the scenarios of the comparison pngs (*plots*) and of the workbook (*workbook*, relative to
+        the project, else ``None``).  Ignored when the project changed since (the manager was another project's)."""
+        from flextool.scenario_key import folder_key
+
+        if not self.current_project or get_projects_dir() / self.current_project != project_path:
+            return
+        parquet = project_paths.parquet_dir(project_path)
+        keys = [folder_key(parquet / f, self.project_settings.bare_output_owners) for f in folders]
+        if plots:
+            self.project_settings.comp_plots_scenarios = keys
+        if workbook is not None:
+            self.project_settings.comp_excel_scenarios = list(keys)
+            self.project_settings.comp_excel_workbook = workbook
+        self._save_current_settings()
+        self._update_output_status()
 
     def _on_output_action_complete(self, action_name: str, success: bool) -> None:
         """Callback from OutputActionManager when an action finishes.
@@ -562,11 +584,11 @@ class OutputsMixin:
 
     # ── View scenario plots (from executed_tree view column) ──────
 
-    def _view_scenario_plots(self, scenario_name: str, source_number: int | None = None) -> None:
-        """Open the ResultViewer in single mode focused on *scenario_name*.
+    def _view_scenario_plots(self, source_number: int, scenario_name: str) -> None:
+        """Open the ResultViewer in single mode on the result folder of ``(source_number, scenario_name)``.
 
-        When *source_number* is given, matches on ``(source_number, scenario_name)``
-        so same-named scenarios from different sources don't alias.
+        The row is matched on both, so same-named scenarios from different sources don't alias, and the viewer
+        selects the row's folder (``scenario_key.resolve_subdir_for_read``): its list holds folders.
 
         If the scenario is already part of the viewer set (its row is
         checked in executed_tree), this is a pure single-view: the
@@ -574,23 +596,16 @@ class OutputsMixin:
         If it isn't checked yet, we auto-check it and go through the
         rebuild path so the new scenario shows up everywhere.
         """
+        from flextool.scenario_key import resolve_subdir_for_read
+
         if not self.current_project:
             return
         target_item: str | None = None
         for item in self.executed_tree.get_children():
             values = self.executed_tree.item(item, "values")
-            if not values:
-                continue
-            if values[2] != scenario_name:
-                continue
-            if source_number is not None:
-                try:
-                    if int(values[1]) != source_number:
-                        continue
-                except (ValueError, IndexError):
-                    continue
-            target_item = item
-            break
+            if values and values[2] == scenario_name and str(values[1]) == str(source_number):
+                target_item = item
+                break
 
         if target_item is not None and not self._executed_row_checkable(target_item):
             self._open_run_log(target_item)
@@ -609,7 +624,8 @@ class OutputsMixin:
             self._open_or_raise_result_viewer()
 
         if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.show_scenario_in_single_mode(scenario_name)
+            self._result_viewer.show_scenario_in_single_mode(
+                resolve_subdir_for_read(self.project_settings.bare_output_owners, source_number, scenario_name))
 
     def _open_result_viewer_no_rebuild(self) -> None:
         """Open or raise the ResultViewer without triggering a rebuild.

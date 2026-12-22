@@ -184,7 +184,7 @@ The **Outputs** table replaces the older *Auto-generate* checkbox group and *Out
 | **Output** | Display name (Scenario pngs, Scenario Excels, Scenario csvs, Comparison pngs, Comparison Excel). |
 | **Auto-gen** | Checkbox: produce this output automatically after every successful scenario run. Persisted to `settings.yaml`. |
 | **Status** | Clickable cell. Blank = not run, **✓** = produced, **⊘** = last attempt failed, animated spinner = currently running. Clicking the cell (re-)generates the output for the **checked** executed scenarios. |
-| **Action** | **Show** opens the output folder in the system file manager; for **Comparison Excel** the label is **Open** because the target is a single file. |
+| **Action** | **Show** opens the output folder in the system file manager; for **Comparison Excel** the label is **Open** because the target is a single file: the workbook the last comparison wrote. |
 
 Parquet is always written for an executed scenario, regardless of any Auto-gen tick. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later by clicking the Status cell of the relevant row.
 
@@ -329,7 +329,7 @@ The shipped solver options are unpacked to `solver_config/` in the project, wher
 - `output_excel/output_<scenario>_<src#>.xlsx` — Excel export of one scenario, named after its result folder (before FlexTool 4.4, `output_<scenario>.xlsx`, shared by all sources of the scenario).
 - `output_csv/<scenario>_<src#>/` — CSV export of one scenario.
 - `output_plot_comparisons/` — comparison plots.
-- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook.
+- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook of `N` result folders (the comparison made after a batch writes it in `output_plot_comparisons/`). Two comparisons of as many folders write the same file; **Open** opens the one the last comparison wrote, which the project settings record (`comp_excel_workbook`).
 - `output_parquet_comparison/` — parquet feeding the comparison plots and viewer.
 
 ## See also

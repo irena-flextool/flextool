@@ -17,7 +17,7 @@ from flextool.gui.data_models import PlotSettings, ProjectSettings
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
-from flextool.gui.scenario_lists import folder_results_usable, scenario_workbooks
+from flextool.gui.scenario_lists import folder_results_usable, recorded_comparison_workbook, scenario_workbooks
 from flextool.safe_names import output_name_problem
 
 if TYPE_CHECKING:
@@ -161,13 +161,25 @@ class OutputActionManager:
         return found[0] if found else None
 
     def find_comparison_excel(self) -> Path | None:
-        if not self.project_path.is_dir():
-            return None
-        xlsxs = sorted(
-            f for f in self.project_path.iterdir()
-            if f.suffix.lower() == ".xlsx" and f.stem.startswith("compare_")
-        )
-        return xlsxs[0] if xlsxs else None
+        """The workbook the last comparison Excel wrote (``comp_excel_workbook`` of the settings), or None.  Not any
+        ``compare_*.xlsx``: their names give only the member count."""
+        workbook = recorded_comparison_workbook(self.project_path, self.settings)
+        return workbook if workbook is not None and workbook.is_file() else None
+
+    def comparison_folders(self, scenario_ids: list[tuple[int, str]]) -> list[str]:
+        """The result folders a comparison of *scenario_ids* takes: only folders whose latest run succeeded and
+        wrote its parquet (their run record says so, or they have none): a failed run's folder may still hold an
+        earlier run's parquet, which is not offered.  A folder name that is not a plain name
+        (``flextool.safe_names``) is never passed to the command."""
+        parquet_base = project_paths.parquet_dir(self.project_path)
+        return [
+            subdir
+            for subdir in (
+                resolve_subdir_for_read(self.settings.bare_output_owners, sn, name)
+                for sn, name in scenario_ids
+            )
+            if output_name_problem(subdir) is None and folder_results_usable(parquet_base / subdir)
+        ]
 
     # ------------------------------------------------------------------
     # Config helpers
@@ -244,17 +256,7 @@ class OutputActionManager:
         parquet_base = project_paths.parquet_dir(self.project_path)
         plot_dir = project_paths.plot_comparisons_dir(self.project_path)
 
-        # Only folders whose latest run succeeded and wrote its parquet (their run record says so, or they
-        # have none): a failed run's folder may still hold an earlier run's parquet, which is not offered.
-        subdirs = [
-            subdir
-            for subdir in (
-                resolve_subdir_for_read(settings.bare_output_owners, sn, name)
-                for sn, name in scenario_ids
-            )
-            # A folder name that is not a plain name (flextool.safe_names) is never passed to the command.
-            if output_name_problem(subdir) is None and folder_results_usable(parquet_base / subdir)
-        ]
+        subdirs = self.comparison_folders(scenario_ids)
 
         cmd: list[str] = [
             sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_scenario_results",

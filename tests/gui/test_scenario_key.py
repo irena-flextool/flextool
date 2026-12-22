@@ -375,3 +375,78 @@ class TestExecutionManagerCompoundIdentity:
         cmd = mgr._build_run_command(job, tmp_path / "work" / "base_3")
         assert "--output-subdir" in cmd
         assert cmd[cmd.index("--output-subdir") + 1] == "base_3"
+
+
+# ---------------------------------------------------------------------------
+# One key form for every scenario list of the settings
+# ---------------------------------------------------------------------------
+
+def _recorded_folder(parent: Path, folder: str, scenario: str) -> Path:
+    """``output_parquet/<folder>/`` whose run record names *scenario*."""
+    path = parent / "output_parquet" / folder
+    path.mkdir(parents=True)
+    run_record.write_status_atomic(path, {"run_id": folder, "state": "succeeded", "input": {"scenario": scenario}})
+    return path
+
+
+class TestOneKeyForm:
+    def test_a_bare_folder_round_trips_through_its_key(self, tmp_path):
+        """Source 0 is a folder written from outside the window: its key names the folder itself (before, the key
+        ``0|base_2030`` resolved to ``base_2030_0``, a folder nobody writes)."""
+        from flextool.scenario_key import folder_key, key_folder
+
+        assert resolve_subdir_for_read({}, 0, "base_2030") == "base_2030"
+        bare = _recorded_folder(tmp_path, "base_2030", "base_2030")
+        suffixed = _recorded_folder(tmp_path, "base_2", "base")
+        assert folder_key(bare, {}) == "0|base_2030"
+        assert folder_key(suffixed, {}) == "2|base"
+        assert key_folder("0|base_2030", {}) == "base_2030"
+        assert key_folder("2|base", {}) == "base_2"
+        # A folder name stored by an earlier FlexTool names its folder.
+        assert key_folder("base_2", {}) == "base_2"
+
+    def test_the_prune_keeps_the_keys_of_existing_folders_in_one_form(self):
+        """Folders on disk: base_1 (1|base), base_2 (2|base), cli (0|cli).  ``executed_scenario_order`` holding
+        an old folder name, a key, a gone folder and a bare folder's key becomes [1|base, 2|base, 0|cli];
+        ``scenario_order`` keeps the available pair only (before, it was pruned against bare names and emptied)."""
+        from flextool.gui.scenario_lists import prune_dangling_scenario_state
+
+        settings = ProjectSettings()
+        settings.executed_scenario_order = ["base_1", "2|base", "gone_1", "0|cli"]
+        settings.comp_plots_scenarios = ["1|base", "1|gone"]
+        settings.comp_viewer_scenarios = ["base_2", "2|base"]
+        settings.checked_executed_scenarios = ["0|cli"]
+        settings.scenario_order = ["1|base", "1|gone", "2|base"]
+        settings.checked_available_scenarios = ["1|base", "3|base"]
+        folder_keys = {"base_1": "1|base", "base_2": "2|base", "cli": "0|cli"}
+        assert prune_dangling_scenario_state(settings, {(1, "base"), (2, "base")}, folder_keys) is True
+        assert settings.executed_scenario_order == ["1|base", "2|base", "0|cli"]
+        assert settings.comp_plots_scenarios == ["1|base"]
+        assert settings.comp_viewer_scenarios == ["2|base"]
+        assert settings.checked_executed_scenarios == ["0|cli"]
+        assert settings.scenario_order == ["1|base", "2|base"]
+        assert settings.checked_available_scenarios == ["1|base"]
+        # A second prune changes nothing.
+        assert prune_dangling_scenario_state(settings, {(1, "base"), (2, "base")}, folder_keys) is False
+
+
+class TestComparisonWorkbook:
+    def test_open_and_the_status_take_the_recorded_workbook_only(self, tmp_path):
+        """The project holds compare_10_scens.xlsx and compare_19_scens.xlsx; the last comparison was of 19
+        folders.  Open gives compare_19 (before: the alphabetically first, compare_10); without a record neither
+        Open nor the ✓ takes any compare_*.xlsx."""
+        from flextool.gui.output_actions import OutputActionManager
+
+        for name in ("compare_10_scens.xlsx", "compare_19_scens.xlsx"):
+            (tmp_path / name).write_bytes(b"")
+        settings = ProjectSettings()
+        actions = OutputActionManager(tmp_path, settings)
+        executed = ExecutedScenarioManager(tmp_path, settings)
+        assert actions.find_comparison_excel() is None
+        assert executed.check_comparison_outputs([])["has_comp_excel"] is False
+        settings.comp_excel_workbook = "compare_19_scens.xlsx"
+        assert actions.find_comparison_excel() == tmp_path / "compare_19_scens.xlsx"
+        assert executed.check_comparison_outputs([])["has_comp_excel"] is True
+        # A record that leaves the project folder is not opened.
+        settings.comp_excel_workbook = "../compare_19_scens.xlsx"
+        assert actions.find_comparison_excel() is None
