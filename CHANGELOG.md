@@ -22,6 +22,16 @@ a parameter of your own uses stays).
   variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
   folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
+- `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
+  restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
+  fast-forward only.  A local edit that conflicts with the update stops it with git's message.
+- An import that cannot write some of its values (for example under an edited parameter header) now ends with an
+  error listing them, instead of finishing with warnings.  Sheets of your own in the workbook are still allowed:
+  they are left out with a note.
+- A parameter value of a type the parameter does not take (for example an array, or a map where only a constant is
+  allowed) now stops the run with an error naming the entity, the parameter and the types it takes.  A per-period
+  `price_ladder_annual` must cover every period of the solves that run.  Before, both could change the results
+  without a word.
 
 ### Fixes
 - Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
