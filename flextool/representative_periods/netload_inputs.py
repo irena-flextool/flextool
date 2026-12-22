@@ -103,6 +103,35 @@ class NetloadInputs:
     labels: dict[str, str] = field(default_factory=dict)
 
 
+def split_series(raw: dict[str, object], what: str,
+                 labels: dict[str, str] | None = None) -> tuple[dict[str, list], dict[str, object]]:
+    """Split a ``params_to_dict`` read of *what* (``"profile"``, ``"inflow"``) into time series and constants.
+
+    A time series is a list of ``(key, value)`` pairs.  A list of rows of three or more (a stochastic value: one
+    series per forecast branch) and a list of bare values (an ``Array``, no time keys) are no time series of the
+    timeline: each is left out with a message naming it, so the selection goes on without it.  Every other value
+    is a constant, returned as read (``params_to_dict`` gives a scalar as text).  *labels* names an entity in the
+    message (a built-in storage's state node as its storage).
+    """
+    series: dict[str, list] = {}
+    constants: dict[str, object] = {}
+    for name in sorted(raw):
+        value = raw[name]
+        if not isinstance(value, list):
+            constants[name] = value
+            continue
+        label = labels[name] if labels and name in labels else f"'{name}'"
+        if all(isinstance(item, (tuple, list)) and len(item) == 2 for item in value):
+            series[name] = value
+        elif value and all(isinstance(item, (tuple, list)) and len(item) > 2 for item in value):
+            print(f"  Skipping the {what} of {label}: it is stochastic (a series per forecast branch); "
+                  f"representative periods are selected from series with one value per time step.")
+        else:
+            print(f"  Skipping the {what} of {label}: an Array (values without time steps) is no time series; "
+                  f"use a Map (time step → value).")
+    return series, constants
+
+
 def _coerce_float(value: object) -> float | None:
     """Coerce a ``params_to_dict`` scalar (a *string*) to float, or ``None``."""
     try:
@@ -114,41 +143,24 @@ def _coerce_float(value: object) -> float | None:
 def _read_inflows(
     db: DatabaseMapping,
     storage_inflows: dict[str, object],
+    labels: dict[str, str],
 ) -> tuple[dict[str, list[tuple[str, float]]], dict[str, float]]:
-    """Split node ``inflow`` into time-varying series and scalar demand levels.
+    """Split node ``inflow`` into time-varying series and scalar demand levels (:func:`split_series`).
 
     Mirrors ``preprocess._read_time_series``: ``params_to_dict`` returns a
-    scalar float as a *string*, so scalars are the non-``list`` entries; they
-    are coerced with ``float(...)`` (skipping anything non-numeric) and collected
-    as ``demand_scalar``. Both maps are returned sorted by node name.
+    scalar float as a *string*; scalars are coerced with ``float(...)``
+    (skipping anything non-numeric) and collected as ``demand_scalar``. Both
+    maps are returned sorted by node name.
     """
     raw_inflows = params_to_dict(db=db, cl="node", par="inflow", mode=DictMode.DICT)
     # A built-in storage's inflow, under its state node's name (built_in_storages).
     raw_inflows.update(storage_inflows)
-    demand_ts: dict[str, list[tuple[str, float]]] = {}
+    demand_ts, constants = split_series(raw_inflows, "inflow", labels)
     demand_scalar: dict[str, float] = {}
-    for name in sorted(raw_inflows):
-        value = raw_inflows[name]
-        if isinstance(value, list):
-            # A Map comes back as ``[(key, value), ...]`` pairs. An ``Array``
-            # comes back as a bare value list (no keys), which the downstream
-            # ``for key, value in ts`` unpack cannot consume. Skip it with a
-            # warning rather than crashing on the unpack.
-            if all(
-                isinstance(item, (tuple, list)) and len(item) == 2
-                for item in value
-            ):
-                demand_ts[name] = value
-            else:
-                print(
-                    f"  Net-load: skipping inflow of node '{name}': "
-                    f"Array-typed (keyless) series is not supported; "
-                    f"use a Map (timestep → value)."
-                )
-        else:
-            coerced = _coerce_float(value)
-            if coerced is not None:
-                demand_scalar[name] = coerced
+    for name, value in constants.items():
+        coerced = _coerce_float(value)
+        if coerced is not None:
+            demand_scalar[name] = coerced
     return demand_ts, demand_scalar
 
 
@@ -159,11 +171,23 @@ def _read_profiles(
     raw_profiles = params_to_dict(
         db=db, cl="profile", par="profile", mode=DictMode.DICT
     )
-    return {
-        name: raw_profiles[name]
-        for name in sorted(raw_profiles)
-        if isinstance(raw_profiles[name], list)
-    }
+    return split_series(raw_profiles, "profile")[0]
+
+
+def _existing_value(unit: str, value: object) -> float | None:
+    """A unit's ``existing`` as one number: a constant as it is; a value per period (a Map, read as ``(period,
+    value)`` pairs) as its first period's, printed with the unit and the period, since the net-load signal has one
+    fleet for the whole timeline."""
+    if not isinstance(value, list):
+        return _coerce_float(value)
+    if not value or not isinstance(value[0], (tuple, list)) or len(value[0]) != 2:
+        return None
+    period, first = value[0]
+    number = _coerce_float(first)
+    if number is not None:
+        print(f"  Net-load: {unit}: existing is given per period; the net load uses its first period {period} "
+              f"({number:g}).")
+    return number
 
 
 def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
@@ -214,7 +238,7 @@ def _read_vre(db: DatabaseMapping) -> dict[str, VreUnit]:
         if unit in vre:
             # Keep the first (sorted) upper-limit arc for a multi-arc unit.
             continue
-        existing = _coerce_float(existing_raw.get(unit))
+        existing = _existing_value(unit, existing_raw.get(unit))
         unitsize = _coerce_float(unitsize_raw.get(unit))
         invest_method = invest_raw.get(unit, "not_allowed")
         existing_cap = existing if existing is not None else 0.0
@@ -365,7 +389,7 @@ def read_netload_inputs(db: DatabaseMapping) -> NetloadInputs:
     db.fetch_all("parameter_value")
 
     storages = built_in_storages(db)
-    demand_ts, demand_scalar = _read_inflows(db, storages.inflows)
+    demand_ts, demand_scalar = _read_inflows(db, storages.inflows, storages.labels)
     profiles = _read_profiles(db)
     vre = _read_vre(db)
     _print_unit_count_capacity_note(vre)

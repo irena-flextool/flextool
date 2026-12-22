@@ -49,7 +49,7 @@ class TestScores:
         profiles = _profile_from_array(avail, keys)
 
         netload = build_netload_hourly(
-            profiles, {}, {}, keys, vg_weight=1.0
+            profiles, {}, keys, vg_weight=1.0
         )
         scores = score_net(netload, period_length, n_base)
         assert int(np.argmax(scores)) == trough
@@ -64,7 +64,7 @@ class TestScores:
         avail[peak * period_length + 3] = 0.0
         profiles = _profile_from_array(avail, keys)
 
-        netload = build_netload_hourly(profiles, {}, {}, keys, vg_weight=1.0)
+        netload = build_netload_hourly(profiles, {}, keys, vg_weight=1.0)
         scores = score_peak(netload, period_length, n_base)
         assert int(np.argmax(scores)) == peak
 
@@ -85,7 +85,7 @@ class TestScores:
         avail[lo:lo + period_length] = 0.6
 
         profiles = _profile_from_array(avail, keys)
-        netload = build_netload_hourly(profiles, {}, {}, keys, vg_weight=1.0)
+        netload = build_netload_hourly(profiles, {}, keys, vg_weight=1.0)
 
         # Whole-period mean: the shallow period-long dip wins over the short trough.
         whole = score_net(netload, period_length, n_base, window=None)
@@ -110,15 +110,12 @@ class TestVgWeightInvariance:
         avail[trough * period_length:(trough + 1) * period_length] = 0.05
         profiles = _profile_from_array(avail, keys)
 
-        # Only scalar demand nodes (negative inflow = demand), no time-varying inflow.
-        demand_scalars = {"d_h2": -190.0, "d_nh3": -70.8}
-
+        # No time-varying inflow (a scalar demand has no variation and is not an input).
         results = set()
         for vg_weight in (0.3, 0.5, 1.0):
             idx = compute_forced_indices(
                 profiles,
                 {},
-                demand_scalars,
                 keys,
                 period_length,
                 n_base,
@@ -133,18 +130,22 @@ class TestVgWeightInvariance:
         assert len(results) == 1
         assert results == {(trough,)}
 
-    def test_scalar_inflow_term_is_constant(self):
-        """Scalar-only inflow makes the inflow term constant across the horizon."""
-        n_base, period_length = 3, 4
-        keys = _keys(n_base * period_length)
-        profiles = _profile_from_array(
-            np.linspace(0.2, 0.9, n_base * period_length), keys
-        )
-        # vg_weight=0 isolates the (normalised) inflow term.
-        netload = build_netload_hourly(
-            profiles, {}, {"d": -100.0}, keys, vg_weight=0.0
-        )
-        assert np.allclose(netload, netload[0])
+    def test_a_constant_level_does_not_move_the_forced_period(self):
+        """Three one-step periods, wind availability 0.0 / 0.5 / 1.0, demand inflow -100 / -400 / -100,
+        vg_weight 0.5.  VG term 1 - avail = 1, 0.5, 0 → centred 0.5, 0, -0.5, mean |dev| 1/3 → 1.5, 0, -1.5.
+        Inflow term 100, 400, 100 → centred -100, 200, -100, mean |dev| 133.3 → -0.75, 1.5, -0.75.  Blend:
+        0.375, 0.75, -1.125 → period 1.  A constant +1000 supply node or -1000 demand node only shifts the
+        inflow term, so the pick stays period 1 (scaling the term by its mean absolute value picked period 0
+        with the supply node)."""
+        keys = _keys(3)
+        profiles = {"wind": list(zip(keys, [0.0, 0.5, 1.0]))}
+        demand = {"load": list(zip(keys, [-100.0, -400.0, -100.0]))}
+        picks = []
+        for extra in ({}, {"hydro": [(k, 1000.0) for k in keys]}, {"base": [(k, -1000.0) for k in keys]}):
+            picks.append(compute_forced_indices(
+                profiles, {**demand, **extra}, keys, 1, 3, force_peak_load=False,
+                force_highest_net_load=True, force_window=None, vg_weight=0.5))
+        assert picks == [[1], [1], [1]]
 
 
 # ---------------------------------------------------------------------------
@@ -169,7 +170,6 @@ class TestTimeVaryingInflow:
         idx = compute_forced_indices(
             profiles,
             inflows,
-            {},
             keys,
             period_length,
             n_base,
@@ -219,13 +219,12 @@ class TestDemandWeighting:
         region_demand = {"A": 10.0, "B": 1000.0}
 
         # Unweighted: A's trough (more profiles) wins.
-        nl_unw = build_netload_hourly(profiles, {}, {}, keys, vg_weight=1.0)
+        nl_unw = build_netload_hourly(profiles, {}, keys, vg_weight=1.0)
         assert int(np.argmax(score_net(nl_unw, period_length, n_base))) == a_trough
 
         # Demand-weighted: B's trough (huge D_r) wins.
         nl_w = build_netload_hourly(
             profiles,
-            {},
             {},
             keys,
             vg_weight=1.0,
@@ -237,7 +236,6 @@ class TestDemandWeighting:
         # Same through the orchestrator.
         forced_w = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,
@@ -264,14 +262,13 @@ class TestDemandWeighting:
         nl_fallback = build_netload_hourly(
             profiles,
             {},
-            {},
             keys,
             vg_weight=1.0,
             region_profiles={"A": ["pA0"]},
             region_demand={"A": 0.0},
         )
         nl_unweighted = build_netload_hourly(
-            profiles, {}, {}, keys, vg_weight=1.0
+            profiles, {}, keys, vg_weight=1.0
         )
         assert np.allclose(nl_fallback, nl_unweighted)
 
@@ -321,7 +318,6 @@ class TestRegionScope:
         idx = compute_forced_indices(
             profiles,
             {},
-            {},
             keys,
             period_length,
             n_base,
@@ -345,7 +341,6 @@ class TestRegionScope:
         )
         idx = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,
@@ -375,7 +370,6 @@ class TestRegionScope:
         idx = compute_forced_indices(
             profiles,
             {},
-            {},
             keys,
             period_length,
             n_base,
@@ -403,7 +397,6 @@ class TestRegionScope:
         base = compute_forced_indices(
             profiles,
             {},
-            {},
             keys,
             period_length,
             n_base,
@@ -414,7 +407,6 @@ class TestRegionScope:
         )
         with_inert = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,
@@ -441,7 +433,6 @@ class TestRegionScope:
         keys = _keys(n_base * period_length)
         idx = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,
@@ -481,7 +472,6 @@ class TestRegionScope:
         forced = compute_forced_indices(
             profiles,
             {},
-            {},
             keys,
             period_length,
             n_base,
@@ -514,7 +504,6 @@ class TestComputeForcedIndices:
         idx = compute_forced_indices(
             profiles,
             {},
-            {},
             keys,
             period_length,
             n_base,
@@ -538,7 +527,6 @@ class TestComputeForcedIndices:
 
         idx = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,
@@ -569,7 +557,6 @@ class TestComputeForcedIndices:
         profiles = _profile_from_array(avail, keys)
         idx = compute_forced_indices(
             profiles,
-            {},
             {},
             keys,
             period_length,

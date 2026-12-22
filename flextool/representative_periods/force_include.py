@@ -25,8 +25,10 @@ disagree):
 FlexTool sign convention (the gotcha): **demand is NEGATIVE inflow**, supply is
 positive inflow. A demand node's ``inflow`` value is negative; its demand
 magnitude is ``|value|``. So ``-inflow_h`` summed over nodes is the system net
-demand at hour ``h``, and a scalar (constant) demand node contributes
-``+|value|`` as a fixed demand level.
+demand at hour ``h``.  A constant (scalar) inflow shifts that sum by the same
+amount in every hour, which carries no information about which period is worst:
+each term is normalised by its variation (:func:`_normalize`), so constant levels
+drop out of the signal.
 """
 
 from __future__ import annotations
@@ -61,27 +63,27 @@ def _series_matrix(
 
 
 def _normalize(term: np.ndarray) -> np.ndarray:
-    """Scale a signal by its own mean-absolute value.
+    """Scale a signal's variation: subtract its mean, then divide by the mean
+    absolute deviation.
 
-    Dividing each of the two net-load terms by its mean-absolute magnitude puts
-    them on a comparable, dimensionless scale before the convex blend, so
-    neither dominates purely by physical units (a VG shortfall lives in [0, 1],
-    a demand level can be in the hundreds).
+    This puts the two net-load terms on a comparable, dimensionless scale
+    before the convex blend, so neither dominates purely by physical units (a
+    VG shortfall lives in [0, 1], a demand can be in the hundreds), and it
+    makes the result independent of a constant level: adding a constant (a
+    scalar demand or supply) to a term changes nothing, so the forced period
+    does not depend on how large the constant demand is.
 
     Mean-absolute (rather than max) is chosen because it is robust to a single
     outlier hour — one freak spike would otherwise shrink the rest of the
     signal toward zero and flatten period-to-period differences.
 
-    Key property this preserves: a **constant** term (e.g. the inflow term for
-    a scalar-only system) normalises to a constant ``1.0`` everywhere, so it
-    shifts ``netload`` uniformly and cannot change the ``argmax`` over periods.
-    That is what makes the scalar-inflow result invariant to ``vg_weight``.
-    A near-zero-scale term (no information) normalises to all zeros.
+    A constant term (no variation, no information) normalises to all zeros.
     """
-    scale = float(np.mean(np.abs(term)))
+    centred = term - float(np.mean(term))
+    scale = float(np.mean(np.abs(centred)))
     if scale < _SCALE_EPS:
         return np.zeros_like(term)
-    return term / scale
+    return centred / scale
 
 
 def _weighted_vg_term(
@@ -145,7 +147,6 @@ def _weighted_vg_term(
 def build_netload_hourly(
     profiles: dict[str, list[tuple[str, float]]],
     inflows: dict[str, list[tuple[str, float]]],
-    demand_scalars: dict[str, float],
     timestep_keys: list[str],
     *,
     vg_weight: float,
@@ -171,31 +172,26 @@ def build_netload_hourly(
       when no profile maps to a positive-``D_r`` region.
 
     The inflow-demand term is unchanged in both modes: system net demand at
-    hour ``h``, ``Σ|demand_scalars| - Σ_nodes inflow_h`` over the time-varying
-    inflow nodes. The scalar sum is a constant demand *level* (demand is
-    negative inflow, so each scalar contributes ``+|value|``); the time-varying
-    part enters with a minus sign so that a more-negative (larger-demand)
-    inflow raises the term and a positive (supply) inflow lowers it. It is
-    already in demand/energy units, so only the dimensionless VG availability
-    term needs ``D_r`` scaling.
+    hour ``h``, ``- Σ_nodes inflow_h`` over the time-varying inflow nodes, so
+    that a more-negative (larger-demand) inflow raises the term and a positive
+    (supply) inflow lowers it.  A constant (scalar) inflow would add the same
+    value to every hour, which :func:`_normalize` removes, so it is not taken.
+    It is already in demand/energy units, so only the dimensionless VG
+    availability term needs ``D_r`` scaling.
 
-    Each term is normalised by its own mean-absolute value (see
-    :func:`_normalize`) so they are comparably scaled, then blended:
+    Each term is normalised by its variation (see :func:`_normalize`) so they
+    are comparably scaled, then blended:
 
         ``netload_h = vg_weight * vg_norm_h + (1 - vg_weight) * inflow_norm_h``
 
     Invariance guarantee: for a system whose inflow is purely scalar (the
-    H2_trade case), the inflow term is constant, so ``inflow_norm_h`` is a
-    constant ``1.0``. Adding a constant to every hour cannot move the ``argmax``
-    over periods, and scaling the VG contribution by a positive ``vg_weight``
-    cannot either — so the forced period is invariant to ``vg_weight`` for any
-    ``vg_weight > 0``. (A unit test pins this.)
+    H2_trade case), there is no time-varying inflow, so ``inflow_norm_h`` is
+    zero and the forced period is the VG term's alone — invariant to
+    ``vg_weight`` for any ``vg_weight > 0``. (A unit test pins this.)
 
     Args:
         profiles: VRE availability series (name -> [(key, value), ...]), 0-1.
         inflows: Time-varying node inflow series (name -> [(key, value), ...]).
-        demand_scalars: Constant node inflows (name -> scalar value), the
-            dropped-by-clustering scalars collected as demand levels.
         timestep_keys: Ordered timestep keys defining the horizon.
         vg_weight: Convex blend weight in [0, 1] on the VG term; the inflow
             term gets ``1 - vg_weight``.
@@ -226,13 +222,12 @@ def build_netload_hourly(
         else:
             vg_term = np.zeros(n_hours, dtype=np.float64)
 
-    # Inflow-demand term: constant scalar demand level minus time-varying inflow.
-    scalar_demand = sum(abs(float(v)) for v in demand_scalars.values())
+    # Inflow-demand term: the system net demand of the time-varying inflows.
     tv_inflow = _series_matrix(inflows, timestep_keys)
     if tv_inflow is not None:
-        inflow_term = scalar_demand - tv_inflow.sum(axis=0)
+        inflow_term = -tv_inflow.sum(axis=0)
     else:
-        inflow_term = np.full(n_hours, scalar_demand, dtype=np.float64)
+        inflow_term = np.zeros(n_hours, dtype=np.float64)
 
     vg_norm = _normalize(vg_term)
     inflow_norm = _normalize(inflow_term)
@@ -365,7 +360,6 @@ def _greedy_region_cover(
 def _region_scope_forced_indices(
     profiles: dict[str, list[tuple[str, float]]],
     inflows: dict[str, list[tuple[str, float]]],
-    demand_scalars: dict[str, float],
     timestep_keys: list[str],
     period_length: int,
     n_base: int,
@@ -382,7 +376,7 @@ def _region_scope_forced_indices(
     """Per-region budgeted force-include (generic, opt-in).
 
     Scores net load *independently per region* — each region's own profiles
-    (VG-shortfall term), time-varying inflows, and scalar demand — via the same
+    (VG-shortfall term) and time-varying inflows — via the same
     :func:`build_netload_hourly` used system-wide, then :func:`score_net` (when
     ``force_highest_net_load``) or :func:`score_peak`. Each region's
     ``region_top_k`` worst base periods become its candidate cover set, and
@@ -394,7 +388,7 @@ def _region_scope_forced_indices(
     ``period_length`` / ``n_base``.
 
     Args:
-        profiles/inflows/demand_scalars/timestep_keys: system-wide series;
+        profiles/inflows/timestep_keys: system-wide series;
             filtered to each region by membership below.
         period_length/n_base: base-period geometry.
         force_peak_load/force_highest_net_load: which per-period scorer to use
@@ -402,7 +396,7 @@ def _region_scope_forced_indices(
         force_window: sub-window for :func:`score_net`.
         vg_weight: convex blend weight on the VG term (per region).
         region_profiles: region -> profile names attached to that region.
-        region_nodes: region -> member node names (filters inflow / demand).
+        region_nodes: region -> member node names (filters the inflows).
         budget: max forced periods; ``None`` covers every region (no cap).
         region_top_k: candidate periods per region (default 1 = its worst lull).
 
@@ -419,15 +413,13 @@ def _region_scope_forced_indices(
         node_set = set(region_nodes.get(region, []))
         prof_r = {n: profiles[n] for n in prof_names if n in profiles}
         inflow_r = {n: v for n, v in inflows.items() if n in node_set}
-        demand_r = {n: v for n, v in demand_scalars.items() if n in node_set}
-        # A region with no profile, no inflow and no scalar demand carries no
+        # A region with no profile and no time-varying inflow carries no
         # net-load information — skip it (it cannot be scored or covered).
-        if not prof_r and not inflow_r and not demand_r:
+        if not prof_r and not inflow_r:
             continue
         netload_r = build_netload_hourly(
             prof_r,
             inflow_r,
-            demand_r,
             timestep_keys,
             vg_weight=vg_weight,
         )
@@ -456,7 +448,6 @@ def _region_scope_forced_indices(
 def compute_forced_indices(
     profiles: dict[str, list[tuple[str, float]]],
     inflows: dict[str, list[tuple[str, float]]],
-    demand_scalars: dict[str, float],
     timestep_keys: list[str],
     period_length: int,
     n_base: int,
@@ -493,7 +484,6 @@ def compute_forced_indices(
     Args:
         profiles: VRE availability series.
         inflows: Time-varying node inflow series.
-        demand_scalars: Constant node inflows collected as demand levels.
         timestep_keys: Ordered timestep keys defining the horizon.
         period_length: Timesteps per aligned base period.
         n_base: Number of aligned base periods.
@@ -522,7 +512,6 @@ def compute_forced_indices(
             region_forced = _region_scope_forced_indices(
                 profiles,
                 inflows,
-                demand_scalars,
                 timestep_keys,
                 period_length,
                 n_base,
@@ -546,7 +535,6 @@ def compute_forced_indices(
     netload = build_netload_hourly(
         profiles,
         inflows,
-        demand_scalars,
         timestep_keys,
         vg_weight=vg_weight,
         region_profiles=region_profiles,

@@ -439,6 +439,21 @@ a parameter of your own uses stays).
   5–25 % worse).  The weights of each base period (`representative_period_weights`) are now the exact best convex
   combination; before, the fit stopped after 200 steps short of it (distances off by up to 0.23 on a [0, 1] scale).
   Re-run the representative-period selection for new periods and weights.
+- The representative-period selection (`python -m flextool.representative_periods.preprocess`, the window's
+  *Representative periods*) without `--solves` puts only the scenario's investment solves (those with
+  `invest_periods`) on the representative periods; a full-year dispatch solve keeps its own timeset.  Before, every
+  solve with a `period_timeset` was repointed, so the documented "invest on representative periods, check with a
+  full-year dispatch" ran its dispatch on the representative periods.  A scenario without an investment solve still
+  repoints every solve.  A rerun into the same alternative replaces the solves the earlier run repointed (before,
+  they stayed).
+- The selection's net-load signals count a constant `inflow` in every time step, and a positive one as supply: the
+  demand-matched VRE of the net-load clustering was 1 / (number of time steps) of the demand (4 MW for 200 MW over
+  48 h; with existing VRE nothing was sized), and a node with a constant supply raised its region's demand weight.
+  The forced net-load period no longer depends on the level of a constant demand or supply.
+- A stochastic `profile` or `inflow` (a value per forecast branch) is left out of the representative-period
+  selection with a message naming it; before, the selection stopped with "too many values to unpack".  A unit
+  `existing` given per period counts in the net-load signal with its first period's value (said in the output);
+  before, it counted as 0 MW without a word.
 
 ### Improvements
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping

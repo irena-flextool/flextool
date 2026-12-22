@@ -16,6 +16,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 
 from flextool.engine.input._db_reader import DictMode, params_to_dict
+from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods import force_include
 from flextool.representative_periods.clustering import greedy_convex_hull_clustering
 from flextool.representative_periods.netload import (
@@ -24,7 +25,7 @@ from flextool.representative_periods.netload import (
     demand_match_default_caps,
 )
 from flextool.representative_periods._built_in_storages import built_in_storages
-from flextool.representative_periods.netload_inputs import read_netload_inputs
+from flextool.representative_periods.netload_inputs import read_netload_inputs, split_series
 from flextool.representative_periods.weights import compute_weight_matrix
 
 
@@ -45,17 +46,13 @@ def _read_time_series(
         constant demand levels dropped from clustering but needed by
         force-include as per-region demand weights ``D_r``.
 
-    Time-varying series are the ``isinstance(v, list)`` entries.
-    ``params_to_dict`` returns a scalar float as a *string* (see
-    ``db_reader.py`` ``params_to_dict`` line ~117), and the downstream
-    clustering matrix builder iterates each entry's value as
-    ``for k, v in ts_data:`` which crashes on the per-character unpack, so
-    scalars are excluded from ``inflows``. A constant-inflow node has zero
-    variance so it would be skipped by the constant-series filter further down
-    anyway; dropping it here makes the skip explicit and matches the existing
-    "no matching timesteps" semantics. The scalar inflows are instead collected
-    into ``demand_scalars`` (coerced from the string via ``float(...)``, skipping
-    any value that does not coerce).
+    Time-varying series are the lists of ``(timestep, value)`` pairs
+    (:func:`~flextool.representative_periods.netload_inputs.split_series`: a
+    stochastic series or an Array is left out with a message).
+    ``params_to_dict`` returns a scalar float as a *string*; a constant inflow
+    has no variation, so it adds nothing to the clustering matrix, and it is
+    collected into ``demand_scalars`` instead (coerced via ``float(...)``,
+    skipping any value that does not coerce).
     """
     raw_profiles = params_to_dict(
         db=db, cl="profile", par="profile", mode=DictMode.DICT
@@ -64,29 +61,22 @@ def _read_time_series(
         db=db, cl="node", par="inflow", mode=DictMode.DICT
     )
     # A built-in storage's inflow, under its state node's name (built_in_storages).
-    raw_inflows.update(built_in_storages(db).inflows)
-    profiles: dict[str, list[tuple[str, float]]] = {
-        k: v for k, v in raw_profiles.items() if isinstance(v, list)
-    }
-    inflows: dict[str, list[tuple[str, float]]] = {
-        k: v for k, v in raw_inflows.items() if isinstance(v, list)
-    }
-    # Collect the dropped scalar inflows as demand levels. A scalar comes back
-    # as a string from params_to_dict; coerce and skip anything non-numeric.
+    storages = built_in_storages(db)
+    raw_inflows.update(storages.inflows)
+    profiles, scalar_profiles = split_series(raw_profiles, "profile")
+    inflows, scalar_inflows = split_series(raw_inflows, "inflow", storages.labels)
+    # Collect the scalar inflows as demand levels. A scalar comes back as a
+    # string from params_to_dict; coerce and skip anything non-numeric.
     demand_scalars: dict[str, float] = {}
-    for k, v in raw_inflows.items():
-        if isinstance(v, list):
-            continue
+    for k, v in scalar_inflows.items():
         try:
             demand_scalars[k] = float(v)
         except (TypeError, ValueError):
             continue
-    dropped_profiles = len(raw_profiles) - len(profiles)
-    dropped_inflows = len(raw_inflows) - len(inflows)
-    if dropped_profiles or dropped_inflows:
+    if scalar_profiles or scalar_inflows:
         print(
-            f"  Skipping {dropped_profiles} scalar profile(s) and "
-            f"{dropped_inflows} scalar inflow(s) — clustering only "
+            f"  Skipping {len(scalar_profiles)} scalar profile(s) and "
+            f"{len(scalar_inflows)} scalar inflow(s) — clustering only "
             f"considers time-varying series."
         )
     return profiles, inflows, demand_scalars
@@ -104,8 +94,9 @@ def _read_region_maps(
 
     * ``region_profiles[r]`` = profile names attached (via ``unit__node__profile``)
       to a node that is a member of region ``r``.
-    * ``region_demand[r]`` = ``Σ|demand_scalars[node]|`` over region ``r``'s
-      member nodes (the scalar demand already collected by ``_read_time_series``).
+    * ``region_demand[r]`` = the scalar demand over region ``r``'s member nodes:
+      ``Σ max(0, −demand_scalars[node])`` (demand is negative inflow; a positive
+      scalar is supply and adds nothing).
     * ``region_nodes[r]`` = the member node names of region ``r`` (used by the
       per-region force-include mode to filter inflow / demand series per region).
 
@@ -150,7 +141,7 @@ def _read_region_maps(
         region_profiles[region] = profs
         region_nodes[region] = sorted(nodes)
         region_demand[region] = sum(
-            abs(demand_scalars[n]) for n in nodes if n in demand_scalars
+            max(0.0, -demand_scalars[n]) for n in nodes if n in demand_scalars
         )
         print(
             f"  Region '{region}': {len(nodes)} member node(s), "
@@ -421,6 +412,12 @@ def _write_results_to_db(
                 ):
                     _pv.remove()
                     _purged = True
+        # The alternative's solve repoints of an earlier run go too: this run
+        # writes the ones it was asked for.
+        for _pv in db.get_parameter_value_items(entity_class_name="solve", alternative_name=alternative_name):
+            if _pv["parameter_definition_name"] == "period_timeset":
+                _pv.remove()
+                _purged = True
         if _purged:
             db.commit_session(
                 f"Clear stale representative periods before rewrite: {timeset_name}"
@@ -534,12 +531,13 @@ def preprocess_representative_periods(
             scope. ``None`` (default) derives a sane cap from ``n_rp`` as
             ``max(1, n_rp // 2)`` so forced periods never dominate the
             representative set; ignored when ``force_region_scope`` is ``False``.
-        solves: Optional subset of solve names whose ``period_timeset`` should
-            be repointed at the new RP timeset. ``None`` (default) updates every
-            solve that carries a ``period_timeset`` param — the current
-            behaviour. A non-``None`` list restricts the update (and the
-            per-solve print) to exactly those solves; a name not present in the
-            database raises ``ValueError``.
+        solves: The solves whose ``period_timeset`` is repointed at the new RP
+            timeset. ``None`` (default): the scenario's investment solves (those
+            with ``invest_periods``), or every solve with a ``period_timeset``
+            when the scenario has no investment solve. A name not
+            present in the database raises ``ValueError``. The alternative's
+            earlier ``period_timeset`` values (of any solve) are removed first,
+            so a rerun into the same alternative repoints only these solves.
         alternative_name: Optional override for the output alternative name. It
             also names the ``timeset`` entity (kept equal, as in the default
             path), so distinct overrides yield distinct alternatives *and*
@@ -610,20 +608,28 @@ def preprocess_representative_periods(
             db=db, cl="solve", par="period_timeset", mode=DictMode.DICT
         )
 
-        # Optionally restrict the update to a named subset of solves. A
-        # requested solve that has no period_timeset in the DB is a user error
-        # (typo / wrong scenario) — fail loudly rather than silently no-op.
-        if solves is not None:
-            missing = [s for s in solves if s not in solve_period_timesets]
-            if missing:
-                raise ValueError(
-                    f"--solves named solve(s) with no period_timeset in the "
-                    f"database: {missing}. Available solves: "
-                    f"{sorted(solve_period_timesets)}."
-                )
-            solve_period_timesets = {
-                s: solve_period_timesets[s] for s in solves
-            }
+        # The solves to repoint: the named ones, else the scenario's investment
+        # solves (those with invest_periods) — a dispatch solve (a full-year
+        # check of the invested fleet) keeps its own timeset unless named. A
+        # scenario without an investment solve repoints every solve with a
+        # period_timeset (representative periods for a dispatch). A requested
+        # solve that has no period_timeset in the DB is a user error (typo /
+        # wrong scenario) — fail loudly rather than silently no-op.
+        if solves is None:
+            solves = [info.name for info in read_scenario_solves(db_url, scenario_name)
+                      if info.has_invest_periods and info.name in solve_period_timesets]
+            if not solves:
+                solves = sorted(solve_period_timesets)
+        missing = [s for s in solves if s not in solve_period_timesets]
+        if missing:
+            raise ValueError(
+                f"--solves named solve(s) with no period_timeset in the "
+                f"database: {missing}. Available solves: "
+                f"{sorted(solve_period_timesets)}."
+            )
+        solve_period_timesets = {
+            s: solve_period_timesets[s] for s in solves
+        }
 
         # Node-group demand-weighting / per-region maps (only when region
         # groups requested).
@@ -678,7 +684,7 @@ def preprocess_representative_periods(
     if force_region_scope and effective_region_budget is None:
         effective_region_budget = max(1, n_rp // 2)
     # Force-include composes independently of the clustering matrix: it operates
-    # on the same profiles/inflows/demand_scalars, so it runs unchanged in
+    # on the same profiles and inflows, so it runs unchanged in
     # netload mode. NOTE: force-include's net-load definition here
     # (``force_include.build_netload_hourly``, a capacity-UNWEIGHTED
     # ``1 − mean(avail)`` VG signal) DIFFERS from the capacity-weighted real-MW
@@ -688,7 +694,6 @@ def preprocess_representative_periods(
     forced_indices = force_include.compute_forced_indices(
         profiles,
         inflows,
-        demand_scalars,
         timestep_keys,
         period_length,
         n_base_periods,
@@ -895,8 +900,10 @@ def main() -> None:
         type=str,
         default=None,
         help="Comma-separated solve names whose period_timeset should point at "
-        "the new RP timeset (e.g. 'invest_solve'). Omitted → update every solve "
-        "with a period_timeset. A name absent from the DB is an error.",
+        "the new RP timeset (e.g. 'invest_solve'). Omitted → the scenario's "
+        "investment solves (those with invest_periods), or every solve with a "
+        "period_timeset when it has none. A name absent from the "
+        "DB is an error. The alternative's earlier solve repoints are replaced.",
     )
     parser.add_argument(
         "--alternative-name",

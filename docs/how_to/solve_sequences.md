@@ -436,6 +436,8 @@ The selection runs from the command line:
 python -m flextool.representative_periods.preprocess <db_url> <scenario> <n_rp> <period_length> [options]
 ```
 
+The selection writes the representative timeset into an alternative (`--alternative-name`, default from `n_rp` and `period_length`) and points the `period_timeset` of the scenario's investment solves (those with `invest_periods`) at it, so a full-year dispatch solve after the investment keeps its own timeset; `--solves s1,s2` names the solves instead (a scenario without an investment solve gets every solve repointed).  A rerun into the same alternative replaces what the earlier run wrote there.
+
 The force-include options (all off by default):
 
 - `--force-highest-net-load` — force-include the base period with the greatest *sustained* net load (Flag B, energy-adequacy — the main fix; rewards a whole low-VRE / high-demand week rather than one spiky hour).
@@ -444,7 +446,7 @@ The force-include options (all off by default):
 - `--vg-weight W` — convex blend in [0,1] between the VG-shortfall term and the inflow-demand term of the net-load signal; the inflow term gets `1 - W` (default 0.5).
 - `--region-groups G1,G2,…` — opt-in node-group demand-weighting of the VG term (see below).
 
-The VG-shortfall term of the net-load signal has two weighting modes. By default it is the unweighted, system-coincident mean shortfall over all profile series — best for a simple system or when no node-group information is available. With `--region-groups G1,G2,…` each region's VG shortfall is instead weighted by that region's demand `D_r`, so a coincident trough in the high-demand regions dominates the selection. The mapping is derived structurally — profile→node via `unit__node__profile`, node→region via `group__node` membership, and `D_r` = Σ|scalar demand| over the region's member nodes — with no name conventions. Each named region group must therefore contain BOTH the VG (profile) nodes and the demand nodes of that region.
+The VG-shortfall term of the net-load signal has two weighting modes. By default it is the unweighted, system-coincident mean shortfall over all profile series — best for a simple system or when no node-group information is available. With `--region-groups G1,G2,…` each region's VG shortfall is instead weighted by that region's demand `D_r`, so a coincident trough in the high-demand regions dominates the selection. The mapping is derived structurally — profile→node via `unit__node__profile`, node→region via `group__node` membership, and `D_r` = the constant demand (a negative constant `inflow`, as a positive amount) summed over the region's member nodes — with no name conventions. Each named region group must therefore contain BOTH the VG (profile) nodes and the demand nodes of that region.
 
 For example, on the H2_trade model:
 
@@ -452,7 +454,7 @@ For example, on the H2_trade model:
 python -m flextool.representative_periods.preprocess <db_url> y2050_rp 5 168 --force-highest-net-load --region-groups decomp_AUS,decomp_JAP,decomp_KOR
 ```
 
-forces the low-VRE week starting 2050-10-15 (base period 41), which the unseeded hull ({3, 8, 14, 22, 49}) misses entirely, and the timeset is written as `hull_5rp_168h+f1`. Without `--region-groups` on this multi-region trade model the top-scoring week happens to already be a hull pick, so the timeset name is unchanged — a documented limitation of the unweighted signal on such systems; use `--region-groups` there.
+forces the low-VRE week starting 2050-10-15 (base period 41), which the unseeded hull ({3, 8, 22, 32, 39}) misses entirely, and the timeset is written as `hull_5rp_168h+f1`. Without `--region-groups` on this multi-region trade model the top-scoring week happens to already be a hull pick, so the timeset name is unchanged — a documented limitation of the unweighted signal on such systems; use `--region-groups` there.
 
 Forced periods **seed** the greedy hull: they are guaranteed into the set as its initial vertices, and the clustering then fills the remaining slots to *complement* them (never re-selecting a period a forced extreme already represents). The total stays pinned at `n_rp` — a forced period consumes one of the `n_rp` slots, it never grows the set beyond `n_rp`. The `+f{n}` suffix counts the forced periods that displaced a clustered pick (i.e. that the unseeded hull would not have selected). With no `--force-*` flag the run is byte-identical to the pure-hull selection and keeps the plain `hull_{n_rp}rp_{period_length}h` timeset name, so force-include never overwrites the pure-hull timeset.
 

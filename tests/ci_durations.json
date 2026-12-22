@@ -192,6 +192,7 @@
  "tests/engine/representative_periods/test_netload_iterate.py": 12.3,
  "tests/engine/representative_periods/test_netload_preprocess.py": 19.3,
  "tests/engine/representative_periods/test_netload_reader.py": 12.1,
+ "tests/engine/representative_periods/test_rp_inputs_and_rerun.py": 30.0,
  "tests/engine/synthetic/test_flex_toy_capacity_margin.py": 0.1,
  "tests/engine/synthetic/test_flex_toy_delay.py": 0.1,
  "tests/engine/synthetic/test_flex_toy_existing_fixed_cost.py": 0.0,
