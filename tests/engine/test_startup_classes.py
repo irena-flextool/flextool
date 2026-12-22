@@ -39,8 +39,8 @@ INTEGER = {"coal_chp", "west_north"}
 
 
 def test_startup_class_of_each_member() -> None:
-    """Plan §2: the class of each member; ``binary`` (before data version 83) reads as ``integer``; an unknown value
-    is its own class."""
+    """Plan §2: the class of each member; an unknown value is its own class (also ``binary``, the member before data
+    version 83, which the migration rewrites: the engine's class of the same name)."""
     assert {raw: startup_class(raw) for raw in ("no_startup", "linear", "integer", "binary", "other")} == {
         "no_startup": "no_startup", "linear": "linear", "integer": "binary", "binary": "binary", "other": "other"}
 

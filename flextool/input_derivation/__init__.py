@@ -124,7 +124,7 @@ def _raise_together(checks) -> None:
 
 
 def run(
-    backend_or_db_url,
+    db_url: str,
     provider: "FlexDataProvider",
     logger: "logging.Logger | None" = None,
     *,
@@ -161,10 +161,9 @@ def run(
 
     Parameters
     ----------
-    backend_or_db_url
-        Either a Spine DB URL string (``sqlite:///...``) or a
-        pre-constructed :class:`SpineDBBackend`.  The URL form opens an
-        ephemeral DatabaseMapping for the duration of the call.
+    db_url
+        A Spine DB URL string (``sqlite:///...``), opened for the duration
+        of the call.
     provider
         Cascade-input :class:`FlexDataProvider`.  All frames land here.
     logger
@@ -250,7 +249,7 @@ def run(
             memory_recorder.checkpoint(label, logger, user_label=user_label)
 
     wf = work_folder if work_folder is not None else Path.cwd()
-    # Facts read from the whole database before the scenario filter (URL sources only).
+    # Facts read from the whole database before the scenario filter.
     whole_db: dict = {}
 
     def _do(db) -> None:
@@ -381,30 +380,21 @@ def run(
 
         _mem("preprocessing_writers_end", "Preprocessing writers done")
 
-    # Accept either a backend, a DatabaseMapping or a URL string.
-    if isinstance(backend_or_db_url, str):
-        scen_config = (
-            api.filters.scenario_filter.scenario_filter_config(scenario_name)
-            if scenario_name else None
-        )
-        with open_database_mapping(backend_or_db_url) as db:
-            # Hot-load the DB: fetching upfront is faster than repeated
-            # parameter_value lookups.
-            db.fetch_all("entity")
-            db.fetch_all("parameter_value")
-            whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
-            whole_db["time"] = database_time_facts(db)
-            whole_db["storages"] = storages_with_values(db, scenario_name)
-            whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
-            if scen_config is not None:
-                api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
-            os.makedirs(wf / "input", exist_ok=True)
-            with run_warnings.collecting():
-                _do(db)
-    else:
-        # Accept a SpineDBBackend (with ._db) or a DatabaseMapping
-        # directly; both expose the find_* API we need.
-        db = getattr(backend_or_db_url, "_db", backend_or_db_url)
+    scen_config = (
+        api.filters.scenario_filter.scenario_filter_config(scenario_name)
+        if scenario_name else None
+    )
+    with open_database_mapping(db_url) as db:
+        # Hot-load the DB: fetching upfront is faster than repeated
+        # parameter_value lookups.
+        db.fetch_all("entity")
+        db.fetch_all("parameter_value")
+        whole_db["profile_alternatives"] = value_alternatives(db, "profile", "profile")
+        whole_db["time"] = database_time_facts(db)
+        whole_db["storages"] = storages_with_values(db, scenario_name)
+        whole_db["constraints"] = {e["entity_byname"][0] for e in db.find_entities(entity_class_name="constraint")}
+        if scen_config is not None:
+            api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         os.makedirs(wf / "input", exist_ok=True)
         # The coded warnings of the pass (flextool.run_warnings) print one line per code when it ends.
         with run_warnings.collecting():

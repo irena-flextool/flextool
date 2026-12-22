@@ -13,7 +13,6 @@ import pytest
 
 from flextool import units_of_measure as uom
 from flextool.input_derivation._method_constants import (
-    METHOD_1WAY,
     METHOD_2WAY_1VAR,
     METHOD_2WAY_2VAR,
     METHOD_DIRECT,
@@ -103,8 +102,7 @@ def test_capacity_units(template: str, nodes: list[str], shared: bool, label: st
 
 def test_shares_capacity_is_the_indirect_methods() -> None:
     """maxOutputSum (shared capacity) is built for process_indirect = the METHOD_INDIRECT methods."""
-    methods = set(METHODS_MAPPING.values()) | METHOD_DIRECT | METHOD_INDIRECT | METHOD_1WAY | METHOD_2WAY_1VAR \
-        | METHOD_2WAY_2VAR
+    methods = set(METHODS_MAPPING.values()) | METHOD_DIRECT | METHOD_INDIRECT | METHOD_2WAY_1VAR | METHOD_2WAY_2VAR
     assert {m for m in methods if uom.shares_capacity(m)} == set(METHOD_INDIRECT)
 
 
