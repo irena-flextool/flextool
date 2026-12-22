@@ -222,13 +222,14 @@ a parameter of your own uses stays).
   with code 1 when a database was not migrated.
 - An import that cannot write part of its input ends with an error that lists what was left out, instead of log
   warnings and a success message.  Self-describing workbook: a value, entity, alternative or scenario row the
-  database refuses (a renamed parameter header dropped every value under it, unseen), and a sheet with data that
-  is not a FlexTool sheet (it was skipped without a message; now nothing is imported).  FlexTool 3.x workbooks and
+  database refuses (a renamed parameter header dropped every value under it, unseen).  A sheet of your own in the
+  workbook is left out, as before, and now named in one line of the log.  FlexTool 3.x workbooks and
   CSV folders: the errors the import counted (it ended with exit code 0).  FlexTool 2 workbooks: values and entities
   the database refused.  The FlexTool window and `flextool-read-tabular-input` then leave the database unchanged.  A
   value the database already has in an import with `--no-purge` is kept, as before.  An empty CSV folder, or a
   workbook with no sheet of a FlexTool 3.x input, is refused with a message (before: an internal error), and the
-  layout check and the report of unread sheets now also read `.ods` workbooks.
+  layout check and the note naming sheets of your own now also read `.ods` workbooks (that note is no longer
+  counted as a warning).
 - A database migration that fails to commit a step stops (the database is restored from its copy); before, some
   steps printed "has been done before" and went on.  A `solve.solver_arguments` value that cannot be read stops the
   upgrade through data version 56 naming the solve (before: left unconverted).  A database without the

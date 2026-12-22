@@ -398,8 +398,8 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
-A sheet with data that is not a FlexTool sheet stops the import before anything is written.  Values the database
-refuses are listed after everything else is written, and the command exits with status 1.
+A sheet that is not a FlexTool sheet (a calculation sheet of your own, say) is left out and named in one line of the
+log.  Values the database refuses are listed after everything else is written, and the command exits with status 1.
 
 ### Import a workbook of any format
 
@@ -407,7 +407,7 @@ refuses are listed after everything else is written, and the command exits with 
 one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
-target is unchanged; a frozen target is refused).  A value, entity or sheet of the workbook that cannot be imported
+target is unchanged; a frozen target is refused).  A value or entity of the workbook that cannot be imported
 is a failed step: the command lists it and exits with an error.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 

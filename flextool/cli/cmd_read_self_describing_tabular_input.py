@@ -1,7 +1,8 @@
 """CLI entry point for importing a self-describing FlexTool Excel file to a Spine DB.
 
-Exits with an error (status 1) and a message when the workbook was written by the old-format export or a sheet
-cannot be recognised (nothing is written in either case), or when the database refuses any of the workbook's items (everything else is written; the message lists the refused items).
+Exits with an error (status 1) and a message when the workbook was written by the old-format export (nothing is
+written), or when the database refuses any of the workbook's items (everything else is written; the message lists
+the refused items).  A sheet that is not a FlexTool sheet (a user's own calculations) is left out with a note.
 """
 
 import argparse
@@ -9,7 +10,6 @@ import sys
 from pathlib import Path
 
 from flextool.process_inputs.read_self_describing_excel import (
-    UnrecognisedSheets,
     read_behaviour_markers,
     read_self_describing_excel,
 )
@@ -61,10 +61,7 @@ def main() -> None:
     info = detect_excel_format(args.xlsx_path)
     if info.format == ExcelFormat.OLD_EXPORT:
         sys.exit(old_export_message(Path(args.xlsx_path).name))
-    try:
-        sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
-    except UnrecognisedSheets as exc:
-        sys.exit(str(exc))
+    sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
 
     total_records = sum(len(s.records) for s in sheets)
     total_links = sum(len(s.link_entities) for s in sheets)

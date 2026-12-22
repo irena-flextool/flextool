@@ -136,7 +136,9 @@ def _model_periods(tabular_reader, source, input_type) -> list:
 
 
 def _report_unread_sheets(tabular_reader, workbook) -> None:
-    """Warn about sheets of the open *workbook* (:func:`_open_source`) with content that no import table reads."""
+    """Print one line naming the sheets of the open *workbook* (:func:`_open_source`) with content that no import
+    table reads (a user's own sheets are allowed: a notice, not a warning)."""
+    from flextool.process_inputs.read_self_describing_excel import unread_sheets_notice
     from flextool.process_inputs.read_tabular_with_specification import (
         _NON_DATA_SHEETS, _SHEET_NAME_ALIASES,
     )
@@ -144,15 +146,15 @@ def _report_unread_sheets(tabular_reader, workbook) -> None:
     known |= {alias.lower() for aliases in _SHEET_NAME_ALIASES.values() for alias in aliases}
     known |= {"timeblockset_timeline"}  # read by _import_legacy_timeset_timeline
     known |= _NON_DATA_SHEETS
+    unread = []
     for name in workbook.sheet_names:
         if name.lower() in known:
             continue
         cells = workbook.parse(sheet_name=name, header=None).stack()   # (stack leaves out the empty cells)
         if any(str(cell).strip() for cell in cells):
-            tabular_reader.warn(
-                f"Sheet '{name}' is not part of the import specification; "
-                f"its contents are not imported."
-            )
+            unread.append(name)
+    if unread:
+        print(unread_sheets_notice(unread))
 
 
 _MODEL_ENTITY = "from_template"  # the model entity the specification import creates

@@ -15,7 +15,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import openpyxl
@@ -1534,8 +1533,11 @@ def read_behaviour_markers(file_path: str) -> list[tuple[str, str]]:
         wb.close()
 
 
-class UnrecognisedSheets(ValueError):
-    """Sheets of a self-describing workbook that hold cells but are none of its sheet kinds: nothing is read."""
+def unread_sheets_notice(sheet_names: list[str]) -> str:
+    """The one line an import prints for the workbook's sheets with content that it does not read (a user's own
+    calculation sheets, say)."""
+    return (f"Note: the sheet(s) {', '.join(map(repr, sheet_names))} are not FlexTool sheets and were not imported "
+            "(an extra sheet of your own is fine; if one is a FlexTool sheet, check its definition rows).")
 
 
 def read_self_describing_excel(
@@ -1551,9 +1553,9 @@ def read_self_describing_excel(
     Returns:
         List of SheetData objects, one per successfully parsed sheet.
 
-    Raises :class:`UnrecognisedSheets` naming every sheet that holds a value but whose kind the reader cannot find
-    (its definition rows were changed, or the sheet is not FlexTool's): its data would be left out.  An empty sheet
-    is ignored, also one with only the ``navigate`` link the export writes in A1 (a sheet whose parameters are all
+    A sheet that holds a value but whose kind the reader cannot find (a user's own sheet, or one whose definition
+    rows were changed) is left out, and the sheets left out are named in one printed line.  An empty sheet is left
+    out silently, also one with only the ``navigate`` link the export writes in A1 (a sheet whose parameters are all
     of extensions the database does not have).
     """
     if skip_sheets is None:
@@ -1576,11 +1578,7 @@ def read_self_describing_excel(
     finally:
         wb.close()
     if unrecognised:
-        raise UnrecognisedSheets(
-            f"{Path(file_path).name}: FlexTool cannot tell what the sheet(s) {', '.join(map(repr, unrecognised))} "
-            "hold (no entity class or parameter definition rows of a FlexTool sheet were found), so their data "
-            "would be left out. Restore the definition rows the export wrote, or move other content to another "
-            "file; the workbook was not imported.")
+        print(unread_sheets_notice(unrecognised))
     return results
 
 

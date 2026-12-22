@@ -8,8 +8,10 @@ Hand-derived expectations:
   ``flextool-read-tabular-input`` leaves its target unchanged.  The unchanged export imports without a problem.
 - A second import of the same workbook with ``purge_first=False`` (``--no-purge``) finds every item already
   there: kept, no problem (``docs/how_to/outputs.md``).
-- A sheet ``notes`` with a text cell is no FlexTool sheet: the reader refuses the workbook naming it; an empty
-  extra sheet, and one with only the export's ``navigate`` link in A1, is ignored.
+- A sheet ``notes`` with a text cell is no FlexTool sheet (a user's own sheet): the reader leaves it out and prints
+  one line naming it, and reads the FlexTool sheets as without it; an empty extra sheet, and one with only the
+  export's ``navigate`` link in A1, is left out without a word.  A FlexTool 3.x workbook with such a sheet imports
+  with the same one-line note and no warning.
 - FlexTool 3.x input: an empty CSV folder, or a workbook without any sheet of the specification, has none of its
   tables (a ``ValueError``, no ``UnboundLocalError``); a ``.ods`` workbook whose changelog is older than the
   importer is refused by the changelog check as a ``.xlsx`` one is; the current-layout ``.ods`` imports the
@@ -29,7 +31,7 @@ import pytest
 from db_utils import json_to_db
 from flextool._resources import package_data_path
 from flextool.export_to_tabular.export_to_excel import export_to_excel
-from flextool.process_inputs.read_self_describing_excel import UnrecognisedSheets, read_self_describing_excel
+from flextool.process_inputs.read_self_describing_excel import read_self_describing_excel
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_self_describing_to_db import write_sheet_data_to_db
 from flextool.process_inputs.write_to_input_db import (
@@ -124,17 +126,21 @@ def test_the_workbook_import_leaves_the_target_unchanged(exported, tmp_path, mon
     assert target.read_bytes() == before
 
 
-def test_an_unrecognised_sheet_stops_the_read(exported, tmp_path):
+def test_a_sheet_of_your_own_is_left_out_with_a_note(exported, tmp_path, capsys):
+    plain = read_self_describing_excel(str(exported), skip_sheets={"navigate", "version"})
+    capsys.readouterr()
     wb = openpyxl.load_workbook(exported)
     wb.create_sheet("notes")["B3"] = "checked by Ann"
+    wb.create_sheet("calc")["C2"] = 42
     wb.create_sheet("empty")
     wb.create_sheet("navigate_only")["A1"] = "navigate"   # an export's sheet whose extension is not installed
     wb.save(tmp_path / "notes.xlsx")
-    with pytest.raises(UnrecognisedSheets, match=r"the sheet\(s\) 'notes' hold"):
-        read_self_describing_excel(str(tmp_path / "notes.xlsx"), skip_sheets={"navigate", "version"})
-    del wb["notes"]
-    wb.save(tmp_path / "empty.xlsx")
-    assert read_self_describing_excel(str(tmp_path / "empty.xlsx"), skip_sheets={"navigate", "version"})
+    sheets = read_self_describing_excel(str(tmp_path / "notes.xlsx"), skip_sheets={"navigate", "version"})
+    printed = capsys.readouterr().out
+    assert [line for line in printed.splitlines() if line.startswith("Note:")] == [
+        "Note: the sheet(s) 'notes', 'calc' are not FlexTool sheets and were not imported (an extra sheet of your "
+        "own is fine; if one is a FlexTool sheet, check its definition rows)."]
+    assert [(s.sheet_name, s.records) for s in sheets] == [(s.sheet_name, s.records) for s in plain]
 
 
 def _v25_db(path: Path) -> str:
@@ -173,6 +179,23 @@ def test_an_ods_workbook_imports_as_the_xlsx_does(tmp_path):
     _import(xlsx, tmp_path / "xlsx.sqlite")
     _import(_as_ods(xlsx, tmp_path / "current.ods"), tmp_path / "ods.sqlite")
     assert _values(tmp_path / "ods.sqlite") == _values(tmp_path / "xlsx.sqlite")
+
+
+def test_a_sheet_of_your_own_in_a_specification_workbook_is_a_note(tmp_path, capsys):
+    xlsx = _current_layout_workbook(tmp_path / "plain.xlsx")
+    plain = _import(xlsx, tmp_path / "plain.sqlite")
+    wb = openpyxl.load_workbook(xlsx)
+    wb.create_sheet("my calc")["A1"] = "=SUM(1, 2)"
+    wb.create_sheet("blank")
+    wb.save(tmp_path / "calc.xlsx")
+    capsys.readouterr()
+    reader = _import(tmp_path / "calc.xlsx", tmp_path / "calc.sqlite")
+    printed = capsys.readouterr()
+    assert [line for line in printed.out.splitlines() if line.startswith("Note:")] == [
+        "Note: the sheet(s) 'my calc' are not FlexTool sheets and were not imported (an extra sheet of your own is "
+        "fine; if one is a FlexTool sheet, check its definition rows)."]
+    assert reader.warning_count == plain.warning_count and "my calc" not in printed.err
+    assert _values(tmp_path / "calc.sqlite") == _values(tmp_path / "plain.sqlite")
 
 
 @pytest.mark.parametrize("suffix", [".xlsx", ".ods"])
