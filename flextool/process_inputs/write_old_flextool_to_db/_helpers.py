@@ -18,6 +18,7 @@ from flextool.process_inputs.read_old_flextool import (
     UnitTimeSeries,
     UnitType,
 )
+from flextool.process_inputs.write_to_input_db import add_or_report
 from flextool.process_inputs.write_old_flextool_to_db._report import (
     ImportStrictError,
     _Counters,
@@ -32,9 +33,10 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
-def _refused(counters: _Counters, what: str, exc: SpineDBAPIError) -> None:
-    """A write the database refused: listed in the report (a ``strict`` import stops at the first)."""
-    message = f"{what}: {exc}"
+def _refused(counters: _Counters, what: str, exc: SpineDBAPIError | None) -> None:
+    """A write the database refused (*what*, with the reason *exc* unless it is in *what*): listed in the report
+    (a ``strict`` import stops at the first)."""
+    message = what if exc is None else f"{what}: {exc}"
     if counters.strict:
         raise ImportStrictError(f"Could not add {message}") from exc
     logger.warning("Could not add %s", message)
@@ -50,11 +52,12 @@ def _add_item(
 ) -> None:
     """Add an ``alternative``, ``scenario`` or ``scenario_alternative`` item with *fields*.  One the database has
     already (found by *lookup*, else by *fields*) is used; any other refusal is listed (:func:`_refused`)."""
-    try:
-        getattr(db, f"add_{item_type}")(**fields)
-    except SpineDBAPIError as exc:
-        if not db.get_item(item_type, **(lookup if lookup is not None else fields)):
-            _refused(counters, f"{item_type} {', '.join(str(v) for v in fields.values())}", exc)
+    problems: list[str] = []
+    add_or_report(problems, lambda: getattr(db, f"add_{item_type}")(**fields),
+                  lambda: bool(db.get_item(item_type, **(lookup if lookup is not None else fields))),
+                  f"{item_type} {', '.join(str(v) for v in fields.values())}")
+    for problem in problems:
+        _refused(counters, problem, None)
 
 
 def _add_scenario(db: DatabaseMapping, name: str, alternatives: list[str], counters: _Counters) -> None:

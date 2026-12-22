@@ -10,9 +10,10 @@ The converter creates a DC-OPF-ready FlexTool database with:
 - One commodity node per generator.  Its price is the linear cost coefficient of a polynomial ``gencost``
   (a quadratic term is dropped, with a warning) or the average slope of a piecewise-linear one (a warning
   names the generators).
-- One unit per online generator (constant_efficiency, efficiency=1.0, ``existing`` = Pmax); a ``Pmin`` above 0
-  becomes a lower-limit profile Pmin / Pmax on its output (MATPOWER's OPF keeps an online generator at or above
-  Pmin); a negative ``Pmin`` is not imported (a warning).
+- One unit per online generator with Pmax above 0 (constant_efficiency, efficiency=1.0, ``existing`` = Pmax);
+  a ``Pmin`` above 0 becomes a lower-limit profile Pmin / Pmax on its output (MATPOWER's OPF keeps an online
+  generator at or above Pmin); a negative ``Pmin`` is not imported, nor a dispatchable load (Pmax 0, Pmin below
+  0): a warning names them.
 - One node per bus (demand as negative inflow)
 - One connection per in-service branch, ``line_<from>_<to>`` (a parallel branch ``line_<from>_<to>_2``, ...):
   ``existing`` = rateA, or for rateA 0 (MATPOWER: unlimited) the total of the generators' Pmax and the absolute
@@ -390,10 +391,13 @@ def _add_matpower_data(
     averaged: list[str] = []
     quadratic: list[str] = []
     negative_pmin: list[str] = []
+    loads: list[str] = []
     gen_index = 0
     for gen in case.generators:
         gen_index += 1
         if gen.pmax <= 0 or gen.status == 0:
+            if gen.status != 0 and gen.pmin < 0.0:
+                loads.append(f"gen {gen_index}")
             continue
 
         gen_name = f"gen_{gen_index}"
@@ -450,6 +454,9 @@ def _add_matpower_data(
     if quadratic:
         logger.warning("The quadratic cost terms of %s are not imported (the price is the linear "
                        "coefficient)", ", ".join(quadratic))
+    if loads:
+        logger.warning("Generators with Pmax 0 and a negative Pmin (dispatchable loads) are not imported: %s",
+                       ", ".join(loads))
     if negative_pmin:
         logger.warning("The negative Pmin of %s is not imported (the generators cannot consume)",
                        ", ".join(negative_pmin))
@@ -485,7 +492,7 @@ def _add_matpower_data(
         parameter_values.append(("connection", conn_name, "reactance", reactance, alternative))
         parameter_values.append(("connection", conn_name, "transfer_method", "regular", alternative))
     if unrated:
-        logger.info("Branches with rateA 0 (unlimited in MATPOWER) get a capacity of %g MW, the total generation "
+        logger.warning("Branches with rateA 0 (unlimited in MATPOWER) get a capacity of %g MW, the total generation "
                     "capacity and demand, which no flow can reach: %s", unlimited, ", ".join(unrated))
     if shifted:
         logger.warning("FlexTool has no phase shifter: the phase shift of %s is not imported (the DC flow is "
@@ -541,6 +548,7 @@ def _add_matpower_data(
     # --- Import everything ---
     count = _import_or_raise(
         db, "the data",
+        alternatives=[(alternative,)],
         entities=entities,
         entity_alternatives=entity_alternatives,
         parameter_values=parameter_values,

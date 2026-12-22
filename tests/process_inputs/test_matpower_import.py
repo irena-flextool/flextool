@@ -118,7 +118,9 @@ def test_phase_shift_is_reported(tmp_path: Path, caplog: pytest.LogCaptureFixtur
 
 def test_failed_import_leaves_the_target_as_it_was(tmp_path: Path) -> None:
     """A database refusing part of the case stops the import; the target keeps its content and no staging file is
-    left.  The refusal is provoked by an alternative the template does not have."""
+    left.  The refusal is provoked by a branch to a bus the case does not have (bus 9)."""
+    from flextool.process_inputs.read_matpower import MatpowerBranch
+
     target = tmp_path / "two_bus.sqlite"
     connection = sqlite3.connect(target)
     try:
@@ -128,12 +130,26 @@ def test_failed_import_leaves_the_target_as_it_was(tmp_path: Path) -> None:
         connection.close()
     before = target.read_bytes()
     case = read_matpower(_case_file(tmp_path))
+    case.branches.append(MatpowerBranch(1, 9, 0.0, 0.1, 60.0, 0.0, 1))
     with pytest.raises(RuntimeError, match="Failed to import the data of the MATPOWER case"):
-        create_flextool_db_from_matpower(case, str(target), alternative_name="no_such_alternative")
+        create_flextool_db_from_matpower(case, str(target))
     assert target.read_bytes() == before
     assert sorted(p.name for p in tmp_path.iterdir()) == ["two_bus.m", "two_bus.sqlite"]
 
     missing = tmp_path / "new.sqlite"
     with pytest.raises(RuntimeError):
-        create_flextool_db_from_matpower(case, str(missing), alternative_name="no_such_alternative")
-    assert not missing.exists()
+        create_flextool_db_from_matpower(case, str(missing))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["two_bus.m", "two_bus.sqlite"]
+
+
+def test_alternative_name_of_choice(tmp_path: Path) -> None:
+    """``--alternative-name`` other than the template's ``base``: the alternative is created and the scenario uses
+    it (before, every value of the case was refused)."""
+    url = create_flextool_db_from_matpower(read_matpower(_case_file(tmp_path)), str(tmp_path / "a.sqlite"),
+                                           alternative_name="study")
+    with open_database_mapping(url) as db:
+        ranks = [(sa["alternative_name"], sa["rank"])
+                 for sa in db.get_items("scenario_alternative", scenario_name="dc_opf_test")]
+        alternatives = {pv["alternative_name"] for pv in db.get_items("parameter_value", entity_class_name="connection")}
+    assert ranks == [("study", 1)]
+    assert alternatives == {"study"}

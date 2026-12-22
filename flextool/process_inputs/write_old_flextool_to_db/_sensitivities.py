@@ -595,7 +595,11 @@ def _apply_unit_group_override(
     mwh = kind[0]
     target = unit_group_storage_name(group_name) if mwh else group_name
     if mwh and unit_group_storage_clashes(data, group_name):
-        _unknown_sensitivity(counters, alt_name, "unitGroup", ov.param_name, group_name)
+        counters.unmapped.append(UnmappedItem(
+            "Sensitivity definitions / unitGroup", ov.param_name, [f"{group_name} [{alt_name}]"],
+            f"FlexTool 4 gives the MWh limits to a group '{unit_group_storage_name(group_name)}' of the unit "
+            "group's storages, but the workbook already has a group of that name, so the value was not carried "
+            "over. Rename that group and import again, or set it on a group of the storages by hand."))
         return
     if not _entity_exists(existing_entities, "group", (target,)):
         counters.unmapped.append(UnmappedItem(
