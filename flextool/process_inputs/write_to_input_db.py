@@ -229,6 +229,10 @@ def _add_periods_available(db, tabular_reader) -> None:
           f"({'/'.join(model)}, alternative '{alternative}'): {', '.join(map(str, added))}")
 
 
+class UnsupportedLayoutError(ValueError):
+    """A specification workbook whose template layout predates the importer."""
+
+
 def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_type='excel'):
     """Write tabular data to FlexTool input database, reading one sheet/file at a time.
 
@@ -241,6 +245,10 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
     The database is one the caller prepared from the v25 template (FlexTool 3.x workbooks target it) and migrates
     after the import (:mod:`flextool.process_inputs.workbook_import`).  This function reads sheets/files one at a
     time to minimize memory usage.
+
+    Raises :class:`UnsupportedLayoutError` for a specification layout older than the importer reads,
+    :class:`~flextool.update_flextool.data_version.DataVersionError` for a target without a readable FlexTool data
+    version, and ``FileNotFoundError`` when the target is not a sqlite file.
     """
     # Refuse specification-format Excels whose template layout predates the
     # importer.  Deferred import avoids a circular dependency with the package.
@@ -255,29 +263,22 @@ def write_to_flextool_input_db(input_path, tabular_reader, target_db_url, input_
             changelog_version is not None
             and changelog_version < MIN_SUPPORTED_SPECIFICATION_VERSION
         ):
-            print(unsupported_specification_message(changelog_version))
-            exit(1)
+            raise UnsupportedLayoutError(unsupported_specification_message(changelog_version))
 
     if target_db_url.startswith('sqlite://') or target_db_url.startswith('http://'):
         db_url = target_db_url
-    elif os.path.exists(target_db_url) and target_db_url.endswith(".sqlite"):
+    elif os.path.isfile(target_db_url) and target_db_url.lower().endswith(".sqlite"):
         db_url = sqlite_url_string(target_db_url)
     else:
-        print("No sqlite file at " + target_db_url)
-        exit(-1)
+        raise FileNotFoundError(f"No sqlite file at {target_db_url}")
+
+    from flextool.update_flextool.data_version import db_data_version
 
     with open_database_mapping(db_url, create = False, upgrade = True) as db, \
             _open_source(input_path, input_type) as source:
-        sq = db.object_parameter_definition_sq
-        version_parameter = db.query(sq).filter(sq.c.object_class_name == "model").filter(sq.c.parameter_name == "version").one_or_none()
-        if version_parameter is None:
-            #if no version assume version 0
-            print("No FlexTool database version found: the target must be a FlexTool database (the v25 template).")
-            exit(-1)
-        else:
-            version = from_database(version_parameter.default_value, version_parameter.default_type)
-            print(f"Importing into a fresh FlexTool schema-v{int(version)} database "
-                  "(a migration to the current version follows this import).")
+        version = db_data_version(db, target_db_url)
+        print(f"Importing into a fresh FlexTool schema-v{version} database "
+              "(a migration to the current version follows this import).")
 
         # Get list of tables to process
         selected_tables = tabular_reader.get_selected_table_names()

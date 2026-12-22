@@ -39,6 +39,11 @@ class UnknownWorkbook(ValueError):
     """The file is none of the workbook formats FlexTool reads."""
 
 
+class WorkbookVersionError(UnknownWorkbook):
+    """A FlexTool workbook whose data version cannot be read, or is newer than this FlexTool's: it is not imported
+    (its parameter names cannot be known)."""
+
+
 class FrozenTarget(RuntimeError):
     """The database a workbook would replace is frozen."""
 
@@ -82,10 +87,22 @@ def specification_plan() -> WorkbookImportPlan:
 
 def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) -> WorkbookImportPlan:
     """The import plan of the workbook *path* (*info*: its format when already detected).  Raises
-    :class:`UnknownWorkbook` for a file that is none of FlexTool's workbook formats."""
+    :class:`UnknownWorkbook` for a file that is none of FlexTool's workbook formats, and its subclass
+    :class:`WorkbookVersionError` for a FlexTool workbook whose data version cannot be read or is newer than this
+    FlexTool's (the rule of :mod:`flextool.update_flextool.data_version`)."""
+    from flextool.update_flextool.data_version import newer_version_message
+
     info = info if info is not None else detect_excel_format(path)
     if info.format == ExcelFormat.SELF_DESCRIBING:
-        if info.version is None or info.version >= CURRENT_FLEXTOOL_DB_VERSION:
+        if info.version is None:
+            raise WorkbookVersionError(
+                f"The FlexTool data version of the workbook '{Path(path).name}' cannot be read (the version cell of "
+                "its navigate or version sheet is empty or not a whole number), so FlexTool cannot tell which "
+                "parameter names it uses. Export the workbook again from its database, or write its data version "
+                "back into that cell.")
+        if info.version > CURRENT_FLEXTOOL_DB_VERSION:
+            raise WorkbookVersionError(newer_version_message(info.version, f"The workbook '{Path(path).name}'"))
+        if info.version == CURRENT_FLEXTOOL_DB_VERSION:
             known = None if info.extensions is None else info.extensions & set(extension_names())
             return WorkbookImportPlan(info, CURRENT_TEMPLATE, None, _SELF_DESCRIBING, False, known)
         pre = info.version if info.version > 25 else None
@@ -126,8 +143,8 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     when every step succeeded; *target* is untouched otherwise.  A frozen *target* is refused before anything is
     built.  The database's metadata is the new one's (its behaviour-change markers describe the data it now holds).
     A workbook of no format FlexTool recognises is read as a FlexTool 3.x specification workbook (what this command
-    always read; such a workbook may lack its ``version`` sheet).  Raises ``RuntimeError`` naming the step that
-    failed (a :class:`FrozenTarget` for a frozen target)."""
+    always read; such a workbook may lack its ``version`` sheet).  A FlexTool workbook whose data version cannot be
+    read or is newer than this FlexTool's is refused.  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
@@ -146,6 +163,8 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     else:
         try:
             plan = plan_workbook_import(source)
+        except WorkbookVersionError as exc:
+            raise RuntimeError(f"{exc} {target.name} was not changed.") from None
         except UnknownWorkbook:
             print(f"{Path(source).name} is not a workbook FlexTool recognises by its version sheet: reading it as a "
                   "FlexTool 3.x specification workbook.")

@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 from spinedb_api import DatabaseMapping, from_database
 
+from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
 
 
@@ -46,8 +47,9 @@ class DatabaseContents:
     param_to_group: dict[tuple, str] = field(default_factory=dict)
     """(class_name, param_name) -> group_name."""
 
-    version: float | None = None
-    """FlexTool DB version from model.version default."""
+    version: int | None = None
+    """FlexTool data version (:func:`~flextool.update_flextool.data_version.db_data_version`; ``None`` only for
+    contents not read from a database)."""
 
     list_values: dict[str, list] = field(default_factory=dict)
     """value_list_name -> [allowed_values]."""
@@ -82,6 +84,9 @@ def read_database(db_url: str) -> DatabaseContents:
 
     Returns:
         A fully populated :class:`DatabaseContents` instance.
+
+    Raises :class:`~flextool.update_flextool.data_version.DataVersionError` for a database without a readable
+    FlexTool data version: a workbook needs one to be read back.
     """
     dc = DatabaseContents()
     db = database_mapping(db_url, create=False)
@@ -96,7 +101,7 @@ def read_database(db_url: str) -> DatabaseContents:
         _read_entity_alternatives(db, dc)
         _read_parameter_groups(db, dc)
         _read_param_to_group(dc)
-        _read_version(dc)
+        dc.version = db_data_version(db, db_url)
         _read_list_values(db, dc)
         _read_metadata_rows(db, dc)
     finally:
@@ -216,17 +221,6 @@ def _read_param_to_group(dc: DatabaseContents) -> None:
             group_name = pdef.get("parameter_group_name")
             if group_name:
                 dc.param_to_group[(class_name, pdef["name"])] = group_name
-
-
-def _read_version(dc: DatabaseContents) -> None:
-    """Extract FlexTool DB version from model.version default_value."""
-    model_defs = dc.parameter_definitions.get("model", [])
-    for pdef in model_defs:
-        if pdef["name"] == "version":
-            dv = pdef["default_value"]
-            if dv is not None:
-                dc.version = float(dv)
-            return
 
 
 def _read_metadata_rows(db: DatabaseMapping, dc: DatabaseContents) -> None:

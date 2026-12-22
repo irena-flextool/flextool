@@ -159,10 +159,11 @@ def test_the_plan_of_each_workbook_format() -> None:
     """The window and the command line share one plan (the module docstring of ``workbook_import``): a current
     self-describing workbook imports into the current schema; an older one into the v25 base migrated up to its
     version, then to the current one; a 3.x workbook into the v25 base, then migrated; a 2.x ``.xlsm`` into its frozen
-    template (its importer initialises and migrates); anything else is refused."""
+    template (its importer initialises and migrates); anything else is refused, and so is a self-describing workbook
+    whose data version cannot be read or is newer than this FlexTool's."""
     from flextool.process_inputs import ExcelFormat, ExcelFormatInfo
     from flextool.process_inputs.workbook_import import (
-        CURRENT_TEMPLATE, V25_TEMPLATE, UnknownWorkbook, plan_workbook_import,
+        CURRENT_TEMPLATE, V25_TEMPLATE, UnknownWorkbook, WorkbookVersionError, plan_workbook_import,
     )
 
     def plan(fmt, version=None):
@@ -171,7 +172,10 @@ def test_the_plan_of_each_workbook_format() -> None:
 
     sd = "cmd_read_self_describing_tabular_input"
     assert plan(ExcelFormat.SELF_DESCRIBING, FLEXTOOL_DB_VERSION) == (CURRENT_TEMPLATE, None, sd, False)
-    assert plan(ExcelFormat.SELF_DESCRIBING, None) == (CURRENT_TEMPLATE, None, sd, False)
+    with pytest.raises(WorkbookVersionError, match="cannot be read"):
+        plan(ExcelFormat.SELF_DESCRIBING, None)
+    with pytest.raises(WorkbookVersionError, match="newer than this FlexTool"):
+        plan(ExcelFormat.SELF_DESCRIBING, FLEXTOOL_DB_VERSION + 1)
     assert plan(ExcelFormat.SELF_DESCRIBING, 80) == (V25_TEMPLATE, 80, sd, True)
     assert plan(ExcelFormat.SELF_DESCRIBING, 25) == (V25_TEMPLATE, None, sd, True)
     assert plan(ExcelFormat.SPECIFICATION, 25) == (V25_TEMPLATE, None, "cmd_read_tabular_input", True)

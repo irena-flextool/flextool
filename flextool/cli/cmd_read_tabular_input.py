@@ -22,7 +22,7 @@ def _target_path(target_db_url: str) -> Path | None:
 
     if is_sqlite_url(target_db_url):
         return sqlite_file_path(target_db_url)
-    if target_db_url.endswith(".sqlite"):
+    if target_db_url.lower().endswith(".sqlite"):
         return Path(target_db_url)
     return None
 
@@ -48,7 +48,13 @@ def main():
             input_path, input_type = args.tabular_file_path, 'excel'
         else:
             input_path, input_type = args.csv_directory_path, 'csv'
-        write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
+        from flextool.process_inputs.write_to_input_db import UnsupportedLayoutError
+        from flextool.update_flextool.data_version import DataVersionError
+
+        try:
+            write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
+        except (UnsupportedLayoutError, DataVersionError, FileNotFoundError) as exc:
+            sys.exit(str(exc))
         return
 
     from flextool.process_inputs.workbook_import import import_workbook

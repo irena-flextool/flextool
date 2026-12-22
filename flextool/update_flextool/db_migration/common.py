@@ -148,10 +148,9 @@ def _remove_items_bounded(db, item_type: str, ids, message: str) -> None:
 
 def _staged_version(db) -> int:
     """The ``model.version`` of the session (the stamp :func:`runner._stage_version` staged after the last step)."""
-    pdef = db.get_item("parameter_definition", entity_class_name="model", name="version")
-    if not pdef or pdef["default_value"] is None:
-        return 0
-    return int(from_database(pdef["default_value"], pdef["default_type"]))
+    from flextool.update_flextool.data_version import db_data_version
+
+    return db_data_version(db)
 
 
 def uninstalled_now(db):

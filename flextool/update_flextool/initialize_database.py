@@ -26,9 +26,8 @@ def initialize_database(json_template, database_name="new_database.sqlite", exte
     template (a canonical or fixture JSON, an old template) is imported as it is: its metadata carries its installed
     list, or the migration through data version 88 marks every extension installed; a selection for it is a
     ``ValueError``.  *verbose* prints the number of imports and the database made."""
-    if not database_name.endswith(".sqlite"):
-        print("Give a name with .sqlite file extension")
-        exit(-1)
+    if not str(database_name).lower().endswith(".sqlite"):
+        raise ValueError(f"Give the database a name with the .sqlite file extension, not {database_name!r}.")
 
     with open(json_template, encoding="utf-8") as json_file:
         template = json.load(json_file)

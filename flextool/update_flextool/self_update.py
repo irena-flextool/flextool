@@ -5,11 +5,8 @@ import subprocess
 import shutil
 import sys
 from pathlib import Path
-try: 
-    from spinedb_api import import_data
-    from flextool.update_flextool.db_handle import open_database_mapping
-except ModuleNotFoundError:
-    exit("Cannot find the required Spine-Toolbox module. Check that the environment is activated and the toolbox is installed")
+from spinedb_api import import_data
+from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from flextool._child_python import pip_env, python_module_argv
 from flextool._resources import package_data_path
@@ -440,31 +437,77 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
         logging.warning("ensure_runtime_files: results DB seeding failed: %s", exc)
 
 
-def update_flextool(skip_git):
+#: The Spine Toolbox project of the FlexTool folder (relative to it, the current folder).
+TOOLBOX_PROJECT = Path(".spinetoolbox/project.json")
+#: The copy of the user's project kept while ``git pull`` brings the shipped one (merged back by
+#: :func:`migrate_project`).
+_PROJECT_KEPT = Path(".spinetoolbox/project_temp.json")
 
-    shutil.copy("./.spinetoolbox/project.json", "./.spinetoolbox/project_temp.json")
-    if not skip_git:
-        completed = subprocess.run(["git", "restore", "."])
+
+def _pull_checkout(root: Path) -> bool:
+    """Bring the git checkout *root* to the newest FlexTool with ``git pull --ff-only``; ``True`` on success.
+
+    Only the Spine Toolbox project file is put back to the shipped one first (Spine Toolbox rewrites it, which would
+    stop the pull; the user's copy is kept and merged back by :func:`migrate_project`).  Other local edits to
+    tracked files stay: a pull they conflict with stops with git's message, and so does a branch that has
+    diverged (no merge commit is made)."""
+    project = TOOLBOX_PROJECT.as_posix()
+    changed = subprocess.run(["git", "diff", "--quiet", "--", project], cwd=root)
+    if changed.returncode == 1:
+        completed = subprocess.run(["git", "restore", "--", project], cwd=root)
         if completed.returncode != 0:
-            print("Failed to restore version controlled files.")
-            exit(-1)
+            print(f"Failed to put back the shipped {project}; FlexTool was not updated.", file=sys.stderr)
+            return False
+    completed = subprocess.run(["git", "pull", "--ff-only"], cwd=root)
+    if completed.returncode != 0:
+        print("Failed to get the new version (git pull --ff-only, see its message above); FlexTool was not updated. "
+              "Commit or set aside the local changes git names, or run with --skip-git to update only the "
+              "databases and templates.", file=sys.stderr)
+        return False
+    return True
 
-        completed = subprocess.run(["git", "pull"])
-        if completed.returncode != 0:
-            print("Failed to get the new version.")
-            exit(-1)
 
-    # Re-install the package so that code changes from git pull take effect.
-    # Skip if the package is installed in editable mode (changes are live already).
-    _reinstall_if_needed()
+def update_flextool(skip_git) -> int:
+    """``flextool-update``: update FlexTool and the files of the FlexTool folder (the current folder); the exit code.
 
-    # After (re)install, make sure the native solver stack actually runs on
-    # this machine; auto-fix the known incompatible-build cases (polars CPU
-    # baseline, a highspy older than 1.15 on older Windows) if a component crashes.
-    _ensure_compatible_solver_stack()
+    In a git checkout of FlexTool (not with *skip_git*): ``git pull --ff-only`` (:func:`_pull_checkout`) and the
+    reinstall.  A PyPI install is not upgraded here (a line says how).  Then: the Spine Toolbox project's settings
+    (when the folder has ``.spinetoolbox/project.json``), the runtime files and templates, the migration of the
+    input databases (one that cannot be migrated does not stop the others).  Returns 1 when FlexTool could not be
+    pulled or a database was not migrated, else 0."""
+    from flextool.update_flextool.install_info import git_checkout_root
 
-    migrate_project("./.spinetoolbox/project_temp.json","./.spinetoolbox/project.json")
-    os.remove("./.spinetoolbox/project_temp.json")
+    root = git_checkout_root()
+    has_project = TOOLBOX_PROJECT.is_file()
+    merged = False
+    if has_project:
+        shutil.copy(TOOLBOX_PROJECT, _PROJECT_KEPT)
+    try:
+        if root is None:
+            print("FlexTool is not installed from a git checkout, so this updates only the databases and templates of "
+                  "this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update FlexTool in "
+                  "the FlexTool window).")
+        else:
+            if not skip_git and not _pull_checkout(root):
+                return 1
+            # Re-install the package so that code and dependency changes from git pull take effect.
+            _reinstall_if_needed()
+
+        # After (re)install, make sure the native solver stack actually runs on
+        # this machine; auto-fix the known incompatible-build cases (polars CPU
+        # baseline, a highspy older than 1.15 on older Windows) if a component crashes.
+        _ensure_compatible_solver_stack()
+
+        if has_project:
+            migrate_project(str(_PROJECT_KEPT), str(TOOLBOX_PROJECT))
+            merged = True
+    finally:
+        # The user's project comes back as it was when the update stopped before merging it.
+        if has_project and _PROJECT_KEPT.exists():
+            if merged:
+                _PROJECT_KEPT.unlink()
+            else:
+                os.replace(_PROJECT_KEPT, TOOLBOX_PROJECT)
 
     # Idempotently materialize all per-installation runtime files
     # (root/settings DBs + templates, canonical examples + XLSX,
@@ -531,11 +574,11 @@ def update_flextool(skip_git):
         "input_data.sqlite",
     ]
 
-    # add the database used in the input_data tool
-    with open("./.spinetoolbox/project.json", encoding="utf-8") as json_file:
-        specifications = json.load(json_file)
-    path = specifications["items"]["Input data"]["url"]["database"]["path"]
-    db_to_update.append(path)
+    # add the database of the Spine Toolbox project's Input data item
+    if has_project:
+        path = _toolbox_input_database(TOOLBOX_PROJECT)
+        if path is not None:
+            db_to_update.append(path)
 
     # migrate the databases to new version; a database that cannot be
     # migrated is skipped, the rest of the update goes on, and every skipped
@@ -566,11 +609,25 @@ def update_flextool(skip_git):
     return _report_skipped_databases(skipped_frozen, not_migrated)
 
 
+def _toolbox_input_database(project_json: Path) -> str | None:
+    """The database path of the Spine Toolbox project's ``Input data`` item, or ``None`` (a project without the item,
+    as those of FlexTool 3.0–3.1, says so)."""
+    with open(project_json, encoding="utf-8") as json_file:
+        project = json.load(json_file)
+    try:
+        return project["items"]["Input data"]["url"]["database"]["path"]
+    except (KeyError, TypeError):
+        print(f"{project_json} has no 'Input data' item with a database path: its database is not migrated here "
+              "(the FlexTool window and flextool-migrate-database migrate any database).")
+        return None
+
+
 def _migrate_databases(paths) -> tuple[list[str], list[str]]:
     """Migrate each database of *paths* to the current version; return the messages of the frozen databases that
     were skipped (migrate a copy of one with ``flextool-migrate-database DB --copy-to NEW.sqlite``) and of the ones
-    that were not migrated (a kept or impossible pre-migration copy, a lock) or could not be restored after a failed
-    migration.  One such database does not stop the others."""
+    that were not migrated: a kept or impossible pre-migration copy, a lock, a newer or unreadable data version, a
+    missing file, a step that failed (its database is restored) or a failed restore.  One such database does not
+    stop the others."""
     from flextool._file_lock import FileLockError
     from flextool.update_flextool.frozen import FrozenDatabaseError
     from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
@@ -586,6 +643,9 @@ def _migrate_databases(paths) -> tuple[list[str], list[str]]:
             not_migrated.append(f"{path} was not migrated: {exc}")
         except (MigrationBackupError, MigrationRestoreError) as exc:
             not_migrated.append(str(exc))
+        except Exception as exc:  # noqa: BLE001 - listed with its message; the others are still migrated
+            logging.debug("Migration of %s failed", path, exc_info=True)
+            not_migrated.append(f"{path} was not migrated: {exc}")
     return skipped_frozen, not_migrated
 
 
@@ -633,9 +693,10 @@ def migrate_project(old_path, new_path):
         new_dict = json.load(new_json)
     
     for item in items:
-        if item in old_dict["items"].keys():
+        # A project of FlexTool 3.0-3.1 has items today's project no longer has: they are left as they are.
+        if item in old_dict["items"] and item in new_dict["items"]:
             for param in old_dict["items"][item].keys():
-                if param != "x" and param != "y":
+                if param not in ("x", "y") and param in new_dict["items"][item]:
                     old_dict["items"][item][param] = new_dict["items"][item][param]
 
     # The Open_summary item of old projects ran open_summary.py, which no longer exists, and its specification file
@@ -650,16 +711,7 @@ def migrate_project(old_path, new_path):
             spec for spec in tool_specs if not str(spec.get("path", "")).endswith("specifications/Tool/open_summary.json")
         ]
 
-    if ("Migrate database version" not in old_dict["items"].keys()) and ("Migrate database version" in new_dict["items"].keys()):
-        old_dict["items"]["Migrate database version"] = new_dict["items"]["Migrate database version"]
-        old_dict["project"]["connections"].append({"name": "from Migrate database version to Input_data", 
-                                                   "from": ["Migrate database version","right"],
-                                                   "to": ["Input_data","bottom"]})
-        old_dict["project"]["specifications"]["Tool"].append({  "type": "path",
-                                                                "relative": True,
-                                                                "path": ".spinetoolbox/specifications/Tool/migrate_database.json"})
 
-    
     with open("./.spinetoolbox/project_temp2.json", "w", encoding="utf-8") as outfile: 
         json.dump(old_dict, outfile, indent=4)
 

@@ -18,7 +18,7 @@ import logging
 from collections import defaultdict
 from typing import Any, Iterable
 
-from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, from_database, to_database
+from spinedb_api import Array, Asterisk, DatabaseMapping, Map, SpineDBAPIError, to_database
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 
@@ -1000,6 +1000,7 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
     Prints one line per extension the database gets because of the workbook; returns the extensions installed or
     kept so."""
     from flextool.update_flextool import FLEXTOOL_DB_VERSION
+    from flextool.update_flextool.data_version import db_data_version
     from flextool.update_flextool.extensions import (
         FIRST_VERSION, install_into, items_by_extension, read_installed, remove_from_new, shipped_tags,
         with_dependencies,
@@ -1026,10 +1027,8 @@ def settle_workbook_extensions(db_url: str, sheet_data_list: list[SheetData], li
     if not needed and not listed and not (new_target and listed is not None):
         return frozenset()
     with open_database_mapping(db_url, create=False) as db:
-        version_item = db.get_item("parameter_definition", entity_class_name="model", name="version")
-        version = from_database(version_item["default_value"], version_item["default_type"]) if version_item else None
-        version = None if version is None else int(float(version))
-        if version is None or version < FIRST_VERSION:
+        version = db_data_version(db, db_url)
+        if version < FIRST_VERSION:
             return frozenset()
         have = read_installed(db)
         wanted = set(needed) | (listed or set())

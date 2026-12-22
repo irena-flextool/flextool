@@ -436,7 +436,10 @@ def _set_version(path: Path, version: int) -> None:
 
 
 def test_a_newer_database_is_left_alone_and_the_engine_asks_for_an_update(tmp_path: Path,
-                                                                         current_db_template: Path) -> None:
+                                                                         current_db_template: Path, capsys) -> None:
+    """A newer (here also frozen) database: the window plans nothing for it, the migration refuses it with exit 1
+    and the newer-version message (also with ``--allow-migrate-frozen``), the file is unchanged, the engine asks for
+    an update."""
     import logging
 
     newer = FLEXTOOL_DB_VERSION + 1
@@ -448,8 +451,10 @@ def test_a_newer_database_is_left_alone_and_the_engine_asks_for_an_update(tmp_pa
     assert mgr.plan_db_migrations()[2] == []
     (source,) = mgr.refresh()
     assert source.status != "frozen_old" and "older version" not in source.frozen_note
-    assert cmd_migrate_database.main([str(db)]) == 0
-    assert cmd_migrate_database.main([str(db), "--allow-migrate-frozen"]) == 0
+    capsys.readouterr()
+    assert cmd_migrate_database.main([str(db)]) == 1
+    assert cmd_migrate_database.main([str(db), "--allow-migrate-frozen"]) == 1
+    assert capsys.readouterr().err.count(f"data version {newer}, newer than this FlexTool") == 2
     assert fz.sha256_of(db) == digest
     with open_database_mapping(f"sqlite:///{db}") as mapping:
         with pytest.raises(FlexToolConfigError, match="newer than this FlexTool.*Update FlexTool"):

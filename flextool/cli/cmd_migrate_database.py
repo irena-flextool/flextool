@@ -8,6 +8,7 @@ import argparse
 import sys
 
 from flextool._file_lock import FileLockError
+from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.frozen import FrozenDatabaseError, migrate_copy, read_frozen, sqlite_path_from
 from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
@@ -60,6 +61,10 @@ def main(argv: list[str] | None = None) -> int:
         # Not migrated (a kept copy, no room for the copy), or failed and not restored (the copy is kept): the
         # message says what to do.
         print(str(exc), file=sys.stderr)
+        return 1
+    except (DataVersionError, FileNotFoundError) as exc:
+        # No file, or a data version that is newer than this FlexTool or cannot be read: nothing was changed.
+        print(f"The database was not migrated: {exc}", file=sys.stderr)
         return 1
     if args.allow_migrate_frozen:
         path = sqlite_path_from(args.filepath)

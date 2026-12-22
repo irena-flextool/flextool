@@ -80,7 +80,11 @@ def _new(database: str, extensions) -> int:
     if Path(database).exists():
         print(f"{database} exists; give the name of a new file.", file=sys.stderr)
         return 1
-    initialize_database(str(package_data_path("schemas/spinedb_schema.json")), database, extensions=extensions)
+    try:
+        initialize_database(str(package_data_path("schemas/spinedb_schema.json")), database, extensions=extensions)
+    except ValueError as exc:      # not a .sqlite name, an unknown extension
+        print(str(exc), file=sys.stderr)
+        return 1
     return 0
 
 

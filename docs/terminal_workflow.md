@@ -500,6 +500,8 @@ python -m flextool.cli.cmd_export_to_tabular \
 ### Migrate database schema
 
 Upgrades a database to the latest FlexTool schema version using the templates bundled under `flextool/schemas/`.
+A database newer than this FlexTool, or one whose data version (`model.version`) cannot be read, is not changed: the
+command says so and exits with code 1.
 
 ```bash
 flextool-migrate-database input.sqlite

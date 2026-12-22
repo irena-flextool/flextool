@@ -68,6 +68,18 @@ def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
     return sorted(rows)
 
 
+def _whole_number(value) -> int | None:
+    """The data version in a workbook's version cell: a whole number (``89``, ``89.0``, ``"89"``), else ``None``
+    (empty, text, a fraction): a version that cannot be read is never rounded into one."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value) if float(value).is_integer() else None
+    if isinstance(value, str) and value.strip().isdigit():
+        return int(value.strip())
+    return None
+
+
 def _workbook_extensions(wb, version: int | None) -> frozenset[str] | None:
     from flextool.update_flextool.extensions import FIRST_VERSION, METADATA_PREFIX
 
@@ -143,13 +155,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
             ws_nav = wb[sheet_names_lower["navigate"]]
             nav_version_label = ws_nav.cell(row=15, column=6).value
             if nav_version_label and "flextool db version" in str(nav_version_label).lower():
-                version = None
-                nav_version_val = ws_nav.cell(row=15, column=7).value
-                if nav_version_val is not None:
-                    try:
-                        version = int(nav_version_val)
-                    except (ValueError, TypeError):
-                        pass
+                version = _whole_number(ws_nav.cell(row=15, column=7).value)
                 logger.info(
                     "Detected SELF_DESCRIBING v2 format (version %s): %s",
                     version, file_path.name,

@@ -415,7 +415,7 @@ class SourceActionsMixin:
     def _warn_newer_databases(self) -> None:
         """One warning box for the input databases newer than this FlexTool that were not warned about this session
         (the latest migration plan found them; they are left as they are)."""
-        from flextool.engine.input._db_reader import newer_version_message
+        from flextool.update_flextool.data_version import newer_version_message
         from flextool.gui.dialogs import message_box
 
         newer = self.input_source_mgr.newer_to_warn()

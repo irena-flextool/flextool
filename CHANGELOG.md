@@ -195,6 +195,25 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   profile method, and reserve provisions and constraints off where no alternative switched them on (up to 55), go
   into a new alternative `former_defaults_from_v56_migration` at the bottom of every scenario; before, they were
   written into `Base`, which did not cover a scenario without it.
+- A migration that starts while another one migrates the same database (`flextool-run --migrate`,
+  `flextool-migrate-database`, `flextool-update`, the FlexTool window) waits for it and then finds the database
+  current.  Before, it was refused because of the other migration's `.premigration.bak` copy, with advice to delete
+  the database.
+- A database newer than this FlexTool is not migrated: `flextool-migrate-database` and `flextool-update` say so and
+  exit with code 1, without copying or opening it.  Before, it was reported "already up-to-date".  A database whose
+  data version cannot be read (not a whole number, or no `model.version` in a database without the `model` class)
+  is refused with a message by the migration, the run, the Excel export and the importers; before, some of them took
+  it as version 0 or as current.  The same holds for a FlexTool workbook: one whose version cell cannot be read, or
+  that is newer than this FlexTool, is not imported (before, it was imported as current and newer parameters were
+  dropped).
+- `Model.SQLite` (any case of the suffix) is migrated and created like `model.sqlite`.  Before, the FlexTool window's
+  upgrade of such a file stopped its worker silently and left a copy that blocked the file.
+- `flextool-update` runs in a folder that is not a FlexTool git checkout (a PyPI install): it seeds and migrates the
+  folder's databases and says how to upgrade FlexTool itself.  In a checkout it no longer discards local edits to
+  FlexTool's files (only the Spine Toolbox project file is put back before `git pull`, and the project's settings are
+  merged back into it) and it pulls fast-forward only.  A database that fails to migrate no longer stops the others,
+  a Spine Toolbox project of FlexTool 3.0–3.1 no longer stops the update, and `python update_flextool.py` exits
+  with code 1 when a database was not migrated.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

@@ -167,7 +167,7 @@ pip install --upgrade spinetoolbox
 
 ### Update troubleshooting
 
-- If git reports merge conflicts, it is almost always because the template files were modified locally. Restore the tree with `git restore .` and re-run `git pull`, then `python update_flextool.py`.
+- `update_flextool.py` keeps your edits to FlexTool's own files: it puts back only `.spinetoolbox/project.json` (your project's settings are merged back into it) and runs `git pull --ff-only`. If git stops because a file you edited also changed upstream, or your branch has commits of its own, commit or set aside those edits (for example with `git stash`), then run `python update_flextool.py` again.
 - `results.sqlite` only ever receives additive changes (to protect data), which leaves old parameter definitions lingering. To clear them, replace the database with a copy of the up-to-date `templates/results_template.sqlite`.
 
 ## Troubleshooting

@@ -1,10 +1,9 @@
 """:func:`migrate_database`: the frozen guard, the read-only checks and the walk over the steps."""
 import contextlib
 import logging
-import os
 from typing import Callable
 
-from spinedb_api import from_database, import_data, to_database
+from spinedb_api import import_data, to_database
 
 from flextool.sqlite_url import sqlite_url_string
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
@@ -18,6 +17,7 @@ from flextool.update_flextool.db_migration.common import (
     add_value_list_manual,
     add_version,
     BEHAVIOUR_CHANGE_MARKER_PREFIX,
+    FlexToolMigrationError,
     MigrationCancelled,
     remove_parameters_manual,
 )
@@ -159,54 +159,75 @@ def migrate_database(
         keep_copy: Keep the pre-migration copy of a migration that crosses data version 85 as
             ``<db>.v<old version>.bak`` (the default).  ``False`` for a file the caller has just built (an
             import's own database, a repository tool's temporary file).
-    """
-    from flextool.update_flextool.frozen import FrozenCheckError, sqlite_path_from
-    from flextool.update_flextool.migrate_before_run import migration_lock
-    from flextool.update_flextool.migration_backup import backup_path, refuse_kept_copy
 
-    # A pre-migration copy left by an earlier migration may be the only intact original (the file itself may be half
-    # migrated, or truncated by an interrupted restore, so that even the frozen check below cannot read it): refuse
-    # first, naming the copy.  A current file has nothing to migrate and is left alone.
-    kept_path = sqlite_path_from(database_path)
-    if (backup and kept_path is not None and kept_path.is_file() and backup_path(kept_path).exists()
-            and _current_version_ro(kept_path, up_to) is None):
-        refuse_kept_copy(kept_path)
+    Raises ``FileNotFoundError`` when *database_path* is neither a URL nor an existing ``.sqlite`` file (any case of
+    the suffix), ``ValueError`` for an *up_to* above :data:`FLEXTOOL_DB_VERSION`, and
+    :class:`~flextool.update_flextool.data_version.DataVersionError` for a database whose data version cannot be
+    read or is newer than this FlexTool's (:class:`~flextool.update_flextool.data_version.NewerDataVersionError`;
+    a local file is then not locked, copied or opened).  The file is unchanged in each case.
+    """
+    from pathlib import Path
+
+    from flextool.update_flextool.data_version import refuse_newer
+    from flextool.update_flextool.frozen import FrozenCheckError, read_db_version_ro, sqlite_path_from
+    from flextool.update_flextool.migrate_before_run import migration_lock
+    from flextool.update_flextool.migration_backup import refuse_kept_copy
+
+    if up_to is not None and up_to > FLEXTOOL_DB_VERSION:
+        raise ValueError(f"Cannot migrate {database_path} to data version {up_to}: this FlexTool has the steps up to "
+                         f"version {FLEXTOOL_DB_VERSION}.")
+    if database_path.startswith('sqlite://') or database_path.startswith('http://'):
+        mapping_name = database_path
+    elif Path(database_path).is_file() and Path(database_path).suffix.lower() == ".sqlite":
+        mapping_name = sqlite_url_string(database_path)
+    else:
+        raise FileNotFoundError(f"No sqlite file at {database_path} (FlexTool migrates .sqlite files).")
+
+    # A database newer than this FlexTool is left as it is: no lock, no copy, no open for writing.
+    path = sqlite_path_from(database_path)
+    local = path is not None and path.is_file()
+    if local:
+        version = read_db_version_ro(path)
+        if version is not None:
+            refuse_newer(version, str(path))
 
     # The frozen guard runs next, read-only, before anything can open the file with ``upgrade=True``.  A marker that
-    # cannot be read now (another migration is committing) is checked again under the migration lock.
+    # cannot be read now (another migration is committing, or the file is half migrated) is checked again under the
+    # migration lock.
     try:
         proceed, frozen = _frozen_check(database_path, allow_frozen)
     except FrozenCheckError:
-        if sqlite_path_from(database_path) is None:
+        if path is None:
             raise
         proceed, frozen = None, None
     if proceed is False:
         return
 
-    if database_path.startswith('sqlite://') or database_path.startswith('http://'):
-        mapping_name = database_path
-    elif os.path.exists(database_path) and database_path.endswith(".sqlite"):
-        mapping_name = sqlite_url_string(database_path)
-    else:
-        logging.critical("No sqlite file at " + database_path)
-        exit(-1)
-
     # Every in-place migration of a local file holds ``<db>.migrate.lock``; the version is read again under it.  A
     # file that reads as current (read-only) needs no migration: it neither waits for the lock nor creates the file.
-    path = sqlite_path_from(database_path)
-    if proceed is True and path is not None and path.is_file():
+    if proceed is True and local:
         current = _current_version_ro(path, up_to)
         if current is not None:
             print(database_path + " already up-to-date at version " + str(current))
             return
-    with migration_lock(path) if path is not None and path.is_file() else contextlib.nullcontext():
+    with migration_lock(path) if local else contextlib.nullcontext():
+        if local:
+            # Another migration may have migrated the file while this one waited.  Otherwise a pre-migration copy
+            # left by an earlier migration may be the only intact original (the file may be half migrated, or
+            # truncated by an interrupted restore, so that even the frozen check cannot read it): refuse, naming the
+            # copy.  Checked only here, with the lock held: a migration in progress has its own copy beside the file.
+            current = _current_version_ro(path, up_to)
+            if current is not None:
+                print(database_path + " already up-to-date at version " + str(current))
+                return
+            if backup:
+                refuse_kept_copy(path)
         if proceed is None:
             proceed, frozen = _frozen_check(database_path, allow_frozen)
             if proceed is False:
                 return
         from flextool.update_flextool.migration_backup import restored_on_failure
 
-        local = path is not None and path.is_file()
         with restored_on_failure(path, keep_copy=keep_copy) if backup and local else contextlib.nullcontext():
             if local:
                 # Before the first spinedb_api open: it reads a list default stored as text as None (item 279).
@@ -287,17 +308,12 @@ def _frozen_check(database_path, allow_frozen: bool):
 
 def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback, cancel_check) -> None:
     """The steps of :func:`migrate_database` on the opened database (the version is read here, under the lock)."""
+    from flextool.update_flextool.data_version import db_data_version, refuse_newer
     from flextool.update_flextool.frozen import set_frozen_version
 
     with open_database_mapping(mapping_name, create=False, upgrade=True) as db:
-        sq= db.object_parameter_definition_sq
-        settings_parameter = db.query(sq).filter(sq.c.object_class_name == "model").filter(sq.c.parameter_name == "version").one_or_none()
-        if settings_parameter is None:
-            #if no version assume version 0
-            print("No version found. Assuming version 0, if older, migration might not work")
-            version = 0
-        else:
-            version = from_database(settings_parameter.default_value, settings_parameter.default_type)
+        version = db_data_version(db, database_path)
+        refuse_newer(version, database_path)
 
         next_version = int(version) + 1
         new_version = up_to if up_to is not None else FLEXTOOL_DB_VERSION
@@ -584,7 +600,7 @@ def _apply_step(db, next_version: int) -> None:
     elif next_version == 89:
         _migrate_v89_schema_batch(db)
     else:
-        print("Version invalid")
+        raise FlexToolMigrationError(f"There is no migration step to data version {next_version}.")
 
 
 #: The description of ``model.version``, written with the stamp at the end of every migration.
