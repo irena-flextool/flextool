@@ -4,12 +4,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Any, Optional, Tuple
 import logging
-import argparse
 from spinedb_api import to_database, Map, Array
-
-# Backward-compatible value remapping for renamed parameter values.
-_VALUE_REMAP: dict[str, str] = {
-}
 
 # Backward-compatible remapping for parameter *names* that older
 # specification-format Excel sheets still carry in their header row but that
@@ -156,7 +151,6 @@ def _remap_value(value: Any, parameter_name: Optional[str] = None) -> Any:
     if isinstance(value, np.generic):
         value = value.item()
     if isinstance(value, str):
-        value = _VALUE_REMAP.get(value, value)
         if parameter_name is not None:
             value = _PARAMETER_VALUE_REMAP.get(parameter_name, {}).get(value, value)
     return value
@@ -214,10 +208,6 @@ class TabularReader:
         with open(self.spec_file_path, 'r', encoding='utf-8') as f:
             return json.load(f)
 
-    def get_source_type(self) -> str:
-        """Get the source type from specifications (ExcelReader or DatapackageReader)."""
-        return self.specifications.get("source_type", "DatapackageReader")
-
     def get_table_names(self) -> List[str]:
         """Get all table names defined in the specification."""
         return list(self.specifications.get("tables", {}).keys())
@@ -248,12 +238,6 @@ class TabularReader:
         table_key = table_name.replace('.csv', '').lower()
         table_column_types = self.specifications.get("tables", {}).get(table_key, {}).get("column_types", {})
         return table_column_types
-
-    def get_table_row_types(self, table_name: str) -> Dict[str, str]:
-        """Get row type specifications for a table."""
-        table_key = table_name.replace('.csv', '').lower()
-        table_row_types = self.specifications.get("tables", {}).get(table_key, {}).get("row_types", {})
-        return table_row_types
 
     def get_table_layout(self, table_name: str) -> Dict[str, Any]:
         """The header layout of a table in the current template (may be empty).
@@ -1211,7 +1195,8 @@ class TabularReader:
             elif rulez.get('ParameterValue'):
                 df_work = df_work.reset_index(level='ParameterValue')
             else:
-                raise(f'No Entity nor Elements and also no ExpandedValue or Parametervalue for {mapping_info["rules"]}')
+                raise RuntimeError(f'No Entity nor Elements and also no ExpandedValue or ParameterValue for '
+                                   f'{mapping_info["rules"]}')
             columns_array = [[(rulez['Entity']['value'],)]]
             df_work.columns = pd.MultiIndex.from_arrays(columns_array, names=['Entity_byname'])
             skip_cols = set()
@@ -1358,149 +1343,3 @@ class TabularReader:
             df_work.columns = df_work.columns.droplevel(none_level_pos)
 
         return df_work, ent_set_list, ent_alt_zip, None, None
-
-    def _build_column_key(self, item: Dict) -> Tuple:
-        """Build column key tuple: (entity_class, parameter_definition, alternative, entity).
-
-        entity_class and entity can be tuples for multi-dimensional entities.
-        """
-        entity_class = item.get('EntityClass')
-
-        # Build entity_class tuple if multi-dimensional
-        if 'Dimension' in item:
-            # Get dimensions if they exist
-            dimensions = []
-            i = 0
-            while f'Dimension_{i}' in item:
-                dimensions.append(item[f'Dimension_{i}'])
-                i += 1
-            if dimensions:
-                entity_class = tuple(dimensions)
-
-        parameter_definition = item.get('ParameterDefinition')
-        alternative = item.get('Alternative', 'Base')
-
-        # Build entity tuple if multi-dimensional
-        entity_elements = []
-        i = 0
-        while f'Element_{i}' in item:
-            entity_elements.append(str(item[f'Element_{i}']))
-            i += 1
-
-        if entity_elements:
-            entity = tuple(entity_elements)
-        elif 'Entity' in item:
-            entity = str(item['Entity'])
-        else:
-            entity = None
-
-        return (entity_class, parameter_definition, alternative, entity)
-
-    def _build_row_index(self, item: Dict, pv_type: str) -> Any:
-        """Build row index for map/array parameters.
-
-        For scalar values: returns 0 (default index)
-        For maps: returns the index value from ParameterValueIndex
-        For arrays: returns the array index
-        """
-        if pv_type in ['map', 'array']:
-            # Get index from ParameterValueIndex
-            if 'ParameterValueIndex' in item:
-                return item['ParameterValueIndex']
-
-        # Default: scalar value, use index 0
-        return 0
-
-    def _build_dataframe_from_column_data(self, column_data: Dict[Tuple, Dict]) -> pd.DataFrame:
-        """Build DataFrame from column_data dictionary.
-
-        Args:
-            column_data: Dict mapping column_key -> {row_index -> value}
-
-        Returns:
-            DataFrame with multi-index columns
-        """
-        if not column_data:
-            # Return empty DataFrame with appropriate structure
-            return pd.DataFrame()
-
-        # Create DataFrame from nested dict
-        df = pd.DataFrame(column_data)
-
-        # Set multi-index column names
-        if len(df.columns) > 0:
-            df.columns = pd.MultiIndex.from_tuples(
-                df.columns,
-                names=['entity_class', 'parameter_definition', 'alternative', 'entity']
-            )
-
-        return df
-
-
-if __name__ == "__main__":
-    # Set up argument parser
-    parser = argparse.ArgumentParser(
-        description='Read data from CSV, Excel (.xlsx), or ODS (.ods) files using specification mappings'
-    )
-    parser.add_argument(
-        '--mode',
-        choices=['csv', 'excel'],
-        default='csv',
-        help='Source mode: csv for CSV files, excel for Excel/ODS files (supports .xlsx and .ods) (default: csv)'
-    )
-    parser.add_argument(
-        '--spec',
-        type=str,
-        default='import_flex_mod.json',
-        help='Path to the specification JSON file (default: import_flex_mod.json)'
-    )
-    parser.add_argument(
-        '--input',
-        type=str,
-        default='output',
-        help='Input path: directory for CSV mode, file path (.xlsx or .ods) for Excel mode (default: output)'
-    )
-
-    args = parser.parse_args()
-
-    # Set up logging
-    logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
-    logger = logging.getLogger(__name__)
-
-    # Initialize the TabularReader with the specification file
-    reader = TabularReader(args.spec)
-
-    # Get the source type from specification
-    source_type = reader.get_source_type()
-    logger.info(f"Specification source type: {source_type}")
-    logger.info(f"Running in {args.mode} mode")
-
-    # Process tables/sheets one at a time using streaming approach
-    selected_tables = reader.get_selected_table_names()
-    logger.info(f"Processing {len(selected_tables)} selected tables")
-
-    tables_read = 0
-    workbook = open_workbook(args.input) if args.mode == 'excel' else None
-    for table_name in selected_tables:
-        try:
-            if args.mode == 'csv':
-                csv_file = Path(args.input) / f"{table_name}.csv"
-                df, mappings, column_types = reader.read_csv_file(str(csv_file))
-            elif args.mode == 'excel':
-                df, mappings, column_types = reader.read_excel_sheet(workbook, table_name)
-            else:
-                continue
-
-            if not df.empty:
-                logger.info(f"Successfully read {table_name}: {df.shape}")
-                tables_read += 1
-                # Here you would process the data further if needed
-            else:
-                logger.info(f"Skipped {table_name} - no data")
-
-        except Exception as e:
-            logger.error(f"Error reading {table_name}: {e}")
-            continue
-
-    logger.info(f"Finished processing. Total tables/sheets read: {tables_read}")
-

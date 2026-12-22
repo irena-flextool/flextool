@@ -112,15 +112,12 @@ def _registry_facet_targets() -> "dict[tuple[str, str], list[tuple[str, tuple[st
     axis vocabulary to ``outer_axis_names`` (e.g. ``("tier",)`` vs
     ``("period", "tier")``).
     """
-    try:
-        from flextool.engine.input._param_shapes import (
-            LeafKind,
-            PARAM_ALLOWED_SHAPES,
-            facet_keys,
-            shape_to_axes,
-        )
-    except Exception:  # pragma: no cover — registry must be importable
-        return {}
+    from flextool.engine.input._param_shapes import (
+        LeafKind,
+        PARAM_ALLOWED_SHAPES,
+        facet_keys,
+        shape_to_axes,
+    )
 
     out: dict[tuple[str, str], list[tuple[str, tuple[str, ...], frozenset[str]]]] = {}
     axis_to_label = {"d": "period", "t": "time", "i": "tier"}
@@ -179,8 +176,6 @@ def _combine_facet_records(
     unchanged.
     """
     facet_targets = _registry_facet_targets()
-    if not facet_targets:
-        return records
 
     # Bucket key: (entity_class, entity_byname, alternative, outer_index_tuple)
     # where outer_index_tuple is the (axis, value)... part of the row.
@@ -893,15 +888,9 @@ def _write_scenarios(
 
 
 def _is_scenario_sheet(sheet: SheetData) -> bool:
-    """Return True if the sheet looks like a scenario definition sheet."""
-    name = sheet.sheet_name.lower()
-    if "scenario" in name:
-        return True
-    # Also check entity class names
-    for ec in sheet.metadata.entity_classes:
-        if "scenario" in ec.class_name.lower():
-            return True
-    return False
+    """Whether *sheet* is the scenario sheet: the reader gives it the one entity class ``scenario``
+    (:func:`~flextool.process_inputs.read_self_describing_excel.parse_scenario_sheet`)."""
+    return [ec.class_name for ec in sheet.metadata.entity_classes] == ["scenario"]
 
 
 # ---------------------------------------------------------------------------
