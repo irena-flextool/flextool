@@ -36,7 +36,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable
 
 import polars as pl
 
@@ -294,28 +294,6 @@ def _allowlist_tokens_for(contract: AxisContract, axis_name: str) -> list[str]:
         if entry.get("axis") == axis_name:
             out.extend(entry.get("tokens", []))
     return _dedup_keep_order(out)
-
-
-def _map_keys_at_depth(parsed_value: Any, depths: list[int]) -> int:
-    """Return the maximum nesting depth of a Spine Map ``parsed_value``.
-
-    Walks ``parsed_value.indexes`` / ``parsed_value.values`` recursively,
-    appending each level's depth to *depths*.  Used to discover the
-    ``i`` axis vocabulary length (max depth of
-    ``commodity.price_ladder_*`` parameter maps).
-    """
-    # If the value is itself a Map, walk one level deeper.
-    if hasattr(parsed_value, "values") and hasattr(parsed_value, "indexes"):
-        # Each level contributes 1; recurse into the nested maps to find
-        # the deepest leaf.
-        local_depth = 1
-        children_max = 0
-        for v in parsed_value.values:
-            child_depth = _map_keys_at_depth(v, depths)
-            if child_depth > children_max:
-                children_max = child_depth
-        return local_depth + children_max
-    return 0
 
 
 def _collect_parameter_map_keys(
@@ -843,14 +821,18 @@ def build_scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict[str, pl.
     """Return the scenario-filtered axis Enum vocabulary of *db_url* and the contract it was built from.
 
     The vocabulary covers the entities and parameter keys active in *scenario* (a ``SpineDBBackend`` opened
-    with the scenario filter).  A run in axis-Enum mode sets both on its ``FlexDataProvider``
-    (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and the cascade reader then cast
-    every axis column to these Enums.
+    with the scenario filter), with the storages as the engine models them: the storage view
+    (:class:`~flextool.spinedb_backend._storage_view_mapping.StorageViewMapping`, as ``input_derivation.run`` reads
+    the database) adds a built-in storage's internal state node and flow connection.  A run in axis-Enum mode
+    sets both on its ``FlexDataProvider`` (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and
+    the cascade reader then cast every axis column to these Enums.
     """
     from flextool.spinedb_backend import SpineDBBackend
+    from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     contract = load_axis_contract()
     with SpineDBBackend(db_url, scenario) as backend:
+        backend._db = StorageViewMapping(backend._db)
         enums = build_axis_enums(backend, contract)
     return enums, contract
 
@@ -884,7 +866,6 @@ class FlexDataIntegrityError(ValueError):
         entity: str | None = None,
         map_index: str | None = None,
         scenario: str | None = None,
-        suggestions: Sequence[str] | None = None,
     ) -> "FlexDataIntegrityError":
         """Render the canonical 4-paragraph error message.
 
@@ -906,10 +887,6 @@ class FlexDataIntegrityError(ValueError):
             appeared" block; missing breadcrumbs are replaced with a
             ``(unknown)`` placeholder so the message shape stays
             stable.
-        suggestions : sequence of str | None
-            Up to 4 hints rendered as bullets in the final paragraph.
-            None / empty means a generic "add the entity" fallback
-            bullet is appended.
         """
         # Plural: just append 's' — the axis labels in the contract are
         # all simple nouns (node, process, commodity, ...) that
@@ -925,22 +902,11 @@ class FlexDataIntegrityError(ValueError):
             f"  Active scenario: {scenario or '(unknown)'}",
         ]
 
-        if suggestions is None or len(suggestions) == 0:
-            bullets = [
-                f"  - Check {axis_friendly} name {bad_token!r} for a typo against your DB.",
-                f"  - If {bad_token!r} is truly new, add it to the source DB under "
-                f"the {axis_friendly} entity class.",
-            ]
-        else:
-            bullets = [f"  - {hint}" for hint in suggestions[:4]]
-            if not any("add" in b.lower() and "DB" in b for b in bullets):
-                # Always close with the "add to DB" fallback if the
-                # caller didn't already include it.
-                if len(bullets) < 4:
-                    bullets.append(
-                        f"  - If {bad_token!r} is truly new, add it to the source "
-                        f"DB under the {axis_friendly} entity class."
-                    )
+        bullets = [
+            f"  - Check {axis_friendly} name {bad_token!r} for a typo against your DB.",
+            f"  - If {bad_token!r} is truly new, add it to the source DB under "
+            f"the {axis_friendly} entity class.",
+        ]
 
         para3_tail = (
             f' is not one of them. This token appeared while the cascade was '
@@ -966,104 +932,12 @@ class FlexDataIntegrityError(ValueError):
         return cls(msg)
 
 
-def _levenshtein(a: str, b: str) -> int:
-    """Compute the Levenshtein edit distance between *a* and *b*.
-
-    Small standalone implementation — no external dep.  Used by
-    :func:`_lookup_similar_classes` to surface "did you mean ...?"
-    suggestions in the integrity-error message.
-    """
-    if a == b:
-        return 0
-    if len(a) < len(b):
-        a, b = b, a
-    if len(b) == 0:
-        return len(a)
-    prev = list(range(len(b) + 1))
-    for i, ca in enumerate(a, start=1):
-        curr = [i]
-        for j, cb in enumerate(b, start=1):
-            cost = 0 if ca == cb else 1
-            curr.append(min(
-                curr[j - 1] + 1,        # insert
-                prev[j] + 1,            # delete
-                prev[j - 1] + cost,     # substitute
-            ))
-        prev = curr
-    return prev[-1]
-
-
-def _lookup_similar_classes(
-    token: str,
-    backend: Any,
-    intended_axis: AxisSpec,
-    all_classes: list[str],
-) -> list[str]:
-    """Build a short list of suggestion hints for the bad *token*.
-
-    Cross-class lookup (most actionable):
-      For each entity class in *all_classes*, check whether *token* is
-      an entity in that class.  If found, prepend a hint like
-      ``"the commodity 'token'"`` — beginner-helpful when the user
-      typed e.g. a commodity name in a node column.
-
-    Levenshtein typo suggestions:
-      Compute edit distance from *token* against every entity name in
-      the *intended_axis*'s source class.  Return up to 2 candidates
-      with distance ≤ 2.
-
-    The total list is capped at 3 hints so the
-    :class:`FlexDataIntegrityError` rendering has room for the
-    ``add this entity if truly new`` fallback as the 4th bullet.
-    """
-    hints: list[str] = []
-    # 1. Cross-class lookup.
-    for cls in all_classes:
-        try:
-            rows = backend.find_entities(entity_class_name=cls)
-        except Exception:  # noqa: BLE001 — defensive
-            continue
-        for r in rows:
-            if r.get("name") == token:
-                hints.append(f"{token!r} exists as a {cls}, not a {intended_axis.label}.")
-                # Cross-class hit is the strongest signal; stop after one.
-                break
-        if hints:
-            break
-
-    # 2. Levenshtein typo suggestions within the intended class.
-    intended_classes: list[str] = []
-    if intended_axis.source_type == "entity_class":
-        intended_classes = [str(intended_axis.source)]
-    elif intended_axis.source_type == "entity_class_union":
-        intended_classes = list(intended_axis.source or [])
-    typo_candidates: list[tuple[int, str]] = []
-    for cls in intended_classes:
-        try:
-            rows = backend.find_entities(entity_class_name=cls)
-        except Exception:  # noqa: BLE001 — defensive
-            continue
-        for r in rows:
-            name = r.get("name")
-            if not name or name == token:
-                continue
-            dist = _levenshtein(token, name)
-            if dist <= 2:
-                typo_candidates.append((dist, name))
-    typo_candidates.sort()
-    for _dist, name in typo_candidates[:2]:
-        hints.append(f"did you mean {name!r}?")
-
-    return hints[:3]
-
-
 def cast_against_contract(
     frame: pl.DataFrame,
     *,
     contract: AxisContract,
     axis_enums: dict[str, pl.Enum],
     origin: dict | None = None,
-    backend: Any | None = None,
 ) -> pl.DataFrame:
     """Cast every dim column of *frame* to its canonical enum dtype.
 
@@ -1089,11 +963,6 @@ def cast_against_contract(
         Optional breadcrumb dict — supported keys: ``parameter``,
         ``entity``, ``map_index``, ``scenario``.  Threaded into
         :meth:`FlexDataIntegrityError.from_cast_failure`.
-    backend : Any | None
-        Optional :class:`SpineDBBackend` — used by
-        :func:`_lookup_similar_classes` to render
-        "did you mean ...?" suggestions in the error message.  When
-        ``None``, the error still renders, just without suggestions.
 
     Returns
     -------
@@ -1157,21 +1026,6 @@ def cast_against_contract(
                 f"polars rejected the dim-column cast: {exc}"
             ) from exc
 
-        all_classes = []
-        for ax in contract.axes:
-            if ax.source_type == "entity_class":
-                all_classes.append(str(ax.source))
-            elif ax.source_type == "entity_class_union":
-                all_classes.extend(list(ax.source or []))
-        all_classes = _dedup_keep_order(all_classes)
-
-        if backend is not None:
-            suggestions = _lookup_similar_classes(
-                bad_token, backend, bad_axis, all_classes,
-            )
-        else:
-            suggestions = []
-
         raise FlexDataIntegrityError.from_cast_failure(
             axis_name=bad_axis.name,
             axis_friendly=bad_axis.label,
@@ -1181,7 +1035,6 @@ def cast_against_contract(
             entity=origin.get("entity"),
             map_index=origin.get("map_index"),
             scenario=origin.get("scenario"),
-            suggestions=suggestions,
         ) from exc
 
 

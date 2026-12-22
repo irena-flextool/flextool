@@ -271,7 +271,6 @@ def run(
                 cl_pars=spec["cl_pars"],
                 header=spec["header"],
                 filter_in_type=spec.get("filter_in_type"),
-                only_value=spec.get("only_value", False),
             )
             provider.put(_provider_key(spec["filename"]), frame)
 

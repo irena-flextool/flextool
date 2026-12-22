@@ -39,15 +39,10 @@ contract, ``SpineDbReader`` continues to serve the fast-path.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Container, Iterable
+from typing import Any, Container, Iterable
 
 import polars as pl
 
-from flextool.spinedb_backend._axis_enums import (
-    AxisContract,
-    cast_against_contract,
-    load_axis_contract,
-)
 from flextool.sqlite_url import sqlite_url_string
 
 
@@ -237,21 +232,17 @@ class SpineDBBackend:
 
     def _hidden_entity_ids(self, entity_class_name: str) -> frozenset[int]:
         """Entity IDs of *entity_class_name* the input derivation does not see: for ``unit__inputNode`` the arcs
-        whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached).  Before
-        v79 the definition does not exist: no arc is hidden."""
+        whose ``startup_input_method`` is ``startup_only`` under the active scenario filter (lazy-cached)."""
         if entity_class_name != "unit__inputNode":
             return frozenset()
         if self._hidden_entity_ids_cache is not None:
             return self._hidden_entity_ids_cache
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
-        try:
-            pv_rows = self._db.find_parameter_values(
-                entity_class_name="unit__inputNode",
-                parameter_definition_name="startup_input_method",
-            )
-        except Exception:  # noqa: BLE001 — pre-v79 DBs lack the pdef
-            pv_rows = []
+        pv_rows = self._db.find_parameter_values(
+            entity_class_name="unit__inputNode",
+            parameter_definition_name="startup_input_method",
+        )
         result = frozenset(pv["entity_id"] for pv in pv_rows
                            if pv.get("type") == "str" and pv.get("parsed_value") == "startup_only")
         self._hidden_entity_ids_cache = result
@@ -339,9 +330,6 @@ class SpineDBBackend:
         cl_pars: Iterable[tuple[str, str]],
         header: str,
         filter_in_type: Iterable[str] | None = None,
-        only_value: bool = False,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
     ) -> pl.DataFrame:
         """Materialise the default-value rows for one ``_DEFAULT_VALUES_SPECS`` entry.
 
@@ -358,10 +346,6 @@ class SpineDBBackend:
         filter_in_type : iterable of str, optional
             Restrict to parameter definitions whose ``default_type`` is
             in this set.  ``None`` accepts every supported scalar type.
-        only_value : bool, default False
-            When True the frame contains a single column (the value
-            only).  Used by the ``db_version`` spec where the canonical
-            CSV is a one-column scalar dump.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -376,11 +360,6 @@ class SpineDBBackend:
         # locally by (class, name) to mirror write_default_values exactly.
         definitions = self._db.find_parameter_definitions()
         rows: list[list[str]] = []
-        # Origin breadcrumbs parallel to ``rows`` — each entry
-        # is a dict captured at row-emit time so a downstream
-        # FlexDataIntegrityError can name the parameter / class that
-        # generated the offending row.
-        row_origins: list[dict[str, Any]] = []
         from flextool.engine.input._solve_state import FlexToolConfigError
 
         for cl_par in cl_pars:
@@ -400,20 +379,7 @@ class SpineDBBackend:
                     raw = api.from_database(
                         definition["default_value"], dtype,
                     )
-                    formatted = str(raw)
-                    if only_value:
-                        rows.append([formatted])
-                    else:
-                        rows.append([
-                            definition["entity_class_name"],
-                            definition["name"],
-                            formatted,
-                        ])
-                    row_origins.append({
-                        "parameter": definition["name"],
-                        "entity": definition["entity_class_name"],
-                        "scenario": self._scenario_name,
-                    })
+                    rows.append([definition["entity_class_name"], definition["name"], str(raw)])
                 else:
                     raise FlexToolConfigError(
                         "Default_value found in a parameter definition not "
@@ -421,8 +387,7 @@ class SpineDBBackend:
                         + definition.get("parameter_definition_name", definition["name"])
                     )
 
-        frame = _rows_to_frame(rows, cols)
-        return self._maybe_cast(frame, _list_origin(row_origins), axis_enums, contract)
+        return _rows_to_frame(rows, cols)
 
     # ------------------------------------------------------------------
     # entities — Item 3
@@ -434,8 +399,6 @@ class SpineDBBackend:
         classes: Iterable[str],
         header: str,
         entity_dimens: Iterable[Iterable[int]] | None = None,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
     ) -> pl.DataFrame:
         """Materialise the entity rows for one ``_ENTITY_SPECS`` entry as a polars frame.
 
@@ -467,7 +430,6 @@ class SpineDBBackend:
         cols = [c.strip() for c in header.split(",")]
 
         rows: list[list[str]] = []
-        row_origins: list[dict[str, Any]] = []
         for i, ent_class in enumerate(classes_list):
             dim_proj = dimens_list[i] if i < len(dimens_list) else None
             # The startup_only arcs are not entities of the model.
@@ -482,14 +444,7 @@ class SpineDBBackend:
                     rows.append(list(byname))
                 else:
                     rows.append([byname[x] for x in dim_proj])
-                row_origins.append({
-                    "parameter": None,
-                    "entity": "->".join(str(b) for b in byname),
-                    "scenario": self._scenario_name,
-                    "entity_class": ent_class,
-                })
-        frame = _rows_to_frame(rows, cols)
-        return self._maybe_cast(frame, _list_origin(row_origins), axis_enums, contract)
+        return _rows_to_frame(rows, cols)
 
     # ------------------------------------------------------------------
     # parameter_values — Item 4
@@ -504,8 +459,8 @@ class SpineDBBackend:
         """Materialise the parameter-value frames of several ``_PARAMETER_SPECS`` entries, in their order.
 
         Each spec is the keywords of :class:`_ValueSpec`: its ``(class, parameter)`` pairs, header, the type /
-        value / index filters and the ``no_value`` / ``no_entity`` / ``param_print`` / ``param_loc`` /
-        ``dimens`` shaping flags.  Every ``(class, parameter)`` is read once for all the specs that use it, each
+        value / index filters and the ``no_value`` / ``no_entity`` / ``param_print`` / ``dimens`` shaping
+        flags.  Every ``(class, parameter)`` is read once for all the specs that use it, each
         value decoded once (:func:`decode_value`; spinedb-api's own parse cache on the item is left untouched,
         so no parsed series outlives its row), and the rows are built column by column.  A frame's rows follow
         its spec's ``cl_pars`` order, then the database order of the values; every cell is the ``str()`` of
@@ -571,11 +526,7 @@ class SpineDBBackend:
                 if isinstance(error, FlexToolConfigError):
                     logging.error(str(error))
                 raise error
-        frames = []
-        for vs in prepared:
-            frame = vs.frame()
-            frames.append(self._maybe_cast(frame, vs.origin_of, vs.axis_enums, vs.contract))
-        return frames
+        return [vs.frame() for vs in prepared]
 
     # ------------------------------------------------------------------
     # Internal parameter_value cache
@@ -614,74 +565,6 @@ class SpineDBBackend:
                 bucket.append(p)
         self._parameter_value_index = index
         return index
-
-    # ------------------------------------------------------------------
-    # Internal cast helper
-    # ------------------------------------------------------------------
-
-    def _maybe_cast(
-        self,
-        frame: pl.DataFrame,
-        origin_of: Callable[[int], dict[str, Any] | None],
-        axis_enums: dict[str, pl.Enum] | None,
-        contract: AxisContract | None,
-    ) -> pl.DataFrame:
-        """Cast *frame* against the axis contract when *axis_enums* is
-        non-None.
-
-        Origin breadcrumbs: on a cast failure the offending column / token
-        is identified by scanning the frame, and ``origin_of`` (row index →
-        the origin dict of that row: parameter, entity, map index) names the
-        first row holding it in the raised :class:`FlexDataIntegrityError`.
-
-        When *axis_enums* is None the method is a no-op (callers that
-        don't opt in see Utf8 frames).
-        """
-        if axis_enums is None:
-            return frame
-        if contract is None:
-            contract = load_axis_contract()
-        # First pass: identify bad (column, token) before raising so
-        # we can find its row's origin.
-        bad_col: str | None = None
-        bad_token: str | None = None
-        for col in frame.columns:
-            axis = contract.column_to_axis(col)
-            if axis is None:
-                continue
-            dtype = axis_enums.get(axis.name)
-            if dtype is None:
-                continue
-            vocab = set(dtype.categories.to_list())
-            for v in frame[col].to_list():
-                if v is None or v == "":
-                    continue
-                if v not in vocab:
-                    bad_col = col
-                    bad_token = str(v)
-                    break
-            if bad_col is not None:
-                break
-
-        origin_for_error: dict[str, Any] = {"scenario": self._scenario_name}
-        if bad_col is not None:
-            # The row that introduced the bad token names the right breadcrumb.
-            row = next(i for i, v in enumerate(frame[bad_col].to_list()) if v == bad_token)
-            origin = origin_of(row)
-            if origin is not None:
-                origin_for_error = {**origin, "scenario": origin.get("scenario", self._scenario_name)}
-        return cast_against_contract(
-            frame,
-            contract=contract,
-            axis_enums=axis_enums,
-            origin=origin_for_error,
-            backend=self,
-        )
-
-
-# ---------------------------------------------------------------------------
-# Internal helpers
-# ---------------------------------------------------------------------------
 
 
 def _rows_to_frame(rows: list[list[Any]], cols: list[str]) -> pl.DataFrame:
@@ -729,11 +612,6 @@ def _to_str(x: Any) -> str:
     return str(x)
 
 
-def _list_origin(row_origins: list[dict[str, Any]]) -> Callable[[int], dict[str, Any] | None]:
-    """``origin_of`` for :meth:`SpineDBBackend._maybe_cast` over a list of row origins parallel to the rows."""
-    return lambda row: row_origins[row] if row < len(row_origins) else None
-
-
 def decode_value(raw: Any, value_type: str, *, map_ranks: Container[int] | None = None) -> tuple[Any, int]:
     """``(parsed value, dimension count)`` of a parameter value's database form, with one JSON decode.
 
@@ -766,15 +644,13 @@ _MAP_DIM_TYPES = ("1d_map", "2d_map", "3d_map", "4d_map", "5d_map")
 
 class _Part:
     """The rows of one ``(class, parameter)`` of a :class:`_ValueSpec`, as column lists of text plus the polars
-    chunks already flushed, and (axis-enum callers only) the origin of each run of rows."""
+    chunks already flushed."""
 
-    __slots__ = ("columns", "chunks", "origins", "height")
+    __slots__ = ("columns", "chunks", "height")
 
     def __init__(self, n_cols: int) -> None:
         self.columns: list[list[str]] = [[] for _ in range(n_cols)]
         self.chunks: list[pl.DataFrame] = []
-        #: ``(rows, origin dict, map index per row or None)`` per added value.
-        self.origins: list[tuple[int, dict[str, Any], list[str] | None]] = []
         self.height = 0
 
 
@@ -787,8 +663,8 @@ class _ValueSpec:
     deeper one the rows of ``convert_map_to_table`` (padded with ``None``, its leaf as text); an array gives one
     row per element after the entity's names only; a scalar one row.  A time series is not written (no
     parameter's schema type list has it: ``input_derivation``'s value-type check refuses it first).  ``first_cols`` (the
-    entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``param_loc`` / ``no_entity`` adding
-    the parameter name) precede the index and value cells.  A row shorter than the header is padded with
+    entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``no_entity`` adding the parameter
+    name) precede the index and value cells.  A row shorter than the header is padded with
     ``""``, a longer one truncated."""
 
     def __init__(
@@ -803,10 +679,7 @@ class _ValueSpec:
         no_value: bool = False,
         param_print: bool = False,
         dimens: Iterable[int] | None = None,
-        param_loc: int | None = None,
         no_entity: bool | None = None,
-        axis_enums: dict[str, pl.Enum] | None = None,
-        contract: AxisContract | None = None,
     ) -> None:
         self.cl_pars = [tuple(cl_par) for cl_par in cl_pars]
         self.cols = [c.strip() for c in header.split(",")]
@@ -830,10 +703,7 @@ class _ValueSpec:
         self.no_value = no_value
         self.param_print = param_print
         self.dimens = list(dimens) if dimens is not None else None
-        self.param_loc = param_loc
         self.no_entity = no_entity
-        self.axis_enums = axis_enums
-        self.contract = contract
         self.parts = [_Part(len(self.cols)) for _ in self.cl_pars]
 
     # -- reading ---------------------------------------------------------------------------------------------------
@@ -849,20 +719,13 @@ class _ValueSpec:
             entity_byname = tmp
         pname = item["parameter_definition_name"]
         if self.param_print:
-            if self.param_loc is not None:
-                first_cols = []
-                for i, byname in enumerate(entity_byname):
-                    if i == self.param_loc:
-                        first_cols.append(pname)
-                    first_cols.append(byname)
-            elif self.no_entity:
+            if self.no_entity:
                 first_cols = [pname]
             else:
                 first_cols = entity_byname + [pname]
         else:
             first_cols = entity_byname
 
-        map_index: list[str] | None
         if ptype == "map":
             if self.filter_out_index and value.index_name == self.filter_out_index:
                 return
@@ -877,7 +740,6 @@ class _ValueSpec:
                 if height < len(indexes):
                     indexes = indexes[:height]
                 tail = [indexes] if self.no_value else [indexes, values[:height]]
-                map_index = indexes
             else:
                 table = _api_module().convert_map_to_table(value)
                 height = len(table)
@@ -885,11 +747,10 @@ class _ValueSpec:
                 tail = [[_to_str(row[j]) for row in table] for j in range(width)]
                 if not self.no_value and table:
                     tail[-1] = [str(row[-1]) for row in table]
-                map_index = ["->".join(str(x) for x in row[:-1]) for row in table]
-            self._emit(pos, item, first_cols, tail, height, map_index)
+            self._emit(pos, first_cols, tail, height)
         elif ptype == "array":
             values = list(map(str, value.values))
-            self._emit(pos, item, entity_byname, [values], len(values), [str(i) for i in range(len(values))])
+            self._emit(pos, entity_byname, [values], len(values))
         elif ptype in ("str", "float", "bool"):
             if self.filter_in_value is not None:
                 # A set/frozenset → membership test (v58 enum gating, e.g. flow_aggregator ∈ {dispatch_plots_only,
@@ -899,7 +760,7 @@ class _ValueSpec:
                         return
                 elif value != self.filter_in_value:
                     return
-            self._emit(pos, item, first_cols, [] if self.no_value else [[str(value)]], 1, None)
+            self._emit(pos, first_cols, [] if self.no_value else [[str(value)]], 1)
         else:
             supported = self.types if self.types else ["bool", "str", "float", "array", "map"]
             self.fail(pos, i_item, _config_error(
@@ -915,8 +776,7 @@ class _ValueSpec:
         if self.error is None or (pos, i_item) < self.error[:2]:
             self.error = (pos, i_item, error)
 
-    def _emit(self, pos: int, item: Any, first_cols: list[Any], tail: list[list[str]], height: int,
-              map_index: list[str] | None) -> None:
+    def _emit(self, pos: int, first_cols: list[Any], tail: list[list[str]], height: int) -> None:
         """Append *height* rows: the constant *first_cols* cells, then the *tail* columns, fitted to the header."""
         if height == 0:
             return
@@ -930,10 +790,6 @@ class _ValueSpec:
             else:
                 column.extend([""] * height)
         part.height += height
-        if self.axis_enums is not None:
-            origin = {"parameter": item["parameter_definition_name"],
-                      "entity": "->".join(str(b) for b in item["entity_byname"])}
-            part.origins.append((height, origin, map_index))
         if part.height >= _ROWS_FLUSH_THRESHOLD:
             self.flush(pos)
 
@@ -960,15 +816,6 @@ class _ValueSpec:
         if not chunks:
             return pl.DataFrame(schema=self._schema())
         return chunks[0] if len(chunks) == 1 else pl.concat(chunks)
-
-    def origin_of(self, row: int) -> dict[str, Any] | None:
-        """The origin (parameter, entity, map index) of row *row* of :meth:`frame` (axis-enum callers only)."""
-        for part in self.parts:
-            for height, origin, map_index in part.origins:
-                if row < height:
-                    return origin if map_index is None else {**origin, "map_index": map_index[row]}
-                row -= height
-        return None
 
 
 def _config_error(message: str) -> Exception:
