@@ -296,58 +296,23 @@ def _allowlist_tokens_for(contract: AxisContract, axis_name: str) -> list[str]:
     return _dedup_keep_order(out)
 
 
-def _collect_parameter_map_keys(
-    backend: Any,
-    entity_class: str,
-    parameter: str,
-) -> list[str]:
-    """Collect the top-level keys of all maps in
-    ``(entity_class, parameter)``.
-
-    For each parameter-value row whose ``type == "map"``, gather the
-    ``parsed_value.indexes`` (top-level keys); union across all rows
-    preserving first-occurrence order.
-    """
+def _collect_parameter_labels(backend: Any, entity_class: str, parameter: str, value_type: str) -> list[str]:
+    """The labels of the values of ``(entity_class, parameter)`` whose type is *value_type*: the top-level keys of
+    each map (``"map"``) or the elements of each array (``"array"``, e.g. ``solve.realized_periods``), as text,
+    in first-occurrence order without duplicates."""
     rows = backend.find_parameter_values(
         entity_class_name=entity_class,
         parameter_definition_name=parameter,
     )
+    attribute = "indexes" if value_type == "map" else "values"
     out: list[str] = []
     for param in rows:
-        if param.get("type") != "map":
+        if param.get("type") != value_type:
             continue
         pv = param.get("parsed_value")
-        if pv is None or not hasattr(pv, "indexes"):
+        if pv is None or not hasattr(pv, attribute):
             continue
-        for idx in pv.indexes:
-            out.append(str(idx))
-    return _dedup_keep_order(out)
-
-
-def _collect_parameter_array_values(
-    backend: Any,
-    entity_class: str,
-    parameter: str,
-) -> list[str]:
-    """Collect the values of all array parameters in
-    ``(entity_class, parameter)``.
-
-    Used for sources like ``solve.realized_periods`` whose value is a
-    Spine Array of period labels.
-    """
-    rows = backend.find_parameter_values(
-        entity_class_name=entity_class,
-        parameter_definition_name=parameter,
-    )
-    out: list[str] = []
-    for param in rows:
-        if param.get("type") != "array":
-            continue
-        pv = param.get("parsed_value")
-        if pv is None or not hasattr(pv, "values"):
-            continue
-        for v in pv.values:
-            out.append(str(v))
+        out.extend(str(x) for x in getattr(pv, attribute))
     return _dedup_keep_order(out)
 
 
@@ -630,12 +595,8 @@ def _build_period_vocab(backend: Any, spec_source: dict) -> list[str]:
     out: list[str] = []
     for param_name in params:
         # Maps first (keys), arrays second (values).
-        keys = _collect_parameter_map_keys(backend, entity_class, param_name)
-        out.extend(keys)
-        vals = _collect_parameter_array_values(
-            backend, entity_class, param_name
-        )
-        out.extend(vals)
+        out.extend(_collect_parameter_labels(backend, entity_class, param_name, "map"))
+        out.extend(_collect_parameter_labels(backend, entity_class, param_name, "array"))
     # Stochastic forecast-branch period tokens (empty for deterministic
     # fixtures — _collect_parameter_values returns no map rows).
     out.extend(_collect_stochastic_branch_period_tokens(backend))
@@ -679,7 +640,7 @@ def _build_block_vocab(backend: Any, spec_source: dict) -> list[str]:
             # class the entity name lives at index 0.
             out.append(str(ent[0]))
         return _dedup_keep_order(out)
-    return _collect_parameter_map_keys(backend, entity_class, parameter)
+    return _collect_parameter_labels(backend, entity_class, parameter, "map")
 
 
 def build_axis_enums(
@@ -738,10 +699,11 @@ def build_axis_enums(
         elif st == "parameter_keys":
             spec_src = src if isinstance(src, dict) else {}
             if axis.name == "t":
-                vocab = _collect_parameter_map_keys(
+                vocab = _collect_parameter_labels(
                     backend,
                     spec_src.get("entity_class", "timeline"),
                     spec_src.get("parameter", "timestep_duration"),
+                    "map",
                 )
             elif axis.name == "d":
                 vocab = _build_period_vocab(backend, spec_src)
@@ -778,7 +740,7 @@ def build_axis_enums(
                     if ec is None:
                         continue
                     gathered.extend(
-                        _collect_parameter_map_keys(backend, ec, pname)
+                        _collect_parameter_labels(backend, ec, pname, "map")
                     )
                 vocab = _dedup_keep_order(gathered)
         elif st == "parameter_value_list":
