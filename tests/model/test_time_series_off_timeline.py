@@ -240,11 +240,14 @@ def _datetime_steps(first_hour: int, n: int) -> list[str]:
     # one hour later: the last stamp 2050-01-04T00:00:00 is past the 72-step timeline
     ("2050-01-01T01:00:00", "1 of 72 distinct time keys are not time steps of any timeline (2050-01-04T00:00:00)"),
 ])
-def test_time_series_value_on_a_datetime_timeline(tmp_path_factory, start, warning) -> None:
+def test_datetime_map_on_a_datetime_timeline(tmp_path_factory, start, warning) -> None:
+    """A map indexed by date-time stamps (written ``2050-01-01 00:00``) on a timeline whose steps are ISO stamps: the
+    stamps are compared as dates."""
     # a second timeline (the other series of the chain stay on y2020's t0001..t0072)
     timeline = [["timeline", "y2050", "timestep_duration", _map([[s, 1.0] for s in _datetime_steps(0, 72)])]]
-    series = b64({"index": {"start": start, "resolution": "1h", "ignore_year": False, "repeat": False},
-                  "data": [v for _k, v in HOURLY]}, "time_series")
+    first = int(start[11:13])
+    series = b64({"index_type": "date_time", "index_name": "time", "data": [
+        [stamp.replace("T", " ")[:16], v] for stamp, (_k, v) in zip(_datetime_steps(first, 72), HOURLY)]}, "map")
     with capture_coded() as got:
         _validate(*make_db(tmp_path_factory, alt=f"b205_ts_{start[11:13]}", base_chain=PLANT_CHAIN,
                            values=timeline + [["node", "west", "inflow", series]],

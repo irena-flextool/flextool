@@ -5,6 +5,7 @@ Part of :mod:`flextool.input_derivation._validators` (see the package docstring)
 from __future__ import annotations
 
 import json
+import re
 
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.spinedb_backend._storage_view_mapping import is_projected
@@ -14,14 +15,19 @@ _INDEXED_TYPES = frozenset(("time_series", "array", "time_pattern"))
 
 _HEADER = "Values of a type the parameter does not take:\n  "
 
+#: The data of an empty map in its database JSON (a list or, in the older form, an object).
+_RAW_EMPTY_DATA = re.compile(rb'"data"\s*:\s*(?:\[\s*\]|\{\s*\})')
+
 
 def _map_depths(raw: bytes) -> set[int]:
     """The depths of the leaves of a map value's database JSON, as spinedb-api's ``map_dimensions`` counts them:
     the map itself is depth 1, a nested map one level more, a time series or array inside a map one level more.
-    A map without a nested typed value (no ``"type"`` in its JSON: a quoted key or text cannot hold that sequence
-    unescaped) is depth 1 without being decoded; a nested one is decoded as JSON and walked (no value objects)."""
+    An empty map has no leaves (the empty set: it fits any map rank; the Excel import writes one to cancel a lower
+    alternative's value).  A map without a nested typed value (no ``"type"`` in its JSON: a quoted key or text
+    cannot hold that sequence unescaped) is depth 1, or empty, without being decoded; a nested one is decoded as
+    JSON and walked (no value objects)."""
     if b'"type"' not in raw:
-        return {1}
+        return set() if _RAW_EMPTY_DATA.search(raw) else {1}
     depths: set[int] = set()
     stack = [(json.loads(raw), 1)]
     while stack:
@@ -50,6 +56,8 @@ def _given(kind: str, depths: set[int] | None) -> str:
     """The stored value's type in words."""
     if kind == "map":
         assert depths is not None
+        if not depths:
+            return "an empty map"
         if len(depths) > 1:
             levels = sorted(depths)
             return (f"a map whose branches have {', '.join(map(str, levels[:-1]))} and {levels[-1]} index levels; "
@@ -95,6 +103,8 @@ def validate_value_types(db) -> None:
             depths = depth_seen.get(raw)
             if depths is None:
                 depths = depth_seen[raw] = _map_depths(raw)
+            if not depths and any(name == "map" for name, _rank in allowed):
+                continue  # an empty map
             if len(depths) == 1 and ("map", next(iter(depths))) in allowed:
                 continue
         elif any(name == kind for name, _rank in allowed):

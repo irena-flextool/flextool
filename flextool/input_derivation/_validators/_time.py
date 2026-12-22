@@ -475,8 +475,9 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
     The readers join a time series with the solve's time steps, so a key that is not a time step of a timeline is
     dropped without a word: hourly data on a 3 h timeline, a different year's stamps, a different case.  This check
     runs once per run (``input_derivation.run``) for every parameter of ``TIME_AGGREGATION`` (the complete
-    time-series registry), on the Map and time series values, against the steps of **all** the scenario's
-    timelines (a database that keeps series for two timelines gives no noise):
+    time-series registry), on the Map values (a Spine time series is no parameter's type: ``validate_value_types``
+    refuses it first), against the steps of **all** the scenario's timelines (a database that keeps series for two
+    timelines gives no noise):
 
     - some keys of a value are off → one coded warning (W-0309) per (class, parameter) naming the entities; the
       number of off keys and the first 5 go to its debug details;
@@ -543,24 +544,19 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
         all_keys: dict[str, None] = {}
         off_keys: dict[str, None] = {}
         for pv in _pv_rows(src, cls, par):
-            kind = pv["type"]
-            if kind not in ("map", "time_series"):
+            if pv["type"] != "map":
                 continue
             raw = pv["value"]
             if isinstance(raw, str):
                 raw = raw.encode()
-            if kind == "map":
-                fast = fast_seen.get(raw)
-                if fast is None:
-                    fast = fast_seen[raw] = _raw_keys_on_timeline(raw, periods_b, base_b, unions)
-                if fast:
-                    continue
+            fast = fast_seen.get(raw)
+            if fast is None:
+                fast = fast_seen[raw] = _raw_keys_on_timeline(raw, periods_b, base_b, unions)
+            if fast:
+                continue
             keys = keys_seen.get((raw, allowed_key))
             if keys is None:
-                if kind == "time_series":
-                    levels = [("time", [str(k) for k in api.from_database(raw, "time_series").indexes])]
-                else:
-                    levels = _value_levels(json.loads(raw))
+                levels = _value_levels(json.loads(raw))
                 keys = {}
                 for pos in _time_levels(levels, allowed, periods, timesteps, database.all_periods, hand_off):
                     keys.update(dict.fromkeys(levels[pos][1]))

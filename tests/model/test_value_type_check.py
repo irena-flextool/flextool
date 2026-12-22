@@ -119,6 +119,33 @@ def test_values_on_the_type_list_pass(tmp_path_factory) -> None:
     _type_check(url, scen)
 
 
+def test_time_series_array_and_empty_map_off_the_list(tmp_path_factory) -> None:
+    """No parameter's type list has a time series; an empty map is refused only where no map is allowed."""
+    series = b64({"index": {"start": "2020-01-01T00:00:00", "resolution": "1h"}, "data": [500.0, 500.0]},
+                 "time_series")
+    values = [
+        ["unit", "coal_plant", "existing", series],
+        ["unit", "coal_plant", "virtual_unitsize", b64(_map([]), "map")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_ts", values=values, base_chain=PLANT_CHAIN)
+    with pytest.raises(FlexToolConfigError) as err:
+        _type_check(url, scen)
+    assert sorted(str(err.value).removeprefix(TYPE_HEADER).split("\n  ")) == sorted([
+        "unit 'coal_plant', parameter 'existing' (alternative 'vt_ts'): a time series; existing takes a constant, or "
+        "a map with 1 index level.",
+        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_ts'): an empty map; virtual_unitsize "
+        "takes a constant.",
+    ])
+
+
+def test_empty_map_passes_where_a_map_is_allowed(tmp_path_factory) -> None:
+    """The Excel import writes an empty map to cancel a lower alternative's value; ``representative_period_weights``
+    takes only two-level maps."""
+    url, scen = make_db(tmp_path_factory, alt="vt_empty", base_chain=PLANT_CHAIN,
+                        values=[["timeset", "2day", "representative_period_weights", b64(_map([]), "map")]])
+    _type_check(url, scen)
+
+
 def test_array_inflow_with_use_original_stops_the_run(tmp_path_factory) -> None:
     """End to end: the array inflow no longer runs without the node's demand."""
     values = [["node", "west", "inflow", b64({"value_type": "float", "data": [-1.0] * 72}, "array")],
@@ -179,3 +206,19 @@ def test_ladder_of_a_commodity_priced_otherwise_is_not_required_to_cover(tmp_pat
                         values=[["commodity", "coal", "price_ladder_annual", _ladder(["p2020"])],
                                 ["commodity", "coal", "price_method", b64("price", "str")]])
     _period_check(url, scen)
+
+
+def test_two_level_fee_ladder_with_float_tiers_has_no_period_level() -> None:
+    """``constraint.fee_above`` takes a period + time map or a ladder; a two-level value whose outer level is named
+    ``tier`` is a ladder (``is_ladder_path``), so its float tier keys are not period keys."""
+    import json
+
+    from flextool.input_derivation._validators._period_keys import _period_key_finding
+
+    raw = json.dumps({"index_type": "float", "index_name": "tier", "data": [
+        [1.0, _nested([["price", 10.0], ["quantity", 5.0]])],
+        [2.0, _nested([["price", 20.0]])]]}).encode()
+    assert _period_key_finding(raw, True, {"p2020"}, {"t0001"}, frozenset({b"t0001"}), ladder=True) is None
+    # the same keys on an unnamed two-level value (read as period + time) are still numbers
+    raw = json.dumps({"index_type": "float", "data": [[1.0, _nested([["t0002", 10.0]])]]}).encode()
+    assert _period_key_finding(raw, True, {"p2020"}, {"t0001"}, frozenset({b"t0001"}), ladder=True)[0] == "number"

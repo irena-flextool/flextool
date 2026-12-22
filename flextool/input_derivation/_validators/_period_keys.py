@@ -85,7 +85,7 @@ def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
     are fine (or not period keys; rank 3 and deeper are not checked, except the period level of a per-period
     ladder: ``ladder``, a parameter that takes period → tier → {price, quantity}, whose rank-3 value has its
     outer level, unnamed or named ``period``, checked as periods; its rank-2 value, when the parameter takes no time
-    map, is tier → {price, quantity} and has no period level).  A value of a time-capable parameter whose
+    map or the outer level is named ``tier``, is tier → {price, quantity} and has no period level).  A value of a time-capable parameter whose
     first key is a time step is a time series: it is never parsed (one regex on the database JSON).  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
     key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
@@ -105,9 +105,11 @@ def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
     rank = len(levels)
     if rank not in (1, 2) and not (ladder and rank == 3):
         return None
-    if ladder and rank == 2 and not takes_time:
-        return None  # tier → {price, quantity}: no period level (a misnamed level is the shape reader's error)
     label = _normalise_label(levels[0][0])
+    if ladder and rank == 2 and (not takes_time or label == "tier"):
+        # tier → {price, quantity}: no period level (a parameter that also takes a period + time map has its ladder
+        # named by the tier level, ``is_ladder_path``; a misnamed level is the shape reader's error)
+        return None
     keys = list(dict.fromkeys(levels[0][1]))
     if not keys:
         return None
@@ -238,8 +240,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
     by hours are not period maps; a part-load curve's period level is checked with the curve,
     ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only), the period level of a
-    per-period ladder (period → tier → {price, quantity}), time series; the other rank-3 maps (stochastic time) are
-    not checked.
+    per-period ladder (period → tier → {price, quantity}); the other rank-3 maps (stochastic time) are not checked.
+    A Spine time series is no parameter's type (``validate_value_types`` refuses it first).
 
     Period universe: the periods of the **whole** database (``whole``, :func:`database_time_facts`), so a key
     that is a period of another scenario's solve, or listed in ``model.periods_available``, is fine; the
@@ -256,7 +258,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       → error, unless the keys look like time steps (:func:`_looks_like_time_keys`: ``t0099``, a date-time stamp;
       then a warning, the value is not used, and :func:`validate_time_series_keys` has stopped the run first for a
       time-series parameter) — ``{p2050: ...}`` is a period map with a key that is no period;
-    * a ``time`` / ``t`` level or a time series on a parameter that cannot vary over time → error;
+    * a ``time`` / ``t`` level on a parameter that cannot vary over time → error;
     * numeric keys (2020) → error (periods are names; such a value crashed the read);
     * ``profile.profile`` (:func:`_profile_period_finding`, items 73 / 223): an unnamed 1-D map, and the outer
       level of an unnamed 2-D map, is read as periods when its keys are periods, so keys that match both periods
@@ -273,7 +275,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
 
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
-    so the keys that are not periods are a warning (W-0312); the time-step, time-series and numeric-key errors
+    so the keys that are not periods are a warning (W-0312); the time-step and numeric-key errors
     still stop the run.  No period at all (no solve periods, no ``periods_available``) → no
     check (the time-structure checks report that).  Each distinct raw value is classified once.
 
@@ -301,7 +303,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     universe_b = tuple(f'"{name}"'.encode() for name in universe)
     solve_periods: set[str] | None = None  # periods of the solves that run, read at the first profile map
     errors: list[str] = []      # keys that are no period (depend on the universe)
-    shape_errors: list[str] = []  # time steps, time series and numbers (always errors)
+    shape_errors: list[str] = []  # time steps and numbers (always errors)
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
     gap_errors: list[str] = []  # per-period annual ladders without a period of the solves that run
     ladder_priced: set[str] | None = None  # commodities with price_method price_ladder_annual
@@ -317,11 +319,6 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
             kind = pv["type"]
             entity = ", ".join(str(b) for b in pv["entity_byname"])
             where = f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}')"
-            if kind == "time_series":
-                if not takes_time:
-                    shape_errors.append(f"{where} is a time series, but {par} cannot vary over time. Use a constant or "
-                                  "a map keyed by period (p2020: ..., p2030: ...).")
-                continue
             if kind != "map":
                 continue
             raw = pv["value"]

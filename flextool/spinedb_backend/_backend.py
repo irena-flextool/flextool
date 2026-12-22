@@ -517,7 +517,7 @@ class SpineDBBackend:
         Errors are raised as one spec after the other would meet them: the first failing spec in *specs*,
         its first failing value in ``cl_pars`` then database order.  A value that does not decode is a
         ``FlexToolConfigError`` naming its class, entity, alternative and parameter; a type no spec writes
-        (duration, date-time, time pattern) is refused without being decoded.
+        (time series, duration, date-time, time pattern) is refused without being decoded.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -759,17 +759,9 @@ def decode_value(raw: Any, value_type: str, *, map_ranks: Container[int] | None 
 _ROWS_FLUSH_THRESHOLD = 200_000
 
 #: The value types a spec can write out (and so the only ones decoded); any other type is refused.
-_WRITTEN_TYPES = frozenset(("map", "array", "time_series", "str", "float", "bool"))
+_WRITTEN_TYPES = frozenset(("map", "array", "str", "float", "bool"))
 
 _MAP_DIM_TYPES = ("1d_map", "2d_map", "3d_map", "4d_map", "5d_map")
-_STORAGE_BINDING_METHODS = (
-    "bind_within_solve_blended_weights",
-    "bind_intraperiod_blocks",
-    "bind_within_solve",
-    "bind_within_period",
-    "bind_within_timeblock",
-    "bind_forward_only",
-)
 
 
 class _Part:
@@ -792,8 +784,9 @@ class _ValueSpec:
 
     The rules are those of the legacy ``write_parameter``: a ``filter_in_type`` holds at most one ``Nd_map``
     (it admits maps of that dimension count); a map of dimension count 1 gives ``(index, value)`` rows, a
-    deeper one the rows of ``convert_map_to_table`` (padded with ``None``, its leaf as text); an array or time
-    series gives one row per element after the entity's names only; a scalar one row.  ``first_cols`` (the
+    deeper one the rows of ``convert_map_to_table`` (padded with ``None``, its leaf as text); an array gives one
+    row per element after the entity's names only; a scalar one row.  A time series is not written (no
+    parameter's schema type list has it: ``input_derivation``'s value-type check refuses it first).  ``first_cols`` (the
     entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``param_loc`` / ``no_entity`` adding
     the parameter name) precede the index and value cells.  A row shorter than the header is padded with
     ``""``, a longer one truncated."""
@@ -894,10 +887,7 @@ class _ValueSpec:
                     tail[-1] = [str(row[-1]) for row in table]
                 map_index = ["->".join(str(x) for x in row[:-1]) for row in table]
             self._emit(pos, item, first_cols, tail, height, map_index)
-        elif ptype in ("array", "time_series"):
-            if item["entity_class_name"] == "node" and pname == "storage_binding_method":
-                self.fail(pos, i_item, _config_error(_storage_binding_array_message(item, value)))
-                return
+        elif ptype == "array":
             values = list(map(str, value.values))
             self._emit(pos, item, entity_byname, [values], len(values), [str(i) for i in range(len(values))])
         elif ptype in ("str", "float", "bool"):
@@ -911,7 +901,7 @@ class _ValueSpec:
                     return
             self._emit(pos, item, first_cols, [] if self.no_value else [[str(value)]], 1, None)
         else:
-            supported = self.types if self.types else ["bool", "str", "float", "array", "time_series", "map"]
+            supported = self.types if self.types else ["bool", "str", "float", "array", "map"]
             self.fail(pos, i_item, _config_error(
                 f"Input data found in a parameter not of supported type."
                 f"\nEntity: {','.join(map(str, entity_byname))}"
@@ -999,33 +989,6 @@ def _unreadable_value_error(item: Any, exc: Exception) -> Exception:
         f"\nReason: {exc}")
     error.__cause__ = exc
     return error
-
-
-def _storage_binding_array_message(item: Any, value: Any) -> str:
-    """The refusal of an array-valued ``storage_binding_method`` (a storage's, read as its node's through the
-    storage view).  The 2026-04 list-valued design (now reverted) flattened arrays into one row per element, which
-    the additive logic downstream (``calc_storage_vre.py``, the constraint emitter) turned into double-counted
-    state-change residuals; single-valued is the contract."""
-    try:
-        arr_values = list(value.values)
-    except Exception:  # noqa: BLE001 — the message is the point; an unreadable array shows as []
-        arr_values = []
-    arr_repr = "[" + ", ".join(repr(v) for v in arr_values) + "]"
-    ent_str = "->".join(str(b) for b in item["entity_byname"])
-    return (
-        "storage.storage_binding_method must be a single "
-        "string, not an array.\n"
-        f"Offending entity: {ent_str}\n"
-        f"Array contents: {arr_repr}\n"
-        f"Allowed single-string values: {list(_STORAGE_BINDING_METHODS)}\n"
-        "Pick `bind_within_solve_blended_weights` if the storage "
-        "uses representative-period blended weights, "
-        "otherwise pick the dominant non-RP method from "
-        "your array.\n"
-        "Run the v52->v53 migration tool "
-        "to convert existing databases "
-        "automatically."
-    )
 
 
 def _api_module():

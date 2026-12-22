@@ -496,8 +496,10 @@ LADDER_PARAMS: "frozenset[tuple[str, str]]" = frozenset(
 #
 # The period-axis parameters the input checks read (``input_derivation._validators``: map keys that are not periods,
 # time-step keys on a parameter that cannot vary over time, the ladder's period coverage).  One statement: the keys of
-# PARAM_ALLOWED_SHAPES with a shape that has a period level (derived, so the two cannot drift), plus the period-axis
-# parameters that other readers read and PARAM_ALLOWED_SHAPES therefore does not list (_PERIOD_AXIS_OTHER_READERS).
+# PARAM_ALLOWED_SHAPES with a shape that has a period level (derived, so the two cannot drift; this includes the node
+# names the storage view gives storage parameters that the table lists, e.g. node.invest_cost), plus the period-axis
+# schema parameters that other readers read and PARAM_ALLOWED_SHAPES therefore does not list
+# (_PERIOD_AXIS_OTHER_READERS).
 # Value: whether the parameter also takes a time map (a shape with a time level).  tests/engine/test_period_axis_table.py
 # pins it against the shape sentences of the schema descriptions ("Constant or period.").
 _PERIOD_AXIS_OTHER_READERS: "dict[tuple[str, str], bool]" = {

@@ -841,7 +841,6 @@
  "tests/spinedb_backend/test_parameter_value_dtypes.py": 3.5,
  "tests/spinedb_backend/test_parameter_values_filter_in_index.py": 2.7,
  "tests/spinedb_backend/test_parsed_value_eviction.py": 0.4,
- "tests/spinedb_backend/test_storage_binding_method_guard.py": 4.0,
  "tests/spinedb_backend/test_v28_discount_rate_rename_idempotent.py": 29.4,
  "tests/spinedb_backend/test_v55_storage_binding_rename_and_extend.py": 10.3,
  "tests/test_bar_layout.py": 0.1,

@@ -144,15 +144,6 @@ def test_existing_time_map_stops_the_run(tmp_path_factory) -> None:
         "existing cannot vary over time. Use a constant or a map keyed by period (p2020: ..., p2030: ...).")
 
 
-def test_existing_as_a_time_series_is_an_error(tmp_path_factory) -> None:
-    series = b64({"index": {"start": "2020-01-01T00:00:00", "resolution": "1h"}, "data": [500.0, 500.0]},
-                 "time_series")
-    msg = _error(tmp_path_factory, "b46_ex_ts", [["unit", "coal_plant", "existing", series]])
-    assert msg == SHAPE + (
-        "unit 'coal_plant', parameter 'existing' (alternative 'b46_ex_ts') is a time series, but existing cannot "
-        "vary over time. Use a constant or a map keyed by period (p2020: ..., p2030: ...).")
-
-
 @pytest.mark.parametrize("index_name", ["period", None])
 def test_period_named_like_a_time_step_is_a_period(tmp_path_factory, index_name) -> None:
     """#76: a period whose name is also a time step name ('t0001', in model.periods_available) keys a period map."""

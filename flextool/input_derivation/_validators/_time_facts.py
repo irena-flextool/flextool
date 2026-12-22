@@ -87,7 +87,7 @@ def _scenario_time_vocab(src) -> tuple[set[str], dict[str, list[str]]]:
     periods = _scenario_periods(src)
     timelines: dict[str, list[str]] = {}
     for pv in _pv_rows(src, "timeline", "timestep_duration"):
-        if pv["type"] in ("map", "time_series"):
+        if pv["type"] == "map":
             timelines[pv["entity_byname"][0]] = [str(k) for k in _parsed_then_evict(pv).indexes]
     return periods, timelines
 
