@@ -669,8 +669,6 @@ class ResultViewer(
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
         self._dispatch_node_iids.clear()
-        if hasattr(self, '_dispatch_metadata_cache'):
-            del self._dispatch_metadata_cache
         self._plot_canvas._cache.clear()
         self._parquet_cache_key = ("", "")
         self._parquet_cache_df = None

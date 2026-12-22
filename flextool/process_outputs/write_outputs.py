@@ -861,9 +861,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # TimeSeriesResults" warning).  Done here — as late as possible, after
         # the solve and post-processing have produced ``results`` — so a
         # failed solve/post-process leaves the previous run's outputs intact.
-        # Removes top-level files only; the ``plot_plans/`` subdir and the
-        # regenerated ``_dispatch_metadata.json`` are rewritten later in this
-        # same call.  Mirrors the csv-dir cleanup below, including the
+        # Removes top-level files only; the ``plot_plans/`` subdir is
+        # rewritten later in this same call.  Mirrors the csv-dir cleanup below, including the
         # single-result guard (partial runs must not wipe sibling outputs).
         # The run record (``_run_status.json``, ``_run.log``) stays.
         if not single_result:
@@ -954,64 +953,6 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
                 failures=viewer_failures,
             )
             start = log_time("Computed plot plans", start, timing_recorder)
-
-        # Write per-scenario dispatch metadata so the viewer can
-        # union ylims across scenarios on demand (without waiting for the
-        # cross-scenario combine).  Loads the just-written parquets back
-        # via the existing readers, restricted to this single scenario.
-        with viewer_failures.item("the dispatch metadata (_dispatch_metadata.json)"):
-            import json as _json
-            from flextool.scenario_comparison.db_reader import (
-                build_scenario_folders_from_dir,
-                collect_parquet_files,
-                combine_parquet_files,
-            )
-            from flextool.scenario_comparison.dispatch_mappings import (
-                combine_dispatch_mappings,
-                resolve_data_scenario_tag,
-            )
-            from flextool.scenario_comparison.data_models import TimeSeriesResults
-            from flextool.scenario_comparison.dispatch_plots import (
-                compute_dispatch_metadata_for_scenario,
-            )
-
-            # parquet_dir == <output_location>/output_parquet/<scenario>/
-            # The folder name (subdir) drives folder discovery, but the
-            # dispatch data is tagged with the model scenario name, which
-            # may differ (GUI run-index suffix: folder S2_Dry_1 → tag
-            # S2_Dry).  Keep the two roles separate.
-            scenario_pq_dir = os.path.dirname(parquet_dir) if subdir else parquet_dir
-            scenario_folder_name = subdir or scenario_name
-
-            sc_folders = build_scenario_folders_from_dir(
-                scenario_pq_dir, [scenario_folder_name],
-            )
-            if sc_folders:
-                files_by_name = collect_parquet_files(sc_folders, output_subdir="")
-                combined = combine_parquet_files(files_by_name, num_scenarios=1)
-                ts_results = TimeSeriesResults.from_dict(combined)
-                dispatch_mappings = combine_dispatch_mappings(sc_folders, "")
-                # Slice by the in-data scenario tag, not the folder name.
-                data_scenario_tag = resolve_data_scenario_tag(
-                    dispatch_mappings, scenario_name,
-                )
-
-                if plot_rows and len(plot_rows) >= 2:
-                    meta_timeline = (int(plot_rows[0]), int(plot_rows[1]) + 1)
-                else:
-                    meta_timeline = (0, 168)
-
-                disp_meta = compute_dispatch_metadata_for_scenario(
-                    ts_results, dispatch_mappings,
-                    data_scenario_tag, meta_timeline,
-                )
-            else:
-                disp_meta = {"nodeGroups": {}}
-
-            meta_path = os.path.join(parquet_dir, "_dispatch_metadata.json")
-            with open(meta_path, "w", encoding="utf-8") as f:
-                _json.dump(disp_meta, f, indent=2)
-            start = log_time("Wrote dispatch metadata", start, timing_recorder)
 
     # Plot results
     if 'plot' in write_methods:

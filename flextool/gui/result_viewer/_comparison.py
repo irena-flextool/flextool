@@ -361,8 +361,8 @@ class ComparisonMixin:
         1. Write ``output_parquet_comparison/_metadata.json`` with the
            viewer scenarios.
         2. Drop in-memory caches that depend on the viewer-scenarios
-           set (figure cache, axis manifest, dispatch metadata, the
-           unioned plan-parquet cache).
+           set (figure cache, axis manifest, the unioned
+           plan-parquet cache).
         3. Hand off to :meth:`_on_comparison_ready` to repopulate the
            comparison tree and the plot tree.
 
@@ -450,8 +450,6 @@ class ComparisonMixin:
         # view here forces a fresh read on the next render.
         self._axis_manifest = None
         self._axis_manifest_mtime = 0.0
-        if hasattr(self, '_dispatch_metadata_cache'):
-            del self._dispatch_metadata_cache
         # The viewer scenarios set just changed on disk — re-render the
         # comparison tree so its rows match ``_metadata.json`` again.
         if self._mode.get() == "comparison":

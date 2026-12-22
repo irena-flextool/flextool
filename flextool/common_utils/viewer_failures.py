@@ -1,4 +1,4 @@
-"""The result viewer's files (plot plans, dispatch metadata) that could not be written: collected, then reported.
+"""The result viewer's files (the plot plans) that could not be written: collected, then reported.
 
 A viewer file is an aid: the results themselves are complete without it.  A failure in one is collected with
 :meth:`ViewerFailures.item`, the run or the comparison goes on writing everything else, and

@@ -17,7 +17,7 @@ __all__ = ["diff_output_trees"]
 
 # Compared verbatim by name only (never by content): the build-time manifest and the plot-plan
 # metadata JSON (its sibling ``*_plan.parquet`` data file IS compared below).
-_SKIP_JSON_EXACT = {"manifest.json", "_dispatch_metadata.json"}
+_SKIP_JSON_EXACT = {"manifest.json"}
 
 
 def _is_skipped_json(name: str) -> bool:
@@ -93,8 +93,8 @@ def diff_output_trees(a_work: "Path | str", b_work: "Path | str", scenario: str)
     ``_solve_order.txt``, ``manifest.json``) and ``out/output_parquet/<scenario>/`` (the final
     per-scenario bundle a CLI-shaped ``write_outputs`` call produces) between ``a_work`` and
     ``b_work``.  Every parquet is compared with ``__set_marker__`` dropped and rows/columns sorted
-    (F7 — row/column order is not a real difference).  ``manifest.json``, ``_dispatch_metadata.json``
-    and every ``*_plan.json`` (plot-plan metadata — its ``*_plan.parquet`` sibling IS compared) are
+    (F7 — row/column order is not a real difference).  ``manifest.json`` and
+    every ``*_plan.json`` (plot-plan metadata — its ``*_plan.parquet`` sibling IS compared) are
     skipped.
 
     Returns the sorted list of differing or missing relative paths, each prefixed with the tree it

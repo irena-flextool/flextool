@@ -19,8 +19,7 @@ is drawn.  A ``--db`` database is copied into the temporary folder first and the
 * **solve**: the per-solve ``solve`` rows;
 * **outputs**: the per-solve ``handoff`` rows (writing each solve's results) + ``write_outputs/total`` minus the
   viewer and plot rows;
-* **viewer**: ``Computed plot plans`` + ``Wrote dispatch metadata`` (what the result viewer needs; these run
-  also with plots off);
+* **viewer**: ``Computed plot plans`` (what the result viewer needs; it runs also with plots off);
 * **plots**: ``Plotted figures``;
 * **untimed**: what is left of the wall time.  The Benders loop of a solve through Benders decomposition (its
   master and region solves) writes no ``lp_build``, ``solve`` or ``handoff`` rows, so its time lands here; the
@@ -75,7 +74,7 @@ PHASES: tuple[tuple[str, str], ...] = (
 
 _PREPROCESS_PHASES = ("preprocessing_global", "roll_setup")
 _PREPROCESS_PER_ITER = ("preprocessing", "lp_build")
-_VIEWER_STEPS = ("Computed plot plans", "Wrote dispatch metadata")
+_VIEWER_STEPS = ("Computed plot plans",)
 _PLOT_STEPS = ("Plotted figures",)
 
 

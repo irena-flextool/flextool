@@ -482,24 +482,6 @@ def run(
     # The result viewer's files: a failure in one is collected, every other output of the comparison is still
     # written, and the collected failures fail the comparison at the end (ViewerFilesFailed).
     viewer_failures = ViewerFailures("Scenario comparison")
-    # Compute and save dispatch metadata (cross-scenario ylims) for the viewer
-    if combined_mapping_dfs and comparison_parquet_dir:
-        with viewer_failures.item("the dispatch metadata (_dispatch_metadata.json)"):
-            from flextool.scenario_comparison.dispatch_plots import compute_dispatch_metadata
-            # Use same timeline as dispatch plots
-            if plot_rows and len(plot_rows) >= 2:
-                meta_timeline = (int(plot_rows[0]), int(plot_rows[1]) + 1)
-            else:
-                meta_timeline = (0, 168)
-            dispatch_meta = compute_dispatch_metadata(
-                results, mappings, dispatch_scenarios, meta_timeline,
-            )
-            import json as _json
-            meta_path = os.path.join(comparison_parquet_dir, "_dispatch_metadata.json")
-            with open(meta_path, "w", encoding="utf-8") as f:
-                _json.dump(dispatch_meta, f, indent=2)
-            print(f"Wrote dispatch metadata to: {meta_path}")
-
     # Compute plot plans for the viewer (always in comparison parquet dir)
     if comparison_parquet_dir:
         # The per-result plans are collected one by one inside; this item collects a failure around them.

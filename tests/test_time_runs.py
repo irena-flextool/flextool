@@ -33,14 +33,13 @@ def test_phase_split_from_whitelisted_rows() -> None:
         ("all_solves", "", 3.0),
         ("write_outputs", "Read configuration files", 0.2),
         ("write_outputs", "Computed plot plans", 0.4),
-        ("write_outputs", "Wrote dispatch metadata", 0.1),
         ("write_outputs", "Plotted figures", 0.6),
         ("write_outputs", "total", 1.5),
         ("total", "", 4.6),
     )
     got = phase_seconds(rows, wall_s=6.0)
-    expected = {"startup": 1.4, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.0,
-                "viewer": 0.5, "plots": 0.6, "untimed": 0.74}
+    expected = {"startup": 1.4, "read_input": 0.5, "preprocess": 1.06, "solve": 0.2, "outputs": 1.1,
+                "viewer": 0.4, "plots": 0.6, "untimed": 0.74}
     assert got == pytest.approx(expected)
 
 

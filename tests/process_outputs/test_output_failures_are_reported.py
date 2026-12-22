@@ -1,6 +1,6 @@
 """A failure in an output step is shown, never only logged as a warning.
 
-The result viewer's files (plot plans, dispatch metadata): a failure in one is collected, every other output is still
+The result viewer's files (the plot plans): a failure in one is collected, every other output is still
 written, and the run (or the scenario comparison) then fails with each collected failure at error level and a
 non-zero exit.  The results database: a table that cannot be converted stops the write before the database is
 touched.  ``output_raw/manifest.json``: a failure stops the run.  The command line run: a failure while writing the
@@ -101,27 +101,25 @@ def test_a_failed_plot_plan_is_reported_and_the_other_outputs_are_written(solved
     assert f"'{key}'" in str(info.value) and "injected failure" in str(info.value)
     assert any(f"'{key}'" in r.getMessage() and "injected failure" in r.getMessage()
                for r in caplog.records if r.levelno == logging.ERROR)
-    # Everything else is written: the other plans, the dispatch metadata, the CSVs.
+    # Everything else is written: the other plans, the CSVs.
     available = json.loads((_parquet_dir(out) / "plot_plans" / "_availability.json").read_text(encoding="utf-8"))
     keys = {k for k, _ in available["available"]}
     assert keys and key not in keys
-    assert (_parquet_dir(out) / "_dispatch_metadata.json").is_file()
     assert "summary_solve.csv" in _csvs(out)
 
 
-def test_failed_dispatch_metadata_is_reported_and_the_other_outputs_are_written(solved, tmp_path, monkeypatch,
-                                                                                 caplog):
-    import flextool.scenario_comparison.dispatch_plots as dp
+def test_failed_plot_plans_step_is_reported_and_the_other_outputs_are_written(solved, tmp_path, monkeypatch,
+                                                                              caplog):
+    """The plot-plans step failing as a whole (not one result's plan): one collected item, the CSVs still written."""
+    import flextool.plot_outputs.orchestrator as plot_orchestrator
 
-    monkeypatch.setattr(dp, "compute_dispatch_metadata_for_scenario", _raise)
+    monkeypatch.setattr(plot_orchestrator, "compute_all_plot_plans", _raise)
     out = tmp_path / "out"
     with caplog.at_level(logging.ERROR), pytest.raises(ViewerFilesFailed) as info:
         _write(solved, out)
-    assert [what for what, _ in info.value.failures] == ["the dispatch metadata (_dispatch_metadata.json)"]
-    assert any("dispatch metadata" in r.getMessage() and "injected failure" in r.getMessage()
+    assert [what for what, _ in info.value.failures] == ["the plot plans"]
+    assert any("the plot plans" in r.getMessage() and "injected failure" in r.getMessage()
                for r in caplog.records if r.levelno == logging.ERROR)
-    assert not (_parquet_dir(out) / "_dispatch_metadata.json").exists()
-    assert (_parquet_dir(out) / "plot_plans" / "_availability.json").is_file()
     assert "summary_solve.csv" in _csvs(out)
 
 
