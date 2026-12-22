@@ -20,16 +20,17 @@ from flextool.update_flextool.db_migration.common import (
 
 
 def _v50_stepduration_plan(period_timesets: dict[str, set[str]], steps: dict[str, dict[str, object]],
-                           scenarios: dict[str, list[str]]):
+                           scenarios: dict[str, list[str]], current: dict | None = None):
     """Where ``solve.new_stepduration`` goes for one solve whose ``period_timeset`` names the timesets
     *period_timesets* ``{alternative: {timeset, ...}}``, with the ``timeset.new_stepduration`` values *steps*
-    ``{timeset: {alternative: value}}``.  Pure; returns the plan and ``{scenario: [values]}`` of the scenarios whose
+    ``{timeset: {alternative: value}}`` (null: no step), and *current* the solve's own rows.  Pure; returns the plan and ``{scenario: [values]}`` of the scenarios whose
     timesets have different step durations (FlexTool refused to run them; they are left to the plan).
 
     In each scenario the solve's ``period_timeset`` and each named timeset's ``new_stepduration`` resolve along the
     ranking; the one step duration is written in the highest-ranked of the winning alternatives (the
     ``period_timeset`` one and those of the timesets with a value).  A scenario whose timesets have no step
-    duration keeps the solve without one.  An alternative that decides no scenario gets the step of its own timeset
+    duration keeps the solve without one (a winning null step: a null row where a lower step would apply).  An
+    alternative that decides no scenario gets the step of its own timeset
     value where its own ``period_timeset`` (else any) names that timeset, as long as that gives one value."""
     wanted = {}
     conflicts = {}
@@ -42,19 +43,21 @@ def _v50_stepduration_plan(period_timesets: dict[str, set[str]], steps: dict[str
             step_win = winning_alternative(alts, steps.get(timeset, {}))
             if step_win is not None:
                 found.append((step_win, steps[timeset][step_win]))
-        values = sorted({value for _alt, value in found}, key=str)
+        values = sorted({value for _alt, value in found if value is not None}, key=str)
         if len(values) > 1:
             conflicts[scenario] = values
-        elif values:
-            wanted[scenario] = (max([pt_win, *(alt for alt, _value in found)], key=alts.index), values[0])
+        elif found:
+            # Only null steps: no step, also where a lower alternative's step would be written (a null row).
+            wanted[scenario] = (max([pt_win, *(alt for alt, _value in found)], key=alts.index),
+                                values[0] if values else None)
     any_alt = set().union(*period_timesets.values()) if period_timesets else set()
     own: dict[str, set] = {}
     for timeset, by_alt in steps.items():
         for alternative, value in by_alt.items():
-            if timeset in period_timesets.get(alternative, any_alt):
+            if value is not None and timeset in period_timesets.get(alternative, any_alt):
                 own.setdefault(alternative, set()).add(value)
     fallback = {alternative: values.pop() for alternative, values in own.items() if len(values) == 1}
-    return plan_scenario_writes(scenarios, wanted, fallback=fallback, ignored=conflicts), conflicts
+    return plan_scenario_writes(scenarios, wanted, current=current, fallback=fallback, ignored=conflicts), conflicts
 
 
 def _migrate_v50_new_stepduration_to_solve(db) -> None:
@@ -165,13 +168,16 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
     for pv in db.find_parameter_values(
         entity_class_name="timeset", parameter_definition_name="new_stepduration",
     ):
-        value = from_database(pv["value"], pv["type"])
-        if value is not None:
-            steps.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = value
+        # A null row is no step (it hides the rows below it).
+        steps.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = from_database(pv["value"], pv["type"])
+    # Rows a run of this step killed before its end wrote: they stay unless a scenario asks otherwise.
+    written: dict[str, dict[str, object]] = {}
+    for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name="new_stepduration"):
+        written.setdefault(pv["entity_byname"][0], {})[pv["alternative_name"]] = pv["parsed_value"]
     scenarios = scenario_alternatives(db)
     unreproduced = []
     for solve_name, by_alt in sorted(period_timesets.items()):
-        plan, conflicts = _v50_stepduration_plan(by_alt, steps, scenarios)
+        plan, conflicts = _v50_stepduration_plan(by_alt, steps, scenarios, written.get(solve_name))
         for scenario, values in sorted(conflicts.items()):
             unreproduced.append(f"  solve {solve_name} in {scenarios_text([scenario])}: its timesets have the step "
                                 f"durations {', '.join(str(v) for v in values)}, which FlexTool refused")

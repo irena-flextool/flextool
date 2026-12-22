@@ -431,6 +431,9 @@ def _v56_write_floor(db, values) -> int:
     """Write the ``parameter_value`` fields *values* into :data:`V56_FLOOR`, made first at the lowest rank of every
     scenario (a scenario without alternatives too: it read the old defaults).  Returns how many."""
     values = list(values)
+    if values and not db.find_scenarios() and not db.get_item("alternative", name=V56_FLOOR):
+        print(f"v56: the database has no scenarios; add the alternative {V56_FLOOR} at the bottom of the scenarios "
+              "you make: it keeps the behaviour of the entities made before data version 56.")
     if values:
         add_floor_alternative(
             db, V56_FLOOR,
@@ -626,6 +629,10 @@ def _migrate_v56_set_unit_node_profile_default_upper_limit(db, none_before: froz
     )
 
     # ---- Step (b): backfill legacy entities to 'none' ---------------
+    # An explicit null meant no method; it would read the new default.
+    for pv in list(db.find_parameter_values(entity_class_name=entity_class_name, parameter_definition_name=name)):
+        if pv["parsed_value"] is None:
+            db.update_item("parameter_value", id=pv["id"], value=none_value, type=none_type)
     # Every entity, in the floor alternative: a scenario where none of
     # its alternatives has a method read no method before.
     backfilled_count = _v56_write_floor(db, (

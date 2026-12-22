@@ -275,12 +275,16 @@ def _migrate_v36(db) -> None:
         existing = list(db.find_parameter_values(
             entity_class_name=cls,
             parameter_definition_name="flow_coefficient"))
+        # A null row reads the default 1.0 (it hides the rows below it).
         coefs: dict[tuple, dict[str, float]] = {}
+        for pv in existing:
+            if pv["parsed_value"] is None:
+                coefs.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = 1.0
         for (_name, byname, alternative), coef in _float_values(db, cls, ("flow_coefficient",)).items():
             coefs.setdefault(byname, {})[alternative] = coef
         for pv in existing:
             try:
-                coef = float(pv["parsed_value"])
+                coef = 1.0 if pv["parsed_value"] is None else float(pv["parsed_value"])
             except (TypeError, ValueError):
                 continue
             if coef == 1.0:
@@ -315,8 +319,8 @@ def _migrate_v36(db) -> None:
 
 
 def _v36_one_overrides(scenarios: dict[str, list[str]], coefs: dict[str, float], alternative: str) -> bool:
-    """The ``flow_coefficient`` 1.0 of an entity in *alternative* (*coefs* ``{alternative: value}``) is above another
-    value in a scenario: v36 writes the derived ``max/min_capacity_coefficient`` of that value in its alternative,
+    """The ``flow_coefficient`` 1.0 (or null: the default 1.0) of an entity in *alternative* (*coefs* ``{alternative:
+    value}``) is above another value in a scenario: v36 writes the derived ``max/min_capacity_coefficient`` of that value in its alternative,
     which the scenario would read in place of the 1.0's (the default)."""
     for alternatives in scenarios.values():
         if alternative in alternatives:
@@ -366,32 +370,37 @@ def _migrate_v37(db) -> None:
         pass
 
 
-def _v38_node_type_plan(balance: dict[str, bool], storage: dict[str, bool], current: dict[str, str],
+def _v38_node_type_plan(balance: dict[str, bool], storage: dict[str, bool], current: dict[str, object],
                         scenarios: dict[str, list[str]]):
     """Where ``node_type`` goes for one node whose flags ``has_balance`` / ``has_storage`` are *balance* / *storage*
-    ``{alternative: is yes}`` and whose ``node_type`` rows (``balance_within_period``, and the floor's
-    ``commodity``) are *current*.  Pure; returns the plan and the scenarios that read storage without balance.
+    ``{alternative: is yes}`` (a null row: not yes) and whose ``node_type`` rows (``balance_within_period`` or null,
+    and the floor's ``commodity``) are *current*.  Pure; returns the plan and the scenarios that read storage without
+    balance.
 
-    In each scenario with a flag, the two flags and ``node_type`` resolve along the ranking (no row: no) and give
-    ``balance_within_period`` (``node_type``: it wins over the flags, as in one alternative), else ``storage``, else
-    ``balance``, else ``commodity``, written in the highest-ranked of the winning alternatives.  An alternative with
-    flags that decides no scenario gets the value of its own flags; where scenarios need different values in one
-    alternative it keeps its own and those scenarios are unmet (:func:`~.common.plan_scenario_writes`)."""
+    In each scenario with a flag or a ``node_type`` row of its own, the two flags and ``node_type`` resolve along the
+    ranking (no row: no; a winning null hides the rows below it) and give ``balance_within_period`` (``node_type``:
+    it wins over the flags, as in one alternative), else ``storage``, else ``balance``, else ``commodity``, written
+    in the highest-ranked of the winning alternatives (a null ``node_type`` would read the new default ``balance``).
+    An alternative with flags that decides no scenario gets the value of its own flags; where scenarios need
+    different values in one alternative it keeps its own and those scenarios are unmet
+    (:func:`~.common.plan_scenario_writes`)."""
     def value(nt, hb: bool, hs: bool) -> str:
-        return "balance_within_period" if nt is not None else "storage" if hs else "balance" if hb else "commodity"
+        return "balance_within_period" if nt == "balance_within_period" else (
+            "storage" if hs else "balance" if hb else "commodity")
 
-    within_period = {a: v for a, v in current.items() if v == "balance_within_period"}
+    own_rows = {a: v for a, v in current.items() if v is None or v == "balance_within_period"}
     wanted = {}
     storage_alone = []
     for scenario, alts in scenarios.items():
         b_win, s_win = winning_alternative(alts, balance), winning_alternative(alts, storage)
-        if b_win is None and s_win is None:
+        nt_win = winning_alternative(alts, own_rows)
+        if b_win is None and s_win is None and nt_win is None:
             continue
-        nt_win = winning_alternative(alts, within_period)
+        nt = own_rows.get(nt_win)
         hb, hs = balance.get(b_win, False), storage.get(s_win, False)
         where = max((w for w in (b_win, s_win, nt_win) if w is not None), key=alts.index)
-        wanted[scenario] = (where, value(nt_win, hb, hs))
-        if hs and not hb and nt_win is None:
+        wanted[scenario] = (where, value(nt, hb, hs))
+        if hs and not hb and nt != "balance_within_period":
             storage_alone.append(scenario)
     own = {alt: value(None, balance.get(alt, False), storage.get(alt, False))
            for alt in sorted(set(balance) | set(storage)) if alt not in current}
@@ -451,17 +460,19 @@ def _migrate_v38(db) -> None:
     def _rows(name):
         out: dict[tuple, dict[str, object]] = {}
         for pv in db.find_parameter_values(entity_class_name="node", parameter_definition_name=name):
-            value = pv.get("parsed_value")
-            if value is not None:
-                out.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = value
+            out.setdefault(tuple(pv["entity_byname"]), {})[pv["alternative_name"]] = pv.get("parsed_value")
         return out
 
     balance, storage, node_types = _rows("has_balance"), _rows("has_storage"), _rows("node_type")
     scenarios = {s: ([floor_alt] if write_floor and alts else []) + alts
                  for s, alts in scenario_alternatives(db).items()}
     unreproduced = []
-    for node in sorted(set(balance) | set(storage)):
+    for node in sorted(set(balance) | set(storage) | set(node_types)):
         current = dict(node_types.get(node, {}))
+        if any(v not in (None, "balance_within_period") for v in current.values()):
+            # Only this step writes the other members: a rerun after a kill inside its removals.
+            _already_applied(38, f"node {node[0]} has its node_type")
+            continue
         if write_floor:
             current[floor_alt] = "commodity"
         plan, storage_alone = _v38_node_type_plan(

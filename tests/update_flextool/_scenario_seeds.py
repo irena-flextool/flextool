@@ -54,19 +54,28 @@ def seed_v36(db) -> None:
 
 
 def seed_v38(db) -> None:
-    """A node (version 25-37), active in [lo]: ``n_split`` ``has_storage`` yes [lo], ``has_balance`` yes [hi]."""
-    _entity(db, "node", "n_split")
-    db.add_entity_alternative(entity_class_name="node", entity_byname=("n_split",), alternative_name=LO, active=True)
+    """Nodes (version 25-37), active in [lo]: ``n_split`` ``has_storage`` yes [lo], ``has_balance`` yes [hi];
+    ``n_unset`` ``has_balance`` yes [lo], null [hi]."""
+    for node in ("n_split", "n_unset"):
+        _entity(db, "node", node)
+        db.add_entity_alternative(entity_class_name="node", entity_byname=(node,), alternative_name=LO, active=True)
     _value(db, "node", ("n_split",), "has_storage", LO, "yes")
     _value(db, "node", ("n_split",), "has_balance", HI, "yes")
+    _value(db, "node", ("n_unset",), "has_balance", LO, "yes")
+    _value(db, "node", ("n_unset",), "has_balance", HI, None)
 
 
 def seed_v50(db) -> None:
     """Solves that switch timesets per alternative (version 25-49): ``s_step`` ``period_timeset`` {p1: ts_fine} [lo],
     {p1: ts_coarse} [hi], ``ts_coarse`` ``new_stepduration`` 3 [lo]; ``s_two`` {p1: ts_two_a} [lo], {p1: ts_two_b}
-    [hi], ``ts_two_a`` 2 [lo] and ``ts_two_b`` 3 [lo] (two coarse timesets of one solve)."""
-    for timeset in ("ts_fine", "ts_coarse", "ts_two_a", "ts_two_b"):
+    [hi], ``ts_two_a`` 2 [lo] and ``ts_two_b`` 3 [lo] (two coarse timesets of one solve); ``s_unset`` {p1: ts_unset}
+    [lo], ``ts_unset`` 3 [lo], null [hi]."""
+    for timeset in ("ts_fine", "ts_coarse", "ts_two_a", "ts_two_b", "ts_unset"):
         _entity(db, "timeset", timeset)
+    _entity(db, "solve", "s_unset")
+    _value(db, "solve", ("s_unset",), "period_timeset", LO, Map(["p1"], ["ts_unset"], index_name="period"))
+    _value(db, "timeset", ("ts_unset",), "new_stepduration", LO, 3.0)
+    _value(db, "timeset", ("ts_unset",), "new_stepduration", HI, None)
     for solve, (lower, higher) in (("s_step", ("ts_fine", "ts_coarse")), ("s_two", ("ts_two_a", "ts_two_b"))):
         _entity(db, "solve", solve)
         _value(db, "solve", (solve,), "period_timeset", LO, Map(["p1"], [lower], index_name="period"))
@@ -78,7 +87,8 @@ def seed_v50(db) -> None:
 def seed_v56(db) -> None:
     """Version 52-55 (``solver_options`` from 52): solve ``s_solver`` ``highs_method`` simplex and
     ``solver_arguments`` [presolve=off] in [lo], ``solver_options`` {parallel: on} in [hi]; ``unit__node__profile``
-    (u_prof, n_prof, p_prof) ``profile_method`` upper_limit [hi]; reserve provisions (r_seed, up, u_prof, n_prof)
+    (u_prof, n_prof, p_prof) ``profile_method`` upper_limit [hi], (u_res, n_prof, p_prof) null [hi]; solve
+    ``s_solver_unset`` ``highs_method`` simplex [lo], ``solver_arguments`` null [hi]; reserve provisions (r_seed, up, u_prof, n_prof)
     active in [hi] and (r_seed, up, u_res, n_prof) active in ``Base``, which no scenario has (made when missing)."""
     _entity(db, "solve", "s_solver")
     _value(db, "solve", ("s_solver",), "highs_method", LO, "simplex")
@@ -91,6 +101,11 @@ def seed_v56(db) -> None:
         _entity(db, "upDown", "up")
     _entity(db, "unit__node__profile", "u_prof", "n_prof", "p_prof")
     _value(db, "unit__node__profile", ("u_prof", "n_prof", "p_prof"), "profile_method", HI, "upper_limit")
+    _entity(db, "unit__node__profile", "u_res", "n_prof", "p_prof")
+    _value(db, "unit__node__profile", ("u_res", "n_prof", "p_prof"), "profile_method", HI, None)
+    _entity(db, "solve", "s_solver_unset")
+    _value(db, "solve", ("s_solver_unset",), "highs_method", LO, "simplex")
+    _value(db, "solve", ("s_solver_unset",), "solver_arguments", HI, None)
     if not db.get_item("alternative", name="Base"):
         db.add_alternative(name="Base")
     for unit, alternative in (("u_prof", HI), ("u_res", "Base")):

@@ -20,13 +20,18 @@ Expected, by hand from the seeds and the old rules:
 * v38 (before: S_over storage and balance → a storage node; S_lo storage alone → storage, with the warning): at 38
   ``node_type`` n_split lo storage, hi storage (S_over's winners are lo and hi: written in hi), the floor commodity.
   At the current version the ``storage`` n_split is active in lo and hi, inactive in the floor: active in both.
+  n_unset (``has_balance`` yes [lo], null [hi]; before: S_over no balance (a winning null reads the default no),
+  S_lo balance): lo balance, hi commodity.
 * v50 (before: S_over runs ts_coarse (3 h) and ts_two_b (3 h), S_lo ts_fine (no step) and ts_two_a (2 h)):
   ``solve.new_stepduration`` s_step hi 3 (S_over's winners: period_timeset hi, step lo); s_two lo 2, hi 3.  So S_over
-  reads 3 and 3, S_lo none and 2.  Nothing is printed (the step raised on s_two before).
+  reads 3 and 3, S_lo none and 2.  Nothing is printed (the step raised on s_two before).  s_unset (ts_unset 3 [lo],
+  null [hi]; before: S_over no step, S_lo 3): lo 3, hi null.
 * v56 (before: S_over solver_arguments [presolve=off] (lo), solver_options {parallel: on} (hi), highs_method simplex
   (lo); S_lo [presolve=off], simplex): ``solver_arguments`` s_solver lo {presolve: off, solver: simplex}, hi
-  {presolve: off, parallel: on, solver: simplex}.  ``profile_method`` (u_prof, n_prof, p_prof) (before: S_over
-  upper_limit, S_lo no method): hi upper_limit, the v56 floor none.  ``is_enabled`` (before: the u_prof provision
+  {presolve: off, parallel: on, solver: simplex}.  s_solver_unset (simplex [lo], ``solver_arguments`` null [hi]:
+  both scenarios used simplex): lo and hi {solver: simplex}.  ``profile_method`` (u_prof, n_prof, p_prof) (before: S_over
+  upper_limit, S_lo no method): hi upper_limit, the v56 floor none; (u_res, n_prof, p_prof) null [hi] (no method in
+  both): hi none (a null would read the new default upper_limit), the floor none.  ``is_enabled`` (before: the u_prof provision
   active in hi (S_over), inactive elsewhere: the class was off by default; the u_res provision active in ``Base``,
   which no scenario has): u_prof hi yes, floor no; u_res Base yes, floor no; S_over: u_prof on, u_res off; S_lo: both
   off.  At the current version the same as entity alternatives (v87).
@@ -52,14 +57,15 @@ import io
 from pathlib import Path
 
 import pytest
-from spinedb_api import Array, Map
+from spinedb_api import Array, Map, to_database
 
 from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.update_flextool.db_migration import migrate_database
+from flextool.update_flextool.db_migration.common import add_value_list_manual
 from flextool.update_flextool.initialize_database import initialize_database
 
-from tests.update_flextool._rerun import TEMPLATES, copy_db, url_of, version_of
+from tests.update_flextool._rerun import TEMPLATES, already_applied_records, copy_db, url_of, version_of
 from tests.update_flextool._scenario_seeds import HI, LO, SCENARIOS, add_scenario_seeds
 
 
@@ -162,14 +168,18 @@ def test_v36_an_explicit_one_keeps_the_default_capacity_coefficients(chain) -> N
 
 
 def test_v38_node_type_combines_the_flags_of_each_scenario(chain) -> None:
-    assert {s: (_read(chain[31], "node", "n_split", "has_storage", s),
-                _read(chain[31], "node", "n_split", "has_balance", s)) for s in SCENARIOS} == {
-        "S_over": ("yes", "yes"), "S_lo": ("yes", None)}
+    assert {(n, s): (_read(chain[31], "node", n, "has_storage", s), _read(chain[31], "node", n, "has_balance", s))
+            for n in ("n_split", "n_unset") for s in SCENARIOS} == {
+        ("n_split", "S_over"): ("yes", "yes"), ("n_split", "S_lo"): ("yes", None),
+        ("n_unset", "S_over"): (None, None), ("n_unset", "S_lo"): (None, "yes")}
     k38 = chain[38]
-    assert _entity_rows(k38, "node", "node_type", "n_split") == {
-        LO: "storage", HI: "storage", "default_node_type_from_migration": "commodity"}
-    assert {s: _read(k38, "node", "n_split", "node_type", s) for s in SCENARIOS} == {
-        "S_over": "storage", "S_lo": "storage"}
+    floor = "default_node_type_from_migration"
+    assert {n: _entity_rows(k38, "node", "node_type", n) for n in ("n_split", "n_unset")} == {
+        "n_split": {LO: "storage", HI: "storage", floor: "commodity"},
+        "n_unset": {LO: "balance", HI: "commodity", floor: "commodity"}}
+    assert {(n, s): _read(k38, "node", n, "node_type", s) for n in ("n_split", "n_unset") for s in SCENARIOS} == {
+        ("n_split", "S_over"): "storage", ("n_split", "S_lo"): "storage",
+        ("n_unset", "S_over"): "commodity", ("n_unset", "S_lo"): "balance"}
     assert {s: _active(chain["head"], "storage", ("n_split",), s) for s in SCENARIOS} == {
         "S_over": True, "S_lo": True}
     assert "v38: has_balance and has_storage" not in chain["printed"]
@@ -177,11 +187,12 @@ def test_v38_node_type_combines_the_flags_of_each_scenario(chain) -> None:
 
 def test_v50_each_scenario_keeps_the_step_of_its_timesets(chain) -> None:
     head = chain["head"]
-    assert {solve: _entity_rows(head, "solve", "new_stepduration", solve) for solve in ("s_step", "s_two")} == {
-        "s_step": {HI: 3.0}, "s_two": {LO: 2.0, HI: 3.0}}
-    assert {(solve, s): _read(head, "solve", solve, "new_stepduration", s)
-            for solve in ("s_step", "s_two") for s in SCENARIOS} == {
-        ("s_step", "S_over"): 3.0, ("s_step", "S_lo"): None, ("s_two", "S_over"): 3.0, ("s_two", "S_lo"): 2.0}
+    solves = ("s_step", "s_two", "s_unset")
+    assert {solve: _entity_rows(head, "solve", "new_stepduration", solve) for solve in solves} == {
+        "s_step": {HI: 3.0}, "s_two": {LO: 2.0, HI: 3.0}, "s_unset": {LO: 3.0, HI: None}}
+    assert {(solve, s): _read(head, "solve", solve, "new_stepduration", s) for solve in solves for s in SCENARIOS} == {
+        ("s_step", "S_over"): 3.0, ("s_step", "S_lo"): None, ("s_two", "S_over"): 3.0, ("s_two", "S_lo"): 2.0,
+        ("s_unset", "S_over"): None, ("s_unset", "S_lo"): 3.0}
     assert "v50: new_stepduration" not in chain["printed"]
 
 
@@ -195,6 +206,9 @@ def test_v56_solver_settings_fold_per_scenario(chain) -> None:
     for path in (chain[56], chain["head"]):
         assert {alt: dict(zip(v.indexes, v.values)) for alt, v in
                 _entity_rows(path, "solve", "solver_arguments", "s_solver").items()} == expected
+        assert {alt: dict(zip(v.indexes, v.values)) for alt, v in
+                _entity_rows(path, "solve", "solver_arguments", "s_solver_unset").items()} == {
+            LO: {"solver": "simplex"}, HI: {"solver": "simplex"}}
 
 
 def test_v56_profile_method_and_reserve_floor_in_every_scenario(chain) -> None:
@@ -208,9 +222,13 @@ def test_v56_profile_method_and_reserve_floor_in_every_scenario(chain) -> None:
         ("u_prof", "S_over"): True, ("u_prof", "S_lo"): False, ("u_res", "S_over"): False, ("u_res", "S_lo"): False}
     k56, head = chain[56], chain["head"]
     assert {s: _ranking(k56, s)[0] for s in SCENARIOS} == {"S_over": floor, "S_lo": floor}
+    assert {s: _read(chain[55], "unit__node__profile", "u_res/n_prof/p_prof", "profile_method", s)
+            for s in SCENARIOS} == {"S_over": None, "S_lo": None}
     for path in (k56, head):
         assert _entity_rows(path, "unit__node__profile", "profile_method", "/".join(profile)) == {
             HI: "upper_limit", floor: "none"}
+        assert _entity_rows(path, "unit__node__profile", "profile_method", "u_res/n_prof/p_prof") == {
+            HI: "none", floor: "none"}
         assert {s: _read(path, "unit__node__profile", "/".join(profile), "profile_method", s)
                 for s in SCENARIOS} == {"S_over": "upper_limit", "S_lo": "none"}
     assert {u: _entity_rows(k56, "reserve__upDown__unit__node", "is_enabled", "/".join(byname))
@@ -280,3 +298,27 @@ def test_v89_a_forced_value_under_a_higher_limit_is_not_moved(chain) -> None:
         ("st_forced", HI): 3.0}
     assert not any(k[0] == "st_forced" for k in _rows(head, "storage", "invest_min_period"))
     assert "  storage st_forced [lo]: scenario S_over takes invest_max_period from hi\n" in chain["printed"]
+
+
+def test_v38_rerun_keeps_the_node_type_an_earlier_run_wrote(chain, tmp_path) -> None:
+    """A kill inside v38's removals (they commit in batches) can leave the node_type rows written and has_storage
+    removed while has_balance is still there: the rerun must not read n_split as a balance node.  Made by hand from
+    the seed at 37: v38's list members, node_type storage in lo and hi, commodity in the floor, the has_storage values gone."""
+    path = copy_db(chain[31], tmp_path / "db.sqlite")
+    _migrate(path, up_to=37)
+    floor = "default_node_type_from_migration"
+    with open_database_mapping(url_of(path)) as db:
+        add_value_list_manual(db, [["node_type", "commodity"], ["node_type", "balance"], ["node_type", "storage"]])
+        db.add_alternative(name=floor)
+        for alternative, value in ((LO, "storage"), (HI, "storage"), (floor, "commodity")):
+            val, typ = to_database(value)
+            db.add_parameter_value(entity_class_name="node", entity_byname=("n_split",),
+                                   parameter_definition_name="node_type", alternative_name=alternative,
+                                   value=val, type=typ)
+        db.remove_items("parameter_value", *[pv["id"] for pv in db.find_parameter_values(
+            entity_class_name="node", parameter_definition_name="has_storage")])
+        db.commit_session("an interrupted v38")
+    with already_applied_records() as records:
+        _migrate(path, up_to=38)
+    assert "node n_split has its node_type" in " ".join(records)
+    assert _entity_rows(path, "node", "node_type", "n_split") == {LO: "storage", HI: "storage", floor: "commodity"}

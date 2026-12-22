@@ -189,8 +189,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   changes per alternative (up to 49) gets each scenario's `new_stepduration` (before: the coarse step in every
   scenario, or the upgrade stopped when two timesets of one solve had different steps).  An explicit flow
   `coefficient` 1 over another value (up to 35) keeps the default capacity coefficients in that scenario.
-  `solver_options` and `highs_method` / `highs_parallel` / `highs_presolve` (52–55) are combined with
-  `solver_arguments` along each scenario's alternatives.  The values that keep `unit__node__profile` without a
+  `solver_options` (52–55) and `highs_method` / `highs_parallel` / `highs_presolve` (up to 55) are combined with
+  `solver_arguments` along each scenario's alternatives.  An explicit empty (null) value in a higher alternative
+  keeps hiding the lower one's value in these steps.  The values that keep `unit__node__profile` without a
   profile method, and reserve provisions and constraints off where no alternative switched them on (up to 55), go
   into a new alternative `former_defaults_from_v56_migration` at the bottom of every scenario; before, they were
   written into `Base`, which did not cover a scenario without it.

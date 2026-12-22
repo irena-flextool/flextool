@@ -809,12 +809,12 @@ _V56_FOLDED_SOLVER_PARAMETERS = (("solver_options", None), ("highs_method", "sol
                                  ("highs_parallel", "parallel"), ("highs_presolve", "presolve"))
 
 
-def _v56_solver_entries(name: str, key, pv) -> dict | None:
-    """The HiGHS options ``{option: text}`` of the ``solve.<name>`` row *pv* (*key*: the option of a shortcut), or
-    ``None`` for a null value and a value of the wrong type (printed: it is not folded)."""
+def _v56_solver_entries(name: str, key, pv) -> dict:
+    """The HiGHS options ``{option: text}`` of the ``solve.<name>`` row *pv* (*key*: the option of a shortcut); none
+    for a null value (it still hides the rows below it) and a value of the wrong type (printed: it is not folded)."""
     value = from_database(pv["value"], pv["type"])
     if value is None:
-        return None
+        return {}
     if key is None:
         if isinstance(value, Map):
             return {str(k): str(v) for k, v in zip(list(value.indexes), list(value.values))}
@@ -825,7 +825,7 @@ def _v56_solver_entries(name: str, key, pv) -> dict | None:
         what = "a str"
     print(f"v56 fold {name} -> solver_arguments: solve.{pv['entity_byname']!r}.{name} in alternative "
           f"{pv['alternative_name']!r} is not {what} ({type(value).__name__!r}); skipping fold.")
-    return None
+    return {}
 
 
 def _v56_merged_solver_arguments(parts) -> tuple[dict, list[str]]:
@@ -836,7 +836,7 @@ def _v56_merged_solver_arguments(parts) -> tuple[dict, list[str]]:
     origin: dict[str, str] = {}
     collisions = []
     for name, entries in parts:
-        for key, val in (entries or {}).items():
+        for key, val in entries.items():
             if key not in merged:
                 merged[key], origin[key] = val, name
             elif merged[key] != val:
@@ -885,7 +885,8 @@ def _migrate_v56_fold_solver_settings_into_solver_arguments(db) -> None:
 
     Each parameter resolved along a scenario's ranking on its own, so the fold is per scenario
     (:func:`_v56_solver_arguments_plan`): a shortcut in one alternative and ``solver_arguments`` in a higher one
-    both reach the scenario's map.  Null values are no value (as before).
+    both reach the scenario's map.  A null value sets no option but hides the rows below it, as the engine reads
+    it; a scenario whose winners set no option gets an empty map where a lower one would be read.
 
     Engine consumption: ``_resolve_effective_highs_options`` in :mod:`flextool.engine.solve._solver_dispatch`
     reads the 1d-map ``solver_arguments``; the folded parameters are no longer read.
@@ -897,13 +898,13 @@ def _migrate_v56_fold_solver_settings_into_solver_arguments(db) -> None:
         if not db.get_item("parameter_definition", entity_class_name="solve", name=name):
             continue
         for pv in db.find_parameter_values(entity_class_name="solve", parameter_definition_name=name):
-            entries = _v56_solver_entries(name, keys.get(name), pv)
-            if entries is not None:
-                rows.setdefault(pv["entity_name"], {}).setdefault(name, {})[pv["alternative_name"]] = entries
+            rows.setdefault(pv["entity_name"], {}).setdefault(name, {})[pv["alternative_name"]] = (
+                _v56_solver_entries(name, keys.get(name), pv))
     scenarios = scenario_alternatives(db)
     unreproduced = []
     for solve, by_name in sorted(rows.items()):
-        if set(by_name) == {"solver_arguments"}:
+        if not any(entries for name, by_alt in by_name.items() if name != "solver_arguments"
+                   for entries in by_alt.values()):
             continue  # nothing to fold
         plan, collisions = _v56_solver_arguments_plan(by_name, scenarios)
         for clash, clash_scenarios in collisions.items():
@@ -912,7 +913,7 @@ def _migrate_v56_fold_solver_settings_into_solver_arguments(db) -> None:
         if plan.unmet:
             unreproduced.append(f"  solve {solve} in {scenarios_text(sorted(plan.unmet))}")
         for alternative, merged in plan.writes.items():
-            value, vtype = to_database(Map(list(merged), list(merged.values())))
+            value, vtype = to_database(Map(list(merged), list(merged.values()), index_type=str))
             db.add_update_item("parameter_value", entity_class_name="solve", entity_byname=(solve,),
                                parameter_definition_name="solver_arguments", alternative_name=alternative,
                                value=value, type=vtype)

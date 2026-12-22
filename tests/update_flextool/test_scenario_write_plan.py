@@ -124,3 +124,27 @@ def test_v88_stages_keep_their_rolling_where_another_method_runs_the_design() ->
                                        ["A"], {"S1": ["A"], "S3": ["X", "A", "Z"]})
     assert design.writes == {} and design.unmet == {}
     assert stages.writes == {} and stages.unmet == {"S1": ("A", "single_solve")}
+
+
+def test_a_winning_null_hides_the_rows_below_it() -> None:
+    """A null value of the highest alternative is what the engine reads (the definition default), not a lower
+    alternative's value.  S_over = [lo, hi], S_lo = [lo] (v38 with its floor F first)."""
+    # v38: has_balance yes [lo], null [hi]: S_over has no balance → commodity in hi; S_lo balance in lo.
+    plan, _alone = _v38_node_type_plan({"lo": True, "hi": False}, {}, {"F": "commodity"},
+                                       {"S_over": ["F", "lo", "hi"], "S_lo": ["F", "lo"]})
+    assert plan.writes == {"lo": "balance", "hi": "commodity"} and plan.unmet == {}
+    # v38: node_type null [hi] (it would read the new default balance) over has_storage yes [lo]: storage in hi.
+    plan, _alone = _v38_node_type_plan({}, {"lo": True}, {"F": "commodity", "hi": None},
+                                       {"S_over": ["F", "lo", "hi"], "S_lo": ["F", "lo"]})
+    assert plan.writes == {"lo": "storage", "hi": "storage"} and plan.unmet == {}
+    # v50: period_timeset {ts} [lo]; ts step 3 [lo], null [hi]: S_lo 3 in lo, S_over no step: a null row in hi.
+    plan, _conflicts = _v50_stepduration_plan({"lo": {"ts"}}, {"ts": {"lo": 3.0, "hi": None}},
+                                              {"S_over": ["lo", "hi"], "S_lo": ["lo"]})
+    assert plan.writes == {"lo": 3.0, "hi": None} and plan.unmet == {}
+    # v56: solver_arguments null [hi] (no options) over highs_method simplex [lo]: S_over keeps the simplex choice.
+    plan, _collisions = _v56_solver_arguments_plan(
+        {"solver_arguments": {"hi": {}}, "highs_method": {"lo": {"solver": "simplex"}}},
+        {"S_over": ["lo", "hi"], "S_lo": ["lo"]})
+    assert plan.writes == {"lo": {"solver": "simplex"}, "hi": {"solver": "simplex"}} and plan.unmet == {}
+    # v36: a null coefficient [hi] reads 1.0 above 2.0 [lo].
+    assert _v36_one_overrides({"S_over": ["lo", "hi"]}, {"lo": 2.0, "hi": 1.0}, "hi")
