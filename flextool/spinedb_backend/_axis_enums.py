@@ -789,12 +789,16 @@ def build_scenario_axis_enums(db_url: str, scenario: str) -> tuple[dict[str, pl.
     sets both on its ``FlexDataProvider`` (``provider.axis_enums`` / ``provider.contract``); ``load_flextool`` and
     the cascade reader then cast every axis column to these Enums.
     """
+    from flextool.input_derivation._validators._value_types import validate_value_types
     from flextool.spinedb_backend import SpineDBBackend
     from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
     contract = load_axis_contract()
     with SpineDBBackend(db_url, scenario) as backend:
-        backend._db = StorageViewMapping(backend._db)
+        # As input_derivation.run: the value types first (a wrong type is its own input error, not a storage view
+        # one); the input derivation that follows gives the storage view's warnings, so they are not given here.
+        validate_value_types(backend._db)
+        backend._db = StorageViewMapping(backend._db, warn=False)
         enums = build_axis_enums(backend, contract)
     return enums, contract
 

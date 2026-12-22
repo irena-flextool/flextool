@@ -53,11 +53,13 @@ def _matches(item, kwargs: dict) -> bool:
 class StorageViewMapping:
     """A ``DatabaseMapping`` proxy that adds the storage view's node vocabulary (see the module docstring).
 
-    The view is built once from the wrapped mapping, with warning W-0313 for a storage without an active node; an
+    The view is built once from the wrapped mapping, with warning W-0313 for a storage without an active node (and the
+    other warnings of ``build_storage_view``) unless *warn* is false (a second reader of the same scenario); an
     input error raises :class:`FlexToolConfigError` from the constructor."""
 
-    def __init__(self, db) -> None:
+    def __init__(self, db, *, warn: bool = True) -> None:
         self._db = db
+        self._warn = warn
         self._entities: list[_Item] = []
         self._values: list[_Item] = []
         self._definitions: list[_Item] = []
@@ -133,7 +135,7 @@ class StorageViewMapping:
                 if db.find_entity_classes(name="group__storage") else [],
                 {pv["entity_byname"][0] for name in HOLDING_PARAMETERS for pv in values("group", name)
                  if pv["parsed_value"] is not None}),
-            warn=True)
+            warn=self._warn)
         # The internal entities of the built-in storages, with their own values.
         node_ids = {name: item["id"] for name, item in node_items.items()}
         for part in view.built_in.values():

@@ -874,8 +874,9 @@ warning once; tests switch it on per load with
 carry the `pl.Enum` dtype rather than `pl.Utf8`. The vocabulary is
 built by `spinedb_backend._axis_enums.build_scenario_axis_enums`
 (lexically sorted categories, so an Enum run builds the byte-identical
-LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`), attached at
-the `SpineDBBackend` and `SpineDbReader` emit boundaries, inherited by
+LP of the Utf8 run; rules in `flextool/schemas/AXIS_CONTRACT.md`; it reads
+the storages through the storage view, as the input derivation does), attached at
+the `SpineDbReader` emit boundary, inherited by
 every sub-solve provider, and propagated through the cascade by
 `_axis_enums.cast_flexdata_axes` / `cast_value_axes`. The guard is the
 LP parity of the two modes: the opt-in

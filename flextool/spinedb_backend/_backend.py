@@ -86,12 +86,9 @@ class SpineDBBackend:
             )
     """
 
-    # Class-level defaults so ``__new__`` paths (e.g.
-    # ``flextool.input_derivation.run`` bypasses ``__init__`` and attaches
-    # ``_db`` / ``_api`` manually) still expose the
-    # attributes the axis-enum cast code reads.  ``_scenario_name`` defaults to
-    # ``None`` (unfiltered backend); callers that *do* want a scenario
-    # filter should construct via ``__init__``.
+    # Class-level defaults so ``__new__`` paths (``flextool.input_derivation.run`` bypasses ``__init__`` and
+    # attaches ``_db`` / ``_api`` itself) still have every attribute.  ``_scenario_name`` defaults to ``None``
+    # (unfiltered backend); callers that want a scenario filter construct via ``__init__``.
     _scenario_name: str | None = None
     _db_url: str = ""
     # Lazy cache for parameter_value rows, keyed by

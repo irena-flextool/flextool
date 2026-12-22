@@ -234,7 +234,7 @@ def migrate_database(
 
 
 def _current_version_ro(path, up_to: int | None) -> int | None:
-    """The data version of *path* when it has nothing to migrate or refresh (read read-only), else ``None``.
+    """The data version of *path* when it has nothing to migrate (read read-only), else ``None``.
 
     Nothing to do means: the current data version (and not below *up_to*), no list default stored as text that
     :func:`~flextool.update_flextool.list_default_repair.repair_list_defaults` repairs (checked first: the later
@@ -285,7 +285,7 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
         last_completed_version = int(version)
         while next_version <= new_version:
             if cancel_check is not None and cancel_check():
-                raise MigrationCancelled()
+                raise MigrationCancelled("Migration cancelled")
             if progress_callback is not None:
                 progress_callback(last_completed_version, new_version, next_version)
             _apply_step(db, next_version)

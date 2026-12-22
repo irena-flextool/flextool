@@ -562,10 +562,9 @@ class FlexToolMigrationError(RuntimeError):
 class MigrationCancelled(RuntimeError):
     """Raised when :func:`migrate_database` is interrupted via its ``cancel_check`` callback.  Cancellation is
     checked at the top of each step, never inside a commit, so an in-flight step always finishes before the
-    exception is raised; the migration's copy then restores the file (``migration_backup.restored_on_failure``)."""
-
-    def __init__(self) -> None:
-        super().__init__("Migration cancelled")
+    exception is raised.  With ``backup`` (a local file) the migration's copy then restores the file
+    (``migration_backup.restored_on_failure``); a caller that migrates without it restores or removes the file
+    itself."""
 
 
 # Behaviour changes recorded on every database migrated from below v77; a

@@ -10,7 +10,7 @@ canonical FlexTool axis vocabularies for the `pl.Enum` dtype activation:
 
 The contract is consumed by `flextool/spinedb_backend/_axis_enums.py`
 at runtime to build the per-axis `pl.Enum` dtypes
-that the Backend and the cascade cast against.
+that the `SpineDbReader` and the cascade cast against.
 
 ## Vocabulary rules
 
