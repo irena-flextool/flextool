@@ -46,6 +46,14 @@ def _tell_ft2_file(parent: tk.Misc, filename: str) -> None:
     )
 
 
+def _tell_old_export(parent: tk.Misc, filename: str) -> None:
+    """A workbook of the old-format export chosen for copy or reference: FlexTool cannot read it back."""
+    from flextool.process_inputs import old_export_message
+
+    message_box.tell(parent, "FlexTool cannot read this Excel file", old_export_message(filename), kind="warning",
+                     docs=_DOCS_SOURCES)
+
+
 def _tell_unknown_excel(parent: tk.Misc, filename: str) -> None:
     """#66: an Excel file that detect_excel_format cannot place (it does not open, or has no FlexTool version)."""
     message_box.tell(
@@ -469,6 +477,9 @@ class AddDialog(tk.Toplevel):
                 if info.format == ExcelFormat.UNKNOWN:
                     _tell_unknown_excel(self, fp.name)
                     continue
+                if info.format == ExcelFormat.OLD_EXPORT:
+                    _tell_old_export(self, fp.name)
+                    continue
 
                 # For older files, ask how to handle migration before copying
                 if needs_migration:
@@ -597,6 +608,9 @@ class AddDialog(tk.Toplevel):
                     continue
                 if info.format == ExcelFormat.UNKNOWN:
                     _tell_unknown_excel(self, fp.name)
+                    continue
+                if info.format == ExcelFormat.OLD_EXPORT:
+                    _tell_old_export(self, fp.name)
                     continue
                 needs_migration = (
                     info.format == ExcelFormat.SPECIFICATION

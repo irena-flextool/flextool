@@ -17,6 +17,7 @@ pipeline for the command line and Spine Toolbox (``flextool-read-tabular-input``
 - A FlexTool 3.x specification workbook (and a folder of its CSV files) imports into the v25 base, then migrates.
 - A FlexTool 2.x ``.xlsm``: its importer initialises the database from its own frozen import template and
   migrates the result itself (no template here, so the importer knows the file is its own).
+- A workbook of the old-format export (removed) is refused: no FlexTool reads that layout back.
 
 An import builds a database of its own, so its migrations keep no pre-migration copy (``keep_copy=False``).
 """
@@ -42,6 +43,10 @@ class UnknownWorkbook(ValueError):
 class WorkbookVersionError(UnknownWorkbook):
     """A FlexTool workbook whose data version cannot be read, or is newer than this FlexTool's: it is not imported
     (its parameter names cannot be known)."""
+
+
+class OldExportWorkbook(UnknownWorkbook):
+    """A workbook the old-format export wrote: FlexTool cannot read it back (:func:`old_export_message`)."""
 
 
 class FrozenTarget(RuntimeError):
@@ -102,9 +107,11 @@ def specification_plan() -> WorkbookImportPlan:
 
 def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) -> WorkbookImportPlan:
     """The import plan of the workbook *path* (*info*: its format when already detected).  Raises
-    :class:`UnknownWorkbook` for a file that is none of FlexTool's workbook formats, and its subclass
+    :class:`UnknownWorkbook` for a file that is none of FlexTool's workbook formats, its subclass
+    :class:`OldExportWorkbook` for a workbook of the old-format export, and its subclass
     :class:`WorkbookVersionError` for a FlexTool workbook whose data version cannot be read or is newer than this
     FlexTool's (the rule of :mod:`flextool.update_flextool.data_version`)."""
+    from flextool.process_inputs import old_export_message
     from flextool.update_flextool.data_version import newer_version_message
 
     info = info if info is not None else detect_excel_format(path)
@@ -122,6 +129,8 @@ def plan_workbook_import(path: Path | str, info: ExcelFormatInfo | None = None) 
             return WorkbookImportPlan(info, CURRENT_TEMPLATE, None, _SELF_DESCRIBING, False, known)
         pre = info.version if info.version > 25 else None
         return WorkbookImportPlan(info, V25_TEMPLATE, pre, _SELF_DESCRIBING, True)
+    if info.format == ExcelFormat.OLD_EXPORT:
+        raise OldExportWorkbook(old_export_message(Path(path).name))
     if info.format == ExcelFormat.SPECIFICATION:
         return specification_plan()
     if info.format == ExcelFormat.OLD_V2:
@@ -159,7 +168,7 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     built.  The database's metadata is the new one's (its behaviour-change markers describe the data it now holds).
     A workbook of no format FlexTool recognises is read as a FlexTool 3.x specification workbook (what this command
     always read; such a workbook may lack its ``version`` sheet).  A FlexTool workbook whose data version cannot be
-    read or is newer than this FlexTool's is refused.  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
+    read or is newer than this FlexTool's is refused, and so is a workbook of the old-format export.  Raises ``RuntimeError`` naming the step that failed (a :class:`FrozenTarget` for a frozen target)."""
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
@@ -171,7 +180,7 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     else:
         try:
             plan = plan_workbook_import(source)
-        except WorkbookVersionError as exc:
+        except (WorkbookVersionError, OldExportWorkbook) as exc:
             raise RuntimeError(f"{exc} {target.name} was not changed.") from None
         except UnknownWorkbook:
             print(f"{Path(source).name} is not a workbook FlexTool recognises by its version sheet: reading it as a "

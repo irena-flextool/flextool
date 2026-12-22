@@ -19,6 +19,7 @@ __all__ = [
     'MIN_SUPPORTED_SPECIFICATION_VERSION',
     'read_specification_changelog_version',
     'unsupported_specification_message',
+    'old_export_message',
 ]
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ class ExcelFormat(Enum):
     SELF_DESCRIBING = "self_describing"   # New format — metadata embedded in sheets
     SPECIFICATION = "specification"       # FlexTool 3.x — needs import_excel_input.json
     OLD_V2 = "old_v2"                     # FlexTool 2.x .xlsm — completely different layout
+    OLD_EXPORT = "old_export"             # Written by the old-format export (removed): cannot be read back
     UNKNOWN = "unknown"
 
 
@@ -97,9 +99,13 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
 
     Detection logic:
 
-    * **SELF_DESCRIBING** — ``version`` sheet, cell A1 starts with
-      ``"Generated from FlexTool sqlite version"``.  The version number
-      is parsed from that same cell.
+    * **OLD_EXPORT** — ``version`` sheet, cell A1 starts with
+      ``"Generated from FlexTool sqlite version"``: the version sheet the
+      old-format export wrote.  FlexTool cannot read that layout back
+      (:func:`old_export_message`); the version number is parsed from that
+      same cell.
+    * **SELF_DESCRIBING** — ``navigate`` sheet with the FlexTool version
+      label (the self-describing export); the version is the next cell.
     * **SPECIFICATION** — ``version`` sheet, row 3 contains column
       headers ``Version number, Date, Author, Description``
       (FlexTool 3.x format that needs ``import_excel_input.json``).
@@ -124,18 +130,14 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
             ws = wb[sheet_names_lower["version"]]
             rows = list(ws.iter_rows(max_row=4, values_only=True))
 
-            # New self-describing: first cell starts with
-            # "Generated from FlexTool sqlite version: <N>"
+            # The old-format export: first cell "Generated from FlexTool sqlite version: <N>"
             if rows and rows[0] and rows[0][0]:
                 first_cell = str(rows[0][0]).strip()
                 if first_cell.lower().startswith("generated from flextool sqlite"):
                     m = re.search(r"version:\s*(\S+)", first_cell)
                     version = _whole_number(m.group(1)) if m else None
-                    logger.info(
-                        "Detected SELF_DESCRIBING format (version %s): %s",
-                        version, file_path.name,
-                    )
-                    return ExcelFormatInfo(ExcelFormat.SELF_DESCRIBING, version, _workbook_extensions(wb, version))
+                    logger.info("Detected OLD_EXPORT format (version %s): %s", version, file_path.name)
+                    return ExcelFormatInfo(ExcelFormat.OLD_EXPORT, version)
 
             # Old 3.x: row 2 (0-indexed) has "Version number", "Date", …
             if len(rows) >= 3 and rows[2]:
@@ -222,6 +224,17 @@ def read_specification_changelog_version(file_path) -> int | None:
             value = int(m.group(1))
             best = value if best is None else max(best, value)
     return best
+
+
+def old_export_message(file_name: str) -> str:
+    """User-facing message for a workbook the old-format export wrote (its ``version`` sheet starts with "Generated
+    from FlexTool sqlite version"): no FlexTool reads that layout back."""
+    return (
+        f"'{file_name}' was written by the old-format Excel export of an earlier FlexTool (its version sheet starts "
+        "with 'Generated from FlexTool sqlite version'). FlexTool cannot read that layout back. Export the workbook "
+        "again from the database it was made from, with this FlexTool (the window's export or "
+        "cmd_export_to_tabular), and use the new workbook."
+    )
 
 
 def unsupported_specification_message(version: int | None) -> str:

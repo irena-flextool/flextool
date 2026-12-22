@@ -272,6 +272,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
 - A settings database (`output_info.sqlite`, `output_settings.sqlite`, `comparison_settings.sqlite`) given as a
   `sqlite:///` URL whose folder name has a `#` (a project folder `G #2`) is created there when missing (before, the
   path was cut at the `#` and nothing was created).
+- A workbook written by the old-format Excel export of an earlier FlexTool (its `version` sheet starts with
+  "Generated from FlexTool sqlite version") is refused with a message: export it again from its database with this
+  FlexTool.  Before, it was taken for a self-describing workbook and the import wrote no values and succeeded.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

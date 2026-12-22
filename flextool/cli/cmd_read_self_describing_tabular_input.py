@@ -1,11 +1,12 @@
 """CLI entry point for importing a self-describing FlexTool Excel file to a Spine DB.
 
-Exits with an error (status 1) and a message when a sheet cannot be recognised (nothing is written) or when the
-database refuses any of the workbook's items (everything else is written; the message lists the refused items).
+Exits with an error (status 1) and a message when the workbook was written by the old-format export or a sheet
+cannot be recognised (nothing is written in either case), or when the database refuses any of the workbook's items (everything else is written; the message lists the refused items).
 """
 
 import argparse
 import sys
+from pathlib import Path
 
 from flextool.process_inputs.read_self_describing_excel import (
     UnrecognisedSheets,
@@ -13,7 +14,7 @@ from flextool.process_inputs.read_self_describing_excel import (
     read_self_describing_excel,
 )
 from flextool.process_inputs.write_to_input_db import IncompleteImport
-from flextool.process_inputs import detect_excel_format
+from flextool.process_inputs import ExcelFormat, detect_excel_format, old_export_message
 from flextool.process_inputs.write_self_describing_to_db import (
     restore_behaviour_markers,
     settle_workbook_extensions,
@@ -57,6 +58,9 @@ def main() -> None:
     args = parser.parse_args()
 
     print(f"Reading Excel: {args.xlsx_path}")
+    info = detect_excel_format(args.xlsx_path)
+    if info.format == ExcelFormat.OLD_EXPORT:
+        sys.exit(old_export_message(Path(args.xlsx_path).name))
     try:
         sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
     except UnrecognisedSheets as exc:
@@ -67,7 +71,7 @@ def main() -> None:
     print(f"Parsed {len(sheets)} sheets: {total_records} records, {total_links} links")
 
     # The database gets the extensions the workbook lists or holds values of (a new target: only those).
-    settle_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions,
+    settle_workbook_extensions(args.target_db_url, sheets, info.extensions,
                                new_target=args.new_target)
     print(f"Writing to database: {args.target_db_url}")
     incomplete = None
