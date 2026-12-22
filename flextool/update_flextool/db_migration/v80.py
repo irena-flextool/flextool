@@ -2,6 +2,7 @@
 from spinedb_api import from_database, to_database
 
 from flextool.update_flextool.db_migration.common import (
+    _append_list_members,
     _attach_list_defaults,
     _commit_step,
     _detach_list_defaults,
@@ -208,11 +209,7 @@ def _v80_piecewise_linear(db) -> None:
     if not db.get_item("entity_class", name="unit"):
         return
     if db.get_item("parameter_value_list", name="conversion_methods"):
-        items = db.get_items("list_value", parameter_value_list_name="conversion_methods")
-        if "piecewise_linear" not in {x["parsed_value"] for x in items}:
-            val, typ = to_database("piecewise_linear")
-            db.add_list_value(parameter_value_list_name="conversion_methods", value=val, type=typ,
-                              index=max((x["index"] for x in items), default=-1) + 1)
+        _append_list_members(db, "conversion_methods", ("piecewise_linear",))
     fields = {"parameter_type_list": ("1d_map", "2d_map"), "parameter_group_name": "basics",
               "description": V80_PIECEWISE_LINEAR_EFFICIENCY_DESCRIPTION}
     pdef = _pdef_or_none(db, "unit", "piecewise_linear_efficiency")

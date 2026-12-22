@@ -9,9 +9,9 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
+    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
-from flextool.update_flextool.db_migration.v79 import _v79_numbers
 from flextool.update_flextool.db_migration.v81 import (
     _V81_CAPACITY,
     _V81_GROUPS,
@@ -316,7 +316,7 @@ def _v82_automatic_replacement_marker(db) -> None:
         priced: set[str] = {e for e, _v in values("payback_time")}
         for name in ("invest_cost", "discount_rate", "lifetime_technical"):
             priced |= {e for e, v in values(name) if isinstance(v, Map)}
-        priced |= {e for e, v in values("net_salvage_value") if any(x != 0.0 for x in _v79_numbers(v))}
+        priced |= {e for e, v in values("net_salvage_value") if any(x != 0.0 for x in numeric_leaves(v))}
         for e in with_life:
             own = invest.get(e, set())
             if (own - no_invest and e in priced) or own - no_retire:

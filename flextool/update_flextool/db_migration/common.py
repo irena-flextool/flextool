@@ -590,6 +590,22 @@ def _pdef_or_none(db, entity_class_name: str, name: str):
         return None
 
 
+def numeric_leaves(value) -> list[float]:
+    """Every number of a parsed value: a constant, or the leaves of a map / time series, recursively; ``[]`` for
+    text, a boolean or no value."""
+    if value is None or isinstance(value, (str, bool)):
+        return []
+    if isinstance(value, (int, float)):
+        return [float(value)]
+    values = getattr(value, "values", None)
+    if values is None:
+        return []
+    out: list[float] = []
+    for v in values:
+        out.extend(numeric_leaves(v))
+    return out
+
+
 def _append_list_members(db, name: str, members) -> None:
     """Append the *members* missing (by parsed value) from the existing value list *name*, in the given order, at
     1 + the largest stored index.  A stored member is never reordered or rewritten; a member of an extension the

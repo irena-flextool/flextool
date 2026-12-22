@@ -9,6 +9,7 @@ from flextool.update_flextool.db_migration.common import (
     _remove_items_bounded,
     _rename_or_drop_parameter_definition,
     add_value_list_manual,
+    numeric_leaves,
 )
 
 
@@ -558,22 +559,6 @@ _V70_CONNECTION_DELAY_DESCRIPTION = (
 )
 
 
-def _numeric_elements(parsed) -> list[float]:
-    """Numeric elements of a parsed value (float, or Map / TimeSeries
-    values, recursively); ``[]`` for non-numeric values."""
-    if parsed is None or isinstance(parsed, (str, bool)):
-        return []
-    if isinstance(parsed, (int, float)):
-        return [float(parsed)]
-    values = getattr(parsed, "values", None)
-    if values is None:
-        return []
-    out: list[float] = []
-    for v in values:
-        out.extend(_numeric_elements(v))
-    return out
-
-
 def _migrate_v70_capacity_coefficient_descriptions(db) -> None:
     """Capacity coefficients, input shares and the per-unit minimum load
     (v69 -> v70; the "input-share step").
@@ -654,7 +639,7 @@ def _migrate_v70_capacity_coefficient_descriptions(db) -> None:
             parameter_definition_name="capacity_min_coeff"))
         out_of_range = [pv for pv in out_vals
                         if any(v < 0.0 or v > 1.0 for v in
-                               _numeric_elements(pv["parsed_value"]))]
+                               numeric_leaves(pv["parsed_value"]))]
         leftovers = []
         if pre_step:
             cmax = {(tuple(pv["entity_byname"]), pv["alternative_name"]):
@@ -760,7 +745,7 @@ def _print_v70_min_load_notices(db, remaining) -> None:
             ent["entity_byname"][1])
     by_unit: dict[str, list[float]] = {}
     for pv in remaining:
-        vals = _numeric_elements(pv["parsed_value"])
+        vals = numeric_leaves(pv["parsed_value"])
         if vals:
             by_unit.setdefault(pv["entity_byname"][0], []).extend(vals)
     lowered = sorted(u for u, v in by_unit.items() if max(v) < 1.0)

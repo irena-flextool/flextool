@@ -12,9 +12,10 @@ from flextool.update_flextool.db_migration.common import (
     _ensure_parameter_group,
     _pdef_or_none,
     _remove_items_bounded,
+    numeric_leaves,
 )
 from flextool.update_flextool.db_migration.v77 import _v77_set_marker
-from flextool.update_flextool.db_migration.v79 import _v79_numbers, V79_NODE_UNIT_OF_MEASURE_DESCRIPTION
+from flextool.update_flextool.db_migration.v79 import V79_NODE_UNIT_OF_MEASURE_DESCRIPTION
 
 
 # ─── v81: technical lifetime and payback time, net salvage value, no_reinvestment ───
@@ -322,7 +323,7 @@ def _v81_annuity_marker(db) -> None:
             if from_database(pv["value"], pv["type"]) in ("reinvest_choice", "no_reinvestment")}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="invest_cost"):
             name = pv["entity_byname"][0]
-            if name in bounded and any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"]))):
+            if name in bounded and any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"]))):
                 entities.add(name)
     if entities:
         _v77_set_marker(db, "annuity_over_payback_time", json.dumps({"since": 81, "entities": sorted(entities)}))
@@ -364,7 +365,7 @@ def _v81_fixed_cost_marker(db) -> None:
             if from_database(pv["value"], pv["type"]) not in no_invest}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="fixed_cost"):
             name = pv["entity_byname"][0]
-            if name in investing and len(set(_v79_numbers(from_database(pv["value"], pv["type"])))) > 1:
+            if name in investing and len(set(numeric_leaves(from_database(pv["value"], pv["type"])))) > 1:
                 entities.add(name)
     if entities:
         _v77_set_marker(db, "fixed_cost_per_operating_period", json.dumps({"since": 81, "entities": sorted(entities)}))
@@ -392,12 +393,12 @@ def _v81_annuity_timing_marker(db) -> None:
         rates: dict[str, list[float]] = {}
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="discount_rate"):
             rates.setdefault(pv["entity_byname"][0], []).extend(
-                _v79_numbers(from_database(pv["value"], pv["type"])))
+                numeric_leaves(from_database(pv["value"], pv["type"])))
         for param, excluded in (("invest_cost", no_invest), ("net_salvage_value", no_retire)):
             for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name=param):
                 name = pv["entity_byname"][0]
                 if (methods.get(name, set()) - excluded
-                        and any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"])))
+                        and any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"])))
                         and not (rates.get(name) and all(v == 0.0 for v in rates[name]))):
                     entities.add(name)
     if entities:
@@ -428,7 +429,7 @@ def _v81_net_salvage_marker(db) -> None:
         for pv in db.find_parameter_values(entity_class_name=cls, parameter_definition_name="net_salvage_value"):
             name = pv["entity_byname"][0]
             own = methods.get(name, set())
-            if (any(v != 0.0 for v in _v79_numbers(from_database(pv["value"], pv["type"])))
+            if (any(v != 0.0 for v in numeric_leaves(from_database(pv["value"], pv["type"])))
                     and (own - no_retire or (name in bounded and own - no_invest))):
                 entities.add(name)
     if entities:
