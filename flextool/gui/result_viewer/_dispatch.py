@@ -66,6 +66,8 @@ class DispatchMixin:
         every available dispatch node that belongs to no displayed
         nodeGroup.
         """
+        # What was shown last (a nodeGroup, or a node under one): selected again when this tree has it.
+        keep = self._last_dispatch_target()
         # Clear existing tree and entry map
         for item in self._plot_tree.get_children():
             self._plot_tree.delete(item)
@@ -123,6 +125,7 @@ class DispatchMixin:
         )
 
         first_iid: str | None = None
+        kept_iid: str | None = None
         for parent_idx, (parent_label, child_nodes) in enumerate(tree):
             parent_iid = f"{_DISPATCH_GROUP_PREFIX}{parent_label}"
             self._plot_tree.insert(
@@ -141,12 +144,33 @@ class DispatchMixin:
                 self._plot_tree.insert(
                     parent_iid, "end", iid=child_iid, text=node,
                 )
+                if keep == (parent_label, node):
+                    kept_iid = child_iid
+            if keep == (parent_label, None):
+                kept_iid = parent_iid
 
-        # Select first item (a nodeGroup parent — or the "Ungrouped nodes"
-        # parent when no nodeGroups are flagged).
-        if first_iid is not None:
-            self._plot_tree.selection_set(first_iid)
-            self._plot_tree.see(first_iid)
+        # Select what was shown last when this scenario has it, else the first item (a nodeGroup parent — or the
+        # "Ungrouped nodes" parent when no nodeGroups are flagged).
+        selected = kept_iid or first_iid
+        if selected is not None:
+            self._plot_tree.selection_set(selected)
+            self._plot_tree.see(selected)
+
+    def _last_dispatch_target(self) -> tuple[str, str | None] | None:
+        """``(nodeGroup label, node or None)`` of the dispatch item rendered last while it is still in the tree
+        (a node's iid is positional, so the pair finds it again in another scenario's tree); ``None`` otherwise."""
+        iid = self._last_dispatch_iid
+        if not iid or not self._plot_tree.exists(iid):
+            return None
+        if iid.startswith(_DISPATCH_NODE_PREFIX):
+            node = self._dispatch_node_iids.get(iid)
+            parent = self._plot_tree.parent(iid)
+            if node is None or not parent.startswith(_DISPATCH_GROUP_PREFIX):
+                return None
+            return parent[len(_DISPATCH_GROUP_PREFIX):], node
+        if iid.startswith(_DISPATCH_GROUP_PREFIX):
+            return iid[len(_DISPATCH_GROUP_PREFIX):], None
+        return None
 
     def _load_dispatch_data(self, scenario: str) -> bool:
         """Load dispatch data for a scenario. Returns True if successful."""
@@ -222,6 +246,7 @@ class DispatchMixin:
         "Ungrouped nodes" parent is a pure container with no plot of its
         own, so selecting it shows a hint.
         """
+        self._supersede_render()
         # One page unless the ramp frequency view pages its periods (it starts from the page shown).
         page = self._file_index
         self._file_count = 1
@@ -442,13 +467,35 @@ class DispatchMixin:
             self._dispatch_ylims.clear()
             self._dispatch_order_settings_mtime = mtime
 
+    def _stable_dispatch_axes(self, scenario: str, key: str, df: pd.DataFrame, inflow, timeline) -> tuple:
+        """``(df with the stable columns, ylim)`` of the dispatch plot *key* (a nodeGroup, or a node's
+        ``dispatchnode_`` key) of *scenario* over *timeline*.
+
+        The y-range is the scenario's own, widened over the Start / Duration windows shown of it so far (the axis
+        stays put while paging), with a 5 % margin; another scenario starts its own.  The columns are the union over
+        every render of *key*, in first-seen order (a column missing here is zero), so the legend and the stacking
+        stay the same across scenarios."""
+        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
+
+        ymin, ymax = _compute_ylim(df, timeline, inflow)
+        if (scenario, key) in self._dispatch_ylims:
+            old_min, old_max = self._dispatch_ylims[(scenario, key)]
+            ymin, ymax = min(old_min, ymin), max(old_max, ymax)
+        self._dispatch_ylims[(scenario, key)] = (ymin, ymax)
+        columns = self._dispatch_columns.setdefault(key, [])
+        columns += [c for c in df.columns if c not in columns]
+        for col in columns:
+            if col not in df.columns:
+                df[col] = 0.0
+        margin = (ymax - ymin) * 0.05
+        return df[columns], (ymin - margin, ymax + margin)
+
     def _display_node_dispatch(self, scenario: str, node: str) -> None:
         """Render and display an individual node dispatch plot."""
         self._maybe_invalidate_dispatch_order_on_settings_change()
         from flextool.plot_outputs.color_template import (
             resolve_dispatch_colors_and_order,
         )
-        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
 
         if not self._load_dispatch_data(scenario):
             self._plot_canvas.show_message(
@@ -491,31 +538,8 @@ class DispatchMixin:
         duration = self._duration_var.get()
         timeline = (start, start + duration)
 
-        # Accumulate ylims + column order across scenarios for this node.
         node_key = f"{_DISPATCH_NODE_PREFIX}{node}"
-        ymin, ymax = _compute_ylim(df_node, timeline, inflow)
-        if node_key in self._dispatch_ylims:
-            old_min, old_max = self._dispatch_ylims[node_key]
-            self._dispatch_ylims[node_key] = (
-                min(old_min, ymin), max(old_max, ymax),
-            )
-            for col in df_node.columns:
-                if col not in self._dispatch_columns[node_key]:
-                    self._dispatch_columns[node_key].append(col)
-        else:
-            self._dispatch_ylims[node_key] = (ymin, ymax)
-            self._dispatch_columns[node_key] = list(df_node.columns)
-
-        acc_min, acc_max = self._dispatch_ylims[node_key]
-        margin = (acc_max - acc_min) * 0.05
-        ylim = (acc_min - margin, acc_max + margin)
-
-        for col in self._dispatch_columns[node_key]:
-            if col not in df_node.columns:
-                df_node[col] = 0.0
-        df_node = df_node[
-            [c for c in self._dispatch_columns[node_key] if c in df_node.columns]
-        ]
+        df_node, ylim = self._stable_dispatch_axes(scenario, node_key, df_node, inflow, timeline)
 
         break_times = self._load_break_times(scenario)
 
@@ -545,8 +569,6 @@ class DispatchMixin:
 
     def _display_dispatch(self, scenario: str, node_group: str) -> None:
         """Render and display a dispatch plot for a nodeGroup."""
-        from flextool.scenario_comparison.dispatch_plots import _compute_ylim
-
         self._maybe_invalidate_dispatch_order_on_settings_change()
         if not self._load_dispatch_data(scenario):
             self._plot_canvas.show_message(f"Could not load dispatch data for {scenario}")
@@ -595,38 +617,10 @@ class DispatchMixin:
         duration = self._duration_var.get()
         timeline = (start, start + duration)
 
-        # Accumulate ylims and column order across scenarios for this nodeGroup
-        ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
-        if node_group in self._dispatch_ylims:
-            old_min, old_max = self._dispatch_ylims[node_group]
-            self._dispatch_ylims[node_group] = (min(old_min, ymin), max(old_max, ymax))
-            # Add new columns preserving existing order
-            for col in df_dispatch.columns:
-                if col not in self._dispatch_columns[node_group]:
-                    self._dispatch_columns[node_group].append(col)
-        else:
-            self._dispatch_ylims[node_group] = (ymin, ymax)
-            self._dispatch_columns[node_group] = list(df_dispatch.columns)
-
-        # Apply accumulated ylim with margin
-        acc_min, acc_max = self._dispatch_ylims[node_group]
-        margin = (acc_max - acc_min) * 0.05
-        ylim = (acc_min - margin, acc_max + margin)
-
-        # Ensure consistent column order across scenarios
-        for col in self._dispatch_columns[node_group]:
-            if col not in df_dispatch.columns:
-                df_dispatch[col] = 0.0
-        df_dispatch = df_dispatch[[c for c in self._dispatch_columns[node_group] if c in df_dispatch.columns]]
-
-        # Scale the y-axis to THIS scenario's own dispatch, mirroring the
-        # per-node path (_display_node_dispatch).  We deliberately do NOT merge
-        # the cross-scenario comparison-metadata ylim here: unioning ylims
-        # across scenarios of very different magnitude (e.g. a represented-
-        # period solve vs an 8760 h trade-only snapshot ~1000x larger) forces
-        # the smaller scenario onto the larger one's axis and squashes its
-        # flows into a flat line at the bottom.  Per-scenario scaling keeps
-        # every nodeGroup dispatch plot readable.
+        # The y-axis is THIS scenario's own (_stable_dispatch_axes): unioning it across scenarios of very
+        # different magnitude (e.g. a represented-period solve vs an 8760 h trade-only snapshot ~1000x larger)
+        # would force the smaller scenario onto the larger one's axis and squash its flows into a flat line.
+        df_dispatch, ylim = self._stable_dispatch_axes(scenario, node_group, df_dispatch, inflow, timeline)
 
         # Load break times
         break_times = self._load_break_times(scenario)

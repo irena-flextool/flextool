@@ -901,10 +901,7 @@ class AddDialog(tk.Toplevel):
                         # closed before the database existed).
                         main_window._refresh_input_sources()
                         main_window._autocheck_new_sources(old_sources)
-                    try:
-                        main_window.after(0, _show_new_source)
-                    except Exception:
-                        pass  # Main window may be gone
+                    main_window.post_to_main(_show_new_source)   # a worker thread never touches Tk
 
             threading.Thread(target=_worker, daemon=True).start()
 

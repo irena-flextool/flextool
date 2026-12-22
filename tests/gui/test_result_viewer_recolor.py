@@ -121,13 +121,11 @@ class _RecolorViewer(ResultViewer):
         scen, entry, variant = self._replot_target
         self._display_from_parquet(scen, entry, variant)
 
-    # With the synchronous executor everything runs on the main thread, so
-    # after(0, cb) fires the callback inline exactly as Tk eventually would.
-    def after(self, ms, func=None, *args):
-        if func is None:
-            return None
-        func(*args)
-        return None
+    # With the synchronous executor everything runs on the main thread, so the
+    # post to the main thread runs the callback inline exactly as the main
+    # window's queue eventually would.
+    def _post_to_main(self, fn, *args):
+        fn(*args)
 
     # Real PlotConfig from our in-memory config dict.
     def _load_plot_config(self, result_key, sub_config):
@@ -433,6 +431,7 @@ def test_display_dispatch_iid_records_last_iid():
         _display_node_dispatch=lambda scen, node: rendered.append(("node", node)),
         _plot_canvas=types.SimpleNamespace(show_message=lambda m: None),
         _offer_dispatch_views=lambda scen, kind, entity: "Dispatch",
+        _supersede_render=lambda: None,
         _file_index=0,
         _file_count=1,
         _update_file_nav=lambda: None,
@@ -477,6 +476,7 @@ def test_trigger_replot_dispatch_falls_back_to_last_iid_when_no_selection():
             _last_dispatch_iid=last,
             _plot_canvas=types.SimpleNamespace(show_message=lambda m: None),
             _display_dispatch_iid=lambda scen, iid: calls.append((scen, iid)),
+            _supersede_render=lambda: None,
         )
 
     # Empty selection → falls back to the last rendered dispatch iid.

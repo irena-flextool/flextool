@@ -14,7 +14,7 @@ from flextool import project_paths
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
-from flextool.gui.result_viewer._helpers import _scenario_unit_context, logger
+from flextool.gui.result_viewer._helpers import _scenario_unit_context, logger, merge_order
 
 
 class ComparisonMixin:
@@ -288,8 +288,13 @@ class ComparisonMixin:
         return "break"
 
     def _on_comp_tree_reordered(self, new_order: list[str]) -> None:
-        """Persist a new tree order and refresh comparison figures."""
-        self._settings.executed_scenario_order = self._folder_keys(list(new_order))
+        """Persist a new tree order (the rows shown take their new places; a folder not shown keeps its place,
+        ``merge_order``) and refresh comparison figures."""
+        saved = self._key_folders(list(self._settings.executed_scenario_order))
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        existing = {f for f in saved if (parquet_dir / f).is_dir()} | set(new_order)
+        merged = merge_order(saved, list(new_order), existing)
+        self._settings.executed_scenario_order = self._folder_keys(merged)
         self._schedule_settings_save()
         # Re-render so the figures reflect the new order. The comparison
         # combine itself doesn't need to re-run (data is unchanged); the

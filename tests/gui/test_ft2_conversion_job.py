@@ -71,7 +71,7 @@ def test_converted_database_is_moved_into_input_sources(tmp_path: Path, monkeypa
     scheduled: list = []
     main_window = SimpleNamespace(
         _open_or_raise_execution_window=lambda: None, execution_window=None,
-        after=lambda _ms, fn: scheduled.append(fn),
+        post_to_main=lambda fn, *args: scheduled.append(fn),
     )
     manager = _Manager()
     host = SimpleNamespace(

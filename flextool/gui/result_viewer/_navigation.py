@@ -17,6 +17,7 @@ class NavigationMixin:
 
     def _on_mode_changed(self) -> None:
         """Handle mode radio button change."""
+        self._supersede_render()
         mode = self._mode.get()
         self._viewer_settings.last_mode = mode
         if mode == "dispatch":

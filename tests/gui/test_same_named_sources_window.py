@@ -161,7 +161,7 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     main.project_settings.comp_plots_scenarios = ["1|base", "2|base"]
     viewer._mode.set("comparison")
     viewer._on_mode_changed()
-    viewer._on_close()
+    viewer.close()
     assert main.project_settings.comp_plots_scenarios == ["1|base", "2|base"]
 
     # The post-batch comparison's record (on the Tk thread): the folders' keys and the workbook it wrote.

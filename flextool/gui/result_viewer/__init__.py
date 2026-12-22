@@ -208,8 +208,10 @@ class ResultViewer(
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
         self._dispatch_data_tag: str = ""  # in-data scenario tag (may differ from folder)
-        self._dispatch_ylims: dict[str, tuple[float, float]] = {}  # accumulated per-nodeGroup
-        self._dispatch_columns: dict[str, list[str]] = {}  # accumulated column order
+        # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
+        # (_stable_dispatch_axes).
+        self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
+        self._dispatch_columns: dict[str, list[str]] = {}
         # mtime (ns) of the plot-settings file the frozen dispatch order was
         # derived from; when the file changes (dialog save / live edit) the
         # accumulated order is stale and must be dropped so the next render
@@ -353,10 +355,17 @@ class ResultViewer(
         # Use bind_all so these work even when child widgets (Treeview,
         # Listbox) have focus — they consume Prior/Next for scrolling
         # before Toplevel bindings fire (especially on Windows).
-        self.bind_all("<Prior>", self._on_prev_file_event)
-        self.bind_all("<Next>", self._on_next_file_event)
-        self.bind_all("<Left>", self._on_prev_file_event)
-        self.bind_all("<Right>", self._on_next_file_event)
+        # Their commands outlive the window, so they are released when it is destroyed (_release_tk_hooks).
+        self._global_bindings: list[tuple[str, str]] = [
+            (seq, self.bind_all(seq, handler))
+            for seq, handler in (
+                ("<Prior>", self._on_prev_file_event),
+                ("<Next>", self._on_next_file_event),
+                ("<Left>", self._on_prev_file_event),
+                ("<Right>", self._on_next_file_event),
+            )
+        ]
+        self.bind("<Destroy>", self._release_tk_hooks, add="+")
 
         # Panel focus shortcuts: s = Scenarios, p = Plots
         # Bind on specific widgets so Treeview type-ahead doesn't consume them
@@ -368,7 +377,7 @@ class ResultViewer(
         self.bind("<Key-p>", self._on_focus_plots_event)
 
         # ── Window close ─────────────────────────────────────────────
-        self.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.protocol("WM_DELETE_WINDOW", self.close)
 
         # ── Restore saved sash positions after layout is ready ───────
         self.after(50, self._restore_sash_position)
@@ -437,18 +446,18 @@ class ResultViewer(
         (:meth:`_folder_keys`) and each saved key resolved to its folder (:meth:`_key_folders`).
 
         Order is taken from ``settings.executed_scenario_order``: saved
-        folders that still exist on disk come first (in saved order),
-        followed by any newly-seen folders in alphabetical order. The
-        settings list is rewritten to match (drops missing ones, appends
-        new ones) and persisted via the debounced save path.
+        folders that are listed come first (in saved order), followed by
+        newly-listed folders in alphabetical order.  The settings list is
+        rewritten to match (drops folders gone from disk, appends new ones;
+        a folder on disk that is not listed now, e.g. unticked in the main
+        window, keeps its place) and persisted via the debounced save path.
 
         A folder whose latest run did not succeed (its run record says
         running, failed, interrupted, killed or crashed, or that it wrote no
         parquet) is left out of the result, also when an earlier run's
         parquet is still there.  It is dropped after the ordering merge, so
         it keeps its place in ``executed_scenario_order`` for when a run
-        succeeds again.  This matters with nothing checked, when every
-        folder on disk is listed.  Results written by a later FlexTool are
+        succeeds again.  Results written by a later FlexTool are
         listed after a warning dialog, once per folder in a session.
         """
         from flextool.gui.scenario_lists import folder_results_usable, later_results_warnings
@@ -460,20 +469,24 @@ class ResultViewer(
             if d.is_dir() and not d.name.startswith("_")
         )
         keys = dict(zip(on_disk, self._folder_keys(on_disk)))
+        listed = on_disk
         checked_keys = set(self._settings.checked_executed_scenarios)
         if checked_keys:
-            on_disk = [s for s in on_disk if keys[s] in checked_keys]
+            listed = [s for s in on_disk if keys[s] in checked_keys]
 
-        saved_order = self._key_folders(list(self._settings.executed_scenario_order))
+        # The saved order keeps every folder still on disk, listed or not (one unticked in the main window keeps
+        # its place); newly listed folders go at the end.
         on_disk_set = set(on_disk)
-        ordered: list[str] = list(dict.fromkeys(s for s in saved_order if s in on_disk_set))
-        ordered_set = set(ordered)
-        new_names = [s for s in on_disk if s not in ordered_set]
-        resolved = ordered + new_names
+        kept = [s for s in dict.fromkeys(self._key_folders(list(self._settings.executed_scenario_order)))
+                if s in on_disk_set]
+        kept_set = set(kept)
+        merged = kept + [s for s in listed if s not in kept_set]
+        listed_set = set(listed)
+        resolved = [s for s in merged if s in listed_set]
 
-        resolved_keys = [keys[s] for s in resolved]
-        if self._settings.executed_scenario_order != resolved_keys:
-            self._settings.executed_scenario_order = resolved_keys
+        merged_keys = [keys[s] for s in merged]
+        if self._settings.executed_scenario_order != merged_keys:
+            self._settings.executed_scenario_order = merged_keys
             try:
                 self._schedule_settings_save()
             except Exception:  # noqa: BLE001
@@ -577,6 +590,10 @@ class ResultViewer(
         if selection and self._is_entry_disabled(selection[0]):
             self._restore_or_select_first_entry()
         else:
+            # The variants this scenario has of the entry: the active one moves to the nearest it has.
+            entry = self._tree_entry_map.get(selection[0]) if selection else None
+            if entry is not None:
+                self._populate_variant_panel(entry)
             self._trigger_replot()
 
     # ------------------------------------------------------------------
@@ -705,8 +722,10 @@ class ResultViewer(
     # Window close
     # ------------------------------------------------------------------
 
-    def _on_close(self) -> None:
-        """Handle window close — persist settings and clean up resources."""
+    def close(self) -> None:
+        """Close the window: persist the settings (while the project folder exists — a deleted or renamed project
+        is never written back) and free its resources.  The window button and the main window (project switch,
+        delete, layout reset) close it here."""
         self._hide_tooltip()
         self._render_gen += 1  # invalidate in-flight builds
         self._executor.shutdown(wait=False)
@@ -720,10 +739,6 @@ class ResultViewer(
             except (tk.TclError, ValueError):
                 pass
             self._duration_save_after_id = None
-
-        # Unbind global key bindings added with bind_all
-        for seq in ("<Prior>", "<Next>", "<Left>", "<Right>"):
-            self.unbind_all(seq)
 
         # Save window geometry (keyed by monitor configuration) and sashes
         from flextool.gui.ui_metrics import monitor_signature
@@ -743,12 +758,26 @@ class ResultViewer(
             pass
 
         # Persist all settings
-        try:
-            save_project_settings(self._project_path, self._settings)
-        except Exception:  # noqa: BLE001
-            logger.warning("Failed to save viewer settings on close", exc_info=True)
+        if self._project_path.is_dir():
+            try:
+                save_project_settings(self._project_path, self._settings)
+            except Exception:  # noqa: BLE001
+                logger.warning("Failed to save viewer settings on close", exc_info=True)
 
         # Clean up matplotlib resources
         self._plot_canvas.cleanup()
 
         self.destroy()
+
+    def _release_tk_hooks(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """The window is being destroyed (closed, or destroyed by the main window): release what Tcl holds of it —
+        the ``bind_all`` commands and the traces of the Start / Duration variables — so the closed viewer, with
+        its loaded results, can be freed."""
+        if event.widget is not self:
+            return
+        from flextool.gui.dialogs._modal_base import release_all_bindings, retire_variable
+
+        bindings, self._global_bindings = self._global_bindings, []
+        release_all_bindings(self, bindings)
+        for var in (self._start_var, self._duration_var):
+            retire_variable(var)

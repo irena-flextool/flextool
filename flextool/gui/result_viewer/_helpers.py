@@ -49,3 +49,18 @@ def _is_dispatch_iid(iid: str) -> bool:
     return iid.startswith(_DISPATCH_NODE_PREFIX) or iid.startswith(
         _DISPATCH_GROUP_PREFIX
     )
+
+
+def merge_order(saved: list[str], listed: list[str], existing: set[str]) -> list[str]:
+    """The saved order *saved* updated with *listed*, the order the viewer shows (a subset of *existing*).
+
+    The listed items fill, in their new order, the places the listed items hold in *saved*; listed items not in
+    *saved* go at the end; items of *saved* that are not listed keep their places while they are in *existing*
+    (a folder not ticked in the main window, or hidden as failed, comes back where it was).  Duplicates go."""
+    kept = [s for s in dict.fromkeys(saved) if s in existing]
+    kept_set = set(kept)
+    listed = list(dict.fromkeys(listed))
+    listed_set = set(listed)
+    slots = iter([s for s in listed if s in kept_set])
+    merged = [next(slots) if s in listed_set else s for s in kept]
+    return merged + [s for s in listed if s not in kept_set]

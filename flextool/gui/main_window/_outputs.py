@@ -99,7 +99,7 @@ class OutputsMixin:
         )
         self._update_view_results_btn()
         # When the viewer closes, revert button text
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn())
+        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")
 
     def _main_window_checked_executed_subdirs(self) -> list[str]:
         """Return on-disk subdir names for currently-checked executed rows.
@@ -655,4 +655,4 @@ class OutputsMixin:
             desired_viewer_scenarios=None,
         )
         self._update_view_results_btn()
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn())
+        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")

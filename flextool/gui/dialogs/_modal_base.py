@@ -9,7 +9,8 @@ only once the dialog is viewable (retrying for at most 5 s), and gives a grab an
 closes — also when it is destroyed with its parent.  With *return_invokes* the Return key invokes the focused
 button (``ttk.Button`` does not); *modal* ``False`` skips the grab.  A dialog being destroyed retires its Tk
 variables on the Tk thread (:func:`retire_variable`), so the garbage collector never needs the Tk thread for them on
-a worker thread.  Tk thread only.
+a worker thread; :func:`release_all_bindings` frees the ``bind_all`` commands of a window that closes.  Tk thread
+only.
 """
 from __future__ import annotations
 
@@ -299,3 +300,22 @@ def retire_variable(var: tk.Variable) -> None:
     except tk.TclError:
         pass
     var._tk = None
+
+
+def release_all_bindings(widget: tk.Misc, bindings: list[tuple[str, str]]) -> None:
+    """Undo ``bind_all`` calls of *widget*: *bindings* holds ``(sequence, funcid)`` as ``bind_all`` returned them.
+
+    A ``bind_all`` command outlives ``unbind_all`` and the widget (it is the root's, or registered without cleanup
+    before Python 3.12), holding the bound method and through it the window.  The ``all`` binding of a sequence is
+    removed only while it is still this command's (another window may have bound the sequence since), and the
+    command is deleted (and dropped from the root's cleanup list, which would delete it again)."""
+    root = widget._root()
+    for sequence, funcid in bindings:
+        try:
+            if funcid in widget.tk.call("bind", "all", sequence):
+                widget.unbind_all(sequence)
+            widget.tk.deletecommand(funcid)
+        except tk.TclError:
+            pass
+        if root._tclCommands is not None and funcid in root._tclCommands:
+            root._tclCommands.remove(funcid)

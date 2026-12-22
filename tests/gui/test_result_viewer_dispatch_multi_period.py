@@ -93,6 +93,9 @@ class _FakeViewer:
     def _show_step_figure(self, fig, area):
         return ResultViewer._show_step_figure(self, fig, area)
 
+    def _stable_dispatch_axes(self, scenario, key, df, inflow, timeline):
+        return ResultViewer._stable_dispatch_axes(self, scenario, key, df, inflow, timeline)
+
 
 @pytest.fixture()
 def tk_root():

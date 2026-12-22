@@ -246,8 +246,8 @@ class RenderMixin:
         # render (``_display_*_dispatch``), so a freshly derived template
         # order would be overridden by the stale cached order — colors would
         # update on Apply but the ORDER would not, until the viewer is
-        # reopened.  Drop the order/ylim caches (kept in lockstep — both are
-        # keyed by nodeGroup and set together) so the next dispatch render
+        # reopened.  Drop the order/ylim caches (set together by
+        # ``_stable_dispatch_axes``) so the next dispatch render
         # re-derives its order from the edited ``plot_settings.yaml``.
         self._dispatch_ylims.clear()
         self._dispatch_columns.clear()
@@ -495,7 +495,7 @@ class RenderMixin:
             fig = build_figure_from_plan(plan, file_index, plot_rows, area)
         except Exception as exc:
             logger.error("Plot %s: the plot could not be built", variant.result_key, exc_info=True)
-            self.after(0, self._on_figure_error, generation, str(exc))
+            self._post_to_main(self._on_figure_error, generation, str(exc))
             return
         t1 = time.perf_counter()
         logger.info(
@@ -503,7 +503,7 @@ class RenderMixin:
             variant.result_key, (t1 - t0) * 1000,
             file_index, plan.total_file_count,
         )
-        self.after(0, self._on_plan_figure_ready, generation, fig, variant)
+        self._post_to_main(self._on_plan_figure_ready, generation, fig, variant)
 
     def _on_plan_figure_ready(self, generation: int, fig, variant) -> None:
         """Main-thread display callback for a plan-path build."""
@@ -556,6 +556,17 @@ class RenderMixin:
             except (tk.TclError, ValueError):
                 pass
             self._placeholder_after_id = None
+
+    def _supersede_render(self) -> None:
+        """A new display starts: a figure still being built on the executor, and its pending placeholder, must not
+        replace what this display shows (each display path calls this first)."""
+        self._render_gen += 1
+        self._cancel_placeholder()
+
+    def _post_to_main(self, fn, *args) -> None:
+        """Run ``fn(*args)`` on the Tk thread (from the executor's threads): the viewer's master is the main
+        window, whose queue is the only thread-safe way in (``MainWindow.post_to_main``)."""
+        self.master.post_to_main(fn, *args)
 
     def _fit_plan(self, plan) -> tuple:
         """``(paged plan, area)``: *plan* paged to the plot area (fit_area.page_to_area) and the area's ``(width,
@@ -611,6 +622,7 @@ class RenderMixin:
 
     def _trigger_replot(self) -> None:
         """Called when scenario, entry, or variant changes."""
+        self._supersede_render()
         self._fit_state = None
         scenarios = self._get_selected_scenarios()
         if not scenarios:
@@ -660,6 +672,7 @@ class RenderMixin:
 
     def _render_network(self) -> None:
         """Render the network graph for the selected scenario."""
+        self._supersede_render()
         scenarios = self._get_selected_scenarios()
         if not scenarios:
             self._plot_canvas.show_message("Select a scenario to display the network graph")

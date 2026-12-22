@@ -116,6 +116,9 @@ class _FakeViewer:
     def _update_file_nav(self):
         pass
 
+    def _supersede_render(self):
+        pass
+
 
 @pytest.fixture()
 def tk_root():
