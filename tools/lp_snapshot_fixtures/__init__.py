@@ -119,6 +119,17 @@ from ._coarse_storage import (
     _patch_storage_fix_start_end_within_solve,
     _patch_storage_sequence_start_end,
 )
+from ._limits_fees import (
+    _patch_market_reserve,
+    _patch_profile_fees_hard,
+    _patch_profile_fees_soft,
+    _patch_user_constraint_capacity_fees,
+    _patch_user_constraint_senses,
+)
+from ._storage_rows import (
+    _patch_storage_holding_windows,
+    _patch_storage_ties,
+)
 from ._network_misc import (
     _patch_avail_silent,
     _patch_capacity_margin_relative,
@@ -287,6 +298,13 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "st_round_trip_exclusive_tv": _patch_st_round_trip_exclusive_tv,
     "st_round_trip_kg_avail": _patch_st_round_trip_kg_avail,
     "st_flatten_battery": _patch_st_flatten_battery,
+    "profile_fees_hard": _patch_profile_fees_hard,
+    "profile_fees_soft": _patch_profile_fees_soft,
+    "user_constraint_senses": _patch_user_constraint_senses,
+    "user_constraint_capacity_fees": _patch_user_constraint_capacity_fees,
+    "storage_holding_windows": _patch_storage_holding_windows,
+    "storage_ties": _patch_storage_ties,
+    "market_reserve": _patch_market_reserve,
 }
 
 
@@ -522,6 +540,13 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("st_round_trip_exclusive_tv", _T),
     ("st_round_trip_kg_avail", _T),
     ("st_flatten_battery", _T),
+    ("profile_fees_hard", _T),
+    ("profile_fees_soft", _T),
+    ("user_constraint_senses", _T),
+    ("user_constraint_capacity_fees", _T),
+    ("storage_holding_windows", _T),
+    ("storage_ties", _T),
+    ("market_reserve", _T),
 )
 
 FIXTURES: tuple[Fixture, ...] = (
