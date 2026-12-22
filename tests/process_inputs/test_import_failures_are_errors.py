@@ -185,7 +185,8 @@ def test_a_sheet_of_your_own_in_a_specification_workbook_is_a_note(tmp_path, cap
     xlsx = _current_layout_workbook(tmp_path / "plain.xlsx")
     plain = _import(xlsx, tmp_path / "plain.sqlite")
     wb = openpyxl.load_workbook(xlsx)
-    wb.create_sheet("my calc")["A1"] = "=SUM(1, 2)"
+    calc = wb.create_sheet("my calc")
+    calc["A1"], calc["B2"] = "sum of the year", 42.5
     wb.create_sheet("blank")
     wb.save(tmp_path / "calc.xlsx")
     capsys.readouterr()

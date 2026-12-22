@@ -138,6 +138,8 @@ def _model_periods(tabular_reader, source, input_type) -> list:
 def _report_unread_sheets(tabular_reader, workbook) -> None:
     """Print one line naming the sheets of the open *workbook* (:func:`_open_source`) with content that no import
     table reads (a user's own sheets are allowed: a notice, not a warning)."""
+    import pandas as pd
+
     from flextool.process_inputs.read_self_describing_excel import unread_sheets_notice
     from flextool.process_inputs.read_tabular_with_specification import (
         _NON_DATA_SHEETS, _SHEET_NAME_ALIASES,
@@ -150,8 +152,10 @@ def _report_unread_sheets(tabular_reader, workbook) -> None:
     for name in workbook.sheet_names:
         if name.lower() in known:
             continue
-        cells = workbook.parse(sheet_name=name, header=None).stack()   # (stack leaves out the empty cells)
-        if any(str(cell).strip() for cell in cells):
+        cells = workbook.parse(sheet_name=name, header=None).to_numpy().ravel()
+        # An empty cell reads as NaN (or None); a formula without a stored result (a workbook no spreadsheet
+        # program saved) too.
+        if any(pd.notna(cell) and str(cell).strip() for cell in cells):
             unread.append(name)
     if unread:
         print(unread_sheets_notice(unread))

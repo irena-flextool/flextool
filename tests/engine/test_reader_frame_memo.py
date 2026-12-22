@@ -4,14 +4,14 @@ Memo (``SpineDbReader._frame_memo``): a frame is a pure function of the reader's
 construction only for the ``solve`` class (``register_derived_solve``, ``remove_solve_values``).  Those two drop
 the ``solve`` frames, so a read after them sees the change; every other frame is the same object on every read.
 
-Unroll: a Map of scalars, a TimeSeries and an Array are written one level at a time.  The expected frames below
+Unroll: a Map of scalars, a TimeSeries (read as the map of its stamps) and an Array are written one level at a
+time.  The expected frames below
 are written out by hand from the values the fixture stores.
 
 The database is built in the pytest tmp dir with ``spinedb_api`` (never a checked-in ``.sqlite``).
 """
 from __future__ import annotations
 
-import datetime
 
 import polars as pl
 import pytest
@@ -85,7 +85,9 @@ def test_time_series_and_array_rows(url) -> None:
     r = SpineDbReader(url, "s")
     ts = r.parameter("node", "ts")
     assert ts.columns == ["name", "t", "value"]
-    assert _rows(ts) == [("a", datetime.datetime(2020, 1, 1, 0), 0.5), ("a", datetime.datetime(2020, 1, 1, 1), 0.25)]
+    # A Spine time series is read as the time map of its stamps as text (spinedb_backend._time_series_maps): the
+    # form date-time timelines name their steps in, so the rows join the timeline's steps.
+    assert _rows(ts) == [("a", "2020-01-01T00:00:00", 0.5), ("a", "2020-01-01T01:00:00", 0.25)]
     arr = r.parameter_in_map_order("node", "arr")
     assert arr.columns == ["name", "_array_index", "value"]
     assert _rows(arr) == [("a", 0, "x"), ("a", 1, "y"), ("a", 2, "z")]
