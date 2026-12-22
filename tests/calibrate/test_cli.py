@@ -217,9 +217,10 @@ def test_main_success_writes_report_and_prints(tmp_path, monkeypatch, capsys):
     # tree to regenerate from. Record the call to assert the wiring.
     final = {}
 
-    def _final(out_root, scenario, methods, *, results_db_url=None):
+    def _final(out_root, scenario, methods, *, subdir=None, results_db_url=None):
         final["out_root"] = out_root
         final["scenario"] = scenario
+        final["subdir"] = subdir
         final["methods"] = methods
         final["results_db_url"] = results_db_url
         return list(methods)
@@ -247,6 +248,7 @@ def test_main_success_writes_report_and_prints(tmp_path, monkeypatch, capsys):
     assert rc == 0
     # The default final-write step ran with the scenario's parquet tree.
     assert final["scenario"] == "scenA"
+    assert final["subdir"] == "scenA"            # no --output-subdir: the scenario name
     assert final["out_root"] == out_root
     assert final["methods"] == ("csv",)
     # The config passed to the (stubbed) solve carries the parsed flags.
@@ -267,6 +269,35 @@ def test_main_success_writes_report_and_prints(tmp_path, monkeypatch, capsys):
     # Summary printed to stdout.
     out = capsys.readouterr().out
     assert "CONVERGED" in out
+
+
+def test_main_output_subdir_names_every_folder_of_the_calibration(tmp_path, monkeypatch, capsys):
+    """``--output-subdir base_2`` (the window's ``<scenario>_<source>``): the config, the report folder and the
+    final-output replay all use ``base_2``, never the bare ``base``."""
+    captured = {}
+    monkeypatch.setattr(_cli, "run_calibration",
+                        lambda url, scenario, config: captured.setdefault("config", config) and _canned_result())
+
+    def _final(out_root, scenario, methods, *, subdir=None, results_db_url=None):
+        captured["final"] = (scenario, subdir)
+        return list(methods)
+
+    monkeypatch.setattr(_cli, "write_final_outputs", _final)
+    out_root = tmp_path / "out"
+    rc = _cli.main(["db.sqlite", "base", "--iterations", "1", "--output-location", str(out_root),
+                    "--output-subdir", "base_2"])
+    assert rc == 0
+    assert captured["config"].out_subdir == "base_2"
+    assert captured["final"] == ("base", "base_2")
+    assert (out_root / "calibration_reports" / "base_2" / SUMMARY_FILENAME).exists()
+    assert not (out_root / "calibration_reports" / "base").exists()
+
+
+def test_main_refuses_an_output_subdir_that_is_no_folder_name(tmp_path, capsys):
+    rc = _cli.main(["db.sqlite", "base", "--iterations", "1", "--output-location", str(tmp_path),
+                    "--output-subdir", "../escape"])
+    assert rc == 1
+    assert "--output-subdir name" in capsys.readouterr().err
 
 
 def test_main_skip_final_outputs_does_not_replay(tmp_path, monkeypatch, capsys):

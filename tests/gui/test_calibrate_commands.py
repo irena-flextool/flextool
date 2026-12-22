@@ -137,6 +137,7 @@ def test_calibrate_command_full_options_exact() -> None:
         warm_start_cache_dir="/tmp/ws",
         work_dir="/tmp/work",
         output_location="/tmp/out",
+        output_subdir="base_2",
         debug=True,
     )
     assert argv == [
@@ -164,6 +165,8 @@ def test_calibrate_command_full_options_exact() -> None:
         "/tmp/work",
         "--output-location",
         "/tmp/out",
+        "--output-subdir",
+        "base_2",
         "--debug",
     ]
 
@@ -210,6 +213,7 @@ def test_calibrate_optional_dirs_omitted_when_none() -> None:
     assert "--warm-start-cache-dir" not in argv
     assert "--work-dir" not in argv
     assert "--output-location" not in argv
+    assert "--output-subdir" not in argv
 
 
 def _base_calib_kwargs():

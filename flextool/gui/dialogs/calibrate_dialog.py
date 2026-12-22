@@ -1172,7 +1172,7 @@ class CalibrateDialog(tk.Toplevel):
                     # Regenerate the same formats a regular run would (the
                     # project's "File outputs" choices), from the final parquet.
                     final_write_methods=final_write_methods_from_settings(s),
-                    source_number=getattr(sc, "source_number", None),
+                    source_number=sc.source_number,
                 )
             )
         launch_calibration_jobs(
@@ -1180,8 +1180,6 @@ class CalibrateDialog(tk.Toplevel):
             python_exe=self._python_exe,
             project_path=self._project_path,
             jobs=specs,
-            # A scenario whose bare result folder another source owns is refused (item 240 review b1 F3).
-            bare_output_owners=dict(getattr(s, "bare_output_owners", None) or {}),
         )
         self._guard_calib()
         self._reveal_execution_window()
@@ -1229,8 +1227,8 @@ class CalibrateDialog(tk.Toplevel):
             name = self._scenario_name(sc)
             db_url = self._resolve_db_url(sc)
             # create=False: previewing must not litter empty work directories.
-            warm, work, out = _calib_dirs(
-                self._project_path, name, create=False
+            warm, work, out, subdir = _calib_dirs(
+                self._project_path, name, sc.source_number, create=False
             )
             argv = build_calibrate_command(
                 self._python_exe, db_url, name,
@@ -1243,6 +1241,7 @@ class CalibrateDialog(tk.Toplevel):
                 warm_start_cache_dir=warm,
                 work_dir=work,
                 output_location=out,
+                output_subdir=subdir,
                 debug=s.calib_keep_artifacts,
                 final_write_methods=final_write_methods_from_settings(s),
                 threads=self._threads_per_run(),

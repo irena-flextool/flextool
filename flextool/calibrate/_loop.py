@@ -91,9 +91,13 @@ class CalibConfig:
                               iterations.
     ``work_dir``            — subprocess working directory.
     ``out_root``            — output-location root; results land under
-                              ``out_root/output_parquet/<scenario>/``.
+                              ``out_root/output_parquet/<folder>/``.
+    ``out_subdir``          — that result folder (``--output-subdir``);
+                              ``None`` ⇒ the scenario name (:meth:`folder`).
+                              The FlexTool window passes
+                              ``<scenario>_<source number>``.
     ``debug``               — when True, archive each iteration's outputs to
-                              ``out_root/out_iter_<k>/<scenario>/`` instead of clearing
+                              ``out_root/out_iter_<k>/<folder>/`` instead of clearing
                               them.
     ``sizing``              — adder placement mode (default
                               :data:`._sizing.DEFAULT_SIZING`): ``"timed"`` —
@@ -128,6 +132,7 @@ class CalibConfig:
     warm_start_cache_dir: Path
     work_dir: Path
     out_root: Path
+    out_subdir: str | None = None
     debug: bool = False
     sizing: str = DEFAULT_SIZING
     overshoot: float = 1.0
@@ -136,6 +141,11 @@ class CalibConfig:
     threads: int | None = None
     solver_config_dir: Path | tuple[Path, ...] | None = None
     workspace_solver_config_dir: Path | tuple[Path, ...] | None = None
+
+    def folder(self, scenario: str) -> str:
+        """The result folder of the calibration of *scenario* under ``output_parquet/`` (and
+        ``calibration_reports/``, ``out_iter_<k>/``)."""
+        return self.out_subdir or scenario
 
 
 @dataclass
@@ -348,28 +358,28 @@ def _accumulate_adder(
         adders[node] = (base if isinstance(base, float) else 0.0) + inc
 
 
-def _prepare_out_root(out_root: Path, scenario: str, iteration: int, debug: bool) -> None:
-    """Clear (or, in debug, archive) *scenario*'s prior result folder.
+def _prepare_out_root(out_root: Path, folder: str, iteration: int, debug: bool) -> None:
+    """Clear (or, in debug, archive) the calibration's prior result folder *folder*.
 
-    Only ``<out_root>/output_parquet/<scenario>/`` is touched: *out_root* can be
+    Only ``<out_root>/output_parquet/<folder>/`` is touched: *out_root* can be
     a project folder (the window passes it) whose ``output_parquet/`` also holds
-    the results of every other scenario, so the rest of that folder is left as
-    it is.
+    the results of every other scenario and source, so the rest of that folder
+    is left as it is.
 
     A clean result folder each iteration is what makes P2's freshness check
     meaningful: a genuinely failed solve skips output writing and so would
     leave the previous iteration's files in place.  In debug mode the prior
-    folder is preserved under ``out_iter_<k-1>/<scenario>/`` for inspection; a
+    folder is preserved under ``out_iter_<k-1>/<folder>/`` for inspection; a
     stray folder present before the baseline (k=0) is simply removed.
     """
     parquet_root = project_paths.parquet_dir(out_root)
-    prior = parquet_root / scenario
+    prior = parquet_root / folder
     if not prior.exists():
         return
     require_strictly_inside(prior, parquet_root)
     if debug and iteration > 0:
         archive_root = Path(out_root) / f"out_iter_{iteration - 1}"
-        dest = archive_root / scenario
+        dest = archive_root / folder
         if dest.exists():
             require_strictly_inside(dest, archive_root)
             shutil.rmtree(dest)
@@ -466,7 +476,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         write_calib_alt(url, scenario, adders, clear=(k == 0))
 
         # 2. Give this iteration a clean output dir (archive in debug mode).
-        _prepare_out_root(config.out_root, scenario, k, config.debug)
+        _prepare_out_root(config.out_root, config.folder(scenario), k, config.debug)
 
         # 3. Solve, then verify fail-closed (always pass started_at).
         run = run_solve(
@@ -474,6 +484,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
             scenario,
             work_dir=config.work_dir,
             out_root=config.out_root,
+            out_subdir=config.out_subdir,
             cache_dir=config.warm_start_cache_dir,
             threads=config.threads,
             solver_config_dir=config.solver_config_dir,

@@ -47,6 +47,7 @@ def _calib_spec(scenario: str) -> CalibJobSpec:
     return CalibJobSpec(
         db_url="sqlite:///m.sqlite",
         scenario=scenario,
+        source_number=1,
         iterations=1,
         sizing="timed",
     )
@@ -79,7 +80,7 @@ def test_streams_stdout_and_finishes_success(tmp_path: Path, monkeypatch) -> Non
     )
     runner.wait(timeout=30)
 
-    job = _find_job(mgr, "calibrate:base")
+    job = _find_job(mgr, "calibrate:base_1")
     assert job.status == JobStatus.SUCCESS
     assert job.job_type == JobType.OUTPUT_ACTION
     assert job.display_name == "Calibrate: base"
@@ -90,34 +91,30 @@ def test_streams_stdout_and_finishes_success(tmp_path: Path, monkeypatch) -> Non
     assert any("-c" in line for line in job.stdout_lines[:2])
 
 
-def test_a_bare_result_folder_of_another_source_is_not_cleared(tmp_path: Path, monkeypatch) -> None:
-    """Item 240 review b1 F3: ``output_parquet/base/`` holds source 1's results (``bare_output_owners``).
-    Calibrating ``base`` from source 2 would clear it, so that job fails at once, naming the folder and both
-    sources, and the folder is untouched; from source 1 it starts."""
-    monkeypatch.setattr(cj, "build_calibrate_command",
-                        lambda *a, **k: _fake_argv("import sys; print('calibrating'); sys.exit(0)"))
-    results = tmp_path / "output_parquet" / "base"
-    results.mkdir(parents=True)
-    (results / "unit__dt.parquet").write_text("source 1", encoding="utf-8")
+def test_the_window_calibrates_into_the_folder_of_the_scenarios_source(tmp_path: Path, monkeypatch) -> None:
+    """R05 B5: ``base`` of source 2 is calibrated into ``output_parquet/base_2/`` (``--output-subdir base_2``), its
+    work folder is ``work/calibrate_base_2``; the legacy bare ``base/`` of source 1 is never named.  Before, the
+    command named no subdir, so the calibration wrote and cleared ``output_parquet/base/``."""
+    seen: list[dict] = []
+
+    def _record(*args, **kwargs):
+        seen.append(kwargs)
+        return _fake_argv("import sys; sys.exit(0)")
+
+    monkeypatch.setattr(cj, "build_calibrate_command", _record)
     mgr = _make_manager(tmp_path)
     runner = _SerialRunner("test")
     launch_calibration_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", iterations=1, sizing="timed", source_number=2)],
+        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner,
+        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", source_number=2, iterations=1,
+                           sizing="timed")],
     )
     runner.wait(timeout=30)
-    job = _find_job(mgr, "calibrate:refused")
-    assert job.status == JobStatus.FAILED
-    assert any("from input source 1, not from source 2" in line and str(results) in line for line in job.stdout_lines)
-    assert not [j for j in mgr.get_jobs() if j.action_key == "calibrate:base"]
-    assert (results / "unit__dt.parquet").read_text(encoding="utf-8") == "source 1"
-
-    launch_calibration_jobs(
-        mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m1.sqlite", scenario="base", iterations=1, sizing="timed", source_number=1)],
-    )
-    runner.wait(timeout=30)
-    assert _find_job(mgr, "calibrate:base").status == JobStatus.SUCCESS
+    (kwargs,) = seen
+    assert kwargs["output_subdir"] == "base_2"
+    assert kwargs["output_location"] == str(tmp_path)
+    assert Path(kwargs["work_dir"]) == tmp_path / "work" / "calibrate_base_2"
+    assert _find_job(mgr, "calibrate:base_2").status == JobStatus.SUCCESS
 
 
 def test_nonzero_exit_144_marks_failed(tmp_path: Path, monkeypatch) -> None:
@@ -133,7 +130,7 @@ def test_nonzero_exit_144_marks_failed(tmp_path: Path, monkeypatch) -> None:
     )
     runner.wait(timeout=30)
 
-    job = _find_job(mgr, "calibrate:s1")
+    job = _find_job(mgr, "calibrate:s1_1")
     assert job.status == JobStatus.FAILED
     assert "boom before exit" in job.stdout_lines
     assert "Process exited with code 144" in job.stdout_lines
@@ -263,7 +260,7 @@ def test_calibration_jobs_are_serialized(tmp_path: Path, monkeypatch) -> None:
     assert events == ["ENTER", "EXIT"] * 3, events
     # Sanity: all three jobs exist and succeeded.
     for name in ("a", "b", "c"):
-        assert _find_job(mgr, f"calibrate:{name}").status == JobStatus.SUCCESS
+        assert _find_job(mgr, f"calibrate:{name}_1").status == JobStatus.SUCCESS
 
 
 # --------------------------------------------------------------------------- #
@@ -385,7 +382,7 @@ def test_stopping_a_calibration_job_records_the_engine_run_as_killed(tmp_path: P
     while not (log.exists() and "sleeping" in log.read_text(encoding="utf-8")):
         assert time.monotonic() < deadline, "the stub engine did not start"
         time.sleep(0.05)
-    job = _find_job(mgr, "calibrate:base")
+    job = _find_job(mgr, "calibrate:base_1")
     tree = psutil.Process(job.process.pid).children(recursive=True)
     assert len(tree) == 2  # the supervisor and its engine
     stop_file = getattr(job, "stop_file", None)

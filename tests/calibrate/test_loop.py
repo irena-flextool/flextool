@@ -62,8 +62,8 @@ def _install_scripted_solve(monkeypatch, signals):
     def fake_write_calib_alt(url, scenario, adders, *, clear=False):
         return None
 
-    def fake_run_solve(url, scenario, *, work_dir, out_root, cache_dir, threads=None, solver_config_dir=None,
-                       workspace_solver_config_dir=None):
+    def fake_run_solve(url, scenario, *, work_dir, out_root, cache_dir, out_subdir=None, threads=None,
+                       solver_config_dir=None, workspace_solver_config_dir=None):
         state["i"] += 1
         return SimpleNamespace(
             assess_dir=Path(out_root) / f"iter_{state['i']}",
@@ -259,10 +259,10 @@ def test_calibration_clears_only_its_own_result_folder(tmp_path, monkeypatch, de
         {"residual": {"west": 0.0}, "curtailment": {"west": 0.0}},
     ])
 
-    def solve_writing_results(url, scenario, *, work_dir, out_root, cache_dir, threads=None,
+    def solve_writing_results(url, scenario, *, work_dir, out_root, cache_dir, out_subdir=None, threads=None,
                               solver_config_dir=None, workspace_solver_config_dir=None):
         state["i"] += 1
-        folder = Path(out_root) / "output_parquet" / scenario
+        folder = Path(out_root) / "output_parquet" / (out_subdir or scenario)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"iter_{state['i']}.parquet").write_bytes(b"result")
         return SimpleNamespace(assess_dir=folder, returncode=0, started_at=0.0)
@@ -278,6 +278,42 @@ def test_calibration_clears_only_its_own_result_folder(tmp_path, monkeypatch, de
     assert sorted(p.name for p in (parquet / "base").iterdir()) == ["iter_1.parquet"]
     if debug:
         assert sorted(p.name for p in (project / "out_iter_0" / "base").iterdir()) == ["iter_0.parquet"]
+
+
+def test_a_calibration_of_one_source_leaves_the_same_named_scenario_of_others(tmp_path, monkeypatch):
+    """R05 B5: the window calibrates ``base`` of source 2 into ``output_parquet/base_2/`` (``out_subdir``).  The
+    legacy bare ``base/`` (source 1's, ``bare_output_owners``) and ``base_1/`` keep their files; before, the
+    calibration wrote and cleared ``base/``.  The solve is told the folder."""
+    project = tmp_path / "project"
+    parquet = project / "output_parquet"
+    for folder in ("base", "base_1", "base_2"):
+        (parquet / folder).mkdir(parents=True)
+        (parquet / folder / "before.parquet").write_bytes(folder.encode())
+    state = _install_scripted_solve(monkeypatch, [
+        {"residual": {"west": 100.0}, "curtailment": {"west": 0.0}},
+        {"residual": {"west": 0.0}, "curtailment": {"west": 0.0}},
+    ])
+    told: list[str | None] = []
+
+    def solve_writing_results(url, scenario, *, work_dir, out_root, cache_dir, out_subdir=None, threads=None,
+                              solver_config_dir=None, workspace_solver_config_dir=None):
+        state["i"] += 1
+        told.append(out_subdir)
+        folder = Path(out_root) / "output_parquet" / (out_subdir or scenario)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"iter_{state['i']}.parquet").write_bytes(b"result")
+        return SimpleNamespace(assess_dir=folder, returncode=0, started_at=0.0)
+
+    monkeypatch.setattr(loop_mod, "run_solve", solve_writing_results)
+    config = _config(tmp_path, iterations=1, tightness=0.1)
+    config.out_root = project
+    config.out_subdir = "base_2"
+    run_calibration("db.sqlite", "base", config)
+
+    assert told == ["base_2", "base_2"]
+    assert [p.name for p in (parquet / "base").iterdir()] == ["before.parquet"]
+    assert [p.name for p in (parquet / "base_1").iterdir()] == ["before.parquet"]
+    assert sorted(p.name for p in (parquet / "base_2").iterdir()) == ["iter_1.parquet"]
 
 
 def test_only_the_first_write_of_a_calibration_clears_the_alternative(tmp_path, monkeypatch):

@@ -130,6 +130,7 @@ def build_calibrate_command(
     work_dir: str | None,
     output_location: str | None,
     debug: bool,
+    output_subdir: str | None = None,
     final_write_methods: list[str] | None = None,
     threads: int | None = None,
     solver_config_dir: str | Path | Sequence[str | Path] | None = None,
@@ -150,6 +151,9 @@ def build_calibrate_command(
     * ``[]`` — emit ``--skip-final-outputs`` (the operator unchecked every File
       output, so leave the results parquet-only).
     * non-empty — emit ``--final-write-methods <methods…>``.
+
+    ``output_subdir`` (the window's ``<scenario>_<source number>``) is emitted
+    as ``--output-subdir`` when given.
 
     ``threads`` (the Execution jobs window's "Threads per run") is emitted as
     ``--threads N`` when given; the calibrator passes it to each solve.
@@ -186,6 +190,8 @@ def build_calibrate_command(
         argv += ["--work-dir", str(work_dir)]
     if output_location:
         argv += ["--output-location", str(output_location)]
+    if output_subdir:
+        argv += ["--output-subdir", str(output_subdir)]
     if final_write_methods is not None:
         if final_write_methods:
             argv += ["--final-write-methods", *[str(m) for m in final_write_methods]]

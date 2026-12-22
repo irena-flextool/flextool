@@ -125,7 +125,9 @@ class NetloadIterConfig:
             representative set then dispatches over the full year).
         work_dir: Working directory for the per-iteration solve subprocesses.
         out_root: Output-location root; solve outputs land under
-            ``out_root/output_parquet/<scenario>/``.
+            ``out_root/output_parquet/<out_subdir or scenario>/``.
+        out_subdir: The result folder under ``output_parquet/``
+            (``--output-subdir``); ``None`` means the scenario name.
         alternative_name: STABLE alternative name pinned by the driver and
             passed to the selector every iteration (see the module docstring —
             the #1 correctness guard against orphaned timesets).
@@ -151,6 +153,7 @@ class NetloadIterConfig:
     work_dir: Path
     out_root: Path
     alternative_name: str
+    out_subdir: str | None = None
     vre_penetration: float = 1.0
     keep_best: bool = False
     warm_start: bool = False
@@ -390,6 +393,7 @@ def _solve_once(
         config.scenario,
         work_dir=config.work_dir,
         out_root=config.out_root,
+        out_subdir=config.out_subdir,
         cache_dir=cache_dir,
         launcher="netload",
         solver_config_dir=config.solver_config_dir,
@@ -638,6 +642,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--output-location", type=Path,
                         default=Path("netload_out"), dest="out_root",
                         help="Output-location root for the solve outputs.")
+    parser.add_argument("--output-subdir", type=str, default=None, dest="out_subdir",
+                        help="The result folder of the solves under output_parquet/ "
+                             "(default: the scenario name).")
     parser.add_argument("--alternative-name", type=str, default=None,
                         dest="alternative_name",
                         help="Override the pinned output alternative name "
@@ -686,6 +693,7 @@ def main(argv: list[str] | None = None) -> int:
         dispatch_solves=dispatch_solves,
         work_dir=Path(args.work_dir),
         out_root=Path(args.out_root),
+        out_subdir=args.out_subdir,
         alternative_name=alternative_name,
         vre_penetration=args.vre_penetration,
         keep_best=args.keep_best,

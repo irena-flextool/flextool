@@ -53,7 +53,7 @@ class SolveRun:
     ``started_at`` — POSIX wall-clock time captured immediately before the
                      subprocess launched, for the detector's freshness check.
     ``assess_dir`` — the directory that directly holds this run's result
-                     parquets (``<out_root>/output_parquet/<scenario>``).
+                     parquets (``<out_root>/output_parquet/<out_subdir or scenario>``).
     ``stdout``     — the merged stdout+stderr text of the subprocess.
     """
 
@@ -70,6 +70,7 @@ def run_solve(
     work_dir: Path,
     out_root: Path,
     cache_dir: Path,
+    out_subdir: str | None = None,
     threads: int | None = None,
     launcher: str = "calibrator",
     solver_config_dir: Path | Sequence[Path] | None = None,
@@ -89,11 +90,15 @@ def run_solve(
         (``--work-folder``).
     out_root:
         Output-location root (``--output-location``); results land under
-        ``out_root/output_parquet/<scenario>/``.
+        ``out_root/output_parquet/<out_subdir>/``.
     cache_dir:
         Warm-start basis-cache directory, shared across iterations
         (``--basis-cache-dir``).  Keep it stable across the whole
         calibration run so HiGHS can reuse the prior iteration's basis.
+    out_subdir:
+        The result folder under ``output_parquet/`` (``--output-subdir``); ``None`` sends no flag and the folder is
+        the scenario name.  The FlexTool window passes ``<scenario>_<source number>``, the folder of the scenario's
+        regular runs.
     threads:
         Thread budget of each solve (``--threads``); ``None`` sends no flag (the child inherits the
         environment's ``FLEXTOOL_THREADS``, else uses the available cores).
@@ -113,10 +118,11 @@ def run_solve(
     (:mod:`flextool._child_python`).
     """
     argv = solve_argv(
-        url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, threads=threads, launcher=launcher,
-        solver_config_dir=solver_config_dir, workspace_solver_config_dir=workspace_solver_config_dir,
+        url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, out_subdir=out_subdir,
+        threads=threads, launcher=launcher, solver_config_dir=solver_config_dir,
+        workspace_solver_config_dir=workspace_solver_config_dir,
     )
-    assess_dir = project_paths.parquet_dir(out_root) / scenario
+    assess_dir = project_paths.parquet_dir(out_root) / (out_subdir or scenario)
 
     started_at = time.time()
     proc = subprocess.run(
@@ -142,6 +148,7 @@ def solve_argv(
     work_dir: Path,
     out_root: Path,
     cache_dir: Path,
+    out_subdir: str | None = None,
     threads: int | None = None,
     launcher: str = "calibrator",
     solver_config_dir: Path | Sequence[Path] | None = None,
@@ -175,6 +182,7 @@ def solve_argv(
         str(work_dir),
         "--output-location",
         str(out_root),
+        *(["--output-subdir", out_subdir] if out_subdir else []),
         "--write-methods",
         "parquet",
         *warm.to_argv(),

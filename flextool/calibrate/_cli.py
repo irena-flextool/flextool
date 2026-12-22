@@ -178,9 +178,21 @@ def build_parser() -> argparse.ArgumentParser:
         dest="out_root",
         help=(
             "Output-location root; solve outputs land under "
-            "<output-location>/output_parquet/<scenario>/ and the report "
-            "CSVs under <output-location>/calibration_reports/<scenario>/ "
+            "<output-location>/output_parquet/<output-subdir>/ and the report "
+            "CSVs under <output-location>/calibration_reports/<output-subdir>/ "
             f"(default: {DEFAULT_OUT_ROOT}/)."
+        ),
+    )
+    parser.add_argument(
+        "--output-subdir",
+        type=str,
+        default=None,
+        dest="out_subdir",
+        help=(
+            "The result folder of the calibration under output_parquet/ and "
+            "calibration_reports/ (default: the scenario name).  The FlexTool "
+            "window passes <scenario>_<source number>, the folder of the "
+            "scenario's regular runs in its project."
         ),
     )
     parser.add_argument(
@@ -192,7 +204,7 @@ def build_parser() -> argparse.ArgumentParser:
         dest="final_write_methods",
         help=(
             "After the loop, regenerate these output formats from the final "
-            "surviving parquet (<output-location>/output_parquet/<scenario>/) "
+            "surviving parquet (<output-location>/output_parquet/<output-subdir>/) "
             "WITHOUT re-solving — so the calibrated model's results are "
             "available just like a regular run's. parquet is always present, "
             "so it is not a choice here; the rest derive from it. "
@@ -224,7 +236,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--debug",
         action="store_true",
         help=(
-            "Archive each iteration's outputs to out_iter_<k>/<scenario>/ instead of "
+            "Archive each iteration's outputs to out_iter_<k>/<output-subdir>/ instead of "
             "clearing them between iterations."
         ),
     )
@@ -286,6 +298,7 @@ def _config_from_args(args: argparse.Namespace) -> CalibConfig:
         warm_start_cache_dir=Path(warm_start_cache_dir),
         work_dir=Path(args.work_dir),
         out_root=Path(args.out_root),
+        out_subdir=args.out_subdir,
         debug=args.debug,
         sizing=args.sizing,
         overshoot=args.overshoot,
@@ -302,7 +315,7 @@ def main(argv: list[str] | None = None) -> int:
     """Run the calibrator from the command line.
 
     Parses *argv* (or ``sys.argv``), runs the calibration, writes the report
-    CSVs under ``<output-location>/calibration_reports/<scenario>/``, prints the
+    CSVs under ``<output-location>/calibration_reports/<output-subdir>/``, prints the
     summary to stdout, and (unless ``--skip-final-outputs``) regenerates the
     requested non-parquet output formats from the final surviving parquet
     without re-solving.  Returns 0 on success; on a fail-closed solve
@@ -310,10 +323,13 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    # The scenario name becomes folder names (output_parquet/<scenario>/, calibration_reports/<scenario>/).
+    # The scenario name (or --output-subdir) becomes folder names (output_parquet/<folder>/,
+    # calibration_reports/<folder>/).
     from flextool.safe_names import UnsafeNameError, check_output_name
     try:
         check_output_name(args.scenario, "scenario name")
+        if args.out_subdir is not None:
+            check_output_name(args.out_subdir, "--output-subdir name")
     except UnsafeNameError as exc:
         print(f"calibration failed: {exc}", file=sys.stderr)
         return 1
@@ -325,10 +341,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"calibration failed: {exc}", file=sys.stderr)
         return 1
 
-    # Namespace the report CSVs by scenario (matching output_parquet/<scenario>/)
-    # so calibrating several scenarios into one shared output-location root does
-    # not overwrite one scenario's report with the next.
-    report_dir = Path(config.out_root) / "calibration_reports" / args.scenario
+    # Namespace the report CSVs by the result folder (matching output_parquet/<folder>/)
+    # so calibrating several scenarios (or one scenario of several sources) into one
+    # shared output-location root does not overwrite one report with the next.
+    folder = config.folder(args.scenario)
+    report_dir = Path(config.out_root) / "calibration_reports" / folder
     write_report(result, out_dir=report_dir)
     print(format_summary(result))
     print(f"\nReport CSVs written under {report_dir}/")
@@ -343,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
                 config.out_root,
                 args.scenario,
                 config.final_write_methods,
+                subdir=folder,
                 results_db_url=args.results_db_url,
             )
             print(
@@ -354,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"warning: could not regenerate final outputs "
                 f"({', '.join(config.final_write_methods)}) from parquet: {exc}. "
                 f"The parquet results under {config.out_root}/output_parquet/"
-                f"{args.scenario}/ are intact.",
+                f"{folder}/ are intact.",
                 file=sys.stderr,
             )
     return 0
