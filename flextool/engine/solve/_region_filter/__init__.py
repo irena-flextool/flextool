@@ -35,8 +35,8 @@ Public surface
 
 Modules
 -------
-* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, region membership (unlisted processes by their
-  nodes), master-hosted nodes; the module logger.
+* ``_regions``        — :class:`HalfFlow`, :class:`RegionSplit`, the scenario's regions (:func:`benders_regions`),
+  region membership (unlisted processes by their nodes), master-hosted nodes; the module logger.
 * ``_frames``         — row filters of frames / Params by an entity set.
 * ``_arcs``           — arc classification, half-flows, master-local processes, the units the master holds.
 * ``_master_side``    — the master / region side of user constraints, feature groups, limits and CO2.
@@ -54,6 +54,7 @@ from flextool.engine.solve._region_filter._arcs import master_units, master_arc_
 from flextool.engine.solve._region_filter._regions import (
     HalfFlow,
     RegionSplit,
+    benders_regions,
     load_region_membership,
     process_region_by_nodes as process_region_by_nodes,
     compute_master_hosted_nodes,
@@ -61,6 +62,7 @@ from flextool.engine.solve._region_filter._regions import (
 
 __all__ = [
     "HalfFlow",
+    "benders_regions",
     "RegionSplit",
     "compute_master_hosted_nodes",
     "master_arc_counts",

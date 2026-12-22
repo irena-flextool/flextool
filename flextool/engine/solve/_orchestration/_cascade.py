@@ -514,7 +514,7 @@ def _drive_cascade(
 
             Selected per solve from ``solve.decomposition = benders``.
             Decomposes over the groups whose
-            ``group.decomposition_method`` is ``benders_regional`` (the
+            ``group.decomposition_method`` is ``benders_regional`` in the scenario (the
             ``decomp_<REG>`` groups the PLEXOS-to-FlexTool writer emits),
             using the per-solve knobs resolved by
             :meth:`SolveConfig.benders_config_for`.
@@ -538,9 +538,7 @@ def _drive_cascade(
             (``--csv-dump``) once.  The :class:`BendersResult` is kept on ``self._benders_result`` for it.
             """
             from flextool.engine.solve._benders import solve_benders
-            from flextool.decomposition.region_filter import (
-                discover_decomposition_regions_from_db,
-            )
+            from flextool.engine.solve._region_filter import benders_regions
 
             # Guard (primary): Benders x genuine stochastics is
             # not yet supported (the master's C_by_conn sum over all invest
@@ -561,24 +559,12 @@ def _drive_cascade(
                     f"stochastic branches."
                 )
 
-            # Regions are discovered from the DB (the same source the
-            # group-level decomposition_method lives in).  The DB-driven
-            # run path (run_chain_from_db) always supplies ``db_url``; a
-            # caller that bypasses it cannot resolve the region groups, so
-            # fail with an actionable message rather than guess.
-            if db_url is None:
-                raise FlexToolConfigError(
-                    f"Solve '{base_solve_name}' requests "
-                    f"decomposition=benders but the run was started "
-                    f"without a database URL (db_url is None). Benders "
-                    f"region decomposition is only available on the "
-                    f"DB-driven run path (run_chain_from_db)."
-                )
-            regions = discover_decomposition_regions_from_db(db_url)
+            # The scenario's regions, from the input frames (alternatives layered as for any parameter).
+            regions = benders_regions(getattr(self.state, "current_provider", None))
             if len(regions) < 2:
                 raise FlexToolConfigError(
                     f"Solve '{base_solve_name}' requests "
-                    f"decomposition=benders but the model declares "
+                    f"decomposition=benders but the scenario declares "
                     f"{len(regions)} group(s) with "
                     f"decomposition_method='benders_regional' "
                     f"({regions or '(none)'}); at least two region groups "

@@ -125,7 +125,7 @@ def _run_scenario(
     for step in steps.values():
         if step is not last_step and step.flex_data_provider is not None \
                 and step.flex_data_provider is not provider:
-            step.flex_data_provider.snapshot_processed_inputs(workdir / f"provider_{step.solve_name}", stamp=False)
+            step.flex_data_provider.snapshot_processed_inputs(workdir / f"provider_{step.solve_name}")
 
     write_outputs(
         scenario_name=scenario,

@@ -217,7 +217,6 @@ doesn't fit cleanly into the Layer-1 manifest. One file per feature:
 | `test_commodity_ladder_rolling.py` | commodity ladder under rolling-horizon orchestration |
 | `test_cost_aggregation_semantics.py` | post-process cost aggregations match the LP objective |
 | `test_years_represented.py` | inflation-factor scaling (years_represented) — kept for `solve_data/p_years_represented.csv` row-pattern assertions; the cost-scaling part was promoted to Layer-1 scenarios `years_represented_half` + `years_represented_2_5` |
-| `test_regional_filter.py` | Lagrangian regional decomposition export (`--region`) |
 | `test_xlsx_workflow.py` | full xlsx → DB → solve pipeline (slow, multi-minute) |
 | `test_read_highs_solution.py` | HiGHS solution-file reader |
 
@@ -327,7 +326,7 @@ pytest tests/test_mps_parity.py
 
 # Layer 3 selected
 pytest tests/test_lh2_three_region.py tests/test_xlsx_workflow.py \
-       tests/test_commodity_ladder_smoke.py tests/test_regional_filter.py
+       tests/test_commodity_ladder_smoke.py
 
 # Layer 4 (fast — the smoke gate)
 pytest -m "not slow and not solver"

@@ -240,15 +240,12 @@ script); a given flag wins over the variable, and the variable over the solve's 
 Benders decomposition is selected **per solve from the database**, not
 via a CLI flag: set `solve.decomposition = benders` (plus the optional
 `solve.benders_max_iter` / `benders_tolerance` knobs) and declare at
-least two `group.decomposition_method = benders_regional` region groups.
+least two `group.decomposition_method = benders_regional` region groups in
+the scenario (the value layers over the scenario's alternatives like any
+other parameter, so a scenario can switch a region off with `none`).
 A single chain can mix schemes. See
-[decomposition.md](dev/decomposition.md). Besides `--benders-workers` and
-`--benders-final-solve` above, the one remaining Benders flag is the
-filter-only inspector:
-
-| Flag | Description |
-|---|---|
-| `--region GROUP_NAME` | Filter-only entry point: produce a per-region input directory `input_region_<GROUP>/` for Benders decomposition and exit without solving. Cross-region processes are replaced with import/export half-flows; coupling variables are listed in `solve_data/region_coupling.csv` |
+[decomposition.md](dev/decomposition.md). The CLI flags of a Benders solve
+are `--benders-workers` and `--benders-final-solve` above.
 
 ### Example
 

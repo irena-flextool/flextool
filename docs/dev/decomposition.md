@@ -110,7 +110,11 @@ a copy in every region would count its costs once per region. A cut process (its
 is the master's: no region keeps its rows, only the half-flows of its arcs. The
 coordinator requires at
 least two such groups in the active scenario; one is treated as an
-error (use the monolithic path instead).
+error (use the monolithic path instead).  The regions are the groups whose
+scenario value is `benders_regional` (`_region_filter.benders_regions`, sorted by
+name): the alternatives layer it like any other parameter, so a value in an
+unused alternative is ignored and `none` in a higher alternative switches a
+region off (its nodes become master-hosted).
 
 Every `FlexData` field has a region rule (`_region_filter/_field_rules.py`, `REGION_FIELD_RULES`, pinned by
 `test_every_flexdata_field_has_a_region_rule`): the columns whose values must be in the region's keep sets —
@@ -142,9 +146,9 @@ The reference catalogue entry is `group.decomposition_method` in
 `benders_regional` (the `_region` suffix makes the geographic flavour
 explicit, leaving naming room for any future temporal variant). The
 source of truth is
-`flextool/engine/solve/_region_filter/_regions.py:load_decomposition_method`, which
-reads the sub-solve provider's `input/p_group_decomposition` frame (a
-provider is required; the work folder is never read).
+`flextool/engine/solve/_region_filter/_regions.py:benders_regions`, which
+reads the sub-solve provider's `input/p_group_decomposition` frame (the
+scenario's values; the work folder is never read).
 
 ### 2.3 Half-flow rewriting
 
@@ -437,10 +441,6 @@ dispatch plot groups and every table with a `time` level are left out, and
 Benders upper bound) with the investment and fixed cost lines only.  A run
 without such Benders periods writes every table, empty ones too.
 
-The `--region <GROUP_NAME>` flag is a separate, filter-only entry
-point that emits a per-region input directory and exits without
-solving — useful for inspecting how the rewriter sees a given region.
-
 ### 2.10 Reference implementation
 
 | Symbol | Module |
@@ -457,7 +457,7 @@ solving — useful for inspecting how the rewriter sees a given region.
 | `master_network_data` (network-only reduced FlexData for the master) | `flextool/engine/solve/_region_filter/_master_network.py` |
 | `RegionSplit`, `HalfFlow` | `flextool/engine/solve/_region_filter/_regions.py` |
 | `split` | `flextool/engine/solve/_region_filter/_split.py` |
-| `load_decomposition_method` (reads ``decomposition_method`` from the provider's `input/p_group_decomposition`) | `flextool/engine/solve/_region_filter/_regions.py` |
+| `benders_regions` (the scenario's `benders_regional` groups, from the provider's `input/p_group_decomposition`) | `flextool/engine/solve/_region_filter/_regions.py` |
 | `WarmProblem.add_cut_row` / `add_recourse_col` / `solve(retry_on_unknown=…)` | `polar_high` (external) |
 
 The per-solve routing lives in `flextool/engine/solve/_orchestration/_cascade.py`

@@ -65,6 +65,21 @@ class RegionSplit:
 # ---------------------------------------------------------------------------
 
 
+def benders_regions(provider) -> list[str]:
+    """The regions of a Benders solve: the groups whose ``decomposition_method`` is ``benders_regional`` in the
+    scenario, sorted by name.
+
+    Read from the input provider's ``input/p_group_decomposition`` frame, which the input derivation fills from the
+    scenario's alternatives: a value set in two alternatives is one row (the higher alternative's), a value in an
+    alternative the scenario does not use is absent, and ``none`` in a higher alternative switches a region off."""
+    frame = provider.get("input/p_group_decomposition") if provider is not None else None
+    if frame is None or frame.height == 0:
+        return []
+    rows = frame.filter((pl.col("groupParam") == "decomposition_method")
+                        & (pl.col("p_group").cast(pl.Utf8) == "benders_regional"))
+    return sorted(set(rows["group"].cast(pl.Utf8).to_list()))
+
+
 def load_region_membership(
     data: FlexData, regions: list[str],
 ) -> dict[str, dict[str, set[str]]]:

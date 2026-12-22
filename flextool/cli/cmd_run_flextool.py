@@ -82,7 +82,6 @@ sys.stdout = FlushingStream(sys.stdout)
 #  1: the run stopped before its results: an infeasible or unbounded model, or an error in the input or a solve
 #  2: a frozen database (--migrate): EXIT_FROZEN
 #  3: the solves finished, but writing the results failed: EXIT_OUTPUT_FAILED
-# -1: another failure (the --region filter)
 
 
 class RunTerminated(SystemExit):
@@ -710,19 +709,6 @@ def build_parser() -> argparse.ArgumentParser:
                         help='Only produce the first file for each plot (quick overview mode)')
     parser.add_argument('--write-plot-data', action='store_true', default=False,
                         help='Also write the data drawn in each plot as a CSV file next to it (same name, .csv)')
-    parser.add_argument('--region', metavar='GROUP_NAME', default=None,
-                        help='Write the filtered inputs of one Benders region '
-                             'to ``input_region_<GROUP_NAME>/`` and stop; no '
-                             'solve runs.  The group must have '
-                             '``decomposition_method=benders_regional`` in '
-                             'the database.  For inspecting what a region '
-                             'subproblem sees: cross-region processes are '
-                             'replaced with import/export half-flows and the '
-                             'coupling variables are listed in '
-                             '``solve_data/region_coupling.csv``.  Benders '
-                             'solves themselves are set per solve in the '
-                             'database (solve.decomposition) and do not '
-                             'need this flag.')
     # Decomposition is DB-driven and per-solve (v62): set
     # ``solve.decomposition = benders`` plus the per-solve
     # ``solve.benders_max_iter`` / ``benders_tolerance`` /
@@ -1043,33 +1029,6 @@ def main():
     # append style so a crash mid-run still leaves usable data).
     timing_recorder = TimingRecorder(work_folder=wf, scenario=scenario_name)
     t_total_start = time.perf_counter()
-
-    # --- Regional filter mode ---------------------------------------------
-    # ``--region GROUP`` writes ``input_region_<GROUP>/`` (the inputs one
-    # Benders region subproblem sees) and exits without invoking the solver.
-    if args.region:
-        from flextool.decomposition.region_decomposition import (
-            write_input_for_region as _write_input_for_region,
-        )
-        _region_output = wf / f"input_region_{args.region}"
-        try:
-            result = _write_input_for_region(
-                input_db_url=input_db_url,
-                scenario_name=scenario_name,
-                logger=logging.getLogger("flextool.region_filter"),
-                region_group=args.region,
-                output_dir=_region_output,
-                work_folder=work_folder,
-            )
-        except Exception as exc:
-            logging.error("Regional filter failed: %s", exc, exc_info=True)
-            sys.exit(-1)
-        print(f"Wrote filtered region inputs to {_region_output}")
-        print(
-            f"Coupling variables ({len(result['half_flows'])}): "
-            f"{[hf.virtual_node for hf in result['half_flows']]}"
-        )
-        sys.exit(0)
 
     # Benders decomposition is now DB-driven and per-solve: the
     # orchestrator reads ``solve.decomposition`` for each solve and runs

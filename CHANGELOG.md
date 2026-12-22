@@ -38,6 +38,10 @@ a parameter of your own uses stays).
   variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
   folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
+- `--region` of `flextool-run` is removed.  It wrote one Benders region's inputs to `input_region_<group>/` and
+  stopped, but with rules of its own that differ from the regions the Benders solve builds (a unit that no region
+  group lists was kept in every region), so it did not show what a region solves.  The run log of a Benders solve
+  lists its regions, the master-hosted nodes and the connections and arcs in the master.
 - `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
   restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
   fast-forward only.  A local edit that conflicts with the update stops it with git's message.
@@ -332,6 +336,11 @@ a parameter of your own uses stays).
   section, and a section title no longer names a local file.  The docs build fails on a malformed equation header
   instead of leaving the equation out, checks every published page against the private-names list, and the web
   documentation is redeployed on every change to the package it is generated from.
+- Benders decomposition takes its regions from the scenario: a group is a region when the scenario's value of its
+  `decomposition_method` is `benders_regional`, as the documentation says.  Before, a value in any alternative of the
+  database counted: a region set in two alternatives of the scenario stopped the run ("duplicate subproblem names"),
+  a value in an alternative the scenario does not use added a region, and a scenario that set a region to `none`
+  kept it as a region (its nodes were not hosted in the master).
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

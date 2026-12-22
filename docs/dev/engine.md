@@ -891,9 +891,7 @@ Known gaps (not exercised, or not Enum, in this mode):
   come out as `Categorical` instead of `String`; a manual `base` check
   found the output values equal to the Utf8 run's.
 - Providers built without a vocabulary stay Utf8 even with the switch
-  on: region decomposition (`decomposition/region_decomposition.py`)
-  and the CLI region export (`decomposition/region_filter.py`), the staged input
-  loader (`engine/input/_db_loader.py`), the CSV reload
+  on: the staged input loader (`engine/input/_db_loader.py`), the CSV reload
   (`engine/_csv_reload/load.py`), and the sub-solve provider that
   `_run_model.native_run_model` builds when the run state carries none.
 - Engine Benders inherits the vocabulary through `FlexData`
@@ -1110,8 +1108,7 @@ investment decisions pinned to the Benders incumbent
 a chained Benders solve writes only its investment slice
 (`output/_benders_slice.py`). See [decomposition.md](decomposition.md)
 (§2.9 for the outputs) for the user-facing story and the parameters that
-gate this path. `flextool/decomposition/` holds the CLI-side region
-filter (architecture.md [decomposition](architecture.md#flextooldecomposition-benders-region-helpers)).
+gate this path.
 
 ## Solve-to-solve handoff
 

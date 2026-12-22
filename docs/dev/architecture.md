@@ -72,7 +72,6 @@ flowchart LR
   cli --> engine["flextool/engine<br/>cascade + LP build + HiGHS solve"]
   cli --> backend["flextool/spinedb_backend"]
   cli --> derive["flextool/input_derivation"]
-  cli --> decomp["flextool/decomposition"]
   cli --> inputs["flextool/process_inputs"]
   cli --> outputs["flextool/process_outputs"]
   cli --> plots["flextool/plot_outputs"]
@@ -188,8 +187,6 @@ flextool/                          The installed Python package
 │                                    (engine.md; folder map in its README.md).
 ├── engine_polars/                 Old name of flextool.engine: an alias of
 │                                    its public API and _provider_keys only.
-├── decomposition/                 Region decomposition + region filter
-│                                    (Benders sub-problems, CLI side).
 ├── calibrate/                     Energy-margin calibrator (iterates
 │                                    flextool-run solves).
 ├── run_record/                    _run_status.json / _run.log ("Run record").
@@ -712,15 +709,6 @@ CI-enforced verify chain (`tests.yml::template-check`):
 - `test_fixtures verify` — `tests/fixtures/*.json` at current schema.
 - `generate_canonical --verify` — generated canonical files in sync.
 - `canonical_databases verify` — authoritative canonical files at current schema.
-
-### `flextool/decomposition/` — Benders region helpers
-
-`region_decomposition.py` and `region_filter.py` slice `FlexData` by region
-group and prepare sub-problems for the Benders solve mode (the filter-only
-`--region` CLI entry point that materialises one region's standalone input
-directory). The in-engine slicer used by the live Benders driver lives at
-`engine/solve/_region_filter/` (map in its `__init__.py`); the master + cut loop is in
-`engine/solve/_benders/` (map in its `__init__.py`).
 
 ### `flextool/model_builder/` and `flextool/representative_periods/`
 
