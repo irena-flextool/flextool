@@ -264,6 +264,10 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   storage) gets its storage investment, its kW/kWh ratio and its place in `<unitGroup>_storage` (before: none); a
   unit_type ramp sensitivity sets the ramp method (before: the speed alone, so no limit, and a speed of 0 stopped
   the run).
+- The development model builder (`flextool.model_builder`) writes a demand as a negative inflow whatever the sign of
+  its profile (before, a positive profile became a supply) and its fuel nodes as `commodity` nodes (before,
+  `balance` nodes, so fuel came only from the slack at the penalty price): a generated model is now met by its
+  units.  A spec's `periods` key (`{p2025: 5, p2030: 5}`) gives the periods and the years each represents.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

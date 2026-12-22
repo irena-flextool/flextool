@@ -245,10 +245,10 @@ class ModelBuilder:
             self._add_entity("commodity", fuel_name)
             self._add_param("commodity", fuel_name, "price", fuel_spec["price"])
 
-            # Create fuel node (single node for the whole model)
+            # Fuel node (single node for the whole model): a commodity node buys at the commodity price
             node_name = f"{fuel_name}_source"
             self._add_entity("node", node_name)
-            self._add_param("node", node_name, "node_type", "balance")
+            self._add_param("node", node_name, "node_type", "commodity")
             self.fuel_nodes[fuel_name] = node_name
 
             # Link commodity to node
@@ -291,11 +291,12 @@ class ModelBuilder:
                     self.rng, dist["min"], dist["mode"], dist["max"], size=1
                 )[0])
 
-                # Generate demand profile
+                # The profile gives the demand's shape, whatever its sign; a demand is a negative inflow
                 ts = self._generate_profile_series(source_spec)
-
-                # Set inflow (demand profile shape) and annual_flow on node
-                self._add_param("node", node_name, "inflow", make_time_series(ts.tolist()))
+                if ts.min() < 0 < ts.max():
+                    raise ValueError(f"Demand profile '{source_profile_name}' of grid '{grid_name}' has both "
+                                     f"positive and negative values: it gives the shape of a demand, use one sign")
+                self._add_param("node", node_name, "inflow", make_time_series((-np.abs(ts)).tolist()))
                 self._add_param("node", node_name, "annual_flow", annual_demand)
                 self._add_param("node", node_name, "inflow_method", "scale_to_annual_flow")
 
@@ -436,8 +437,6 @@ class ModelBuilder:
 
         # Source grid nodes (for grid-to-grid technologies)
         source_nodes = self.grid_nodes.get(source_name, [])
-        source_grid_spec = self.spec.get("grids", {}).get(source_name, {})
-        source_grid_spec.get("node_group", "")
 
         for i, sink_node in enumerate(sink_nodes):
             location = sink_locations[i] if i < len(sink_locations) else f"loc{i}"
@@ -492,6 +491,19 @@ class ModelBuilder:
 
     # -- Model Infrastructure --
 
+    def _periods(self) -> dict[str, float]:
+        """The spec's ``periods`` (period name -> years it represents, in the spec's order); one year of ``p2025``
+        without the key."""
+        periods = self.spec.get("periods", {"p2025": 1})
+        if not isinstance(periods, dict) or not periods:
+            raise ValueError("'periods' must map each period name to the years it represents, e.g. {p2025: 5}")
+        out: dict[str, float] = {}
+        for name, years in periods.items():
+            if isinstance(years, bool) or not isinstance(years, (int, float)) or not years > 0:
+                raise ValueError(f"Period '{name}' must represent a positive number of years, not {years!r}")
+            out[str(name)] = float(years)
+        return out
+
     def _build_model_infrastructure(self) -> None:
         """Create model, solve, timeline, timeset, and period entities."""
         # Timeline
@@ -509,26 +521,21 @@ class ModelBuilder:
         self._add_entity("timeset", timeset_name)
         self._add_param("timeset", timeset_name, "timeline", timeline_name)
 
-        # Solve
+        # Solve: every period uses the timeset and is an invest and a realized period
+        periods = self._periods()
         solve_name = "generated_solve"
         self._add_entity("solve", solve_name)
         self._add_param("solve", solve_name, "solve_mode", "single_solve")
         self._add_param("solve", solve_name, "solver", "highs")
         self._add_param(
             "solve", solve_name, "period_timeset",
-            make_map(["p2025"], [timeset_name]),
+            make_map(list(periods), [timeset_name] * len(periods)),
         )
-        self._add_param(
-            "solve", solve_name, "invest_periods",
-            make_array(["p2025"]),
-        )
-        self._add_param(
-            "solve", solve_name, "realized_periods",
-            make_array(["p2025"]),
-        )
+        self._add_param("solve", solve_name, "invest_periods", make_array(list(periods)))
+        self._add_param("solve", solve_name, "realized_periods", make_array(list(periods)))
         self._add_param(
             "solve", solve_name, "years_represented",
-            make_map(["p2025"], [1.0], index_name="period"),
+            make_map(list(periods), list(periods.values()), index_name="period"),
         )
 
         # Model

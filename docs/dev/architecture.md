@@ -726,7 +726,11 @@ directory). The in-engine slicer used by the live Benders driver lives at
 
 - **`model_builder`** — synthetic scenario generator used for benchmarking
   and stress-testing the engine. `build_model.py` is the entry point;
-  `encoding.py`, `names.py`, `profiles.py` are helpers.
+  `encoding.py`, `names.py`, `profiles.py` are helpers.  A grid's demand profile
+  gives the demand's shape (written as a negative inflow, whatever its sign); fuel
+  nodes are `commodity` nodes; the spec's `periods` (`{name: years_represented}`,
+  default one year of `p2025`) are all invest and realized periods of the one
+  solve.  `tests/test_model_builder_end_to_end.py` checks a built model against a hand derivation.
 - **`representative_periods`** — greedy convex-hull clustering used at the
   input-preparation stage to pick representative weeks / days.
   `preprocess.preprocess_representative_periods` is the entry point.
