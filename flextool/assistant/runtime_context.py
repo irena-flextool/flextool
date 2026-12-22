@@ -38,6 +38,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
+from flextool._atomic_write import own_start_time, process_start_time
 from flextool.assistant import _files
 from flextool.assistant.context import ContextSnapshot, snapshot_payload
 
@@ -105,7 +106,7 @@ class RuntimeContextWriter:
         self.project_path = Path(project_path)
         self.project_name = project_name
         self.pid = os.getpid() if pid is None else pid
-        self._started = _files._own_start() if self.pid == os.getpid() else _files._start_time(self.pid)
+        self._started = own_start_time() if self.pid == os.getpid() else process_start_time(self.pid)
         self.path = runtime_path(self.project_path, config_root=config_root, pid=self.pid)
         self.heartbeat_s = heartbeat_s
         self._key = _files.project_key(self.project_path)

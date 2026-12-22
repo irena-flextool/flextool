@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from flextool._atomic_write import process_start_time
 from flextool.assistant import _files, cli, runtime_context
 from flextool.assistant.context import GuiState, ResultRef, gui_snapshot
 from flextool.assistant.runtime_context import RuntimeContextWriter, cleanup, read_runtime_context, runtime_path
@@ -155,7 +156,7 @@ def test_a_file_whose_process_id_went_to_a_new_process_is_not_a_window(project):
     """The file records its process's start time: a live process with the file's id but another start time (the
     system gave the id of a window that ended to a new process) is not that window, so the reader skips the file
     and ``cleanup`` deletes it; with the start time of that process the file is a running window."""
-    real_start = _files._start_time(os.getppid())
+    real_start = process_start_time(os.getppid())
     assert real_start is not None
     writer = RuntimeContextWriter(project, project.name, heartbeat_s=3600, pid=os.getppid())   # a live process
     writer.start()

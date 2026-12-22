@@ -190,7 +190,8 @@ def allow_unlisted_record(environ: Mapping[str, str] | None = None) -> dict[str,
 def update_settings_file(change: Callable[[dict], None], path: Path | None = None) -> None:
     """Read the settings file, let *change* edit its content in place, and write it back (under its lock, through a
     temporary file).  A damaged file, or one of a newer format, is not replaced: :class:`LocalSolverSettingsError`."""
-    from flextool.assistant._files import LockTimeout, locked, write_text_atomic
+    from flextool._atomic_write import write_text_atomic
+    from flextool.assistant._files import LockTimeout, locked
 
     path = settings_path() if path is None else path
     try:

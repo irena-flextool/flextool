@@ -13,10 +13,10 @@ the check is skipped.
 """
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
+from flextool._atomic_write import write_text_atomic
 from flextool.docs_build import scope
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -116,13 +116,6 @@ def check_documentation(markdown_root: Path, pages: dict[str, str], private_name
 
 # ---------------------------------------------------------------------------
 # Writing
-
-
-def write_text_atomic(path: Path, text: str) -> None:
-    """Write UTF-8 with LF line ends through a sibling temp file, so a reader never sees a half-written page."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
 
 
 def write_pages(out_dir: Path, markdown_root: Path, private_names: Path | None) -> list[Path]:

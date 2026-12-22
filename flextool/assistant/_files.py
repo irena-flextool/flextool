@@ -2,7 +2,8 @@
 
 Every file is UTF-8 JSON with LF line ends and a ``"format"`` number.  A file is never written in place: the text
 goes to a temp file ``<name>.<pid>-<start ms>.<random>.tmp`` next to it, which then replaces the file
-(``os.replace``), so a reader or a killed writer never sees half a file.  A file of a newer format (written by a newer
+(``os.replace``; :func:`flextool._atomic_write.write_text_atomic`), so a reader or a killed writer never sees half a
+file.  A file of a newer format (written by a newer
 FlexTool) is read but never overwritten (:class:`NewerFormat`).  A file found damaged twice in a row, with the same
 bytes, is moved aside as ``<name>.damaged-<unix seconds>-<hex>`` (:func:`quarantine`).
 
@@ -45,16 +46,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
+from flextool._atomic_write import (
+    SHARING_TOTAL,
+    own_start_time,
+    process_start_time,
+    retry_sharing,
+    temp_writer,
+    write_text_atomic,
+)
+
 FORMAT = 1
 LOCK_TIMEOUT = 2.0          # seconds a writer waits for a short lock
 LOCK_STALE_AFTER = 30.0     # seconds after which a short lock counts as left behind
 _POLL = 0.01
 _BREAK_STALE_AFTER = 5.0    # a break marker older than this was left by a killed breaker
 _WINDOWS = sys.platform == "win32"
-# On Windows a delete, replace or create fails while another process has the file open (a sharing violation, or a
-# delete still pending): retried after each of these waits (0.63 s in all), then the PermissionError is raised.
-_SHARING_WAITS = (0.01, 0.02, 0.04, 0.08, 0.16, 0.32)
-_SHARING_TOTAL = sum(_SHARING_WAITS)
 _sleep = time.sleep           # tests replace both
 _clock = time.monotonic
 _RETRY_EVERY = 0.05         # a lock that could not be released is tried again this often ...
@@ -125,22 +131,9 @@ def iso(moment: datetime) -> str:
 
 # --- writing ----------------------------------------------------------------------------------------------------
 def _retry_sharing(op: Callable[[], T], *, missing_ok: bool = False, deadline: float | None = None) -> T | None:
-    """Run *op*; on Windows a ``PermissionError`` is retried after each wait of :data:`_SHARING_WAITS` that ends
-    before *deadline* (``time.monotonic``), then raised.  ``FileNotFoundError``: ``None`` with *missing_ok*, else
-    raised.  Not on Windows *op* runs once: a POSIX ``PermissionError`` is a permission problem, not a sharing one."""
-    waits = iter(_SHARING_WAITS if _WINDOWS else ())
-    while True:
-        try:
-            return op()
-        except FileNotFoundError:
-            if missing_ok:
-                return None
-            raise
-        except PermissionError:
-            wait = next(waits, None)
-            if wait is None or (deadline is not None and _clock() + wait > deadline):
-                raise
-            _sleep(wait)
+    """:func:`flextool._atomic_write.retry_sharing` on this module's platform flag, sleep and clock (tests replace
+    them)."""
+    return retry_sharing(op, missing_ok=missing_ok, deadline=deadline, windows=_WINDOWS, sleep=_sleep, clock=_clock)
 
 
 def unlink_retrying(path: Path, *, deadline: float | None = None) -> bool:
@@ -150,26 +143,6 @@ def unlink_retrying(path: Path, *, deadline: float | None = None) -> bool:
         os.unlink(path)
         return True
     return bool(_retry_sharing(unlink, missing_ok=True, deadline=deadline))
-
-
-def temp_name(path: Path) -> Path:
-    """The temp file a writer of *path* uses: ``<name>.<pid>-<start ms>.<random>.tmp`` in the same folder (``<pid>``
-    alone when the process's start time cannot be read)."""
-    start = _own_start()
-    writer = f"{os.getpid()}-{int(start * 1000)}" if start is not None else str(os.getpid())
-    return path.with_name(f"{path.name}.{writer}.{secrets.token_hex(4)}.tmp")
-
-
-def temp_writer(name: str) -> tuple[int, float | None] | None:
-    """The writer's process id and start time (seconds, ``None`` when the name has none) in a temp file name, or
-    ``None`` for a name that is not one.  Names of both forms (with and without the start time) are read."""
-    parts = name.rsplit(".", 3)
-    if len(parts) != 4 or parts[3] != "tmp":
-        return None
-    pid, dash, start = parts[1].partition("-")
-    if not pid.isdigit() or (dash and not start.isdigit()):
-        return None
-    return int(pid), (int(start) / 1000.0 if dash else None)
 
 
 def temp_orphan(path: Path) -> bool:
@@ -185,51 +158,6 @@ def temp_orphan(path: Path) -> bool:
         return False
     age = _age(path)
     return age is not None and age > TEMP_ORPHAN_AGE
-
-
-def _create_temp(path: Path, data: bytes, private: bool) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = temp_name(path)
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    fd = os.open(temp, flags, 0o600 if private else 0o666)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temp.unlink()
-        raise
-    return temp
-
-
-def _replace(temp: Path, path: Path) -> None:
-    try:
-        _retry_sharing(lambda: os.replace(temp, path))
-    except PermissionError:
-        with contextlib.suppress(OSError):
-            os.unlink(temp)
-        raise
-
-
-def write_text_atomic(path: Path, text: str, *, private: bool = False) -> None:
-    """Write *text* (UTF-8, LF) to *path* through a temp file and ``os.replace``.
-
-    The folder is created right before the temp file; when a purge removed it in between, the write is tried once
-    more.  *private* creates the temp file readable by the owner only (0600 on POSIX), before any byte is written.
-    """
-    data = text.replace("\r\n", "\n").encode("utf-8")
-    try:
-        temp = _create_temp(path, data, private)
-    except FileNotFoundError:
-        temp = _create_temp(path, data, private)
-    try:
-        _replace(temp, path)
-    except FileNotFoundError:
-        # The folder went away between the temp file and the replace (a purge); write it all again.
-        temp = _create_temp(path, data, private)
-        _replace(temp, path)
 
 
 def dumps(data: dict[str, Any]) -> str:
@@ -318,35 +246,13 @@ def not_a_json_object(raw: bytes) -> bool:
 _HOST = socket.gethostname()
 
 
-def _start_time(pid: int) -> float | None:
-    """The start time of process *pid* (seconds since the epoch), or ``None`` when it cannot be read."""
-    try:
-        import psutil
-    except ImportError:
-        return None
-    try:
-        return float(psutil.Process(pid).create_time())
-    except Exception:       # noqa: BLE001  (gone, access denied, zombie: all mean "cannot say")
-        return None
-
-
-_OWN_START: dict[int, float | None] = {}     # keyed by process id: a forked child has its own
-
-
-def _own_start() -> float | None:
-    pid = os.getpid()
-    if pid not in _OWN_START:
-        _OWN_START[pid] = _start_time(pid)
-    return _OWN_START[pid]
-
-
 def pid_alive(pid: int, started: float | None = None) -> bool:
     """Whether process *pid* runs; with *started*, also whether it is the same process (a reused process id after a
     restart has another start time)."""
     if pid <= 0:
         return False
     if pid == os.getpid():
-        own = _own_start()
+        own = own_start_time()
         return started is None or own is None or abs(started - own) < 1.0
     try:
         import psutil
@@ -356,7 +262,7 @@ def pid_alive(pid: int, started: float | None = None) -> bool:
         return False
     if started is None:
         return True
-    now_started = _start_time(pid)
+    now_started = process_start_time(pid)
     return now_started is None or abs(now_started - started) < 1.0
 
 
@@ -623,7 +529,7 @@ class PidLock:
 
     def _content(self) -> str:
         assert self.token is not None
-        return json.dumps({**self.extra, "pid": os.getpid(), "host": _HOST, "started": _own_start(),
+        return json.dumps({**self.extra, "pid": os.getpid(), "host": _HOST, "started": own_start_time(),
                            "token": self.token, "purpose": self.purpose})
 
     def owner(self) -> LockOwner | None:
@@ -645,7 +551,7 @@ class PidLock:
     def try_acquire(self) -> bool:
         """Take the lock: ``True`` when this process now holds it.  On Windows a lock file that is being deleted
         (or read) this moment counts as taken; the caller's poll tries again."""
-        deadline = self._deadline if self._deadline is not None else _clock() + _SHARING_TOTAL
+        deadline = self._deadline if self._deadline is not None else _clock() + SHARING_TOTAL
         for attempt in range(2):
             self.token = secrets.token_hex(8)
             content = self._content().encode("utf-8")
@@ -707,7 +613,7 @@ class PidLock:
         if token is None:
             return
         try:
-            if not _release_owned(self.path, token, _clock() + _SHARING_TOTAL):
+            if not _release_owned(self.path, token, _clock() + SHARING_TOTAL):
                 _queue_release(self.path, token)
         except OSError as exc:
             print(f"Warning: the lock file {self.path.name} could not be removed: {exc}", file=sys.stderr)

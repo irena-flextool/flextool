@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+from flextool._atomic_write import own_start_time
 from flextool.assistant import _files, settings, store as store_module
 from flextool.assistant.llm_adapter import Message, Usage
 from flextool.assistant.store import Store
@@ -670,7 +671,7 @@ def test_a_temp_file_of_a_reused_process_id_is_removed_once_old(st, root, projec
 
     conv = saved(st, project)
     st.close(conv)
-    start = _files._own_start()
+    start = own_start_time()
     assert start is not None                # psutil is installed in the test environment
     me = os.getpid()
     folder = st.project_dir(conv.project_key)
