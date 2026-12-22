@@ -23,6 +23,7 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from flextool.units_of_measure import bracket
+from flextool.process_inputs.read_self_describing_excel import INDEX_NAME_ROW
 
 # ---------------------------------------------------------------------------
 # Colour / font constants
@@ -280,7 +281,7 @@ def format_timeseries_sheet_v2(
     type_fills = {
         "description": (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
         "data_type":   (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
-        "index name":  (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
+        INDEX_NAME_ROW:  (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
         "default":     (FILL_DESC_ROW, FILL_DESC_DATA, FONT_DESC_ROW, FONT_DESC_DATA),
         "alternative": (FILL_ALT_HEADER, FILL_ALT_DATA, None, None),
         "parameter":   (FILL_PARAM_LABEL, FILL_PARAM_HEADER, None, None),

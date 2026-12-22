@@ -22,7 +22,12 @@ from flextool.export_to_tabular.formatting import (
     FONT_NAVIGATE_LINK,
 )
 from flextool.export_to_tabular.sheet_config import SheetSpec
-from flextool.process_inputs.read_self_describing_excel import SCENARIO_DESCRIPTION
+from flextool.process_inputs.read_self_describing_excel import (
+    INDEX_LABEL,
+    NAVIGATE_VERSION_CELL,
+    NAVIGATE_VERSION_LABEL,
+    SCENARIO_DESCRIPTION,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -51,7 +56,7 @@ def write_scenario_sheet(
     cell_b1.font = font_dark
 
     # Row 2: 'index:' | scenario names
-    ws.cell(row=2, column=1, value="index:")
+    ws.cell(row=2, column=1, value=INDEX_LABEL)
     for col_idx, sc in enumerate(scenarios, start=2):
         cell = ws.cell(row=2, column=col_idx, value=sc["name"])
         cell.fill = FILL_ENTITY_HEADER
@@ -179,14 +184,15 @@ def write_navigate_sheet(
         if text:
             ws.cell(row=1 + i, column=6, value=text)
 
-    # --- Version info at E15 ---
+    # --- Version info (F15) and the metadata rows below it ---
+    row, col = NAVIGATE_VERSION_CELL
     if version is not None:
         version_int = int(version) if version == int(version) else version
-        ws.cell(row=15, column=6, value="FlexTool DB version:")
-        ws.cell(row=15, column=7, value=version_int)
+        ws.cell(row=row, column=col, value=NAVIGATE_VERSION_LABEL)
+        ws.cell(row=row, column=col + 1, value=version_int)
     for i, (name, value) in enumerate(metadata_rows or ()):
-        ws.cell(row=16 + i, column=6, value=name)
-        ws.cell(row=16 + i, column=7, value=value)
+        ws.cell(row=row + 1 + i, column=col, value=name)
+        ws.cell(row=row + 1 + i, column=col + 1, value=value)
 
     # --- Write grouped rows ---
     current_row = 2  # start after header row

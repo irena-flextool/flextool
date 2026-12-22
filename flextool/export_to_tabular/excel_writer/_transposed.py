@@ -13,6 +13,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from spinedb_api import Map
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_LABEL, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
     plain_description,
@@ -147,10 +148,10 @@ def write_array_transposed_sheet_v2(
 
     if mixed_index_names:
         # Columns whose arrays carry different index names: each column's own.
-        ws.cell(row=cur_row, column=2, value="index name")
+        ws.cell(row=cur_row, column=2, value=INDEX_NAME_ROW)
         for col_idx, (alt, byname, _arr) in enumerate(columns, start=3):
             ws.cell(row=cur_row, column=col_idx, value=mixed_index_names[(alt, byname)])
-        row_types[cur_row] = "index name"
+        row_types[cur_row] = INDEX_NAME_ROW
         cur_row += 1
 
     # Entity row
@@ -161,7 +162,7 @@ def write_array_transposed_sheet_v2(
     cur_row += 1
 
     # Alternative row — this is the last header row; put index: label in A
-    ws.cell(row=cur_row, column=1, value=f"index: {index_label}" if index_label else "index:")
+    ws.cell(row=cur_row, column=1, value=f"{INDEX_LABEL} {index_label}" if index_label else INDEX_LABEL)
     ws.cell(row=cur_row, column=2, value="alternative")
     row_types[cur_row] = "alternative"
     for col_idx, (alt, byname, _arr) in enumerate(columns, start=3):
@@ -575,11 +576,11 @@ def write_timeseries_sheet_v2(
     # dtype for a multi-param _t sheet (e.g. node_t) and defaults to string,
     # so float time-series round-trip as string-valued Maps.
     if not single_param:
-        ws.cell(row=cur_row, column=2, value="data type")
+        ws.cell(row=cur_row, column=2, value=DATA_TYPE_ROW)
         for col_idx, (ec, byname, pname, alt, _m) in enumerate(columns, start=3):
             dtype = _get_param_data_type(pname, [ec], db_contents, layout="timeseries")
             ws.cell(row=cur_row, column=col_idx, value=dtype)
-        row_types[cur_row] = "data type"
+        row_types[cur_row] = DATA_TYPE_ROW
         cur_row += 1
 
     # Index names: the column A label holds the most common; when the columns differ, each column's own.
@@ -588,10 +589,10 @@ def write_timeseries_sheet_v2(
         for col_idx, (ec, _byname, pname, _alt, m) in enumerate(columns, start=3)
     })
     if mixed_index_names:
-        ws.cell(row=cur_row, column=2, value="index name")
+        ws.cell(row=cur_row, column=2, value=INDEX_NAME_ROW)
         for col_idx, name in mixed_index_names.items():
             ws.cell(row=cur_row, column=col_idx, value=name)
-        row_types[cur_row] = "index name"
+        row_types[cur_row] = INDEX_NAME_ROW
         cur_row += 1
 
     # entity rows (one per dimension) and the filter row of merged classes
@@ -729,7 +730,7 @@ def write_timeseries_sheet_v2(
         }
     finish_transposed_sheet(
         ws, n_header_rows=n_header_rows, def_col=2, last_data_col=last_data_col,
-        skip_rows={r for r, t in row_types.items() if t in ("data type", "description")},
+        skip_rows={r for r, t in row_types.items() if t in (DATA_TYPE_ROW, "description")},
         notes=ts_notes,
     )
 

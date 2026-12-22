@@ -13,6 +13,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from openpyxl.worksheet.datavalidation import DataValidation
 
 from flextool.export_to_tabular.db_reader import DatabaseContents
+from flextool.process_inputs.read_self_describing_excel import DATA_TYPE_ROW, INDEX_NAME_ROW
 
 from flextool.export_to_tabular.formatting import (
     ALIGN_REFERENCE,
@@ -78,14 +79,14 @@ def _write_metadata_rows(
         if text:
             ws.cell(row=row, column=def_col + 1 + i, value=text)
     row += 1
-    ws.cell(row=row, column=def_col, value="data type")
+    ws.cell(row=row, column=def_col, value=DATA_TYPE_ROW)
     for i, (_desc, dtype, _default) in enumerate(columns):
         ws.cell(row=row, column=def_col + 1 + i, value=dtype)
     row += 1
     if index_names:
         # Parameters of one sheet whose indexes differ (a map of solver arguments next to an array): each
         # column's own index name; the index column's label holds the most common one.
-        ws.cell(row=row, column=def_col, value="index name")
+        ws.cell(row=row, column=def_col, value=INDEX_NAME_ROW)
         for i, name in enumerate(index_names):
             if name:
                 ws.cell(row=row, column=def_col + 1 + i, value=name)

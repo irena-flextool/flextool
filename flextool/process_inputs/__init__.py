@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from flextool.process_inputs.read_self_describing_excel import NAVIGATE_VERSION_CELL, NAVIGATE_VERSION_LABEL
 from flextool.process_inputs.read_tabular_with_specification import TabularReader
 from flextool.process_inputs.write_to_input_db import write_to_flextool_input_db
 from flextool.update_flextool import FLEXTOOL_DB_VERSION as CURRENT_FLEXTOOL_DB_VERSION
@@ -49,7 +50,7 @@ class ExcelFormatInfo:
 
 #: Where an exported workbook keeps the database's metadata rows (the behaviour-change markers and the installed
 #: extensions): ``(sheet, name column, first row)``, the value in the next column.
-_METADATA_CELLS = (("navigate", 6, 16), ("version", 1, 2))
+_METADATA_CELLS = (("navigate", NAVIGATE_VERSION_CELL[1], NAVIGATE_VERSION_CELL[0] + 1), ("version", 1, 2))
 
 
 def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
@@ -151,9 +152,10 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
         # the version is written to the navigate sheet (row 15, col F-G).
         if "navigate" in sheet_names_lower:
             ws_nav = wb[sheet_names_lower["navigate"]]
-            nav_version_label = ws_nav.cell(row=15, column=6).value
-            if nav_version_label and "flextool db version" in str(nav_version_label).lower():
-                version = _whole_number(ws_nav.cell(row=15, column=7).value)
+            row, col = NAVIGATE_VERSION_CELL
+            nav_version_label = ws_nav.cell(row=row, column=col).value
+            if nav_version_label and NAVIGATE_VERSION_LABEL.lower().rstrip(":") in str(nav_version_label).lower():
+                version = _whole_number(ws_nav.cell(row=row, column=col + 1).value)
                 logger.info(
                     "Detected SELF_DESCRIBING v2 format (version %s): %s",
                     version, file_path.name,

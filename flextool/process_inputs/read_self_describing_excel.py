@@ -32,13 +32,22 @@ logger = logging.getLogger(__name__)
 # The row of a ladder sheet (price / quantity columns) naming its parameter (``fee_above``): fee names repeat across
 # classes and sheet names are cut at 31 characters.  Workbooks of 4.8 and earlier lack it (sheet name = parameter).
 LADDER_ROW = "ladder"
+#: The row labels the exporter writes and the reader reads: the data types, the per-column index names (a sheet
+#: whose parameters' indexes differ) and the index definition (``index: time``).
+DATA_TYPE_ROW = "data type"
+INDEX_NAME_ROW = "index name"
+INDEX_LABEL = "index:"
+#: The navigate sheet's data-version cell: the label at ``(row, column)``, the version in the next column, the
+#: metadata rows (behaviour-change markers, installed extensions) from the next row down.
+NAVIGATE_VERSION_LABEL = "FlexTool DB version:"
+NAVIGATE_VERSION_CELL = (15, 6)
 
 ROW_KEYWORDS = frozenset({
     "description",
     "unit",  # the units row of an export with --units-row (content ignored, like the description)
-    "index name",  # per-column index names on a sheet whose parameters' indexes differ
+    INDEX_NAME_ROW,
     LADDER_ROW,
-    "data type",
+    DATA_TYPE_ROW,
     "parameter",
     "alternative",
     "entity",
@@ -415,8 +424,8 @@ def _parse_filter_def(text: str) -> dict[str, str]:
 def _parse_index_def(text: str) -> str:
     """Parse an index definition: "index: time" → "time"."""
     text = text.strip()
-    if text.lower().startswith("index:"):
-        return text[len("index:"):].strip()
+    if text.lower().startswith(INDEX_LABEL):
+        return text[len(INDEX_LABEL):].strip()
     return text
 
 
