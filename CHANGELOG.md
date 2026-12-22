@@ -216,8 +216,9 @@ a parameter of your own uses stays).
   upgrade of such a file stopped its worker silently and left a copy that blocked the file.
 - `flextool-update` runs in a folder that is not a FlexTool git checkout (a PyPI install): it seeds and migrates the
   folder's databases and says how to upgrade FlexTool itself.  In a checkout it no longer discards local edits to
-  FlexTool's files (only the Spine Toolbox project file is put back before `git pull`, and the project's settings are
-  merged back into it) and it pulls fast-forward only.  A database that fails to migrate no longer stops the others,
+  FlexTool's files (only the files under `.spinetoolbox/` are put back before `git pull`: the tool specifications
+  Spine Toolbox rewrites, and the project file, whose settings are merged back into it) and it pulls fast-forward
+  only; a checkout whose branch follows FlexTool 3.x's `master` is told to run `git switch main`.  A database that fails to migrate no longer stops the others,
   a Spine Toolbox project of FlexTool 3.0–3.1 no longer stops the update, and `python update_flextool.py` exits
   with code 1 when a database was not migrated.
 - An import that cannot write part of its input ends with an error that lists what was left out, instead of log

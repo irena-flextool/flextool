@@ -444,31 +444,69 @@ TOOLBOX_PROJECT = Path(".spinetoolbox/project.json")
 _PROJECT_KEPT = Path(".spinetoolbox/project_temp.json")
 
 
+def _git_output(root: Path, *args: str) -> subprocess.CompletedProcess:
+    """``git *args`` run in *root*, its output captured as text."""
+    return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, encoding="utf-8")
+
+
+def _restore_shipped_toolbox_files(root: Path, project_kept: bool) -> bool:
+    """Put every tracked file under ``.spinetoolbox/`` of the checkout *root* that differs from the last commit back to
+    the shipped one (staged or not); ``True`` on success.  Spine Toolbox rewrites these files (the project and the
+    tool specifications) and FlexTool's updates change them, so a rewritten one would stop the pull.  The project
+    file only with *project_kept* (a copy of it is merged back by :func:`migrate_project`)."""
+    folder = TOOLBOX_PROJECT.parent.as_posix()
+    listed = _git_output(root, "diff", "--name-only", "-z", "HEAD", "--", folder)
+    if listed.returncode != 0:
+        print(listed.stderr, end="", file=sys.stderr)
+        print(f"git could not compare the files of {folder} in {root}; FlexTool was not updated.", file=sys.stderr)
+        return False
+    changed = [name for name in listed.stdout.split("\0") if name]
+    if not project_kept:
+        changed = [name for name in changed if name != TOOLBOX_PROJECT.as_posix()]
+    if not changed:
+        return True
+    completed = subprocess.run(["git", "restore", "--staged", "--worktree", "--source=HEAD", "--", *changed],
+                               cwd=root)
+    if completed.returncode != 0:
+        print(f"Failed to put back the shipped files of {folder}; FlexTool was not updated.", file=sys.stderr)
+        return False
+    return True
+
+
+def _unrelated_upstream(root: Path) -> str | None:
+    """The upstream branch of the checkout *root* when it shares no commit with the checkout's history (FlexTool 4
+    began a new history at v4.0.0 on ``main``, unrelated to FlexTool 3.x's ``master``), else ``None``."""
+    upstream = _git_output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    if upstream.returncode != 0:
+        return None
+    base = _git_output(root, "merge-base", "HEAD", "@{upstream}")
+    # merge-base: 1 without output = no common commit; anything else is a merge base or another git error.
+    return upstream.stdout.strip() if base.returncode == 1 and not base.stdout.strip() else None
+
+
 def _pull_checkout(root: Path, project_kept: bool) -> bool:
     """Bring the git checkout *root* to the newest FlexTool with ``git pull --ff-only``; ``True`` on success.
 
-    With *project_kept* (the update runs in *root* and has a copy of its Spine Toolbox project file, merged back by
-    :func:`migrate_project`), that file is put back to the shipped one first: Spine Toolbox rewrites it, which would
-    stop the pull.  Other local edits to tracked files stay: a pull they conflict with stops with git's message,
-    and so does a branch that has diverged (no merge commit is made)."""
-    project = TOOLBOX_PROJECT.as_posix()
+    First the tracked files under ``.spinetoolbox/`` are put back to the shipped ones
+    (:func:`_restore_shipped_toolbox_files`; the project file only with *project_kept*: the update runs in *root* and
+    has a copy of it, merged back by :func:`migrate_project`).  Other local edits to tracked files stay: a pull they
+    conflict with stops with git's message, and so does a branch that has diverged (no merge commit is made).  A
+    branch that follows a branch of an unrelated history (FlexTool 3.x's ``master``) stops with how to follow
+    FlexTool 4."""
     try:
-        if project_kept:
-            # Staged or not: compared with the last commit.  1 = changed, 0 = as shipped, anything else = git error.
-            changed = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", project], cwd=root)
-            if changed.returncode not in (0, 1):
-                print(f"git could not compare {project} in {root}; FlexTool was not updated.", file=sys.stderr)
-                return False
-            if changed.returncode == 1:
-                completed = subprocess.run(["git", "restore", "--staged", "--worktree", "--source=HEAD", "--",
-                                            project], cwd=root)
-                if completed.returncode != 0:
-                    print(f"Failed to put back the shipped {project}; FlexTool was not updated.", file=sys.stderr)
-                    return False
+        if not _restore_shipped_toolbox_files(root, project_kept):
+            return False
         completed = subprocess.run(["git", "pull", "--ff-only"], cwd=root)
+        unrelated = _unrelated_upstream(root) if completed.returncode != 0 else None
     except FileNotFoundError:
         print("git was not found; FlexTool was not updated. Install git, or run with --skip-git to update only the "
               "databases and templates.", file=sys.stderr)
+        return False
+    if unrelated is not None:
+        print(f"FlexTool was not updated: this checkout follows {unrelated}, which shares no history with it. "
+              "FlexTool 4 began a new history at version 4.0.0 on the branch main, unrelated to the FlexTool 3.x "
+              "branch master. To follow FlexTool 4 here, run 'git switch main' in "
+              f"{root} and then this update again.", file=sys.stderr)
         return False
     if completed.returncode != 0:
         print("Failed to get the new version (git pull --ff-only, see its message above); FlexTool was not updated. "

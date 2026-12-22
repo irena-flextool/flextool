@@ -167,7 +167,8 @@ pip install --upgrade spinetoolbox
 
 ### Update troubleshooting
 
-- `update_flextool.py` keeps your edits to FlexTool's own files: it puts back only `.spinetoolbox/project.json` (your project's settings are merged back into it) and runs `git pull --ff-only`. If git stops because a file you edited also changed upstream, or your branch has commits of its own, commit or set aside those edits (for example with `git stash`), then run `python update_flextool.py` again.
+- `update_flextool.py` keeps your edits to FlexTool's own files: it puts back only the files under `.spinetoolbox/` that Spine Toolbox rewrites (the tool specifications, and `project.json`, whose settings are merged back into it) and runs `git pull --ff-only`. If git stops because a file you edited also changed upstream, or your branch has commits of its own, commit or set aside those edits (for example with `git stash`), then run `python update_flextool.py` again.
+- A FlexTool 3.x git checkout (branch `master`) does not update to FlexTool 4: FlexTool 4 started a new git history on the branch `main`, which shares no commit with 3.x, and the 3.x updater keeps pulling `master`. Install FlexTool 4 in a new folder as above, next to the 3.x one. If `update_flextool.py` says the checkout follows `origin/master`, run `git switch main` in the FlexTool folder and update again.
 - `results.sqlite` only ever receives additive changes (to protect data), which leaves old parameter definitions lingering. To clear them, replace the database with a copy of the up-to-date `templates/results_template.sqlite`.
 
 ## Troubleshooting

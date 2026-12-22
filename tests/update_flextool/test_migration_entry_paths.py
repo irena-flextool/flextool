@@ -376,8 +376,8 @@ def test_a_flextool_3_toolbox_project_is_merged_without_a_key_error(tmp_path: Pa
 
 
 def test_the_git_update_keeps_local_edits_and_pulls_fast_forward_only(tmp_path: Path, monkeypatch) -> None:
-    """Only the Toolbox project file is put back before ``git pull --ff-only``; a failed pull ends the update with
-    1 and the user's project file as it was."""
+    """The changed Toolbox project file is put back before ``git pull --ff-only``; a failed pull ends the update
+    with 1 and the user's project file as it was.  (The pull itself: ``test_self_update_git_pull.py``.)"""
     from flextool.update_flextool import install_info
     from flextool.update_flextool import self_update as su
 
@@ -393,21 +393,24 @@ def test_the_git_update_keeps_local_edits_and_pulls_fast_forward_only(tmp_path: 
         assert kwargs.get("cwd") == tmp_path
         if argv[:2] == ["git", "restore"]:
             project.write_text('{"the": "shipped project"}', encoding="utf-8")
-        returncode = {"diff": 1, "restore": 0, "pull": 1}[argv[1]]
-        return subprocess.CompletedProcess(argv, returncode)
+        returncode = {"diff": 0, "restore": 0, "pull": 1, "rev-parse": 1}[argv[1]]   # (rev-parse: no upstream)
+        stdout = ".spinetoolbox/project.json\0" if argv[1] == "diff" else ""
+        return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr="")
 
     monkeypatch.setattr(su.subprocess, "run", _git)
     assert su.update_flextool(False) == 1
-    assert commands == [["git", "diff", "--quiet", "HEAD", "--", ".spinetoolbox/project.json"],
+    assert commands == [["git", "diff", "--name-only", "-z", "HEAD", "--", ".spinetoolbox"],
                         ["git", "restore", "--staged", "--worktree", "--source=HEAD", "--",
                          ".spinetoolbox/project.json"],
-                        ["git", "pull", "--ff-only"]]
+                        ["git", "pull", "--ff-only"],
+                        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]]
     assert project.read_text(encoding="utf-8") == '{"the": "user\'s project"}'
     assert not (tmp_path / ".spinetoolbox" / "project_temp.json").exists()
 
 
 def test_an_update_run_from_another_folder_leaves_the_checkouts_project_file(tmp_path: Path, monkeypatch) -> None:
-    """The checkout is elsewhere: its project file was not copied, so it is not put back; only the pull runs."""
+    """The checkout is elsewhere: its project file was not copied, so it is not put back (a changed specification
+    file would be); the pull runs."""
     from flextool.update_flextool import install_info
     from flextool.update_flextool import self_update as su
 
@@ -421,8 +424,11 @@ def test_an_update_run_from_another_folder_leaves_the_checkouts_project_file(tmp
 
     def _git(argv, **kwargs):
         commands.append(list(argv))
-        return subprocess.CompletedProcess(argv, 1)
+        stdout = ".spinetoolbox/project.json\0" if argv[1] == "diff" else ""
+        return subprocess.CompletedProcess(argv, 0 if argv[1] == "diff" else 1, stdout=stdout, stderr="")
 
     monkeypatch.setattr(su.subprocess, "run", _git)
     assert su.update_flextool(False) == 1
-    assert commands == [["git", "pull", "--ff-only"]]
+    assert commands == [["git", "diff", "--name-only", "-z", "HEAD", "--", ".spinetoolbox"],
+                        ["git", "pull", "--ff-only"],
+                        ["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]]

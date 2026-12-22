@@ -215,8 +215,11 @@ The user-facing updater is implemented in
 On each run it:
 
 1. In an editable git checkout (not with `--skip-git`): put back the shipped
-   `.spinetoolbox/project.json` (when the update runs in the checkout; the user's
-   copy is merged back afterwards) and `git pull --ff-only`; then
+   tracked files under `.spinetoolbox/` that Spine Toolbox rewrote (the tool
+   specifications; `project.json` only when the update runs in the checkout, the
+   user's copy is merged back afterwards) and `git pull --ff-only` (a branch
+   that follows the unrelated FlexTool 3.x `master` gets the `git switch main`
+   instruction); then
    `pip install --upgrade [-e]` to refresh the dependencies.  Elsewhere (a PyPI
    install) it says how to upgrade FlexTool and goes on with the folder's files.
 2. Seed the missing runtime files and rebuild stale template and example
