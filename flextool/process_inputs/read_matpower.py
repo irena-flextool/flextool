@@ -7,16 +7,24 @@ This module provides:
   FlexTool Spine DB from parsed MATPOWER data
 
 The converter creates a DC-OPF-ready FlexTool database with:
-- One commodity node per generator (fuel cost = linear cost coefficient)
-- One unit per generator (constant_efficiency, efficiency=1.0)
+- One commodity node per generator.  Its price is the linear cost coefficient of a polynomial ``gencost``
+  (a quadratic term is dropped, with a warning) or the average slope of a piecewise-linear one (a warning
+  names the generators).
+- One unit per online generator (constant_efficiency, efficiency=1.0, ``existing`` = Pmax); a ``Pmin`` above 0
+  becomes a lower-limit profile Pmin / Pmax on its output (MATPOWER's OPF keeps an online generator at or above
+  Pmin); a negative ``Pmin`` is not imported (a warning).
 - One node per bus (demand as negative inflow)
-- One connection per branch (with reactance for DC power flow)
+- One connection per in-service branch, ``line_<from>_<to>`` (a parallel branch ``line_<from>_<to>_2``, ...):
+  ``existing`` = rateA, or for rateA 0 (MATPOWER: unlimited) the total of the generators' Pmax and the absolute
+  demands, which no flow can reach; ``reactance`` = x times the tap ratio (MATPOWER's DC model, ratio 0 = 1).
+  FlexTool has no phase shifter: a branch with a phase shift angle is imported without it (a warning).
 - A single AC network group with dc_power_flow_with_angles
 - A minimal single-timestep timeline for dispatch
 """
 from __future__ import annotations
 
 import logging
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,7 +32,6 @@ from pathlib import Path
 from spinedb_api import Array, DatabaseMapping, Map, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from flextool.update_flextool import FLEXTOOL_DB_VERSION
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.initialize_database import initialize_database
 from flextool.sqlite_url import sqlite_url_string
@@ -54,6 +61,8 @@ class MatpowerGen:
     status: int     # 1=online, 0=offline
     cost_coeffs: list[float] = field(default_factory=list)
     # Polynomial cost coefficients [c2, c1, c0] where cost = c2*P^2 + c1*P + c0
+    cost_points: list[tuple[float, float]] = field(default_factory=list)
+    # Piecewise-linear cost (gencost type 1): (P in MW, cost in CUR/h) points
 
 
 @dataclass
@@ -66,6 +75,7 @@ class MatpowerBranch:
     rate_a: float   # thermal limit (MVA), 0 = unlimited
     ratio: float    # transformer tap ratio (0 = line, nonzero = transformer)
     status: int     # 1=online
+    shift: float = 0.0  # transformer phase shift angle (degrees)
 
 
 @dataclass
@@ -181,17 +191,21 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
     ]
 
     # Parse generator cost data
-    # Format type 2 (polynomial): type, startup, shutdown, n, c(n-1), ..., c0
+    # Type 1 (piecewise linear): type, startup, shutdown, n, x1, y1, ..., xn, yn
+    # Type 2 (polynomial): type, startup, shutdown, n, c(n-1), ..., c0
     gencost_rows = _extract_matrix(text, 'gencost')
     for i, row in enumerate(gencost_rows):
         if i < len(generators):
             cost_type = int(row[0])
+            n = int(row[3])
             if cost_type == 2:
-                n = int(row[3])
-                coeffs = row[4:4 + n]  # c(n-1), c(n-2), ..., c0
-                generators[i].cost_coeffs = coeffs
+                generators[i].cost_coeffs = row[4:4 + n]  # c(n-1), c(n-2), ..., c0
+            elif cost_type == 1:
+                values = row[4:4 + 2 * n]
+                generators[i].cost_points = list(zip(values[0::2], values[1::2]))
             else:
-                logger.warning("Generator %d has unsupported cost type %d", i, cost_type)
+                raise ValueError(f"{filepath.name}: generator {i + 1} has gencost type {cost_type}; MATPOWER "
+                                 "defines type 1 (piecewise linear) and 2 (polynomial)")
 
     # Parse branch data
     # Columns: fbus, tbus, r, x, b, rateA, rateB, rateC, ratio, angle, status, angmin, angmax
@@ -205,6 +219,7 @@ def read_matpower(filepath: str | Path) -> MatpowerCase:
             rate_a=row[5],   # rateA is column 6 (0-indexed: 5)
             ratio=row[8],    # ratio is column 9 (0-indexed: 8)
             status=int(row[10]),
+            shift=row[9],    # angle is column 10 (0-indexed: 9)
         )
         for row in branch_rows
     ]
@@ -242,7 +257,9 @@ def create_flextool_db_from_matpower(
     case : MatpowerCase
         Parsed MATPOWER case.
     db_path : str
-        File path for the output .sqlite DB.
+        File path for the output .sqlite DB.  The database is built in ``<name>.import.sqlite`` next to it and
+        replaces it only when every step succeeded: a failed import leaves *db_path* as it was.  A frozen
+        database at *db_path* is refused (``FrozenTarget``).
     scenario_name : str
         Name for the scenario (default ``dc_opf_test``).
     alternative_name : str
@@ -260,37 +277,72 @@ def create_flextool_db_from_matpower(
     str
         The ``sqlite:///`` URL for the created database.
     """
+    from flextool.process_inputs.workbook_import import refuse_frozen_target
+
     if template_json is None:
         from flextool._resources import package_data_path
         template_json = str(package_data_path("schemas/spinedb_schema.json"))
 
-    # Step 1: Initialize from template and migrate to latest schema
-    if extensions is not None:
-        extensions = tuple(sorted(set(extensions) | {"transfer_physics"}))
-    initialize_database(template_json, db_path, extensions=extensions)
-    migrate_database(db_path, keep_copy=False)
+    target = Path(db_path)
+    refuse_frozen_target(target, "the MATPOWER case")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    work = target.with_name(f"{target.stem}.import.sqlite")
+    work.unlink(missing_ok=True)        # a leftover of an earlier failed import
+    try:
+        # Step 1: Initialize from template and migrate to latest schema
+        if extensions is not None:
+            extensions = tuple(sorted(set(extensions) | {"transfer_physics"}))
+        initialize_database(template_json, str(work), extensions=extensions, verbose=False)
+        migrate_database(str(work), keep_copy=False)
 
-    url = sqlite_url_string(db_path)
+        work_url = sqlite_url_string(work)
+        # Step 2: Add MATPOWER data and the scenario (the template already has the 'base' alternative)
+        with open_database_mapping(work_url) as db:
+            _add_matpower_data(db, case, alternative_name)
+            _import_or_raise(
+                db, "the scenario",
+                scenarios=[(scenario_name, True)],
+                scenario_alternatives=[(scenario_name, alternative_name)],
+            )
+            db.commit_session("Add MATPOWER case data")
+        os.replace(work, target)
+    finally:
+        work.unlink(missing_ok=True)
+    return sqlite_url_string(target)
 
-    # Step 2: Add MATPOWER data
-    with open_database_mapping(url) as db:
-        _add_matpower_data(db, case, alternative_name)
-        db.commit_session("Add MATPOWER case data")
 
-    # Step 3: Add scenario
-    with open_database_mapping(url) as db:
-        # The template already creates a 'base' alternative.
-        # Add scenario and link it.
-        _count, errors = import_data(
-            db,
-            scenarios=[(scenario_name, True)],
-            scenario_alternatives=[(scenario_name, alternative_name)],
-        )
-        if errors:
-            logger.warning("Scenario import errors: %s", errors)
-        db.commit_session("Add scenario")
+def _import_or_raise(db: DatabaseMapping, what: str, **items: list) -> int:
+    """``import_data`` of *items*; any error the database reports stops the import (``RuntimeError`` listing
+    them: the case would be solved without the refused items)."""
+    count, errors = import_data(db, **items)
+    if errors:
+        listed = "; ".join(str(err) for err in errors)
+        raise RuntimeError(f"Failed to import {what} of the MATPOWER case ({len(errors)} errors): {listed}")
+    return count
 
-    return url
+
+def _price(gen: MatpowerGen) -> float:
+    """The marginal cost [CUR/MWh] of *gen*: the linear coefficient of a polynomial cost, the average slope of a
+    piecewise-linear one (0 without a cost)."""
+    if gen.cost_points:
+        (x_first, y_first), (x_last, y_last) = gen.cost_points[0], gen.cost_points[-1]
+        return (y_last - y_first) / (x_last - x_first) if x_last != x_first else 0.0
+    if len(gen.cost_coeffs) >= 2:
+        return gen.cost_coeffs[-2]  # [..., c1, c0]
+    return 0.0
+
+
+def _connection_names(branches: list[MatpowerBranch]) -> list[str]:
+    """``line_<from>_<to>`` per branch; a later branch between the same buses (same direction) gets ``_2``,
+    ``_3``, ... ."""
+    seen: dict[tuple[int, int], int] = {}
+    names = []
+    for branch in branches:
+        pair = (branch.fbus, branch.tbus)
+        seen[pair] = seen.get(pair, 0) + 1
+        base = f"line_{branch.fbus}_{branch.tbus}"
+        names.append(base if seen[pair] == 1 else f"{base}_{seen[pair]}")
+    return names
 
 
 def _add_matpower_data(
@@ -335,6 +387,9 @@ def _add_matpower_data(
         parameter_values.append(("node", node_name, "penalty_down", 100000.0, alternative))
 
     # --- Generators (only those with Pmax > 0 and status=1) ---
+    averaged: list[str] = []
+    quadratic: list[str] = []
+    negative_pmin: list[str] = []
     gen_index = 0
     for gen in case.generators:
         gen_index += 1
@@ -346,11 +401,11 @@ def _add_matpower_data(
         commodity_name = f"fuel_gen{gen_index}"
         bus_node_name = f"bus_{gen.bus}"
 
-        # Linear cost coefficient (c1) — $/MWh
-        c1 = 0.0
-        if len(gen.cost_coeffs) >= 2:
-            # For n=3: coeffs = [c2, c1, c0]
-            c1 = gen.cost_coeffs[-2]  # c1 is the second-to-last
+        price = _price(gen)
+        if gen.cost_points:
+            averaged.append(f"{gen_name} ({price:g} CUR/MWh)")
+        if len(gen.cost_coeffs) >= 3 and any(c != 0.0 for c in gen.cost_coeffs[:-2]):
+            quadratic.append(gen_name)
 
         # Commodity and commodity node.  The node must declare
         # ``node_type = "commodity"`` — otherwise FlexTool treats it as a
@@ -366,7 +421,7 @@ def _add_matpower_data(
         ))
 
         # Set commodity price = marginal cost
-        parameter_values.append(("commodity", commodity_name, "price", c1, alternative))
+        parameter_values.append(("commodity", commodity_name, "price", price, alternative))
 
         # Unit
         add_entity("unit", gen_name)
@@ -378,25 +433,63 @@ def _add_matpower_data(
         parameter_values.append(("unit", gen_name, "conversion_method", "constant_efficiency", alternative))
         parameter_values.append(("unit", gen_name, "efficiency", 1.0, alternative))
 
+        # Pmin: an online MATPOWER generator runs at or above it (no commitment), a floor on the output
+        if gen.pmin > 0.0:
+            profile_name = f"{gen_name}_pmin"
+            add_entity("profile", profile_name)
+            parameter_values.append(("profile", profile_name, "profile", min(gen.pmin / gen.pmax, 1.0), alternative))
+            link = (gen_name, bus_node_name, profile_name)
+            add_entity("unit__node__profile", link)
+            parameter_values.append(("unit__node__profile", link, "profile_method", "lower_limit", alternative))
+        elif gen.pmin < 0.0:
+            negative_pmin.append(gen_name)
+
+    if averaged:
+        logger.warning("Piecewise-linear generator costs are imported as their average slope (FlexTool has a "
+                       "constant marginal cost per generator): %s", ", ".join(averaged))
+    if quadratic:
+        logger.warning("The quadratic cost terms of %s are not imported (the price is the linear "
+                       "coefficient)", ", ".join(quadratic))
+    if negative_pmin:
+        logger.warning("The negative Pmin of %s is not imported (the generators cannot consume)",
+                       ", ".join(negative_pmin))
+
     # --- Branches / connections ---
-    for branch in case.branches:
-        if branch.status != 1:
-            continue
+    # rateA 0 is "unlimited" in MATPOWER.  FlexTool needs a capacity: no DC flow can exceed the total injection,
+    # at most every generator's Pmax plus every demand.
+    unlimited = (sum(g.pmax for g in case.generators if g.status != 0 and g.pmax > 0)
+                 + sum(abs(b.pd) for b in case.buses))
+    unrated: list[str] = []
+    shifted: list[str] = []
+    in_service = [b for b in case.branches if b.status == 1]
+    for branch, conn_name in zip(in_service, _connection_names(in_service)):
         if branch.x == 0.0:
             # Zero reactance means infinite susceptance — skip
             logger.warning("Skipping branch %d-%d with zero reactance", branch.fbus, branch.tbus)
             continue
 
-        conn_name = f"line_{branch.fbus}_{branch.tbus}"
         from_node = f"bus_{branch.fbus}"
         to_node = f"bus_{branch.tbus}"
 
         add_entity("connection", conn_name)
         add_entity("connection__node__node", (conn_name, from_node, to_node))
 
-        parameter_values.append(("connection", conn_name, "existing", branch.rate_a, alternative))
-        parameter_values.append(("connection", conn_name, "reactance", branch.x, alternative))
+        if branch.rate_a == 0.0:
+            unrated.append(conn_name)
+        capacity = branch.rate_a if branch.rate_a != 0.0 else unlimited
+        # MATPOWER's DC model (makeBdc): susceptance 1 / (x * tap), tap = ratio (0 for a line: 1)
+        reactance = branch.x * (branch.ratio if branch.ratio != 0.0 else 1.0)
+        if branch.shift != 0.0:
+            shifted.append(f"{conn_name} ({branch.shift:g} degrees)")
+        parameter_values.append(("connection", conn_name, "existing", capacity, alternative))
+        parameter_values.append(("connection", conn_name, "reactance", reactance, alternative))
         parameter_values.append(("connection", conn_name, "transfer_method", "regular", alternative))
+    if unrated:
+        logger.info("Branches with rateA 0 (unlimited in MATPOWER) get a capacity of %g MW, the total generation "
+                    "capacity and demand, which no flow can reach: %s", unlimited, ", ".join(unrated))
+    if shifted:
+        logger.warning("FlexTool has no phase shifter: the phase shift of %s is not imported (the DC flow is "
+                       "computed without it)", ", ".join(shifted))
 
     # --- DC power flow group ---
     group_name = "ac_network"
@@ -440,21 +533,16 @@ def _add_matpower_data(
 
     # Model entity
     add_entity("model", model_name)
-    parameter_values.append(("model", model_name, "version", FLEXTOOL_DB_VERSION, alternative))
     parameter_values.append(("model", model_name, "social_discount_rate", 0.0, alternative))
     # model.solves
     solves_array = Array([solve_name])
     parameter_values.append(("model", model_name, "solves", solves_array, alternative))
 
     # --- Import everything ---
-    count, errors = import_data(
-        db,
+    count = _import_or_raise(
+        db, "the data",
         entities=entities,
         entity_alternatives=entity_alternatives,
         parameter_values=parameter_values,
     )
-    if errors:
-        for err in errors:
-            logger.error("import_data error: %s", err)
-        raise RuntimeError(f"Failed to import MATPOWER data: {len(errors)} errors")
     logger.info("Imported %d items into FlexTool DB", count)

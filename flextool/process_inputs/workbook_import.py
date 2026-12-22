@@ -45,7 +45,22 @@ class WorkbookVersionError(UnknownWorkbook):
 
 
 class FrozenTarget(RuntimeError):
-    """The database a workbook would replace is frozen."""
+    """The database an import would replace is frozen."""
+
+
+def refuse_frozen_target(target: Path, source: str) -> None:
+    """Raise :class:`FrozenTarget` when *target* is a frozen database: an import (of *source*, named in the
+    message) replaces the whole file."""
+    from flextool.update_flextool.frozen import read_frozen
+
+    if not target.is_file():
+        return
+    frozen = read_frozen(target)
+    if frozen is not None:
+        raise FrozenTarget(
+            f"{target.name} is frozen ({frozen.describe()}): FlexTool does not replace the data of a frozen "
+            f"database. Read {source} into another database file, or unfreeze this one first: "
+            f"flextool-freeze \"{target}\" --unfreeze")
 
 
 @dataclass(frozen=True)
@@ -148,16 +163,9 @@ def import_workbook(source: Path | str, target: Path | str, *, csv: bool = False
     from flextool._child_python import child_env, python_module_argv
     from flextool.sqlite_url import sqlite_url_string
     from flextool.update_flextool.db_migration import migrate_database
-    from flextool.update_flextool.frozen import read_frozen
 
     target = Path(target)
-    if target.is_file():
-        frozen = read_frozen(target)
-        if frozen is not None:
-            raise FrozenTarget(
-                f"{target.name} is frozen ({frozen.describe()}): FlexTool does not replace the data of a frozen "
-                "database. Read the workbook into another database file, or unfreeze this one first: "
-                f"flextool-freeze \"{target}\" --unfreeze")
+    refuse_frozen_target(target, "the workbook")
     if csv:
         plan = specification_plan()
     else:

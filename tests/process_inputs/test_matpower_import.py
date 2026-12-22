@@ -1,0 +1,139 @@
+"""MATPOWER (.m) → FlexTool importer on a hand-made two-bus case.
+
+Bus 1 (reference), bus 2 with Pd 100 MW.  Generators:
+
+* gen 1 at bus 1, Pmax 300, piecewise-linear cost (0, 0), (100, 800), (300, 3000): average slope
+  3000 / 300 = 10 CUR/MWh;
+* gen 2 at bus 2, Pmax 300, polynomial cost 50 P;
+* gen 3 at bus 2, Pmax 50, Pmin 5, polynomial cost 60 P.
+
+Branches, both 1-2: A with x 0.1, rateA 60; B with x 0.1, tap ratio 2, rateA 0 (MATPOWER: unlimited).
+
+Hand derivation (MATPOWER's DC model, susceptance 1 / (x · ratio)): b_A = 10, b_B = 5, so f_A = 2 f_B and
+gen 1 = f_A + f_B = 1.5 f_A <= 90 (A binds at 60).  Gen 3 >= 5.  Cheapest: gen 1 90, gen 3 5, gen 2 5:
+900 + 300 + 250 = 1450 CUR/h, over the 8760 h FlexTool scales the one-hour timeline to: 12 702 000 CUR.
+Each importer error gives another optimum: rateA 0 read as 0 MW (no flow on B, so no angle, so no flow on A):
+gen 2 95 + gen 3 5 = 5050 CUR/h; the tap ignored (b_B = 10, gen 1 <= 120): 95 · 10 + 5 · 60 = 1250 CUR/h; Pmin
+dropped: 900 + 10 · 50 = 1400 CUR/h; the piecewise cost read as price 0: 0 + 250 + 300 = 550 CUR/h; the
+parallel branch: the import fails.
+"""
+from __future__ import annotations
+
+import logging
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from flextool.process_inputs.read_matpower import create_flextool_db_from_matpower, read_matpower
+from flextool.update_flextool.db_handle import open_database_mapping
+
+CASE = """function mpc = two_bus
+mpc.version = '2';
+mpc.baseMVA = 100;
+%% bus_i type Pd Qd Gs Bs area Vm Va baseKV zone Vmax Vmin
+mpc.bus = [
+	1	3	0	0	0	0	1	1	0	135	1	1.05	0.95;
+	2	1	100	0	0	0	1	1	0	135	1	1.05	0.95;
+];
+%% bus Pg Qg Qmax Qmin Vg mBase status Pmax Pmin
+mpc.gen = [
+	1	0	0	0	0	1	100	1	300	0;
+	2	0	0	0	0	1	100	1	300	0;
+	2	0	0	0	0	1	100	1	50	5;
+];
+%% type startup shutdown n ...
+mpc.gencost = [
+	1	0	0	3	0	0	100	800	300	3000;
+	2	0	0	3	0	50	0	0	0	0;
+	2	0	0	3	0	60	0	0	0	0;
+];
+%% fbus tbus r x b rateA rateB rateC ratio angle status angmin angmax
+mpc.branch = [
+	1	2	0	0.1	0	60	60	60	0	0	1	-360	360;
+	1	2	0	0.1	0	0	0	0	2	0	1	-360	360;
+];
+"""
+
+
+def _case_file(folder: Path, text: str = CASE) -> Path:
+    path = folder / "two_bus.m"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _values(url: str, cls: str, param: str) -> dict[tuple[str, ...], object]:
+    with open_database_mapping(url) as db:
+        return {tuple(pv["entity_byname"]): pv["parsed_value"]
+                for pv in db.get_items("parameter_value", entity_class_name=cls, parameter_definition_name=param)}
+
+
+@pytest.fixture(scope="module")
+def imported(tmp_path_factory: pytest.TempPathFactory) -> str:
+    folder = tmp_path_factory.mktemp("matpower")
+    return create_flextool_db_from_matpower(read_matpower(_case_file(folder)), str(folder / "two_bus.sqlite"))
+
+
+def test_branches_capacity_reactance_and_names(imported: str) -> None:
+    """Parallel branches get their own names; rateA 0 gets the total of Pmax and demand (300 + 300 + 50 + 100 =
+    750 MW); the tap ratio multiplies the reactance (0.1 · 2)."""
+    assert _values(imported, "connection", "existing") == {("line_1_2",): 60.0, ("line_1_2_2",): 750.0}
+    assert _values(imported, "connection", "reactance") == {
+        ("line_1_2",): pytest.approx(0.1), ("line_1_2_2",): pytest.approx(0.2)}
+
+
+def test_generator_price_and_pmin(imported: str) -> None:
+    """The piecewise-linear cost of gen 1 is its average slope (10); gen 3's Pmin 5 of Pmax 50 is a 0.1 floor on
+    its output; the importer writes no model.version value (the data version is the definition default)."""
+    assert _values(imported, "commodity", "price") == {
+        ("fuel_gen1",): pytest.approx(10.0), ("fuel_gen2",): 50.0, ("fuel_gen3",): 60.0}
+    assert _values(imported, "profile", "profile") == {("gen_3_pmin",): pytest.approx(0.1)}
+    assert _values(imported, "unit__node__profile", "profile_method") == {
+        ("gen_3", "bus_2", "gen_3_pmin"): "lower_limit"}
+    assert _values(imported, "model", "version") == {}
+
+
+@pytest.mark.solver
+def test_two_bus_case_solves_to_the_hand_value(
+    imported: str, test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from flextool.engine import run_chain_from_db
+
+    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+    monkeypatch.chdir(tmp_path)
+    steps = run_chain_from_db(imported, "dc_opf_test", work_folder=tmp_path,
+                              solver_config_dir=test_solver_config_dir, keep_solutions=True)
+    (step,) = steps.values()
+    assert step.solution.optimal
+    assert step.solution.obj == pytest.approx(1450.0 * 8760, rel=1e-9)
+
+
+def test_phase_shift_is_reported(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """FlexTool has no phase shifter: a branch with a shift angle is imported without it, with a warning."""
+    shifted = CASE.replace("1	2	0	0.1	0	60	60	60	0	0	1", "1	2	0	0.1	0	60	60	60	0	5	1")
+    with caplog.at_level(logging.WARNING, logger="flextool.process_inputs.read_matpower"):
+        create_flextool_db_from_matpower(read_matpower(_case_file(tmp_path, shifted)), str(tmp_path / "s.sqlite"))
+    assert "phase shift of line_1_2 (5 degrees)" in caplog.text
+
+
+def test_failed_import_leaves_the_target_as_it_was(tmp_path: Path) -> None:
+    """A database refusing part of the case stops the import; the target keeps its content and no staging file is
+    left.  The refusal is provoked by an alternative the template does not have."""
+    target = tmp_path / "two_bus.sqlite"
+    connection = sqlite3.connect(target)
+    try:
+        connection.execute("CREATE TABLE kept (x)")
+        connection.commit()
+    finally:
+        connection.close()
+    before = target.read_bytes()
+    case = read_matpower(_case_file(tmp_path))
+    with pytest.raises(RuntimeError, match="Failed to import the data of the MATPOWER case"):
+        create_flextool_db_from_matpower(case, str(target), alternative_name="no_such_alternative")
+    assert target.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["two_bus.m", "two_bus.sqlite"]
+
+    missing = tmp_path / "new.sqlite"
+    with pytest.raises(RuntimeError):
+        create_flextool_db_from_matpower(case, str(missing), alternative_name="no_such_alternative")
+    assert not missing.exists()
