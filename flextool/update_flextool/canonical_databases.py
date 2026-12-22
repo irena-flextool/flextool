@@ -300,25 +300,6 @@ def verify_all() -> int:
     return _report(mismatches)
 
 
-def _seed_from_cwd_sqlites() -> None:
-    """One-time: populate JSONs from the SQLites currently in the tree.
-
-    Reads each ``CanonicalDatabase.sqlite_path`` (CWD-relative) and
-    exports it back over the package-bundled JSON source.  Only useful
-    in a source checkout where the JSON files live on disk and can be
-    written.
-    """
-    for db in CANONICAL_DATABASES:
-        sqlite_abs = Path.cwd() / db.sqlite_path
-        json_abs = _json_source(db)
-        if not sqlite_abs.exists():
-            print(f"!! cannot seed {db.json_name}: source SQLite missing at {db.sqlite_path}")
-            continue
-        json_abs.parent.mkdir(parents=True, exist_ok=True)
-        export_database(str(sqlite_abs), str(json_abs))
-        print(f"seeded {db.json_name} from {db.sqlite_path}")
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -333,10 +314,6 @@ def main(argv: list[str] | None = None) -> int:
         "verify",
         help="Check every canonical JSON is byte-stable through the current schema",
     )
-    sub.add_parser(
-        "seed",
-        help="One-time: export every CWD .sqlite to its canonical JSON",
-    )
     args = parser.parse_args(argv)
 
     if args.cmd == "materialize":
@@ -347,8 +324,6 @@ def main(argv: list[str] | None = None) -> int:
         migrate_all()
     elif args.cmd == "verify":
         return verify_all()
-    elif args.cmd == "seed":
-        _seed_from_cwd_sqlites()
     return 0
 
 

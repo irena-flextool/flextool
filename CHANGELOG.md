@@ -268,6 +268,9 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   its profile (before, a positive profile became a supply) and its fuel nodes as `commodity` nodes (before,
   `balance` nodes, so fuel came only from the slack at the penalty price): a generated model is now met by its
   units.  A spec's `periods` key (`{p2025: 5, p2030: 5}`) gives the periods and the years each represents.
+- A settings database (`output_info.sqlite`, `output_settings.sqlite`, `comparison_settings.sqlite`) given as a
+  `sqlite:///` URL whose folder name has a `#` (a project folder `G #2`) is created there when missing (before, the
+  path was cut at the `#` and nothing was created).
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
@@ -331,6 +334,11 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   `License-Expression`) with `LICENSE.txt` as its license file, in place of the license table and classifier that
   setuptools stops accepting after 2027-02-18.  Building FlexTool from source needs setuptools 77 or newer (pip
   fetches it for the build).
+- Code that no database, command or workbook reaches is removed from the migration, the workbook export and
+  import, and the input checks: the repairs of databases that only unreleased builds left (a database at the current
+  data version is no longer rewritten when it is opened), the export's unused reference block, sheet locking and
+  flat navigate sheet, and the specification reader's unused helpers.  Migrated databases, exported workbooks and
+  the model do not change.
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 

@@ -303,15 +303,6 @@ def _attach_list_defaults(db, pending: list[tuple[object, str]]) -> None:
         db.update_parameter_definition(id=pdef_id, default_value=val, default_type=typ)
 
 
-def add_version(db):
-    # this function adds the version information to the database if there is none
-
-    version_up = [["model", "version", 1, None, "Contains database version information."]]
-    (num,log) = import_data(db, object_parameters = version_up)
-    _commit_step(db,"Added version parameter")
-
-    return 0
-
 def remove_parameters_manual(db,obj_param_names):
     sq_def = db.object_parameter_definition_sq
     id_list = []
@@ -569,20 +560,12 @@ class FlexToolMigrationError(RuntimeError):
 
 
 class MigrationCancelled(RuntimeError):
-    """Raised when :func:`migrate_database` is interrupted via its
-    ``cancel_check`` callback.
+    """Raised when :func:`migrate_database` is interrupted via its ``cancel_check`` callback.  Cancellation is
+    checked at the top of each step, never inside a commit, so an in-flight step always finishes before the
+    exception is raised; the migration's copy then restores the file (``migration_backup.restored_on_failure``)."""
 
-    Carries the last successfully completed version number so the caller
-    can report partial progress.  Cancellation is checked at the top of
-    each step, never inside a commit, so an in-flight step always
-    finishes before the exception is raised.
-    """
-
-    def __init__(self, last_completed_version: int):
-        super().__init__(
-            f"Migration cancelled after version {last_completed_version}"
-        )
-        self.last_completed_version = last_completed_version
+    def __init__(self) -> None:
+        super().__init__("Migration cancelled")
 
 
 # Behaviour changes recorded on every database migrated from below v77; a

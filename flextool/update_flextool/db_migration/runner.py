@@ -15,7 +15,6 @@ from flextool.update_flextool.db_migration.common import (
     add_new_parameters,
     add_parameters_manual,
     add_value_list_manual,
-    add_version,
     BEHAVIOUR_CHANGE_MARKER_PREFIX,
     FlexToolMigrationError,
     MigrationCancelled,
@@ -135,8 +134,7 @@ def migrate_database(
         cancel_check: Optional callable returning ``True`` if the user
             has requested cancellation.  Checked at the top of each loop
             iteration, BEFORE step logic.  When True, raises
-            :class:`MigrationCancelled` carrying the last successfully
-            completed version.  The check does not fire inside a step,
+            :class:`MigrationCancelled`.  The check does not fire inside a step,
             so an in-flight commit always finishes before cancellation
             takes effect.
         allow_frozen: Migrate a database that carries the frozen marker
@@ -287,7 +285,7 @@ def _migrate_open(database_path, mapping_name, up_to, frozen, progress_callback,
         last_completed_version = int(version)
         while next_version <= new_version:
             if cancel_check is not None and cancel_check():
-                raise MigrationCancelled(last_completed_version=last_completed_version)
+                raise MigrationCancelled()
             if progress_callback is not None:
                 progress_callback(last_completed_version, new_version, next_version)
             _apply_step(db, next_version)
@@ -311,8 +309,6 @@ def _apply_step(db, next_version: int) -> None:
     :func:`_stage_version`)."""
     if 1 <= next_version <= 11 and _template_step_superseded(db, next_version):
         pass
-    elif next_version == 0:
-        add_version(db)
     elif next_version == 1:
         add_new_parameters(db, _pre_v26_template('flextool_template_v2.json'))
     elif next_version == 2:
