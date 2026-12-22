@@ -3,7 +3,6 @@ from __future__ import annotations
 import logging
 import os
 import shutil
-import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -12,7 +11,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from flextool import project_paths
-from flextool._child_python import SAFE_PATH_FLAG, child_env
+from flextool._child_python import SAFE_PATH_FLAG
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab
@@ -867,18 +866,7 @@ class AddDialog(tk.Toplevel):
             def _worker() -> None:
                 rc = 1
                 try:
-                    env = child_env(PYTHONUNBUFFERED="1")
-                    proc = subprocess.Popen(
-                        cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, bufsize=1, cwd=str(self._flextool_root),
-                        env=env,
-                    )
-                    with mgr._lock:
-                        job.process = proc
-                    for line in proc.stdout:  # type: ignore[union-attr]
-                        mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                    proc.wait()
-                    rc = proc.returncode
+                    rc = mgr.stream_child(job, cmd, cwd=self._flextool_root)
                     if rc != 0:
                         mgr.append_stdout(
                             job.job_id,

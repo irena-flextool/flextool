@@ -59,7 +59,6 @@ import logging
 import queue
 import re
 import shutil
-import subprocess
 import tempfile
 import threading
 from collections.abc import Callable, Sequence
@@ -353,31 +352,22 @@ def _run_aux_subprocess(
     try:
         stop_dir = Path(tempfile.mkdtemp(prefix="flextool-stop-"))
         stop_file = stop_dir / "stop"
-        env = child_env(PYTHONUNBUFFERED="1", **{RUN_STOP_FILE_ENV: str(stop_file)})
-        proc = subprocess.Popen(
-            argv,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            bufsize=1,
-            cwd=cwd,
-            env=env,
-        )
-        stop_now = False
-        with mgr._lock:
-            if job.status is JobStatus.KILLED:
-                # Stopped (or replaced) before its process existed: stop it the same way, here.
-                job.stop_started = stop_now = True
-            else:
-                job.process = proc
-                job.stop_file = stop_file
-        if stop_now:
-            stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW,
-                          own_grace_s=AUX_RESTORE_GRACE_S if job.graceful_stop else None)
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            mgr.append_stdout(job.job_id, line.rstrip("\n"))
-        return_code = proc.wait()
+        env = child_env(**{RUN_STOP_FILE_ENV: str(stop_file)})
+
+        def _adopt(proc) -> None:
+            stop_now = False
+            with mgr._lock:
+                if job.status is JobStatus.KILLED:
+                    # Stopped (or replaced) before its process existed: stop it the same way, here.
+                    job.stop_started = stop_now = True
+                else:
+                    job.process = proc
+                    job.stop_file = stop_file
+            if stop_now:
+                stop_aux_tree(proc, stop_file, job.kill_reason or KILL_REASON_WINDOW,
+                              own_grace_s=AUX_RESTORE_GRACE_S if job.graceful_stop else None)
+
+        return_code = mgr.stream_child(job, argv, cwd=cwd, env=env, on_spawn=_adopt)
         success = return_code == 0
         if not success:
             mgr.append_stdout(

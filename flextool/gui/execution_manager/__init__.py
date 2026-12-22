@@ -863,9 +863,12 @@ class ExecutionManager(_JobCommands):
                     self._record_scenario_peak(*peak_to_record)
                 self._notify_status_change(job)
 
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - the job fails and its own log says why
                 logger.exception("Unexpected error running job %d (%s)", job.job_id, job.scenario_name)
                 with self._lock:
+                    # The reason shows in the job's log pane too (a child that could not start, a folder outside
+                    # the project), not only in flextool_gui.log.
+                    job.stdout_lines.append(f"[execution_manager] The job failed: {type(exc).__name__}: {exc}")
                     if job.status is not JobStatus.KILLED:
                         job.status = JobStatus.FAILED
                         job.end_time = datetime.now()

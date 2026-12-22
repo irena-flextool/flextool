@@ -254,8 +254,10 @@ def probe_solver_stack(python: str | None = None, timeout: float = 120.0) -> Sta
             [py, _SAFE_PATH_FLAG, "-c", _PROBE_CODE],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
-            env=_safe_path_env(),
+            env={**_safe_path_env(), "PYTHONIOENCODING": "utf-8"},
         )
     except subprocess.TimeoutExpired:
         return StackProbe(TIMEOUT, None)
@@ -983,7 +985,9 @@ def compat_install_dialog(message: str, steps: list[list[str]], run=subprocess.r
         outcome: dict = {}
 
         def _run_quietly(argv, **kwargs):
-            done = run(argv, capture_output=True, text=True, **kwargs, **_no_console_window())
+            kwargs["env"] = {**kwargs.get("env", _pip_env()), "PYTHONIOENCODING": "utf-8"}
+            done = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", **kwargs,
+                       **_no_console_window())
             outcome["output"] = (getattr(done, "stdout", "") or "") + (getattr(done, "stderr", "") or "")
             return done
 

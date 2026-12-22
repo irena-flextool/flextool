@@ -119,6 +119,24 @@ a parameter of your own uses stays).
     about a minute less on it.
   - A run whose process start time cannot be read (some sandboxes) shows as running while its heartbeat is
     fresh, instead of "unknown" and, after 10 minutes, "abandoned".
+- Errors that were hidden or read as success:
+  - The FlexTool window's other jobs (comparisons, output plots and workbooks, Excel conversions and updates,
+    extension installs, calibrations, representative periods, the FlexTool 2.0 conversion) read their output as
+    UTF-8, as scenario runs do, so a name outside the Windows code page no longer garbles their logs.  A job whose
+    output cannot be read stops its process instead of leaving it running, and a job that fails before its
+    process starts says why in its own log.
+  - A database migration that stops with an error ends its job as failed with the error, not "Migration
+    finished."
+  - The Update dialog's Check button says when it could not check (offline, no answer) and keeps Update
+    available; before, it said "you are up to date".
+  - An input database without scenarios lists none; before, its alternatives were listed as scenarios, whose runs
+    then failed ("Scenario 'Base' not found").
+  - One unexpected error in the memory watchdog's check no longer ends memory enforcement for the session.
+  - The representative-period preprocessor keeps the traceback of an unexpected error (its own refusals still
+    print one line), and an error while clearing the earlier periods stops it instead of merging the old periods
+    with the new ones.
+  - A calibration iteration's solve output goes to the calibration's log as it comes, instead of being collected
+    in memory and dropped.
 - Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
   model and the result tables use the order of the timeline and of the solve.  The fault was there since 4.0.0,
   which took the first, last and next step or period by sorting their names as text.  Unpadded step names

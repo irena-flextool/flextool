@@ -440,3 +440,25 @@ def test_jobs_of_two_same_named_workbooks_read_their_own_conversion(tmp_path: Pa
     assert [j.job_id for j in mgr.get_jobs()] == [conversion.job_id, jobs[0].job_id, jobs[1].job_id]
     mgr.remove_jobs_for_source(internal)
     assert [j.job_id for j in mgr.get_jobs()] == [jobs[1].job_id]
+
+
+def test_a_database_without_scenarios_lists_none_not_its_alternatives(tmp_path: Path) -> None:
+    """The engine runs scenarios only: a Spine database with alternatives ``Base`` and ``extra`` but no scenario
+    lists ``[]`` (not the alternatives, whose runs would fail "Scenario 'Base' not found"); with one scenario
+    ``s1`` it lists ``["s1"]``; a file that is no database reads as ``None`` (the row's error status)."""
+    from flextool.sqlite_url import sqlite_url_string
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    db_file = tmp_path / "plain.sqlite"
+    with open_database_mapping(sqlite_url_string(db_file), create=True) as db:
+        db.add_alternative(name="extra")
+        db.commit_session("alternatives")
+    mgr = InputSourceManager(tmp_path, ProjectSettings())
+    assert mgr.read_scenarios_sqlite(db_file) == []
+    with open_database_mapping(sqlite_url_string(db_file)) as db:
+        db.add_scenario(name="s1")
+        db.commit_session("scenario")
+    assert mgr.read_scenarios_sqlite(db_file) == ["s1"]
+    broken = tmp_path / "broken.sqlite"
+    broken.write_text("not a database", encoding="utf-8")
+    assert mgr.read_scenarios_sqlite(broken) is None

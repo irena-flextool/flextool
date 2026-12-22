@@ -233,14 +233,12 @@ def _default_remote(root: Path) -> str:
     return remotes[0] if remotes else "origin"
 
 
-def update_available(timeout: float = 5.0) -> bool:
-    """Best-effort check for a newer FlexTool version.
+def check_for_update(timeout: float = 5.0) -> bool | None:
+    """Whether a newer FlexTool version exists: ``True`` / ``False``, or ``None`` when the check could not tell
+    (offline, no upstream, a fetch that needs credentials, an unreadable answer).
 
-    For a git checkout this fetches and reports whether the tracked upstream
-    branch is ahead; for a PyPI install it compares the installed version with
-    the latest on PyPI. Returns ``True`` only on a confident positive — any
-    error, offline state, or ambiguity returns ``False`` so the UI never nags
-    spuriously. Performs network I/O; call it off the UI thread.
+    For a git checkout this fetches and reports whether the tracked upstream branch is ahead; for a PyPI install
+    it compares the installed version with the latest on PyPI.  Performs network I/O; call it off the UI thread.
     """
     root = git_checkout_root()
     if root is not None:
@@ -248,8 +246,14 @@ def update_available(timeout: float = 5.0) -> bool:
     return _pypi_has_newer(timeout)
 
 
-def _git_behind_upstream(root: Path, timeout: float) -> bool:
-    """Whether the checkout's tracked upstream has commits we don't have."""
+def update_available(timeout: float = 5.0) -> bool:
+    """The startup check: ``True`` only on a confident positive of :func:`check_for_update`; a check that could
+    not tell is ``False``, so the window never nags spuriously."""
+    return check_for_update(timeout) is True
+
+
+def _git_behind_upstream(root: Path, timeout: float) -> bool | None:
+    """Whether the checkout's tracked upstream has commits we don't have; ``None`` when git cannot tell."""
     import os
 
     # Never let fetch block on an interactive credential / host-key prompt;
@@ -268,18 +272,17 @@ def _git_behind_upstream(root: Path, timeout: float) -> bool:
         # Prefer the configured upstream; fall back to the remote branch of the
         # same name when the branch has no tracking ref set.
         if not _has_upstream(root) and current_branch(root) is None:
-            return False
+            return None
         ref = pull_command(root)[1]
         result = subprocess.run(
             ["git", "rev-list", "--count", f"HEAD..{ref}"],
             cwd=root, timeout=timeout, check=True, capture_output=True, text=True, encoding="utf-8",
         )
         return int(result.stdout.strip() or "0") > 0
-    except Exception:
-        # No upstream, no git, no network, auth needed, detached HEAD, … —
-        # don't nag.
+    except (OSError, subprocess.SubprocessError, ValueError):
+        # No git, no network, auth needed, no such ref, an unreadable count: the check cannot tell.
         logger.debug("git update check inconclusive for %s", root, exc_info=True)
-        return False
+        return None
 
 
 def latest_pypi_version(timeout: float = 5.0) -> str | None:
@@ -309,6 +312,6 @@ def is_newer_than_installed(version: str) -> bool:
         return False
 
 
-def _pypi_has_newer(timeout: float) -> bool:
+def _pypi_has_newer(timeout: float) -> bool | None:
     latest = latest_pypi_version(timeout)
-    return latest is not None and is_newer_than_installed(latest)
+    return None if latest is None else is_newer_than_installed(latest)

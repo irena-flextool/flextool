@@ -295,7 +295,7 @@ def xft_dpi() -> float | None:
     """The desktop's ``Xft.dpi`` from ``xrdb -query`` (X11), or ``None`` when it is not set."""
     try:
         out = subprocess.check_output(
-            ["xrdb", "-query"], text=True, timeout=2, stderr=subprocess.DEVNULL,
+            ["xrdb", "-query"], text=True, encoding="utf-8", errors="replace", timeout=2, stderr=subprocess.DEVNULL,
         )
         for line in out.splitlines():
             if line.startswith("Xft.dpi:"):
@@ -414,7 +414,7 @@ def _xrandr_monitors() -> list[dict]:
     import re
     try:
         out = subprocess.check_output(
-            ["xrandr"], text=True, timeout=2, stderr=subprocess.DEVNULL,
+            ["xrandr"], text=True, encoding="utf-8", errors="replace", timeout=2, stderr=subprocess.DEVNULL,
         )
     except Exception:
         return []

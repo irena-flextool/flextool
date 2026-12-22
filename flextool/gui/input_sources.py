@@ -304,40 +304,16 @@ class InputSourceManager:
             return None
 
     def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
-        """Read scenario names from a Spine database sqlite file.
-
-        Uses ``spinedb_api.DatabaseMapping`` to extract scenario names (or
-        alternative names as a fallback).  Returns ``None`` if the file is
-        not a valid Spine database or spinedb_api is not installed.
-        """
-        try:
-            from flextool.update_flextool.db_handle import open_database_mapping
-        except ImportError:
-            logger.warning("spinedb_api is not installed -- cannot read sqlite scenarios")
-            return None
+        """The scenario names of a Spine database sqlite file (``[]`` without scenarios: its alternatives are not
+        runnable on their own); ``None`` when the file cannot be read as a Spine database (logged)."""
+        from flextool.update_flextool.db_handle import open_database_mapping
 
         db_url = sqlite_url_string(filepath)
         try:
             with open_database_mapping(db_url) as db_map:
-                # Try scenarios first
-                try:
-                    items = db_map.get_scenario_items()
-                    scenarios = [x["name"] for x in items]
-                    if scenarios:
-                        return scenarios
-                except (AttributeError, Exception):
-                    pass
-
-                # Fallback to alternatives
-                try:
-                    items = db_map.get_alternative_items()
-                    alternatives = [x["name"] for x in items]
-                    if alternatives:
-                        return alternatives
-                except (AttributeError, Exception):
-                    pass
-
-                return []
+                # Only scenarios: the engine runs a scenario, never an alternative on its own, so a database
+                # without scenarios lists none (status ``empty``).
+                return [x["name"] for x in db_map.get_scenario_items()]
         except Exception:
             logger.warning("Failed to read spine db: %s", filepath, exc_info=True)
             return None

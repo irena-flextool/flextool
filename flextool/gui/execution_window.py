@@ -601,13 +601,12 @@ class ExecutionWindow(tk.Toplevel):
 
     def _persist_project_settings(self, field_name: str) -> None:
         """Write the project's settings.yaml after a spinbox edit."""
+        from flextool.gui.settings_io import save_project_settings
         try:
-            from flextool.gui.settings_io import save_project_settings
             save_project_settings(self._mgr.project_path, self._mgr.settings)
-        except Exception:
-            logger.warning(
-                "Could not persist %s to settings.yaml", field_name, exc_info=True,
-            )
+        except OSError as exc:  # the file cannot be written now: the value holds for this session only
+            logger.warning("Could not save %s to settings.yaml (%s): it holds until FlexTool closes.",
+                           field_name, exc)
 
     def _on_max_workers_changed(self) -> None:
         """Sync the spinbox value to the ExecutionManager and persist it."""
@@ -1250,12 +1249,12 @@ class ExecutionWindow(tk.Toplevel):
             )
         except tk.TclError:
             pass
+        from flextool.gui.project_utils import get_projects_dir
+        from flextool.gui.settings_io import save_global_settings
         try:
-            from flextool.gui.project_utils import get_projects_dir
-            from flextool.gui.settings_io import save_global_settings
             save_global_settings(get_projects_dir(), self._global_settings)
-        except Exception:
-            pass
+        except OSError as exc:  # the window still closes; only its layout is not remembered
+            logger.warning("Could not save the Jobs window's layout to projects.yaml: %s", exc)
 
     def _on_close_attempt(self) -> None:
         """Handle the close button or window manager close request."""

@@ -286,8 +286,8 @@ def _cpu_name() -> str:
                                 r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
                 return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
         if sys.platform == "darwin":
-            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True,
-                                 text=True, timeout=5, check=False).stdout.strip()
+            out = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True,
+                                 encoding="utf-8", errors="replace", timeout=5, check=False).stdout.strip()
             if out:
                 return out
         cpuinfo = Path("/proc/cpuinfo")

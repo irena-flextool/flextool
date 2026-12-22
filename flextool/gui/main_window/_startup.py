@@ -314,7 +314,7 @@ class StartupMixin:
             toolbox_installed=install_info.toolbox_installed(),
             check_on_startup=self.global_settings.check_updates_on_startup,
             update_available=self._update_available,
-            check_fn=install_info.update_available,
+            check_fn=install_info.check_for_update,
             post_to_main=self.post_to_main,
         )
         self.wait_window(dlg)

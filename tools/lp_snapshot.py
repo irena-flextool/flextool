@@ -573,14 +573,14 @@ def _run_fixture(fx: Fixture, out_root: Path,
            *mode.worker_args(fx),
            *(["--autoscale-plan"] if autoscale_plan else [])]
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, env=env, cwd=str(REPO),
-                          capture_output=True, text=True)
+    proc = subprocess.run(cmd, env={**env, "PYTHONIOENCODING": "utf-8"}, cwd=str(REPO),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace")
     dt = time.monotonic() - t0
     (out_dir / "_run.log").write_text(
         f"PYTHONHASHSEED={env['PYTHONHASHSEED']}\nmode={mode.describe()}\n"
         f"exit={proc.returncode}\n"
         f"seconds={dt:.1f}\n--- stdout ---\n{proc.stdout}\n"
-        f"--- stderr ---\n{proc.stderr}\n")
+        f"--- stderr ---\n{proc.stderr}\n", encoding="utf-8")
     tail = "" if proc.returncode == 0 else proc.stderr.strip()[-2000:]
     engine = next((line[len(ENGINE_LINE):] for line in proc.stdout.splitlines() if line.startswith(ENGINE_LINE)), "")
     return fx.name, proc.returncode, dt, tail, engine

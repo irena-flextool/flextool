@@ -198,3 +198,33 @@ def test_a_picker_over_a_dialog_gives_its_grab_back(host, window_manager_grab, t
         pump(host, lambda: dialog.grab_current() is dialog, timeout=5)
     finally:
         _close(dialog)
+
+
+@pytest.mark.gui
+def test_a_check_that_cannot_tell_says_so_and_keeps_update_available(host) -> None:
+    """The Check button with no network: the check gives ``None`` (could not tell).  The dialog says it could
+    not check and leaves Update enabled, instead of "you are up to date" with Update disabled; a check that
+    raises reads the same.  A conclusive ``False`` still says "up to date"."""
+    from flextool.gui.dialogs.update_dialog import UpdateDialog
+
+    def offline():
+        raise OSError("offline")
+
+    cannot = ("Status: could not check for updates (offline, or no answer from the server).", "normal")
+    for check, expected in ((lambda: None, cannot), (offline, cannot),
+                            (lambda: False, ("Status: you are up to date.", "disabled"))):
+        dlg = UpdateDialog(host, install_description="a test install", is_git=False, default_toolbox=False,
+                           toolbox_installed=False, check_on_startup=False, update_available=None, check_fn=check,
+                           post_to_main=lambda fn, *a: posted.append((fn, a)))
+        posted: list = []          # the worker posts its result; the test's main loop applies it (as the window)
+        try:
+            dlg._on_check()
+            deadline = time.monotonic() + 5
+            while not posted and time.monotonic() < deadline:
+                time.sleep(0.01)
+            fn, args = posted.pop()
+            fn(*args)
+            pump(host)
+            assert (dlg._status_var.get(), str(dlg._update_btn.cget("state"))) == expected
+        finally:
+            dlg.destroy()

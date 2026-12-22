@@ -1,6 +1,7 @@
 """Modal dialog for the in-app "Update FlexTool" action."""
 from __future__ import annotations
 
+import logging
 import threading
 import tkinter as tk
 from collections.abc import Callable
@@ -8,6 +9,8 @@ from tkinter import ttk
 
 from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.ui_metrics import scaled_px
+
+logger = logging.getLogger(__name__)
 
 
 class UpdateDialog(tk.Toplevel):
@@ -40,7 +43,7 @@ class UpdateDialog(tk.Toplevel):
         toolbox_installed: bool,
         check_on_startup: bool,
         update_available: bool | None,
-        check_fn: Callable[[], bool],
+        check_fn: Callable[[], bool | None],
         post_to_main: Callable[..., None],
     ) -> None:
         super().__init__(parent)
@@ -185,19 +188,25 @@ class UpdateDialog(tk.Toplevel):
 
         def _worker() -> None:
             try:
-                available = bool(self._check_fn())
-            except Exception:
-                available = False
+                available = self._check_fn()
+            except Exception:  # noqa: BLE001 - a failed check is said in the dialog, never "up to date"
+                logger.warning("The update check failed", exc_info=True)
+                available = None
             self._post_to_main(self._apply_check_result, available)
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _apply_check_result(self, available: bool) -> None:
-        """Apply a Check result on the main thread."""
+    def _apply_check_result(self, available: bool | None) -> None:
+        """Apply a Check result on the main thread; ``None``: the check could not tell (offline, no answer), so
+        the dialog says so and Update stays available."""
         if not self.winfo_exists():
             return
-        self.update_available = available
-        self._render_availability()
+        if available is None:
+            self._status_var.set("Status: could not check for updates (offline, or no answer from the server).")
+            self._set_update_enabled(True)
+        else:
+            self.update_available = available
+            self._render_availability()
         try:
             self._check_btn.configure(state="normal")
         except tk.TclError:

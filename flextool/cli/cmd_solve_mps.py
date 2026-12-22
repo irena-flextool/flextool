@@ -295,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
         # The relative MIP gap the solve stopped at, for the parent's time-limit warning.  Best-effort: the
         # parent falls back to pointing at the solver log when the file is missing.
         try:
-            args.mip_gap.write_text(repr(float(h.getInfo().mip_gap)))
+            args.mip_gap.write_text(repr(float(h.getInfo().mip_gap)), encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: mip-gap write failed: {exc}", file=sys.stderr)
 
@@ -306,7 +306,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             feasible = solved_space_primal_feasible(h, highspy)
             if feasible is not None:
-                args.primal_feasible.write_text("1" if feasible else "0")
+                args.primal_feasible.write_text("1" if feasible else "0", encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: primal-feasible write failed: {exc}", file=sys.stderr)
 
@@ -350,7 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                 "warm_basis_used": warm_basis_used,
                 "run_time": run_time,
             }
-            args.stats.write_text(json.dumps(stats))
+            args.stats.write_text(json.dumps(stats), encoding="utf-8")
         except Exception as exc:
             print(f"WARNING: stats write failed: {exc}", file=sys.stderr)
 

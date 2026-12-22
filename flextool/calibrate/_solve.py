@@ -54,13 +54,11 @@ class SolveRun:
                      subprocess launched (the iteration's solve time).
     ``assess_dir`` — the directory that directly holds this run's result
                      parquets (``<out_root>/output_parquet/<out_subdir or scenario>``).
-    ``stdout``     — the merged stdout+stderr text of the subprocess.
     """
 
     returncode: int
     started_at: float
     assess_dir: Path
-    stdout: str
 
 
 def run_solve(
@@ -113,9 +111,9 @@ def run_solve(
         The folders the FlexTool window found, highest first (``--workspace-solver-config-dir`` once per folder:
         each trusted only when this computer set its workspace or project up); ``None`` sends no flag.
 
-    The solve runs under the ``flextool-run`` supervisor, which writes the run's ``_run.log``; its output still
-    comes back here in ``stdout``.  The child inherits this process's environment, plus ``PYTHONSAFEPATH=1``
-    (:mod:`flextool._child_python`).
+    The solve runs under the ``flextool-run`` supervisor, which writes the run's ``_run.log``; its output goes to
+    this process's own output as it comes (the calibrator's console or job log shows the solve's progress).  The
+    child inherits this process's environment, plus ``PYTHONSAFEPATH=1`` (:mod:`flextool._child_python`).
     """
     argv = solve_argv(
         url, scenario, work_dir=work_dir, out_root=out_root, cache_dir=cache_dir, out_subdir=out_subdir,
@@ -125,19 +123,15 @@ def run_solve(
     assess_dir = project_paths.parquet_dir(out_root) / (out_subdir or scenario)
 
     started_at = time.time()
-    proc = subprocess.run(
-        argv,
-        env=child_env(),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
+    # Streamed through, not captured: an hour-long iteration shows its progress, and its output is not kept in
+    # memory (the supervisor writes the run's _run.log).  The exit code is the caller's verdict
+    # (:mod:`flextool.calibrate._solve_status`); a stop goes through the stop file the supervisor watches.
+    proc = subprocess.run(argv, env=child_env(), stderr=subprocess.STDOUT)
 
     return SolveRun(
         returncode=proc.returncode,
         started_at=started_at,
         assess_dir=assess_dir,
-        stdout=proc.stdout or "",
     )
 
 

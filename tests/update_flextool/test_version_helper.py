@@ -119,3 +119,18 @@ def test_this_flextools_label_follows_the_test_build_tag(monkeypatch, tag, label
 def test_writer_version_label_of_a_run_record(versions, label) -> None:
     assert writer_version_label({"versions": versions}) == label
     assert writer_version_label(None) is None
+
+
+def test_an_update_check_that_cannot_tell_is_none_and_the_startup_check_stays_quiet(monkeypatch) -> None:
+    """A PyPI install offline: :func:`check_for_update` gives ``None`` (the Update dialog then says it could not
+    check); :func:`update_available` (the startup check) reads it as ``False``.  PyPI answering a newer version
+    gives ``True`` for both, the installed one ``False``."""
+    from flextool.update_flextool import install_info
+
+    monkeypatch.setattr(install_info, "git_checkout_root", lambda: None)
+    monkeypatch.setattr(install_info, "latest_pypi_version", lambda timeout=5.0: None)
+    assert install_info.check_for_update() is None and install_info.update_available() is False
+    monkeypatch.setattr(install_info, "latest_pypi_version", lambda timeout=5.0: "999.0.0")
+    assert install_info.check_for_update() is True and install_info.update_available() is True
+    monkeypatch.setattr(install_info, "latest_pypi_version", lambda timeout=5.0: install_info.flextool_version())
+    assert install_info.check_for_update() is False

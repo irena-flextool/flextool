@@ -1,5 +1,6 @@
-"""The command lines the execution manager runs: a scenario's ``cmd_run_flextool`` and the comparison after
-a batch (:class:`_JobCommands`, a mixin of :class:`ExecutionManager`)."""
+"""The command lines the execution manager runs: a scenario's ``cmd_run_flextool``, the comparison after a batch
+and the children of the other jobs (:meth:`_JobCommands.stream_child`) (:class:`_JobCommands`, a mixin of
+:class:`ExecutionManager`)."""
 
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
+from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
@@ -88,7 +90,46 @@ def comparison_command(project_path: Path, settings, folders: list[str], *, plot
 
 
 class _JobCommands:
-    """Build a scenario's command line; run the comparison after a batch (mixin of :class:`ExecutionManager`)."""
+    """Build a scenario's command line; run the comparison after a batch and the child of an auxiliary job
+    (mixin of :class:`ExecutionManager`)."""
+
+    def stream_child(self, job: ExecutionJob, cmd: list[str], *, cwd: Path | str | None,
+                     env: dict[str, str] | None = None, popen_extras: dict | None = None, on_spawn=None,
+                     on_line=None) -> int:
+        """Run *cmd* as *job*'s child process and return its exit code; each line of its output (stderr merged)
+        goes to the job's log (and to *on_line*, when given).
+
+        The output is read as UTF-8 (``PYTHONIOENCODING=utf-8`` for a Python child, undecodable bytes replaced),
+        as the scenario runs do, so a name outside the Windows code page reads the same in every job.  *env*
+        defaults to :func:`flextool._child_python.child_env`; a given one gets ``PYTHONUNBUFFERED`` and
+        ``PYTHONIOENCODING`` too.  The child becomes ``job.process``, so Kill stops it; a given *on_spawn* (``proc``)
+        does that instead, before the first line is read (with a memory cap, or a stop that came first).  An error
+        while reading kills the child and its tree before it propagates: no child outlives its job.  The caller
+        finishes the job.
+        """
+        env = dict(child_env() if env is None else env, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        proc = subprocess.Popen(
+            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+            bufsize=1, cwd=None if cwd is None else str(cwd), env=env, **(popen_extras or {}),
+        )
+        try:
+            if on_spawn is None:
+                with self._lock:
+                    job.process = proc
+            else:
+                on_spawn(proc)
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                text = line.rstrip("\n")
+                self.append_stdout(job.job_id, text)
+                if on_line is not None:
+                    on_line(text)
+            return proc.wait()
+        except BaseException:
+            if proc.poll() is None:
+                kill_process_tree(proc)
+                proc.wait()
+            raise
 
     def _build_run_command(self, job: ExecutionJob, work_folder: Path) -> list[str]:
         """Build the ``cmd_run_flextool`` command line."""
@@ -310,40 +351,29 @@ class _JobCommands:
         success = False
 
         try:
-            env = child_env(PYTHONUNBUFFERED="1")
             estimate_gb, _src = self._compute_memory_budget_for_job(None)
             with self._lock:
                 job.memory_cap_gb = estimate_gb
             wrapped_cmd, popen_extras, post_spawn = _wrap_for_memory_cap(
                 cmd, estimate_gb
             )
-            popen_kwargs = dict(
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                cwd=str(flextool_root),
-                env=env,
-            )
-            popen_kwargs.update(popen_extras)
-            proc = subprocess.Popen(wrapped_cmd, **popen_kwargs)
-            cap_handle = post_spawn(proc) if post_spawn is not None else None
-            with self._lock:
-                job.process = proc
-                job.memory_cap_handle = cap_handle
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                stripped = line.rstrip("\n")
-                self.append_stdout(job.job_id, stripped)
-            return_code = proc.wait()
+
+            def _cap(proc: subprocess.Popen) -> None:
+                handle = post_spawn(proc) if post_spawn is not None else None
+                with self._lock:
+                    job.process = proc
+                    job.memory_cap_handle = handle
+
+            return_code = self.stream_child(job, wrapped_cmd, cwd=flextool_root, popen_extras=popen_extras,
+                                            on_spawn=_cap)
             success = return_code == 0
             if not success:
                 self.append_stdout(
                     job.job_id, f"Process exited with code {return_code}"
                 )
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - the job fails and its log says why (the child is stopped)
             logger.exception("Post-execution comparison failed")
-            self.append_stdout(job.job_id, "Comparison failed with exception")
+            self.append_stdout(job.job_id, f"Comparison failed: {type(exc).__name__}: {exc}")
         finally:
             self.finish_job(job.job_id, success)
         # A comparison that succeeded is recorded (its folders, and the workbook it wrote into the project folder)

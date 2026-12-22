@@ -23,11 +23,17 @@ from flextool.gui.main_window._conversion import ConversionMixin
 class _Manager:
     """The parts of ExecutionManager the conversion jobs use."""
 
-    def __init__(self) -> None:
+    def __init__(self, returncodes: list[int] = ()) -> None:
         self._lock = threading.Lock()
         self._converted_xlsx: set[Path] = set()
         self.finished: list[tuple[int, bool]] = []
         self.lines: list[str] = []
+        self._codes = iter(returncodes)
+
+    def stream_child(self, job, _cmd, **_kwargs) -> int:
+        """Each started child prints one line and exits with the next code of *returncodes*."""
+        self.append_stdout(job.job_id, "a line")
+        return next(self._codes)
 
     def add_auxiliary_job(self, _type, _label, _key, **_kwargs):
         return SimpleNamespace(job_id=7, process=None)
@@ -37,21 +43,6 @@ class _Manager:
 
     def finish_job(self, job_id: int, ok: bool) -> None:
         self.finished.append((job_id, ok))
-
-
-def _process(returncodes: list[int]):
-    """Popen stand-in: each started process exits with the next code of *returncodes*."""
-    codes = iter(returncodes)
-
-    class _Process:
-        def __init__(self, _cmd, **_kwargs) -> None:
-            self.returncode = next(codes)
-            self.stdout = iter(["a line\n"])
-
-        def wait(self) -> int:
-            return self.returncode
-
-    return _Process
 
 
 class _Thread:
@@ -92,9 +83,8 @@ def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.M
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
     monkeypatch.setattr(importlib.import_module("flextool.update_flextool.db_migration"), "migrate_database",
                         lambda *_a, **_k: None)
-    monkeypatch.setattr(_conversion.subprocess, "Popen", _process(returncodes))
 
-    manager = _Manager()
+    manager = _Manager(returncodes)
     posted: list = []
     host = SimpleNamespace(
         current_project="P", execution_mgr=manager, execution_window=None,
@@ -120,10 +110,9 @@ def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeyp
     plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=False)
     monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
-    monkeypatch.setattr(_conversion.subprocess, "Popen", _process([-9]))
     _Thread.deferred = True
 
-    manager = _Manager()
+    manager = _Manager([-9])
     posted: list = []
     started_next: list = []
     host = SimpleNamespace(

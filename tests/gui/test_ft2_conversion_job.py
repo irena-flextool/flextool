@@ -31,6 +31,13 @@ class _Manager:
     def finish_job(self, job_id: str, ok: bool) -> None:
         self.finished.append((job_id, ok))
 
+    def stream_child(self, job, cmd, **_kwargs) -> int:
+        """The real runner's contract: the child's output to the job's log, its exit code back."""
+        proc = self.child(cmd)
+        for line in proc.stdout:
+            self.append_stdout(job.job_id, line.rstrip("\n"))
+        return proc.wait()
+
 
 class _Thread:
     """Runs the worker at start(), so the test sees its result at once."""
@@ -65,7 +72,6 @@ def test_converted_database_is_moved_into_input_sources(tmp_path: Path, monkeypa
 
     monkeypatch.setattr(add_dialog, "FilePickerDialog", lambda *a, **k: SimpleNamespace(result=str(source)))
     monkeypatch.setattr(add_dialog, "ask_old_flextool_master", lambda *a, **k: None)   # no sensitivities
-    monkeypatch.setattr(add_dialog.subprocess, "Popen", _Process)
     monkeypatch.setattr(add_dialog.threading, "Thread", _Thread)
 
     scheduled: list = []
@@ -74,6 +80,7 @@ def test_converted_database_is_moved_into_input_sources(tmp_path: Path, monkeypa
         post_to_main=lambda fn, *args: scheduled.append(fn),
     )
     manager = _Manager()
+    manager.child = _Process
     host = SimpleNamespace(
         _flextool_root=tmp_path, _input_dir=input_dir, _project_path=project, _input_source_mgr=None,
         _execution_mgr=manager, master=main_window, result=False, old_convert_started=False,

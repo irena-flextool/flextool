@@ -37,6 +37,7 @@ import logging
 from pathlib import Path
 
 from spinedb_api import from_database
+from spinedb_api.exception import SpineDBAPIError
 
 from flextool.update_flextool.db_handle import database_mapping
 
@@ -150,7 +151,7 @@ def _decode_flow_aggregator_value(item) -> str | None:
     if value is None:
         try:
             value = from_database(item["value"], item["type"])
-        except Exception:
+        except (SpineDBAPIError, KeyError, TypeError):  # no value, or one that does not parse
             return None
     # Defensively unwrap a dict / bytes payload down to a plain string.
     if isinstance(value, dict):
@@ -158,7 +159,7 @@ def _decode_flow_aggregator_value(item) -> str | None:
     if isinstance(value, bytes):
         try:
             value = value.decode("utf-8")
-        except Exception:
+        except UnicodeDecodeError:
             return None
     return value if isinstance(value, str) else None
 
@@ -175,27 +176,22 @@ def fetch_flow_aggregator_flowgroups(db_url: str) -> set[str]:
     aggregators.  Non-aggregators (``none`` / ``standalone_aggregator_only`` /
     absent) are excluded.
 
-    Robust by construction: a missing class / parameter, an unparseable value,
-    an un-openable or already-closed DB all contribute nothing and NEVER raise —
-    the caller gets whatever could be read (possibly an empty set).
+    A missing class / parameter and an unparseable value contribute nothing; a
+    database that cannot be opened gives an empty set with a warning.  Any other
+    error is raised.
     """
     result: set[str] = set()
     try:
         db = database_mapping(db_url, create=False)
-    except Exception as exc:  # un-openable / missing DB
+    except SpineDBAPIError as exc:  # un-openable / missing DB: the picker lists every flowGroup
         logger.warning("Cannot open %s for flow_aggregator read: %s", db_url, exc)
         return result
     try:
-        try:
-            items = db.find_parameter_values(
-                entity_class_name="flowGroup",
-                parameter_definition_name="flow_aggregator",
-            )
-        except Exception as exc:  # missing class / parameter
-            logger.warning(
-                "Cannot read flow_aggregator from %s: %s", db_url, exc,
-            )
-            items = []
+        # A database without the class or the parameter gives no rows.
+        items = db.find_parameter_values(
+            entity_class_name="flowGroup",
+            parameter_definition_name="flow_aggregator",
+        )
         for pv in items:
             if _decode_flow_aggregator_value(pv) not in _DISPATCH_AGGREGATOR_VALUES:
                 continue
@@ -206,10 +202,7 @@ def fetch_flow_aggregator_flowgroups(db_url: str) -> set[str]:
             if byname:
                 result.add(byname[0])  # flowGroup is the single dimension
     finally:
-        try:
-            db.close()
-        except Exception:
-            pass
+        db.close()
     return result
 
 

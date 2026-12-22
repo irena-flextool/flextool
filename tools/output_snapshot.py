@@ -201,13 +201,15 @@ def _run_fixture(name: str, out_root: Path, *, csv_dump: bool, dirty_with: str) 
     if dirty_with:
         cmd += ["--dirty-with", dirty_with]
     t0 = time.monotonic()
-    proc = subprocess.run(cmd, env=env, cwd=str(REPO), capture_output=True, text=True)
+    proc = subprocess.run(cmd, env={**env, "PYTHONIOENCODING": "utf-8"}, cwd=str(REPO), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
     dt = time.monotonic() - t0
     (out_dir / "_run.log").write_text(
         f"PYTHONHASHSEED={env['PYTHONHASHSEED']}\n"
         f"csv_dump={csv_dump} dirty_with={dirty_with!r}\n"
         f"exit={proc.returncode}\nseconds={dt:.1f}\n"
-        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}\n"
+        f"--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}\n",
+        encoding="utf-8",
     )
     tail = "" if proc.returncode == 0 else proc.stderr.strip()[-2000:]
     return name, proc.returncode, dt, tail

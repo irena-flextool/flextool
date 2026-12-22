@@ -389,6 +389,10 @@ class SourceActionsMixin:
                         break
                     dialog.update_status(f"Converting the storages of {path.name}…")
                     storage_conversion.convert_test_copy(path, _emit)
+            except Exception as exc:  # noqa: BLE001 - the job fails and its log says why
+                logger.exception("The database migration stopped")
+                outcome["failed"] = True
+                _emit(f"\nThe migration stopped: {type(exc).__name__}: {exc}")
             finally:
                 if exec_mgr is not None and job_id is not None:
                     if outcome["failed"]:

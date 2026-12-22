@@ -395,16 +395,14 @@ def _write_results_to_db(
         db.fetch_all("parameter_value")
         _purged = False
         for _map_param in ("timeset_duration", "representative_period_weights"):
-            try:
-                _existing = list(
-                    db.find_parameter_values(
-                        entity_class_name="timeset",
-                        parameter_definition_name=_map_param,
-                    )
+            # A database without the class or the parameter gives no rows; any other error stops the rewrite
+            # (a purge read as "nothing to purge" would union the old periods with the new ones).
+            _existing = list(
+                db.find_parameter_values(
+                    entity_class_name="timeset",
+                    parameter_definition_name=_map_param,
                 )
-            except Exception:
-                # Parameter definition not present yet (fresh DB) → nothing to purge.
-                _existing = []
+            )
             for _pv in _existing:
                 if (
                     _pv["entity_name"] == timeset_name
@@ -969,7 +967,9 @@ def main() -> None:
             netload_clustering=args.netload_clustering,
             vre_penetration=args.vre_penetration,
         )
-    except Exception as e:
+    except (ValueError, RuntimeError, api.SpineDBAPIError) as e:
+        # The preprocessor's own refusals (and a database it cannot read): the message is the whole story.  Any
+        # other exception is a bug and keeps its traceback.
         print(f"Error: {e}", file=sys.stderr)
         sys.exit(1)
 

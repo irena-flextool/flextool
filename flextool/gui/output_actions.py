@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import logging
-import subprocess
 import sys
 import threading
 from pathlib import Path
 from typing import Callable, TYPE_CHECKING
 
 from flextool import project_paths
-from flextool._child_python import SAFE_PATH_FLAG, child_env
+from flextool._child_python import SAFE_PATH_FLAG
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.execution_manager._commands import active_plot_configs, comparison_command, plot_config_path
@@ -263,8 +262,10 @@ class OutputActionManager:
         def _wrapper() -> None:
             try:
                 success = work()
-            except Exception:
+            except Exception as exc:  # noqa: BLE001 - the job fails and its log says why
                 logger.exception("Output action %s failed with exception", action)
+                if job is not None:
+                    self._execution_mgr.append_stdout(job.job_id, f"Failed: {type(exc).__name__}: {exc}")
                 success = False
             finally:
                 self._mark_finished(action)
@@ -285,50 +286,23 @@ class OutputActionManager:
         thread.start()
 
     def _run_subprocess(self, cmd: list[str], job=None) -> bool:
-        """Run a subprocess to completion. Returns True on success."""
-        flextool_root = get_projects_dir().parent
-        cmd_str = format_cmd_for_log(cmd)
-
-        if job is not None:
-            self._execution_mgr.append_stdout(job.job_id, cmd_str)
-            self._execution_mgr.append_stdout(job.job_id, "")
-
+        """Run *cmd* as *job*'s child to completion (:meth:`ExecutionManager.stream_child`); True on exit code 0.
+        A child that cannot start fails the job with the reason in its log."""
+        if job is None:
+            raise RuntimeError("an output action runs as a job of the execution manager")
+        mgr = self._execution_mgr
+        mgr.append_stdout(job.job_id, format_cmd_for_log(cmd))
+        mgr.append_stdout(job.job_id, "")
         try:
-            env = child_env(PYTHONUNBUFFERED="1")
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                bufsize=1,
-                cwd=str(flextool_root),
-                env=env,
-            )
-
-            if job is not None:
-                with self._execution_mgr._lock:
-                    job.process = proc
-
-            assert proc.stdout is not None
-            for line in proc.stdout:
-                stripped = line.rstrip("\n")
-                if job is not None:
-                    self._execution_mgr.append_stdout(job.job_id, stripped)
-
-            return_code = proc.wait()
-            if return_code != 0:
-                msg = f"Process exited with code {return_code}"
-                logger.error("Output action %s", msg)
-                if job is not None:
-                    self._execution_mgr.append_stdout(job.job_id, f"\n{msg}")
-                return False
-            return True
-        except FileNotFoundError:
-            msg = f"Could not find executable: {cmd[0]}"
+            return_code = mgr.stream_child(job, cmd, cwd=get_projects_dir().parent)
+        except OSError as exc:
+            msg = f"Could not start {cmd[0]}: {exc}"
             logger.error(msg)
-            if job is not None:
-                self._execution_mgr.append_stdout(job.job_id, msg)
+            mgr.append_stdout(job.job_id, msg)
             return False
-        except Exception:
-            logger.exception("Subprocess failed: %s", cmd_str)
+        if return_code != 0:
+            msg = f"Process exited with code {return_code}"
+            logger.error("Output action %s", msg)
+            mgr.append_stdout(job.job_id, f"\n{msg}")
             return False
+        return True

@@ -8,12 +8,11 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
-import subprocess
 import sys
 import threading
 from pathlib import Path
 
-from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
+from flextool._child_python import SAFE_PATH_FLAG, pip_env
 from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.data_models import ScenarioInfo
@@ -327,21 +326,10 @@ class ConversionMixin:
             import shutil as _shutil
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-
                 # Step 1: import old Excel into temp sqlite
-                proc = subprocess.Popen(
-                    import_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                proc.wait()
-
-                if proc.returncode != 0:
-                    mgr.append_stdout(job.job_id, f"\nImport failed (exit code {proc.returncode}).")
+                returncode = mgr.stream_child(job, import_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nImport failed (exit code {returncode}).")
                     return
 
                 # Step 2: migrate temp sqlite to current version
@@ -370,18 +358,9 @@ class ConversionMixin:
                 # Step 3: export back to Excel
                 mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
                 mgr.append_stdout(job.job_id, " ".join(export_cmd))
-                proc2 = subprocess.Popen(
-                    export_cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc2
-                for line in proc2.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-                proc2.wait()
-
-                if proc2.returncode != 0:
-                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {proc2.returncode}).")
+                returncode = mgr.stream_child(job, export_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {returncode}).")
                     return
 
                 success = True
@@ -499,19 +478,8 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc
-
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-
-                proc.wait()
-                success = proc.returncode == 0
+                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                success = returncode == 0
                 failed_stage = None if success else "import"
 
                 if success and migrate_db_path:
@@ -580,7 +548,7 @@ class ConversionMixin:
                 else:
                     mgr.append_stdout(
                         job.job_id,
-                        f"\nConversion failed during import (exit code {proc.returncode}).",
+                        f"\nConversion failed during import (exit code {returncode}).",
                     )
             except Exception as exc:
                 logger.error("Conversion subprocess failed: %s", exc, exc_info=True)
@@ -635,25 +603,15 @@ class ConversionMixin:
                 # pip / git steps: the pip steps carry -P themselves; no PYTHONSAFEPATH here (removed if this
                 # process has it), because pip runs the setup scripts of packages it builds, and those may need
                 # their own folder on sys.path.
-                env = pip_env(PYTHONUNBUFFERED="1")
+                env = pip_env()
                 for step in steps:
                     mgr.append_stdout(job.job_id, "$ " + " ".join(step))
-                    proc = subprocess.Popen(
-                        step, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                        text=True, bufsize=1, cwd=cwd_str, env=env,
-                    )
-                    with mgr._lock:
-                        job.process = proc
-                    for line in proc.stdout:  # type: ignore[union-attr]
-                        text = line.rstrip("\n")
-                        collected.append(text)
-                        mgr.append_stdout(job.job_id, text)
-                    proc.wait()
-                    if proc.returncode != 0:
+                    returncode = mgr.stream_child(job, step, cwd=cwd_str, env=env, on_line=collected.append)
+                    if returncode != 0:
                         success = False
                         mgr.append_stdout(
                             job.job_id,
-                            f"\nStep failed (exit code {proc.returncode}); stopping.",
+                            f"\nStep failed (exit code {returncode}); stopping.",
                         )
                         break
             except Exception as exc:
@@ -776,19 +734,8 @@ class ConversionMixin:
         def _worker() -> None:
             success = False
             try:
-                env = child_env(PYTHONUNBUFFERED="1")
-                proc = subprocess.Popen(
-                    cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                    text=True, bufsize=1, cwd=str(flextool_root), env=env,
-                )
-                with mgr._lock:
-                    job.process = proc
-
-                for line in proc.stdout:  # type: ignore[union-attr]
-                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
-
-                proc.wait()
-                success = proc.returncode == 0
+                returncode = mgr.stream_child(job, cmd, cwd=flextool_root)
+                success = returncode == 0
 
                 if success and migrate_db_path:
                     mgr.append_stdout(job.job_id, "\nMigrating database...")
@@ -800,7 +747,7 @@ class ConversionMixin:
                         mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
                         success = False
 
-                status = "succeeded" if success else f"failed (exit code {proc.returncode})"
+                status = "succeeded" if success else f"failed (exit code {returncode})"
                 mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
             except Exception as exc:
                 mgr.append_stdout(job.job_id, f"\nError: {exc}")
