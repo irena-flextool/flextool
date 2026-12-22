@@ -177,6 +177,7 @@ def _start_run_record(*, args, run_options, scenario_name, output_location, outp
             writer.close()
         root.removeHandler(handler)
         run_warnings.remove_cases_listener(rec.add_warning_cases)
+        run_warnings.stop_counting()  # the output stage counted into the tally (resume_counting)
         rec.close()
         run_record.set_active(None)
 
@@ -228,6 +229,10 @@ def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=No
         run_options=run_options,
         solver_config_source=solver_config_source,
     )
+    # The engine's run took the uncoded-warning counter off the root logger; the output stage counts into the
+    # same end-of-run tally.
+    from flextool import run_warnings
+    run_warnings.resume_counting()
 
     # ``--csv-dump``: snapshot the last sub-solve's Provider to disk.
     # The Provider holds every derived frame the cascade's writers

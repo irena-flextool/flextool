@@ -100,6 +100,25 @@ a parameter of your own uses stays).
     workbook).
   - The FlexTool window passes the plot configuration file of its Plot settings to the output and comparison
     commands with its full path.
+- Solver option files, run warnings and the run record:
+  - A project export now leaves out an option file with an Xpress remote-solving control (`COMPUTE…`) or a CPLEX
+    `distmip config` line, as the docs say; it used the run's rules only for Gurobi.  The export and the run now
+    read one table of path and server options, made from FlexTool's list of each solver's parameters.
+  - A solver option folder given both as found by the FlexTool window and as named (`--solver-config-dir` or
+    `FLEXTOOL_SOLVER_CONFIG_DIR`) is trusted, as a named folder always is; before, its full paths were refused.
+  - A leftover `solver_config/` folder of FlexTool 4.3 in the work folder whose file is not UTF-8 is named in the
+    "Ignoring …" warning; before, the run stopped with a `UnicodeDecodeError`.  A missing FlexTool default option
+    file (a broken installation) is said, naming the file, instead of running that solver on its own defaults
+    silently.
+  - Only a watt-hour unit of measure (`Wh`, `kWh`, `MWh`, `GWh`, `TWh`, with an optional `_<suffix>`) gives a rate
+    by dropping its `h`: a node in `Wheat_t` now has flows in `Wheat_t/h` (before, `Weat_t`).
+  - The engine used as a library takes its warning counter off the root logger at the end of every run, so a
+    caller that set up a handler only on the `flextool` logger sees its other warnings again after the run.
+  - A run's `_run_status.json` is written compact while the run goes (indented at its end), and a solve start
+    waits for the once-a-second write instead of rewriting the whole file: a run of thousands of rolls spends
+    about a minute less on it.
+  - A run whose process start time cannot be read (some sandboxes) shows as running while its heartbeat is
+    fresh, instead of "unknown" and, after 10 minutes, "abandoned".
 - Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
   model and the result tables use the order of the timeline and of the solve.  The fault was there since 4.0.0,
   which took the first, last and next step or period by sorting their names as text.  Unpadded step names

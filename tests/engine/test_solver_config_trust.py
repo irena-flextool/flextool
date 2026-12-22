@@ -730,3 +730,26 @@ def test_the_trust_command_removes_the_entry_of_a_folder_that_is_gone(tmp_path, 
     assert settings.trusted_workspaces() == (key,)
     assert cli.main(["--remove", str(ws)]) == cli.EXIT_OK
     assert settings.trusted_workspaces() == ()
+
+
+def test_a_folder_both_found_and_named_keeps_the_trust_of_its_naming(tmp_path) -> None:
+    """The window with ``FLEXTOOL_SOLVER_CONFIG_DIR=<project>/solver_config`` passes the project's folder both as
+    found and as named.  Named folders are trusted always (docs: "Which option folders are trusted"), so the
+    folder keeps its place (one entry) and is trusted: its full path in ``cplex.opt`` is the user's own."""
+    from flextool._solver_config_source import gui_solver_config_ladder
+
+    ws, project = _gui_workspace_with_project(tmp_path)
+    folder = project / "solver_config"
+    (folder / "cplex.opt").write_text("workdir /scratch/cplex\n", encoding="utf-8")
+    found, named = gui_solver_config_ladder(project, environ={"FLEXTOOL_SOLVER_CONFIG_DIR": str(folder)}, cwd=ws)
+    assert (found, named) == ([folder], [folder])
+    options = RunOptions(resolved={"workspace_solver_config_dir": Resolved(tuple(map(str, found)), "cli"),
+                                   "solver_config_dir": Resolved(tuple(map(str, named)), "cli")})
+    source = resolve_solver_config_source(run_options=options, cwd=ws)
+    assert (source.dir, source.trusted, source.lower) == (folder, True, ())
+    files = read_solver_option_files(source)
+    assert files.untrusted_note("cplex") is None and files.untrusted_note("gurobi") is None
+    # The plain CLI form of the same: the found and the named flag on one folder.
+    both = resolve_solver_config_source(run_options=_options(workspace_solver_config_dir=str(folder),
+                                                             solver_config_dir=str(folder)), cwd=ws)
+    assert (both.dir, both.trusted) == (folder, True)

@@ -344,11 +344,8 @@ def _normalised_sha256(data: bytes) -> str:
 def _template_hashes(solver: str) -> frozenset[str]:
     """The shipped versions of *solver*'s template, plus the installed one."""
     known = SHIPPED_TEMPLATE_SHA256.get(solver, frozenset())
-    current = _template_path(solver)
-    if current is None:
-        return known
     try:
-        return known | {_normalised_sha256(current.read_bytes())}
+        return known | {_normalised_sha256(_template_path(solver).read_bytes())}
     except OSError:
         return known
 
@@ -615,9 +612,11 @@ def resolve_solver_config_source(
         seen_keys: set[Path] = set()
         for folder, reason, named in layers:
             key = _folder_key(folder)
-            if key not in seen_keys:  # a folder both found and named keeps its first (higher) place
+            if key not in seen_keys:  # a folder both found and named keeps its first (higher) place ...
                 seen_keys.add(key)
                 kept.append((folder, reason, named))
+            elif named:  # ... and the trust its naming gives (named folders are trusted always)
+                kept = [(f, r, True) if _folder_key(f) == key else (f, r, n) for f, r, n in kept]
         return _found_ladder(kept)
 
     groups = _database_candidates(input_db_url)
@@ -752,14 +751,11 @@ def solver_config_dir_flags(folders: Sequence[str | os.PathLike]) -> list[str]:
     return out
 
 
-def _template_path(solver: str) -> Path | None:
+def _template_path(solver: str) -> Path:
+    """FlexTool's packaged option template of *solver* (package data; missing only in a broken installation)."""
     from flextool._resources import package_data_path
 
-    try:
-        path = Path(package_data_path(f"{SOLVER_CONFIG_FOLDER}/{solver}.opt.template"))
-    except Exception:  # noqa: BLE001 - a broken install must not stop the run
-        return None
-    return path if path.is_file() else None
+    return Path(package_data_path(f"{SOLVER_CONFIG_FOLDER}/{solver}.opt.template"))
 
 
 @dataclass(frozen=True)
@@ -913,11 +909,13 @@ def read_solver_option_files(source: SolverConfigSource, names: tuple[str, ...] 
             break
         else:
             template = _template_path(solver)
-            if template is None:
-                continue
             try:
                 texts[solver] = template.read_text(encoding="utf-8")
-            except OSError:
+            except (OSError, UnicodeDecodeError) as exc:
+                _logger.warning(
+                    "FlexTool's default %s options (%s) cannot be read (%s): %s runs on its own defaults. "
+                    "The FlexTool installation is incomplete: reinstall FlexTool "
+                    "(pip install --force-reinstall flextool).", solver, template, exc, solver)
                 continue
             origins[solver] = f"FlexTool default ({solver}.opt.template)"
             defaults.add(solver)
@@ -1023,6 +1021,8 @@ def _warn_stale_work_folder_copy(
         try:
             if path.read_text(encoding="utf-8") != files.texts.get(solver):
                 differing.append(path.name)
+        except UnicodeDecodeError:  # not UTF-8, so not the text the run uses (which is UTF-8)
+            differing.append(path.name)
         except OSError:
             continue
     if differing:

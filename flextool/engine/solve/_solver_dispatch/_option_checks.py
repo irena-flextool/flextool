@@ -264,6 +264,12 @@ _SOLVER_READS_FILES = frozenset({"gurobi.env", "license.dat", "license.key", "cl
 _SOLVER_READS_SUFFIXES = (".lic",)
 
 
+def is_plain_file_name(value: str) -> bool:
+    """Whether *value* is a plain file name: ASCII letters, digits and ``_ . + -``, starting with a letter, digit
+    or ``_``, without ``..`` (no folder part, so the file lands in the solve's work folder)."""
+    return value.isascii() and _PLAIN_FILE_NAME.fullmatch(value) is not None and ".." not in value
+
+
 def _solver_reads_file(file_name: str) -> bool:
     """Whether *file_name* (a plain name) is one a solver reads by itself from its folder; case and trailing dots
     are ignored, as Windows does."""
@@ -497,9 +503,7 @@ def check_database_solver_option(
         )
     if entry.cls not in ("file", "flextool") or not value_text or _is_number(value_text):
         return
-    if (
-        not value_text.isascii() or _PLAIN_FILE_NAME.fullmatch(value_text) is None or ".." in value_text
-    ):
+    if not is_plain_file_name(value_text):
         kind = ("an option that is not in FlexTool's list (so nobody has checked what its value may name) takes "
                 "only a number, a switch or a" if entry.type == "unknown" else
                 "an option that names a file or folder takes only a")

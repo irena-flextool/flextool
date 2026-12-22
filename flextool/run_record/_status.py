@@ -9,14 +9,14 @@ database version check run outside the state the cascade builds, and the console
 are process-wide anyway.
 
 Writes are throttled to at most one per second (a heartbeat thread flushes a pending change on its 1 s tick and
-stamps ``heartbeat_at`` every 30 s); a solve start and the final write go out at once.  An ``OSError`` while
+stamps ``heartbeat_at`` every 30 s); the first and the final write go out at once.  An ``OSError`` while
 writing (a Windows reader holding the file, a full disk) is transient: the change stays pending and is retried
 after 1, 2, 4, ... (at most 30) seconds, with one warning per streak of failures; the final write always tries,
 and :meth:`RunRecorder.close` tries a failed final write once more.  A status that cannot be serialised (a bug)
 logs one warning and stops the recorder.  When another run takes the folder over (another ``run_id`` on disk)
 this recorder stops writing.  The run record never changes a run's exit code.
 
-``psutil`` is imported lazily (process start time, :func:`effective_state`).
+``psutil`` (a core dependency) is imported lazily (process start time, :func:`effective_state`).
 """
 from __future__ import annotations
 
@@ -84,7 +84,7 @@ _MESSAGE_LIMIT = 2000
 _WARNING_MESSAGE_LIMIT = 500
 #: The longest wait before a failed write is tried again (the waits double from 1 s).
 _RETRY_MAX_SECONDS = 30.0
-#: ``run_id`` is the third key of a status (``indent=1``): it is within the first bytes of the file.
+#: ``run_id`` is the third key of a status: it is within the first bytes of the file.
 _HEAD_BYTES = 512
 _HEAD_RUN_ID = re.compile(rb'"run_id": "([0-9a-f]{32})"')
 
@@ -177,14 +177,16 @@ def _cmdline_tag(cmdline: Sequence[str]) -> str:
 def _process_info() -> dict[str, Any]:
     create_time: float | None = None
     cmdline: list[str] = list(sys.orig_argv) if hasattr(sys, "orig_argv") else list(sys.argv)
-    try:
-        import psutil
+    import psutil
 
+    try:
         proc = psutil.Process(os.getpid())
         create_time = proc.create_time()
         cmdline = proc.cmdline()
-    except Exception:  # noqa: BLE001 - psutil missing or the process table unreadable
-        pass
+    except (psutil.Error, OSError) as exc:
+        # A sandbox can refuse even the own process: the record then has no start time, and
+        # :func:`effective_state` judges the run by its process, its command line and a fresh heartbeat.
+        logging.getLogger(__name__).debug("this process' start time is not readable: %s", exc)
     host, plat = _host_key()
     return {
         "pid": os.getpid(),
@@ -683,7 +685,7 @@ class RunRecorder:
             self._current = entry
             self._current_t0 = time.monotonic()
             self._status["progress"] = None
-            self._write(force=True)
+            self._write()  # throttled: the heartbeat writes it within a second
 
     @_flushing
     def solve_reduced(self, unit: str, system: str, summary: str | None) -> None:
@@ -987,8 +989,10 @@ def effective_state(status: Mapping[str, Any] | None, *, now: datetime | None = 
 
     ``running`` stays when the recording process is alive on this host (host name and platform match, which
     also tells WSL from Windows), is not a zombie, started within 5 s of the recorded start time and has the
-    recorded ``cmdline_tag`` (``cmd_run_flextool`` for an engine module run) in its command line.  Otherwise a record whose heartbeat is more than 10 minutes old is
-    ``abandoned``, a newer one ``unknown`` (the process may be on another host, or just ended).
+    recorded ``cmdline_tag`` (``cmd_run_flextool`` for an engine module run) in its command line; a record without
+    a start time (its writer could not read it) needs a heartbeat of the last 10 minutes instead.  Otherwise a
+    record whose heartbeat is more than 10 minutes old is ``abandoned``, a newer one ``unknown`` (the process may
+    be on another host, or just ended).
     """
     if status is None:
         return None
@@ -996,11 +1000,12 @@ def effective_state(status: Mapping[str, Any] | None, *, now: datetime | None = 
     if state != "running":
         return state
     process = status.get("process") or {}
-    if (process.get("host"), process.get("platform")) == _host_key() and _process_alive(process):
-        return "running"
     beat = parse_iso(status.get("heartbeat_at")) or parse_iso(status.get("started_at"))
     current = now or datetime.now().astimezone()
-    if beat is not None and (current - beat).total_seconds() > ABANDONED_AFTER_SECONDS:
+    stale = beat is None or (current - beat).total_seconds() > ABANDONED_AFTER_SECONDS
+    if (process.get("host"), process.get("platform")) == _host_key() and _process_alive(process, fresh=not stale):
+        return "running"
+    if beat is not None and stale:
         return ABANDONED_STATE
     return UNKNOWN_STATE
 
@@ -1021,11 +1026,12 @@ def describe_unusable(status: Mapping[str, Any] | None, state: str | None = None
         return "latest run did not finish its record and may still be running elsewhere"
     return reason
 
-def _process_alive(process: Mapping[str, Any]) -> bool:
-    try:
-        import psutil
-    except ImportError:
-        return False
+def _process_alive(process: Mapping[str, Any], *, fresh: bool = False) -> bool:
+    """Whether the recording *process* runs: its pid alive (not a zombie), started at the recorded time and with
+    the recorded command-line tag.  A record without a start time (the writer could not read its own, a sandbox)
+    counts as running by the pid and the tag only while its heartbeat is *fresh*."""
+    import psutil
+
     pid = process.get("pid")
     if not isinstance(pid, int):
         return False
@@ -1034,7 +1040,10 @@ def _process_alive(process: Mapping[str, Any]) -> bool:
         if proc.status() == psutil.STATUS_ZOMBIE:
             return False
         recorded = _finite(process.get("pid_create_time"))
-        if recorded is None or abs(proc.create_time() - recorded) > _CREATE_TIME_SLACK:
+        if recorded is None:
+            if not fresh:
+                return False
+        elif abs(proc.create_time() - recorded) > _CREATE_TIME_SLACK:
             return False
         tag = process.get("cmdline_tag") or CMDLINE_TAG
         return tag in " ".join(proc.cmdline())

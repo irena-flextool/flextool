@@ -35,8 +35,10 @@ NOT_UNITS = frozenset({"[choice]", "[yes/no]", "[name]", "[text]", "[version num
 #: The template tokens, longest first (``{kR}`` before ``{R}``).
 TOKENS = ("{kR}", "{kA}", "{R}", "{A}")
 
-_WATT_HOUR = re.compile(r"^(.*W)h(.*)$")
-_MEGAWATT_HOUR = re.compile(r"^MWh(.*)$")
+#: An energy unit: watt-hours with an optional prefix and ``_<suffix>`` (``MWh``, ``kWh_th``).  A ``Wh`` inside
+#: another name (``Wheat_t``) is not one.
+_WATT_HOUR = re.compile(r"^([kMGT]?W)h(_.*)?$")
+_MEGAWATT_HOUR = re.compile(r"^MWh(_.*)?$")
 #: A value that names a rate, not an amount: ends in ``/h`` or ``/s``, or is a power unit (``W``, ``kW``,
 #: ``MW``, ``GW``, ``TW``, optionally with a ``_<suffix>``).  A capital W elsewhere (``Wood_t``) is not a rate.
 _RATE_LIKE = re.compile(r"(/h|/s)$|^[kMGT]?W(_.*)?$")
@@ -79,13 +81,13 @@ def is_default(unit: str) -> bool:
 def rate_of(amount: str) -> str:
     """The rate unit of the amount unit *amount* (amount per hour).
 
-    ``<x>Wh<y>`` -> ``<x>W<y>`` (MWh -> MW, MWh_th -> MW_th, kWh -> kW, GWh -> GW), else ``amount + "/h"``
-    (m3 -> m3/h, t -> t/h).  Case-sensitive: ``mwh`` -> ``mwh/h``.  :data:`MIXED_UOM` stays mixed."""
+    ``<p>Wh<_suffix>`` -> ``<p>W<_suffix>`` (MWh -> MW, MWh_th -> MW_th, kWh -> kW, GWh -> GW; prefix one of
+    ``k M G T``), else ``amount + "/h"`` (m3 -> m3/h, t -> t/h, Wheat_t -> Wheat_t/h).  Case-sensitive: ``mwh`` -> ``mwh/h``.  :data:`MIXED_UOM` stays mixed."""
     if amount == MIXED_UOM:
         return MIXED_UOM
     match = _WATT_HOUR.match(amount)
     if match:
-        return match.group(1) + match.group(2)
+        return match.group(1) + (match.group(2) or "")
     return f"{amount}/h"
 
 
@@ -96,7 +98,7 @@ def kilo_rate(amount: str) -> str:
         return MIXED_UOM
     match = _MEGAWATT_HOUR.match(amount)
     if match:
-        return f"kW{match.group(1)}"
+        return f"kW{match.group(1) or ''}"
     return f"(0.001 {rate_of(amount)})"
 
 
@@ -106,7 +108,7 @@ def kilo_amount(amount: str) -> str:
         return MIXED_UOM
     match = _MEGAWATT_HOUR.match(amount)
     if match:
-        return f"kWh{match.group(1)}"
+        return f"kWh{match.group(1) or ''}"
     return f"(0.001 {amount})"
 
 

@@ -375,8 +375,8 @@ result labels of that node follow it. Time steps are hours, so the node's *rate*
 | `invest_cost`, `fixed_cost`, `net_salvage_value` of a unit whose capacity is on the node | CUR/kW | CUR per 0.001 m3/h | CUR/kW_th |
 | `invest_cost_energy`, `fixed_cost_energy` of a storage on the node | CUR/kWh | CUR per 0.001 m3 | CUR/kWh_th |
 
-The rule: a unit ending in `Wh` drops the `h` for the rate (MWh → MW, MWh_th → MW_th, kWh → kW), any other unit
-gets `/h` (m3 → m3/h, t → t/h). The value is case-sensitive (`mwh` gives `mwh/h`). It is a label only: FlexTool
+The rule: a watt-hour unit (`Wh`, `kWh`, `MWh`, `GWh`, `TWh`, optionally with a `_<suffix>`) drops the `h` for the
+rate (MWh → MW, MWh_th → MW_th, kWh → kW), any other unit gets `/h` (m3 → m3/h, t → t/h, Wheat_t → Wheat_t/h). The value is case-sensitive (`mwh` gives `mwh/h`). It is a label only: FlexTool
 changes no number. Set the amount unit, not the rate: `m3`, not `m3/h` (FlexTool warns about a value that looks
 like a rate).
 

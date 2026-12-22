@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Iterable, Mapping
 
+from flextool._solver_option_rules import _is_number, cplex_set_word_problem, native_opt_lines
 from flextool._solver_option_rules import highs_opt_lines as _highs_opt_lines
 from flextool.engine.solve import _solver_catalogue
 from flextool.engine.solve._solver_catalogue import commercial_option_key
@@ -27,6 +28,8 @@ from flextool.engine.solve._solver_dispatch._option_checks import (
     _warned_unlisted_trusted,
     check_database_solver_option,
     drop_flextool3_highs_option,
+    is_path_option,
+    is_plain_file_name,
     is_server_option,
     validate_solver_option,
 )
@@ -34,6 +37,33 @@ from flextool.engine.solve._solver_dispatch._option_checks import (
 
 #: Ends the refusals :func:`untrusted_option_file_problems` collects, so the reason can be cut out of the message.
 _SCREEN_END = "\x1f"
+
+
+def screen_solver_option_file(solver: str, text: str) -> list[str]:
+    """The lines of *solver*'s option file *text* that a file sent to someone else must not carry unseen.
+
+    The input database's rules for a path or a server (:func:`is_server_option`, :func:`is_path_option` with
+    :func:`is_plain_file_name`, read from FlexTool's list of the solver's parameters as a run reads them): an
+    option that connects the solver to another computer, or one that names a file or folder by more than a plain
+    file name; and a CPLEX name that starts with the word ``set``
+    (:func:`flextool._solver_option_rules.cplex_set_word_problem`), which a run refuses.  One message per such
+    line, ``line N: <name> <value> ...`` (a server option's value shown as ``<hidden>``); an empty list when the
+    file is clean.  A project export leaves a file with a message out of the package
+    (``flextool.project_package.screen_export_solver_config``)."""
+    highs = solver == "highs"
+    problems: list[str] = []
+    for lineno, name, value in (_highs_opt_lines(text) if highs else native_opt_lines(text)):
+        shown = f"{name} = {value}" if highs else f"{name} {value}"
+        if is_server_option(solver, name):
+            # The value can be a licence key or a password: the message names the option, never its value.
+            shown = f"{name} = <hidden>" if highs else f"{name} <hidden>"
+            problems.append(f"line {lineno}: {shown} connects the solver to another computer (a server, cloud or "
+                            "licence service) or carries its credentials")
+        elif value and is_path_option(solver, name) and not _is_number(value) and not is_plain_file_name(value):
+            problems.append(f"line {lineno}: {shown} names a file or folder outside the solve's work folder")
+        elif (reason := cplex_set_word_problem(solver, name)) is not None:
+            problems.append(f"line {lineno}: {shown} {reason}")
+    return problems
 
 
 def untrusted_option_file_problems(solver: str, text: str) -> list[str]:
@@ -45,8 +75,6 @@ def untrusted_option_file_problems(solver: str, text: str) -> list[str]:
     <value>: <why>``; a server option's value is shown as ``<hidden>`` (it can be a licence key or a password).
     Project import and the first open of an imported project hold back a file with a message
     (``flextool.project_package.settle_shipped_solver_config``), so the import and the run follow one rule."""
-    from flextool._solver_option_rules import native_opt_lines
-
     highs = solver == "highs"
     own = _FLEXTOOL_OWN_OPTIONS.get(solver, frozenset())
     problems: list[str] = []

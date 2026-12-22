@@ -123,11 +123,11 @@ def screen_export_solver_config(
 ) -> tuple[dict[str, Path], dict[str, tuple[Path, list[str]]]]:
     """Split the option files an export would ship (``{"<solver>.opt": file}``) into the ones it ships and the
     ones it leaves out: ``(shipped, {file name: (file, problems)})``.  A file is left out when the screen of a
-    shipped file (:func:`flextool._solver_option_rules.screen_solver_option_file`) finds a line in it: a server,
+    shipped file (:func:`flextool.engine.solve._solver_dispatch.screen_solver_option_file`, the run's tables) finds a line in it: a server,
     cloud or licence setting (a password, perhaps) or a folder of this computer should not leave unseen, and a
     CPLEX name starting with ``set`` would fail the receiver's run; the receiver would hold such a file back
     anyway.  An unreadable file is shipped, so the export reports it."""
-    from flextool._solver_option_rules import screen_solver_option_file
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
 
     shipped: dict[str, Path] = {}
     withheld: dict[str, tuple[Path, list[str]]] = {}

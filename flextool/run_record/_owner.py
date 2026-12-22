@@ -764,11 +764,13 @@ def _replace(tmp: Path, path: Path, *, final: bool) -> None:
 def write_status_atomic(folder: Path | str, data: Mapping[str, Any], *, final: bool = False) -> None:
     """Write *data* as ``_run_status.json`` in *folder* through a sibling temp file, so readers never see half.
 
-    UTF-8, ``\\n`` line ends, non-ASCII kept as is.  A ``PermissionError`` on the replace is retried 5 times
-    50 ms apart; for the *final* write of a run it is retried for 2 s and then the file is written in place.
+    UTF-8, ``\\n`` line ends, non-ASCII kept as is.  The *final* write is indented for a reader; the writes while
+    the run goes are compact (a status of 1000 solves takes about a quarter of the time to serialise), with the
+    default ``": "`` separator that the run-id readers match.  A ``PermissionError`` on the replace is retried 5
+    times 50 ms apart; for the *final* write of a run it is retried for 2 s and then the file is written in place.
     """
     path = Path(folder) / RUN_STATUS_FILE
-    text = json.dumps(data, ensure_ascii=False, indent=1, allow_nan=False)
+    text = json.dumps(data, ensure_ascii=False, indent=1 if final else None, allow_nan=False)
     tmp = path.with_name(f"{RUN_STATUS_FILE}.{os.getpid()}{STATUS_TMP_SUFFIX}")
     with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(text)

@@ -389,6 +389,7 @@ def run_chain_from_db(
         )
     finally:
         run_warnings.detach_library_handler(library_handler)
+        run_warnings.stop_counting()
 
 
 def _run_chain_from_db(

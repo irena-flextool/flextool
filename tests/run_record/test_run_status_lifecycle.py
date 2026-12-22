@@ -566,6 +566,7 @@ def test_guard_skips_full_read_when_the_head_shows_our_run_id(tmp_path, recorder
     monkeypatch.setattr(_status, "read_status_file", counting)
     for i in range(50):
         rec.solve_started(f"roll_{i}", "base", i, None)
+        rec._update(force=True)  # a solve start waits for the throttle: write each one, so each checks the head
     assert reads["n"] == 0
     assert len(read_status_file(tmp_path / "base")["solves"]) == 50
 
@@ -677,3 +678,70 @@ def test_a_minimal_record_gives_way_to_a_run_that_starts_while_it_is_written(tmp
     assert read_status_file(raced)["run_id"] == "b" * 32
     assert (raced / RUN_LOG_FILE).read_text(encoding="utf-8") == "# FlexTool run new\n"
     assert not [p for p in raced.iterdir() if p.name.endswith(".tmp")]
+
+
+# ---------------------------------------------------------------------------------------------------------
+# The write per solve start: throttled and compact; a running run without a readable start time
+
+
+def test_a_solve_start_waits_for_the_throttle_and_the_running_status_is_compact(tmp_path, monkeypatch):
+    """A solve start no longer forces a write: within 1 s of the last write it stays pending (the heartbeat
+    flushes it on its next tick); the running status is compact JSON with the default ``": "`` separator, so the
+    run-id reader still finds it in the head; the final write is indented for a reader."""
+    folder = tmp_path / "base"
+    rec = _bare_recorder(folder)  # no heartbeat thread: only the calls below write
+    clock = _Clock(100.0)
+    monkeypatch.setattr(_status, "_monotonic", clock)
+    rec._last_write = 100.0
+    clock.now = 100.4
+    rec.solve_started("y2030", "y2030", 0, None)
+    assert read_status_file(folder)["solves"] == [] and rec._dirty
+    clock.now = 101.0                                     # 1 s after the last write: the pending change goes out
+    rec._update()
+    text = (folder / _owner.RUN_STATUS_FILE).read_text(encoding="utf-8")
+    assert [s["name"] for s in read_status_file(folder)["solves"]] == ["y2030"]
+    assert "\n" not in text and f'"run_id": "{rec.run_id}"' in text
+    assert _status._HEAD_RUN_ID.search(text[:_status._HEAD_BYTES].encode()).group(1).decode() == rec.run_id
+    rec.solve_classified(model_status="kOptimal", acceptance="optimal", message="", objective=1.0, warm_used=False)
+    rec.solve_finished(0)
+    rec.finish("succeeded", exit_code=0, error=None)
+    final = (folder / _owner.RUN_STATUS_FILE).read_text(encoding="utf-8")
+    assert final.startswith('{\n "schema": "flextool.run_status"')
+
+
+def _own_process_record(create_time) -> dict:
+    import socket
+
+    import psutil
+
+    host, plat = _status._host_key()
+    assert host == socket.gethostname()
+    return {"pid": os.getpid(), "pid_create_time": create_time, "host": host, "platform": plat,
+            "cmdline_tag": _status._cmdline_tag(psutil.Process().cmdline())}
+
+
+def test_a_running_run_without_a_readable_start_time_still_shows_running(monkeypatch):
+    """A sandbox refuses psutil even the own process: the record keeps ``pid_create_time`` ``None`` (no
+    exception).  Such a record is ``running`` while its process lives with its tag and its heartbeat is at most
+    10 minutes old; with an 11-minute-old heartbeat it is ``abandoned`` (a pid may have been reused by then)."""
+    from datetime import timedelta
+
+    import psutil
+
+    from flextool.run_record import effective_state
+
+    def refused(*_a, **_k):
+        raise psutil.AccessDenied(os.getpid())
+
+    with monkeypatch.context() as m:
+        m.setattr(psutil.Process, "create_time", refused)
+        info = _status._process_info()
+    assert info["pid"] == os.getpid() and info["pid_create_time"] is None
+
+    now = datetime.now().astimezone()
+    status = {"state": "running", "process": _own_process_record(None)}
+    assert effective_state({**status, "heartbeat_at": (now - timedelta(seconds=30)).isoformat()}) == "running"
+    assert effective_state({**status, "heartbeat_at": (now - timedelta(minutes=11)).isoformat()}) == "abandoned"
+    # With the start time recorded the heartbeat does not matter while the process lives.
+    with_time = {"state": "running", "process": _own_process_record(psutil.Process().create_time())}
+    assert effective_state({**with_time, "heartbeat_at": (now - timedelta(minutes=11)).isoformat()}) == "running"

@@ -902,7 +902,8 @@ def test_highs_database_file_names_land_in_the_work_folder(
 
 def test_a_leading_byte_order_mark_is_not_part_of_the_first_name() -> None:
     """A Windows editor's UTF-8 BOM: the run and the shipped-file screen read the first name without it."""
-    from flextool._solver_option_rules import highs_opt_lines, native_opt_lines, screen_solver_option_file
+    from flextool._solver_option_rules import highs_opt_lines, native_opt_lines
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
 
     assert native_opt_lines("﻿Threads 2\n") == [(1, "Threads", "2")]
     assert highs_opt_lines("﻿threads = 2\n") == [(1, "threads", "2")]
@@ -914,7 +915,7 @@ def test_a_leading_byte_order_mark_is_not_part_of_the_first_name() -> None:
 def test_cplex_name_with_a_leading_set_is_refused_from_every_source() -> None:
     """FlexTool writes ``set <name> <value>`` itself: ``set lo /tmp/x`` would reach CPLEX as ``set set lo ...``.
     The name the user meant is judged (``lo`` abbreviates ``logfile``, a path option)."""
-    from flextool._solver_option_rules import screen_solver_option_file
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
 
     assert is_path_option("cplex", "set lo") and is_path_option("cplex", "set.workdir")
     assert not is_path_option("cplex", "set threads")
@@ -1011,3 +1012,19 @@ def test_commercial_integer_parameter_whole_float_passes_and_a_fraction_is_refus
     with pytest.raises(FlexToolUserError, match=rf"option {name!r} takes a whole number, and solver_arguments "
                                                 rf"of solve invest gives it '2.5'"):
         _resolve_db(solver, {name: "2.5"})
+
+
+def test_the_export_screen_reads_the_runs_server_and_path_tables() -> None:
+    """A project export's privacy screen uses the run's tables (the catalogue): an Xpress ``COMPUTE...`` control
+    and a CPLEX ``distmip config`` line are server settings there as in a run (docs/solvers/index.md, "What the
+    database may set"), so the export names them with the value hidden; a Gurobi path line is still found."""
+    from flextool.engine.solve._solver_dispatch import screen_solver_option_file
+
+    server = "connects the solver to another computer (a server, cloud or licence service) or carries its credentials"
+    assert screen_solver_option_file("xpress", "COMPUTEEXECSERVICE https://user:secret@host/exec\nCOMPUTE 1\n") == [
+        f"line 1: COMPUTEEXECSERVICE <hidden> {server}", f"line 2: COMPUTE <hidden> {server}"]
+    assert screen_solver_option_file("cplex", "distmip config /home/me/cluster.vmc\n") == [
+        f"line 1: distmip config <hidden> {server}"]
+    assert screen_solver_option_file("gurobi", "Threads 2\nNodefileDir /srv/nodes\n") == [
+        "line 2: NodefileDir /srv/nodes names a file or folder outside the solve's work folder"]
+    assert screen_solver_option_file("xpress", "MAXTIME 60\n") == []

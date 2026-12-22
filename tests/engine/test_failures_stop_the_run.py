@@ -245,6 +245,35 @@ def test_a_caller_with_logging_gets_no_second_copy():
     assert done.stdout.count("an uncoded warning") == 1, done.stdout
 
 
+def test_a_caller_with_only_a_flextool_handler_keeps_its_other_warnings_after_the_run():
+    """A library caller that configured only the ``flextool`` logger: no library handler is attached, and the
+    run still takes its uncoded counter off the root logger at its end, so a later warning of the caller's own
+    logger reaches Python's last-resort handler (stderr) as before the run."""
+    done = _run_script("logging.getLogger('flextool').addHandler(logging.StreamHandler(sys.stdout))")
+    assert "root handlers after the run: []" in done.stdout, done.stdout
+    assert "a warning of the caller after the run" in done.stderr, done.stderr
+
+
+def test_the_command_line_counts_its_output_stage_after_the_engine_run():
+    """The engine's run takes the counter off; :func:`resume_counting` (the CLI after the engine) puts it back
+    without forgetting the count: one uncoded warning before and one after give 2."""
+    import logging
+
+    from flextool import run_warnings
+
+    run_warnings.start_run()
+    try:
+        logging.getLogger("flextool.x").warning("before")
+        run_warnings.stop_counting()
+        logging.getLogger("flextool.x").warning("not counted: the counter is off")
+        run_warnings.resume_counting()
+        logging.getLogger("flextool.x").warning("after")
+        assert run_warnings.uncoded_count() == 2
+    finally:
+        run_warnings.stop_counting()
+        run_warnings.start_run()
+
+
 def test_a_library_handler_leaves_notes_to_their_own_print(capsys):
     """A note (INFO) still prints to stderr by itself with only the library handler on the root logger."""
     import logging
