@@ -312,15 +312,17 @@ def _missing_lifetime(src, cls: str, methods: dict[str, str]) -> list[str]:
     """
     with_payback = set(role_sources(PAYBACK_TIME, _entities_with(src, cls)))
     invest_cost = _nonzero_names(src, cls, "invest_cost")
+    cost_name = "invest_cost"
     if cls == "storage":
         invest_cost |= _nonzero_names(src, cls, "invest_cost_flow")  # the storage's flow capacity is invested too
+        cost_name = "invest_cost_energy or invest_cost_flow"
     salvage = _nonzero_names(src, cls, NET_SALVAGE_VALUE)
     errors: list[str] = []
     for ent in sorted(methods):
         method = methods[ent]
         why = None
         if ent not in with_payback and method not in _NO_INVEST and ent in invest_cost:
-            why = f"it can invest (invest_method {method}) and has an invest_cost"
+            why = f"it can invest (invest_method {method}) and has an {cost_name}"
         elif ent not in with_payback and method not in _NO_RETIRE and ent in salvage:
             why = f"it can retire (invest_method {method}) and has a {NET_SALVAGE_VALUE}"
         if why is not None:
@@ -392,7 +394,8 @@ def validate_basic_sanity(src) -> None:
     constant, a map or a time series; the first bad element is named.  The values are screened from their database
     JSON (numpy over the numbers); only a value with a hit is parsed.  Errors (one FlexToolConfigError listing all):
 
-    * unit / connection / storage ``efficiency`` ≤ 0 (no output, or paid to run);
+    * unit / connection ``efficiency`` ≤ 0 (no output, or paid to run; a storage's is the storage view's, which
+      refuses it when it builds the view, before these checks);
     * unit ``min_load`` outside [0, 1]; ``availability`` < 0 (unit, connection, node, storage); storage
       ``storage_state_start`` / ``_end`` / ``_reference_value`` outside [0, 1] (shares of the energy capacity);
     * ``ramp_speed_up`` / ``ramp_speed_down`` (unit__inputNode, unit__outputNode) below 0, or 0 on an arc whose
@@ -427,7 +430,7 @@ def validate_basic_sanity(src) -> None:
     into (node / unit / connection checks apply to the storage under the names of :data:`NODE_PARAMETERS`).
 
     Warnings: ``availability`` above 1.5 (entered as percent?); connection ``efficiency`` > 1 (creates energy);
-    ``virtual_unitsize`` ≤ 0 (ignored; a storage's ``unit_size_energy`` / ``unit_size_flow``); ``existing`` < 0
+    ``virtual_unitsize`` ≤ 0 (ignored; a storage's ``unit_size_energy``); ``existing`` < 0
     (unit, connection, node, a storage's ``number_of_existing_storages``; :data:`_NEGATIVE_EXISTING`):
     supported (a unit with a negative capacity is an "anti-energy" unit), but more often a typing mistake, and with
     a profile, min_load or invest / retire limits it can make the problem infeasible; a life extension on an entity
@@ -466,8 +469,6 @@ def validate_basic_sanity(src) -> None:
         (lambda v: v > 1.0, "", "W-0222")])
     scan("unit", "min_load", [(lambda v: (v < 0.0) | (v > 1.0),
          "min_load is a share of the online capacity and must lie in [0, 1] (e.g. 0.3 for 30 %).", errors)])
-    scan("storage", "efficiency", [(lambda v: v <= 0.0,
-         "efficiency must be above 0 (it is the share of the energy kept over a charge and a discharge).", errors)])
     for cls in _CAPACITY_CLASSES:
         scan(cls, "availability", [
             (lambda v: v < 0.0, "availability must be 0 or above.", errors),
@@ -476,7 +477,6 @@ def validate_basic_sanity(src) -> None:
          "capacity_max_coeff must be 0 or above (it is the share of the capacity this output may use).", errors)])
     for cls in _CAPACITY_CLASSES:
         scan(cls, "virtual_unitsize", [(lambda v: v <= 0.0, "", "W-0224")])
-    scan("storage", "unit_size_flow", [(lambda v: v <= 0.0, "", "W-0224")])
     for name in _STORAGE_SHARES:
         scan("storage", name, [(lambda v: (v < 0.0) | (v > 1.0),
              f"{name} is a share of the storage's energy capacity and must lie in [0, 1] (e.g. 0.5 for half full).",

@@ -240,7 +240,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   `constraint_*_coeff` / `constraint_flow_coeff` key that is no constraint (the constraint lost that term); a
   `ramp_speed_up` / `ramp_speed_down` below 0, or 0 with `ramp_method` *ramp_limit* / *both* (both set no limit;
   no value is still no limit in that direction); a unit and a connection of one name (the run crashed); a
-  connection with more than one `connection__node__node` (it was left out of the model's methods); a period x
+  connection with more than one `connection__node__node` (it was left out of the model's methods), or a
+  `connection__node` at a node it does not connect (its `constraint_flow_coeff` was dropped); a period x
   time map whose unnamed outer keys are all no period (the value was dropped); `storage_state_start`, `_end` or
   `_reference_value` outside [0, 1] (a solver error).  The input checks of each stage report together (before,
   the time checks and each check after the process method stopped the run alone), and errors about a storage name

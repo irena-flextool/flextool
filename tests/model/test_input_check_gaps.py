@@ -148,6 +148,19 @@ def test_connection_with_two_node_pairs_stops_the_run(tmp_path_factory) -> None:
         "(west, east), (west, north)")
 
 
+def test_connection_flow_link_at_a_node_the_connection_does_not_connect_stops_the_run(tmp_path_factory) -> None:
+    """``connection__node (west_east, north)``: west_east connects west and east, so it has no flow at north and the
+    coefficient would be dropped (before: W-0004 at most, or nothing beside another term)."""
+    msg = _error(tmp_path_factory, "stray_link", [
+        ["connection__node", ["west_east", "north"], "constraint_flow_coeff",
+         _map([["coal_plant_floor", 1.0]], "constraint")]], NETWORK_CHAIN,
+        entities=[["connection__node", ["west_east", "north"], None]])
+    assert msg == (
+        "Connection flow links at a node the connection does not connect (their constraint_flow_coeff would be left "
+        "out of the model):\n  connection__node (west_east, north): 'north' is not a node of connection 'west_east' "
+        "(its nodes: east, west)")
+
+
 # ---- the outer level of a period x time map ----------------------------------------------------------------------
 
 
@@ -158,6 +171,16 @@ def test_period_time_map_with_every_outer_key_mistyped_stops_the_run(tmp_path_fa
         "Map keys that are not periods of any solve in the database:\n  unit 'coal_plant', parameter 'availability' "
         "(alternative 'outer_typo'): map key 'y2020' is not a period. Did you mean 'p2020'?\nIf a key is a period of "
         "data you keep for other models, add it to model.periods_available.")
+
+
+def test_time_series_off_every_timeline_gets_its_error_without_a_period_key_warning(tmp_path_factory) -> None:
+    """``T0001..`` (another case than the timeline's t0001..) on an unnamed availability map: the time-series check
+    stops the run; the period-key check, in the same stage, does not also warn that the value is not used (W-0311)."""
+    with capture_coded() as got:
+        msg = _error(tmp_path_factory, "ts_case", [
+            ["unit", "coal_plant", "availability", _map([[t.upper(), 0.5] for t in TIMESTEPS])]], PLANT_CHAIN)
+    assert "unit 'coal_plant'" in msg and "availability" in msg and "'T0001'" in msg, msg
+    assert "W-0311" not in got.codes(), got.calls
 
 
 # ---- storages ----------------------------------------------------------------------------------------------------

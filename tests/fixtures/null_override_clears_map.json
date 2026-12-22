@@ -333,6 +333,26 @@
       null
     ],
     [
+      "constraint",
+      "cleared_link",
+      null
+    ],
+    [
+      "constraint",
+      "keep_link",
+      null
+    ],
+    [
+      "constraint",
+      "partial_a",
+      null
+    ],
+    [
+      "constraint",
+      "partial_b",
+      null
+    ],
+    [
       "storage",
       "node_cleared",
       null

@@ -406,21 +406,35 @@ def validate_connection_node_memberships(db, logger: logging.Logger) -> None:
             run_warnings.warn("W-0219", name)
 
 
-def validate_connection_node_pairs(db) -> None:
+def validate_connection_nodes(db) -> None:
     """:class:`FlexToolConfigError` listing every connection with more than one ``connection__node__node`` row in the
-    scenario (``db``: the names as stored).  A connection transfers between two nodes (``connections.md``); a second
-    pair made it a forked process the model has no method for, and it was left out of the methods without an error.
-    """
+    scenario (``db``: the names as stored), and every ``connection__node`` whose node is not a node of its connection.
+    A connection transfers between two nodes (``connections.md``); a second pair made it a forked process the model
+    has no method for, left out of the methods without an error.  A ``connection__node`` holds the connection's flow
+    coefficients in user constraints (``constraint_flow_coeff``) at that node; at another node the connection has no
+    flow, so the coefficient was dropped without a word.  A connection without any pair in the scenario is W-0219's
+    (:func:`validate_connection_node_memberships`)."""
     pairs: dict[str, list[tuple[str, str]]] = {}
     for ent in db.find_entities(entity_class_name="connection__node__node"):
         conn, n1, n2 = tuple(ent["entity_byname"])[:3]
         pairs.setdefault(conn, []).append((n1, n2))
-    errors = [f"connection '{conn}': " + ", ".join(f"({a}, {b})" for a, b in sorted(nodes))
+    errors = []
+    forked = [f"connection '{conn}': " + ", ".join(f"({a}, {b})" for a, b in sorted(nodes))
               for conn, nodes in sorted(pairs.items()) if len(nodes) > 1]
-    if errors:
-        raise FlexToolConfigError(
+    if forked:
+        errors.append(
             "Connections with more than one pair of nodes (connection__node__node); a connection transfers between "
-            "two nodes: keep one pair and model each other path as a connection of its own:\n  " + "\n  ".join(errors))
+            "two nodes: keep one pair and model each other path as a connection of its own:\n  " + "\n  ".join(forked))
+    stray = sorted(f"connection__node ({conn}, {node}): '{node}' is not a node of connection '{conn}' (its nodes: "
+                   + ", ".join(sorted({n for pair in pairs[conn] for n in pair})) + ")"
+                   for conn, node in (tuple(ent["entity_byname"])[:2]
+                                      for ent in db.find_entities(entity_class_name="connection__node"))
+                   if conn in pairs and not any(node in pair for pair in pairs[conn]))
+    if stray:
+        errors.append("Connection flow links at a node the connection does not connect (their constraint_flow_coeff "
+                      "would be left out of the model):\n  " + "\n  ".join(stray))
+    if errors:
+        raise FlexToolConfigError("\n".join(errors))
 
 
 def _node_flow_sides(db) -> tuple[set[str], set[str]]:

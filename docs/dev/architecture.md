@@ -291,7 +291,8 @@ period sets, ...). The package's `run` in `__init__.py`:
 
 1. The value-type check (every value against the shipped schema's `parameter_types`,
    `update_flextool/shipped_schema.py`; first and alone, because the other checks read values by
-   their schema types), the spec-driven entity / default-value loops over the backend,
+   their schema types; the storage view's own input errors follow, alone, as it is built), the spec-driven
+   entity / default-value loops over the backend,
    then the checks of the user's data (time structure and keys, names, node pairs, constraint
    keys, period keys, profile links, value ranges: before any derivation, reporting together in
    one `FlexToolConfigError`, `_raise_together`), then the parameter spec loop.  The
