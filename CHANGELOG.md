@@ -24,6 +24,16 @@ a parameter of your own uses stays).
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
 
 ### Fixes
+- Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
+  model and the result tables use the order of the timeline and of the solve.  The fault was there since 4.0.0,
+  which took the first, last and next step or period by sorting their names as text.  Unpadded step names
+  (`t1`, …, `t10`, …) stopped every solve of 11 or more steps with a false "steps not consecutive" error, so they
+  gave no wrong results.  Period names out of text order (`p2`, `p10`) could give wrong results: a
+  `bind_forward_only` storage started at the wrong step, rolling, nested and stochastic solves could hand the
+  wrong step or period to the next solve, `reinvest_automatic` runs stopped with an error, and the result tables
+  could lose an end-of-life retirement and listed periods in name order.  Such a model without a `profile` entity
+  also stopped while writing its results.  Names that sort in time order (`t0001`, `p2020`), as in the FlexTool
+  examples, were not affected and solve the same LP as before.
 - A nested lower solve capped by `fix_usage` gets the same cap in every run: the upper solve's usage is summed in
   a fixed order (before, the cap could differ in the last digits between two runs of the same model).
 - With representative periods and a `*_blended_weights` storage, `storage_state_rp__dt` no longer carries a `solve`
@@ -56,9 +66,6 @@ a parameter of your own uses stays).
   over several regions now holds, through the Benders master.
 - A storage's `invest_forced` (moved by the data version 89 upgrade, see above) now takes effect through
   `invest_min_period` / `invest_max_period`; before, it had no effect.
-- Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
-  model and the result tables use the order of the timeline and of the solve.  Models whose names sort in time
-  order solve the same LP.
 - The results database names a two-way connection with its nodes in the input's order, so `flow_to_first_node_t`
   is the flow to the input's first node (before, the nodes were in alphabetical order).
 - A group whose members can only retire gets its group limits: the per-period retirement limits, and the
@@ -157,9 +164,6 @@ a parameter of your own uses stays).
   configured sizes.
 - Result viewer: a plot that cannot be built shows "Plot error: …" (the details in the log), as in comparison mode.
   Before, the single-scenario view then drew it another, unfitted way and logged only a warning.
-- A model without a `profile` entity whose time step or period names do not sort as text in time order (`t1`,
-  `t2`, …, `t10`, or periods `p2`, `p10`) solved and then stopped while processing its results ("Join on level
-  between two MultiIndex objects is ambiguous").  Its results are now written, the same as with padded names.
 - A run whose solves finished but whose results could not be written ends with exit code 3 and the log line "The
   solves finished, but writing the results failed: …".  Before, it ended with exit code 1, which the command line
   help gave as an infeasible or unbounded model.  The return codes in `--help` and `docs/terminal_workflow.md` now
