@@ -16,6 +16,7 @@ from flextool.gui.settings_io import (
     solver_defaults_notice,
 )
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
+from flextool.gui.dialogs.project_dialog import PROJECT_JOBS_RUNNING
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
@@ -64,6 +65,10 @@ class ProjectMixin:
             )
             return
 
+        if self._project_jobs_running(self.current_project):
+            message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
+            return
+
         new_name = simpledialog.askstring(
             "Rename project",
             f"New name for '{self.current_project}':",
@@ -76,7 +81,7 @@ class ProjectMixin:
 
         # The AI assistant's chat window closes first and its workers get a
         # moment to finish; one still running a tool call refuses the rename.
-        if not self._assistant.before_project_change(self.current_project):
+        if not self._before_project_change(self.current_project):
             message_box.tell(self, "Wait for the AI assistant", ASSISTANT_STILL_FINISHING)
             return
         try:
@@ -123,7 +128,7 @@ class ProjectMixin:
 
         dlg = ProjectDialog(
             self, current_project=self.current_project,
-            before_project_change=self._assistant.before_project_change,
+            before_project_change=self._before_project_change,
             jobs_running=self._project_jobs_running,
         )
 
@@ -154,6 +159,52 @@ class ProjectMixin:
             if self.current_project and not deleted:
                 self._assistant.ensure_open(self.current_project)
 
+    def _before_project_change(self, name: str) -> bool:
+        """Project *name* is about to be renamed or deleted: the AI assistant is asked (``False`` refuses the
+        change); when allowed and *name* is the open project, its result viewer and Calibrate dialog close (saving
+        into the folder while it is still there)."""
+        if not self._assistant.before_project_change(name):
+            return False
+        if name == self.current_project:
+            self._close_result_viewer()
+            self._close_calibrate_dialog()
+        return True
+
+    def _close_result_viewer(self) -> None:
+        """Close the result viewer through its close path (settings saved while the project folder exists, its
+        Tcl hooks released)."""
+        viewer, self._result_viewer = self._result_viewer, None
+        if viewer is not None and viewer.winfo_exists():
+            viewer.close()
+
+    def _close_calibrate_dialog(self) -> None:
+        """Close the Calibrate dialog of the open project: it would launch jobs into that project.  Its settings are
+        flushed while the project folder exists."""
+        dialog, self._calibrate_dialog = self._calibrate_dialog, None
+        if dialog is None or not dialog.winfo_exists():
+            return
+        if self.current_project and (get_projects_dir() / self.current_project).is_dir():
+            dialog._on_close()
+        else:
+            dialog.destroy()
+
+    def _retire_execution_mgr(self, reason: str) -> None:
+        """Stop the open project's jobs and drop its execution manager and output-action manager (the manager's
+        watchdog stops; nothing keeps the old manager once its workers end)."""
+        mgr, self.execution_mgr = self.execution_mgr, None
+        self.output_action_mgr = None
+        if mgr is not None:
+            try:
+                mgr.retire(reason)
+            except Exception:
+                logger.warning("Failed to stop the execution jobs of the project", exc_info=True)
+
+    def _clear_xlsx_preconversion(self) -> None:
+        """Forget a running Excel pre-conversion (its worker belongs to the manager being dropped)."""
+        self._xlsx_converting_sources.clear()
+        self._xlsx_conversion_queue.clear()
+        self._xlsx_pending_scenarios.clear()
+
     def _project_jobs_running(self, name: str) -> bool:
         """Whether project *name* has running or pending execution jobs (only the open project can)."""
         return (name == self.current_project and self.execution_mgr is not None
@@ -163,22 +214,27 @@ class ProjectMixin:
         """Tear down per-project state after the open project is deleted."""
         # Close child windows tied to the deleted project.
         self._assistant.close_for_project()
-        if self.execution_mgr is not None:
-            try:
-                self.execution_mgr.kill_all(KILL_REASON_PROJECT_DELETED)
-            except Exception:
-                logger.warning(
-                    "Failed to kill execution jobs after project deletion",
-                    exc_info=True,
-                )
+        self._retire_execution_mgr(KILL_REASON_PROJECT_DELETED)
+        self._clear_xlsx_preconversion()
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-        self.execution_mgr = None
-        self.output_action_mgr = None
+        self._close_result_viewer()
+        self._close_calibrate_dialog()
+
+        # Nothing of the deleted project stays in the window: its lists, managers, lock check and message list.
+        if self._lock_check_timer_id is not None:
+            try:
+                self.after_cancel(self._lock_check_timer_id)
+            except tk.TclError:
+                pass
+            self._lock_check_timer_id = None
+        self._clear_all_lists()
+        self.input_source_mgr = None
+        self.avail_scenario_mgr = None
+        self.exec_scenario_mgr = None
+        if getattr(self, "_messages", None) is not None:
+            self._messages.close_project()
 
         self.current_project = None
         # Clear "recent project" so a future launch doesn't try to
@@ -227,9 +283,10 @@ class ProjectMixin:
         if confirm is None:
             return
 
-        # The AI assistant window writes its size at close, so it closes
-        # before the saved sizes are cleared.
+        # The AI assistant window and the result viewer write their sizes at close, so they close before the saved
+        # sizes are cleared.
         self._assistant.close_window()
+        self._close_result_viewer()
 
         # Project-scoped settings (viewer) — only if a project is loaded
         if self.current_project:
@@ -263,10 +320,6 @@ class ProjectMixin:
             )
 
         # Close any open child windows so defaults take effect next open
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
@@ -288,18 +341,17 @@ class ProjectMixin:
                 # Reset the combo back – it already shows the new name
                 self.project_combo.set(self.current_project or "")
                 return
-            self.execution_mgr.kill_all(KILL_REASON_PROJECT_SWITCHED)
 
+        # The previous project's jobs stop and its manager goes; an Excel pre-conversion it ran is forgotten.
+        self._retire_execution_mgr(KILL_REASON_PROJECT_SWITCHED)
+        self._clear_xlsx_preconversion()
         # The AI assistant's chat window belongs to the previous project.
         self._assistant.close_for_project()
         if self.execution_window is not None and self.execution_window.winfo_exists():
             self.execution_window.destroy()
         self.execution_window = None
-        if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.destroy()
-        self._result_viewer = None
-        self.execution_mgr = None
-        self.output_action_mgr = None
+        self._close_result_viewer()
+        self._close_calibrate_dialog()
 
         self.current_project = name
 
@@ -508,9 +560,7 @@ class ProjectMixin:
             pass
 
         # Clear xlsx pre-conversion state
-        self._xlsx_converting_sources.clear()
-        self._xlsx_conversion_queue.clear()
-        self._xlsx_pending_scenarios.clear()
+        self._clear_xlsx_preconversion()
 
         # Close execution window if open
         try:
@@ -523,11 +573,9 @@ class ProjectMixin:
 
         # Close result viewer if open
         try:
-            if self._result_viewer is not None and self._result_viewer.winfo_exists():
-                self._result_viewer.destroy()
+            self._close_result_viewer()
         except Exception:
-            pass
-        self._result_viewer = None
+            logger.exception("Error closing the result viewer")
 
         # Save all current settings
         if self.current_project:

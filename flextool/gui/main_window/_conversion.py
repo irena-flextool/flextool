@@ -398,9 +398,9 @@ class ConversionMixin:
                     _shutil.rmtree(tmp_dir, ignore_errors=True)
                 except Exception:
                     pass
-
-            mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._refresh_input_sources)
+                # Every way out of a step ends the job (a failed step returns above).
+                mgr.finish_job(job.job_id, success)
+                self.post_to_main(self._refresh_input_sources)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
@@ -769,6 +769,10 @@ class ConversionMixin:
         if self.execution_window is not None:
             self.execution_window.select_job(job.job_id)
 
+        # The worker keeps the manager it started with: "Stop and switch" drops the window's, and its late
+        # completion is then ignored (_xlsx_one_source_finished).
+        mgr = self.execution_mgr
+
         def _worker() -> None:
             success = False
             try:
@@ -777,38 +781,42 @@ class ConversionMixin:
                     cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1, cwd=str(flextool_root), env=env,
                 )
-                with self.execution_mgr._lock:
+                with mgr._lock:
                     job.process = proc
 
                 for line in proc.stdout:  # type: ignore[union-attr]
-                    self.execution_mgr.append_stdout(job.job_id, line.rstrip("\n"))
+                    mgr.append_stdout(job.job_id, line.rstrip("\n"))
 
                 proc.wait()
                 success = proc.returncode == 0
 
                 if success and migrate_db_path:
-                    self.execution_mgr.append_stdout(job.job_id, "\nMigrating database...")
+                    mgr.append_stdout(job.job_id, "\nMigrating database...")
                     try:
                         from flextool.update_flextool.db_migration import migrate_database
                         migrate_database(migrate_db_path, keep_copy=False)
-                        self.execution_mgr.append_stdout(job.job_id, "Migration completed.")
+                        mgr.append_stdout(job.job_id, "Migration completed.")
                     except Exception as exc:
-                        self.execution_mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
+                        mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
                         success = False
 
                 status = "succeeded" if success else f"failed (exit code {proc.returncode})"
-                self.execution_mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
+                mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")
             except Exception as exc:
-                self.execution_mgr.append_stdout(job.job_id, f"\nError: {exc}")
+                mgr.append_stdout(job.job_id, f"\nError: {exc}")
 
-            self.execution_mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._xlsx_one_source_finished, xlsx_path, success)
+            mgr.finish_job(job.job_id, success)
+            self.post_to_main(self._xlsx_one_source_finished, mgr, xlsx_path, success)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
 
-    def _xlsx_one_source_finished(self, xlsx_path: Path, success: bool) -> None:
-        """Called on main thread when the conversion of the xlsx source *xlsx_path* finishes."""
+    def _xlsx_one_source_finished(self, mgr, xlsx_path: Path, success: bool) -> None:
+        """Called on main thread when the conversion of the xlsx source *xlsx_path*, a job of *mgr*, finishes.
+        Ignored when *mgr* is no longer the window's (the project was switched or deleted meanwhile, which cleared
+        the pre-conversion)."""
+        if mgr is not self.execution_mgr:
+            return
         if success:
             self.execution_mgr._converted_xlsx.add(xlsx_path)
             self._xlsx_converting_sources.discard(xlsx_path)

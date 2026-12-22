@@ -478,6 +478,26 @@ a parameter of your own uses stays).
 - Stopping a calibration in the window puts the earlier calibration of the scenario back, as an interrupted
   calibration from the command line does.  Before, the stop killed the calibrator at once: the earlier calibration
   was lost and the scenario kept the stopped iteration's margins, which no solve had checked.
+- Result viewer, Dispatch mode: each scenario's plot has its own y-axis.  Before, the axis grew over every scenario
+  shown in the session, so after a large scenario a small one was a flat line at the bottom.  The legend still
+  lists the units of every scenario shown, for the same stacking order.
+- Result viewer: a plot that takes long to draw no longer replaces what the window shows by the time it is ready
+  (another mode's plot, a dispatch plot, a message).  A scenario switch keeps the dispatch nodeGroup or node shown
+  when the new scenario has it (before, the first nodeGroup), and moves to a variant the new scenario has (before,
+  "No data" while another variant of the plot had data).
+- Result viewer: a closed viewer is freed with the results it had loaded; before, every viewer opened in a session
+  stayed in memory.  The viewer saves its settings also when a project switch or delete closes it (and never into
+  a deleted project's folder), and the layout reset is no longer undone by the viewer saving its size.
+- The viewer's order of result folders keeps a folder that is not listed now (unticked in the main window, or
+  hidden while its run fails) in its place; before, it came back at the end.
+- "Stop and switch" during the conversion of an Excel input stops the conversion; before, every run in the next
+  project was refused ("Wait for the conversion to finish") until FlexTool was restarted.  A failed step of
+  "Update" of an older workbook ends its job as failed; before, the job stayed running, blocking project export and
+  asking "Stop the running jobs?" at every switch.
+- Renaming or deleting the open project is refused while its jobs run or wait (the runs write into its folder).
+  Deleting the open project clears its lists, message list and Calibrate dialog from the window; a project switch
+  closes the Calibrate dialog (which would start jobs in the earlier project) and stops the earlier project's
+  memory watchdog.
 
 ### Improvements
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping

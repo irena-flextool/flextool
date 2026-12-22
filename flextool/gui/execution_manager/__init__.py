@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import threading
 import time
+import weakref
 from datetime import datetime
 from pathlib import Path
 from typing import Callable
@@ -45,6 +46,14 @@ KILL_REASON_PROJECT_SWITCHED = "the project was switched"
 
 #: How long :meth:`ExecutionManager.cleanup` waits for the stopped jobs to finish their run records.
 CLEANUP_WAIT_S = 15.0
+
+
+def _cleanup_at_exit(ref: "weakref.ref[ExecutionManager]") -> None:
+    """At exit: :meth:`ExecutionManager.cleanup` of the manager *ref* names, while it lives.  ``atexit`` holds only
+    this weak reference, so a manager the window dropped (a project switch) is freed once its workers end."""
+    manager = ref()
+    if manager is not None:
+        manager.cleanup()
 
 
 def _wait_done(wait: threading.Event | threading.Thread) -> bool:
@@ -131,8 +140,8 @@ class ExecutionManager(_JobCommands):
         self._converted_xlsx: set[Path] = set()  # the workbook sources (their files) converted for this batch
         self._watchdog: MemoryWatchdog | None = None
 
-        # Register cleanup for when the Python process exits
-        atexit.register(self.cleanup)
+        # Register cleanup for when the Python process exits (by a weak reference: atexit does not keep it alive).
+        atexit.register(_cleanup_at_exit, weakref.ref(self))
 
     @property
     def execution_limits(self):
@@ -1047,6 +1056,14 @@ class ExecutionManager(_JobCommands):
         if pending:
             logger.warning("%d job(s) did not finish their run records within %.0f s of closing.", len(pending),
                            CLEANUP_WAIT_S)
+
+    def retire(self, reason: str) -> None:
+        """The window drops this manager (project switch or delete): every job is stopped (their run records give
+        *reason*), no new job starts and the memory watchdog stops.  A worker still finishing its run record keeps
+        the manager until it is done (and the exit waits for it); then nothing holds it."""
+        self.kill_all(reason)
+        if self._watchdog is not None:
+            self._watchdog.stop()
 
     def kill_job(self, job_id: int) -> None:
         """Kill a specific running job (recorded as "stopped from the FlexTool window")."""

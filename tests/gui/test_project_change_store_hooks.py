@@ -234,6 +234,12 @@ class FakeMain:
     def _switch_project(self, name: str) -> None:
         self.switched.append(name)
 
+    def _project_jobs_running(self, _name: str) -> bool:
+        return False
+
+    def _before_project_change(self, name: str) -> bool:
+        return self._assistant.before_project_change(name)
+
 
 class StuckWorker:
     """A closed chat's worker still in a tool call of *project_path*."""

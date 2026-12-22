@@ -20,6 +20,9 @@ from flextool.gui.project_utils import (
 logger = logging.getLogger(__name__)
 
 _DOCS_SHARING = "flextool_gui_interface.md#sharing-a-project"
+#: Why a rename or delete of the open project is refused while its jobs run or wait (also the main window's F2).
+PROJECT_JOBS_RUNNING = ("The project has running or waiting jobs, which write into its folder. Wait for them to "
+                        "finish, or stop them in the Execution window, and try again.")
 
 
 class ProjectDialog(tk.Toplevel):
@@ -36,7 +39,8 @@ class ProjectDialog(tk.Toplevel):
 
     *before_project_change(name)* is asked before a project is renamed or
     deleted (the AI assistant closes its chat window of that project and lets
-    its workers finish); ``False`` refuses the change.
+    its workers finish); ``False`` refuses the change.  Rename and delete are
+    refused while *jobs_running(name)* is true.
 
     **Export…** writes the selected project to a ``.flextool.zip`` package
     (refused while *jobs_running(name)* is true); **Import…** unpacks one as a
@@ -190,6 +194,14 @@ class ProjectDialog(tk.Toplevel):
             return None
         return self._project_listbox.get(sel[0])
 
+    def _jobs_refuse(self, name: str) -> bool:
+        """Whether project *name* has running or waiting jobs, which a rename or delete would pull the folder from
+        under; the refusal is said."""
+        if self._jobs_running is None or not self._jobs_running(name):
+            return False
+        message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
+        return True
+
     def _project_change_allowed(self, name: str) -> bool:
         """Ask the AI assistant whether *name* may be renamed or deleted now; a refusal is said."""
         if self._before_project_change is None or self._before_project_change(name):
@@ -289,6 +301,8 @@ class ProjectDialog(tk.Toplevel):
         name = self._selected_project()
         if name is None:
             return
+        if self._jobs_refuse(name):
+            return
         if not self._confirm_delete(name):
             return
         if not self._project_change_allowed(name):
@@ -333,6 +347,8 @@ class ProjectDialog(tk.Toplevel):
             return
         index = sel[0]
         old_name = self._project_listbox.get(index)
+        if self._jobs_refuse(old_name):
+            return
 
         # Cancel any previous rename entry
         self._cancel_inline_rename()
