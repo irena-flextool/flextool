@@ -1,12 +1,28 @@
+"""Reading and writing the GUI's settings files: ``<project>/settings.yaml`` (:class:`ProjectSettings`) and
+``projects/projects.yaml`` (:class:`GlobalSettings`).
+
+A save writes through a temp file and ``os.replace`` (:func:`flextool._atomic_write.write_text_atomic`) under
+:data:`SETTINGS_LOCK`, which every thread that saves (the Tk thread, a job's worker) shares, so two saves never
+interleave and the later snapshot is the one on disk; a save that would write the bytes the file already holds
+leaves the file untouched.  A file that cannot be read as a mapping is kept as ``<name>.damaged-<date-time>``
+before the settings fall back to their defaults, and the caller is told (*on_unreadable*), so the next save never
+silently replaces the only copy of the user's settings; a file that cannot be read at all (or copied) is not saved
+over until a later load reads it.
+"""
 from __future__ import annotations
 
+import logging
+import shutil
+import threading
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
 import yaml
 
 from flextool import project_paths
+from flextool._atomic_write import retry_sharing, write_text_atomic
 from flextool.scenario_key import path_keyed_numbers, path_keyed_sources
 from flextool.gui.data_models import (
     DEFAULT_FONT_SIZE_PT,
@@ -21,6 +37,20 @@ from flextool.gui.data_models import (
 )
 
 GLOBAL_SETTINGS_FILENAME = "projects.yaml"
+
+logger = logging.getLogger(__name__)
+
+#: Held around every save of a settings file, and by a thread that changes a settings object another thread saves
+#: (the execution manager's scenario history) for its change and save.  Reentrant: a holder may save.
+SETTINGS_LOCK = threading.RLock()
+
+#: The settings files that could not be read and of which no copy could be kept: never saved over, until a load
+#: reads them again (:func:`_load_mapping`, :func:`_save_mapping`).
+_NOT_SAVED: set[Path] = set()
+
+#: ``on_unreadable(reason, kept_copy)``: the file could not be read; *kept_copy* is the copy kept of it (``None``
+#: when the file itself could not be read, so no copy could be made).
+OnUnreadable = Callable[[str, "Path | None"], None]
 
 # Values the Solver options dialog can store; ``None`` (not in the tuples) is the dialog's "Default" entry.
 PRESOLVE_CHOICES = ("on", "off", "choose")
@@ -87,26 +117,91 @@ def solver_defaults_message(project_name: str) -> tuple[str, ...]:
     return (parts[0], *parts[2:])
 
 
+def _kept_copy(path: Path, raw: bytes) -> Path:
+    """A copy of the unreadable *path* (bytes *raw*): an earlier ``<name>.damaged-*`` copy with the same bytes, else
+    a new ``<name>.damaged-<YYYYmmdd-HHMMSS>``."""
+    for earlier in sorted(path.parent.glob(f"{path.name}.damaged-*")):
+        try:
+            if earlier.read_bytes() == raw:
+                return earlier
+        except OSError:
+            continue
+    copy = path.with_name(f"{path.name}.damaged-{datetime.now():%Y%m%d-%H%M%S}")
+    shutil.copy2(path, copy)
+    return copy
+
+
+def _load_mapping(path: Path, on_unreadable: OnUnreadable | None) -> dict | None:
+    """The mapping in the YAML file *path*; ``None`` when it does not exist or cannot be read as a mapping.
+
+    An unreadable file is logged, kept as a copy (:func:`_kept_copy`) and reported to *on_unreadable*.  A file
+    another program holds open for a moment (Windows) is read again after the sharing waits first.
+    """
+    try:
+        raw = retry_sharing(path.read_bytes)
+    except FileNotFoundError:
+        _NOT_SAVED.discard(path)
+        return None
+    except OSError as exc:
+        reason = f"it could not be opened ({exc.strerror or exc})"
+        logger.error("%s: %s.  The defaults are used, and the file is not saved over.", path, reason)
+        _NOT_SAVED.add(path)
+        if on_unreadable is not None:
+            on_unreadable(reason, None)
+        return None
+    _NOT_SAVED.discard(path)
+    try:
+        data = yaml.safe_load(raw.decode("utf-8"))
+        reason = "" if isinstance(data, dict) else "it does not hold a mapping of settings"
+    except UnicodeDecodeError as exc:
+        reason = f"it is not UTF-8 text ({exc.reason})"
+    except yaml.YAMLError as exc:
+        reason = f"it is not valid YAML ({' '.join(str(exc).split())})"
+    if not reason:
+        return data
+    try:
+        copy = _kept_copy(path, raw)
+    except OSError as exc:
+        logger.error("%s cannot be read (%s), and no copy of it could be kept (%s): it is not saved over.",
+                     path, reason, exc)
+        _NOT_SAVED.add(path)
+        copy = None
+    else:
+        logger.warning("%s cannot be read: %s.  The defaults are used; the file was kept as %s.",
+                       path, reason, copy.name)
+    if on_unreadable is not None:
+        on_unreadable(reason, copy)
+    return None
+
+
+def _save_mapping(path: Path, data: dict) -> None:
+    """Write *data* as YAML to *path* (under :data:`SETTINGS_LOCK`, atomically), unless the file holds that text or
+    is one that could not be read (:data:`_NOT_SAVED`)."""
+    if path in _NOT_SAVED:
+        logger.warning("%s is not saved: it could not be read when it was loaded.", path)
+        return
+    text = yaml.dump(data, default_flow_style=False, sort_keys=False)
+    try:
+        if path.read_text(encoding="utf-8") == text:
+            return
+    except (OSError, UnicodeDecodeError):
+        pass
+    write_text_atomic(path, text)
+
+
 def load_project_settings(
     project_path: Path, *, on_solver_defaults_reset: Callable[[], None] | None = None,
+    on_unreadable: OnUnreadable | None = None,
 ) -> ProjectSettings:
     """Load project settings from settings.yaml in the project directory.
 
-    Returns defaults if the file does not exist or cannot be parsed.  When the file holds the solver settings
+    Returns defaults if the file does not exist or cannot be read; a file that cannot be read is kept as a copy
+    and reported to *on_unreadable* (:func:`_load_mapping`).  When the file holds the solver settings
     of an earlier GUI and the update changes how its runs solve, *on_solver_defaults_reset* is called (the
     caller prints :func:`solver_defaults_notice`, lists the message and saves, which records the update).
     """
-    settings_file = project_paths.settings_file(project_path)
-    if not settings_file.exists():
-        return ProjectSettings()
-
-    try:
-        with open(settings_file, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-    except (yaml.YAMLError, OSError):
-        return ProjectSettings()
-
-    if not isinstance(data, dict):
+    data = _load_mapping(project_paths.settings_file(project_path), on_unreadable)
+    if data is None:
         return ProjectSettings()
 
     settings = ProjectSettings()
@@ -352,31 +447,19 @@ def load_project_settings(
 
 
 def save_project_settings(project_path: Path, settings: ProjectSettings) -> None:
-    """Save project settings to settings.yaml in the project directory."""
-    settings_file = project_paths.settings_file(project_path)
-    project_path.mkdir(parents=True, exist_ok=True)
-
-    data = asdict(settings)
-    with open(settings_file, "w", encoding="utf-8") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+    """Save project settings to settings.yaml in the project directory (:func:`_save_mapping`)."""
+    with SETTINGS_LOCK:
+        _save_mapping(project_paths.settings_file(project_path), asdict(settings))
 
 
 def load_global_settings(projects_dir: Path) -> GlobalSettings:
     """Load global settings from projects/projects.yaml.
 
-    Returns defaults if the file does not exist or cannot be parsed.
+    Returns defaults if the file does not exist or cannot be read; a file that cannot be read is logged and kept
+    as a copy (:func:`_load_mapping`).
     """
-    settings_file = projects_dir / GLOBAL_SETTINGS_FILENAME
-    if not settings_file.exists():
-        return GlobalSettings()
-
-    try:
-        with open(settings_file, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
-    except (yaml.YAMLError, OSError):
-        return GlobalSettings()
-
-    if not isinstance(data, dict):
+    data = _load_mapping(projects_dir / GLOBAL_SETTINGS_FILENAME, None)
+    if data is None:
         return GlobalSettings()
 
     theme = data.get("theme", "dark")
@@ -412,10 +495,6 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
 
 
 def save_global_settings(projects_dir: Path, settings: GlobalSettings) -> None:
-    """Save global settings to projects/projects.yaml."""
-    projects_dir.mkdir(parents=True, exist_ok=True)
-    settings_file = projects_dir / GLOBAL_SETTINGS_FILENAME
-
-    data = asdict(settings)
-    with open(settings_file, "w", encoding="utf-8") as f:
-        yaml.dump(data, f, default_flow_style=False, sort_keys=False)
+    """Save global settings to projects/projects.yaml (:func:`_save_mapping`)."""
+    with SETTINGS_LOCK:
+        _save_mapping(projects_dir / GLOBAL_SETTINGS_FILENAME, asdict(settings))

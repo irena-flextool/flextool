@@ -163,6 +163,8 @@ for _spec in (
     MessageSpec("database_upgraded", "database", dismissable=True, attention=False, docs=_GUI_MIGRATION),
     MessageSpec("solver_defaults_updated", "project", dismissable=True, attention=False,
                 docs="flextool_gui_interface.md#solver-options-on-this-computer"),
+    MessageSpec("settings_unreadable", "project", dismissable=True, attention=True,
+                docs="flextool_gui_interface.md#where-things-live-on-disk"),
     MessageSpec("update_available", "user", dismissable=True, attention=False,
                 docs="install_gui.md#updating-flextool"),
 ):

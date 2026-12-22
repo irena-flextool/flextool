@@ -20,6 +20,8 @@ its messages, texts included, from current facts at every recompute.  No Tk here
   copy that an older test build upgraded).
 - ``solver_defaults_updated``: the open project's pending event (posted when its old solver settings were
   updated); its text is the shared behaviour-change text (:func:`~flextool.gui.settings_io.solver_defaults_message`).
+- ``settings_unreadable``: the open project's pending event, posted when its ``settings.yaml`` could not be read at
+  project open (the project opened with default settings; the event's facts name the reason and the kept copy).
 - ``update_available``: the stored offered FlexTool version, for a PyPI install with the start-up update check on.
 """
 from __future__ import annotations
@@ -57,6 +59,7 @@ _LIST_DEFAULTS = MESSAGE_SPECS["list_defaults_lost"]
 _UPGRADED = MESSAGE_SPECS["database_upgraded"]
 _UNREADABLE = MESSAGE_SPECS["database_unreadable"]
 _SOLVER = MESSAGE_SPECS["solver_defaults_updated"]
+_SETTINGS_UNREADABLE = MESSAGE_SPECS["settings_unreadable"]
 _UPDATE = MESSAGE_SPECS["update_available"]
 
 _OLDER_FLEXTOOL = "An older FlexTool may not be able to run it any more."
@@ -314,6 +317,21 @@ def list_defaults_text(names: Iterable[str]) -> tuple[str, tuple[str, ...]]:
 SOLVER_DEFAULTS_TITLE = "This project's solver settings were updated"
 
 
+def settings_unreadable_text(file_name: str, reason: str, kept_copy: str | None) -> tuple[str, tuple[str, ...]]:
+    """Title and paragraphs of the ``settings_unreadable`` message: *file_name* could not be read for *reason*;
+    *kept_copy* is the name of the copy kept of it (``None``: none could be made)."""
+    kept = (f"FlexTool kept the file as {kept_copy} in the project folder. To get the settings back, close "
+            f"FlexTool, fix the copy in a text editor and put it in place of {file_name}."
+            if kept_copy else
+            "FlexTool could not make a copy of it, so it does not save this project's settings until it can read "
+            "the file: close any other program that has it open, or fix it in a text editor, and open the project "
+            "again.")
+    return "This project's settings could not be read", (
+        f"The project's {file_name} could not be read: {reason}. The project opened with default settings: "
+        "external input sources, source numbers, solver and resource settings are not those you had.",
+        kept)
+
+
 def update_text(offered: str, installed: str) -> tuple[str, tuple[str, ...]]:
     """Title and paragraphs of the ``update_available`` message (inventory L4)."""
     return "A newer FlexTool is available", (
@@ -446,6 +464,22 @@ def solver_defaults_source(project_dir: Path, project_name: str) -> MessageSourc
     return source
 
 
+def settings_unreadable_source(project_dir: Path, project_name: str) -> MessageSource:
+    """The ``settings_unreadable`` message of the open project, while its event is pending."""
+    subject = project_key(project_dir)
+
+    def source(store: MessageStore) -> list[GuiMessage]:
+        entry = store.pending("settings_unreadable").get(subject)
+        if entry is None:
+            return []
+        facts = entry.get("facts") or {}
+        title, paragraphs = settings_unreadable_text(str(facts.get("file", "settings.yaml")),
+                                                     str(facts.get("reason", "")), facts.get("kept_copy"))
+        return [GuiMessage(_SETTINGS_UNREADABLE, subject, f"Project {project_name}", title, paragraphs,
+                           instance=str(entry.get("run", "")))]
+    return source
+
+
 def update_source(*, enabled: Callable[[], bool], is_git: Callable[[], bool], installed: Callable[[], str],
                   is_newer: Callable[[str], bool]) -> MessageSource:
     """The ``update_available`` message: the stored offered version while it is newer than the installed one, the
@@ -504,6 +538,7 @@ def project_sources(main: Any, project_dir: Path, project_name: str) -> list[Mes
         unreadable_source(notes),
         upgraded_source(database_keys),
         solver_defaults_source(project_dir, project_name),
+        settings_unreadable_source(project_dir, project_name),
         update_source(enabled=lambda: update_check_enabled(getattr(main, "global_settings", None)),
                       is_git=lambda: git, installed=install_info.flextool_version_label,
                       is_newer=install_info.is_newer_than_installed),

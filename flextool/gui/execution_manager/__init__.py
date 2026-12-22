@@ -90,9 +90,6 @@ class ExecutionManager(_JobCommands):
                 thread), never this thread's.
         """
         self._lock = threading.Lock()
-        # Separate lock for settings.yaml saves so worker threads don't
-        # serialize on the manager lock during file I/O.
-        self._settings_save_lock = threading.Lock()
         self._jobs: list[ExecutionJob] = []
         self._next_id = 0
         # Seed max_workers: prefer the per-project value, fall back to the
@@ -267,11 +264,13 @@ class ExecutionManager(_JobCommands):
             runtime_s=float(runtime_s),
             last_run=datetime.now().isoformat(timespec="seconds"),
         )
-        with self._lock:
-            self.settings.scenario_resource_history[job.output_subdir] = record
-        with self._settings_save_lock:
+        from flextool.gui.settings_io import SETTINGS_LOCK, save_project_settings
+        # The settings object is the main window's too: change and save it under the lock every save takes, so a
+        # save on the Tk thread never snapshots it half changed or lands after this one with an older snapshot.
+        with SETTINGS_LOCK:
+            with self._lock:
+                self.settings.scenario_resource_history[job.output_subdir] = record
             try:
-                from flextool.gui.settings_io import save_project_settings
                 save_project_settings(self.project_path, self.settings)
             except Exception:
                 logger.warning(

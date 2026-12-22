@@ -5,6 +5,7 @@ A mixin of :class:`flextool.gui.main_window.MainWindow`.
 from __future__ import annotations
 
 import tkinter as tk
+from pathlib import Path
 from tkinter import ttk, simpledialog
 
 from flextool.gui.project_utils import get_projects_dir, list_projects, rename_project
@@ -335,8 +336,17 @@ class ProjectMixin:
             nonlocal solver_defaults_reset
             solver_defaults_reset = True
 
+        unreadable: dict[str, str | None] = {}
+
+        def _on_unreadable(reason: str, kept_copy: Path | None) -> None:
+            # Logged by the loader; listed as a message below (the project's message list does not exist yet).
+            from flextool.project_paths import settings_file
+
+            unreadable.update(file=settings_file(project_path).name, reason=reason,
+                              kept_copy=kept_copy.name if kept_copy is not None else None)
+
         self.project_settings = load_project_settings(
-            project_path, on_solver_defaults_reset=_on_solver_defaults_reset,
+            project_path, on_solver_defaults_reset=_on_solver_defaults_reset, on_unreadable=_on_unreadable,
         )
         if solver_defaults_reset:
             # Printed once: saving records the updated solver settings (their revision) in settings.yaml.  The
@@ -368,15 +378,21 @@ class ProjectMixin:
 
             self._messages.open_project(name, sources=project_sources(self, project_path, name),
                                         folder=project_path)
-            if solver_defaults_reset and self._messages.center is not None:
+            if (solver_defaults_reset or unreadable) and self._messages.center is not None:
                 from datetime import datetime
 
                 from flextool.gui.messages import project_key
 
-                self._messages.center.post_event(
-                    "solver_defaults_updated", project_key(project_path), f"Project {name}",
-                    run=datetime.now().isoformat(timespec="seconds"),
-                )
+                now = datetime.now().isoformat(timespec="seconds")
+                if solver_defaults_reset:
+                    self._messages.center.post_event(
+                        "solver_defaults_updated", project_key(project_path), f"Project {name}", run=now,
+                    )
+                if unreadable:
+                    self._messages.center.post_event(
+                        "settings_unreadable", project_key(project_path), f"Project {name}", run=now,
+                        facts=unreadable,
+                    )
 
         self._clear_all_lists()
         self._refresh_input_sources(trigger="project_open")
