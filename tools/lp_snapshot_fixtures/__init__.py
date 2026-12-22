@@ -39,6 +39,7 @@ from ._stochastic import (
     _patch_extension_stochastic,
     _patch_flowgroup_min_stochastic_path,
     _patch_rsd_flow_fix,
+    _patch_stoch_rolling_realization_solve,
     _patch_stoch_within_solve_storage,
     _patch_capacity_margin_stoch,
     _patch_chp_misc,
@@ -114,8 +115,10 @@ from ._coarse_storage import (
     _patch_lp_vu_alt,
     _patch_nested_fix_quantity_reference,
     _patch_nested_rolling_storage_uc,
+    _patch_rolling_blocks_fix_start,
     _patch_rolling_intraperiod_blocks,
     _patch_rp_downgrade_within_solve,
+    _patch_rp_stoch_dispatch,
     _patch_rp_stoch_first_period,
     _patch_rp_stoch_midhorizon,
     _patch_rsd_storage_reserve,
@@ -282,6 +285,9 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rolling_intraperiod_blocks": _patch_rolling_intraperiod_blocks,
     "rp_stoch_midhorizon": _patch_rp_stoch_midhorizon,
     "rp_stoch_first_period": _patch_rp_stoch_first_period,
+    "rp_stoch_dispatch": _patch_rp_stoch_dispatch,
+    "rolling_blocks_fix_start": _patch_rolling_blocks_fix_start,
+    "stoch_rolling_realization_solve": _patch_stoch_rolling_realization_solve,
     "rsd_storage_reserve": _patch_rsd_storage_reserve,
     "nested_rolling_storage_uc": _patch_nested_rolling_storage_uc,
     "storage_sequence_start_end": _patch_storage_sequence_start_end,
@@ -584,6 +590,9 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("flowgroup_min_stochastic_path", _F + "stoch_two_period_hedge.json"),
     ("rsd_flow_fix", _F + "rolling_separate_dispatch.json"),
     ("stoch_within_solve_storage", _F + "stochastics.json"),
+    ("rp_stoch_dispatch", _F + "lh2_three_region_rp_invest.json"),
+    ("rolling_blocks_fix_start", _T),
+    ("stoch_rolling_realization_solve", _F + "stochastics.json"),
 )
 
 FIXTURES: tuple[Fixture, ...] = (

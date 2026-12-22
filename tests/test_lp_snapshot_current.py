@@ -50,8 +50,13 @@ def _repo(tmp_path: Path) -> Path:
     return repo
 
 
+#: The fixture's input as _repo writes it (no patch).
+INPUT = {"a": 1}
+
+
 def _record(tool, repo: Path) -> dict:
-    return tool.provenance(tool.tree_state(repo), repo, *DEFINITION, "plain", engine=str(repo.resolve() / "flextool"))
+    return tool.provenance(tool.tree_state(repo), *DEFINITION, "plain", input_sha256=tool.input_hash(INPUT),
+                           engine=str(repo.resolve() / "flextool"))
 
 
 def test_provenance_records_head_and_which_changes_were_uncommitted(tmp_path: Path) -> None:
@@ -61,7 +66,7 @@ def test_provenance_records_head_and_which_changes_were_uncommitted(tmp_path: Pa
                           encoding="utf-8", check=True).stdout.strip()
     clean = _record(tool, repo)
     assert (clean["commit"], clean["dirty"], clean["dirty_lp_paths"]) == (head, False, [])
-    assert clean["fixture_json_sha256"] == tool.fixture_json_hash(repo / FIXTURE_JSON)
+    assert clean["fixture_input_sha256"] == tool.input_hash(INPUT)
 
     _write(repo, "docs/d.md", "doc edited\n")
     doc_dirty = _record(tool, repo)
@@ -90,19 +95,37 @@ def test_only_commits_to_lp_paths_make_an_entry_stale(tmp_path: Path) -> None:
     assert why.endswith(" engine change")
 
 
-def test_a_changed_fixture_json_or_definition_is_reported(tmp_path: Path) -> None:
+def test_a_changed_fixture_input_or_definition_is_reported(tmp_path: Path) -> None:
     tool = _tool()
     repo = _repo(tmp_path)
     record = _record(tool, repo)
-    # CRLF line ends hash as LF: a Windows checkout of the same JSON is not a change
-    (repo / FIXTURE_JSON).write_bytes(b'{"a": 1}\r\n')
-    assert tool.StalenessChecker(repo).warnings(record, DEFINITION) == []
-
-    _write(repo, FIXTURE_JSON, '{"a": 2}\n')
     checker = tool.StalenessChecker(repo)
-    assert checker.warnings(record, DEFINITION) == [f"fixture JSON {FIXTURE_JSON} changed since the snapshot"]
+    # The hash is of the data: key order is not a change.
+    assert tool.input_hash({"b": 2, "a": 1}) == tool.input_hash({"a": 1, "b": 2})
+    assert checker.warnings(record, DEFINITION, tool.input_hash(INPUT)) == []
+    assert checker.warnings(record, DEFINITION, tool.input_hash({"a": 2})) == [
+        f"fixture input ({FIXTURE_JSON} with patch none) changed since the snapshot"]
     assert checker.warnings(record, (FIXTURE_JSON, "other", "none"))[0].startswith("fixture definition changed")
     assert "fixture is no longer in the fixture set" in checker.warnings(record, None)
+    (repo / FIXTURE_JSON).unlink()
+    assert checker.warnings(record, DEFINITION) == [f"fixture JSON {FIXTURE_JSON} no longer exists"]
+    without = {k: v for k, v in _record(tool, repo).items() if k != "fixture_input_sha256"}
+    _write(repo, FIXTURE_JSON, '{"a": 1}\n')
+    assert checker.warnings(without, DEFINITION, tool.input_hash(INPUT)) == [
+        "no fixture input hash (taken before the tool recorded it): refresh the entry"]
+
+
+def test_a_fixture_patch_commit_marks_only_the_fixtures_whose_input_changed(tmp_path: Path) -> None:
+    """A commit under tools/lp_snapshot_fixtures is no LP-path commit: an entry whose input hash is unchanged stays
+    current, one whose patch now gives other data is reported by its hash."""
+    tool = _tool()
+    repo = _repo(tmp_path)
+    record = _record(tool, repo)
+    _commit(repo, "tools/lp_snapshot_fixtures/_family.py", "PATCH = 2\n", "a fixture patch")
+    checker = tool.StalenessChecker(repo)
+    assert checker.warnings(record, DEFINITION, tool.input_hash(INPUT)) == []
+    assert checker.warnings(record, DEFINITION, tool.input_hash({"a": 1, "patched": True})) == [
+        f"fixture input ({FIXTURE_JSON} with patch none) changed since the snapshot"]
 
 
 def test_an_unknown_commit_or_a_missing_record_is_reported(tmp_path: Path) -> None:

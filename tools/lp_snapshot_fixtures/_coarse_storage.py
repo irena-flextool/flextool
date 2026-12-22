@@ -179,8 +179,27 @@ def _patch_rp_stoch_midhorizon(data: dict) -> dict:
 
 
 def _patch_rp_stoch_first_period(data: dict) -> dict:
-    """Forecasts open at y2030 (the first period): rp_inter_period_fan_start ties lh2_B's chain starts."""
+    """Forecasts open at y2030 (the first period).  Every forecast starts lh2_B's chain from fix_start
+    (rp_inter_period_start_fix), so no chain start is tied across them (``rp_stoch_free_start`` has the fan-start
+    tie); an investment solve ties no operation either."""
     return _rp_stoch(data, "rp_stoch_first_period", "y2030", "t0001")
+
+
+def _patch_rp_stoch_dispatch(data: dict) -> dict:
+    """rp_stoch_first_period as a dispatch solve (``lh2_rp_dispatch``: the invest solve's settings without its invest
+    periods) with the lh2 chains starting free: a solve that invests ties no operation, this one ties the forecasts
+    over its committed window, so lh2_B's representative block starts are tied across the forecasts
+    (non_anticipativity_rp_block_start)."""
+    new = "lh2_rp_dispatch"
+    data = _rp_stoch(data, "rp_stoch_dispatch_fan", "y2030", "t0001")
+    copied = [r for r in data["parameter_values"] if r[0] == "solve" and r[1] == _RP_SOLVE
+              and r[2] not in ("invest_periods", "realized_invest_periods")]
+    data = _overlay(data, name="rp_stoch_dispatch", base="rp_stoch_dispatch_fan", entities=[["solve", new]],
+                    values=[["model", "flexTool", "solves", {"type": "array", "value_type": "str", "data": [new]}]]
+                    + [["storage", n, "storage_start_end_method", "fix_nothing"] for n in _RP_METHODS_MIX])
+    # The packed values of the invest solve, under the new solve and in the override alternative.
+    data["parameter_values"] += [["solve", new, r[2], r[3], "rp_stoch_dispatch"] for r in copied]
+    return data
 
 
 def _patch_rsd_storage_reserve(data: dict) -> dict:
@@ -307,6 +326,18 @@ def _patch_rolling_intraperiod_blocks(data: dict) -> dict:
                              {"type": "array", "value_type": "str", "data": ["p2020", "p2025"]}],
                             ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 96.0],
                             ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 48.0]])
+
+
+def _patch_rolling_blocks_fix_start(data: dict) -> dict:
+    """rolling_intraperiod_blocks with horizon 48 h, jump 24 h and the battery's horizon method free: roll 0 begins
+    p2020 at its first step and holds it in part, so its blocks chain forward from fix_start and its horizon end is
+    anchored at the fix_start share of the capacity (storage_state_roll_anchor_share); the later rolls continue from
+    the carry."""
+    data = _patch_rolling_intraperiod_blocks(data)
+    return _overlay(data, name="rolling_blocks_fix_start", base="rolling_intraperiod_blocks", values=[
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 48.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 24.0],
+        ["storage", "battery", "storage_solve_horizon_method", "free"]])
 
 
 def _patch_coarse_stoch(data: dict) -> dict:

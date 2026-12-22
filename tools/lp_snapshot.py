@@ -146,8 +146,9 @@ How it works
   fixtures (or ``--fixtures``) and first prints ``STALE BASE`` per entry that
   may not be the LP of HEAD: a commit since its stored commit touched an LP
   path (``lp_snapshot_current.LP_PATHS``), its tree had uncommitted LP-path
-  changes, its fixture JSON or definition changed, or a library version
-  differs.  A difference in a stale fixture may come from those commits, not
+  changes, its fixture input (the JSON with its patch applied, compared by
+  hash, so a patch commit marks only the fixtures it changed) or definition
+  changed, or a library version differs.  A difference in a stale fixture may come from those commits, not
   from the change at hand; the warnings do not change the exit code.
   ``current`` shows the corpus state.  Logic in ``tools/lp_snapshot_current.py``.
 * ``coverage`` takes every equation family the ``EQ.`` headers declare
@@ -264,6 +265,18 @@ def _safe(name: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.+-]", "_", name)
 
 
+def fixture_input(fx: Fixture) -> dict:
+    """``fx``'s input: its fixture JSON with its patch applied."""
+    return PATCHES[fx.patch](json.loads((REPO / fx.json).read_text(encoding="utf-8")))
+
+
+def fixture_input_hash(fx: Fixture) -> str | None:
+    """``lp_snapshot_current.input_hash`` of ``fx``'s input; None when its JSON no longer exists."""
+    if not (REPO / fx.json).is_file():
+        return None
+    return current_corpus.input_hash(fixture_input(fx))
+
+
 def _build_fixture_db(fx: Fixture, tmp_path: Path, stem: str) -> tuple[str, Path]:
     """Build ``fx``'s Spine DB (JSON + patch, then migrated) as
     ``tmp_path/<stem>.sqlite``; return its URL and file path."""
@@ -274,8 +287,7 @@ def _build_fixture_db(fx: Fixture, tmp_path: Path, stem: str) -> tuple[str, Path
         initialize_database,
     )
 
-    data = json.loads((REPO / fx.json).read_text())
-    data = PATCHES[fx.patch](data)
+    data = fixture_input(fx)
     src_json = tmp_path / f"{stem}.json"
     src_json.write_text(json.dumps(data))
     db_path = tmp_path / f"{stem}.sqlite"
@@ -632,8 +644,8 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
             elif state is not None:
                 fx = by_name[name]
                 current_corpus.write_provenance(
-                    out_root / name, current_corpus.provenance(state, REPO, fx.json, fx.scenario, fx.patch, run_mode,
-                                              engine=engine))
+                    out_root / name, current_corpus.provenance(state, fx.json, fx.scenario, fx.patch, run_mode,
+                                                               input_sha256=fixture_input_hash(fx), engine=engine))
                 if args.update_current:
                     current_corpus.install(out_root / name, current)
     total = sum(1 for _ in out_root.glob("*/*.mps"))
@@ -899,6 +911,14 @@ def renamed_model(m: MpsModel, renames: dict[str, str], dropped: set[tuple[str, 
         {rn(r): v for r, v in m.ranges.items()}, {rn(c): v for c, v in m.bounds.items() if c in keep})
 
 
+def _definition(fx: Fixture | None) -> tuple[tuple[str, str, str] | None, str | None]:
+    """``(definition, input hash)`` of a fixture of today's set for ``StalenessChecker.warnings`` (``(None, None)``:
+    not in the set)."""
+    if fx is None:
+        return None, None
+    return (fx.json, fx.scenario, fx.patch), fixture_input_hash(fx)
+
+
 def _print_staleness(current: Path, names: list[str]) -> None:
     """One line per corpus entry of *names* that may not be the LP of HEAD, with the reasons."""
     checker = current_corpus.StalenessChecker(REPO)
@@ -909,7 +929,7 @@ def _print_staleness(current: Path, names: list[str]) -> None:
             continue
         fx = by_name.get(name)
         why = checker.warnings(current_corpus.read_provenance(current / name),
-                               None if fx is None else (fx.json, fx.scenario, fx.patch))
+                               *_definition(fx))
         if why:
             n_stale += 1
             print(f"STALE BASE {name}: " + " | ".join(why))
@@ -1150,7 +1170,7 @@ def cmd_current(args: argparse.Namespace) -> int:
     for name in names:
         record = current_corpus.read_provenance(current / name)
         fx = by_name.get(name)
-        why = checker.warnings(record, None if fx is None else (fx.json, fx.scenario, fx.patch))
+        why = checker.warnings(record, *_definition(fx))
         commit = record["commit"][:12] if record else "?"
         commits[commit] += 1
         n_stale += bool(why)

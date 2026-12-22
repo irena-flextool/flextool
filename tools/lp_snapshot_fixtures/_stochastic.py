@@ -433,3 +433,31 @@ def _patch_stoch_within_solve_storage(data: dict) -> dict:
     return _overlay(data, name="stoch_within_solve_storage", base="2_day_stochastic_dispatch", values=[
         ["storage", "hydro_reservoir", "storage_binding_method", "bind_within_solve"],
         ["storage", "hydro_reservoir", "storage_start_end_method", "fix_nothing"]])
+
+
+def _patch_stoch_rolling_realization_solve(data: dict) -> dict:
+    """1_week_rolling_wind with a forecasts-only fan (the ``realized`` branch dropped; the wind profile plain, as a
+    forecasts-only fan has no series of its own) and the author-declared realization solve ``rlz`` after it (rolling,
+    the same horizon and jump, realizes period1): each roll commits its 24-h jump inside the fan, so the forecasts are
+    tied over the jump only and hydro_reservoir's level is tied at the first tied step
+    (non_anticipativity_storage_state_first, the tied steps fewer than the horizon's)."""
+    data = _overlay(data, name="stoch_rolling_realization_solve", base="1_week_rolling_wind",
+                    entities=[["solve", "rlz"]],
+                    values=[["model", "flextool", "solves",
+                             {"type": "array", "value_type": "str", "data": ["1week_rolling", "rlz"]}],
+                            ["solve", "rlz", "solve_mode", "rolling_window"],
+                            ["solve", "rlz", "rolling_solve_horizon", 96.0],
+                            ["solve", "rlz", "rolling_solve_jump", 24.0],
+                            ["solve", "rlz", "period_timeset", _pmap({"period1": "1week"})],
+                            ["solve", "rlz", "realized_periods",
+                             {"type": "array", "value_type": "str", "data": ["period1"]}],
+                            ["profile", "wind", "profile", 0.3]])
+    for r in list(data["parameter_values"]):
+        if r[:3] == ["solve", "1week_rolling", "stochastic_branches"]:
+            fan = json.loads(base64.b64decode(r[3][0]).decode())
+            for _period, branches in fan["data"]:
+                branches["data"] = [[b, m] for b, m in branches["data"] if b != "realized"]
+            data["parameter_values"].append(
+                ["solve", "1week_rolling", "stochastic_branches",
+                 [base64.b64encode(json.dumps(fan).encode()).decode(), r[3][1]], "stoch_rolling_realization_solve"])
+    return data
