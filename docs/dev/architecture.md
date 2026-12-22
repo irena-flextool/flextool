@@ -645,7 +645,9 @@ main_window/                     MainWindow (tkinter.Tk root): __init__ builds t
                                  _source_actions, _conversion, _scenario_lists, _execution, _outputs);
                                  _helpers holds the shared constants.
 project_utils.py                 Create / list / rename projects.
-settings_io.py                   Load / save GlobalSettings + ProjectSettings.
+settings_io.py                   Load / save GlobalSettings + ProjectSettings: atomic writes under one
+                                 SETTINGS_LOCK (every thread that saves takes it); an unreadable file is
+                                 kept as <name>.damaged-<time> and reported (on_unreadable).
 data_models.py                   Settings + ScenarioInfo dataclasses.
 input_sources.py                 InputSourceManager (file selection).
 scenario_lists.py                Available / executed scenario managers.
@@ -673,8 +675,9 @@ hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_pa
 dialogs/                         Add / project / plot / file-picker dialogs.
 dialogs/_modal_base.py           ModalBase + ModalGrab: the shared modal base (deferred grab, shield).
 dialogs/message_box.py           The one FlexTool box: tell / ask / name_list (no native messagebox).
-dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml); _discovery
-                                 (mixin) seeds entities on open; _color_picker the colour dialog.
+dialogs/plot_settings_picker/    PlotSettingsPicker (colours and order of plot_settings.yaml; written only
+                                 after an edit); _discovery (mixin) seeds entities on open, on a worker
+                                 thread, from the mapping files; _color_picker the colour dialog.
 dialogs/message_list_window.py   Non-modal message list window + MessageListController (indicator, auto-show).
 messages.py                      Tk-free message list core: specs, per-user store, MessageCenter.
 message_sources.py               The list's sources (W-0490, upgraded, unreadable, solver settings, update).

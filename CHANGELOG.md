@@ -423,8 +423,23 @@ a parameter of your own uses stays).
   were drawn whatever it said), Debug adds the per-node dispatch plots, the comparison data the Result viewer reads
   is refreshed, and the workbook goes to the project folder, where Open and the ✓ look (before, to
   `output_plot_comparisons/`, so it was never opened).
+- The GUI's settings files are written whole through a temporary file, one save at a time.  Before, a run that
+  ended while you changed a setting could leave a `settings.yaml` that read as empty, and a `settings.yaml` with one
+  typo opened as default settings without a word: the next save made the loss permanent (external input sources
+  gone, sources renumbered, solver and memory settings reset).  Now an unreadable `settings.yaml` or `projects.yaml`
+  is kept as `<name>.damaged-<date>-<time>` before the defaults are used, and the project's message list says so; a
+  file FlexTool cannot open at all is not saved over.  A save that changes nothing leaves the file as it is.
+- The colours window (*Colors, order...*) writes `plot_settings.yaml` only after an edit: Close, Escape or the window
+  X without one leave the file as it was, its comments included (an edit still writes it without comments).  A file
+  with a YAML error opens a window that says why and offers Close only; before, Close replaced it with the default
+  colours, your own colours and order gone.
 
 ### Improvements
+- The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping
+  files on a background thread, and the result values are read only to order names the file does not list yet, from
+  as few folders as hold them (on a project of 67 runs of one model the window took 26 s to open, the names now
+  arrive in 1.5 s).  The colour swatches are drawn once per colour, so an undo on a model with thousands of entities
+  no longer redraws them (0.95 s → 0.02 s with 2 000 entities).
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
   solve does: no fee in that period (the side keeps its sense), so a fee can start in a later period.
 - Reading the input database before a run is faster on models with long time series (on a model with 200
