@@ -309,13 +309,10 @@ def _migrate_v36(db) -> None:
                     parameter_definition_name=pname,
                     alternative_name=pv["alternative_name"],
                     value=value, type=vtype)
-    try:
-        _commit_step(db,
-            "Backfilled max_capacity_coefficient and "
-            "min_capacity_coefficient from flow_coefficient for "
-            "entities where flow_coefficient != 1.0")
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "Backfilled max_capacity_coefficient and "
+        "min_capacity_coefficient from flow_coefficient for "
+        "entities where flow_coefficient != 1.0")
 
 
 def _v36_one_overrides(scenarios: dict[str, list[str]], coefs: dict[str, float], alternative: str) -> bool:
@@ -361,13 +358,10 @@ def _migrate_v37(db) -> None:
             "parameter_value",
             id=pv["id"],
             value=new_val, type=new_type)
-    try:
-        _commit_step(db,
-            "Flipped unit__outputNode.flow_coefficient values "
-            "to 1/x to match the new multiplicative semantics "
-            "on the sink side of the balance")
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "Flipped unit__outputNode.flow_coefficient values "
+        "to 1/x to match the new multiplicative semantics "
+        "on the sink side of the balance")
 
 
 def _v38_node_type_plan(balance: dict[str, bool], storage: dict[str, bool], current: dict[str, object],
@@ -565,14 +559,11 @@ def _migrate_v38(db) -> None:
         else:
             _already_applied(38, f"value list {vl_name} is removed")
 
-    try:
-        _commit_step(db,
-            "v38: consolidated has_balance, has_storage and "
-            "node_type ('balance_within_period') into a single "
-            "node_type parameter with four values"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v38: consolidated has_balance, has_storage and "
+        "node_type ('balance_within_period') into a single "
+        "node_type parameter with four values"
+    )
 
 
 def _migrate_v39(db) -> None:
@@ -599,13 +590,10 @@ def _migrate_v39(db) -> None:
             "issues (default 1,000,000)."
         ),
     )
-    try:
-        _commit_step(db,
-            "v39: added model.max_flow_for_unconstrained_variables "
-            "(replaces hard-coded 1e6 in flextool.mod)"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v39: added model.max_flow_for_unconstrained_variables "
+        "(replaces hard-coded 1e6 in flextool.mod)"
+    )
 
 
 def _migrate_v40(db) -> None:
@@ -695,16 +683,13 @@ def _migrate_v40(db) -> None:
         name="increase_reserve_ratio",
         parameter_type_list=("float",),
     )
-    try:
-        _commit_step(db,
-            "v40: added commodity.price_method, commodity.unitsize, "
-            "commodity.price_ladder_cumulative and "
-            "commodity.price_ladder_annual (no LP behaviour yet); "
-            "corrected reserve__upDown__unit__node."
-            "increase_reserve_ratio parameter_type_list str -> float"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v40: added commodity.price_method, commodity.unitsize, "
+        "commodity.price_ladder_cumulative and "
+        "commodity.price_ladder_annual (no LP behaviour yet); "
+        "corrected reserve__upDown__unit__node."
+        "increase_reserve_ratio parameter_type_list str -> float"
+    )
 
 
 def _migrate_v41(db) -> None:
@@ -776,12 +761,9 @@ def _migrate_v41(db) -> None:
             "v41: removed node.storate_state_end",
         )
 
-    try:
-        _commit_step(db,
-            "v41: fix storate_state_end typo -> storage_state_end"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v41: fix storate_state_end typo -> storage_state_end"
+    )
 
 
 def _migrate_v42(db) -> None:
@@ -960,22 +942,16 @@ def _migrate_v42(db) -> None:
     for vl_name in ("output_node_flows", "output_results"):
         vls = list(db.find_parameter_value_lists(name=vl_name))
         if vls:
-            try:
-                db.remove_items("parameter_value_list", vls[0]["id"])
-            except SpineDBAPIError:
-                pass
+            db.remove_items("parameter_value_list", vls[0]["id"])
 
-    try:
-        _commit_step(db,
-            "v42: renamed output_node_flows -> "
-            "output_nodeGroup_dispatch, output_aggregate_flows "
-            "-> flow_aggregator; split output_results into "
-            "output_nodeGroup_indicators + "
-            "output_flowGroup_indicators based on group "
-            "memberships"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v42: renamed output_node_flows -> "
+        "output_nodeGroup_dispatch, output_aggregate_flows "
+        "-> flow_aggregator; split output_results into "
+        "output_nodeGroup_indicators + "
+        "output_flowGroup_indicators based on group "
+        "memberships"
+    )
 
 
 def _migrate_v43(db) -> None:
@@ -1005,17 +981,14 @@ def _migrate_v43(db) -> None:
             "flow_aggregator",
         ):
             _upsert_definition(db, 43, "group", param_name, parameter_group_name="Outputs")
-    try:
-        _commit_step(db,
-            "v43: added 'Outputs' parameter_group and tagged "
-            "the four group-level output parameters "
-            "(output_nodeGroup_dispatch, "
-            "output_nodeGroup_indicators, "
-            "output_flowGroup_indicators, flow_aggregator) "
-            "with it"
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v43: added 'Outputs' parameter_group and tagged "
+        "the four group-level output parameters "
+        "(output_nodeGroup_dispatch, "
+        "output_nodeGroup_indicators, "
+        "output_flowGroup_indicators, flow_aggregator) "
+        "with it"
+    )
 
 
 def _float_values(db, entity_class_name: str, names) -> dict:

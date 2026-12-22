@@ -322,27 +322,18 @@ def remove_parameters_manual(db,obj_param_names):
         if param is not None:
             id_list.append(param.id)
 
-    try:
-        _remove_items_bounded(db, 'parameter_definition', id_list, "Removed parameters")
-        _commit_step(db,"Removed parameters")
-    except SpineDBAPIError:
-        print("This removal has been done before, continuing")
+    _remove_items_bounded(db, 'parameter_definition', id_list, "Removed parameters")
+    _commit_step(db,"Removed parameters")
     return 0
 
 def add_parameters_manual(db,new_parameters):
     (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, new_parameters))
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 def add_relationships_manual(db, new_relationships):
     (num,log) = import_data(db, relationship_parameters = _installed_definition_rows(db, new_relationships))
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 def _list_members(db, names) -> dict:
@@ -406,10 +397,7 @@ def _import_value_lists_checked(db, lists):
 
 def add_value_list_manual(db, new_value_lists):
     _import_value_lists_checked(db, new_value_lists)
-    try:
-        _commit_step(db,"Added new parameter value lists")
-    except SpineDBAPIError:
-        print("These value lists have been added before, continuing")
+    _commit_step(db,"Added new parameter value lists")
     return 0
 
 def add_new_parameters(db, filepath):
@@ -425,10 +413,7 @@ def add_new_parameters(db, filepath):
     #With objective parameters, no duplicates are created. These will replace the old ones or create new. There will always be imports.
     (num,log) = import_data(db, object_parameters = _installed_definition_rows(db, template["object_parameters"]))
 
-    try:
-        _commit_step(db,"Added new parameters")
-    except SpineDBAPIError:
-        print("These parameters have been added before, continuing") 
+    _commit_step(db,"Added new parameters")
     return 0
 
 

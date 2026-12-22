@@ -1,7 +1,9 @@
 """Data version 56, first part: default fixes, ``*_coefficient`` renames, removed output flags and the folds into ``solver_arguments``."""
 from spinedb_api import from_database, Map, SpineDBAPIError, to_database
+from spinedb_api.exception import ParameterValueFormatError
 
 from flextool.update_flextool.db_migration.common import (
+    FlexToolMigrationError,
     _commit_step,
     plan_scenario_writes,
     remove_parameters_manual,
@@ -743,8 +745,11 @@ def _migrate_v56_retype_solver_arguments_to_1d_map(db) -> None:
     for pv in existing:
         try:
             raw_value = from_database(pv["value"], pv["type"])
-        except Exception:  # pragma: no cover — best-effort
-            raw_value = None
+        except ParameterValueFormatError as exc:
+            raise FlexToolMigrationError(
+                f"solve.solver_arguments of {'/'.join(pv['entity_byname'])} in alternative "
+                f"'{pv['alternative_name']}' cannot be read ({exc}), so it cannot be converted to the map of "
+                "solver options. Delete or retype the value in the database before migrating it.") from exc
         if raw_value is None:
             continue
         # Already a Map?  Idempotent path — leave alone.
@@ -958,10 +963,7 @@ def _migrate_v56_remove_highs_method(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_method parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.highs_method parameter_value_list")
 
 
 def _migrate_v56_remove_highs_parallel(db) -> None:
@@ -980,10 +982,7 @@ def _migrate_v56_remove_highs_parallel(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_parallel parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.highs_parallel parameter_value_list")
 
 
 def _migrate_v56_remove_highs_presolve(db) -> None:
@@ -1002,10 +1001,7 @@ def _migrate_v56_remove_highs_presolve(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.highs_presolve parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.highs_presolve parameter_value_list")
 
 
 def _migrate_v56_remove_solver_threads(db) -> None:
@@ -1082,10 +1078,7 @@ def _migrate_v56_remove_solver_io_api(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.solver_io_apis parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.solver_io_apis parameter_value_list")
 
 
 def _migrate_v56_remove_solver_time_limit(db) -> None:
@@ -1143,7 +1136,4 @@ def _migrate_v56_remove_solver_log_level(db) -> None:
         vl = None
     if vl:
         db.remove_items("parameter_value_list", vl["id"])
-        try:
-            _commit_step(db, "v56 removed solve.solver_log_levels parameter_value_list")
-        except SpineDBAPIError:
-            pass
+        _commit_step(db, "v56 removed solve.solver_log_levels parameter_value_list")

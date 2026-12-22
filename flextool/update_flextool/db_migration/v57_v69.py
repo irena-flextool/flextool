@@ -208,7 +208,7 @@ def _migrate_v60_solve_decomposition(db) -> None:
     # Attach all four to the solve_advanced parameter_group when it
     # exists (v44+) — same heading as other experimental opt-in solve
     # controls.
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         for _pname in (
             "decomposition",
             "lagrangian_alpha",
@@ -222,14 +222,11 @@ def _migrate_v60_solve_decomposition(db) -> None:
                 parameter_group_name="solve_advanced",
             )
 
-    try:
-        _commit_step(db,
-            "v60: added solve.decomposition (decomposition_schemes value "
-            "list) + solve.lagrangian_alpha/max_iter/tolerance for "
-            "per-solve Lagrangian decomposition."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v60: added solve.decomposition (decomposition_schemes value "
+        "list) + solve.lagrangian_alpha/max_iter/tolerance for "
+        "per-solve Lagrangian decomposition."
+    )
 
 
 def _migrate_v62_benders_rename(db) -> None:
@@ -334,13 +331,10 @@ def _migrate_v62_benders_rename(db) -> None:
             break
     _attach_list_defaults(db, pending)
 
-    try:
-        _commit_step(db,
-            "v62: renamed decomposition value lagrangian -> benders and "
-            "group method lagrangian_region -> benders_regional."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v62: renamed decomposition value lagrangian -> benders and "
+        "group method lagrangian_region -> benders_regional."
+    )
 
     # --- 3. Drop the three subgradient knobs ------------------------------
     # remove_parameters_manual commits internally (cascades the values).
@@ -350,10 +344,7 @@ def _migrate_v62_benders_rename(db) -> None:
         ["solve", "lagrangian_tolerance"],
     ])
 
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     # --- 4. Add the Benders knobs -----------------------------------------
     default_val, default_type = to_database(50.0)
@@ -423,15 +414,12 @@ def _migrate_v62_benders_rename(db) -> None:
         ),
     )
 
-    try:
-        _commit_step(db,
-            "v62: dropped solve.lagrangian_alpha/max_iter/tolerance; added "
-            "solve.benders_max_iter (50) + benders_tolerance (1e-3); "
-            "refreshed decomposition/decomposition_method descriptions for "
-            "Benders."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v62: dropped solve.lagrangian_alpha/max_iter/tolerance; added "
+        "solve.benders_max_iter (50) + benders_tolerance (1e-3); "
+        "refreshed decomposition/decomposition_method descriptions for "
+        "Benders."
+    )
 
 
 def _migrate_v63_add_in_out_weight(db) -> None:
@@ -452,10 +440,7 @@ def _migrate_v63_add_in_out_weight(db) -> None:
     (an upsert, so re-run-safe) plus the ``solve_advanced`` group
     assignment when that group exists.
     """
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     default_val, default_type = to_database(0.0)
     db.add_update_item(
@@ -533,10 +518,7 @@ def _migrate_v64_add_solve_scaling(db) -> None:
             "/ FLEXTOOL_SCALING env override this per-solve value."
         ),
     )
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
     if has_solve_advanced:
         db.add_update_item(
             "parameter_definition",

@@ -547,14 +547,9 @@ def _migrate_v56_add_profile_and_ramp_method_none(db, none_before: frozenset[str
             backfilled_count += 1
 
     # ---- Verification ------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for entity_class_name, name in targets:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=entity_class_name,
-            name=name,
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 D.1: parameter_definition "
                 f"{entity_class_name}.{name} not found after retype."
@@ -641,13 +636,8 @@ def _migrate_v56_set_unit_node_profile_default_upper_limit(db, none_before: froz
         for ent in (db.find_entities(entity_class_name=entity_class_name) if not done else ())))
 
     # ---- Verification ------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
-    defn = db.item(
-        parameter_definitions,
-        entity_class_name=entity_class_name,
-        name=name,
-    )
-    if defn is None:
+    defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+    if not defn:
         raise SpineDBAPIError(
             "v56 D.2: parameter_definition "
             "unit__node__profile.profile_method not found after retype."
@@ -823,14 +813,9 @@ def _migrate_v56_retype_yes_only_to_yes_no(db) -> None:
         dropped.append(legacy_name)
 
     # ---- Step (c): verification -------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for entity_class_name, name in targets:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=entity_class_name,
-            name=name,
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=entity_class_name, name=name)
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 D.3: parameter_definition {entity_class_name}.{name} "
                 "not found after retype."
@@ -1043,13 +1028,8 @@ def _migrate_v56_rename_co2_methods_no_method_to_none(db) -> None:
     )
 
     # ---- Verification ---------------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
-    defn = db.item(
-        parameter_definitions,
-        entity_class_name="group",
-        name="co2_method",
-    )
-    if defn is None:
+    defn = db.get_item("parameter_definition", entity_class_name="group", name="co2_method")
+    if not defn:
         raise SpineDBAPIError(
             "v56 D.7: parameter_definition group.co2_method not found "
             "after rename."
@@ -1163,13 +1143,12 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         "reserve__upDown__unit__node",
         "reserve__upDown__connection__node",
     )
-    entity_class_table = db.mapped_table("entity_class")
     # The classes off by default when the step starts: on a rerun after a
     # kill, a class whose flip was committed is True and its backfill is
     # done (both ride on the step's last commit).
     classes_with_flip = tuple(
         cls_name for cls_name in affected_classes
-        if (ec := db.item(entity_class_table, name=cls_name)) is not None
+        if (ec := db.get_item("entity_class", name=cls_name))
         and ec.get("active_by_default") is False
     )
     group_by_class = {
@@ -1250,11 +1229,10 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         dropped_ea_count += len(ea_rows)
 
     # ---- Step 5: flip active_by_default on the classes off by default ---
-    entity_class_table = db.mapped_table("entity_class")
     flipped_classes: list[str] = []
     for cls_name in classes_with_flip:
-        ec = db.item(entity_class_table, name=cls_name)
-        if ec is None:
+        ec = db.get_item("entity_class", name=cls_name)
+        if not ec:
             continue
         if ec.get("active_by_default") is False:
             db.add_update_item(
@@ -1279,14 +1257,9 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
         dropped_is_active_vl = True
 
     # ---- Verification -----------------------------------------------
-    parameter_definitions = db.mapped_table("parameter_definition")
     for cls_name in affected_classes:
-        defn = db.item(
-            parameter_definitions,
-            entity_class_name=cls_name,
-            name="is_enabled",
-        )
-        if defn is None:
+        defn = db.get_item("parameter_definition", entity_class_name=cls_name, name="is_enabled")
+        if not defn:
             raise SpineDBAPIError(
                 f"v56 Batch F: parameter_definition {cls_name}.is_enabled "
                 "missing after migration."
@@ -1314,8 +1287,8 @@ def _migrate_v56_reactivate_is_enabled_parameter(db) -> None:
             )
 
     for cls_name in classes_with_flip:
-        ec = db.item(entity_class_table, name=cls_name)
-        if ec is None or ec.get("active_by_default") is not True:
+        ec = db.get_item("entity_class", name=cls_name)
+        if not ec or ec.get("active_by_default") is not True:
             raise SpineDBAPIError(
                 f"v56 Batch F: {cls_name}.active_by_default not flipped "
                 "to True after migration."

@@ -140,7 +140,7 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
         description=description,
     )
     # Attach the timeline parameter_group when it exists (v44+).
-    if db.item(db.mapped_table("parameter_group"), name="timeline") is not None:
+    if db.get_item("parameter_group", name="timeline"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="solve",
@@ -204,15 +204,12 @@ def _migrate_v50_new_stepduration_to_solve(db) -> None:
     if timeset_def is not None:
         db.remove_parameter_definition(id=timeset_def["id"])
 
-    try:
-        _commit_step(db,
-            "v50: move new_stepduration from timeset to solve; "
-            "propagate values via solve.period_timeset; drop "
-            "timeset.new_stepduration (parameter was already "
-            "effectively solve-scoped, see timeline_config.py)."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v50: move new_stepduration from timeset to solve; "
+        "propagate values via solve.period_timeset; drop "
+        "timeset.new_stepduration (parameter was already "
+        "effectively solve-scoped, see timeline_config.py)."
+    )
 
 
 def _migrate_v51_group_block_resolution(db) -> None:
@@ -262,7 +259,7 @@ def _migrate_v51_group_block_resolution(db) -> None:
         ),
     )
     # Attach the solve_advanced parameter_group when it exists (v44+).
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="group",
@@ -290,7 +287,7 @@ def _migrate_v51_group_block_resolution(db) -> None:
     # Attach decomposition_method to the solve_advanced parameter_group
     # — the flag is experimental and nests under the same heading as
     # ``solve.use_row_scaling`` and similar opt-in features.
-    if db.item(db.mapped_table("parameter_group"), name="solve_advanced") is not None:
+    if db.get_item("parameter_group", name="solve_advanced"):
         db.add_update_item(
             "parameter_definition",
             entity_class_name="group",
@@ -298,14 +295,11 @@ def _migrate_v51_group_block_resolution(db) -> None:
             parameter_group_name="solve_advanced",
         )
 
-    try:
-        _commit_step(db,
-            "v51: added group.new_stepduration and "
-            "group.decomposition_method (Agent 1.1 flex-temporal + "
-            "decomposition foundation); no LP behaviour yet."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v51: added group.new_stepduration and "
+        "group.decomposition_method (Agent 1.1 flex-temporal + "
+        "decomposition foundation); no LP behaviour yet."
+    )
 
 
 def _migrate_v52_solver_selection(db) -> None:
@@ -418,10 +412,7 @@ def _migrate_v52_solver_selection(db) -> None:
         ["solver_log_levels", "verbose"],
     ])
 
-    has_solve_advanced = (
-        db.item(db.mapped_table("parameter_group"), name="solve_advanced")
-        is not None
-    )
+    has_solve_advanced = bool(db.get_item("parameter_group", name="solve_advanced"))
 
     # --- solve.solver (rebind to new ``solvers`` value list) -----------
     # Existing parameter from v1; only the value list and description
@@ -607,17 +598,14 @@ def _migrate_v52_solver_selection(db) -> None:
         )
 
 
-    try:
-        _commit_step(db,
-            "v52: added solver-selection parameters on solve "
-            "(solver rebound to 'solvers' value list; new "
-            "solver_io_api, solver_options, solver_time_limit, "
-            "solver_mip_gap, solver_threads, solver_log_level); "
-            "migrated legacy 'glpsol' values to 'highs'; "
-            "removed legacy 'solver' value list."
-        )
-    except SpineDBAPIError:
-        pass
+    _commit_step(db,
+        "v52: added solver-selection parameters on solve "
+        "(solver rebound to 'solvers' value list; new "
+        "solver_io_api, solver_options, solver_time_limit, "
+        "solver_mip_gap, solver_threads, solver_log_level); "
+        "migrated legacy 'glpsol' values to 'highs'; "
+        "removed legacy 'solver' value list."
+    )
 
 
 def _migrate_v53_storage_binding_value_list(db) -> None:
@@ -647,9 +635,8 @@ def _migrate_v53_storage_binding_value_list(db) -> None:
     if a v52-or-older DB containing array values is opened directly,
     without running this migration first.
     """
-    pvl_table = db.mapped_table("parameter_value_list")
-    sbm_list = db.item(pvl_table, name="storage_binding_methods")
-    if sbm_list is None:
+    sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
+    if not sbm_list:
         # Pre-v30 DB that somehow skipped the value-list creation —
         # surface the issue rather than silently no-op.  v30 / v31 are
         # idempotent ``add_value_list_manual`` calls so any reasonable
@@ -1002,9 +989,8 @@ def _migrate_v55_storage_binding_rename_and_extend(db) -> None:
     # ---- Step (a): extend the storage_binding_methods value_list ----
     # Add the four new members BEFORE the data rewrite so the v53
     # wiring on node.storage_binding_method accepts the renamed names.
-    pvl_table = db.mapped_table("parameter_value_list")
-    sbm_list = db.item(pvl_table, name="storage_binding_methods")
-    if sbm_list is None:
+    sbm_list = db.get_item("parameter_value_list", name="storage_binding_methods")
+    if not sbm_list:
         raise SpineDBAPIError(
             "v55 migration: parameter_value_list "
             "'storage_binding_methods' not found.  v30/v31/v53 are "
