@@ -888,6 +888,7 @@
  "tests/test_lean_parquet.py": 0.1,
  "tests/test_lh2_three_region.py": 6.4,
  "tests/test_lp_snapshot_current.py": 2.0,
+ "tests/test_lp_snapshot_tool.py": 19.0,
  "tests/test_min_load_rolling.py": 61.1,
  "tests/test_model_builder_end_to_end.py": 4.2,
  "tests/test_model_builder_invest.py": 1.7,
