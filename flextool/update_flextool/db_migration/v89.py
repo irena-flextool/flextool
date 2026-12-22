@@ -7,8 +7,9 @@ of one of the two, the value there is kept and a printed notice names the storag
 alternative takes one of the two from an alternative ranked above it, the pair would mix the moved value with that
 limit (a higher maximum below the moved minimum stops the run): nothing is moved for that storage and alternative, and
 the notice names the scenarios and the alternatives (``invest_forced`` was read by nothing, so those scenarios keep
-their results).  Then the definition is removed with its values.  The descriptions of ``connection.reactance``, ``group.reference_node`` and ``group.transfer_method``
-state the DC power-flow input checks (:data:`V89_TEXTS`).  The step is run by ``db_migration``."""
+their results).  Then the definition is removed with its values.  The descriptions of ``connection.reactance``,
+``group.reference_node`` and ``group.transfer_method`` state the DC power-flow input checks (:data:`V89_TEXTS`).  The
+value lists no definition uses (:data:`V89_UNUSED_LISTS`) are removed.  The step is run by ``db_migration``."""
 from __future__ import annotations
 
 from flextool.update_flextool.db_migration.common import (
@@ -21,6 +22,9 @@ from flextool.update_flextool.db_migration.common import (
     winning_alternative,
 )
 
+#: Value lists that no definition of the schema uses (earlier templates left them): removed where no definition of
+#: the database is on them.
+V89_UNUSED_LISTS: tuple[str, ...] = ("has_DC", "has_invest", "optional_output", "results")
 #: The removed definition and the definitions that take its value.
 V89_REMOVED = ("storage", "invest_forced")
 V89_TARGETS: tuple[str, ...] = ("invest_min_period", "invest_max_period")
@@ -126,11 +130,23 @@ def _v89_limits_above(key: tuple, held: dict, scenarios: dict) -> dict[tuple[str
     return out
 
 
+def _v89_unused_value_lists(db) -> None:
+    """Remove each value list of :data:`V89_UNUSED_LISTS` that no definition of *db* is on (one a user put a
+    definition on stays).  Idempotent.  No commit."""
+    used = {pd["parameter_value_list_name"] for pd in db.get_items("parameter_definition")}
+    for name in V89_UNUSED_LISTS:
+        item = db.get_item("parameter_value_list", name=name)
+        if item and name not in used:
+            db.remove_item("parameter_value_list", item["id"])
+
+
 def _migrate_v89_schema_batch(db) -> None:
     """All schema changes of database version 88 -> 89, committed at the end: ``storage.invest_forced`` moved to
     ``invest_min_period`` / ``invest_max_period`` and removed (:func:`_v89_invest_forced`); the DC power-flow
-    descriptions (:data:`V89_TEXTS`).  Idempotent."""
+    descriptions (:data:`V89_TEXTS`); the unused value lists removed (:func:`_v89_unused_value_lists`).
+    Idempotent."""
     _v89_invest_forced(db)
     _replace_text_pairs(db, V89_TEXTS)
+    _v89_unused_value_lists(db)
     _commit_step(db, "v89: storage.invest_forced moved to invest_min_period / invest_max_period and removed; "
-                     "DC power-flow descriptions")
+                     "DC power-flow descriptions; unused value lists removed")

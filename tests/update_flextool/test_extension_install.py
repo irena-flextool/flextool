@@ -144,7 +144,7 @@ def test_core_only_database_lacks_the_user_constraint_items(core_db) -> None:
     assert not {"reserve", "upDown", "reserve__upDown__group", "reserve__upDown__storage"} & have["classes"]
     assert not {("group", "non_synchronous_limit"), ("storage", "is_non_synchronous"), ("connection", "reactance"),
                 ("group", "transfer_method"), ("group", "base_MVA")} & have["definitions"]
-    assert not {m for m in have["members"] if m[0] in ("reserve_methods", "transfer_methods_group", "has_DC")}
+    assert not {m for m in have["members"] if m[0] in ("reserve_methods", "transfer_methods_group")}
     assert "reserve" not in have["groups"]
     # core stays
     assert {("unit", "efficiency"), ("node", "inflow"), ("model", "version"), ("connection", "transfer_method"),

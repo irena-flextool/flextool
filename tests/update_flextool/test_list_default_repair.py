@@ -112,8 +112,8 @@ def test_current_database_rows_are_repaired_in_their_own_list(schema_db_url: str
         db.add_parameter_value(entity_class_name="node", entity_byname=("n1",), parameter_definition_name="node_type",
                                alternative_name="base", value=value, type=typ)
         db.commit_session("node n1")
-    # Texts that are not the shipped defaults (reinvest_automatic, no, single_solve, balance); "yes" is also in
-    # has_DC, has_invest and optional_output, so only the own list (yes_no) gives the right id.
+    # Texts that are not the shipped defaults (reinvest_automatic, no, single_solve, balance); each id is the
+    # member's in the row's own list.
     lifetime = _break_default(path, "unit", "lifetime_method", b'"no_reinvestment"')
     is_dc = _break_default(path, "connection", "is_DC", b'"yes"')
     _break_default(path, "solve", "solve_mode", b'"single_shot"')  # renamed away: not in its list

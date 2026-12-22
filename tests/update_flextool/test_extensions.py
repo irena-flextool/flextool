@@ -110,7 +110,6 @@ def test_transfer_physics_items_are_tagged() -> None:
     assert ("connection", "transfer_method") not in tags.definitions
     assert tags.value_list_entries[("transfer_methods_group", "dc_power_flow_with_angles")] == TP
     assert tags.value_list_entries[("transfer_methods_group", "regular")] == TP
-    assert tags.value_list_entries[("has_DC", "yes")] == TP
     assert ("transfer_methods", "regular") not in tags.value_list_entries
 
 

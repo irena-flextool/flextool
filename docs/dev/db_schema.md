@@ -67,9 +67,8 @@ The same constant is read at write time by
 `flextool/process_inputs/write_to_input_db.py`, so the schema version a
 fresh write announces matches the migration target.
 
-Output-side databases use a parallel set of templates:
+Output-side settings databases are seeded from their own templates:
 
-- `flextool_template_results_master.json` — output DB schema
 - `output_settings_template.json`, `output_info_template.json` — output config seeds
 - `comparison_settings_template.json` — scenario-comparison config seed
 

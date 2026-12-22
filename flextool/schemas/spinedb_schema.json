@@ -546,14 +546,6 @@
       "cumulative_limits"
     ],
     [
-      "has_DC",
-      "yes"
-    ],
-    [
-      "has_invest",
-      "yes"
-    ],
-    [
       "inflow_methods",
       "no_inflow"
     ],
@@ -680,14 +672,6 @@
     [
       "node_type",
       "balance"
-    ],
-    [
-      "optional_output",
-      "yes"
-    ],
-    [
-      "optional_output",
-      "no"
     ],
     [
       "other_operational_cost_methods",
@@ -868,26 +852,6 @@
     [
       "reserve_methods",
       "all"
-    ],
-    [
-      "results",
-      "summary_only"
-    ],
-    [
-      "results",
-      "limited_period"
-    ],
-    [
-      "results",
-      "limited_period_time"
-    ],
-    [
-      "results",
-      "full_period"
-    ],
-    [
-      "results",
-      "full_period_time"
     ],
     [
       "scaling_modes",
@@ -8193,11 +8157,6 @@
         "group_invest_methods",
         "retire_total",
         "complex_investments"
-      ],
-      [
-        "has_DC",
-        "yes",
-        "transfer_physics"
       ],
       [
         "invest_methods",

@@ -802,20 +802,6 @@
       ]
     ],
     [
-      "has_DC",
-      [
-        "InllcyI=",
-        "str"
-      ]
-    ],
-    [
-      "has_invest",
-      [
-        "InllcyI=",
-        "str"
-      ]
-    ],
-    [
       "inflow_methods",
       [
         "Im5vX2luZmxvdyI=",
@@ -1036,20 +1022,6 @@
       "node_type",
       [
         "ImJhbGFuY2Ui",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "InllcyI=",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "Im5vIg==",
         "str"
       ]
     ],
@@ -1365,41 +1337,6 @@
       "reserve_methods",
       [
         "ImFsbCI=",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "InN1bW1hcnlfb25seSI=",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "ImxpbWl0ZWRfcGVyaW9kIg==",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "ImxpbWl0ZWRfcGVyaW9kX3RpbWUi",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "ImZ1bGxfcGVyaW9kIg==",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "ImZ1bGxfcGVyaW9kX3RpbWUi",
         "str"
       ]
     ],

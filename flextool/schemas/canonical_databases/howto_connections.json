@@ -7132,20 +7132,6 @@
       ]
     ],
     [
-      "has_DC",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
-      "has_invest",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
       "inflow_methods",
       [
         "\"no_inflow\"",
@@ -7366,20 +7352,6 @@
       "node_type",
       [
         "\"balance\"",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "\"yes\"",
-        "str"
-      ]
-    ],
-    [
-      "optional_output",
-      [
-        "\"no\"",
         "str"
       ]
     ],
@@ -7695,41 +7667,6 @@
       "reserve_methods",
       [
         "\"all\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"summary_only\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"limited_period\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"limited_period_time\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"full_period\"",
-        "str"
-      ]
-    ],
-    [
-      "results",
-      [
-        "\"full_period_time\"",
         "str"
       ]
     ],
