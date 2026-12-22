@@ -152,7 +152,7 @@ def test_scenario_results_database_mode_leaves_out_such_a_name(monkeypatch, capl
 
     folders = {"base": "/p/base", "../x": "/p/x", "S2 Dry": "/p/s2"}
     seen: dict = {}
-    monkeypatch.setattr(csr, "read_scenario_folders", lambda url: dict(folders))
+    monkeypatch.setattr(csr, "read_scenario_folders", lambda url, alternatives=None: dict(folders))
     monkeypatch.setattr(csr.orchestrator, "run", lambda **kw: seen.update(kw))
     monkeypatch.setattr(sys, "argv", ["flextool-scenario-results", "sqlite:///output_info.sqlite"])
     with caplog.at_level("WARNING"):

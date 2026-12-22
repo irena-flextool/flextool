@@ -9,54 +9,42 @@ Runs the FlexTool workflow in two phases:
    database older than this FlexTool is migrated before the model runs (a frozen one is
    refused: migrate a copy with ``flextool-migrate-database DB --copy-to NEW.sqlite``).
 2. Model execution + output write: run the optimisation model and write
-   results in the requested formats. Parquet is always produced; --write-methods
-   selects which additional formats (plot, csv, excel) to generate alongside.
+   results in the requested formats (--write-methods; by default those of
+   flextool-run: plot and parquet).
 """
 
 import argparse
 import logging
 import subprocess
 import sys
-from pathlib import Path
 
 from flextool.cli._console import run_tool
 from flextool._child_python import child_env, python_module_argv
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 
 
-def run_flextool_args(args: argparse.Namespace, *, output_config: str, output_subdir: str) -> list[str]:
+def run_flextool_args(args: argparse.Namespace, *, output_subdir: str) -> list[str]:
     """The ``cmd_run_flextool`` arguments of the model-execution phase.
 
     The workflow's only run option is ``--threads``, passed on as given; otherwise the child run inherits this
-    process's environment unchanged, so solver settings given as environment variables reach it as set.  The run
-    records ``workflow`` as its launcher (``--run-launcher``).
+    process's environment unchanged, so solver settings given as environment variables reach it as set.
+    ``--write-methods`` and ``--output-config`` are passed only when given: the run applies its own defaults (and
+    resolves the configuration file, refusing one that does not exist).  The run records ``workflow`` as its
+    launcher (``--run-launcher``).
     """
     argv = [args.input_db_url, args.output_db_url,
             '--scenario-name', args.scenario_name,
-            '--output-config', output_config,
-            '--output-subdir', output_subdir,
-            '--write-methods', *args.write_methods]
+            '--output-subdir', output_subdir]
+    if args.write_methods:
+        argv.extend(['--write-methods', *args.write_methods])
+    if args.output_config:
+        argv.extend(['--output-config', args.output_config])
     if args.debug != 'off':
         argv.append(f'--debug={args.debug}')
     if args.threads is not None:
         argv.extend(['--threads', str(args.threads)])
     argv.extend(['--run-launcher', 'workflow'])
     return argv
-
-
-def migrate_input_if_needed(input_db_url: str) -> int | None:
-    """Migrate a local sqlite input database older than this FlexTool; returns the version it had, else ``None``.
-
-    The engine refuses a database that is not at the current version, so the workflow migrates first; a current one
-    whose SpineDB schema is an older revision is upgraded too.  Both are read read-only, so a current database is not
-    touched.  Parallel workflows on one database migrate it once (an exclusive lock, see
-    :mod:`~flextool.update_flextool.migrate_before_run`).  A frozen database is not migrated: this raises
-    :class:`~flextool.update_flextool.frozen.FrozenDatabaseError`.  Other URLs and missing files are left to the engine,
-    which reports them.
-    """
-    from flextool.update_flextool.migrate_before_run import migrate_before_run
-
-    return migrate_before_run(input_db_url)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -75,7 +63,7 @@ Examples:
   # Use an existing input database (no tabular/csv source -> input prep is skipped)
   python execute_flextool_workflow.py input.sqlite results.sqlite my_scenario
 
-  # Add plots and CSV alongside the default parquet output
+  # CSV files as well as the default plots and parquet
   python execute_flextool_workflow.py input.sqlite results.sqlite my_scenario --write-methods plot parquet csv
         """
     )
@@ -95,13 +83,13 @@ Examples:
     # Output controls — forwarded to cmd_run_flextool, which writes
     # outputs inline using the live in-memory flex_data + solution.
     parser.add_argument('--write-methods', nargs='+',
-                        default=['plot', 'parquet', 'csv'],
+                        default=None,
                         choices=['plot', 'parquet', 'excel', 'csv', 'spinedb'],
-                        help='Output formats to generate (default: plot parquet csv). '
-                             'Parquet is the canonical output and is always produced when this flag is omitted.')
+                        help="Output formats to generate (default: flextool-run's, plot parquet).")
     parser.add_argument('--output-subdir', help='Subdirectory for output files (default: scenario_name)')
     parser.add_argument('--output-config', default=None,
-                        help='Path to output configuration YAML file (default: bundled schemas/default_plots.yaml)')
+                        help='Path to output configuration YAML file (default: the bundled '
+                             'flextool/schemas/default_plots.yaml); a file that does not exist stops the run')
 
     # Additional options
     parser.add_argument('--debug',
@@ -174,16 +162,13 @@ def main():
         print("PHASE 1: SKIPPED (using existing input database)")
         print(f"{'='*70}\n")
 
-    # The engine refuses an input database that is not at the current version: migrate it first (never a frozen one).
-    from flextool._file_lock import FileLockError
-    from flextool.update_flextool.frozen import FrozenDatabaseError
-    try:
-        migrate_input_if_needed(args.input_db_url)
-    except (FrozenDatabaseError, FileLockError) as exc:
-        print("\n" + "="*70)
-        print(f"ERROR: {exc}")
-        print("="*70)
-        sys.exit(2 if isinstance(exc, FrozenDatabaseError) else 1)
+    # The engine refuses an input database that is not at the current version: migrate it first (never a frozen
+    # one), as flextool-run --migrate does: a database that is not migrated stops here with its message (exit 2 for a
+    # frozen one, else 1).
+    from flextool.update_flextool.migrate_before_run import migrate_or_report
+    migrate_code = migrate_or_report(args.input_db_url)
+    if migrate_code:
+        sys.exit(migrate_code)
 
     # Phase 2: Model Execution + Output Write
     # cmd_run_flextool writes outputs inline using the live in-memory
@@ -196,22 +181,13 @@ def main():
     print(f"  Input DB:    {args.input_db_url}")
     print(f"  Output DB:   {args.output_db_url}")
     print(f"  Scenario:    {args.scenario_name}")
-    print(f"  Formats:     {', '.join(args.write_methods)}")
+    print(f"  Formats:     {', '.join(args.write_methods) if args.write_methods else 'the run default'}")
     print(f"  Subdirectory: {output_subdir}")
     print()
 
-    # Resolve --output-config: bare basename or unset → bundled
-    # default from the package; absolute path → used verbatim.
-    from flextool._resources import package_data_path
-    output_config = args.output_config
-    if not output_config or Path(output_config).name in {
-        'default_plots.yaml', 'default_comparison_plots.yaml'
-    }:
-        output_config = str(package_data_path("schemas/default_plots.yaml"))
-
     # The flextool-run supervisor runs the engine and writes the run's _run.log.
     cmd = python_module_argv('flextool_run_supervisor',
-                             *run_flextool_args(args, output_config=output_config, output_subdir=output_subdir))
+                             *run_flextool_args(args, output_subdir=output_subdir))
 
     result = subprocess.run(cmd, env=child_env())
     if result.returncode != 0:

@@ -15,7 +15,7 @@ import pytest
 from spinedb_api import DatabaseMapping
 
 from flextool.cli import cmd_freeze_database, cmd_migrate_database
-from flextool.cli.cmd_execute_flextool_workflow import migrate_input_if_needed
+from flextool.update_flextool.migrate_before_run import migrate_before_run
 from flextool.engine.input._db_reader import check_version
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.gui.data_models import ProjectSettings
@@ -254,17 +254,17 @@ def test_allowed_in_place_upgrade_keeps_the_marker(tmp_path: Path, old_db_templa
 def test_workflow_migrates_an_old_database_but_not_a_frozen_one(tmp_path: Path, old_db_template: Path,
                                                                current_db_template: Path) -> None:
     db = _copy(old_db_template, tmp_path / "plain")
-    assert migrate_input_if_needed(f"sqlite:///{db}") == OLD
+    assert migrate_before_run(f"sqlite:///{db}") == OLD
     assert fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
     current = _copy(current_db_template, tmp_path / "current")
     digest = fz.sha256_of(current)
-    assert migrate_input_if_needed(str(current)) is None
+    assert migrate_before_run(str(current)) is None
     assert fz.sha256_of(current) == digest
     frozen = _copy(old_db_template, tmp_path / "frozen")
     _mark_frozen(frozen)
     digest = fz.sha256_of(frozen)
     with pytest.raises(fz.FrozenDatabaseError):
-        migrate_input_if_needed(str(frozen))
+        migrate_before_run(str(frozen))
     assert fz.sha256_of(frozen) == digest
 
 
@@ -404,7 +404,7 @@ def test_an_older_spinedb_schema_is_migrated_and_the_engine_explains_it(tmp_path
     assert not fz.schema_outdated_ro(db) and fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
 
     workflow = _copy(old_schema_db_template, tmp_path / "workflow")
-    assert migrate_input_if_needed(str(workflow)) == FLEXTOOL_DB_VERSION
+    assert migrate_before_run(str(workflow)) == FLEXTOOL_DB_VERSION
     assert not fz.schema_outdated_ro(workflow)
 
     # A frozen one: not touched without consent; a migrated copy has the new schema.

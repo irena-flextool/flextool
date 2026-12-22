@@ -13,7 +13,7 @@ from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.data_models import ProjectSettings
-from flextool.gui.execution_manager._commands import active_plot_configs, comparison_command
+from flextool.gui.execution_manager._commands import active_plot_configs, comparison_command, plot_config_path
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
@@ -205,7 +205,7 @@ class OutputActionManager:
         ]
 
         if single.config_file:
-            cmd.extend(["--config-path", single.config_file])
+            cmd.extend(["--config-path", str(plot_config_path(single.config_file))])
 
         cmd.extend(["--active-configs", *active_plot_configs(single)])
 

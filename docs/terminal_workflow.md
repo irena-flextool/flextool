@@ -124,9 +124,9 @@ python execute_flextool_workflow.py INPUT_DB_URL OUTPUT_DB_URL SCENARIO_NAME [op
 |---|---|
 | `--tabular-file-path PATH` | Path to Excel/ODS input file (mutually exclusive with `--csv-directory-path`). Triggers Phase 1. |
 | `--csv-directory-path PATH` | Path to directory containing CSV input files. Triggers Phase 1. |
-| `--write-methods METHOD [...]` | Output formats to generate (default: `plot parquet csv`). Choices: `plot`, `parquet`, `excel`, `csv`, `spinedb`. Parquet is the canonical output and is always produced when this flag is omitted. `spinedb` dumps the processed results into a SpineDB using the FlexTool results schema (one Spine alternative per run, named after the scenario, so multiple runs coexist in one file). |
+| `--write-methods METHOD [...]` | Output formats to generate (default: those of `run_flextool.py`, `plot parquet`, or the settings database's). Choices: `plot`, `parquet`, `excel`, `csv`, `spinedb`. Parquet is the canonical output: the plots, the FlexTool window and the scenario comparison read it. `spinedb` dumps the processed results into a SpineDB using the FlexTool results schema (one Spine alternative per run, named after the scenario, so multiple runs coexist in one file). |
 | `--output-subdir DIR` | Subdirectory for output files (default: scenario name) |
-| `--output-config PATH` | Path to output configuration YAML (default: bundled `flextool/schemas/default_plots.yaml`) |
+| `--output-config PATH` | Path to output configuration YAML (default: bundled `flextool/schemas/default_plots.yaml`); as in `run_flextool.py`, a file that does not exist stops the run |
 | `--debug` | Forward `--debug` to the model run (enables verbose memory checkpoints and per-solve CSV diagnostics) |
 
 ### Input sources
@@ -188,10 +188,9 @@ solver's native output and any crash dump.
 | `--scenario-name NAME` | Scenario name to execute (if omitted, uses the active DB filter) |
 | `--settings-db-url URL` | Settings DB consulted for post-processing defaults |
 | `--migrate` | Migrate the input database to the current FlexTool version before the run, if it is older (see [Migrate database schema](#migrate-database-schema)). A frozen database is not migrated: the run stops with exit code 2. Without the flag, an older database is refused. |
-| `--output-spreadsheet PATH` | Save results to a spreadsheet file |
-| `--write-methods METHOD [...]` | Output formats: `plot`, `parquet`, `excel`, `csv`, `spinedb` (default: `plot parquet`) |
+| `--write-methods METHOD [...]` | Output formats: `plot`, `parquet`, `excel`, `csv`, `spinedb` (default: `plot parquet`, or the settings database's `output-*` values) |
 | `--results-db-url URL` | Target SpineDB for the `spinedb` write-method (default: `<output-location>/results.sqlite`) |
-| `--output-config PATH` | Path to output configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`) |
+| `--output-config PATH` | Path to output configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`; a relative `default_plots.yaml` or `templates/default_plots.yaml`, as earlier settings databases have it, also names the bundled file). A file that does not exist stops the run (exit code 1) with its path |
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
 | `--output-location DIR` | Override output location path |
@@ -256,7 +255,7 @@ flextool-run \
     --scenario-name base
 ```
 
-Return codes: `0` = success, `1` = the run stopped before its results (an infeasible or unbounded model, or an error in the input or a solve), `2` = a frozen database (`--migrate`), `3` = the solves finished but writing the results failed (the log says "The solves finished, but writing the results failed" and the error), `-1` = another failure.
+Return codes: `0` = success, `1` = the run stopped before its results (an infeasible or unbounded model, an error in the input or a solve, or an unexpected error), `2` = a frozen database (`--migrate`), `3` = the solves finished but writing the results failed (the log says "The solves finished, but writing the results failed" and the error), `5` = the results are complete, but the output database (`OUTPUT_DB_URL`) could not be updated (the log says "The results are complete in ..., but the Output-info database ... could not be updated" and why; the run record says the run succeeded, so its results are offered as usual).
 
 ## `write_outputs.py` &mdash; output generation
 
@@ -274,18 +273,17 @@ All arguments are optional. When run from the terminal, you typically provide `-
 
 | Flag | Description |
 |---|---|
-| `--scenario-name NAME` | Scenario with raw outputs available (when re-plotting a single scenario from the terminal) |
-| `--input-db-url URL` | Input DB with scenario filter (used when `run_flextool.py` chains into this command from Toolbox) |
+| `--scenario-name NAME` | Scenario whose run has parquet results (when re-plotting a single scenario from the terminal) |
 | `--output-locations-db-url URL` | Output-locations DB holding paths of existing outputs (re-plotting from Toolbox): each run of a scenario is a `scenario` entity named after its result folder, with its `output_location` in the scenario's alternative |
 | `--settings-db-url URL` | Settings DB consulted for unset parameters |
-| `--read-parquet-dir DIR` | Read from existing parquet files instead of raw CSVs (faster) |
-| `--config-path PATH` | Output configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`) |
+| `--read-parquet-dir DIR` | The result folder to read, `<output location>/output_parquet/<folder>`: it gives the output location and the folder. With `--output-location` or `--subdir` as well, they must name the same folder; a folder not inside an `output_parquet/` folder is refused |
+| `--config-path PATH` | Output configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`); a file that does not exist stops the command with its path |
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
-| `--write-methods METHOD [...]` | Output formats: `plot`, `parquet`, `excel`, `csv`, `spinedb` (default: `plot parquet excel`) |
+| `--write-methods METHOD [...]` | Output formats: `plot`, `parquet`, `excel`, `csv`, `spinedb` (default: `plot parquet`, or the settings database's) |
 | `--results-db-url URL` | Target SpineDB for the `spinedb` write-method (default: `<output-location>/results.sqlite`). Note: `spinedb` needs the native solve path, so it is skipped (with a warning) when re-rendering via `--read-parquet-dir`. |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
-| `--subdir DIR` | Subdirectory for outputs (default: scenario name) |
-| `--output-location DIR` | Root directory for input/output locations (default: flextool root); overridden by `--output-locations-db-url` |
+| `--subdir DIR` | The result folder under `output_parquet/` (and the other output folders) (default: scenario name) |
+| `--output-location DIR` | The folder that holds `output_parquet/` and the other output folders (default: the current folder); overridden by `--output-locations-db-url` |
 | `--plot-file-format {png,svg}` | File format for plots (default: `png`) |
 | `--only-first-file-per-plot` | Only produce the first file for each plot (quick overview mode) |
 | `--write-plot-data` | Also write the data drawn in each plot as a CSV file next to it (same name, `.csv`); see [Results](results.md#plotted-data-as-csv) |
@@ -294,18 +292,18 @@ All arguments are optional. When run from the terminal, you typically provide `-
 
 ### Examples
 
-**Re-plot from raw CSV outputs:**
+**Re-plot a run's results** (`output_parquet/base/` in the current folder):
 
 ```bash
 python write_outputs.py --scenario-name base
 ```
 
-**Re-plot from existing parquet files:**
+**Re-plot from a result folder elsewhere** (the plots go to that project's `output_plots/base_2/`):
 
 ```bash
 python write_outputs.py \
     --scenario-name base \
-    --read-parquet-dir output_parquet/base
+    --read-parquet-dir ../other_project/output_parquet/base_2
 ```
 
 **Generate only Excel output:**
@@ -343,7 +341,7 @@ python scenario_results.py [DB_URL] [options]
 | `--dispatch-plots` | Generate dispatch area plots for nodes and node groups |
 | `--write-to-xlsx` | Write combined results to Excel file |
 | `--write-dispatch-xlsx` | Write dispatch data to Excel in the plot directory |
-| `--output-config-path PATH` | Plot configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`, which also holds the comparison plots) |
+| `--output-config-path PATH` | Plot configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`, which also holds the comparison plots); a file that does not exist stops the comparison (exit code 1) with its path |
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
 | `--plot-dir DIR` | Directory for comparison plots (default: `output_plot_comparisons`) |
@@ -862,15 +860,17 @@ foreach ($s in @("coal", "coal_co2_price", "coal_fuel_price_high")) {
 shells. In a database URL, use forward slashes also on Windows, for example
 `"sqlite:///C:/Users/me/flextool/input.sqlite"` (three slashes, then the drive).
 
-**Return codes.** `0` is success, `1` a run that stopped before its results (an infeasible or unbounded model, or
-an error in the input or a solve), `2` a frozen database (`--migrate`), `3` solves that finished but whose results
-could not be written, `-1` another failure (bash shows it as 255). The loop goes on to the next scenario; each
+**Return codes.** `0` is success, `1` a run that stopped before its results (an infeasible or unbounded model, an
+error in the input or a solve, or an unexpected error), `2` a frozen database (`--migrate`), `3` solves that finished
+but whose results could not be written, `5` complete results whose record in the output database could not be
+written. The loop goes on to the next scenario; each
 run's log is `_run.log` in its `output_parquet/<scenario>/` folder, next to `_run_status.json`.
 
 **Runs at the same time.** The loop above runs one scenario after another. To start several at once (for example
 from several terminals), give each run its own `--work-folder` and about cores / runs `--threads` (see the
-[`run_flextool.py` options](#run_flextoolpy-model-execution)). Leave the output database out of runs that start at the same time and compare them from
-their parquet folders, as below.
+[`run_flextool.py` options](#run_flextoolpy-model-execution)). Runs that start at the same time can share one output
+database: each run writes its record there in turn (a lock file `<database>.record.lock` beside it while it writes).
+You can also compare them from their parquet folders, as below.
 
 **Compare the results** with `scenario_results.py`, from the output database or from the parquet folders:
 

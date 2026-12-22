@@ -65,7 +65,7 @@ def test_workflow_child_command_parses_and_sets_no_solver_option():
     args = workflow.build_parser().parse_args(
         ["in.sqlite", "out.sqlite", "base", "--write-methods", "parquet", "csv", "--debug"]
     )
-    child_args = workflow.run_flextool_args(args, output_config="plots.yaml", output_subdir="base")
+    child_args = workflow.run_flextool_args(args, output_subdir="base")
 
     parsed = build_parser().parse_args(child_args)
     assert (parsed.input_db_url, parsed.output_db_url, parsed.scenario_name) == ("in.sqlite", "out.sqlite", "base")
@@ -78,7 +78,7 @@ def test_workflow_child_command_parses_and_sets_no_solver_option():
 
 def test_workflow_forwards_the_thread_budget_as_a_flag():
     args = workflow.build_parser().parse_args(["in.sqlite", "out.sqlite", "base", "--threads", "3"])
-    child_args = workflow.run_flextool_args(args, output_config="plots.yaml", output_subdir="base")
+    child_args = workflow.run_flextool_args(args, output_subdir="base")
     child = RunOptions.from_cli(build_parser().parse_args(child_args), environ={"FLEXTOOL_THREADS": "7"})
     assert (child.value("threads"), child.source("threads")) == (3, "cli")
 

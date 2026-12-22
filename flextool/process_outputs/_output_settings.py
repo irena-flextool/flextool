@@ -41,6 +41,39 @@ def check_rename_names(rename_raw, config_path=None) -> None:
             "Excel sheet name: " + "; ".join(bad) + ".  Change them there and run again.")
 
 
+#: The default write methods of a run and of ``flextool-write-outputs`` (``flextool-run --help``, the terminal docs).
+DEFAULT_WRITE_METHODS = ("plot", "parquet")
+
+#: Names of the output configuration file that earlier FlexTools shipped under ``templates/`` (and earlier settings
+#: databases still carry as ``output-config-path``): given as a relative path, they name the bundled file.
+_LEGACY_CONFIG_NAMES = frozenset({"default_plots.yaml", "default_comparison_plots.yaml"})
+
+
+def resolve_output_config(value, *, given_by: str = "given on the command line") -> str:
+    """The output configuration file (plot and output settings YAML) that *value* names, as an absolute path.
+
+    Unset (``None`` or empty): the bundled ``schemas/default_plots.yaml``.  A relative ``default_plots.yaml`` or
+    ``default_comparison_plots.yaml``, bare or under ``templates/`` (the value earlier FlexTools wrote into settings
+    databases; the comparison plots are now in ``default_plots.yaml``): the bundled file too.  Anything else names a
+    file of its own (relative to the working folder), which must exist: else :class:`FlexToolConfigError` naming
+    it and *given_by* (where the value came from).
+    """
+    from flextool._resources import package_data_path
+    bundled = str(package_data_path("schemas/default_plots.yaml"))
+    if value is None or not str(value).strip():
+        return bundled
+    text = str(value)
+    parts = [part for part in text.replace("\\", "/").split("/") if part not in ("", ".")]
+    if (not os.path.isabs(text) and parts and parts[-1] in _LEGACY_CONFIG_NAMES
+            and parts[:-1] in ([], ["templates"])):
+        return bundled
+    path = os.path.abspath(text)
+    if not os.path.isfile(path):
+        from flextool.engine.input._solve_state import FlexToolConfigError
+        raise FlexToolConfigError(f"The output configuration file {path} ({given_by}) does not exist.")
+    return path
+
+
 def _refuse_settings_server_url(results_db_url, write_methods, warn=logging.warning):
     """A results-database URL from the settings database that is not ``sqlite:`` (a database server): an error when
     the ``spinedb`` write-method runs, otherwise a warning and ``None`` (the URL is not used).  A server URL is
@@ -76,6 +109,7 @@ def _resolve_settings(write_methods, output_config_path, active_configs, plot_ro
     """
     db_reachable = False
     results_db_url_from_settings = False
+    config_given_by = "given on the command line"
     if settings_db_url:
         if settings_db_url.startswith('sqlite:///'):
             # The file as it is after ``sqlite:///``: a drive path (``C:/a/s.sqlite``), a UNC path on a network share
@@ -115,6 +149,7 @@ def _resolve_settings(write_methods, output_config_path, active_configs, plot_ro
 
                 if output_config_path is None and 'output-config-path' in settings_params:
                     output_config_path = str(settings_params['output-config-path'])
+                    config_given_by = "output-config-path of the settings database"
 
                 if active_configs is None and 'active-output-configs' in settings_params:
                     val = settings_params['active-output-configs']
@@ -138,34 +173,9 @@ def _resolve_settings(write_methods, output_config_path, active_configs, plot_ro
                     plot_file_format = str(settings_params['plot-file-format'])
 
     # Apply hardcoded defaults for anything still unset
-    from flextool._resources import package_data_path
-    _default_plots = str(package_data_path("schemas/default_plots.yaml"))
     if write_methods is None:
-        write_methods = ['plot', 'parquet', 'excel']
-    if output_config_path is None:
-        output_config_path = _default_plots
-    elif not os.path.isabs(output_config_path):
-        # Legacy: a settings DB may carry a repo-relative override like
-        # ``templates/default_plots.yaml``.  Treat such relative paths as
-        # references to the bundled default — installing from a wheel no
-        # longer has a repo root to resolve against.
-        if os.path.basename(output_config_path) in {
-            'default_plots.yaml', 'default_comparison_plots.yaml'
-        }:
-            output_config_path = _default_plots
-        else:
-            output_config_path = os.path.abspath(output_config_path)
-    # Self-heal for stale settings DBs that still point at the deleted
-    # ``default_comparison_plots.yaml`` (comparison rules now live inside
-    # default_plots.yaml via per-leaf ``scenario_rule``).
-    if (os.path.basename(output_config_path) == 'default_comparison_plots.yaml'
-            or not os.path.isfile(output_config_path)):
-        if output_config_path != _default_plots:
-            logging.info(
-                "output-config-path %s not found or superseded — using "
-                "bundled %s instead.", output_config_path, _default_plots,
-            )
-        output_config_path = _default_plots
+        write_methods = list(DEFAULT_WRITE_METHODS)
+    output_config_path = resolve_output_config(output_config_path, given_by=config_given_by)
     if active_configs is None:
         active_configs = ['default']
     if plot_rows is None:

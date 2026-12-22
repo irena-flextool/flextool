@@ -51,11 +51,13 @@ _CLI_MODULES = frozenset({
     "flextool.calibrate",
 }) | _SINGLE_THREAD_MODULES
 
-#: Script basenames (console scripts on every platform, and the files Spine Toolbox runs) that accept ``--threads``.
+#: Script basenames (console scripts on every platform, the files Spine Toolbox runs, and the repository's root
+#: wrappers ``python run_flextool.py`` / ``python execute_flextool_workflow.py``) that accept ``--threads``.
 _CLI_SCRIPTS = frozenset({
     "flextool-run", "flextool-run.exe", "flextool-run-script.py",
     "flextool-execute-workflow", "flextool-execute-workflow.exe", "flextool-execute-workflow-script.py",
     "cmd_run_flextool.py", "cmd_solve_mps.py", "cmd_execute_flextool_workflow.py",
+    "run_flextool.py", "execute_flextool_workflow.py",
 }) | _SINGLE_THREAD_SCRIPTS
 
 #: The file Spine Toolbox runs for the FlexTool tool (``.spinetoolbox/specifications/Tool/flextool3.json``): as a

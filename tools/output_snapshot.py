@@ -53,7 +53,7 @@ from lp_snapshot import (  # noqa: E402  (puts this checkout first on sys.path)
 )
 from flextool.process_outputs.handoff_writers import MIRROR_FILES as _HANDOFF_MIRROR_FILES  # noqa: E402
 
-OUTPUT_CONFIG = REPO / "templates" / "default_plots.yaml"
+OUTPUT_CONFIG = REPO / "flextool" / "schemas" / "default_plots.yaml"
 
 # GATE15 (design_163.md §6): the output gate's fixture set for the 163 commits.
 GATE15: tuple[str, ...] = (

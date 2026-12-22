@@ -23,7 +23,6 @@ import signal
 import threading
 import traceback
 from pathlib import Path
-from datetime import datetime
 import time
 
 # Leave breadcrumbs if a compiled extension (polars / HiGHS / numpy) crashes
@@ -51,10 +50,8 @@ from flextool._solver_config_source import input_db_filesystem_path, resolve_sol
 from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 from spinedb_api.filters.tools import name_from_dict
-from spinedb_api import to_database, DateTime
 from flextool.update_flextool.db_handle import open_database_mapping
-from spinedb_api.exception import NothingToCommit
-from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
+from flextool.sqlite_url import sqlite_url_string
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -79,9 +76,11 @@ sys.stdout = FlushingStream(sys.stdout)
 
 # Return codes (documented in the --help text and docs/terminal_workflow.md):
 #  0: success
-#  1: the run stopped before its results: an infeasible or unbounded model, or an error in the input or a solve
-#  2: a frozen database (--migrate): EXIT_FROZEN
+#  1: the run stopped before its results: an infeasible or unbounded model, an error in the input or a solve, or an
+#     unexpected error
+#  2: a frozen database (--migrate): migrate_before_run.EXIT_FROZEN
 #  3: the solves finished, but writing the results failed: EXIT_OUTPUT_FAILED
+#  5: the results are complete, but the Output-info database could not be updated: EXIT_OUTPUT_INFO_FAILED
 
 
 class RunTerminated(SystemExit):
@@ -248,7 +247,7 @@ def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=No
                 )
 
     all_solves_seconds = time.perf_counter() - t_solve_start
-    print("--- All Flextool solves time %.4s seconds ---" % all_solves_seconds)
+    print("--- All Flextool solves time %.1f seconds ---" % all_solves_seconds)
     timing_recorder.record('all_solves', seconds=all_solves_seconds,
                            t_start=t_solve_start)
 
@@ -560,8 +559,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser()
     parser.description = (
         "Run flextool using the specified database URL. Return codes are 0: success, 1: the run stopped before its "
-        "results (an infeasible or unbounded model, or an error in the input or a solve), 2: a frozen database "
-        "(--migrate), 3: the solves finished but writing the results failed, -1: another failure.")
+        "results (an infeasible or unbounded model, an error in the input or a solve, or an unexpected error), 2: a "
+        "frozen database (--migrate), 3: the solves finished but writing the results failed, 5: the results are "
+        "complete but the Output-info database (DB_URL) could not be updated.")
     parser.add_argument('input_db_url', help='Database URL to connect to (can be copied from Toolbox workflow db item')
     parser.add_argument('output_db_url', metavar='DB_URL', nargs='?', default=None, help='Save information about result location to database for post-processing')
     parser.add_argument('--settings-db-url', help='Settings for post-processing')
@@ -653,10 +653,9 @@ def build_parser() -> argparse.ArgumentParser:
              'rules.  Given with --solver-config-dir (or '
              'FLEXTOOL_SOLVER_CONFIG_DIR), these folders come first.',
     )
-    parser.add_argument('--output-spreadsheet', metavar='PATH', help='Save results to spreadsheet file')
     parser.add_argument('--write-methods', type=str, nargs='+', default=None,
                         choices=['plot', 'parquet', 'excel', 'csv', 'spinedb'],
-                        help='Output methods to use (default: plot parquet)')
+                        help='Output methods to use (default: plot parquet, or the settings database\'s)')
     parser.add_argument('--results-db-url', type=str, default=None,
                         help='Target SpineDB URL for the spinedb write-method (default: <output-dir>/results.sqlite)')
     parser.add_argument('--output-config', metavar='PATH',
@@ -906,7 +905,7 @@ def print_run_end(full_seconds: float, solve_summary: str | None) -> None:
     """
     from flextool import run_warnings
     try:
-        print("\n--- Full execution time %.4s seconds ---------------------------------------" % full_seconds)
+        print("\n--- Full execution time %.1f seconds ---------------------------------------" % full_seconds)
         print("--------------------------------------------------------------------------\n")
         if solve_summary:
             print_solve_summary(solve_summary)
@@ -1021,7 +1020,10 @@ def main():
     # --migrate: bring an older input database to the current version before anything opens it (the engine refuses
     # one that is not current).  A frozen database stops the run, as flextool-migrate-database does.
     if args.migrate:
-        _migrate_input_or_exit(input_db_url)
+        from flextool.update_flextool.migrate_before_run import migrate_or_report
+        migrate_code = migrate_or_report(input_db_url)
+        if migrate_code:
+            sys.exit(migrate_code)
 
     # Phase-timing recorder: constructed once per CLI invocation, lives
     # on ``runner.state.timing_recorder``, writes a structured timings.csv
@@ -1135,45 +1137,24 @@ def main():
         _restore_signals()
 
 
-#: The exit code of a run stopped by a frozen database (``--migrate``), as in ``flextool-migrate-database``.
-EXIT_FROZEN = 2
-
 #: The exit code of a run whose solves finished but whose results could not be written (an error while processing
 #: or writing them, or result viewer files that could not be written): not exit 1, which says the model did not solve.
 EXIT_OUTPUT_FAILED = 3
 
-
-def _migrate_input_or_exit(input_db_url: str) -> None:
-    """Migrate the input database for ``--migrate`` (once across parallel runs); exit 2 on a frozen database, 1 when it
-    was not migrated (lock, kept or impossible pre-migration copy) or could not be restored after a failure."""
-    from flextool._file_lock import FileLockError
-    from flextool.update_flextool.frozen import FrozenDatabaseError
-    from flextool.update_flextool.migrate_before_run import migrate_before_run
-    from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
-
-    try:
-        migrate_before_run(input_db_url)
-    except FrozenDatabaseError as exc:
-        print(str(exc), file=sys.stderr, flush=True)
-        sys.exit(EXIT_FROZEN)
-    except FileLockError as exc:
-        print(f"The input database was not migrated: {exc}", file=sys.stderr, flush=True)
-        sys.exit(1)
-    except (MigrationBackupError, MigrationRestoreError) as exc:
-        print(str(exc), file=sys.stderr, flush=True)
-        sys.exit(1)
+#: The exit code of a run whose results are complete but whose record in the Output-info database (the second
+#: positional argument) could not be written.  The run record says ``succeeded``: the results are usable.
+EXIT_OUTPUT_INFO_FAILED = 5
 
 
 def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_path, output_location,
                   output_subdir, write_methods, timing_recorder, t_total_start):
     """The run of one scenario after its run record has started: header, cascade, outputs, output-info DB.
 
-    Exits 1 (``sys.exit``) when the cascade fails, :data:`EXIT_OUTPUT_FAILED` when writing the results fails; the
-    caller records the run's end state.
+    Exits 1 (``sys.exit``) when the cascade fails, :data:`EXIT_OUTPUT_FAILED` when anything after accepted solves
+    fails (writing the results, result viewer files), :data:`EXIT_OUTPUT_INFO_FAILED` when only the Output-info
+    record could not be written; the caller records the run's end state.
     """
     input_db_url = args.input_db_url
-    settings_db_url = args.settings_db_url
-    wf = work_folder
     # The folder of the solver option files, resolved once: the header shows it and the engine uses it.
     solver_config_source = resolve_solver_config_source(
         run_options=run_options, input_db_url=input_db_url, project_folder_file=args.project_folder_file,
@@ -1235,102 +1216,23 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         rec.finish("failed", exit_code=1, error={"type": type(e).__name__, "message": str(e)})
         sys.exit(1)
 
-    # If successful and requested, write outputs
-    solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run
-    viewer_failed = None  # ViewerFilesFailed: every result written, result viewer files missing; fails the run at its end
+    solve_summary = None
+    viewer_failed = None
     if return_code == 0:
-        t_write_outputs = time.perf_counter()
-        # Pass the last step's flex_data + solution so
-        # write_outputs can build par/s in memory.  ``solve_name``
-        # is the complete sub-solve identifier (e.g. ``y2025_5week``
-        # for a roll, or just the scenario name for a single solve).
-        wo_solve_name = (
-            last_step.solve_name if last_step else None
-        ) or scenario_name
-        # A Benders last solve whose final solve (item 287) did not give the whole-model results (final solve
-        # off: W-0570, or not accepted: W-0572) wrote its investment-only results (``"invest_slice"``): the run's
-        # tables are the earlier solves' and those, without dispatch rows for its periods.  Without them
-        # (``"none"``: no incumbent, or the write failed) there is no table.  With the final solve accepted
-        # (``"full"``) the step is an ordinary monolithic one.
-        _benders_results = (getattr(last_step, "benders_results", None)
-                            if last_step is not None and getattr(last_step, "is_benders", False) else "full")
-        if _benders_results != "full":
-            from flextool.engine.solve._benders_final import final_solve_on
-            if not final_solve_on(run_options):
-                from flextool import run_warnings
-                run_warnings.warn("W-0570", solve=wo_solve_name)
-        if _benders_results not in ("full", "invest_slice"):
-            rec.outputs_skipped("the last solve (a Benders solve) has no result to write")
-        else:
-            try:
-                # Multi-solve (rolling) note: the last step alone would
-                # collapse par/s to the final roll's (d,t).  write_outputs
-                # detects the per-roll realized slices persisted under
-                # ``output_raw/`` (``has_persisted_slices``) and unions them
-                # into the full-timeline par/s; ``last_step`` then only
-                # supplies the static (solve-invariant) attrs + the per-attr
-                # shape template.  We deliberately do NOT pass ``solve_steps``
-                # here — the union activates on persisted-parquet presence and
-                # carries solve labels via parquet filenames + the
-                # ``output_raw/_solve_order.txt`` creation-order manifest.
-                wo_flex_data = last_step.flex_data if last_step else None
-                if _benders_results == "invest_slice":
-                    # The Benders solve has no dispatch: its data realize no dispatch step (as its slices do).
-                    from flextool.engine.output._benders_slice import without_dispatch
-                    wo_flex_data = without_dispatch(wo_flex_data)
-                wo_solution = last_step.solution if last_step else None
-                solve_summary = write_outputs(
-                    scenario_name=scenario_name,
-                    output_location=output_location,
-                    subdir=output_subdir,
-                    output_config_path=args.output_config,
-                    active_configs=args.active_configs,
-                    write_methods=write_methods,
-                    plot_rows=(
-                        tuple(args.plot_rows) if args.plot_rows else None
-                    ),
-                    settings_db_url=settings_db_url,
-                    fallback_output_location=str(output_path),
-                    raw_output_dir=str(wf / 'output_raw'),
-                    only_first_file=args.only_first_file_per_plot,
-                    write_plot_data=args.write_plot_data,
-                    timing_recorder=timing_recorder,
-                    flex_data=wo_flex_data,
-                    solution=wo_solution,
-                    solve_name=wo_solve_name,
-                    flex_data_provider=getattr(
-                        last_step, "flex_data_provider", None
-                    ),
-                    results_db_url=args.results_db_url,
-                    settings_warnings=False,  # shown once, after the run record started
-                    last_solve_investment_only=_benders_results == "invest_slice",
-                )
-            except ViewerFilesFailed as exc:
-                # Every result was written; only result viewer files are missing (each logged at error level).
-                # The run goes on (output-info database, clean-up) and fails at its end.
-                viewer_failed = exc
-            except Exception as exc:
-                logging.error(
-                    "The solves finished, but writing the results failed: %s\nTraceback:\n%s",
-                    exc, traceback.format_exc(),
-                )
-                rec.finish("failed", exit_code=EXIT_OUTPUT_FAILED,
-                           error={"type": type(exc).__name__, "message": str(exc)})
-                sys.exit(EXIT_OUTPUT_FAILED)
-            if 'parquet' not in write_methods:
-                rec.outputs_not_requested()
-        timing_recorder.record('write_outputs', subphase='total',
-                               seconds=time.perf_counter() - t_write_outputs,
-                               t_start=t_write_outputs)
-
-        # output_raw/ is the cascade's intermediate parquet stash for
-        # write_outputs to consume. Keep it on disk only when the user
-        # opted in via --csv-dump (debug). On a normal run the user only
-        # wants the canonical output_parquet/<scenario>/ tree.
-        if not args.csv_dump:
-            raw_dir = wf / 'output_raw'
-            if raw_dir.exists():
-                shutil.rmtree(raw_dir, ignore_errors=True)
+        try:
+            solve_summary, viewer_failed = _write_results(
+                args=args, rec=rec, scenario_name=scenario_name, last_step=last_step, run_options=run_options,
+                work_folder=work_folder, output_path=output_path, output_location=output_location,
+                output_subdir=output_subdir, write_methods=write_methods, timing_recorder=timing_recorder,
+            )
+        except Exception as exc:  # noqa: BLE001 -- any error after accepted solves is the output stage's (exit 3)
+            logging.error(
+                "The solves finished, but writing the results failed: %s\nTraceback:\n%s",
+                exc, traceback.format_exc(),
+            )
+            rec.finish("failed", exit_code=EXIT_OUTPUT_FAILED,
+                       error={"type": type(exc).__name__, "message": str(exc)})
+            sys.exit(EXIT_OUTPUT_FAILED)
 
     full_seconds = time.perf_counter() - t_total_start
     print_run_end(full_seconds, solve_summary if return_code == 0 else None)
@@ -1360,80 +1262,128 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
         rec.finish("failed", exit_code=1, error=_scan_failure_error(last_step, scenario_name))
         sys.exit(1)
 
-    # Write scenario information to output database if provided
+    # The run's record in the Output-info database (scenario_key.record_run).  The results are complete by now: a
+    # failure here does not make them unusable, and gets its own exit code and message.
+    info_error = None
     if args.output_db_url:
-        # Check if database exists
-        output_db_path = sqlite_file_path(args.output_db_url)
-        db_exists = output_db_path is not None and output_db_path.exists()
-
-        with open_database_mapping(args.output_db_url, create=not db_exists) as output_db:
-            # Create/update scenario class if it doesn't exist
-            output_db.add_or_update_entity_class(name="scenario")
-
-            # Create/update parameter definition for 'output_location'
-            output_db.add_or_update_parameter_definition(
-                entity_class_name="scenario",
-                name="output_location",
-                description="Full path to the working directory"
+        from flextool.scenario_key import record_run
+        try:
+            record_run(args.output_db_url, folder=output_subdir, scenario_name=scenario_name,
+                       output_location=str(output_location))
+        except Exception as exc:  # noqa: BLE001 -- any failure of the record (a locked, damaged or unwritable file)
+            info_error = (
+                f"The results are complete in {project_paths.parquet_dir(output_location) / output_subdir}, but the "
+                f"Output-info database {args.output_db_url} could not be updated: {type(exc).__name__}: {exc}"
             )
-
-            # The run's record: the entity named after its result folder under output_parquet/ (--output-subdir,
-            # by default the scenario name), its values in the alternative named after the scenario
-            # (scenario_key.recorded_runs).  Two runs of one scenario into two folders keep a record each.
-            output_db.add_or_update_entity(
-                entity_class_name="scenario",
-                name=output_subdir
-            )
-
-            output_db.add_or_update_alternative(name=scenario_name)
-
-            # Convert folder path to database representation: the resolved
-            # output location, where this run's outputs actually are.
-            value, type_ = to_database(str(output_location))
-
-            output_db.add_or_update_parameter_value(
-                entity_class_name="scenario",
-                entity_byname=(output_subdir,),
-                parameter_definition_name="output_location",
-                alternative_name=scenario_name,
-                value=value,
-                type=type_
-            )
-
-            output_db.add_or_update_parameter_definition(
-                entity_class_name="scenario",
-                name="finish_time",
-                description="Timestamp when the scenario run finished"
-            )
-
-            dt_value = DateTime(datetime.now())
-            value, type_ = to_database(dt_value)
-
-            # Add/update execution time
-            output_db.add_or_update_parameter_value(
-                entity_class_name="scenario",
-                entity_byname=(output_subdir,),
-                parameter_definition_name="finish_time",
-                alternative_name=scenario_name,
-                value=value,
-                type=type_
-            )
-
-            try:
-                output_db.commit_session("Added/updated scenario information")
-            except NothingToCommit:
-                pass
+            logging.error("%s", info_error)
 
     if viewer_failed is not None:
         logging.error("%s", viewer_failed.summary)
         rec.finish("failed", exit_code=EXIT_OUTPUT_FAILED,
                    error={"type": type(viewer_failed).__name__, "message": str(viewer_failed)})
         sys.exit(EXIT_OUTPUT_FAILED)
+    if info_error is not None:
+        rec.finish("succeeded", exit_code=EXIT_OUTPUT_INFO_FAILED,
+                   error={"type": "OutputInfoNotUpdated", "message": info_error})
+        sys.exit(EXIT_OUTPUT_INFO_FAILED)
 
 
+def _write_results(*, args, rec, scenario_name, last_step, run_options, work_folder, output_path,
+                   output_location, output_subdir, write_methods, timing_recorder):
+    """The output stage of a run whose solves were accepted: ``write_outputs`` with the last solve's data, then the
+    clean-up of ``output_raw/``.  Returns ``(solve summary text or None, ViewerFilesFailed or None)``; any other
+    error is raised (the caller ends the run with :data:`EXIT_OUTPUT_FAILED`)."""
+    settings_db_url = args.settings_db_url
+    wf = work_folder
+    solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run
+    viewer_failed = None  # ViewerFilesFailed: every result written, result viewer files missing; fails the run at its end
+    t_write_outputs = time.perf_counter()
+    # Pass the last step's flex_data + solution so
+    # write_outputs can build par/s in memory.  ``solve_name``
+    # is the complete sub-solve identifier (e.g. ``y2025_5week``
+    # for a roll, or just the scenario name for a single solve).
+    wo_solve_name = (
+        last_step.solve_name if last_step else None
+    ) or scenario_name
+    # A Benders last solve whose final solve (item 287) did not give the whole-model results (final solve
+    # off: W-0570, or not accepted: W-0572) wrote its investment-only results (``"invest_slice"``): the run's
+    # tables are the earlier solves' and those, without dispatch rows for its periods.  Without them
+    # (``"none"``: no incumbent, or the write failed) there is no table.  With the final solve accepted
+    # (``"full"``) the step is an ordinary monolithic one.
+    _benders_results = (getattr(last_step, "benders_results", None)
+                        if last_step is not None and getattr(last_step, "is_benders", False) else "full")
+    if _benders_results != "full":
+        from flextool.engine.solve._benders_final import final_solve_on
+        if not final_solve_on(run_options):
+            from flextool import run_warnings
+            run_warnings.warn("W-0570", solve=wo_solve_name)
+    if _benders_results not in ("full", "invest_slice"):
+        rec.outputs_skipped("the last solve (a Benders solve) has no result to write")
+    else:
+        try:
+            # Multi-solve (rolling) note: the last step alone would
+            # collapse par/s to the final roll's (d,t).  write_outputs
+            # detects the per-roll realized slices persisted under
+            # ``output_raw/`` (``has_persisted_slices``) and unions them
+            # into the full-timeline par/s; ``last_step`` then only
+            # supplies the static (solve-invariant) attrs + the per-attr
+            # shape template.  We deliberately do NOT pass ``solve_steps``
+            # here — the union activates on persisted-parquet presence and
+            # carries solve labels via parquet filenames + the
+            # ``output_raw/_solve_order.txt`` creation-order manifest.
+            wo_flex_data = last_step.flex_data if last_step else None
+            if _benders_results == "invest_slice":
+                # The Benders solve has no dispatch: its data realize no dispatch step (as its slices do).
+                from flextool.engine.output._benders_slice import without_dispatch
+                wo_flex_data = without_dispatch(wo_flex_data)
+            wo_solution = last_step.solution if last_step else None
+            solve_summary = write_outputs(
+                scenario_name=scenario_name,
+                output_location=output_location,
+                subdir=output_subdir,
+                output_config_path=args.output_config,
+                active_configs=args.active_configs,
+                write_methods=write_methods,
+                plot_rows=(
+                    tuple(args.plot_rows) if args.plot_rows else None
+                ),
+                settings_db_url=settings_db_url,
+                fallback_output_location=str(output_path),
+                raw_output_dir=str(wf / 'output_raw'),
+                only_first_file=args.only_first_file_per_plot,
+                write_plot_data=args.write_plot_data,
+                timing_recorder=timing_recorder,
+                flex_data=wo_flex_data,
+                solution=wo_solution,
+                solve_name=wo_solve_name,
+                flex_data_provider=getattr(
+                    last_step, "flex_data_provider", None
+                ),
+                results_db_url=args.results_db_url,
+                settings_warnings=False,  # shown once, after the run record started
+                last_solve_investment_only=_benders_results == "invest_slice",
+            )
+        except ViewerFilesFailed as exc:
+            # Every result was written; only result viewer files are missing (each logged at error level).
+            # The run goes on (output-info database, clean-up) and fails at its end.
+            viewer_failed = exc
+        if 'parquet' not in write_methods:
+            rec.outputs_not_requested()
+    timing_recorder.record('write_outputs', subphase='total',
+                           seconds=time.perf_counter() - t_write_outputs,
+                           t_start=t_write_outputs)
 
-# Debug flag
-DEBUG = False  # Set via environment variable or config
+    # output_raw/ is the cascade's intermediate parquet stash for
+    # write_outputs to consume. Keep it on disk only when the user
+    # opted in via --csv-dump (debug). On a normal run the user only
+    # wants the canonical output_parquet/<scenario>/ tree.
+    if not args.csv_dump:
+        raw_dir = wf / 'output_raw'
+        if raw_dir.exists():
+            shutil.rmtree(raw_dir, ignore_errors=True)
+
+    return solve_summary, viewer_failed
+
 
 if __name__ == '__main__':
     run_tool(main)

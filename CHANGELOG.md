@@ -65,6 +65,41 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- The command line run, its options and its exit codes:
+  - A run whose results are complete but whose record in the output database (the second argument of
+    `flextool-run`, `output_info.sqlite` in Spine Toolbox) could not be written ends with exit code 5 and the line
+    "The results are complete in …, but the Output-info database … could not be updated"; its run record says it
+    succeeded, so its results are offered.  Before, it ended as failed with exit code 1 ("infeasible or unbounded")
+    and the window, the viewer and the AI assistant did not offer the results.  Runs that end at the same time
+    write the output database one after the other (a lock file `<database>.record.lock` beside it), so two runs
+    with a new output database no longer fail on it.
+  - Any error after the solves finished, not only one while writing the result files, ends with exit code 3 ("the
+    solves finished, but writing the results failed") instead of 1.  The help no longer lists exit code -1, which
+    nothing gave.
+  - `flextool-run`, `flextool-write-outputs` and `execute_flextool_workflow.py` write the same outputs by default:
+    plots and parquet, as the help said (a settings database's `output-*` values still apply).  Before,
+    `flextool-run` and `flextool-write-outputs` also wrote the Excel workbook and the workflow the CSV files; give
+    `--write-methods` to get them.
+  - A mistyped output configuration file (`--output-config`, `--config-path`, `--output-config-path`, or
+    `output-config-path` in a settings database) stops the command with its path (exit code 1); before, the bundled
+    `default_plots.yaml` was used without a word.  A relative `default_plots.yaml` or `templates/default_plots.yaml`
+    (as earlier settings databases have it) still means the bundled file, and an edited copy named
+    `default_plots.yaml` given with its folder is used (the workflow replaced it by the bundled file).
+  - `flextool-write-outputs --scenario-name base` re-plots `output_parquet/base/` (the documented re-plot crashed),
+    and `--read-parquet-dir DIR` reads that folder (before, only `./output_parquet/<scenario>` was read, whatever
+    DIR said).  The raw-CSV mode and `--input-db-url`, which always failed, are removed.
+  - `flextool-scenario-results sqlite:///output_info.sqlite --alternatives …` opens the database in the current
+    folder (before, `/output_info.sqlite`).
+  - `python run_flextool.py … --threads 2` gives FlexTool's data processing 2 threads (before 8, with two wrong
+    warnings), as `flextool-run` does.
+  - Run times of 10,000 seconds and more are printed in full ("Full execution time 12345.7 seconds"; before, "1234").
+  - `execute_flextool_workflow.py` stops with the message of a database it did not migrate (a kept pre-migration
+    copy, a migration that could not be undone) and exit code 1, as `flextool-run --migrate` does; before, a
+    traceback.
+  - `--output-spreadsheet` of `flextool-run` is removed: it did nothing (`--write-methods excel` writes the
+    workbook).
+  - The FlexTool window passes the plot configuration file of its Plot settings to the output and comparison
+    commands with its full path.
 - Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
   model and the result tables use the order of the timeline and of the solve.  The fault was there since 4.0.0,
   which took the first, last and next step or period by sorting their names as text.  Unpadded step names

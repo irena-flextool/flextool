@@ -97,13 +97,16 @@ def write_comparison_metadata(output_dir: Path | str, scenarios: list[str], memb
         raise
 
 
-def read_scenario_folders(db_url: str) -> dict[str, str]:
+def read_scenario_folders(db_url: str, alternatives: list[str] | None = None) -> dict[str, str]:
     """Read the Output-info database: the result folder of each scenario's run and its output location.
 
     Parameters
     ----------
     db_url : str
         URL of the Output-info database (a run's ``--output-db-url``)
+    alternatives : list of str, optional
+        The scenarios to read (``--alternatives``); else the database URL's alternative filter (Spine Toolbox),
+        else every alternative.
 
     Returns
     -------
@@ -120,8 +123,8 @@ def read_scenario_folders(db_url: str) -> dict[str, str]:
         # Get alternative names from URL filter config (set by Spine Toolbox)
         # or fall back to reading all alternatives from the database.
         filter_configs = db_map.get_filter_configs()
-        alternative_names: list[str] = []
-        for cfg in filter_configs:
+        alternative_names: list[str] = list(alternatives or [])
+        for cfg in filter_configs if not alternative_names else ():
             if cfg.get('type') == 'alternative_filter':
                 alternative_names = cfg['alternatives']
                 break

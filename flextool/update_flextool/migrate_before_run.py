@@ -26,6 +26,10 @@ from pathlib import Path
 from flextool._file_lock import FileLockError, exclusive_file_lock
 from flextool.sqlite_url import sqlite_url_string
 
+#: The exit code of a command that refused a frozen database (``flextool-migrate-database``, ``flextool-run
+#: --migrate``, the workflow runner).
+EXIT_FROZEN = 2
+
 #: The suffix of the lock file next to the database.
 LOCK_SUFFIX = ".migrate.lock"
 #: The environment variable that sets how long (seconds) a migration waits for the lock on Windows.
@@ -115,6 +119,30 @@ def migrate_before_run(database: str) -> int | None:
         pass
     with migration_lock(path):
         return _migrate_locked(path)
+
+
+def migrate_or_report(database: str) -> int:
+    """:func:`migrate_before_run` for a command line (``flextool-run --migrate``, the workflow runner): ``0`` when
+    the database is current now; otherwise the one-line message on the standard error and the exit code,
+    :data:`EXIT_FROZEN` for a frozen database, ``1`` when it was not migrated (the lock could not be taken, or a
+    pre-migration copy of an earlier migration is still there) or a failed migration could not be put back."""
+    import sys
+
+    from flextool.update_flextool.frozen import FrozenDatabaseError
+    from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
+
+    try:
+        migrate_before_run(database)
+    except FrozenDatabaseError as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return EXIT_FROZEN
+    except FileLockError as exc:
+        print(f"The input database was not migrated: {exc}", file=sys.stderr, flush=True)
+        return 1
+    except (MigrationBackupError, MigrationRestoreError) as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+    return 0
 
 
 def _needed(path: Path) -> tuple[str | None, int | None]:

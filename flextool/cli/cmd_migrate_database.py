@@ -11,10 +11,8 @@ from flextool._file_lock import FileLockError
 from flextool.update_flextool.data_version import DataVersionError
 from flextool.update_flextool.db_migration import migrate_database
 from flextool.update_flextool.frozen import FrozenDatabaseError, migrate_copy, read_frozen, sqlite_path_from
+from flextool.update_flextool.migrate_before_run import EXIT_FROZEN
 from flextool.update_flextool.migration_backup import MigrationBackupError, MigrationRestoreError
-
-#: The exit code of a refused frozen database.
-EXIT_FROZEN = 2
 
 
 def build_parser() -> argparse.ArgumentParser:

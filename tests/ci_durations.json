@@ -934,6 +934,7 @@
  "tests/test_rp_alternative_name.py": 8.2,
  "tests/test_rp_force_include_wiring.py": 17.1,
  "tests/test_rp_solves_filter.py": 9.5,
+ "tests/test_run_entry_options.py": 35.0,
  "tests/test_run_options.py": 0.7,
  "tests/test_safe_names.py": 0.2,
  "tests/test_safe_text.py": 0.1,

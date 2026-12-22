@@ -18,23 +18,39 @@ from flextool.run_record import describe_unusable, read_status_settled, results_
 from flextool.safe_names import describe_name, output_name_problem
 
 
+def plot_config_path(config_file: str | None) -> Path:
+    """The plot configuration file a plot settings' ``config_file`` names, as an absolute path.
+
+    Unset: the bundled ``default_plots.yaml``.  Absolute paths are returned as-is.  A bare name like
+    ``default_plots.yaml`` or the legacy ``templates/default_plots.yaml`` (``default_comparison_plots.yaml``: its
+    plots are in ``default_plots.yaml`` now) is the bundled file of that name.  Any other relative path is resolved
+    against the window's working folder (the Plot settings dialog stores it relative to that folder); the command
+    lines pass the absolute path, since their processes run in another folder.
+    """
+    from flextool._resources import package_data_path
+
+    if not config_file:
+        return package_data_path("schemas/default_plots.yaml")
+    p = Path(config_file)
+    if p.is_absolute():
+        return p
+    if p.name == "default_comparison_plots.yaml":
+        return package_data_path("schemas/default_plots.yaml")
+    if p.name in {"default_plots.yaml", "default_plot_settings.yaml"}:
+        return package_data_path(f"schemas/{p.name}")
+    return Path.cwd() / p
+
+
 def active_plot_configs(ps, config_file: str | None = None) -> list[str]:
     """The plot configurations to draw for the plot settings *ps* (``PlotSettings``): its ``active_configs``, else
     every configuration of its configuration file (*config_file* when given, else ``ps.config_file``, else the
-    bundled ``default_plots.yaml``), else ``["default"]``."""
+    bundled ``default_plots.yaml``; :func:`plot_config_path`), else ``["default"]``."""
     if ps.active_configs:
         return ps.active_configs
-    from flextool._resources import package_data_path
     from flextool.gui.config_parser import parse_plot_configs
 
     config_file = config_file if config_file is not None else ps.config_file
-    if config_file:
-        config_path = Path(config_file)
-        if not config_path.is_absolute():
-            config_path = Path.cwd() / config_path
-    else:
-        config_path = package_data_path("schemas/default_plots.yaml")
-    return parse_plot_configs(config_path) or ["default"]
+    return parse_plot_configs(plot_config_path(config_file)) or ["default"]
 
 
 def comparison_command(project_path: Path, settings, folders: list[str], *, plots: bool, excel: bool) -> list[str]:
@@ -51,13 +67,9 @@ def comparison_command(project_path: Path, settings, folders: list[str], *, plot
         "--plot-dir", str(project_paths.plot_comparisons_dir(project_path)),
         "--comparison-parquet-dir", str(project_paths.parquet_comparison_dir(project_path)),
     ]
-    # A setting that still names the removed default_comparison_plots.yaml: the comparison plots are in
-    # default_plots.yaml.
     cfg_file = comp.config_file
-    if cfg_file and cfg_file.endswith("default_comparison_plots.yaml"):
-        cfg_file = cfg_file.replace("default_comparison_plots.yaml", "default_plots.yaml")
     if cfg_file:
-        cmd.extend(["--output-config-path", cfg_file])
+        cmd.extend(["--output-config-path", str(plot_config_path(cfg_file))])
     cmd.extend(["--active-configs", *active_plot_configs(comp, cfg_file)])
     if comp.duration > 0:
         cmd.extend(["--plot-rows", str(comp.start_time), str(comp.start_time + comp.duration - 1)])
@@ -126,7 +138,7 @@ class _JobCommands:
         # Output config file
         single = settings.single_plot_settings
         if single.config_file:
-            cmd.extend(["--output-config", single.config_file])
+            cmd.extend(["--output-config", str(plot_config_path(single.config_file))])
 
         # Active configs — pass all available if none explicitly set
         cmd.extend(["--active-configs", *active_plot_configs(single)])

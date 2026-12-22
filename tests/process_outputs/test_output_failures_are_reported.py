@@ -4,8 +4,10 @@ The result viewer's files (the plot plans): a failure in one is collected, every
 written, and the run (or the scenario comparison) then fails with each collected failure at error level and a
 non-zero exit.  The results database: a table that cannot be converted stops the write before the database is
 touched.  ``output_raw/manifest.json``: a failure stops the run.  The command line run: a failure while writing the
-results after the solves finished (a missing file, result viewer files) ends it with exit code 3, not 1 (which says
-the model did not solve); a missing-file error there once gave "outputs skipped" and exit 0.
+results after the solves finished (a missing file, result viewer files, any other error after the solves) ends it
+with exit code 3, not 1 (which says the model did not solve); a missing-file error there once gave "outputs skipped"
+and exit 0.  An Output-info database that cannot be updated after complete results: exit code 5, and the run record
+says the run succeeded (its results are usable) with the Output-info error.
 
 One injected failure per site; ``base`` is solved once for the module.
 """
@@ -239,7 +241,7 @@ def test_the_comparison_command_exits_non_zero(monkeypatch, caplog):
     def fails(**_kw):
         raise ViewerFilesFailed("Scenario comparison", [("the plot plans", _Injected("injected failure"))])
 
-    monkeypatch.setattr(csr, "read_scenario_folders", lambda url: {"base": "/p/base"})
+    monkeypatch.setattr(csr, "read_scenario_folders", lambda url, alternatives=None: {"base": "/p/base"})
     monkeypatch.setattr(csr.orchestrator, "run", fails)
     monkeypatch.setattr(sys, "argv", ["flextool-scenario-results", "sqlite:///members.sqlite"])
     with caplog.at_level(logging.ERROR), pytest.raises(SystemExit) as exit_info:
@@ -253,12 +255,13 @@ def test_the_comparison_command_exits_non_zero(monkeypatch, caplog):
 # ---------------------------------------------------------------------------
 
 
-def _cli_run(test_db_url: str, tmp_path: Path, inject: str) -> subprocess.CompletedProcess:
+def _cli_run(test_db_url: str, tmp_path: Path, inject: str, info_url: str | None = None) -> subprocess.CompletedProcess:
+    positional = [test_db_url] + ([info_url] if info_url else [])
     script = textwrap.dedent(f"""
         import sys
         {inject}
         from flextool.cli.cmd_run_flextool import main
-        sys.argv = ["flextool", {test_db_url!r}, "--scenario-name", {SCENARIO!r},
+        sys.argv = ["flextool", *{positional!r}, "--scenario-name", {SCENARIO!r},
                     "--work-folder", {str(tmp_path / "w")!r}, "--output-location", {str(tmp_path / "out")!r},
                     "--write-methods", "parquet", "csv"]
         main()
@@ -309,3 +312,43 @@ def test_the_run_command_fails_on_a_missing_file_while_writing_the_outputs(test_
     status = _status(tmp_path)
     assert status["state"] == "failed" and status["exit_code"] == 3
     assert status["error"] == {"type": "FileNotFoundError", "message": "injected missing file"}
+
+
+def test_an_error_after_the_solves_outside_the_result_writer_exits_3(test_db_url, tmp_path):
+    """Any error in the output stage after accepted solves outside ``write_outputs``, here the run's timing of the
+    stage: exit 3 and the "writing the results failed" line; before, exit 1 (which says the model did not solve)."""
+    inject = textwrap.dedent("""
+        from flextool.cli import _timing
+        _record = _timing.TimingRecorder.record
+        def _fail(self, phase, *a, **k):
+            if phase == "write_outputs" and k.get("subphase") == "total":  # the run's own timing of the stage
+                raise RuntimeError("injected post-solve failure")
+            return _record(self, phase, *a, **k)
+        _timing.TimingRecorder.record = _fail
+    """).replace("\n", "\n        ")
+    proc = _cli_run(test_db_url, tmp_path, inject)
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert ("The solves finished, but writing the results failed: injected post-solve failure"
+            in proc.stdout + proc.stderr)
+    status = _status(tmp_path)
+    assert status["state"] == "failed" and status["exit_code"] == 3
+    assert status["error"] == {"type": "RuntimeError", "message": "injected post-solve failure"}
+
+
+def test_an_output_info_database_that_cannot_be_updated_exits_5_with_usable_results(test_db_url, tmp_path):
+    """The Output-info database is a text file: the results are complete, so the record says ``succeeded`` (they
+    are offered) with exit code 5 and the Output-info error; before, ``failed`` and exit 1 ("infeasible or
+    unbounded"), which hid the results."""
+    from flextool.run_record import results_usable
+
+    info = tmp_path / "bad_info.sqlite"
+    info.write_text("not a database\n", encoding="utf-8")
+    proc = _cli_run(test_db_url, tmp_path, "", info_url="sqlite:///" + info.as_posix())
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    text = proc.stdout + proc.stderr
+    assert "The results are complete" in text and "could not be updated" in text and "bad_info.sqlite" in text
+    status = _status(tmp_path)
+    assert status["state"] == "succeeded" and status["exit_code"] == 5
+    assert status["error"]["type"] == "OutputInfoNotUpdated" and "bad_info.sqlite" in status["error"]["message"]
+    assert status["outputs"]["parquet_state"] == "written" and results_usable(status)
+    assert any(_parquet_dir(tmp_path / "out").glob("*.parquet"))

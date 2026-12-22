@@ -4,7 +4,8 @@ A project's results live in ``output_parquet/<folder>/``.  The FlexTool window n
 ``<scenario>_<source number>`` (:func:`format_subdir`), so that two input sources with a scenario of the same name
 never share a folder, and the folder name alone says which source it came from.  A run started elsewhere (the
 command line, Spine Toolbox, the calibrator) writes the folder its ``--output-subdir`` names, by default the bare
-scenario name; with an Output-info database it records that folder there (:func:`recorded_runs`).
+scenario name; with an Output-info database it records that folder there (:func:`record_run`, read back by
+:func:`recorded_runs`).
 
 Encodings
 ---------
@@ -210,3 +211,57 @@ def recorded_runs(db_map, scenario_name: str) -> dict[str, str]:
             alternative_name=scenario_name,
         )
     }
+
+
+#: The suffix of the lock file beside a local Output-info database while a run writes its record.
+RECORD_LOCK_SUFFIX = ".record.lock"
+
+
+def record_run(output_db_url: str, *, folder: str, scenario_name: str, output_location: str) -> None:
+    """Record a finished run in the Output-info database *output_db_url* (created when missing): the ``scenario``
+    entity named after its result *folder*, its ``output_location`` and ``finish_time`` in the alternative named
+    after *scenario_name* (read back by :func:`recorded_runs`).
+
+    Runs that end together write one database: for a local sqlite file the whole write (creating the file, the
+    ``scenario`` class and its parameters, the commit) holds an exclusive lock on ``<db>.record.lock``, so a second
+    writer opens the database after the first committed (two writers adding the class to a database that did not
+    have it collided).  Raises what the database or the lock raises.
+    """
+    from datetime import datetime
+
+    from spinedb_api import DateTime, to_database
+    from spinedb_api.exception import NothingToCommit
+
+    from flextool._file_lock import exclusive_file_lock
+    from flextool.sqlite_url import sqlite_file_path
+    from flextool.update_flextool.db_handle import open_database_mapping
+
+    path = sqlite_file_path(output_db_url)
+
+    def _write() -> None:
+        with open_database_mapping(output_db_url, create=path is None or not path.exists()) as db:
+            db.add_or_update_entity_class(name="scenario")
+            db.add_or_update_parameter_definition(entity_class_name="scenario", name="output_location",
+                                                  description="Full path to the working directory")
+            db.add_or_update_parameter_definition(entity_class_name="scenario", name="finish_time",
+                                                  description="Timestamp when the scenario run finished")
+            db.add_or_update_entity(entity_class_name="scenario", name=folder)
+            db.add_or_update_alternative(name=scenario_name)
+            for parameter, value in (("output_location", str(output_location)),
+                                     ("finish_time", DateTime(datetime.now()))):
+                data, type_ = to_database(value)
+                db.add_or_update_parameter_value(
+                    entity_class_name="scenario", entity_byname=(folder,), parameter_definition_name=parameter,
+                    alternative_name=scenario_name, value=data, type=type_)
+            try:
+                db.commit_session("Added/updated scenario information")
+            except NothingToCommit:
+                pass
+
+    if path is None:
+        _write()
+        return
+    path = path.resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with exclusive_file_lock(path.with_name(path.name + RECORD_LOCK_SUFFIX)):
+        _write()

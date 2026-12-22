@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -12,8 +11,6 @@ from spinedb_api import from_database, Array
 from flextool import project_paths
 from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.sqlite_url import sqlite_file_path
-from spinedb_api.filters.alternative_filter import alternative_filter_config
-from spinedb_api.filters.tools import append_filter_config
 
 from flextool.cli._console import run_tool
 from flextool.scenario_comparison import orchestrator
@@ -128,6 +125,7 @@ def main() -> None:
 
     # Resolve parameters: CLI args > settings DB > hardcoded defaults
     output_config_path = args.output_config_path
+    config_given_by = "--output-config-path"
     active_configs = args.active_configs
     plot_rows = args.plot_rows
     write_to_xlsx = args.write_to_xlsx
@@ -149,6 +147,7 @@ def main() -> None:
 
                 if output_config_path is None and 'output-config-path' in settings_params:
                     output_config_path = str(settings_params['output-config-path'])
+                    config_given_by = "output-config-path of the settings database"
 
                 if active_configs is None and 'active-output-configs' in settings_params:
                     val = settings_params['active-output-configs']
@@ -175,35 +174,13 @@ def main() -> None:
                     shared_legend = bool(settings_params['shared-legend'])
 
     # Apply hardcoded defaults for anything still unset
-    from flextool._resources import package_data_path
-    _default_plots = str(package_data_path("schemas/default_plots.yaml"))
-    if output_config_path is None:
-        output_config_path = _default_plots
-    elif not os.path.isabs(output_config_path):
-        # Legacy: settings DB may carry a repo-relative override like
-        # ``templates/default_plots.yaml``.  Treat such relative paths
-        # as references to the bundled default — the wheel install no
-        # longer has a repo root.
-        if os.path.basename(output_config_path) in {
-            'default_plots.yaml', 'default_comparison_plots.yaml'
-        }:
-            output_config_path = _default_plots
-        else:
-            output_config_path = os.path.abspath(output_config_path)
-
-    # Migrate stale settings: comparison rendering now lives inside
-    # default_plots.yaml (driven by per-leaf ``scenario_rule``).  An
-    # existing settings DB or user override may still point to the
-    # deleted ``default_comparison_plots.yaml`` — silently redirect
-    # to the merged file so the run doesn't blow up.
-    if (os.path.basename(output_config_path) == 'default_comparison_plots.yaml'
-            or not os.path.isfile(output_config_path)):
-        if output_config_path != _default_plots:
-            logging.info(
-                "output-config-path %s not found or superseded — using "
-                "bundled %s instead.", output_config_path, _default_plots,
-            )
-        output_config_path = _default_plots
+    from flextool.engine.input._solve_state import FlexToolConfigError
+    from flextool.process_outputs._output_settings import resolve_output_config
+    try:
+        output_config_path = resolve_output_config(output_config_path, given_by=config_given_by)
+    except FlexToolConfigError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(1)
     if active_configs is None:
         active_configs = ['default']
     if plot_rows is None:
@@ -242,16 +219,12 @@ def main() -> None:
         # With --parquet-base-dir the parquets sit directly in base_dir/scenario/,
         # so the extra subdirectory level is not needed.
         parquet_subdir = ''
-    elif alternatives and db_url is not None:
-        # Database mode with alternative filters
-        alternative_filter = alternative_filter_config(alternatives)
-        db_url = append_filter_config(db_url, alternative_filter)
     if pre_built_folders is None and db_url is not None:
         # Database mode: the scenario names come from the Output-info database too (all of its alternatives, or a
         # Toolbox filter's); one that cannot name a folder is left out with a warning, as the comparison lists do.
         print(f"Reading scenario information from {db_url}...")
         pre_built_folders = {}
-        for name, folder in read_scenario_folders(db_url).items():
+        for name, folder in read_scenario_folders(db_url, alternatives).items():
             try:
                 check_output_name(name, "scenario name")
             except UnsafeNameError as exc:
