@@ -54,7 +54,7 @@ def _reinstall_if_needed():
 
     result = subprocess.run(
         python_module_argv("pip", "show", "flextool"),
-        capture_output=True, text=True, env=pip_env(),
+        capture_output=True, text=True, encoding="utf-8", env=pip_env(),
     )
     is_editable = "Editable project location" in result.stdout
 

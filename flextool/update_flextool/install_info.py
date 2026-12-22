@@ -183,7 +183,7 @@ def _git(root: Path, *args: str, timeout: float = 10.0) -> subprocess.CompletedP
     # On Windows a GUI process (no console) would flash a console window for every git call.
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     return subprocess.run(
-        ["git", *args], cwd=root, timeout=timeout, capture_output=True, text=True,
+        ["git", *args], cwd=root, timeout=timeout, capture_output=True, text=True, encoding="utf-8",
         creationflags=flags,
     )
 
@@ -273,7 +273,7 @@ def _git_behind_upstream(root: Path, timeout: float) -> bool:
             ref = f"{_default_remote(root)}/{branch}"
         result = subprocess.run(
             ["git", "rev-list", "--count", f"HEAD..{ref}"],
-            cwd=root, timeout=timeout, check=True, capture_output=True, text=True,
+            cwd=root, timeout=timeout, check=True, capture_output=True, text=True, encoding="utf-8",
         )
         return int(result.stdout.strip() or "0") > 0
     except Exception:
