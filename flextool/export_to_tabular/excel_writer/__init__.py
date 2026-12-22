@@ -17,9 +17,8 @@ Modules, by topic:
 
 The export sets per-run state as module globals before it writes the sheets, each in the one module whose
 functions read it: ``_common._index_classifier`` and ``_common._entity_alts_index`` (through
-``_common._build_entity_alts_index``); ``_v2_metadata._data_type_overrides``, ``_units_row`` and
-``_period_only_params``; ``_periodic._time_structure_classes``; ``_transposed._info_rows`` and
-``_stochastic_index_names``.  They are not re-exported here: an assignment to the package would not reach the
+``_common._build_entity_alts_index``); ``_v2_metadata._data_type_overrides`` and ``_units_row``;
+``_periodic._time_structure_classes``; ``_transposed._info_rows`` and ``_stochastic_index_names``.  They are not re-exported here: an assignment to the package would not reach the
 functions that read them.
 """
 

@@ -52,7 +52,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _get_param_data_type,
     _get_param_default_string,
     _get_param_description,
-    _lock_metadata_cells,
     _param_notes,
     _write_param_reference,
 )
@@ -399,7 +398,6 @@ def write_stochastic_sheet_v2(
     cur_row += 1
 
     # ── Write data rows ──────────────────────────────────────────
-    first_data_row = cur_row
     for idx_tuple in ordered_tuples:
         _write_row(ws, cur_row, 1, idx_tuple)
         _write_row(ws, cur_row, def_col + 1, [lookup.get(idx_tuple) for lookup in col_lookups])
@@ -419,7 +417,7 @@ def write_stochastic_sheet_v2(
     color_end_col = last_data_col + 2  # extend coloring 2 cols beyond data
     _write_param_reference(
         ws, color_end_col, spec, db_contents, header_row=n_header_rows,
-        n_data_rows=cur_row - first_data_row, layout="stochastic",
+        layout="stochastic",
         shown_params=list(spec.parameter_names),
     )
 
@@ -667,7 +665,7 @@ def write_timeseries_sheet_v2(
     color_end_col = last_data_col + 2
     _write_param_reference(
         ws, color_end_col, spec, db_contents, header_row=n_header_rows,
-        n_data_rows=n_data_rows, layout="timeseries",
+        layout="timeseries",
         shown_params=list(spec.parameter_names),
     )
 
@@ -735,7 +733,3 @@ def write_timeseries_sheet_v2(
         notes=ts_notes,
     )
 
-    _lock_metadata_cells(
-        ws, meta_rows=n_header_rows, meta_cols=2,
-        data_start_row=n_header_rows + 1, data_start_col=1,
-    )

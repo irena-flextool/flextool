@@ -283,11 +283,6 @@ def _make_base_name(class_name: str, drop_dims: list[str]) -> str:
     return "_".join(filtered)
 
 
-def _sheet_name_in_order(name: str, sheet_order: list[str]) -> bool:
-    """Check if a sheet name is present in the YAML sheet_order list."""
-    return name in sheet_order
-
-
 def _add_multi_index_params(layout_params: dict[str, list[str]], types: set[str], db_contents: DatabaseContents,
                             classes: list[str], pname: str) -> None:
     """Route a parameter to the multi-index sheets.  One that takes a stochastic map has its _s sheet, and a _pt
@@ -322,7 +317,7 @@ def _multi_index_specs(display_name: str, layout_params: dict[str, list[str]], c
 def _multi_index_spec(display_name: str, kind: str, pname: str, only: bool, classes: list[str],
                       entity_cols: list[str], param_defs: dict[str, dict], sheet_order: list[str],
                       direction_col: str | None, direction_map: dict[str, str] | None) -> SheetSpec:
-    one = only and not _sheet_name_in_order(f"{display_name}_{kind}_{pname}", sheet_order)
+    one = only and f"{display_name}_{kind}_{pname}" not in sheet_order
     spec = SheetSpec(
         sheet_name=f"{display_name}_{kind}" if one else f"{display_name}_{kind}_{pname}",
         layout="stochastic",
@@ -467,7 +462,7 @@ def build_sheet_specs(
 
             suffix = layout_to_suffix[layout_key] if use_suffix else ""
             if not use_suffix and layout_key == "constant":
-                if _sheet_name_in_order(f"{group_name}_c", sheet_order):
+                if f"{group_name}_c" in sheet_order:
                     suffix = "_c"
 
             sheet_nm = f"{group_name}{suffix}"
@@ -713,7 +708,7 @@ def build_sheet_specs(
             # When only one layout, check sheet_order for suffix convention
             if not use_suffix:
                 candidate = f"{display_name}{layout_to_suffix[layout_key]}"
-                if _sheet_name_in_order(candidate, sheet_order):
+                if candidate in sheet_order:
                     suffix = layout_to_suffix[layout_key]
 
             sheet_nm = f"{display_name}{suffix}"

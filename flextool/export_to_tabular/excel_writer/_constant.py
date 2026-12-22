@@ -42,7 +42,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _build_filter_label,
     _get_param_data_type,
     _get_param_default_string,
-    _lock_metadata_cells,
     _outline_parameter_groups,
     _param_description,
     _param_notes,
@@ -211,7 +210,7 @@ def write_constant_sheet_v2(
     last_data_col = def_col + len(right_cols) - 1
     _write_param_reference(
         ws, last_data_col + 1, spec, db_contents, header_row=def_row,
-        n_data_rows=len(data_rows), layout="constant",
+        layout="constant",
         shown_params=all_params + list(spec.omitted_params),
     )
 
@@ -256,14 +255,6 @@ def write_constant_sheet_v2(
     )
     _outline_parameter_groups(ws, spec, db_contents, {c: p for p, c in param_col_map.items()}, def_row)
 
-    # --- Lock metadata ---
-    _lock_metadata_cells(
-        ws,
-        meta_rows=def_row,
-        meta_cols=def_col,
-        data_start_row=data_start_row,
-        data_start_col=1,
-    )
     return _params_without_values(data_rows, param_col_map)
 
 
@@ -558,11 +549,3 @@ def write_link_sheet_v2(
         dv.sqref = f"{letter}3:{letter}{len(rows) + 500}"
         ws.add_data_validation(dv)
 
-    # --- Lock metadata ---
-    _lock_metadata_cells(
-        ws,
-        meta_rows=2,
-        meta_cols=1,
-        data_start_row=3,
-        data_start_col=2,
-    )

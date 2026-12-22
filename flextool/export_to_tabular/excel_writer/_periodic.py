@@ -47,7 +47,6 @@ from flextool.export_to_tabular.excel_writer._v2_metadata import (
     _build_filter_label,
     _get_param_data_type,
     _get_param_default_string,
-    _lock_metadata_cells,
     _outline_parameter_groups,
     _param_description,
     _param_notes,
@@ -172,7 +171,7 @@ def write_nested_periodic_sheet_v2(
     last_data_col = def_col + len(right_cols) - 1
     _write_param_reference(
         ws, last_data_col + 1, spec, db_contents, header_row=def_row,
-        n_data_rows=len(data_rows), layout="nested_periodic",
+        layout="nested_periodic",
         shown_params=nested_params,
     )
 
@@ -426,7 +425,7 @@ def write_periodic_sheet_v2(
     last_data_col = def_col + len(right_cols) - 1
     _write_param_reference(
         ws, last_data_col + 1, spec, db_contents, header_row=def_row,
-        n_data_rows=len(data_rows), layout="periodic",
+        layout="periodic",
         shown_params=list(spec.parameter_names) + list(spec.omitted_params),
     )
 
@@ -453,12 +452,4 @@ def write_periodic_sheet_v2(
         _add_data_validation(ws, [], def_col, len(entity_cols), spec, db_contents,
                              max_data_rows=max(len(data_rows), 1) + 3, data_start_row=data_start_row)
 
-    # --- Lock metadata ---
-    _lock_metadata_cells(
-        ws,
-        meta_rows=def_row,
-        meta_cols=def_col,
-        data_start_row=data_start_row,
-        data_start_col=1,
-    )
     return _params_without_values(data_rows, param_col_map)

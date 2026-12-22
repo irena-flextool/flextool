@@ -1,6 +1,6 @@
 """The metadata of the v2 (self-describing) sheets: the metadata and definition rows, data-type labels, defaults,
 descriptions, dropdown validation, the parameter reference block and cell locking, with the settings the export
-sets (``_data_type_overrides``, ``_units_row``, ``_period_only_params``).
+sets (``_data_type_overrides``, ``_units_row``).
 
 Part of :mod:`flextool.export_to_tabular.excel_writer` (see the package docstring)."""
 
@@ -420,72 +420,17 @@ def _add_data_validation(
         ws.add_data_validation(dv)
 
 
-# Period-only params from settings, set by export_to_excel.
-_period_only_params: dict[str, list[str]] = {}
-
-
-def _is_param_valid_for_layout(
-    pdef: dict, layout: str, entity_class: str = "",
-) -> bool:
-    """Check if a parameter is valid for a given sheet layout."""
-    type_list = pdef.get("parameter_type_list")
-    if not type_list:
-        return layout == "constant"
-    types = set(type_list)
-    pname = pdef["name"]
-
-    if layout == "constant":
-        return bool(types & {"str", "float", "array", "2d_map"})
-    elif layout == "periodic":
-        return bool(types & {"1d_map", "2d_map", "array"})
-    elif layout == "timeseries":
-        if not (types & {"1d_map", "3d_map", "4d_map"}):
-            return False
-        # Filter out period-only params
-        period_only = _period_only_params.get(entity_class, [])
-        if pname in period_only:
-            return False
-        return True
-    return True
-
-
-def _get_all_param_defs_for_class(
-    entity_classes: list[str],
-    db_contents: DatabaseContents,
-    layout: str = "constant",
-) -> list[dict]:
-    """Get parameter definitions valid for the given layout, deduplicated by name."""
-    seen: set[str] = set()
-    result: list[dict] = []
-    for entity_class in entity_classes:
-        for pdef in db_contents.parameter_definitions.get(entity_class, []):
-            if pdef["name"] not in seen and _is_param_valid_for_layout(pdef, layout, entity_class):
-                seen.add(pdef["name"])
-                result.append(pdef)
-    result.sort(key=lambda p: p["name"])
-    return result
-
-
 def _write_param_reference(
     ws: Worksheet,
     start_col: int,
     spec: SheetSpec,
     db_contents: DatabaseContents,
     header_row: int = 3,
-    n_data_rows: int = 0,
     layout: str = "constant",
     shown_params: list[str] | None = None,
-    row_types: dict[int, str] | None = None,
 ) -> None:
-    """Write reference sections to the right of the data area.
-
-    For transposed sheets with row_types (multi-param timeseries):
-      Writes a "quadruplet" section mirroring description/data_type/
-      alternative(empty)/parameter rows, plus a convenience section below.
-
-    For standard sheets:
-      Writes only the convenience section (parameter name | description).
-    """
+    """Write the parameter reference to the right of the data area: one row per shown parameter with its name,
+    data type and description."""
     if not shown_params:
         return
 
@@ -495,39 +440,11 @@ def _write_param_reference(
         for pdef in db_contents.parameter_definitions.get(entity_class, []):
             all_pdefs_map[pdef["name"]] = pdef
 
-    # Get ALL valid params for this layout (for the quadruplet — extra params not shown)
-    all_valid = _get_all_param_defs_for_class(spec.entity_classes, db_contents, layout=layout)
-    shown_set = set(shown_params)
-    [p for p in all_valid if p["name"] not in shown_set]
-
     pdefs = [all_pdefs_map[p] for p in shown_params if p in all_pdefs_map]
     if not pdefs:
         return
 
     ref_col = start_col + 1  # after empty separator column
-
-    # ------------------------------------------------------------------
-    # Quadruplet section for transposed sheets (description, data_type,
-    # alternative[empty], parameter) — shows ALL valid params so user
-    # can copy columns when adding new entities.
-    # ------------------------------------------------------------------
-    if row_types and all_valid:
-        for i, pdef in enumerate(all_valid):
-            col = ref_col + i
-            pname = pdef["name"]
-            for row_num, rtype in row_types.items():
-                if rtype == "description":
-                    desc = pdef.get("description", "")
-                    if desc:
-                        ws.cell(row=row_num, column=col, value=description_cell_value(desc))
-                elif rtype == "data_type":
-                    dtype = _get_param_data_type(pname, spec.entity_classes, db_contents, layout=layout)
-                    ws.cell(row=row_num, column=col, value=dtype)
-                elif rtype == "alternative":
-                    pass  # leave empty — user fills this when copying
-                elif rtype == "parameter":
-                    ws.cell(row=row_num, column=col, value=pname)
-                # entity row: leave empty
 
     # ------------------------------------------------------------------
     # Convenience section (parameter | data type | description)
@@ -565,32 +482,3 @@ def _write_param_reference(
     ws.column_dimensions[get_column_letter(ref_col + 2)].width = REFERENCE_DESCRIPTION_WIDTH
 
 
-def _lock_metadata_cells(
-    ws: Worksheet,
-    meta_rows: int,
-    meta_cols: int,
-    data_start_row: int,
-    data_start_col: int,
-    max_data_rows: int = 500,
-) -> None:
-    """Apply sheet protection, locking metadata cells and unlocking data cells.
-
-    Uses column-level unlocking for efficiency: sets entire data columns as
-    unlocked rather than individual cells.  For the metadata columns in the
-    data region, only the metadata rows stay locked (the default).
-
-    Skips protection entirely when the data region exceeds *max_data_rows*
-    to avoid bloating the file with per-cell styles.
-
-    Args:
-        ws: Target worksheet.
-        meta_rows: Number of metadata rows (rows 1..meta_rows are locked).
-        meta_cols: Number of metadata columns (columns 1..meta_cols are locked in data rows).
-        data_start_row: First row of the data region.
-        data_start_col: First column of the data region.
-        max_data_rows: Skip protection if data exceeds this many rows.
-    """
-    # TODO: Re-enable sheet protection once LibreOffice compatibility is verified.
-    # The current openpyxl set_password("") creates a hash that can crash
-    # LibreOffice on some systems.  Disabled for now.
-    return

@@ -176,7 +176,6 @@ def export_to_excel(
     db_url: str,
     output_path: str,
     include_advanced: bool = False,
-    include_stochastics: bool = False,  # deprecated alias for include_advanced
     include_groups: list[str] | None = None,
     units_row: bool = False,
     omit_empty_columns: bool = False,
@@ -190,7 +189,6 @@ def export_to_excel(
         output_path: Output .xlsx file path
         include_advanced: Whether to include advanced sheets (solve sequences,
             periods_available, stochastic data).
-        include_stochastics: Deprecated alias for include_advanced.
         include_groups: When given, restrict output to parameters whose
             ``parameter_group_name`` is in the list (e.g. ``['basics',
             'model', 'timeline', 'solve_basics']``).  Parameters with no
@@ -204,8 +202,6 @@ def export_to_excel(
             empty keeps them.
         verbose: When True, print the progress and the summary of the written workbook.  A warning prints always.
     """
-    if include_stochastics:
-        include_advanced = True
     with _no_cycle_collection():
         _export(db_url, output_path, include_advanced, include_groups, units_row, omit_empty_columns, verbose)
 
@@ -237,7 +233,6 @@ def _export(
     # 2b. Load data type overrides and width settings
     _v2_metadata._data_type_overrides = settings.get("data_type_overrides", {})
     _v2_metadata._units_row = units_row
-    _v2_metadata._period_only_params = settings.get("period_only_params", {})
     _transposed._stochastic_index_names = settings.get("stochastic_index_names",
                                                         ["forecast", "branch_time", "time", "is_realized"])
     _periodic._time_structure_classes = set(settings.get("time_structure_classes", []))
@@ -308,7 +303,7 @@ def _export(
         elif layout == "link":
             write_link_sheet_v2(ws, spec, db_contents)
         elif layout == "scenario":
-            write_scenario_sheet(ws, db_contents, include_stochastics=include_advanced)
+            write_scenario_sheet(ws, db_contents)
         elif layout == "alternative":
             write_alternative_sheet(ws, db_contents)
         elif layout == "navigate":

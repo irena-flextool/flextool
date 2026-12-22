@@ -33,7 +33,6 @@ from flextool.process_inputs.read_self_describing_excel import SCENARIO_DESCRIPT
 def write_scenario_sheet(
     ws: Worksheet,
     db_contents: DatabaseContents,
-    include_stochastics: bool = False,
 ) -> None:
     """Write the scenario sheet with formatting.
 
@@ -139,7 +138,7 @@ def write_alternative_sheet(ws: Worksheet, db_contents: DatabaseContents) -> Non
 def write_navigate_sheet(
     ws: Worksheet,
     all_specs: list[SheetSpec],
-    navigate_groups: list[dict[str, Any]] | None = None,
+    navigate_groups: list[dict[str, Any]],
     version: float | None = None,
     metadata_rows: list[tuple[str, str]] | None = None,
 ) -> None:
@@ -147,7 +146,7 @@ def write_navigate_sheet(
 
     Args:
         ws: Target worksheet.
-        all_specs: All sheet specifications (used for fallback if no groups).
+        all_specs: All sheet specifications.
         navigate_groups: Navigate group configuration from export_settings.yaml.
         version: FlexTool DB version to display.
         metadata_rows: Behaviour-change markers and installed extensions of the
@@ -156,11 +155,6 @@ def write_navigate_sheet(
     """
     # Build set of sheet names that actually exist in the workbook specs
     existing_sheets: set[str] = {spec.sheet_name for spec in all_specs if spec.layout != "navigate"}
-
-    if not navigate_groups:
-        # Fallback: flat 3-column list (original behaviour)
-        _write_navigate_flat(ws, all_specs, existing_sheets)
-        return
 
     # --- Row 1: column headers ---
     ws.cell(row=1, column=1, value="Constants")
@@ -257,47 +251,5 @@ def write_navigate_sheet(
                 ws.cell(row=current_row, column=5, value=dims)
                 ws.cell(row=current_row, column=6, value=orientation)
                 current_row += 1
-
-    auto_column_width(ws)
-
-
-def _write_navigate_flat(
-    ws: Worksheet,
-    all_specs: list[SheetSpec],
-    existing_sheets: set[str],
-) -> None:
-    """Fallback: write a flat 3-column navigate sheet (original behaviour)."""
-    constants: list[str] = []
-    periodic: list[str] = []
-    timeseries: list[str] = []
-
-    for spec in all_specs:
-        if spec.layout == "navigate":
-            continue
-        elif spec.layout in ("periodic", "nested_periodic"):
-            periodic.append(spec.sheet_name)
-        elif spec.layout == "timeseries":
-            timeseries.append(spec.sheet_name)
-        else:
-            constants.append(spec.sheet_name)
-
-    ws.cell(row=1, column=1, value="Constants")
-    ws.cell(row=1, column=2, value="Periodic")
-    ws.cell(row=1, column=3, value="Timeseries")
-
-    for row_idx, name in enumerate(constants, start=2):
-        cell = ws.cell(row=row_idx, column=1, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
-
-    for row_idx, name in enumerate(periodic, start=2):
-        cell = ws.cell(row=row_idx, column=2, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
-
-    for row_idx, name in enumerate(timeseries, start=2):
-        cell = ws.cell(row=row_idx, column=3, value=name)
-        cell.hyperlink = f"#{name}!A1"
-        cell.font = FONT_NAVIGATE_LINK
 
     auto_column_width(ws)
