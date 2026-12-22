@@ -7,10 +7,10 @@ Two supported install shapes:
 * a **PyPI wheel** install — upgraded with ``pip install --upgrade``.
 
 The standalone Tkinter GUI uses this to offer an in-app "Update FlexTool"
-action that works regardless of which shape is in place.  The richer Spine
-Toolbox workflow updater (``git restore`` + project-file rebuild) stays in
-:mod:`flextool.update_flextool.self_update`; that behaviour is intentionally
-*not* used from the GUI.
+action that works regardless of which shape is in place.  The git step of
+both is :func:`flextool.update_flextool.self_update.pull_flextool_checkout`
+(the Spine Toolbox files put back, ``git pull --ff-only``, the project's
+settings merged back).
 """
 
 from __future__ import annotations
@@ -161,17 +161,10 @@ def upgrade_steps(include_toolbox: bool) -> tuple[list[list[str]], Path | None]:
     py = sys.executable
     root = git_checkout_root()
     if root is not None:
-        if _has_upstream(root):
-            pull = ["git", "pull", "--ff-only"]
-        else:
-            # The branch has no upstream tracking ref, so a bare `git pull`
-            # fails with "no tracking information"; name the remote and branch
-            # explicitly instead.
-            remote = _default_remote(root)
-            branch = current_branch(root) or "main"
-            pull = ["git", "pull", "--ff-only", remote, branch]
+        # The pull of flextool-update (self_update.pull_flextool_checkout): the Spine Toolbox files put back first
+        # (the project's settings merged back), git pull --ff-only, and its messages.
         steps = [
-            pull,
+            [py, SAFE_PATH_FLAG, "-m", "flextool.update_flextool.self_update", "--pull-checkout", str(root)],
             [py, SAFE_PATH_FLAG, "-m", "pip", "install", "--upgrade", "-e", f".{extra}"],
         ]
         return steps, root
@@ -207,6 +200,16 @@ def current_commit(root: Path) -> str | None:
         return name if result.returncode == 0 and name else None
     except Exception:
         return None
+
+
+def pull_command(root: Path) -> tuple[list[str], str]:
+    """``(argv, ref)``: the ``git pull --ff-only`` of the checkout *root* and the ref it pulls.  A branch without an
+    upstream tracking ref names the remote and branch (a bare ``git pull`` fails with "no tracking information")."""
+    if _has_upstream(root):
+        return ["git", "pull", "--ff-only"], "@{upstream}"
+    remote = _default_remote(root)
+    branch = current_branch(root) or "main"
+    return ["git", "pull", "--ff-only", remote, branch], f"{remote}/{branch}"
 
 
 def _has_upstream(root: Path) -> bool:
@@ -264,13 +267,9 @@ def _git_behind_upstream(root: Path, timeout: float) -> bool:
         )
         # Prefer the configured upstream; fall back to the remote branch of the
         # same name when the branch has no tracking ref set.
-        if _has_upstream(root):
-            ref = "@{u}"
-        else:
-            branch = current_branch(root)
-            if branch is None:
-                return False
-            ref = f"{_default_remote(root)}/{branch}"
+        if not _has_upstream(root) and current_branch(root) is None:
+            return False
+        ref = pull_command(root)[1]
         result = subprocess.run(
             ["git", "rev-list", "--count", f"HEAD..{ref}"],
             cwd=root, timeout=timeout, check=True, capture_output=True, text=True, encoding="utf-8",

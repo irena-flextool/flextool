@@ -10,11 +10,16 @@ it.  Expected behaviour (``self_update._pull_checkout``):
   specification back, but leaves the rewritten project file, which upstream did not change, as it was.
 - The user edited ``flextool/code.py`` and the next FlexTool changes it too: git refuses the pull and names the file;
   the update fails and the edit is kept.
+- The window's Update FlexTool runs the same pull as its first step (``install_info.upgrade_steps``): the
+  specification is put back and pulled, the user's project file keeps its own items and x / y and takes the shipped
+  FlexTool item's settings (``migrate_project``); an edited code file stops it with the same message and the
+  project file as it was; a branch without an upstream pulls the remote branch of its name.
 - The checkout's branch follows a branch of an unrelated history (FlexTool 3.x's ``master``, while FlexTool 4 began
   a new history on ``main``): the update fails saying to run ``git switch main``.
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -123,3 +128,64 @@ def test_a_branch_that_follows_an_unrelated_history_says_to_switch_to_main(tmp_p
     assert "run 'git switch main'" in err
     assert "Failed to get the new version" not in err
     assert _read(clone, CODE) == "VERSION = 4\n"
+
+
+# ─── the window's Update FlexTool: the same pull, run as its first step ────────────────────────────────────────────
+
+def _window_git_step(clone: Path, monkeypatch) -> subprocess.CompletedProcess:
+    """Run the first step of the window's update (``install_info.upgrade_steps``) in its folder, as the window
+    does: a child Python (this tree first on its path)."""
+    import os
+
+    from flextool.update_flextool import install_info
+
+    monkeypatch.setattr(install_info, "git_checkout_root", lambda: clone)
+    steps, cwd = install_info.upgrade_steps(include_toolbox=False)
+    assert cwd == clone and steps[0][-2:] == ["--pull-checkout", str(clone)]
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(su.__file__).resolve().parents[2]),
+                                                         os.environ.get("PYTHONPATH", "")])}
+    return subprocess.run(steps[0], cwd=cwd, capture_output=True, text=True, encoding="utf-8", env=env)
+
+
+def test_the_window_update_puts_back_the_toolbox_files_and_merges_the_project(upstream_and_clone, monkeypatch):
+    """Toolbox rewrote the specification and the project (a tool item of the user's own, a FlexTool item moved);
+    upstream changes both.  The window's git step pulls; the specification is the new one; the project is the
+    user's with the shipped FlexTool item's settings (migrate_project keeps x / y and the user's own items)."""
+    upstream, clone = upstream_and_clone
+    shipped = {"project": {}, "items": {"FlexTool": {"type": "Tool", "x": 0, "y": 0, "specification": "FlexTool 2"}}}
+    _commit(upstream, {SPEC: '{"name": "FlexTool", "version": 2}\n', PROJECT: json.dumps(shipped) + "\n"},
+            "FlexTool 4.1: new specification and project")
+    _write(clone, SPEC, '{"name": "FlexTool", "version": 1, "rewritten by": "Spine Toolbox"}\n')
+    users = {"project": {}, "items": {"FlexTool": {"type": "Tool", "x": 5, "y": 6, "specification": "FlexTool 1"},
+                                      "My tool": {"type": "Tool", "x": 1, "y": 1}}}
+    _write(clone, PROJECT, json.dumps(users) + "\n")
+    done = _window_git_step(clone, monkeypatch)
+    assert done.returncode == 0, done.stderr
+    assert _read(clone, SPEC) == '{"name": "FlexTool", "version": 2}\n'
+    assert json.loads(_read(clone, PROJECT))["items"] == {
+        "FlexTool": {"type": "Tool", "x": 5, "y": 6, "specification": "FlexTool 2"},
+        "My tool": {"type": "Tool", "x": 1, "y": 1}}
+    assert not (clone / ".spinetoolbox" / "project_temp.json").exists()
+
+
+def test_the_window_update_stops_on_an_edited_code_file_with_flextool_updates_message(upstream_and_clone,
+                                                                                    monkeypatch):
+    upstream, clone = upstream_and_clone
+    _commit(upstream, {CODE: "VERSION = 2\n"}, "FlexTool 4.1: code change")
+    _write(clone, CODE, "VERSION = 1  # my local fix\n")
+    _write(clone, PROJECT, '{"items": {"user": "settings"}}\n')
+    done = _window_git_step(clone, monkeypatch)
+    assert done.returncode == 1
+    assert "flextool/code.py" in done.stderr
+    assert "Failed to get the new version (git pull --ff-only, see its message above)" in done.stderr
+    assert _read(clone, CODE) == "VERSION = 1  # my local fix\n"
+    assert _read(clone, PROJECT) == '{"items": {"user": "settings"}}\n'      # the user's project as it was
+
+
+def test_the_window_update_of_a_branch_without_upstream_pulls_the_remote_branch(upstream_and_clone, monkeypatch):
+    upstream, clone = upstream_and_clone
+    _git(clone, "branch", "--unset-upstream")
+    _commit(upstream, {CODE: "VERSION = 2\n"}, "FlexTool 4.1: code change")
+    done = _window_git_step(clone, monkeypatch)
+    assert done.returncode == 0, done.stderr
+    assert _read(clone, CODE) == "VERSION = 2\n"

@@ -473,15 +473,16 @@ def _restore_shipped_toolbox_files(root: Path, project_kept: bool) -> bool:
     return True
 
 
-def _unrelated_upstream(root: Path) -> str | None:
-    """The upstream branch of the checkout *root* when it shares no commit with the checkout's history (FlexTool 4
-    began a new history at v4.0.0 on ``main``, unrelated to FlexTool 3.x's ``master``), else ``None``."""
-    upstream = _git_output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
-    if upstream.returncode != 0:
+def _unrelated_upstream(root: Path, ref: str) -> str | None:
+    """The branch *ref* pulled into the checkout *root* (by its name) when it shares no commit with the checkout's
+    history (FlexTool 4 began a new history at v4.0.0 on ``main``, unrelated to FlexTool 3.x's ``master``), else
+    ``None``."""
+    named = _git_output(root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", ref)
+    if named.returncode != 0:
         return None
-    base = _git_output(root, "merge-base", "HEAD", "@{upstream}")
+    base = _git_output(root, "merge-base", "HEAD", ref)
     # merge-base: 1 without output = no common commit; anything else is a merge base or another git error.
-    return upstream.stdout.strip() if base.returncode == 1 and not base.stdout.strip() else None
+    return named.stdout.strip() if base.returncode == 1 and not base.stdout.strip() else None
 
 
 def _pull_checkout(root: Path, project_kept: bool) -> bool:
@@ -493,11 +494,14 @@ def _pull_checkout(root: Path, project_kept: bool) -> bool:
     conflict with stops with git's message, and so does a branch that has diverged (no merge commit is made).  A
     branch that follows a branch of an unrelated history (FlexTool 3.x's ``master``) stops with how to follow
     FlexTool 4."""
+    from flextool.update_flextool.install_info import pull_command
+
     try:
         if not _restore_shipped_toolbox_files(root, project_kept):
             return False
-        completed = subprocess.run(["git", "pull", "--ff-only"], cwd=root)
-        unrelated = _unrelated_upstream(root) if completed.returncode != 0 else None
+        pull, ref = pull_command(root)
+        completed = subprocess.run(pull, cwd=root)
+        unrelated = _unrelated_upstream(root, ref) if completed.returncode != 0 else None
     except FileNotFoundError:
         print("git was not found; FlexTool was not updated. Install git, or run with --skip-git to update only the "
               "databases and templates.", file=sys.stderr)
@@ -516,11 +520,34 @@ def _pull_checkout(root: Path, project_kept: bool) -> bool:
     return True
 
 
+def pull_flextool_checkout(root: Path, keep_project: bool) -> bool:
+    """The git step of ``flextool-update`` and of the window's Update FlexTool: :func:`_pull_checkout` of the checkout
+    *root*; ``True`` on success.  With *keep_project* and a Spine Toolbox project in *root*, a copy of the project
+    file is kept, the shipped one is pulled, and the copy's own items are merged with it (:func:`migrate_project`);
+    when the pull fails the user's file comes back as it was."""
+    project, kept = Path(root) / TOOLBOX_PROJECT, Path(root) / _PROJECT_KEPT
+    if not (keep_project and project.is_file()):
+        return _pull_checkout(root, False)
+    shutil.copy(project, kept)
+    merged = False
+    try:
+        if not _pull_checkout(root, True):
+            return False
+        migrate_project(str(kept), str(project))
+        merged = True
+        return True
+    finally:
+        if merged:
+            kept.unlink()
+        else:
+            os.replace(kept, project)
+
+
 def update_flextool(skip_git) -> int:
     """``flextool-update``: update FlexTool and the files of the FlexTool folder (the current folder); the exit code.
 
-    In a git checkout of FlexTool (not with *skip_git*): ``git pull --ff-only`` (:func:`_pull_checkout`) and the
-    reinstall.  A PyPI install is not upgraded here (a line says how).  Then: the Spine Toolbox project's settings
+    In a git checkout of FlexTool (not with *skip_git*): ``git pull --ff-only`` (:func:`pull_flextool_checkout`)
+    and the reinstall.  A PyPI install is not upgraded here (a line says how).  Then: the Spine Toolbox project's settings
     (when the folder has ``.spinetoolbox/project.json``), the runtime files and templates, the migration of the
     input databases (one that cannot be migrated does not stop the others).  Returns 1 when FlexTool could not be
     pulled or a database was not migrated, else 0."""
@@ -528,37 +555,30 @@ def update_flextool(skip_git) -> int:
 
     root = git_checkout_root()
     has_project = TOOLBOX_PROJECT.is_file()
-    merged = False
-    if has_project:
-        shutil.copy(TOOLBOX_PROJECT, _PROJECT_KEPT)
-    try:
-        if root is None:
-            print("FlexTool does not run from an editable git checkout, so this updates only the databases and "
-                  "templates of this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update "
-                  "FlexTool in the FlexTool window); for a clone installed without -e, git pull and pip install there "
-                  "(or run python update_flextool.py in the clone).")
-        else:
+    project_merged = False
+    if root is None:
+        print("FlexTool does not run from an editable git checkout, so this updates only the databases and "
+              "templates of this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update "
+              "FlexTool in the FlexTool window); for a clone installed without -e, git pull and pip install there "
+              "(or run python update_flextool.py in the clone).")
+    else:
+        if not skip_git:
+            # The project file is the checkout's own only when the update runs there (else it is not put back).
             here = has_project and Path.cwd().resolve() == Path(root).resolve()
-            if not skip_git and not _pull_checkout(root, here):
+            if not pull_flextool_checkout(Path(root), keep_project=here):
                 return 1
-            # Re-install the package so that code and dependency changes from git pull take effect.
-            _reinstall_if_needed()
+            project_merged = here
+        # Re-install the package so that code and dependency changes from git pull take effect.
+        _reinstall_if_needed()
 
-        # After (re)install, make sure the native solver stack actually runs on
-        # this machine; auto-fix the known incompatible-build cases (polars CPU
-        # baseline, a highspy older than 1.15 on older Windows) if a component crashes.
-        _ensure_compatible_solver_stack()
+    # After (re)install, make sure the native solver stack actually runs on
+    # this machine; auto-fix the known incompatible-build cases (polars CPU
+    # baseline, a highspy older than 1.15 on older Windows) if a component crashes.
+    _ensure_compatible_solver_stack()
 
-        if has_project:
-            migrate_project(str(_PROJECT_KEPT), str(TOOLBOX_PROJECT))
-            merged = True
-    finally:
-        # The user's project comes back as it was when the update stopped before merging it.
-        if has_project and _PROJECT_KEPT.exists():
-            if merged:
-                _PROJECT_KEPT.unlink()
-            else:
-                os.replace(_PROJECT_KEPT, TOOLBOX_PROJECT)
+    if has_project and not project_merged:
+        # A project not pulled here: only its outdated items are cleaned up (migrate_project with itself).
+        migrate_project(str(TOOLBOX_PROJECT), str(TOOLBOX_PROJECT))
 
     # Idempotently materialize all per-installation runtime files
     # (root/settings DBs + templates, canonical examples + XLSX,
@@ -763,14 +783,23 @@ def migrate_project(old_path, new_path):
         ]
 
 
-    with open("./.spinetoolbox/project_temp2.json", "w", encoding="utf-8") as outfile: 
+    staged = Path(new_path).with_name("project_temp2.json")
+    with open(staged, "w", encoding="utf-8") as outfile:
         json.dump(old_dict, outfile, indent=4)
-
-    shutil.copy("./.spinetoolbox/project_temp2.json", new_path)
-    os.remove("./.spinetoolbox/project_temp2.json")
+    os.replace(staged, new_path)
 
 
 def main():
+    """``python -m flextool.update_flextool.self_update``: ``flextool-update``; with ``--pull-checkout ROOT`` only
+    its git step on the checkout ``ROOT`` (the FlexTool window's Update FlexTool runs it, then the reinstall)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m flextool.update_flextool.self_update")
+    parser.add_argument("--pull-checkout", metavar="ROOT", type=Path,
+                        help="only bring the git checkout ROOT to the newest FlexTool (pull_flextool_checkout)")
+    args = parser.parse_args()
+    if args.pull_checkout is not None:
+        sys.exit(0 if pull_flextool_checkout(args.pull_checkout, keep_project=True) else 1)
     sys.exit(update_flextool(False))
 
 

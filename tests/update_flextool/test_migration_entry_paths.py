@@ -386,6 +386,7 @@ def test_the_git_update_keeps_local_edits_and_pulls_fast_forward_only(tmp_path: 
     project = tmp_path / ".spinetoolbox" / "project.json"
     project.write_text('{"the": "user\'s project"}', encoding="utf-8")
     monkeypatch.setattr(install_info, "git_checkout_root", lambda: tmp_path)
+    monkeypatch.setattr(install_info, "pull_command", lambda root: (["git", "pull", "--ff-only"], "@{upstream}"))
     commands: list[list[str]] = []
 
     def _git(argv, **kwargs):
@@ -420,6 +421,7 @@ def test_an_update_run_from_another_folder_leaves_the_checkouts_project_file(tmp
     root.mkdir()
     monkeypatch.chdir(work)
     monkeypatch.setattr(install_info, "git_checkout_root", lambda: root)
+    monkeypatch.setattr(install_info, "pull_command", lambda root: (["git", "pull", "--ff-only"], "@{upstream}"))
     commands: list[list[str]] = []
 
     def _git(argv, **kwargs):
