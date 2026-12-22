@@ -21,7 +21,6 @@ from flextool.gui.main_window._helpers import (
     STATUS_EDITING,
     UNREADABLE_RESCANS,
     UNREADABLE_RESCAN_MS,
-    _source_name_from_iid,
 )
 
 
@@ -190,9 +189,10 @@ class ScenarioListsMixin:
         self._executed_check_ctrl.toggle_selected()
 
     def _refresh_and_autocheck_scenario(
-        self, scenario_name: str, finish_timestamp: str = "",
+        self, source_number: int, scenario_name: str, finish_timestamp: str = "",
     ) -> None:
-        """Refresh executed scenarios and auto-check the newly completed one.
+        """Refresh executed scenarios and auto-check the newly completed one, the row of
+        ``(source_number, scenario_name)`` (same-named scenarios of two sources are two rows).
 
         A row that cannot be checked (its run record says the run did not succeed or wrote no parquet) is
         left unchecked.
@@ -201,7 +201,7 @@ class ScenarioListsMixin:
         # Find and check the newly completed scenario, updating timestamp
         for item in self.executed_tree.get_children():
             values = self.executed_tree.item(item, "values")
-            if values and values[2] == scenario_name:
+            if values and values[2] == scenario_name and str(values[1]) == str(source_number):
                 if not self._executed_row_checkable(item):
                     break
                 self.executed_tree.set(item, "check", CHECK_ON)
@@ -210,14 +210,12 @@ class ScenarioListsMixin:
                 break
         self._update_output_status()
 
-    def _get_selected_source_names(self) -> list[str]:
-        """Return the names of input sources whose checkboxes are checked."""
-        selected: list[str] = []
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                selected.append(_source_name_from_iid(item))
-        return selected
+    def _checked_source_keys(self) -> list[str]:
+        """The keys (``InputSourceInfo.key``: the row iids) of the input sources whose checkboxes are checked."""
+        return [
+            item for item in self.input_sources_tree.get_children()
+            if (values := self.input_sources_tree.item(item, "values")) and values[0] == CHECK_ON
+        ]
 
     def _update_available_scenarios(self) -> None:
         """Repopulate the available scenarios treeview based on selected input sources."""
@@ -229,7 +227,7 @@ class ScenarioListsMixin:
             self._update_add_to_execution_style()
             return
 
-        selected_sources = self._get_selected_source_names()
+        selected_sources = self._checked_source_keys()
         # If nothing is selected, show all scenarios
         if not selected_sources:
             scenarios = self.input_source_mgr.get_all_scenarios()

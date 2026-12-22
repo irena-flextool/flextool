@@ -215,9 +215,9 @@ class ProjectSettings:
     comp_viewer_scenarios: list[str] = field(default_factory=list)
 
     # Persisted checkbox states
-    checked_input_sources: list[str] = field(default_factory=list)    # source names
+    checked_input_sources: list[str] = field(default_factory=list)    # source keys (scenario_key.source_key)
     checked_available_scenarios: list[str] = field(default_factory=list)  # "source_number|name" keys
-    checked_executed_scenarios: list[str] = field(default_factory=list)   # scenario names
+    checked_executed_scenarios: list[str] = field(default_factory=list)   # "source_number|name" keys
 
     # Result viewer settings
     viewer_settings: ViewerSettings = field(default_factory=ViewerSettings)
@@ -351,6 +351,14 @@ class InputSourceInfo:
     frozen_label: str | None = None
     # The frozen marker and version for the status tooltip ("" when not frozen).
     frozen_note: str = ""
+
+    @property
+    def key(self) -> str:
+        """The source's identity (``scenario_key.source_key``): its project-relative path.  An internal and an
+        external file may have the same name, never the same key."""
+        from flextool.scenario_key import source_key
+
+        return source_key(self.name, self.external_rel_path)
 
 
 @dataclass

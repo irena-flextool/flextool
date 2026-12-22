@@ -10,7 +10,7 @@ from collections.abc import Callable
 
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
-from flextool.gui.main_window._helpers import CHECK_OFF, CHECK_ON, _source_name_from_iid
+from flextool.gui.main_window._helpers import CHECK_OFF, CHECK_ON
 
 
 #: Widget classes that type the keys they get (an editable combobox is a TCombobox that is not read-only).
@@ -299,13 +299,8 @@ class TreesMixin:
     # ── Checkbox state persistence helpers ────────────────────────
 
     def _collect_checked_input_sources(self) -> None:
-        """Read checked source names from the tree into project settings."""
-        checked: list[str] = []
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                checked.append(_source_name_from_iid(item))
-        self.project_settings.checked_input_sources = checked
+        """Read the checked sources' keys from the tree into project settings."""
+        self.project_settings.checked_input_sources = self._checked_source_keys()
 
     def _save_checked_input_sources(self) -> None:
         """Persist checked input source names to settings."""

@@ -61,10 +61,10 @@ class _JobCommands:
             "--run-launcher",
             "gui",
         ]
-        if job.is_xlsx_source and job.xlsx_path is not None:
+        if job.is_xlsx_source and job.source_path is not None:
             # The spreadsheet the input database is converted from (each batch): a reader of the run record
             # compares its time, not the database's, to tell whether the results are older than their input.
-            cmd.extend(["--input-source-file", str(job.xlsx_path)])
+            cmd.extend(["--input-source-file", str(job.source_path)])
 
         # Output config file
         single = settings.single_plot_settings

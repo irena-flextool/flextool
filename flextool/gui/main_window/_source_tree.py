@@ -8,19 +8,17 @@ import tkinter as tk
 from tkinter import simpledialog
 
 from flextool.gui._menus import popup_at_pointer
+from flextool.gui.data_models import InputSourceInfo
 from flextool.gui.dialogs import message_box
 from flextool.gui.main_window._helpers import (
-    CHECK_ON,
     ERROR_ROW_TIP,
     STATUS_EDITING,
     STATUS_EMPTY,
     STATUS_ERR,
     STATUS_OK,
     _DOCS_MIGRATION,
-    _EXT_IID_PREFIX,
     _GHOST_IID_PREFIX,
     _is_ghost_iid,
-    _source_name_from_iid,
     logger,
 )
 
@@ -53,13 +51,18 @@ class SourceTreeMixin:
         item = self.input_sources_tree.focus()
         return "break" if item and self._open_row_message(item) else None
 
+    def _source_for_iid(self, item: str):
+        """The live source of the input-source row *item* (its iid is the source's key), else ``None``."""
+        if self.input_source_mgr is None or _is_ghost_iid(item):
+            return None
+        return self.input_source_mgr.source_by_key(item)
+
     def _row_message_subject(self, item: str) -> str | None:
         """The database key of the red ("error") row *item*, else ``None``."""
         mgr = self.input_source_mgr
-        if mgr is None or _is_ghost_iid(item) or not self.input_sources_tree.tag_has("error", item):
+        if mgr is None or not self.input_sources_tree.tag_has("error", item):
             return None
-        name = _source_name_from_iid(item)
-        source = next((s for s in mgr._sources if s.name == name), None)
+        source = self._source_for_iid(item)
         if source is None:
             return None
         from flextool.gui.messages import database_key
@@ -120,12 +123,10 @@ class SourceTreeMixin:
     def _sqlite_menu_source(self, item: str):
         """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
         ``None``)."""
-        if not item or self.input_source_mgr is None:
+        source = self._source_for_iid(item) if item else None
+        if source is None or not source.name.lower().endswith(".sqlite"):
             return None
-        name = _source_name_from_iid(item)
-        if not name.lower().endswith(".sqlite"):
-            return None
-        return next((s for s in self.input_source_mgr._sources if s.name == name), None)
+        return source
 
     def _on_database_extensions(self, source) -> None:
         """Right-click "Database extensions…": list the database's extensions and add the ticked ones."""
@@ -337,8 +338,7 @@ class SourceTreeMixin:
             return
 
         status_char = values[3]
-        source_name = _source_name_from_iid(item)
-        is_external = item.startswith(_EXT_IID_PREFIX)
+        live = self._source_for_iid(item)
         tip_lines: list[str] = []
         if _is_ghost_iid(item):
             ghost = next(
@@ -369,17 +369,11 @@ class SourceTreeMixin:
                 tip_lines.append("Could not read scenarios (invalid or missing file).")
         elif status_char == STATUS_EDITING:
             tip_lines.append("File is currently open for editing.")
-        if not _is_ghost_iid(item) and self.input_source_mgr is not None:
-            live = next(
-                (s for s in self.input_source_mgr._sources if s.name == source_name),
-                None,
-            )
-            if live is not None and live.frozen_note:
-                tip_lines.append(live.frozen_note)
-        if is_external:
-            rel = self.project_settings.external_refs.get(source_name, "")
+        if live is not None and live.frozen_note:
+            tip_lines.append(live.frozen_note)
+        if live is not None and live.external_rel_path:
             tip_lines.append(
-                f"External reference: {rel}\n"
+                f"External reference: {live.external_rel_path}\n"
                 "Delete removes the reference only; the file stays in place."
             )
         if not tip_lines:
@@ -421,24 +415,14 @@ class SourceTreeMixin:
 
     # ── Input source button state management ────────────────────────
 
-    def _get_checked_sources(self) -> list[tuple[str, str]]:
-        """Return (name, status_char) for each checked input source row."""
-        checked: list[tuple[str, str]] = []
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[0] == CHECK_ON:
-                checked.append((_source_name_from_iid(item), values[3]))
-        return checked
-
-    def _get_selected_sources(self) -> list[tuple[str, str]]:
-        """Return (name, status_char) for each highlighted (selected) input source row."""
-        selected: list[tuple[str, str]] = []
+    def _get_selected_sources(self) -> list[tuple[InputSourceInfo, str]]:
+        """``(source, status glyph)`` of each highlighted (selected) live input-source row."""
+        selected: list[tuple[InputSourceInfo, str]] = []
         for item in self.input_sources_tree.selection():
-            if _is_ghost_iid(item):
-                continue  # ghost rows are informational, not actionable
+            source = self._source_for_iid(item)  # ghost rows are informational, not actionable
             values = self.input_sources_tree.item(item, "values")
-            if values:
-                selected.append((_source_name_from_iid(item), values[3]))
+            if source is not None and values:
+                selected.append((source, values[3]))
         return selected
 
     def _update_input_button_states(self) -> None:
@@ -457,13 +441,9 @@ class SourceTreeMixin:
 
         # ── Convert: exactly one selected, xlsx or sqlite, status OK, not external ──
         if len(selected) == 1:
-            name, status = selected[0]
-            is_convertible = name.lower().endswith((".xlsx", ".sqlite"))
-            is_external = (
-                self.input_source_mgr is not None
-                and name in self.input_source_mgr.settings.external_refs
-            )
-            if is_convertible and status == STATUS_OK and not is_external:
+            source, status = selected[0]
+            is_convertible = source.name.lower().endswith((".xlsx", ".sqlite"))
+            if is_convertible and status == STATUS_OK and not source.external_rel_path:
                 self.convert_source_btn.configure(state="normal")
             else:
                 self.convert_source_btn.configure(state="disabled")
@@ -476,14 +456,9 @@ class SourceTreeMixin:
         else:
             self.delete_source_btn.configure(state="disabled")
 
-    def _flash_input_source_open(self, source_name: str) -> None:
-        """Briefly flash a source row red to signal "already open elsewhere"."""
-        candidates = (source_name, f"ext:{source_name}")
-        iid = next(
-            (c for c in candidates if self.input_sources_tree.exists(c)),
-            None,
-        )
-        if iid is None:
+    def _flash_input_source_open(self, iid: str) -> None:
+        """Briefly flash the source row *iid* (the source's key) red to signal "already open elsewhere"."""
+        if not self.input_sources_tree.exists(iid):
             return
         original = tuple(self.input_sources_tree.item(iid, "tags") or ())
         self.input_sources_tree.item(iid, tags=("flash_open",) + original)

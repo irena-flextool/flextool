@@ -92,8 +92,8 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
                        left_out: list[str] | None = None) -> dict:
     """*settings* without the machine-specific keys; bundled external sources point at ``input_sources/``,
     under their own source numbers.  The registry path of an external source left out of the package is blanked
-    and its ``input_source_numbers`` entry (keyed by that path) dropped: the path named a place on the sender's
-    computer.  Its name and number stay in the registry, so its runs keep their source."""
+    and its ``input_source_numbers`` and ``checked_input_sources`` entries (keyed by that path) dropped: the path
+    named a place on the sender's computer.  Its name and number stay in the registry, so its runs keep their source."""
     out = {k: v for k, v in settings.items() if k not in DROPPED_SETTINGS}
     left_rels = {external[name] for name in (left_out or []) if name in external}
     if not bundled and not left_rels:
@@ -103,7 +103,7 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
     for record in registry.values():
         if isinstance(record, dict) and record.get("path") in left_rels:
             record["path"] = ""
-    checked = list(out.get("checked_input_sources") or [])
+    checked = [c for c in out.get("checked_input_sources") or [] if c not in left_rels]
     for old, new in bundled.items():
         rel = external[old]
         new_rel = f"{INPUT_DIR}/{new}"
@@ -117,7 +117,7 @@ def _portable_settings(settings: dict, bundled: dict[str, str], external: dict[s
                 record["name"] = new
         if number is not None and str(number) not in registry:
             registry[str(number)] = {"name": new, "path": new_rel}
-        checked = [new if c == old else c for c in checked]
+        checked = [new_rel if c == rel else c for c in checked]
     if "input_source_numbers" in out or numbers:
         out["input_source_numbers"] = numbers
     if "source_registry" in out or registry:

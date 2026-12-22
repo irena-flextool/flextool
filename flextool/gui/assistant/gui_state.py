@@ -49,8 +49,9 @@ def _check_on() -> str:
 
 
 def _input_sources(main: Any) -> tuple[tuple[tuple[str, int], ...], str | None]:
-    """(name, number) of the checked live input sources, and the highlighted one's name."""
-    from flextool.gui.main_window._helpers import _is_ghost_iid, _source_name_from_iid
+    """(name, number) of the checked live input sources, and the highlighted one's name.  A live row's iid is the
+    source's key, its project-relative path (``scenario_key.source_key``); the name is the file name."""
+    from flextool.gui.main_window._helpers import _is_ghost_iid
 
     tree = main.input_sources_tree
     on = _check_on()
@@ -60,8 +61,8 @@ def _input_sources(main: Any) -> tuple[tuple[tuple[str, int], ...], str | None]:
             continue
         values = tree.item(iid, "values")
         if values and values[0] == on:
-            checked.append((_source_name_from_iid(iid), int(values[2])))
-    selected = next((_source_name_from_iid(iid) for iid in tree.selection() if not _is_ghost_iid(iid)), None)
+            checked.append((PurePosixPath(iid).name, int(values[2])))
+    selected = next((PurePosixPath(iid).name for iid in tree.selection() if not _is_ghost_iid(iid)), None)
     return tuple(checked), selected
 
 

@@ -350,3 +350,93 @@ def test_file_name_keys_of_earlier_settings_load_as_paths(tmp_path: Path) -> Non
         "external_refs:\n  ext.sqlite: ../x/ext.sqlite\n", encoding="utf-8")
     assert load_project_settings(project).input_source_numbers == {
         "input_sources/model.sqlite": 1, "../x/ext.sqlite": 2}
+
+
+# ---------------------------------------------------------------------------
+# The rest of the window's source identity: by key (path), never by file name
+# ---------------------------------------------------------------------------
+
+def test_sources_are_found_and_filtered_by_key(tmp_path: Path) -> None:
+    """``source_by_key`` and ``get_all_scenarios(selected keys)``: ticking only the external ``model.sqlite``
+    offers only its scenarios (before, the filter was the file name, so both sources' scenarios were listed)."""
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    external = _two_same_named_sources(project)
+    mgr, _settings = _mgr(project)
+    mgr.add_external_ref(external)
+    mgr.refresh()
+    for source in mgr._sources:
+        source.status, source.scenarios = "ok", ["base"]
+    internal_src = mgr.source_by_key("input_sources/model.sqlite")
+    external_src = mgr.source_by_key("../elsewhere/model.sqlite")
+    assert (internal_src.number, external_src.number) == (1, 2)
+    assert mgr.source_by_key("model.sqlite") is None
+    assert [(s.source_number, s.source_path) for s in mgr.get_all_scenarios(["../elsewhere/model.sqlite"])] == [
+        (2, external.resolve())]
+
+
+def test_checked_sources_of_earlier_settings_load_as_keys(tmp_path: Path) -> None:
+    """File names become the path they named, as the numbers do: ``ext.sqlite`` is an external reference."""
+    project = _project(tmp_path)
+    (project / "settings.yaml").write_text(
+        "checked_input_sources:\n- model.sqlite\n- ext.sqlite\n- input_sources/model.sqlite\n"
+        "external_refs:\n  ext.sqlite: ../x/ext.sqlite\n", encoding="utf-8")
+    assert load_project_settings(project).checked_input_sources == ["input_sources/model.sqlite", "../x/ext.sqlite"]
+
+
+def test_editing_a_workbook_is_tracked_by_its_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Linux mtime fallback: the internal ``book.xlsx`` opened with Edit and then changed reads as being edited;
+    the external ``book.xlsx`` (another file of the same name) does not."""
+    project = _project(tmp_path)
+    internal = project / "input_sources" / "book.xlsx"
+    internal.write_bytes(b"x")
+    external = tmp_path / "elsewhere" / "book.xlsx"
+    external.parent.mkdir()
+    external.write_bytes(b"x")
+    mgr, _settings = _mgr(project)
+    monkeypatch.setattr(sys, "platform", "linux")
+    mgr.mark_as_editing(internal)
+    mgr.mark_as_editing(external)
+    import os
+    stat = internal.stat()
+    os.utime(internal, ns=(stat.st_atime_ns, stat.st_mtime_ns + 5_000_000_000))
+    assert mgr._check_lock(internal) is True
+    assert mgr._check_lock(external) is False
+
+
+def test_the_intermediate_database_of_two_same_named_workbooks(tmp_path: Path) -> None:
+    """``input_sources/book.xlsx`` converts to ``intermediate/book.sqlite``, the external ``book.xlsx`` to
+    ``intermediate/book.external.sqlite``: never the same file (before, both wrote ``intermediate/book.sqlite``)."""
+    from flextool.project_paths import intermediate_db
+
+    project = tmp_path / "project"
+    assert intermediate_db(project, project / "input_sources" / "book.xlsx") == project / "intermediate" / "book.sqlite"
+    assert intermediate_db(project, tmp_path / "elsewhere" / "book.xlsx") == (
+        project / "intermediate" / "book.external.sqlite")
+    # An external file in the project folder itself is external too.
+    assert intermediate_db(project, project / "book.xlsx") == project / "intermediate" / "book.external.sqlite"
+
+
+def test_jobs_of_two_same_named_workbooks_read_their_own_conversion(tmp_path: Path) -> None:
+    """``add_jobs``: each job reads its source's intermediate database; ``remove_jobs_for_source`` of the
+    internal workbook removes its job and its conversion job only."""
+    from flextool.gui.data_models import ScenarioInfo
+    from flextool.gui.execution_manager import ExecutionManager, JobType
+    from flextool.sqlite_url import sqlite_url_string
+
+    (tmp_path / "project").mkdir()
+    project = _project(tmp_path / "project")
+    internal = project / "input_sources" / "book.xlsx"
+    external = tmp_path / "elsewhere" / "book.xlsx"
+    mgr = ExecutionManager(project, ProjectSettings())
+    jobs = mgr.add_jobs([ScenarioInfo("base", 1, "book.xlsx", internal),
+                         ScenarioInfo("base", 2, "book.xlsx", external)])
+    assert [(j.output_subdir, j.input_db_url, j.source_path) for j in jobs] == [
+        ("base_1", sqlite_url_string(project / "intermediate" / "book.sqlite"), internal),
+        ("base_2", sqlite_url_string(project / "intermediate" / "book.external.sqlite"), external)]
+    conversion = mgr.add_auxiliary_job(JobType.CONVERSION, "Convert: book.xlsx", f"conversion:{internal}",
+                                       source_path=internal, insert_before_source=True)
+    # Inserted right before the first job of its own source.
+    assert [j.job_id for j in mgr.get_jobs()] == [conversion.job_id, jobs[0].job_id, jobs[1].job_id]
+    mgr.remove_jobs_for_source(internal)
+    assert [j.job_id for j in mgr.get_jobs()] == [jobs[1].job_id]

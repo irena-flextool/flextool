@@ -113,6 +113,17 @@ def project_subdirs() -> list[str]:
             *(name(base) for base in (PLOTS, PARQUET, CSV, EXCEL, PLOT_COMPARISONS))]
 
 
+def intermediate_db(project_path: Path, source_path: Path) -> Path:
+    """The database a workbook input source *source_path* is converted to before its scenarios run (and that its
+    runs read): ``intermediate/<stem>.sqlite`` for a workbook in ``input_sources/``, ``intermediate/<stem>.external
+    .sqlite`` for one added from elsewhere, so that an internal and an external workbook of one name never share
+    it (two external sources never have one name)."""
+    project_path = Path(project_path)
+    source_path = Path(source_path)
+    internal = source_path.parent == project_path / "input_sources"
+    return project_path / "intermediate" / f"{source_path.stem}{'' if internal else '.external'}.sqlite"
+
+
 def settings_file(project_path: Path) -> Path:
     """The project settings file to read and write: while the mode is on ``settings.<tag>.yaml``, seeded once from
     ``settings.yaml`` so the project keeps its settings."""

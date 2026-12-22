@@ -345,7 +345,14 @@ a parameter of your own uses stays).
   keep their own source numbers and each runs its own file.  Before, the numbers were stored by file name: the two
   swapped numbers at every refresh of the window (so each file's runs wrote into the other's result folders), and
   a run of the file in `input_sources/` read the external file.  The numbers are now stored by the file's path in
-  the project; `settings.yaml` of an earlier version is read as before and saved in the new form.
+  the project; `settings.yaml` of an earlier version is read as before and saved in the new form.  The rest of the
+  window tells the two apart too: ticking one lists only its scenarios (and only it stays ticked), Edit, Convert,
+  the tooltip and the editing mark act on the row's own file, and Delete of the file in `input_sources/` deletes
+  that file (before, it removed the external reference and left the file).  Two Excel sources of one name convert
+  to two databases before a run (the external one to `intermediate/<name>.external.sqlite`; before, both wrote
+  `intermediate/<name>.sqlite` and one source's scenarios ran on the other's data), and deleting a source removes
+  only its own jobs from the execution list.  The Spine DB Editor is tracked by the file it opened, so an open
+  `results.sqlite` of one project no longer stops opening that of another.
 - A calibration started from the window writes the scenario's own result folder, `output_parquet/<scenario>_<source
   number>/`, and its report under `calibration_reports/<scenario>_<source number>/`.  Before, it wrote the bare
   `output_parquet/<scenario>/`, which the window listed as a separate result of an unknown source, and when the

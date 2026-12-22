@@ -144,6 +144,7 @@ def _start_sleeping_job(manager: ExecutionManager, folder: Path) -> tuple[Execut
     """A ``sleep`` stub job in a plain thread, returned once its engine has written its record."""
     job = _stub_job(manager, folder, "sleep")
     job.source_name = "model.sqlite"
+    job.source_path = folder.parent.parent / "input_sources" / "model.sqlite"
     worker = threading.Thread(target=manager._run_job, args=(job,), daemon=True)
     worker.start()
     _wait_for(lambda: job.run_record_folder is not None and "sleeping" in manager.get_stdout(job.job_id),
@@ -155,7 +156,10 @@ def test_removing_the_source_records_the_kill_and_closing_waits_for_it(manager, 
     folder = tmp_path / "output_parquet" / "scen"
     job, worker = _start_sleeping_job(manager, folder)
 
-    manager.remove_jobs_for_source("model.sqlite")
+    # An external source of the same name is another source: its removal leaves this job alone.
+    manager.remove_jobs_for_source(tmp_path / "elsewhere" / "model.sqlite")
+    assert manager.get_jobs() == [job]
+    manager.remove_jobs_for_source(tmp_path / "input_sources" / "model.sqlite")
     assert manager.get_jobs() == []
     # Closing FlexTool right away: cleanup waits for the worker of the job already taken off the list.
     manager.cleanup()
@@ -372,7 +376,7 @@ def test_a_minimal_record_replaces_only_an_older_finished_record(manager, tmp_pa
 
 def test_the_gui_command_names_its_launcher_and_the_spreadsheet(manager, tmp_path):
     xlsx = tmp_path / "input_sources" / "model.xlsx"
-    job = ExecutionJob(job_id=0, scenario_name="scen", output_subdir="scen_1", is_xlsx_source=True, xlsx_path=xlsx,
+    job = ExecutionJob(job_id=0, scenario_name="scen", output_subdir="scen_1", is_xlsx_source=True, source_path=xlsx,
                        input_db_url="sqlite:///" + str(tmp_path / "intermediate" / "model.sqlite"))
     cmd = manager._build_run_command(job, tmp_path / "work")
 

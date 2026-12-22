@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from flextool._child_python import SAFE_PATH_FLAG, child_env, pip_env
+from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.dialogs import message_box
@@ -62,7 +63,10 @@ class ConversionMixin:
         if len(selected) != 1:
             return
 
-        source_name, _status = selected[0]
+        source, _status = selected[0]
+        if source.external_rel_path:
+            return  # an external file is converted in its own folder by hand, never moved into the project
+        source_name = source.name
         ext = Path(source_name).suffix.lower()
 
         if ext == ".xlsx":
@@ -307,6 +311,7 @@ class ConversionMixin:
             JobType.CONVERSION,
             f"Update: {source_name} \u2192 version {CURRENT_FLEXTOOL_DB_VERSION}",
             f"format_convert:{source_name}",
+            source_path=xlsx_path,
         )
         mgr = self.execution_mgr
         mgr.append_stdout(job.job_id, f"Updating {source_name} to version {CURRENT_FLEXTOOL_DB_VERSION}\n")
@@ -470,6 +475,7 @@ class ConversionMixin:
             JobType.CONVERSION,
             description,
             f"format_convert:{source_name}",
+            source_path=source_path,
         )
 
         flextool_root = get_projects_dir().parent
@@ -693,14 +699,12 @@ class ConversionMixin:
         intermediate_dir = project_path / "intermediate"
         intermediate_dir.mkdir(parents=True, exist_ok=True)
 
-        # Always reconvert — the user may have edited the xlsx since last run.
-        seen: set[str] = set()
+        # Always reconvert — the user may have edited the xlsx since last run.  By the source's file: an internal
+        # and an external workbook may share a name.
         queue: list[tuple[str, Path]] = []
-        for s in scenarios:
-            if s.source_name not in seen:
-                seen.add(s.source_name)
-                self.execution_mgr._converted_xlsx.discard(s.source_name)
-                queue.append((s.source_name, s.source_path))
+        for path, name in dict.fromkeys((s.source_path, s.source_name) for s in scenarios):
+            self.execution_mgr._converted_xlsx.discard(path)
+            queue.append((name, path))
 
         self._xlsx_pending_scenarios = list(scenarios)
 
@@ -709,7 +713,7 @@ class ConversionMixin:
             return
 
         self._xlsx_conversion_queue = queue
-        self._xlsx_converting_sources = {name for name, _ in queue}
+        self._xlsx_converting_sources = {path for _, path in queue}
         self._update_available_scenario_tags()
 
         # Show progress in the execution window
@@ -726,8 +730,7 @@ class ConversionMixin:
 
         source_name, xlsx_path = self._xlsx_conversion_queue.pop(0)
         project_path = get_projects_dir() / self.current_project
-        stem = Path(source_name).stem
-        db_path = project_path / "intermediate" / f"{stem}.sqlite"
+        db_path = project_paths.intermediate_db(project_path, xlsx_path)
         target_db_url = sqlite_url_string(db_path)
 
         if db_path.exists():
@@ -743,8 +746,9 @@ class ConversionMixin:
         job = self.execution_mgr.add_auxiliary_job(
             JobType.CONVERSION,
             f"Convert: {source_name}",
-            f"conversion:{source_name}",
-            insert_before_source=source_name,
+            f"conversion:{xlsx_path}",
+            source_path=xlsx_path,
+            insert_before_source=True,
         )
         try:
             plan = plan_workbook_import(xlsx_path)
@@ -798,16 +802,16 @@ class ConversionMixin:
                 self.execution_mgr.append_stdout(job.job_id, f"\nError: {exc}")
 
             self.execution_mgr.finish_job(job.job_id, success)
-            self.post_to_main(self._xlsx_one_source_finished, source_name, success)
+            self.post_to_main(self._xlsx_one_source_finished, xlsx_path, success)
 
         thread = threading.Thread(target=_worker, daemon=True)
         thread.start()
 
-    def _xlsx_one_source_finished(self, source_name: str, success: bool) -> None:
-        """Called on main thread when one xlsx source conversion finishes."""
+    def _xlsx_one_source_finished(self, xlsx_path: Path, success: bool) -> None:
+        """Called on main thread when the conversion of the xlsx source *xlsx_path* finishes."""
         if success:
-            self.execution_mgr._converted_xlsx.add(source_name)
-            self._xlsx_converting_sources.discard(source_name)
+            self.execution_mgr._converted_xlsx.add(xlsx_path)
+            self._xlsx_converting_sources.discard(xlsx_path)
             self._xlsx_convert_next()
         else:
             self._xlsx_preconversion_done(success=False)

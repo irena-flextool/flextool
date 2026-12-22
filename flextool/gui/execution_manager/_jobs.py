@@ -51,7 +51,9 @@ class ExecutionJob:
     output_subdir: str = ""  # on-disk folder under output_parquet/
     input_db_url: str = ""   # sqlite:///path/to/input.sqlite
     is_xlsx_source: bool = False
-    xlsx_path: Path | None = None
+    # The input source's file (ScenarioInfo.source_path): its identity, since two sources may share a name.  Also
+    # set on an auxiliary job of a source (its pre-run conversion), so that deleting the source removes it.
+    source_path: Path | None = None
     # --- Common fields ---
     status: JobStatus = JobStatus.PENDING
     stdout_lines: list[str] = field(default_factory=list)

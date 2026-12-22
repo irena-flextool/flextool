@@ -163,6 +163,8 @@ def test_round_trip_keeps_files_times_numbers_and_frozen(workspace: dict) -> Non
     original["source_registry"]["2"]["path"] = "input_sources/ext.sqlite"
     # The bundled external's number is keyed by its path in the package.
     original["input_source_numbers"] = {"input_sources/model.sqlite": 1, "input_sources/ext.sqlite": 2}
+    # So are the ticked sources (the file names of the settings are read as the paths they name).
+    original["checked_input_sources"] = ["input_sources/model.sqlite", "input_sources/ext.sqlite"]
     assert shipped == original
 
     # The bundled external database keeps its source number 2, so the shipped B_2 pairs with a re-run of it.
@@ -545,7 +547,8 @@ def test_import_drops_input_files_outside_the_project(tmp_path: Path) -> None:
     assert shipped["source_registry"]["1"]["path"] == "input_sources/model.sqlite"
     assert shipped["source_registry"]["2"] == {"name": "far.sqlite", "path": ""}
     assert shipped["source_registry"]["3"] == {"name": "abs.sqlite", "path": ""}
-    assert shipped["checked_input_sources"] == ["model.sqlite"]
+    # Ticked sources are keyed by path: the file name of an earlier FlexTool becomes input_sources/model.sqlite.
+    assert shipped["checked_input_sources"] == ["input_sources/model.sqlite"]
     # Numbers are keyed by the source's path: those of the paths outside the project go with them.
     assert shipped["input_source_numbers"] == {"input_sources/model.sqlite": 1, "input_sources/inside.sqlite": 4}
     (warning,) = [w for w in report.warnings if "outside the project folder" in w]

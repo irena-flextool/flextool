@@ -237,7 +237,7 @@ class MainWindow(
         self._assistant = AssistantEntry(self)
 
         # Pre-conversion state for xlsx→sqlite before execution
-        self._xlsx_converting_sources: set[str] = set()
+        self._xlsx_converting_sources: set[Path] = set()  # the workbook sources (files) being converted
         self._xlsx_pending_scenarios: list[ScenarioInfo] = []
         self._xlsx_conversion_queue: list[tuple[str, Path]] = []
 

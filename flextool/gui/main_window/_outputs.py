@@ -158,7 +158,7 @@ class OutputsMixin:
 
         - .sqlite files are used directly (possibly outside the project, for
           external references)
-        - .xlsx files use the converted .sqlite from intermediate/
+        - .xlsx files use their converted database (``project_paths.intermediate_db``)
         """
         from flextool.scenario_key import resolve_subdir_for_read
         db_map: dict[str, Path] = {}
@@ -171,8 +171,7 @@ class OutputsMixin:
             if source.file_type == "sqlite":
                 db_path = self.input_source_mgr.resolve_path(source)
             else:
-                stem = Path(source.name).stem
-                db_path = project_path / "intermediate" / f"{stem}.sqlite"
+                db_path = project_paths.intermediate_db(project_path, self.input_source_mgr.resolve_path(source))
 
             if db_path.is_file():
                 for scenario in source.scenarios:
@@ -529,7 +528,7 @@ class OutputsMixin:
             return
 
         source_name = results_db.name
-        if self.db_editor_mgr.is_editor_running(source_name):
+        if self.db_editor_mgr.is_editor_running(results_db):
             # Already open in a Spine DB Editor we launched — don't spawn a
             # duplicate window (there is no row button here to flash).
             message_box.tell(
@@ -538,7 +537,7 @@ class OutputsMixin:
             )
             return
         db_url = sqlite_url_string(results_db)
-        proc = self.db_editor_mgr.open_database(db_url, source_name)
+        proc = self.db_editor_mgr.open_database(db_url, results_db)
         if proc is None:
             # Spine Toolbox not installed here: inform the user, point at
             # 'Update FlexTool', and offer the system default .sqlite app
@@ -559,7 +558,7 @@ class OutputsMixin:
         # The Spine DB editor was launched, but an incomplete Spine
         # Toolbox install can still crash it on startup. Check shortly after
         # launch and explain the failure instead of leaving a silent no-op.
-        self.after(2000, self._check_db_editor_launch, proc, source_name)
+        self.after(2000, self._check_db_editor_launch, proc, source_name, results_db)
 
     # ── View scenario plots (from executed_tree view column) ──────
 

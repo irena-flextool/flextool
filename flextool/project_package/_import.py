@@ -14,7 +14,6 @@ import yaml
 from flextool import project_paths
 from flextool.project_package._common import (
     HELD_SUFFIX,
-    INPUT_DIR,
     ImportReport,
     NameClashError,
     PackageError,
@@ -22,7 +21,6 @@ from flextool.project_package._common import (
     SOLVER_CONFIG_DIR,
     _CHUNK,
     _DISK_MARGIN_BYTES,
-    _files_under,
     _hash_file,
     _rename_with_retry,
     component_problem,
@@ -238,7 +236,8 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
     but a package made by hand could point a source at any file on this computer, which a run would then migrate
     and the assistant read.  Dropped: every ``external_refs`` entry whose path leaves the project, the path
     (not the name or number) of every ``source_registry`` record outside the project, and every
-    ``input_source_numbers`` entry keyed by such a path (the numbers are keyed by the source's path).
+    ``input_source_numbers`` and ``checked_input_sources`` entry keyed by such a path (both are keyed by the
+    source's path).
     """
     path = project_dir / SETTINGS_FILE
     if not path.is_file():
@@ -251,6 +250,7 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
         return []
     dropped: list[str] = []
     refs = data.get("external_refs")
+    original_refs = dict(refs) if isinstance(refs, dict) else {}
     if isinstance(refs, dict):
         kept = {k: v for k, v in refs.items() if not _ref_outside(project_dir, v)}
         dropped.extend(str(k) for k in refs if k not in kept)
@@ -273,10 +273,13 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
         del numbers[key]
     if not dropped and not outside_numbers:
         return []
-    gone = set(dropped) - {p.name for p in _files_under(project_dir / INPUT_DIR)}
     if isinstance(data.get("checked_input_sources"), list):
-        # A dropped source is no longer offered; one of the same name in input_sources/ stays checked.
-        data["checked_input_sources"] = [c for c in data["checked_input_sources"] if c not in gone]
+        # Ticked sources are keyed by path (a file name of an earlier FlexTool becomes the path it named): a dropped
+        # source is no longer offered; one of the same name in input_sources/ keeps its tick.
+        from flextool.scenario_key import path_keyed_sources
+
+        data["checked_input_sources"] = [c for c in path_keyed_sources(data["checked_input_sources"], original_refs)
+                                         if not _ref_outside(project_dir, c)]
     mtime_ns = path.stat().st_mtime_ns
     path.write_text(yaml.dump(data, default_flow_style=False, sort_keys=False, allow_unicode=True), encoding="utf-8")
     os.utime(path, ns=(mtime_ns, mtime_ns))

@@ -4,7 +4,7 @@ The sources are the spreadsheets and databases in ``input_sources/`` plus the fi
 (``external_refs`` in ``settings.yaml``), as ``gui.input_sources.InputSourceManager.scan_input_sources`` lists
 them.  The number of a source is the one in ``settings.yaml`` (the suffix of its result folders,
 ``scenario_key``).  The settings are read, never saved, and the window's ``refresh`` (which saves them) is never
-called.  A spreadsheet is read through its conversion ``intermediate/<stem>.sqlite``, which FlexTool writes when one
+called.  A spreadsheet is read through its conversion (``project_paths.intermediate_db``), which FlexTool writes when one
 of its scenarios runs.
 """
 from __future__ import annotations
@@ -36,7 +36,9 @@ class Source:
     def database_path(self, project_path: Path) -> Path:
         """The SQLite file the tools read: the source itself, or a spreadsheet's conversion."""
         if self.spreadsheet:
-            return project_path / "intermediate" / f"{Path(self.name).stem}.sqlite"
+            from flextool.project_paths import intermediate_db
+
+            return intermediate_db(project_path, self.path)
         return self.path
 
 

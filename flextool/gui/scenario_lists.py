@@ -381,59 +381,27 @@ class ExecutedScenarioManager:
         source, the ownership record is released so another source can
         claim the bare name later.
 
-        Resolution is robust to drift between ``bare_output_owners`` and
-        the actual on-disk layout: we forward-scan ``output_parquet/`` and
-        match each entry's ``(source_number, scenario_name)`` against the
-        request. The owners map is consulted only as a fallback for the
-        idempotent case where the folder is already gone.
+        The folder of each ``(source_number, scenario_name)`` is found by a forward scan of ``output_parquet/``
+        (each entry read with :func:`folder_source`, as the executed list reads it); a pair without a folder on disk
+        (already deleted) falls back to :func:`resolve_subdir_for_read`, an idempotent no-op.  Never by the
+        scenario name alone: a same-named scenario of another source is another folder.
 
         Also strips the deleted scenario from the shared axis-bounds
         manifest (``output_parquet/_axis_bounds.json``) so it
         doesn't continue to influence y-axis ranges in the viewer.
         """
-        # Forward-scan output_parquet/ once to map (src#, name) -> subdir
-        # AND collect a name-keyed fallback (for cases where the ownership
-        # record disagrees with the caller-supplied source_number).
         parquet_root = project_paths.parquet_dir(self.project_path)
         on_disk: dict[tuple[int, str], str] = {}
-        on_disk_by_name: dict[str, list[str]] = {}
         if parquet_root.is_dir():
             for entry in parquet_root.iterdir():
                 if not entry.is_dir() or entry.name.startswith("_"):
                     continue
-                src, scen_name = folder_source(entry, self._bare_owners)
-                on_disk[(src, scen_name)] = entry.name
-                on_disk_by_name.setdefault(scen_name, []).append(entry.name)
+                on_disk[folder_source(entry, self._bare_owners)] = entry.name
 
         for source_number, name in scenario_ids:
-            key = (source_number, name)
-            if key in on_disk:
-                subdir = on_disk[key]
-            elif name in on_disk_by_name and len(on_disk_by_name[name]) == 1:
-                # Stale owners record: only one folder matches the
-                # scenario name (so it must be the one the caller meant
-                # even though the (src#, name) tuple doesn't match the
-                # ownership record). Trust the caller, drop the stale
-                # record below if applicable.
-                subdir = on_disk_by_name[name][0]
-                logger.warning(
-                    "delete_results: ownership map disagreed for "
-                    "(source=%d, scenario=%r); using on-disk folder %r",
-                    source_number, name, subdir,
-                )
-            else:
-                # Folder isn't on disk under any matching encoding — fall back
-                # to the owners-map resolution (idempotent no-op when the
-                # folder has already been deleted) and log a warning so the
-                # caller can still flush dangling settings state.
-                subdir = resolve_subdir_for_read(
-                    self._bare_owners, source_number, name
-                )
-                logger.warning(
-                    "delete_results: no on-disk folder found for "
-                    "(source=%d, scenario=%r); falling back to %r",
-                    source_number, name, subdir,
-                )
+            subdir = on_disk.get((source_number, name))
+            if subdir is None:
+                subdir = resolve_subdir_for_read(self._bare_owners, source_number, name)
             was_bare_owner = subdir == name
 
             # Each folder removed is a scenario's own folder under its output folder (flextool.safe_names).

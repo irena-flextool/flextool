@@ -16,7 +16,6 @@ from flextool.scenario_key import (
     LEGACY_SOURCE_NUMBER,
     folder_source,
     format_subdir,
-    source_key,
 )
 
 if TYPE_CHECKING:
@@ -104,10 +103,8 @@ class InputSourceManager:
         # survive). Kept separate from ``_sources`` (live only) so scenario
         # enumeration ignores them while the UI can still render them.
         self._last_ghosts: list[InputSourceInfo] = []
-        # Track mtimes for files opened via Edit button (Linux xlsx fallback)
-        self._last_known_mtimes: dict[str, float] = {}
-        # Track which sources were explicitly opened for editing
-        self._editing_sources: set[str] = set()
+        # The files opened with the Edit button and their mtime then (Linux workbook fallback of _check_lock)
+        self._last_known_mtimes: dict[Path, float] = {}
         # Frozen sources the user chose not to migrate this session: not asked
         # again, shown as "frozen, older version" and not runnable.
         self._frozen_declined: set[Path] = set()
@@ -163,6 +160,10 @@ class InputSourceManager:
                 )
             )
         return sources
+
+    def source_by_key(self, key: str) -> InputSourceInfo | None:
+        """The live source whose :attr:`InputSourceInfo.key` is *key* (``None`` when none is)."""
+        return next((s for s in self._sources if s.key == key), None)
 
     def resolve_path(self, source: InputSourceInfo) -> Path:
         """Return the absolute path to a source's underlying file."""
@@ -353,14 +354,6 @@ class InputSourceManager:
                 counts[n] = counts.get(n, 0) + 1
         return counts
 
-    def _rel_path_for(self, source: InputSourceInfo) -> str:
-        """The source's identity: its project-root-relative POSIX path (``scenario_key.source_key``).
-
-        Internal files live under ``input_sources/``; external references already store a project-root-relative
-        path.  An internal and an external file may have the same name, never the same path.
-        """
-        return source_key(source.name, source.external_rel_path)
-
     def refresh(self) -> list[InputSourceInfo]:
         """Re-scan directory, re-read scenarios, and assign persistent numbers.
 
@@ -390,7 +383,7 @@ class InputSourceManager:
         disk_counts = self._disk_source_counts()
         prior_numbers = dict(self.settings.input_source_numbers)
 
-        rel_paths = {id(s): self._rel_path_for(s) for s in sources}
+        rel_paths = {id(s): s.key for s in sources}  # the identity: the project-relative path
         assigned: dict[int, InputSourceInfo] = {}  # number -> source
 
         # Pass A — keep the number a live source already holds (stability).
@@ -585,14 +578,15 @@ class InputSourceManager:
     def get_all_scenarios(
         self, selected_sources: list[str] | None = None
     ) -> list[ScenarioInfo]:
-        """Get all scenarios, optionally filtered by source names.
+        """Get all scenarios, optionally of the sources whose keys (:attr:`InputSourceInfo.key`) are
+        *selected_sources*.
 
         If *selected_sources* is ``None`` or empty, returns scenarios from
         all sources.
         """
         result: list[ScenarioInfo] = []
         for source in self._sources:
-            if selected_sources and source.name not in selected_sources:
+            if selected_sources and source.key not in selected_sources:
                 continue
             if source.status != "ok":
                 continue
@@ -965,21 +959,15 @@ class InputSourceManager:
             return self.read_scenarios_sqlite(filepath)
         return None
 
-    def mark_as_editing(self, source_name: str) -> None:
-        """Mark a source as being edited (store mtime for comparison).
+    def mark_as_editing(self, filepath: Path) -> None:
+        """Mark the source file *filepath* (:meth:`resolve_path`) as being edited (store its mtime).
 
         Called when the Edit button opens a file, so that subsequent
         refreshes can detect ongoing editing via mtime comparison
         (Linux xlsx fallback).
         """
-        rel = self.settings.external_refs.get(source_name)
-        if rel is not None:
-            filepath = (self.project_path / rel).resolve()
-        else:
-            filepath = self.input_dir / source_name
-        self._editing_sources.add(source_name)
         try:
-            self._last_known_mtimes[source_name] = filepath.stat().st_mtime
+            self._last_known_mtimes[filepath] = filepath.stat().st_mtime
         except OSError:
             pass
 
@@ -1015,16 +1003,13 @@ class InputSourceManager:
                 return True
 
             # Linux mtime-based fallback for files opened via Edit button
-            if (
-                sys.platform not in ("win32", "darwin")
-                and name in self._editing_sources
-            ):
+            last_mtime = self._last_known_mtimes.get(filepath)
+            if sys.platform not in ("win32", "darwin") and last_mtime is not None:
                 try:
                     current_mtime = filepath.stat().st_mtime
                 except OSError:
                     return False
-                last_mtime = self._last_known_mtimes.get(name)
-                if last_mtime is not None and current_mtime != last_mtime:
+                if current_mtime != last_mtime:
                     # mtime changed -- file was modified externally
                     return True
 

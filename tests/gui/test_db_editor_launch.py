@@ -17,6 +17,7 @@ from __future__ import annotations
 import importlib
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -99,38 +100,44 @@ def test_cli_launcher_shares_the_gui_argv() -> None:
 def test_manager_launches_without_editor_on_path(
         toolbox_stub_no_path, popen_calls, tmp_path) -> None:
     mgr = DbEditorManager()
+    db_path = tmp_path / "input.sqlite"
+    proc = mgr.open_database("sqlite:///input.sqlite", db_path)
     try:
-        proc = mgr.open_database("sqlite:///input.sqlite", "input.sqlite")
         assert proc is not None, "launch refused although spinetoolbox imports"
         assert [p.argv for p in popen_calls] == [
             [sys.executable, "-P", "-m", MODULE, "--", "sqlite:///input.sqlite"]]
-        # Process tracking and launch-log capture are kept.
-        assert mgr.is_editor_running("input.sqlite")
+        # Process tracking (by the database's path) and launch-log capture are kept.
+        assert mgr.is_editor_running(db_path)
+        # Another file of the same name (an external source, another project's results.sqlite) is not open.
+        assert not mgr.is_editor_running(tmp_path / "elsewhere" / "input.sqlite")
         assert popen_calls[0].kwargs.get("stderr") == subprocess.STDOUT
         assert proc in mgr._launch_logs
     finally:
-        mgr.cleanup()
+        if proc is not None:
+            mgr.read_launch_output(proc)  # removes the launch log
 
 
 def test_manager_opens_several_urls_in_one_editor(
-        toolbox_stub_no_path, popen_calls) -> None:
+        toolbox_stub_no_path, popen_calls, tmp_path) -> None:
     mgr = DbEditorManager()
+    urls = ["sqlite:///a.sqlite", "sqlite:///b.sqlite"]
+    proc = mgr.open_database(urls, tmp_path / "a.sqlite")
     try:
-        urls = ["sqlite:///a.sqlite", "sqlite:///b.sqlite"]
-        assert mgr.open_database(urls, "pair") is not None
+        assert proc is not None
         assert popen_calls[0].argv == [sys.executable, "-P", "-m", MODULE, "--", *urls]
     finally:
-        mgr.cleanup()
+        if proc is not None:
+            mgr.read_launch_output(proc)
 
 
 def test_manager_warns_when_toolbox_not_importable(
         toolbox_missing, popen_calls, caplog) -> None:
     mgr = DbEditorManager()
     with caplog.at_level("WARNING", logger=db_editor_integration.__name__):
-        assert mgr.open_database("sqlite:///x.sqlite", "x.sqlite") is None
+        assert mgr.open_database("sqlite:///x.sqlite", Path("x.sqlite")) is None
     assert popen_calls == []
     assert "spinetoolbox" in caplog.text and sys.executable in caplog.text
-    assert not mgr.is_editor_running("x.sqlite")
+    assert not mgr.is_editor_running(Path("x.sqlite"))
 
 
 def test_platform_utils_launcher_matches(

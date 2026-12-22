@@ -255,7 +255,7 @@ def seed_input_entity_colors(
     (no new entities / nothing to seed — the idempotent case).
 
     URLs whose backing file does not exist are skipped (e.g. xlsx sources that
-    point at a not-yet-created ``intermediate/<stem>.sqlite``).  This is a
+    point at a not-yet-created ``project_paths.intermediate_db``).  This is a
     known limitation: such sources are seeded later, on their next batch, once
     the intermediate DB has been built.
     """
@@ -278,7 +278,7 @@ def seed_input_entity_colors(
         seen.add(url)
         path = _url_to_path(url)
         if path is None or not path.is_file():
-            # xlsx source -> intermediate/<stem>.sqlite not yet created; skip
+            # xlsx source -> its intermediate database not yet created; skip
             # (known limitation, see docstring).
             continue
         distinct_urls.append(url)

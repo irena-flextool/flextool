@@ -31,8 +31,8 @@ STATUS_RETIRED = "\u2298" # ghost row: input file gone, only results remain
 STATUS_FROZEN = "\u2744"
 STATUS_FROZEN_OLD = "\u2744\u2717"
 
-# Input-sources tree iid prefixes
-_EXT_IID_PREFIX = "ext:"      # external reference
+# The input-sources tree: a live row's iid is its source key (scenario_key.source_key: its path), a retired
+# row's this prefix and its number.
 _GHOST_IID_PREFIX = "ghost:"  # retired source (file gone, results survive)
 
 
@@ -51,13 +51,6 @@ _DOCS_UPDATING = "install_gui.md#updating-flextool"
 _DOCS_EXCEL = "excel_interface.md"
 #: The answers of the "Spine Toolbox is not installed" questions.
 _INSTALL_TOOLBOX = (("Open Update FlexTool", "update"), ("Open with another program", "other"), ("Cancel", None))
-
-
-def _source_name_from_iid(iid: str) -> str:
-    """Strip the ``ext:`` prefix used for external-reference tree iids."""
-    if iid.startswith(_EXT_IID_PREFIX):
-        return iid[len(_EXT_IID_PREFIX):]
-    return iid
 
 
 def _is_ghost_iid(iid: str) -> bool:

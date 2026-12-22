@@ -125,7 +125,7 @@ class ExecutionManager(_JobCommands):
         self._comparison_scenarios: list[str] = []
         self._pending_select_job_id: int | None = None  # for auto-selecting new jobs in UI
 
-        self._converted_xlsx: set[str] = set()  # source_names already converted
+        self._converted_xlsx: set[Path] = set()  # the workbook sources (their files) converted for this batch
         self._watchdog: MemoryWatchdog | None = None
 
         # Register cleanup for when the Python process exits
@@ -305,13 +305,8 @@ class ExecutionManager(_JobCommands):
                 )
                 source_path = scenario.source_path
                 if is_xlsx:
-                    xlsx_path = source_path
-                    stem = Path(scenario.source_name).stem
-                    input_db_url = sqlite_url_string(
-                        self.project_path / "intermediate" / f"{stem}.sqlite"
-                    )
+                    input_db_url = sqlite_url_string(project_paths.intermediate_db(self.project_path, source_path))
                 else:
-                    xlsx_path = None
                     input_db_url = sqlite_url_string(source_path)
 
                 output_subdir = format_subdir(scenario.source_number, scenario.name)
@@ -324,7 +319,7 @@ class ExecutionManager(_JobCommands):
                     output_subdir=output_subdir,
                     input_db_url=input_db_url,
                     is_xlsx_source=is_xlsx,
-                    xlsx_path=xlsx_path,
+                    source_path=source_path,
                 )
                 self._next_id += 1
                 self._jobs.append(job)
@@ -341,7 +336,7 @@ class ExecutionManager(_JobCommands):
         #
         # Collect the DISTINCT input DB URLs of the newly-added jobs whose
         # backing sqlite file exists on disk.  xlsx sources point at a
-        # not-yet-created intermediate/<stem>.sqlite; those are skipped here
+        # not-yet-created intermediate database (project_paths.intermediate_db); those are skipped here
         # and picked up on a later batch once the intermediate DB exists
         # (known limitation).  Best-effort / non-fatal: any failure is logged
         # and never breaks job queuing.  GUI-execution path only; the headless
@@ -373,7 +368,8 @@ class ExecutionManager(_JobCommands):
         display_name: str,
         action_key: str,
         *,
-        insert_before_source: str | None = None,
+        source_path: Path | None = None,
+        insert_before_source: bool = False,
     ) -> ExecutionJob:
         """Create a non-scenario job (conversion, output action, etc.).
 
@@ -388,8 +384,9 @@ class ExecutionManager(_JobCommands):
             job_type: The kind of auxiliary job.
             display_name: What to show in the job tree.
             action_key: Unique key for replacement logic.
-            insert_before_source: If given, insert the job right before the
-                first SCENARIO job with this ``source_name`` (used for
+            source_path: The input source the job works on (its file); deleting the source removes the job
+                (:meth:`remove_jobs_for_source`).
+            insert_before_source: Insert the job right before the first SCENARIO job of *source_path* (used for
                 conversion jobs).  Otherwise appended at end.
         """
         with self._lock:
@@ -404,18 +401,19 @@ class ExecutionManager(_JobCommands):
                 job_type=job_type,
                 display_name=display_name,
                 action_key=action_key,
+                source_path=source_path,
                 status=JobStatus.RUNNING,
                 start_time=datetime.now(),
             )
             self._next_id += 1
 
             # Determine insertion position
-            if insert_before_source is not None:
+            if insert_before_source and source_path is not None:
                 idx = len(self._jobs)
                 for i, j in enumerate(self._jobs):
                     if (
                         j.job_type == JobType.SCENARIO
-                        and j.source_name == insert_before_source
+                        and j.source_path == source_path
                     ):
                         idx = i
                         break
@@ -451,38 +449,17 @@ class ExecutionManager(_JobCommands):
             job.status = JobStatus.SUCCESS if success else JobStatus.FAILED
         self._notify_status_change(job)
 
-    def remove_jobs_for_source(self, source_name: str) -> None:
-        """Remove all jobs related to *source_name*.
-
-        This removes:
-        - Scenario jobs whose ``source_name`` matches
-        - Auxiliary jobs whose ``action_key`` or ``display_name`` contains
-          the source name or its stem (e.g. deleting ``model.sqlite`` also
-          matches ``old_convert:model.xlsm`` because the stem ``model``
-          is the same).
+    def remove_jobs_for_source(self, source_path: Path) -> None:
+        """Remove every job of the input source whose file is *source_path*: its scenario jobs and the auxiliary
+        jobs created for it (``add_auxiliary_job(source_path=…)``, its pre-run conversion).
 
         Running or pending jobs are stopped first (recorded as killed: "its input source was removed").  A
         removed job's worker still finishes its run record, and its output folder stays busy until then.
         """
-        stem = Path(source_name).stem
         with self._lock:
-            to_remove: list[ExecutionJob] = []
-            for job in self._jobs:
-                match = False
-                if job.job_type == JobType.SCENARIO and job.source_name == source_name:
-                    match = True
-                elif job.action_key and (
-                    source_name in job.action_key or stem in job.action_key
-                ):
-                    match = True
-                elif job.display_name and (
-                    source_name in job.display_name or stem in job.display_name
-                ):
-                    match = True
-                if match:
-                    self._stop_job_locked(job, KILL_REASON_SOURCE_REMOVED)
-                    to_remove.append(job)
+            to_remove = [job for job in self._jobs if job.source_path == source_path]
             for job in to_remove:
+                self._stop_job_locked(job, KILL_REASON_SOURCE_REMOVED)
                 self._jobs.remove(job)
 
     def start(self) -> None:
@@ -714,7 +691,7 @@ class ExecutionManager(_JobCommands):
                 self._notify_status_change(job)
 
                 # xlsx conversion must be done before jobs are dispatched
-                if job.is_xlsx_source and job.source_name not in self._converted_xlsx:
+                if job.is_xlsx_source and job.source_path not in self._converted_xlsx:
                     raise RuntimeError(
                         f"Bug: xlsx source '{job.source_name}' was not pre-converted"
                     )

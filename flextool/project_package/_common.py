@@ -364,11 +364,16 @@ def _load_settings(project_dir: Path) -> dict:
         return {}
     if isinstance(data.get("input_source_numbers"), dict):
         # Keyed by the source's path, as the FlexTool window reads them (a file name key of an earlier FlexTool
-        # becomes the path).
+        # becomes the path); so are the ticked sources.
         from flextool.scenario_key import path_keyed_numbers
 
         data["input_source_numbers"] = path_keyed_numbers(data["input_source_numbers"],
                                                           data.get("external_refs") or {})
+    if isinstance(data.get("checked_input_sources"), list):
+        from flextool.scenario_key import path_keyed_sources
+
+        data["checked_input_sources"] = path_keyed_sources(data["checked_input_sources"],
+                                                           data.get("external_refs") or {})
     return data
 
 

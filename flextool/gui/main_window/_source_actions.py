@@ -34,7 +34,6 @@ from flextool.gui.main_window._helpers import (
     _GHOST_IID_PREFIX,
     _INSTALL_TOOLBOX,
     _is_ghost_iid,
-    _source_name_from_iid,
     logger,
 )
 
@@ -157,7 +156,7 @@ class SourceActionsMixin:
         # Remember existing sources so we can detect what's new
         old_sources: set[str] = set()
         if self.input_source_mgr:
-            old_sources = {s.name for s in self.input_source_mgr._sources}
+            old_sources = {s.key for s in self.input_source_mgr._sources}
 
         from flextool.gui.dialogs.add_dialog import AddDialog
 
@@ -182,14 +181,14 @@ class SourceActionsMixin:
             self._open_or_raise_execution_window()
 
     def _autocheck_new_sources(self, old_sources: set[str]) -> None:
-        """Check (tick) newly added input sources and their available scenarios."""
+        """Check (tick) the input sources whose keys are not in *old_sources* and their available scenarios."""
         # 1. Check the new input sources in the input_sources_tree
         new_source_numbers: set[int] = set()
         for item in self.input_sources_tree.get_children():
             if _is_ghost_iid(item):
                 continue  # never tick a retired ghost row
             values = self.input_sources_tree.item(item, "values")
-            if values and _source_name_from_iid(item) not in old_sources:
+            if values and item not in old_sources:
                 self.input_sources_tree.set(item, "check", CHECK_ON)
                 try:
                     new_source_numbers.add(int(values[2]))
@@ -503,7 +502,7 @@ class SourceActionsMixin:
             # Restore checkbox: if we have saved state, only check those in saved list;
             # otherwise default to CHECK_ON (first load / no saved state)
             if has_saved_state:
-                check_char = CHECK_ON if source.name in saved_checked else CHECK_OFF
+                check_char = CHECK_ON if source.key in saved_checked else CHECK_OFF
             else:
                 check_char = CHECK_ON
 
@@ -519,14 +518,13 @@ class SourceActionsMixin:
                 tags = ()
             if source.external_rel_path:
                 display_name = f"{source.name}  \u2192  {source.external_rel_path}"
-                iid = f"ext:{source.name}"
             else:
                 display_name = source.name
-                iid = source.name
+            # The row is the source's key (its path): an internal and an external file may share a name.
             self.input_sources_tree.insert(
                 "",
                 "end",
-                iid=iid,
+                iid=source.key,
                 values=(check_char, display_name, source.number, status_char),
                 tags=tags,
             )
@@ -581,16 +579,9 @@ class SourceActionsMixin:
         if len(selected) != 1:
             return
 
-        source_name, _status = selected[0]
-        source = next(
-            (s for s in self.input_source_mgr._sources if s.name == source_name),
-            None,
-        )
-        if source is not None:
-            filepath = self.input_source_mgr.resolve_path(source)
-        else:
-            project_path = get_projects_dir() / self.current_project
-            filepath = project_path / "input_sources" / source_name
+        source, _status = selected[0]
+        filepath = self.input_source_mgr.resolve_path(source)
+        source_name = source.name
 
         if not filepath.exists():
             self._tell_file_missing(filepath)
@@ -599,20 +590,20 @@ class SourceActionsMixin:
         ext = filepath.suffix.lower()
         if ext in (".xlsx", ".ods"):
             if self.input_source_mgr._check_lock(filepath):
-                self._flash_input_source_open(source_name)
+                self._flash_input_source_open(source.key)
                 return
             try:
                 open_file_in_default_app(filepath)
-                self.input_source_mgr.mark_as_editing(source_name)
+                self.input_source_mgr.mark_as_editing(filepath)
             except OSError as exc:
                 self._tell_open_failed(exc)
                 return
         elif ext == ".sqlite":
-            if self.db_editor_mgr.is_editor_running(source_name):
-                self._flash_input_source_open(source_name)
+            if self.db_editor_mgr.is_editor_running(filepath):
+                self._flash_input_source_open(source.key)
                 return
             db_url = sqlite_url_string(filepath)
-            proc = self.db_editor_mgr.open_database(db_url, source_name)
+            proc = self.db_editor_mgr.open_database(db_url, filepath)
             if proc is None:
                 # Spine Toolbox not installed in this environment: point at
                 # 'Update FlexTool' and
@@ -635,7 +626,7 @@ class SourceActionsMixin:
             # launch and explain the failure instead of leaving the user with a
             # silent no-op (the crash otherwise only shows in the terminal).
             self.after(
-                2000, self._check_db_editor_launch, proc, source_name
+                2000, self._check_db_editor_launch, proc, source_name, filepath
             )
         else:
             kind_of_file = f"'{ext}' files" if ext else "files without an extension"
@@ -678,7 +669,7 @@ class SourceActionsMixin:
             buttons=_INSTALL_TOOLBOX, default="update", docs=_DOCS_TOOLBOX,
         )
 
-    def _check_db_editor_launch(self, proc, source_name: str) -> None:
+    def _check_db_editor_launch(self, proc, source_name: str, db_path: Path) -> None:
         """Surface a Spine DB Editor that crashed right after launch.
 
         Scheduled shortly after :meth:`_on_edit_source` launches the editor.
@@ -701,7 +692,8 @@ class SourceActionsMixin:
             job = self.execution_mgr.add_auxiliary_job(
                 JobType.DB_EDITOR,
                 f"Spine DB Editor: {source_name}",
-                f"db_editor:{source_name}",
+                f"db_editor:{db_path}",
+                source_path=db_path,
             )
             self.execution_mgr.append_stdout(
                 job.job_id,
@@ -739,11 +731,11 @@ class SourceActionsMixin:
             return
 
         project_path = get_projects_dir() / self.current_project
-        names = [name for name, _ in selected]
-        external_names = [
-            n for n in names if n in self.project_settings.external_refs
-        ]
-        local_names = [n for n in names if n not in self.project_settings.external_refs]
+        # By the row's source, never by name: an internal file and an external reference may share a name.
+        local = [source for source, _ in selected if not source.external_rel_path]
+        external = [source for source, _ in selected if source.external_rel_path]
+        local_names = [source.name for source in local]
+        external_names = [source.name for source in external]
 
         # Split confirmation messages: external refs are just unlinked from
         # the project, local files are deleted from disk.
@@ -756,7 +748,7 @@ class SourceActionsMixin:
         if external_names:
             paragraphs += [
                 "These external files are removed from the project; the files themselves stay where they are:",
-                message_box.all_names(external_names),
+                message_box.all_names([f"{source.name} ({source.external_rel_path})" for source in external]),
             ]
         if local_names:
             paragraphs.append("Deleting cannot be undone.")
@@ -764,14 +756,14 @@ class SourceActionsMixin:
         else:
             verb = "Remove"     # nothing is deleted: the external files are only unlinked
         if message_box.ask(
-            self, f"{verb} this input source?" if len(names) == 1 else f"{verb} these input sources?",
+            self, f"{verb} this input source?" if len(selected) == 1 else f"{verb} these input sources?",
             *paragraphs, buttons=((verb, "delete"), ("Cancel", None)), kind="danger",
         ) != "delete":
             return
 
-        input_dir = project_path / "input_sources"
-        for source_name in local_names:
-            filepath = input_dir / source_name
+        removed_paths = [self.input_source_mgr.resolve_path(source) for source, _ in selected]
+        for source in local:
+            filepath = self.input_source_mgr.resolve_path(source)
             try:
                 if filepath.exists():
                     filepath.unlink()
@@ -782,15 +774,15 @@ class SourceActionsMixin:
                     kind="error",
                 )
 
-        for source_name in external_names:
-            self.input_source_mgr.remove_external_ref(source_name)
+        for source in external:
+            self.input_source_mgr.remove_external_ref(source.name)
 
         save_project_settings(project_path, self.project_settings)
 
         # Remove related entries from the execution list
         if self.execution_mgr is not None:
-            for source_name in names:
-                self.execution_mgr.remove_jobs_for_source(source_name)
+            for path in removed_paths:
+                self.execution_mgr.remove_jobs_for_source(path)
             # Refresh the execution window if open
             if self.execution_window is not None and self.execution_window.winfo_exists():
                 self.execution_window.schedule_refresh()

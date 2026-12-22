@@ -30,7 +30,7 @@ bare folder.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 LEGACY_SOURCE_NUMBER = 0
@@ -156,20 +156,21 @@ def source_key(name: str, external_rel_path: str | None) -> str:
     return external_rel_path or f"{INPUT_SOURCES_DIR}/{name}"
 
 
-def path_keyed_numbers(numbers: Mapping, external_refs: Mapping) -> dict[str, int]:
-    """``input_source_numbers`` keyed by :func:`source_key`.
+def _path_key(key: str, external_refs: Mapping) -> str:
+    """A source key of settings; a key without ``/`` is a file name of an earlier FlexTool and becomes the external
+    reference's path when one has that name, else ``input_sources/<name>``.  (An external file in the project folder
+    itself keeps its key: its path is its name.)"""
+    return key if "/" in key else source_key(key, external_refs.get(key))
 
-    Earlier FlexTool versions keyed the numbers by file name; a key without ``/`` is such a name
-    and becomes the external reference's path when one has that name, else ``input_sources/<name>``.  (An external
-    file in the project folder itself keeps its key: its path is its name.)
-    """
-    out: dict[str, int] = {}
-    for key, number in numbers.items():
-        key = str(key)
-        if "/" not in key:
-            key = source_key(key, external_refs.get(key))
-        out[key] = int(number)
-    return out
+
+def path_keyed_numbers(numbers: Mapping, external_refs: Mapping) -> dict[str, int]:
+    """``input_source_numbers`` keyed by :func:`source_key` (earlier FlexTool versions keyed them by file name)."""
+    return {_path_key(str(key), external_refs): int(number) for key, number in numbers.items()}
+
+
+def path_keyed_sources(sources: Iterable, external_refs: Mapping) -> list[str]:
+    """``checked_input_sources`` as :func:`source_key` keys (earlier FlexTool versions listed file names)."""
+    return list(dict.fromkeys(_path_key(str(key), external_refs) for key in sources))
 
 
 # ---------------------------------------------------------------------------

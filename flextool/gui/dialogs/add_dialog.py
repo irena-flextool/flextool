@@ -829,7 +829,7 @@ class AddDialog(tk.Toplevel):
         work.unlink(missing_ok=True)  # leftover of a crashed import
         old_sources: set[str] = set()
         if self._input_source_mgr is not None:
-            old_sources = {s.name for s in self._input_source_mgr._sources}
+            old_sources = {s.key for s in self._input_source_mgr._sources}
 
         db_url = sqlite_url_string(work)
         cmd = [

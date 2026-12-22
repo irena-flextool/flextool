@@ -560,10 +560,11 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
                  enumerate(("current.sqlite", "old.sqlite", "schema.sqlite", "junk.sqlite", "book.xlsx"), 1)]
     host = SimpleNamespace(input_source_mgr=mgr)
     stale = mw.MainWindow._sqlite_sources_not_current(host, scenarios)
+    # By the source's file (two sources may share a name).
     assert stale == {
-        "old.sqlite": f"FlexTool data version {OLD}, this FlexTool needs {FLEXTOOL_DB_VERSION}",
-        "schema.sqlite": "older SpineDB schema",
-        "junk.sqlite": "could not read the FlexTool version",
+        mgr.input_dir / "old.sqlite": f"FlexTool data version {OLD}, this FlexTool needs {FLEXTOOL_DB_VERSION}",
+        mgr.input_dir / "schema.sqlite": "older SpineDB schema",
+        mgr.input_dir / "junk.sqlite": "could not read the FlexTool version",
     }
 
     warnings: list[str] = []

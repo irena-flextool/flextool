@@ -30,11 +30,17 @@ from tests.gui.assistant.tk_helpers import pump
 gui = pytest.mark.gui
 
 
+def _iid(name: str) -> str:
+    """The row of the input source *name* in input_sources/."""
+    return f"input_sources/{name}"
+
+
 class _Host(tk.Frame):
     """The main window's input-source list and message list only (the methods under test are MainWindow's)."""
 
     _on_input_source_dblclick = MainWindow._on_input_source_dblclick
     _on_input_source_return = MainWindow._on_input_source_return
+    _source_for_iid = MainWindow._source_for_iid
     _row_message_subject = MainWindow._row_message_subject
     _open_row_message = MainWindow._open_row_message
     _on_input_source_motion = MainWindow._on_input_source_motion
@@ -53,11 +59,14 @@ class _Host(tk.Frame):
         sources = []
         for name, number, tag in rows:
             (folder / name).write_bytes(b"")
-            self.input_sources_tree.insert("", "end", iid=name, values=("", name, number, "✗" if tag else "✓"),
+            # A row's iid is its source's key (its project-relative path).
+            self.input_sources_tree.insert("", "end", iid=_iid(name), values=("", name, number, "✗" if tag else "✓"),
                                            tags=(tag,) if tag else ())
-            sources.append(SimpleNamespace(name=name, number=number, frozen_note=""))
-        self.input_source_mgr = SimpleNamespace(_sources=sources, _last_ghosts=[],
-                                                resolve_path=lambda s: folder / s.name)
+            sources.append(SimpleNamespace(name=name, number=number, frozen_note="", key=_iid(name),
+                                           external_rel_path=None))
+        self.input_source_mgr = SimpleNamespace(
+            _sources=sources, _last_ghosts=[], resolve_path=lambda s: folder / s.name,
+            source_by_key=lambda key: next((s for s in sources if s.key == key), None))
         self._messages = MessageListController(top, None, store_path=store)
 
     def _on_edit_source(self) -> None:
@@ -125,29 +134,29 @@ def _position_and_subject(h: _Host) -> tuple[str, str]:
 
 @gui
 def test_double_click_on_a_red_row_opens_its_database_message(host) -> None:
-    host._on_input_source_dblclick(_event(host, "a.sqlite"))
+    host._on_input_source_dblclick(_event(host, _iid("a.sqlite")))
     assert _position_and_subject(host) == ("Message 2 of 2", "a.sqlite")
     assert host._messages.window.opened_by is None       # like the indicator: no auto-show count
     assert host.edited == []
-    host._on_input_source_dblclick(_event(host, "b.sqlite"))    # the open window moves to b's message
+    host._on_input_source_dblclick(_event(host, _iid("b.sqlite")))    # the open window moves to b's message
     assert _position_and_subject(host) == ("Message 1 of 2", "b.sqlite")
     assert host.edited == []
 
 
 @gui
 def test_enter_on_a_red_row_opens_its_database_message(host) -> None:
-    host.input_sources_tree.focus("a.sqlite")
+    host.input_sources_tree.focus(_iid("a.sqlite"))
     assert host._on_input_source_return(None) == "break"
     assert _position_and_subject(host) == ("Message 2 of 2", "a.sqlite")
 
 
 @gui
 def test_rows_without_a_message_keep_opening_the_editor(host) -> None:
-    host._on_input_source_dblclick(_event(host, "c.sqlite"))     # red, no message
-    host._on_input_source_dblclick(_event(host, "ok.sqlite"))    # not red
-    assert host.edited == [("c.sqlite",), ("ok.sqlite",)]
+    host._on_input_source_dblclick(_event(host, _iid("c.sqlite")))     # red, no message
+    host._on_input_source_dblclick(_event(host, _iid("ok.sqlite")))    # not red
+    assert host.edited == [(_iid("c.sqlite"),), (_iid("ok.sqlite"),)]
     assert host._messages.window is None
-    host.input_sources_tree.focus("ok.sqlite")
+    host.input_sources_tree.focus(_iid("ok.sqlite"))
     assert host._on_input_source_return(None) is None
     assert host._messages.window is None
 
@@ -160,5 +169,5 @@ def test_the_tooltip_of_a_red_row_with_a_message(host) -> None:
         host._hide_input_status_tip()
         return text
 
-    assert tip("a.sqlite") == "FlexTool cannot use this file. Double-click for what to do."
-    assert tip("c.sqlite") == "Could not read scenarios (invalid or missing file)."
+    assert tip(_iid("a.sqlite")) == "FlexTool cannot use this file. Double-click for what to do."
+    assert tip(_iid("c.sqlite")) == "Could not read scenarios (invalid or missing file)."

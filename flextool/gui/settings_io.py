@@ -7,7 +7,7 @@ from typing import Callable
 import yaml
 
 from flextool import project_paths
-from flextool.scenario_key import path_keyed_numbers
+from flextool.scenario_key import path_keyed_numbers, path_keyed_sources
 from flextool.gui.data_models import (
     DEFAULT_FONT_SIZE_PT,
     SOLVER_SETTINGS_REVISION,
@@ -252,7 +252,10 @@ def load_project_settings(
     settings.comp_plots_scenarios = data.get("comp_plots_scenarios", [])
     settings.comp_excel_scenarios = data.get("comp_excel_scenarios", [])
     settings.comp_viewer_scenarios = data.get("comp_viewer_scenarios", [])
-    settings.checked_input_sources = data.get("checked_input_sources", [])
+    # Source keys (paths); a file name of an earlier FlexTool becomes the path, as for the numbers.
+    settings.checked_input_sources = path_keyed_sources(
+        data.get("checked_input_sources") or [], settings.external_refs
+    )
     settings.checked_available_scenarios = data.get("checked_available_scenarios", [])
     settings.checked_executed_scenarios = data.get("checked_executed_scenarios", [])
 

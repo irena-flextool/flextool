@@ -24,10 +24,8 @@ from flextool.gui.main_window._helpers import (
     STATUS_EDITING,
     STATUS_OK,
     _DOCS_EXECUTION,
-    _EXT_IID_PREFIX,
     _STOP_AND_CLOSE,
     _STOP_AND_SWITCH,
-    _source_name_from_iid,
     logger,
 )
 
@@ -588,28 +586,13 @@ class ProjectMixin:
 
         changed = False
 
-        def is_external(iid):
-            return iid.startswith(_EXT_IID_PREFIX)
-
-        sources_by_name = {s.name: s for s in self.input_source_mgr._sources}
         for item in self.input_sources_tree.get_children():
             values = self.input_sources_tree.item(item, "values")
-            if not values:
+            source = self._source_for_iid(item)
+            if not values or source is None:
                 continue
-            source_name = _source_name_from_iid(item)
             old_status_char = values[3]
-            if is_external(item):
-                source = next(
-                    (s for s in self.input_source_mgr._sources
-                     if s.name == source_name and s.external_rel_path),
-                    None,
-                )
-            else:
-                source = sources_by_name.get(source_name)
-            if source is not None:
-                filepath = self.input_source_mgr.resolve_path(source)
-            else:
-                filepath = self.input_source_mgr.input_dir / source_name
+            filepath = self.input_source_mgr.resolve_path(source)
 
             if not filepath.exists():
                 continue
@@ -618,12 +601,12 @@ class ProjectMixin:
             # For sqlite files, also check if a tracked editor process is running
             if (
                 not is_locked
-                and source_name.lower().endswith(".sqlite")
-                and self.db_editor_mgr.is_editor_running(source_name)
+                and filepath.suffix.lower() == ".sqlite"
+                and self.db_editor_mgr.is_editor_running(filepath)
             ):
                 is_locked = True
             # Also treat sources being pre-converted as locked
-            if not is_locked and source_name in self._xlsx_converting_sources:
+            if not is_locked and filepath in self._xlsx_converting_sources:
                 is_locked = True
             if is_locked and old_status_char != STATUS_EDITING:
                 self.input_sources_tree.set(item, "status", STATUS_EDITING)
