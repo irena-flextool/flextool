@@ -244,6 +244,7 @@ class TimelineConfig:
         Mirrors :meth:`flextool.engine.input._solve_config.SolveConfig.load_from_db_url`
         — same pattern.
         """
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
         from spinedb_api.filters.scenario_filter import (
             apply_scenario_filter_to_subqueries,
@@ -255,6 +256,7 @@ class TimelineConfig:
         if "://" not in url:
             url = sqlite_url_string(url)
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
             apply_scenario_filter_to_subqueries(db, scenario)
             # Pre-warm caches — see SolveConfig.load_from_db_url for
             # the rationale.  Measured 1.76× speedup on large customer

@@ -137,6 +137,8 @@ class SpineDBBackend:
         re-enter without closing prematurely.
         """
         import spinedb_api as api  # late import: keeps cold-import cheap
+
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import database_mapping
 
         self._api = api
@@ -146,6 +148,8 @@ class SpineDBBackend:
         # ``db.query()`` while building the filter's subqueries) and by
         # downstream ``find_*`` calls.  Matched by :meth:`close`.
         db.__enter__()
+        # Spine time series are read as time maps (before anything is read).
+        read_time_series_as_maps(db)
         # No ``fetch_all`` before the filter: installing the scenario filter
         # resets the mapping's cache, so the first filtered read fetches anyway.
         if self._scenario_name:
@@ -469,7 +473,8 @@ class SpineDBBackend:
         Errors are raised as one spec after the other would meet them: the first failing spec in *specs*,
         its first failing value in ``cl_pars`` then database order.  A value that does not decode is a
         ``FlexToolConfigError`` naming its class, entity, alternative and parameter; a type no spec writes
-        (time series, duration, date-time, time pattern) is refused without being decoded.
+        (duration, date-time, time pattern; a time series that repeats or ignores the year: every other one reads as
+        a time map, :mod:`._time_series_maps`) is refused without being decoded.
         """
         if self._db is None:
             raise RuntimeError("SpineDBBackend is closed")
@@ -658,8 +663,9 @@ class _ValueSpec:
     The rules are those of the legacy ``write_parameter``: a ``filter_in_type`` holds at most one ``Nd_map``
     (it admits maps of that dimension count); a map of dimension count 1 gives ``(index, value)`` rows, a
     deeper one the rows of ``convert_map_to_table`` (padded with ``None``, its leaf as text); an array gives one
-    row per element after the entity's names only; a scalar one row.  A time series is not written (no
-    parameter's schema type list has it: ``input_derivation``'s value-type check refuses it first).  ``first_cols`` (the
+    row per element after the entity's names only; a scalar one row.  A Spine time series arrives as a time map
+    (:mod:`._time_series_maps`); one that cannot (it repeats or ignores the year) is not written:
+    ``input_derivation``'s value-type check refuses it first.  ``first_cols`` (the
     entity's names, with ``dimens`` re-ordering them and ``param_print`` / ``no_entity`` adding the parameter
     name) precede the index and value cells.  A row shorter than the header is padded with
     ``""``, a longer one truncated."""

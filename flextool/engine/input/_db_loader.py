@@ -3,6 +3,7 @@ from contextlib import ExitStack
 import spinedb_api as api
 from flextool import run_record
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from pathlib import Path
 
 from flextool.engine.input._db_reader import check_version, schema_version_message
@@ -80,6 +81,7 @@ class FlexToolRunner:
                 db = _db_stack.enter_context(open_database_mapping(input_db_url))
             except api.SpineDBVersionError as exc:
                 raise FlexToolConfigError(schema_version_message(input_db_url, exc)) from None
+            read_time_series_as_maps(db)   # Spine time series are read as time maps
             if scenario_name:
                 api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
             else:

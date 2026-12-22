@@ -13,6 +13,7 @@ import numpy as np
 import spinedb_api as api
 from spinedb_api import DatabaseMapping, import_data, Map
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 
 from flextool.engine.input._db_reader import DictMode, params_to_dict
 from flextool.representative_periods import force_include
@@ -582,6 +583,7 @@ def preprocess_representative_periods(
     print(f"Reading time series from database (scenario: '{scenario_name}')...")
     scen_config = api.filters.scenario_filter.scenario_filter_config(scenario_name)
     with open_database_mapping(db_url) as db:
+        read_time_series_as_maps(db)   # Spine time series are read as time maps
         api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         db.fetch_all("parameter_value")
 

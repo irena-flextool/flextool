@@ -563,6 +563,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         the DB.  Useful for tests / CLI entry points that don't already
         own a session.
         """
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
         from spinedb_api.filters.scenario_filter import (
             apply_scenario_filter_to_subqueries,
@@ -574,6 +575,7 @@ class SolveConfig(_DerivedSolves, _SolveCopies, _SolveAccessors):
         if "://" not in url:
             url = sqlite_url_string(url)
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
             apply_scenario_filter_to_subqueries(db, scenario)
             # Pre-warm the entity + parameter_value caches so the
             # ``find_entities`` / ``find_parameter_values`` calls inside

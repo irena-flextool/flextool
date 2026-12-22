@@ -39,6 +39,7 @@ def test_a_config_error_is_recorded_with_its_message_and_exits_1(restore_env, mo
     monkeypatch.setattr(flextool.engine, "run_chain_from_db", stub)
     monkeypatch.setattr(_db_loader, "open_database_mapping",
                         lambda url: contextlib.nullcontext(_DatabaseWithoutScenarios()))
+    monkeypatch.setattr(_db_loader, "read_time_series_as_maps", lambda db: None)   # the stub has no value table
     db = tmp_path / "input.sqlite"
     db.write_bytes(b"")
     (tmp_path / "work").mkdir()

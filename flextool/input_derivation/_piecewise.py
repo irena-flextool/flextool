@@ -52,8 +52,6 @@ def _label_path(value) -> tuple[str | None, ...]:
                 break
             cur = cur.values[0]
             continue
-        if isinstance(cur, api.TimeSeries):
-            out.append("time")
         break
     return tuple(out)
 

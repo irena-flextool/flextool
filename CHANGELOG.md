@@ -235,6 +235,11 @@ a parameter of your own uses stays).
   steps printed "has been done before" and went on.  A `solve.solver_arguments` value that cannot be read stops the
   upgrade through data version 56 naming the solve (before: left unconverted).  A database without the
   `solve_advanced` or `timeline` parameter group no longer stops the upgrade through data versions 45–64.
+- A value stored as a Spine Toolbox time series (fixed or variable resolution, also inside a map) is read as the time
+  map of its stamps (`2050-01-01T00:00:00`, ...), the same values a map keyed by those stamps gives.  Before, it was
+  dropped without a word on a timeline with steps like `t0001` (now an error that says the value is a time series)
+  and only partly read on a timeline named by date and time.  A time series that repeats or ignores the year is
+  refused with that reason.
 - A value of a type its parameter does not take stops the run with an error naming the entity, the parameter, the
   alternative and the types the parameter takes.  Before, an array `inflow` with `inflow_method` *use_original*
   dropped the node's demand without a word, a map whose branches have different numbers of index levels or a map

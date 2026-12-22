@@ -74,6 +74,7 @@ from pathlib import Path
 import spinedb_api as api
 from spinedb_api import Array, import_data
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from spinedb_api.exception import NothingToCommit
 
 from flextool.calibrate._readers import (
@@ -231,6 +232,7 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
     """
     scen_config = api.filters.scenario_filter.scenario_filter_config(scenario)
     with open_database_mapping(_normalise_url(url)) as db:
+        read_time_series_as_maps(db)   # Spine time series are read as time maps
         api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         db.fetch_all("parameter_value")
 

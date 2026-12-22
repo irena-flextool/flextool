@@ -20,6 +20,7 @@ from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool.input_derivation._process_method import derive_process_method
 from flextool.input_derivation._validators import validate_piecewise_linear_inputs, validate_startup_inputs
 from tests._support.coded_warnings import capture_coded
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 
 O1 = Map([0.4, 0.7, 1.0], [0.30, 0.40, 0.42])
@@ -72,6 +73,7 @@ def _check(tmp_path, schema_db_url, caplog, units: list[tuple[list, list]], extr
     logger = logging.getLogger("test_piecewise_validation")
     error = None
     with capture_coded() as got, open_database_mapping(url) as db:
+        read_time_series_as_maps(db)   # as every run reads the database
         try:
             validate_piecewise_linear_inputs(db, logger)
         except FlexToolConfigError as err:

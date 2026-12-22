@@ -156,7 +156,7 @@ _RAW_RANK = re.compile(rb'"rank"\s*:\s*\d+')
 
 
 def _raw_numbers(raw, kind: str):
-    """The numeric elements of a ``float`` / ``map`` / ``time_series`` value read from its database JSON (one
+    """The numeric elements of a ``float`` / ``map`` value read from its database JSON (one
     ``json.loads``, the values as numpy arrays; no spinedb-api parse), or None when the fast read cannot tell
     (another type, booleans or strings among the values, an unknown nested value): the caller then parses."""
     if isinstance(raw, str):
@@ -166,7 +166,7 @@ def _raw_numbers(raw, kind: str):
             return [np.array([float(raw)])]
         except ValueError:
             return None
-    if kind not in ("map", "time_series"):
+    if kind != "map":
         return None
     if b"\\" not in raw and b'"float"' not in raw:
         # Byte-level read (no JSON parse): outside the quoted strings (the keys, labels and stamps; no escape, so
@@ -206,7 +206,7 @@ def _raw_numbers(raw, kind: str):
             out.append(arr.astype(float, copy=False))
             continue
         for e in elements:
-            if isinstance(e, dict) and e.get("type") in ("map", "time_series"):
+            if isinstance(e, dict) and e.get("type") == "map":
                 stack.append(e)
             elif isinstance(e, (int, float)) and not isinstance(e, bool):
                 out.append(np.array([float(e)]))

@@ -23,6 +23,7 @@ import pytest
 import spinedb_api as api
 
 from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 from flextool.update_flextool.db_handle import open_database_mapping
 from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
 
@@ -55,6 +56,7 @@ def _type_check(url: str, scenario: str) -> None:
     from flextool.input_derivation._validators import validate_value_types
 
     with open_database_mapping(url) as db:
+        read_time_series_as_maps(db)   # as every run reads the database
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         api.filters.scenario_filter.scenario_filter_from_dict(
@@ -68,6 +70,7 @@ def _period_check(url: str, scenario: str) -> None:
     from flextool.spinedb_backend import SpineDBBackend
 
     with open_database_mapping(url) as db:
+        read_time_series_as_maps(db)   # as every run reads the database
         db.fetch_all("entity")
         db.fetch_all("parameter_value")
         whole = v.database_time_facts(db)
@@ -119,20 +122,25 @@ def test_values_on_the_type_list_pass(tmp_path_factory) -> None:
     _type_check(url, scen)
 
 
-def test_time_series_array_and_empty_map_off_the_list(tmp_path_factory) -> None:
-    """No parameter's type list has a time series; an empty map is refused only where no map is allowed."""
+def test_time_series_read_as_a_map_and_an_empty_map_off_the_list(tmp_path_factory) -> None:
+    """A time series is read as a 1-level time map (``existing`` takes one); one that repeats has no single stamp
+    per value and is refused.  An empty map is refused only where no map is allowed."""
     series = b64({"index": {"start": "2020-01-01T00:00:00", "resolution": "1h"}, "data": [500.0, 500.0]},
                  "time_series")
+    repeating = b64({"index": {"start": "2020-01-01T00:00:00", "resolution": "1h", "repeat": True},
+                     "data": [500.0, 500.0]}, "time_series")
     values = [
-        ["unit", "coal_plant", "existing", series],
+        ["unit", "coal_chp", "existing", series],
+        ["unit", "coal_plant", "existing", repeating],
         ["unit", "coal_plant", "virtual_unitsize", b64(_map([]), "map")],
     ]
     url, scen = make_db(tmp_path_factory, alt="vt_ts", values=values, base_chain=PLANT_CHAIN)
     with pytest.raises(FlexToolConfigError) as err:
         _type_check(url, scen)
     assert sorted(str(err.value).removeprefix(TYPE_HEADER).split("\n  ")) == sorted([
-        "unit 'coal_plant', parameter 'existing' (alternative 'vt_ts'): a time series; existing takes a constant, or "
-        "a map with 1 index level.",
+        "unit 'coal_plant', parameter 'existing' (alternative 'vt_ts'): a time series that repeats or ignores the "
+        "year (FlexTool reads a time series as a map of its time stamps, and such a series has no single time stamp "
+        "per value); existing takes a constant, or a map with 1 index level.",
         "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_ts'): an empty map; virtual_unitsize "
         "takes a constant.",
     ])

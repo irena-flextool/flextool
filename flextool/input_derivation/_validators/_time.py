@@ -180,10 +180,11 @@ _RAW_LABEL = re.compile(rb'"index_name"\s*:\s*"([^"]*)"')
 # The quoted strings of a Map's database JSON that are not keys.
 _RAW_STRUCTURE = frozenset((b"type", b"map", b"index_type", b"str", b"date_time", b"duration", b"index_name",
                             b"data", b"rank"))
-# Database JSON whose keys the fast path cannot see: an escape (the quotes no longer pair), a time series, a float
-# index (unquoted keys; any ``float`` in the text takes the parse, one scan), a dict-form ``data``.  (A date_time
-# or duration index has quoted keys: a non-canonical stamp is not a time step's bytes, so it takes the parse.)
-_RAW_SLOW_MARKERS = (b"\\", b"time_series", b"float", b'"data": {', b'"data":{')
+# Database JSON whose keys the fast path cannot see: an escape (the quotes no longer pair), a float index (unquoted
+# keys; any ``float`` in the text takes the parse, one scan), a dict-form ``data``.  (A date_time or duration index
+# has quoted keys: a non-canonical stamp is not a time step's bytes, so it takes the parse.  A Spine time series is
+# read as a map keyed by its stamps: ``spinedb_backend._time_series_maps``.)
+_RAW_SLOW_MARKERS = (b"\\", b"float", b'"data": {', b'"data":{')
 
 
 class _DatabaseTimeVocab:
@@ -220,12 +221,14 @@ class _DatabaseTimeVocab:
         url = getattr(self._src, "db_url", None)
         if not url or not getattr(self._src, "scenario_name", None):
             return
+        from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
         from flextool.update_flextool.db_handle import open_database_mapping
 
         with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
             self.periods |= _scenario_periods(db)
             for pv in _pv_rows(db, "timeline", "timestep_duration"):
-                if pv["type"] not in ("map", "time_series"):
+                if pv["type"] != "map":
                     continue
                 name = pv["entity_byname"][0]
                 steps = frozenset(str(k) for k in pv["parsed_value"].indexes)
@@ -313,26 +316,17 @@ def _value_levels(value) -> list[tuple[str | None, list]]:
     """``[(index_name, keys), ...]`` per level of a parsed database JSON value (outer to inner): the depth and the
     labels follow the first entry of each level, as the reader's ``_discover_index_cols`` does, and the keys of a
     level are those of all its maps.  Keys are stringified as the reader does (``str()`` of the parsed index:
-    :func:`_index_key_str`); a time series level is ``("time", stamps)``."""
+    :func:`_index_key_str`).  (A Spine time series is read as a map: ``spinedb_backend._time_series_maps``.)"""
     levels: list[tuple[str | None, list]] = []
     current = [value]
     while current:
         first = current[0]
-        kind = first.get("type") if isinstance(first, dict) else None
-        if kind == "time_series":
-            keys: list = []
-            for ts in current:
-                if isinstance(ts, dict):
-                    parsed = api.from_database(json.dumps(ts).encode(), "time_series")
-                    keys.extend(str(k) for k in parsed.indexes)
-            levels.append(("time", keys))
-            break
         if not isinstance(first, dict) or "data" not in first:
             break
-        keys = []
+        keys: list = []
         children: list = []
         for m in current:
-            if not isinstance(m, dict) or m.get("type") == "time_series":
+            if not isinstance(m, dict):
                 continue
             index_type = m.get("index_type")
             parse = index_type in ("date_time", "duration")
@@ -341,7 +335,7 @@ def _value_levels(value) -> list[tuple[str | None, list]]:
             for entry in entries:
                 k, v = entry[0], entry[1]
                 keys.append(_index_key_str(str(k), index_type) if parse else str(k))
-                if isinstance(v, dict) and v.get("type") in ("map", "time_series"):
+                if isinstance(v, dict) and v.get("type") == "map":
                     children.append(v)
         levels.append((first.get("index_name"), keys))
         current = children
@@ -451,21 +445,29 @@ def _timelines_text(timelines: dict[str, list[str]]) -> str:
 _ISO_STAMP = re.compile(r"^(\d{4})-\d\d-\d\d[T ]")
 
 
-def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict[str, list[str]]) -> str:
-    """Why the keys of a value may be off: a case-insensitive match (``did you mean``), or date-time stamps of
-    another year than the timelines'.  Empty when neither applies."""
+def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict[str, list[str]],
+                   time_series: bool = False) -> str:
+    """Why the keys of a value may be off: a case-insensitive match (``did you mean``), date-time stamps of
+    another year than the timelines', or date-time stamps on timelines whose steps are not.  *time_series*: the
+    value is stored as a Spine time series (read as a map keyed by its stamps), which the hint says first.  Empty
+    when none applies."""
+    stored = " It is stored as a Spine time series, which FlexTool reads by its time stamps." if time_series else ""
     for k in keys:
         match = lower_steps.get(k.lower())
         if match is not None:
-            return f" Did you mean {match!r} (for {k!r})? Time step names are case sensitive."
+            return stored + f" Did you mean {match!r} (for {k!r})? Time step names are case sensitive."
     key_years = {m.group(1) for k in keys[:50] if (m := _ISO_STAMP.match(k))}
     if key_years:
         step_years = {m.group(1) for steps in timelines.values() for s in steps[:1] + steps[-1:]
                       if (m := _ISO_STAMP.match(s))}
         if step_years and key_years.isdisjoint(step_years):
-            return (f" Its stamps are of year {', '.join(sorted(key_years))}, the timelines' of "
-                    f"{', '.join(sorted(step_years))}.")
-    return ""
+            return stored + (f" Its stamps are of year {', '.join(sorted(key_years))}, the timelines' of "
+                             f"{', '.join(sorted(step_years))}.")
+        if not step_years:
+            return stored + (" Its keys are date-time stamps and the timelines' steps are not: name the time steps "
+                             "by date and time (2050-01-01T00:00:00, ...), or store the value as a map keyed by the "
+                             "time steps.")
+    return stored
 
 
 def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] | None = None,
@@ -506,6 +508,7 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
     """
     from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES
     from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
+    from flextool.spinedb_backend._time_series_maps import stored_as_time_series
 
     periods, timelines = vocab if vocab is not None else _scenario_time_vocab(src)
     timesteps: set[str] = set()
@@ -583,7 +586,7 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
                         lower_steps.setdefault(s.lower(), s)
                 errors.append(
                     f"{where}: none of its {len(keys)} time keys ({first}) is a time step of a timeline."
-                    + _off_keys_hint(list(keys), lower_steps, timelines))
+                    + _off_keys_hint(list(keys), lower_steps, timelines, stored_as_time_series(src, pv["id"])))
                 continue
             off_entities.append(entity)
             all_keys.update(keys)
@@ -608,5 +611,5 @@ def validate_time_series_keys(src, vocab: tuple[set[str], dict[str, list[str]]] 
         run_warnings.warn_grouped("W-0309", entities, parameter=parameter, details=f"{parameter}: {details}")
 
 
-# A nested level in a Map's database JSON (a map or time series value inside the outer map's data).
-_RAW_NESTED_LEVEL = re.compile(rb'"type"\s*:\s*"(?:map|time_series)"')
+# A nested level in a Map's database JSON (a map value inside the outer map's data).
+_RAW_NESTED_LEVEL = re.compile(rb'"type"\s*:\s*"map"')

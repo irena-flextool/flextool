@@ -52,6 +52,32 @@ def _map_depths(raw: bytes) -> set[int]:
     return depths
 
 
+#: Why a Spine time series is still one when it is checked: every other one is read as a time map
+#: (:mod:`flextool.spinedb_backend._time_series_maps`).
+_SERIES_KEPT = ("that repeats or ignores the year (FlexTool reads a time series as a map of its time stamps, and "
+                "such a series has no single time stamp per value)")
+
+
+def _holds_time_series(raw: bytes) -> bool:
+    """Whether the database JSON of a map holds a time series at any depth (one that repeats or ignores the year:
+    the others are read as maps)."""
+    if b'"time_series"' not in raw:
+        return False
+    stack = [json.loads(raw)]
+    while stack:
+        node = stack.pop()
+        data = node.get("data")
+        elements = (list(data.values()) if isinstance(data, dict)
+                    else [e[1] if isinstance(e, list) and len(e) == 2 else e for e in data or []])
+        for element in elements:
+            kind = element.get("type") if isinstance(element, dict) else None
+            if kind == "time_series":
+                return True
+            if kind == "map":
+                stack.append(element)
+    return False
+
+
 def _given(kind: str, depths: set[int] | None) -> str:
     """The stored value's type in words."""
     if kind == "map":
@@ -65,7 +91,7 @@ def _given(kind: str, depths: set[int] | None) -> str:
         rank = next(iter(depths))
         return f"a map with {rank} index level{'' if rank == 1 else 's'}"
     return {"float": "a number", "str": "a text value", "bool": "a boolean", "array": "an array",
-            "time_series": "a time series", "time_pattern": "a time pattern", "date_time": "a date-time value",
+            "time_series": f"a time series {_SERIES_KEPT}", "time_pattern": "a time pattern", "date_time": "a date-time value",
             "duration": "a duration"}.get(kind, f"a value of type '{kind}'")
 
 
@@ -79,7 +105,8 @@ def validate_value_types(db) -> None:
     ``TypeError``, a period map ``virtual_unitsize`` changed the model.  Checked: every explicit value of the
     scenario (``db``: the scenario-filtered mapping, the names as the user gave them) of a parameter the schema
     types: its type, a map's number of index levels (:func:`_map_depths`), and that every branch of a map has the
-    same depth.  One :class:`FlexToolConfigError` lists every offender with the types the parameter takes.  Runs
+    same depth.  A Spine time series is read as a time map before this check; one that cannot be (it repeats or
+    ignores the year) is refused here.  One :class:`FlexToolConfigError` lists every offender with the types the parameter takes.  Runs
     first among the input checks (``input_derivation.run``), because the others read the values by their schema
     types.  A parameter the shipped schema does not define is not checked."""
     from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
@@ -103,6 +130,11 @@ def validate_value_types(db) -> None:
             depths = depth_seen.get(raw)
             if depths is None:
                 depths = depth_seen[raw] = _map_depths(raw)
+            if _holds_time_series(raw):
+                entity = ", ".join(str(b) for b in pv["entity_byname"])
+                errors.append(f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}'): "
+                              f"a map holding a time series {_SERIES_KEPT}; {par} takes {ranks_in_words(allowed)}.")
+                continue
             if not depths and any(name == "map" for name, _rank in allowed):
                 continue  # an empty map
             if len(depths) == 1 and ("map", next(iter(depths))) in allowed:

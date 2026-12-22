@@ -11,6 +11,7 @@ from spinedb_api import DatabaseMapping, from_database
 
 from flextool.update_flextool.data_version import db_data_version
 from flextool.update_flextool.db_handle import database_mapping
+from flextool.spinedb_backend._time_series_maps import read_time_series_as_maps
 
 
 @dataclass
@@ -91,6 +92,7 @@ def read_database(db_url: str) -> DatabaseContents:
     dc = DatabaseContents()
     db = database_mapping(db_url, create=False)
     try:
+        read_time_series_as_maps(db)   # a Spine time series is written as the time map FlexTool reads
         db.fetch_all()
         _read_entity_classes(db, dc)
         _read_entities(db, dc)
