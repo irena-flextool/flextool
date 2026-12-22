@@ -36,6 +36,17 @@ from flextool.gui.result_viewer._helpers import (
 )
 
 
+
+def show_dispatch_or_error(viewer, display, scenario: str, entity: str) -> None:
+    """Show the dispatch of *entity* with *display* (the viewer's ``_display_dispatch`` or
+    ``_display_node_dispatch``); an error in preparing or drawing it is shown in the plot area and logged with its
+    traceback, as a plot's error is, never an empty plot."""
+    try:
+        display(scenario, entity)
+    except Exception as exc:  # noqa: BLE001 - any failure is the plot's error, shown to the user
+        logger.error("Dispatch of %s (%s): the plot could not be built", entity, scenario, exc_info=True)
+        viewer._plot_canvas.show_message(f"Plot error: {exc}")
+
 class DispatchMixin:
     """The result viewer's dispatch mode."""
 
@@ -222,7 +233,7 @@ class DispatchMixin:
                 self._last_dispatch_iid = iid
                 view = self._offer_dispatch_views(scenario, "node", node)
                 if view == _DISPATCH_VIEWS[0]:
-                    self._display_node_dispatch(scenario, node)
+                    show_dispatch_or_error(self, self._display_node_dispatch, scenario, node)
                 else:
                     self._display_ramp(scenario, "node", node, view, page)
             return
@@ -237,7 +248,7 @@ class DispatchMixin:
             self._last_dispatch_iid = iid
             view = self._offer_dispatch_views(scenario, "group", label)
             if view == _DISPATCH_VIEWS[0]:
-                self._display_dispatch(scenario, label)
+                show_dispatch_or_error(self, self._display_dispatch, scenario, label)
             else:
                 self._display_ramp(scenario, "group", label, view, page)
 

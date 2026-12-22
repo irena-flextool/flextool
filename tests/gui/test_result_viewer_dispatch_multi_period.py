@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from flextool.gui.result_viewer import ResultViewer
+from flextool.gui.result_viewer._dispatch import show_dispatch_or_error
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
 
 pytestmark = pytest.mark.gui
@@ -124,3 +125,14 @@ def test_viewer_dispatch_runs_across_the_periods(tk_root, tmp_path, node_view):
     assert len(y) == 7
     assert y[[0, 1, 5, 6]].tolist() == [11, 20, 103, 200]
     assert np.isnan(y[2:5]).all()
+
+
+def test_an_error_in_the_dispatch_data_is_shown_not_an_empty_plot(tk_root, tmp_path):
+    """The group-node table without its node column: the viewer shows the plot's error (before: "No dispatch data")."""
+    fake = _FakeViewer(tk_root, tmp_path)
+    fake._dispatch_mappings.group_node = pd.DataFrame(
+        {"group": [GROUP], "member": [NODE], "scenario": [SCEN]}).set_index("scenario")
+    show_dispatch_or_error(fake, lambda scenario, group: ResultViewer._display_dispatch(fake, scenario, group),
+                           SCEN, GROUP)
+    assert fake._plot_canvas.message.startswith("Plot error: ")
+    assert fake._plot_canvas.figure is None

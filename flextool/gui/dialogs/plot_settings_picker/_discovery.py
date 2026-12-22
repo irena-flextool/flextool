@@ -228,10 +228,10 @@ class _PickerDiscovery:
                     results, mappings, scenario, str(node_group),
                     config_order=None,
                 )
-            except Exception as exc:
-                logger.warning(
+            except Exception as exc:  # the order of new names only: logged with its traceback, the window opens
+                logger.error(
                     "prepare_dispatch_data failed (%s / %s): %s",
-                    scenario, node_group, exc,
+                    scenario, node_group, exc, exc_info=True,
                 )
                 continue
             if df_dispatch is None or df_dispatch.empty:

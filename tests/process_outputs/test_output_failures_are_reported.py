@@ -213,7 +213,7 @@ def test_comparison_plot_plan_failure_is_reported_after_the_other_files(solved, 
             pytest.raises(ViewerFilesFailed) as info:
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(OUTPUT_CONFIG),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
-            write_to_ods=False, show_plots=False, dispatch_plots=False,
+            dispatch_plots=False,
             scenario_folders={SCENARIO: str(out / "output_parquet")}, comparison_parquet_dir=str(comparison))
     assert [what for what, _ in info.value.failures] == ["the plot plans"]
     assert info.value.context == "Scenario comparison"

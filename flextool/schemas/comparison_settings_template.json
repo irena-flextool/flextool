@@ -46,13 +46,6 @@
         ],
         [
             "settings",
-            "show-plots",
-            false,
-            null,
-            null
-        ],
-        [
-            "settings",
             "write-dispatch-to-excel",
             true,
             null,
@@ -62,13 +55,6 @@
             "settings",
             "write-to-excel",
             true,
-            null,
-            null
-        ],
-        [
-            "settings",
-            "write-to-ods",
-            false,
             null,
             null
         ]
@@ -100,12 +86,6 @@
         ],
         [
             "settings",
-            "show-plots",
-            "bool",
-            0
-        ],
-        [
-            "settings",
             "write-dispatch-to-excel",
             "bool",
             0
@@ -113,12 +93,6 @@
         [
             "settings",
             "write-to-excel",
-            "bool",
-            0
-        ],
-        [
-            "settings",
-            "write-to-ods",
             "bool",
             0
         ]

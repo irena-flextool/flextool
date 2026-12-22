@@ -222,7 +222,6 @@ def test_the_scenario_comparison_reads_its_plot_settings_through_the_w0407_check
     folders = build_scenario_folders_from_dir(base, ["A", "B"])
     run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"),
         output_config_path=str(_user_plots_file(tmp_path)), active_configs=["default"], plot_rows=[0, 167],
-        write_to_xlsx=False, write_dispatch_xlsx=False, write_to_ods=False, show_plots=False,
-        dispatch_plots=False, scenario_folders=folders)
+        write_to_xlsx=False, write_dispatch_xlsx=False, dispatch_plots=False, scenario_folders=folders)
     lines = [m for m in records() if "W-0407" in m]
     assert len(lines) == 1 and "node_state_dt_e" in lines[0] and "storage_state_dt_e" in lines[0]

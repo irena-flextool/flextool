@@ -106,7 +106,7 @@ def test_a_comparison_with_a_later_member_warns(tmp_path: Path, caplog) -> None:
     with caplog.at_level(logging.WARNING):
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(config),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
-            write_to_ods=False, show_plots=False, dispatch_plots=False, scenario_folders=folders)
+            dispatch_plots=False, scenario_folders=folders)
     texts = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert f"A: {_warning('FlexTool 4.9.0, results format 3')}" in texts
     assert not any(t.startswith("B: ") for t in texts)

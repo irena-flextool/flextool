@@ -59,8 +59,7 @@ def test_comparison_keeps_and_plots_the_horizon_tables(tmp_path: Path, capsys) -
     plot_dir = tmp_path / "plots"
     run(db_url=None, parquet_subdir="", plot_dir=str(plot_dir),
         output_config_path=str(package_data_path("schemas/default_plots.yaml")), active_configs=["sum_periods"],
-        plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False, write_to_ods=False, show_plots=False,
-        dispatch_plots=False, scenario_folders=folders)
+        plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False, dispatch_plots=False, scenario_folders=folders)
     assert "not registered" not in capsys.readouterr().out
     names = {p.name for p in plot_dir.iterdir()}
     assert "NodeGroup indicators total.png" in names

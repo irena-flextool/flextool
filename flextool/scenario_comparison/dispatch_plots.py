@@ -370,7 +370,6 @@ def plot_dispatch_area(
     ylabel: str = "MWh/h",
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
-    show_plot: bool = False,
     ylim: tuple[float, float] | None = None,
     break_times: pd.MultiIndex | None = None,
     write_plot_data: bool = False,
@@ -401,8 +400,6 @@ def plot_dispatch_area(
         except Exception as exc:  # an opt-in side output must never stop the plotting
             logger.warning("Plot data CSV %s not written: %s", csv_path, exc)
 
-    if show_plot:
-        plt.show()
     plt.close(fig)
 
 
@@ -411,7 +408,6 @@ def create_dispatch_plots(
     mappings: DispatchMappings,
     plot_dir: str | Path,
     scenarios: list[str],
-    show_plot: bool = False,
     write_xlsx: bool = False,
     plot_rows: list[int] | tuple[int, int] | None = None,
     break_times: pd.MultiIndex | dict[str, pd.MultiIndex] | None = None,
@@ -522,11 +518,14 @@ def create_dispatch_plots(
     )
     nodes = available_dispatch_nodes(results) if debug else []
 
+    # Each (scenario, group) and (scenario, node) frame is built once: the y-limits and the column union below,
+    # then the plots.
+    ng_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
+    node_frames: dict[tuple[str, str], tuple[pd.DataFrame | None, pd.Series | None]] = {}
     for scenario in scenarios:
         for ng in node_groups:
-            df_dispatch, inflow = prepare_dispatch_data(
-                results, mappings, scenario, ng,
-                colors=colors, config_order=config_order,
+            df_dispatch, inflow = ng_frames[(scenario, ng)] = prepare_dispatch_data(
+                results, mappings, scenario, ng, config_order=config_order,
             )
             if df_dispatch is not None and not df_dispatch.empty:
                 ymin, ymax = _compute_ylim(df_dispatch, timeline, inflow)
@@ -541,7 +540,7 @@ def create_dispatch_plots(
                     ng_columns[ng] = list(df_dispatch.columns)
 
         for node in nodes:
-            df_node, inflow_node = prepare_node_dispatch_data(
+            df_node, inflow_node = node_frames[(scenario, node)] = prepare_node_dispatch_data(
                 results, scenario, node
             )
             if df_node is not None and not df_node.empty:
@@ -586,10 +585,7 @@ def create_dispatch_plots(
 
         # Plot nodeGroup dispatches
         for ng in node_groups:
-            df_dispatch, inflow = prepare_dispatch_data(
-                results, mappings, scenario, ng,
-                colors=colors, config_order=config_order,
-            )
+            df_dispatch, inflow = ng_frames[(scenario, ng)]
 
             has_dispatch = df_dispatch is not None and not df_dispatch.empty
             has_demand = inflow is not None and not inflow.empty
@@ -624,7 +620,6 @@ def create_dispatch_plots(
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), group=ng),
                     colors=colors,
                     timeline=timeline,
-                    show_plot=show_plot,
                     ylim=ng_ylims.get((scenario, ng)),
                     break_times=scenario_breaks,
                     write_plot_data=write_plot_data,
@@ -637,9 +632,7 @@ def create_dispatch_plots(
 
         # Plot individual node dispatches
         for node in nodes:
-            df_node, inflow_node = prepare_node_dispatch_data(
-                results, scenario, node
-            )
+            df_node, inflow_node = node_frames[(scenario, node)]
             has_node_dispatch = df_node is not None and not df_node.empty
             has_node_demand = inflow_node is not None and not inflow_node.empty
             if has_node_dispatch or has_node_demand:
@@ -668,7 +661,6 @@ def create_dispatch_plots(
                     ylabel=dispatch_ylabel((unit_ctx or {}).get(scenario), node=node),
                     colors=colors,
                     timeline=timeline,
-                    show_plot=show_plot,
                     ylim=node_ylims.get((scenario, node)),
                     break_times=scenario_breaks,
                     write_plot_data=write_plot_data,

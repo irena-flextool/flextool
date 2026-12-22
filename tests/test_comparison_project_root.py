@@ -126,8 +126,6 @@ class TestRunProjectRooting(unittest.TestCase):
                 plot_rows=[0, 167],
                 write_to_xlsx=False,
                 write_dispatch_xlsx=False,
-                write_to_ods=False,
-                show_plots=False,
                 dispatch_plots=False,
                 scenario_folders=scenario_folders,
                 plot_dir_is_default=plot_dir_is_default,

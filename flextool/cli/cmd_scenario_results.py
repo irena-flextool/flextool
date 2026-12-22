@@ -53,7 +53,6 @@ def main() -> None:
                         help='Write combined results to Excel file')
     parser.add_argument('--write-dispatch-xlsx', action='store_true', default=None,
                         help='Write dispatch data to Excel file in plot directory')
-    parser.add_argument('--write-to-ods', action='store_true', default=None)
     parser.add_argument(
         '--alternatives', metavar='S', type=str, nargs='+',
         help='Add alternative names manually')
@@ -67,10 +66,6 @@ def main() -> None:
     parser.add_argument(
         '--dispatch-plots', action='store_true',
         help='Generate dispatch area plots for nodes and nodeGroups'
-    )
-    parser.add_argument(
-        '--show-plots', action='store_true', default=None,
-        help='Display plots interactively (in addition to saving)'
     )
     parser.add_argument(
         '--plot-file-format', type=str, default=None,
@@ -137,8 +132,6 @@ def main() -> None:
     plot_rows = args.plot_rows
     write_to_xlsx = args.write_to_xlsx
     write_dispatch_xlsx = args.write_dispatch_xlsx
-    write_to_ods = args.write_to_ods
-    show_plots = args.show_plots
     plot_file_format = args.plot_file_format
     shared_legend = args.shared_legend
 
@@ -176,10 +169,6 @@ def main() -> None:
                     write_to_xlsx = bool(settings_params['write-to-excel'])
                 if write_dispatch_xlsx is None and 'write-dispatch-to-excel' in settings_params:
                     write_dispatch_xlsx = bool(settings_params['write-dispatch-to-excel'])
-                if write_to_ods is None and 'write-to-ods' in settings_params:
-                    write_to_ods = bool(settings_params['write-to-ods'])
-                if show_plots is None and 'show-plots' in settings_params:
-                    show_plots = bool(settings_params['show-plots'])
                 if plot_file_format is None and 'plot-file-format' in settings_params:
                     plot_file_format = str(settings_params['plot-file-format'])
                 if shared_legend is None and 'shared-legend' in settings_params:
@@ -223,10 +212,6 @@ def main() -> None:
         write_to_xlsx = False
     if write_dispatch_xlsx is None:
         write_dispatch_xlsx = False
-    if write_to_ods is None:
-        write_to_ods = False
-    if show_plots is None:
-        show_plots = False
     if plot_file_format is None:
         plot_file_format = 'png'
     if shared_legend is None:
@@ -297,8 +282,6 @@ def main() -> None:
             plot_rows=plot_rows,
             write_to_xlsx=write_to_xlsx,
             write_dispatch_xlsx=write_dispatch_xlsx,
-            write_to_ods=write_to_ods,
-            show_plots=show_plots,
             dispatch_plots=do_dispatch,
             plot_file_format=plot_file_format,
             scenario_folders=pre_built_folders,

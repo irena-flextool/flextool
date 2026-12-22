@@ -52,6 +52,17 @@ a parameter of your own uses stays).
   allowed) now stops the run with an error naming the entity, the parameter and the types it takes.  A per-period
   `price_ladder_annual` must cover every period of the solves that run.  Before, both could change the results
   without a word.
+- **Dispatch plots stack what happens inside a node group; the area meets the demand line.**  The dispatch of a node
+  group (the comparison's `dispatch_nodeGroup_*` plots, the Result viewer's Dispatch mode and its debug node plots)
+  left out, since 4.0.0: the losses of a unit wholly inside the group (a heat pump, an electrolyser or an EV
+  charger between two nodes of the group), the charge and discharge of a storage node in the group, and the excess
+  load (downward slack).  The stacked area was then above or below the demand line by their sum (an EV battery
+  charging 42 MW through a charger that loses 4.7 MW: the stack 46.7 MW above demand).  They are now drawn: the
+  unit losses with the connection losses as `internal_losses`, a storage node as `<storage> charge` and
+  `<storage> discharge` (as a built-in storage), and the excess load as the new `ExcessLoad` band (light red,
+  below the axis; its colour and place among the dispatch bands in `categories: dispatch:` of
+  `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
+  comparison) instead of a missing plot.
 
 ### Fixes
 - Time step and period names no longer need to sort as text in time order (`t1` … `t48`, `p2` / `p10`): the
@@ -383,6 +394,13 @@ a parameter of your own uses stays).
   `scenario_results.py` with that database read the results from it; before, they looked in the folder named after
   the scenario, so a run written with `--output-subdir` was not found, and two runs of one scenario into different
   folders kept only the last record.
+- `scenario_results.py` (`flextool-scenario-results`) no longer takes `--write-to-ods` and `--show-plots`, nor the
+  settings database's `write-to-ods` and `show-plots`: neither did anything (no ODS file was written; the plots are
+  drawn off screen).  The Excel workbook (`--write-to-xlsx`) opens in LibreOffice; the Result viewer shows the plots.
+- The terminal docs name the colour section of the ramp envelope bands `categories: ramp_envelope_bands:`, the key
+  the plots read (they said `ramp_envelope:`, which was ignored).
+- A scenario run and a comparison no longer write `_dispatch_metadata.json`, which nothing read: a run's outputs
+  take 0.3–0.6 s less, and a failure there no longer fails the run.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

@@ -66,8 +66,6 @@ class TestComparisonExcelDirectory(unittest.TestCase):
                 plot_rows=[0, 167],
                 write_to_xlsx=True,
                 write_dispatch_xlsx=False,
-                write_to_ods=False,
-                show_plots=False,
                 dispatch_plots=False,
                 scenario_folders=fake_scenario_folders,
             )
@@ -122,8 +120,6 @@ class TestComparisonExcelDirectory(unittest.TestCase):
                     plot_rows=[0, 167],
                     write_to_xlsx=True,
                     write_dispatch_xlsx=False,
-                    write_to_ods=False,
-                    show_plots=False,
                     dispatch_plots=False,
                     scenario_folders=fake_scenario_folders,
                 )

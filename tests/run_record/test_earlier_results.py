@@ -154,5 +154,5 @@ def test_a_comparison_with_an_old_member_is_refused(tmp_path: Path) -> None:
     with pytest.raises(EarlierResultsError, match=f"^A: {REFUSAL}"):
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(config),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
-            write_to_ods=False, show_plots=False, dispatch_plots=False, scenario_folders=folders)
+            dispatch_plots=False, scenario_folders=folders)
     assert not (tmp_path / "plots").exists()

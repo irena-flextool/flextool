@@ -540,7 +540,7 @@ def test_the_comparison_orchestrator_records_its_runs(tmp_path: Path, tests_db: 
     with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes"):
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(config),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
-            write_to_ods=False, show_plots=False, dispatch_plots=False,
+            dispatch_plots=False,
             scenario_folders={"base_1": str(project / "output_parquet"), "high_1": str(project / "output_parquet")},
             comparison_parquet_dir=str(comparison))
     meta = json.loads((comparison / "_metadata.json").read_text(encoding="utf-8"))
@@ -667,7 +667,7 @@ def test_the_db_mode_comparison_takes_a_before_snapshot(tmp_path: Path, tests_db
         orchestrator.run(
             db_url="sqlite:///unused", parquet_subdir="output_parquet", plot_dir=str(tmp_path / "plots"),
             output_config_path=str(config), active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False,
-            write_dispatch_xlsx=False, write_to_ods=False, show_plots=False, dispatch_plots=False,
+            write_dispatch_xlsx=False, dispatch_plots=False,
             scenario_folders=None, comparison_parquet_dir=str(comparison))
     assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
     assert _compare(make_context(project))["source"] == "run_folders"

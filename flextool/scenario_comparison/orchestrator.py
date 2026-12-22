@@ -286,8 +286,6 @@ def run(
     plot_rows: list[int],
     write_to_xlsx: bool,
     write_dispatch_xlsx: bool,
-    write_to_ods: bool,
-    show_plots: bool,
     dispatch_plots: bool,
     plot_file_format: str = 'png',
     scenario_folders: dict[str, str] | None = None,
@@ -520,7 +518,6 @@ def run(
             create_dispatch_plots(
                 results, mappings, plot_dir,
                 scenarios=dispatch_scenarios,
-                show_plot=show_plots,
                 write_xlsx=write_dispatch_xlsx,
                 break_times=scenario_break_times,
                 plot_rows=plot_rows,

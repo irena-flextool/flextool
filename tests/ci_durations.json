@@ -866,6 +866,7 @@
  "tests/test_dc_power_flow.py": 67.0,
  "tests/test_dependency_caps.py": 0.1,
  "tests/test_dispatch_consumer_and_connection_signs.py": 0.4,
+ "tests/test_dispatch_group_balance.py": 0.3,
  "tests/test_dispatch_multi_period.py": 0.9,
  "tests/test_dispatch_node_debug_and_tree.py": 0.1,
  "tests/test_dispatch_order_specials.py": 0.3,

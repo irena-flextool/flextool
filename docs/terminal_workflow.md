@@ -343,7 +343,6 @@ python scenario_results.py [DB_URL] [options]
 | `--dispatch-plots` | Generate dispatch area plots for nodes and node groups |
 | `--write-to-xlsx` | Write combined results to Excel file |
 | `--write-dispatch-xlsx` | Write dispatch data to Excel in the plot directory |
-| `--write-to-ods` | Write combined results to ODS file |
 | `--output-config-path PATH` | Plot configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`, which also holds the comparison plots) |
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
@@ -353,7 +352,6 @@ python scenario_results.py [DB_URL] [options]
 | `--shared-legend` | Use shared legend across subplots |
 | `--only-first-file-per-plot` | Only produce the first file for each plot |
 | `--write-plot-data` | Also write the data drawn in each plot, dispatch plots included, as a CSV file next to it; see [Results](results.md#plotted-data-as-csv) |
-| `--show-plots` | Display plots interactively in addition to saving |
 
 ### Examples
 
@@ -910,4 +908,4 @@ Output plots are controlled by YAML configuration files:
 
 The file defines which results to plot, plot types, layout, and styling. You can create custom configuration files and pass them via `--output-config` or `--output-config-path`. An old setting that points to `templates/default_plots.yaml` or `default_comparison_plots.yaml` uses the bundled file.
 
-Dispatch plot colors and stacking order are defined in the project's `plot_settings.yaml` (`projects/<Name>/plot_settings.yaml`), which is created from the bundled `flextool/schemas/default_plot_settings.yaml` and can be edited via the GUI or any text editor. The colours of the ramp envelope bands are under `categories: ramp_envelope:` (keys `units`, `storage`, `vre`, `connections`); see [Ramp envelope](results.md#ramp-envelope).
+Dispatch plot colors and stacking order are defined in the project's `plot_settings.yaml` (`projects/<Name>/plot_settings.yaml`), which is created from the bundled `flextool/schemas/default_plot_settings.yaml` and can be edited via the GUI or any text editor. The colours of the ramp envelope bands are under `categories: ramp_envelope_bands:` (keys `units`, `storage`, `vre`, `connections`); see [Ramp envelope](results.md#ramp-envelope).
