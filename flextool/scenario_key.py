@@ -4,7 +4,7 @@ A project's results live in ``output_parquet/<folder>/``.  The FlexTool window n
 ``<scenario>_<source number>`` (:func:`format_subdir`), so that two input sources with a scenario of the same name
 never share a folder, and the folder name alone says which source it came from.  A run started elsewhere (the
 command line, Spine Toolbox, the calibrator) writes the folder its ``--output-subdir`` names, by default the bare
-scenario name.
+scenario name; with an Output-info database it records that folder there (:func:`recorded_runs`).
 
 Encodings
 ---------
@@ -38,9 +38,6 @@ LEGACY_SOURCE_NUMBER = 0
 #: The folder of input sources inside a project (the source key of an internal file starts with it).
 INPUT_SOURCES_DIR = "input_sources"
 
-#: The parameter of a ``scenario`` entity in the Output-info database (``--output-db-url`` of a run) that records
-#: the run's result folder under ``output_parquet/`` (``--output-subdir``; the scenario name by default).
-OUTPUT_SUBDIR_PARAMETER = "output_subdir"
 
 
 def format_subdir(source_number: int, scenario_name: str) -> str:
@@ -173,3 +170,26 @@ def path_keyed_numbers(numbers: Mapping, external_refs: Mapping) -> dict[str, in
             key = source_key(key, external_refs.get(key))
         out[key] = int(number)
     return out
+
+
+# ---------------------------------------------------------------------------
+# The Output-info record of a run
+# ---------------------------------------------------------------------------
+
+def recorded_runs(db_map, scenario_name: str) -> dict[str, str]:
+    """``{result folder: output location}`` of the runs of *scenario_name* that the Output-info database *db_map*
+    records.
+
+    A run writes the ``scenario`` entity named after its result folder under ``output_parquet/`` (its
+    ``--output-subdir``, by default the scenario name) with its ``output_location`` in the alternative named after
+    the scenario, so two runs of one scenario into different folders keep a record each.  The folder names are
+    returned as recorded: the caller checks them (``safe_names.check_output_name``) before it uses one as a path.
+    """
+    return {
+        item["entity_name"]: item["parsed_value"]
+        for item in db_map.get_parameter_value_items(
+            entity_class_name="scenario",
+            parameter_definition_name="output_location",
+            alternative_name=scenario_name,
+        )
+    }

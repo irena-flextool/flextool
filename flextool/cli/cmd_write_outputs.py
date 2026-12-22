@@ -5,7 +5,7 @@ from flextool.process_outputs.write_outputs import write_outputs
 from flextool.run_record import EarlierResultsError
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 from flextool.update_flextool.db_handle import database_mapping, open_database_mapping
-from flextool.scenario_comparison.db_reader import recorded_output_subdir
+from flextool.scenario_key import recorded_runs
 from spinedb_api.filters.tools import name_from_dict
 import logging
 import sys
@@ -102,20 +102,24 @@ def main():
 
             # A scenario whose result viewer files failed: the others are still written, the command fails at the end.
             viewer_failed: list[ViewerFilesFailed] = []
-            for i, scenario_name in enumerate(scenario_names):
+            # (scenario, output location, result folder) of each write.  With the Output-info database: every run of
+            # each scenario it records, each in its own result folder.
+            runs: list[tuple[str, str, str]] = []
+            for scenario_name in scenario_names:
                 if not input_db_url and output_locations_db_url:
-                    param_value = db_map.get_parameter_value_item(
-                        entity_class_name='scenario',
-                        entity_byname=(scenario_name,),
-                        parameter_definition_name='output_location',
-                        alternative_name=scenario_name
-                    )
-                    if param_value:
-                        output_location = param_value['parsed_value']
-                    else:
+                    recorded = recorded_runs(db_map, scenario_name)
+                    if not recorded:
                         raise FileNotFoundError(f"Could not find output data location directory for scenario {scenario_name} from db {output_locations_db_url}.")
-                    subdir = recorded_output_subdir(db_map, scenario_name)
-
+                    try:
+                        for folder in recorded:
+                            check_output_name(folder, "recorded result folder")
+                    except UnsafeNameError as exc:
+                        logging.error("%s", exc)
+                        sys.exit(1)
+                    runs.extend((scenario_name, location, folder) for folder, location in recorded.items())
+                else:
+                    runs.append((scenario_name, output_location, subdir))
+            for scenario_name, output_location, subdir in runs:
                 try:
                     write_outputs(
                         scenario_name=scenario_name,

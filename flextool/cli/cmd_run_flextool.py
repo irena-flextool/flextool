@@ -55,7 +55,6 @@ from spinedb_api import to_database, DateTime
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
-from flextool.scenario_key import OUTPUT_SUBDIR_PARAMETER
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -1378,10 +1377,12 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 description="Full path to the working directory"
             )
 
-            # Add/update scenario entity
+            # The run's record: the entity named after its result folder under output_parquet/ (--output-subdir,
+            # by default the scenario name), its values in the alternative named after the scenario
+            # (scenario_key.recorded_runs).  Two runs of one scenario into two folders keep a record each.
             output_db.add_or_update_entity(
                 entity_class_name="scenario",
-                name=scenario_name
+                name=output_subdir
             )
 
             output_db.add_or_update_alternative(name=scenario_name)
@@ -1390,28 +1391,10 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
             # output location, where this run's outputs actually are.
             value, type_ = to_database(str(output_location))
 
-            # Add/update folder infio
             output_db.add_or_update_parameter_value(
                 entity_class_name="scenario",
-                entity_byname=(scenario_name,),
+                entity_byname=(output_subdir,),
                 parameter_definition_name="output_location",
-                alternative_name=scenario_name,
-                value=value,
-                type=type_
-            )
-
-            # The result folder under output_parquet/ (--output-subdir; the scenario name by default): the
-            # readers of this database find the run's parquets there.
-            output_db.add_or_update_parameter_definition(
-                entity_class_name="scenario",
-                name=OUTPUT_SUBDIR_PARAMETER,
-                description="Result folder of the run under output_parquet/ of its output location"
-            )
-            value, type_ = to_database(output_subdir)
-            output_db.add_or_update_parameter_value(
-                entity_class_name="scenario",
-                entity_byname=(scenario_name,),
-                parameter_definition_name=OUTPUT_SUBDIR_PARAMETER,
                 alternative_name=scenario_name,
                 value=value,
                 type=type_
@@ -1429,7 +1412,7 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
             # Add/update execution time
             output_db.add_or_update_parameter_value(
                 entity_class_name="scenario",
-                entity_byname=(scenario_name,),
+                entity_byname=(output_subdir,),
                 parameter_definition_name="finish_time",
                 alternative_name=scenario_name,
                 value=value,

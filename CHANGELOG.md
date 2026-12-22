@@ -355,10 +355,12 @@ a parameter of your own uses stays).
 - A result folder named after its scenario (a run from the command line or Spine Toolbox into a project) is no
   longer taken for another source's result when the scenario's name ends in digits: the window reads the scenario
   from the folder's run record, so `base_2030/` of scenario `base_2030` is not scenario `base` of a source 2030.
-- A run with an Output-info database records its result folder there (`output_subdir`, which `--output-subdir`
-  sets).  `write_outputs.py --output-locations-db-url` and `scenario_results.py` with that database read the results
-  from it; before, they looked in the folder named after the scenario, so a run written with `--output-subdir` was
-  not found.
+- A run with an Output-info database records its result folder there: the run's `scenario` entity is named after
+  the folder (`--output-subdir`, by default the scenario name, which is what earlier versions wrote), its
+  `output_location` in the scenario's alternative.  `write_outputs.py --output-locations-db-url` and
+  `scenario_results.py` with that database read the results from it; before, they looked in the folder named after
+  the scenario, so a run written with `--output-subdir` was not found, and two runs of one scenario into different
+  folders kept only the last record.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

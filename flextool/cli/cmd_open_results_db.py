@@ -59,11 +59,12 @@ def output_locations_from_db(output_info_db_url):
     the Output-info DB, in first-seen order.
 
     Mirrors ``cmd_write_outputs``: scenarios come from the alternative filter
-    applied to the DB (or, unfiltered, from every ``scenario`` entity); each
-    scenario's ``scenario/output_location`` value names where its outputs were
+    applied to the DB (or, unfiltered, from every alternative); each run of a
+    scenario (``scenario_key.recorded_runs``) names where its outputs were
     written.  The DB URL may be a ``sqlite:///`` path or a Spine DB-server
     ``http://`` URL (both open via ``DatabaseMapping``).
     """
+    from flextool.scenario_key import recorded_runs
     from flextool.update_flextool.db_handle import open_database_mapping
 
     locations = []
@@ -73,22 +74,11 @@ def output_locations_from_db(output_info_db_url):
         if filter_configs and filter_configs[0].get("alternatives"):
             scenario_names = list(filter_configs[0]["alternatives"])
         if not scenario_names:
-            scenario_names = [
-                e["name"]
-                for e in db.get_entity_items(entity_class_name="scenario")
-            ]
+            scenario_names = [a["name"] for a in db.get_alternative_items()]
         for scenario_name in scenario_names:
-            pv = db.get_parameter_value_item(
-                entity_class_name="scenario",
-                entity_byname=(scenario_name,),
-                parameter_definition_name="output_location",
-                alternative_name=scenario_name,
-            )
-            if not pv:
-                continue
-            loc = pv["parsed_value"]
-            if loc and loc not in locations:
-                locations.append(loc)
+            for loc in recorded_runs(db, scenario_name).values():
+                if loc and loc not in locations:
+                    locations.append(loc)
     return locations
 
 

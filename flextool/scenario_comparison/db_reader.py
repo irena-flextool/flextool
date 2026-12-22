@@ -2,7 +2,6 @@
 
 Functions:
 - read_scenario_folders  : read result folder→output location mapping from the Output-info DB
-- recorded_output_subdir : the result folder of a scenario's run in the Output-info DB
 - collect_parquet_files  : gather parquet paths grouped by filename
 - combine_parquet_files  : concat per-scenario parquets into combined DataFrames
 - get_scenario_results   : top-level convenience (returns TimeSeriesResults)
@@ -24,7 +23,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
-from flextool.scenario_key import OUTPUT_SUBDIR_PARAMETER
+from flextool.scenario_key import recorded_runs
 
 
 #: The ``format`` of the ``_metadata.json`` :func:`write_comparison_metadata` writes.  Metadata without it (an
@@ -98,25 +97,6 @@ def write_comparison_metadata(output_dir: Path | str, scenarios: list[str], memb
         raise
 
 
-def recorded_output_subdir(db_map, scenario_name: str) -> str:
-    """The result folder under ``output_parquet/`` of the run of *scenario_name* that the Output-info database
-    *db_map* records (``scenario_key.OUTPUT_SUBDIR_PARAMETER``, written by the run); the scenario name when the
-    record has none (a run by a FlexTool before the folder was recorded, which wrote that folder).  Raises
-    ``UnsafeNameError`` for a recorded value that is not a plain folder name."""
-    item = db_map.get_parameter_value_item(
-        entity_class_name="scenario",
-        entity_byname=(scenario_name,),
-        parameter_definition_name=OUTPUT_SUBDIR_PARAMETER,
-        alternative_name=scenario_name,
-    )
-    value = item["parsed_value"] if item else None
-    if not isinstance(value, str) or not value:
-        return scenario_name
-    from flextool.safe_names import check_output_name
-
-    return check_output_name(value, "recorded output_subdir")
-
-
 def read_scenario_folders(db_url: str) -> dict[str, str]:
     """Read the Output-info database: the result folder of each scenario's run and its output location.
 
@@ -130,7 +110,7 @@ def read_scenario_folders(db_url: str) -> dict[str, str]:
     dict
         ``{result folder: output location}``; the parquets of a run are in
         ``<output location>/output_parquet/<result folder>/``.  The folder is the run's ``--output-subdir``
-        (:func:`recorded_output_subdir`), by default the scenario name; it is the scenario's identity in the
+        (``scenario_key.recorded_runs``), by default the scenario name; it is the scenario's identity in the
         comparison (``process_outputs/CLAUDE.md``).
     """
     scenario_folders: dict[str, str] = {}
@@ -151,15 +131,7 @@ def read_scenario_folders(db_url: str) -> dict[str, str]:
             ]
 
         for alt_name in alternative_names:
-            param_values = db_map.get_parameter_value_items(
-                entity_class_name="scenario",
-                entity_name=alt_name,
-                parameter_definition_name="output_location",
-            )
-
-            if param_values:
-                folder_path = param_values[0]["parsed_value"]
-                scenario_folders[recorded_output_subdir(db_map, alt_name)] = folder_path
+            scenario_folders.update(recorded_runs(db_map, alt_name))
 
     return scenario_folders
 
