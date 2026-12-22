@@ -827,6 +827,7 @@
  "tests/process_outputs/test_unit_of_measure.py": 39.5,
  "tests/run_record/test_cli_config_error.py": 0.0,
  "tests/run_record/test_cli_run_record.py": 34.2,
+ "tests/run_record/test_comparison_leaves_out_unusable_members.py": 1.0,
  "tests/run_record/test_earlier_results.py": 0.2,
  "tests/run_record/test_later_results.py": 0.1,
  "tests/run_record/test_results_usable.py": 1.0,

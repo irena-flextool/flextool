@@ -102,23 +102,6 @@ def recorded_comparison_workbook(project_path: Path, settings: ProjectSettings) 
     return workbook if resolved != root and resolved.is_relative_to(root) else None
 
 
-def describe_unusable(status: dict | None, state: str | None = None) -> str | None:
-    """``run_record.unusable_reason`` for display: a stale ``running`` reads as abandoned.
-
-    *state* is ``run_record.effective_state(status)`` when the caller has it already.
-    """
-    reason = run_record.unusable_reason(status)
-    if reason is None or status is None or status.get("state") != "running":
-        return reason
-    if state is None:
-        state = run_record.effective_state(status)
-    if state == "abandoned":
-        return "latest run was abandoned: it stopped without finishing its record"
-    if state == "unknown":
-        return "latest run did not finish its record and may still be running elsewhere"
-    return reason
-
-
 #: The check-column glyph of a row that cannot be checked, by its latest run's state: a run that did not
 #: succeed (and an abandoned record) shows a cross, a run in progress (or one whose process cannot be found
 #: here) an ellipsis, a succeeded run without parquet of its own a dash.  A record that could not be read now
@@ -310,7 +293,7 @@ class ExecutedScenarioManager:
                 status=status,
                 run_state=run_state,
                 parquet_state=parquet_state,
-                unusable_reason=describe_unusable(status, run_state),
+                unusable_reason=run_record.describe_unusable(status, run_state),
             )
             info.checkable = row_checkable(info)
             results.append(info)

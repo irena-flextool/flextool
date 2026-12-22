@@ -401,6 +401,17 @@ a parameter of your own uses stays).
   the plots read (they said `ramp_envelope:`, which was ignored).
 - A scenario run and a comparison no longer write `_dispatch_metadata.json`, which nothing read: a run's outputs
   take 0.3–0.6 s less, and a failure there no longer fails the run.
+- A comparison from the parquet folders (`--parquet-base-dir <project>/output_parquet`: the window's comparison
+  pngs and Excel, the automatic comparison after a batch, and the documented terminal command) reads the project's
+  `plot_settings.yaml`.  Before, it read `output_parquet/plot_settings.yaml`, which did not exist, so it used the
+  bundled colours, then created that file with the seeded colours and read it from then on: your colours, stacking
+  order, scenario colours and `write_plot_data: true` never applied to these comparisons.  Without `--plot-dir`
+  the plots and the workbook now go to `output_plot_comparisons/` next to `output_parquet/` (before: inside it).
+  A `plot_settings.yaml` left in `output_parquet/` by an earlier comparison is no longer read; delete it.
+- `scenario_results.py` (`flextool-scenario-results`) leaves out a scenario whose latest run is still running,
+  failed, was stopped or wrote no results, with one line naming the reason, as the window's comparison does, and
+  ends with an error when none is left.  Before, it compared the results an earlier run had left in the folder,
+  without a word.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

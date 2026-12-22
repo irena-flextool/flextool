@@ -14,7 +14,7 @@ from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
 from flextool.gui.execution_manager._memory_guard import _wrap_for_memory_cap
-from flextool.run_record import read_status_settled, results_usable
+from flextool.run_record import describe_unusable, read_status_settled, results_usable
 from flextool.safe_names import describe_name, output_name_problem
 
 
@@ -210,8 +210,6 @@ class _JobCommands:
         # succeeded without writing parquet keeps an earlier run's files): such folders are left out, as the
         # output actions' comparison does; they stay in _comparison_scenarios, so a later batch checks them again.
         # A folder without a run record (an older FlexTool) stays in.  Read outside the lock.
-        from flextool.gui.scenario_lists import describe_unusable  # lazy: scenario_lists loads tkinter
-
         left_out: list[tuple[str, str]] = []
         usable: list[str] = []
         for subdir in all_scenarios:

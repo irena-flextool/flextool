@@ -52,6 +52,7 @@ from flextool.run_record._owner import (
     now_iso,
     parse_iso,
     read_status_file,
+    unusable_reason,
     worst_verdict,
     write_log_header,
     write_status_atomic,
@@ -1003,6 +1004,22 @@ def effective_state(status: Mapping[str, Any] | None, *, now: datetime | None = 
         return ABANDONED_STATE
     return UNKNOWN_STATE
 
+
+def describe_unusable(status: Mapping[str, Any] | None, state: str | None = None) -> str | None:
+    """:func:`~flextool.run_record._owner.unusable_reason` for display: a stale ``running`` reads as abandoned.
+
+    *state* is :func:`effective_state` of *status* when the caller has it already.
+    """
+    reason = unusable_reason(status)
+    if reason is None or status is None or status.get("state") != "running":
+        return reason
+    if state is None:
+        state = effective_state(status)
+    if state == "abandoned":
+        return "latest run was abandoned: it stopped without finishing its record"
+    if state == "unknown":
+        return "latest run did not finish its record and may still be running elsewhere"
+    return reason
 
 def _process_alive(process: Mapping[str, Any]) -> bool:
     try:

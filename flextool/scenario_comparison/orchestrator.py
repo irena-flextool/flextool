@@ -114,13 +114,39 @@ def _member_dirs(scenario_folders: dict[str, str], parquet_subdir: str) -> dict[
             for name, folder in scenario_folders.items()}
 
 
-def derive_project_root(scenario_folders: dict[str, str] | None) -> Path | None:
+class NothingToCompare(RuntimeError):
+    """None of the scenarios given to a comparison has results it can compare (each was left out with its reason)."""
+
+
+def usable_members(scenario_folders: dict[str, str], parquet_subdir: str) -> dict[str, str]:
+    """*scenario_folders* without the members whose latest run's results are not usable
+    (``run_record.results_usable``: a run still running, failed, killed or that wrote no parquet of its own; a
+    folder from before run records stays in): each one left out is printed with its reason, as the window's
+    comparison does.  Raises :class:`NothingToCompare` when none is left."""
+    from flextool.run_record import describe_unusable, read_status_settled, results_usable
+
+    kept: dict[str, str] = {}
+    for name, member in _member_dirs(scenario_folders, parquet_subdir).items():
+        status = read_status_settled(member)
+        if results_usable(status):
+            kept[name] = scenario_folders[name]
+        else:
+            print(f"Left out {name}: {describe_unusable(status) or 'its results are not usable'}")
+    if not kept:
+        raise NothingToCompare("No scenario to compare: every one given was left out (reasons above).")
+    return kept
+
+
+def derive_project_root(scenario_folders: dict[str, str] | None, parquet_subdir: str = "") -> Path | None:
     """Derive the common project root from the scenarios' ``output_location``s.
 
     Each scenario's folder (the per-scenario ``output_location`` read from the
     DB, or the parquet base dir in ``--parquet-base-dir`` mode) is, under the
     project-rooted output layout, the project folder itself.  The comparison
     run's project root is therefore the common ancestor of those folders.
+    In ``--parquet-base-dir`` mode (*parquet_subdir* empty) a shared base dir that is a project's
+    ``output_parquet`` stands for its project: the root is its parent, where the project's
+    ``plot_settings.yaml`` and ``output_plot_comparisons`` are.
 
     "Sensible common project root" predicate
     ----------------------------------------
@@ -157,7 +183,10 @@ def derive_project_root(scenario_folders: dict[str, str] | None) -> Path | None:
 
     unique = set(folders)
     if len(unique) == 1:
-        return Path(next(iter(unique)))
+        root = Path(next(iter(unique)))
+        if not parquet_subdir and root.name == project_paths.name(project_paths.PARQUET):
+            return root.parent
+        return root
 
     # Divergent folders: no folder is shared by all scenarios, so any common
     # ancestor would be a far-up directory belonging to no single project.
@@ -345,6 +374,7 @@ def run(
         later = check_results_format(member)
         if later is not None:
             logging.warning("%s", later)
+    scenario_folders = usable_members(scenario_folders, parquet_subdir)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
     scenario_folders, results = get_scenario_results(
@@ -359,7 +389,7 @@ def run(
     # default — the comparison plot output dir, giving Toolbox/GUI parity with
     # the per-project ``plot_settings.yaml``.  ``None`` means no sensible common
     # root → fall back to the CWD-relative behaviour unchanged.
-    project_root = derive_project_root(scenario_folders)
+    project_root = derive_project_root(scenario_folders, parquet_subdir)
 
     # Re-root the default plot dir at ``<project_root>/output_plot_comparisons``
     # only when the user did not pass an explicit ``--plot-dir`` and a sensible

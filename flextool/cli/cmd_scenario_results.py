@@ -293,7 +293,7 @@ def main() -> None:
             debug=args.debug != 'off',
             plot_dir_is_default=plot_dir_is_default,
         )
-    except EarlierResultsError as exc:
+    except (EarlierResultsError, orchestrator.NothingToCompare) as exc:
         logging.error("%s", exc)
         sys.exit(1)
     except ViewerFilesFailed as exc:

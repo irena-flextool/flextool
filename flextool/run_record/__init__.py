@@ -60,6 +60,7 @@ from flextool.run_record._status import (
     NULL_RECORDER,
     RunRecorder,
     active,
+    describe_unusable,
     effective_state,
     set_active,
 )
@@ -102,6 +103,7 @@ __all__ = [
     "active",
     "carried_outputs",
     "classify_exit",
+    "describe_unusable",
     "effective_state",
     "finalize_unfinished",
     "format_marker",

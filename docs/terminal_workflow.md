@@ -878,8 +878,10 @@ their parquet folders, as below.
 python -m flextool.cli.cmd_scenario_results --parquet-base-dir results/output_parquet --alternatives coal coal_co2_price coal_fuel_price_high --write-to-xlsx
 ```
 
-The workbook is written to `output_plot_comparisons/` under the parquet folder; `--excel-dir` and `--plot-dir`
-choose other folders.
+The plots and the workbook are written to `output_plot_comparisons/` next to the parquet folder (`results/` here),
+and the colours come from `plot_settings.yaml` in that folder, as for a project; `--excel-dir` and `--plot-dir` choose
+other folders.  A scenario whose latest run is still running, failed or wrote no results is left out with its reason;
+when none is left the command ends with an error.
 
 To check that the runs are fast enough for a course, time them with
 [`flextool-time-runs`](#check-that-exercises-run-fast-enough).
