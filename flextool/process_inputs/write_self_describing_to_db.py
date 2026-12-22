@@ -898,22 +898,19 @@ def _is_scenario_sheet(sheet: SheetData) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _purge_database(db: DatabaseMapping, keep_entities: bool = False) -> None:
-    """Remove data from the database before import.
-
-    Args:
-        keep_entities: If True, keep entities (useful when importing into a
-            fresh template DB where structural entities like upDown should
-            be preserved).  Alternatives, scenarios, and parameter values
-            are always purged.
-    """
+def purge_database(db: DatabaseMapping, keep_entities: bool = False,
+                   message: str = "Purged database before import") -> None:
+    """Remove the data from the database before an import (the workbook and the FlexTool 2 importers): the
+    parameter values, alternatives and scenarios, and the entities unless *keep_entities* (a fresh template's
+    structural entities such as ``upDown``); the entity classes and parameter definitions stay.  One commit with
+    *message* (none when there was nothing to remove)."""
     try:
         db.remove_parameter_value(id=Asterisk)
         if not keep_entities:
             db.remove_entity(id=Asterisk)
         db.remove_alternative(id=Asterisk)
         db.remove_scenario(id=Asterisk)
-        db.commit_session("Purged database before import")
+        db.commit_session(message)
     except NothingToCommit:
         pass
     except SpineDBAPIError as exc:
@@ -1072,7 +1069,7 @@ def write_sheet_data_to_db(
     """
     with open_database_mapping(db_url, create=False, upgrade=True) as db:
         if purge_first:
-            _purge_database(db, keep_entities=keep_entities)
+            purge_database(db, keep_entities=keep_entities)
 
         # Tracking sets to avoid duplicate add calls
         alternatives_added: set[str] = set()
