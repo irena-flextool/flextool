@@ -37,6 +37,16 @@ DEFAULT_OUT_ROOT = Path("calib_out")
 # at/below this many MWh (a single-MWh floor absorbs solver noise).
 DEFAULT_SLACK_THRESHOLD_MWH = 1.0
 
+#: Exit codes of ``python -m flextool.calibrate``.
+EXIT_OK = 0
+#: An iteration's solve failed (or was not trusted), the calibration was stopped, or a name was refused; the
+#: database keeps the latest calibration that finished.
+EXIT_FAILED = 1
+#: The requested final outputs (csv, excel, plots, ...) could not be regenerated; the parquet results are intact.
+EXIT_OUTPUT_FAILED = 3
+#: The calibration did not converge (stalled, or ran out of iterations); its margins are kept in the database.
+EXIT_NOT_CONVERGED = 4
+
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the calibrator CLI."""
@@ -88,18 +98,6 @@ def build_parser() -> argparse.ArgumentParser:
             "(margin buys it no adequacy) and reported as needing firm "
             "capacity / imports / storage. HIGHER freezes a stalled node "
             "SOONER; 0.0 disables the guard. Default: 0.05."
-        ),
-    )
-    parser.add_argument(
-        "--over-build-tightness",
-        type=float,
-        default=0.05,
-        dest="over_build_tightness",
-        help=(
-            "DEPRECATED / no-op: retained for compatibility only. The "
-            "over-build guard now freezes on residual STALL (see "
-            "--stall-fraction), not curtailment efficiency, so this value is "
-            "not consulted. Default: 0.05."
         ),
     )
     parser.add_argument(
@@ -294,7 +292,6 @@ def _config_from_args(args: argparse.Namespace) -> CalibConfig:
         slack_threshold_mwh=args.slack_threshold_mwh,
         damping_first=args.damping_first,
         damping_remaining=args.damping_remaining,
-        over_build_tightness=args.over_build_tightness,
         warm_start_cache_dir=Path(warm_start_cache_dir),
         work_dir=Path(args.work_dir),
         out_root=Path(args.out_root),
@@ -318,8 +315,13 @@ def main(argv: list[str] | None = None) -> int:
     CSVs under ``<output-location>/calibration_reports/<output-subdir>/``, prints the
     summary to stdout, and (unless ``--skip-final-outputs``) regenerates the
     requested non-parquet output formats from the final surviving parquet
-    without re-solving.  Returns 0 on success; on a fail-closed solve
-    (:class:`CalibError`) prints the reason to stderr and returns 1.
+    without re-solving.
+
+    Returns :data:`EXIT_OK` for a converged calibration; :data:`EXIT_FAILED` on a
+    fail-closed solve or a stop (:class:`CalibError`, the reason on stderr);
+    :data:`EXIT_OUTPUT_FAILED` when the final outputs could not be regenerated;
+    :data:`EXIT_NOT_CONVERGED` when it stalled or ran out of iterations.  Each
+    non-zero exit says why on stderr.
     """
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -332,14 +334,14 @@ def main(argv: list[str] | None = None) -> int:
             check_output_name(args.out_subdir, "--output-subdir name")
     except UnsafeNameError as exc:
         print(f"calibration failed: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_FAILED
     config = _config_from_args(args)
 
     try:
         result: CalibResult = run_calibration(args.db, args.scenario, config)
     except CalibError as exc:
         print(f"calibration failed: {exc}", file=sys.stderr)
-        return 1
+        return EXIT_FAILED
 
     # Namespace the report CSVs by the result folder (matching output_parquet/<folder>/)
     # so calibrating several scenarios (or one scenario of several sources) into one
@@ -351,9 +353,8 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nReport CSVs written under {report_dir}/")
 
     # Regenerate the requested regular output formats from the final surviving
-    # parquet (no re-solve).  A failure here does NOT fail the calibration — the
-    # solve succeeded and its results are intact as parquet, so this is a
-    # convenience step; warn and still return 0.
+    # parquet (no re-solve).  A failure fails the run (the parquet stays).
+    exit_code = EXIT_OK
     if config.final_write_methods:
         try:
             written = write_final_outputs(
@@ -367,15 +368,25 @@ def main(argv: list[str] | None = None) -> int:
                 f"Final outputs ({', '.join(written)}) regenerated from parquet "
                 f"under {config.out_root}/"
             )
-        except Exception as exc:  # noqa: BLE001 — never fail the run on output regen
+        except Exception as exc:  # noqa: BLE001 — any failure of the regeneration fails the run, said
             print(
-                f"warning: could not regenerate final outputs "
-                f"({', '.join(config.final_write_methods)}) from parquet: {exc}. "
+                f"calibration outputs failed: could not regenerate "
+                f"{', '.join(config.final_write_methods)} from parquet: {exc}. "
                 f"The parquet results under {config.out_root}/output_parquet/"
                 f"{folder}/ are intact.",
                 file=sys.stderr,
             )
-    return 0
+            exit_code = EXIT_OUTPUT_FAILED
+    if result.stop_reason != "converged":
+        print(
+            f"calibration not converged ({result.stop_reason}): "
+            f"{result.trajectory[-1].total_unserved:,.1f} MWh still unserved; the margins of the last solve are "
+            f"kept in the database (see the summary above).",
+            file=sys.stderr,
+        )
+        if exit_code == EXIT_OK:
+            exit_code = EXIT_NOT_CONVERGED
+    return exit_code
 
 
 __all__ = ["build_parser", "main"]

@@ -61,7 +61,8 @@ the TOP of the scenario's stack (mirroring
 :mod:`flextool.calibrate._db_alt`): set to the invest solve(s) for an
 invest-only pass, and to the dispatch solves (or the scenario's full original
 solve list) for a dispatch pass.  This is a genuine subset run, not a silent
-full-chain fallback.
+full-chain fallback.  The override alternative is removed when the run ends,
+successfully or not, so the scenario runs its own chain afterwards.
 """
 
 from __future__ import annotations
@@ -321,6 +322,22 @@ def _write_solves_override_alt(
                 pass
 
 
+def _solves_override_alt(config: "NetloadIterConfig") -> str:
+    """The name of the run's ``model.solves`` override alternative."""
+    return f"{config.alternative_name}_solves"
+
+
+def _remove_solves_override_alt(url: str, alt_name: str) -> None:
+    """Remove the ``model.solves`` override alternative *alt_name* — its value and its scenario links go with it —
+    so the scenario runs its own solve chain again.  Nothing to do when it is not there."""
+    with open_database_mapping(_normalise_url(url)) as db:
+        item = db.get_alternative_item(name=alt_name)
+        if not item:
+            return
+        db.remove_item("alternative", item["id"])
+        db.commit_session(f"netload solves override removed: {alt_name}")
+
+
 def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tuple[str, ...]:
     """Read the selected representative-period start keys (the rp-set identity).
 
@@ -382,9 +399,7 @@ def _solve_once(
     *cache_tag* names the per-solve basis-cache dir; a fresh (cold) dir per
     solve is used unless ``warm_start`` opts into one shared dir.
     """
-    _write_solves_override_alt(
-        url, config.scenario, solves, f"{config.alternative_name}_solves"
-    )
+    _write_solves_override_alt(url, config.scenario, solves, _solves_override_alt(config))
     cache_dir = config.work_dir / (
         "warm_shared" if config.warm_start else f"cache_{cache_tag}"
     )
@@ -402,7 +417,6 @@ def _solve_once(
         run.assess_dir,
         exit_code=run.returncode,
         required_outputs=list(required),
-        started_at=run.started_at,
     )
     if not outcome.succeeded:
         raise NetloadIterError(
@@ -420,9 +434,22 @@ def run_netload_iteration(
     See the module docstring for the loop shape.  Raises
     :class:`NetloadIterError` on an active timed energy-margin adder (the
     mutual-exclusion guard) or any untrusted iteration solve (fail-closed).
+    The ``model.solves`` override alternative is removed at the end, also on a
+    failure: the scenario's stack keeps only the representative-period
+    alternative.
     """
     # Fail closed BEFORE any solve if a timed per-cell adder is active.
     _guard_no_timed_energy_margin(url, config.scenario)
+    try:
+        return _iterate(url, config)
+    finally:
+        # The solves override only steers this run's solves: the scenario keeps
+        # its own chain after it, whether the run succeeded or failed.
+        _remove_solves_override_alt(url, _solves_override_alt(config))
+
+
+def _iterate(url: str, config: NetloadIterConfig) -> NetloadIterResult:
+    """The selections and solves of :func:`run_netload_iteration`."""
 
     dispatch_solves = (
         config.dispatch_solves

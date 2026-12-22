@@ -202,7 +202,6 @@ def _cfg(stall_fraction: float):
         slack_threshold_mwh=1.0,
         damping_first=1.0,
         damping_remaining=1.0,
-        over_build_tightness=0.05,  # retained field, not consulted by the guard
         warm_start_cache_dir=Path("/nonexistent"),
         work_dir=Path("/nonexistent"),
         out_root=Path("/nonexistent"),
@@ -272,7 +271,7 @@ def test_persistently_flagged_node_never_bumped_again():
 def test_guard_no_op_at_zero_stall_fraction():
     # stall_fraction = 0.0 → the stall condition is ``ΔSlack < 0.0`` — a node
     # whose slack is IMPROVING (ΔSlack > 0) can never trip it, so the guard is
-    # a strict no-op (the role the old tightness=0.0 played).
+    # a strict no-op.
     from flextool.calibrate._loop import compute_step
 
     W = 8760.0

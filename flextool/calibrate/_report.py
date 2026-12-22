@@ -172,8 +172,9 @@ def format_summary(result: CalibResult) -> str:
         )
         lines.append(
             "The energy-margin lever is exhausted: every remaining shedding "
-            "node is resource-capped, so no further demand margin can be "
-            "added and another solve would only reproduce this one."
+            "node is resource-capped or has an energy margin of its own, so no "
+            "further demand margin can be added and another solve would only "
+            "reproduce this one."
         )
     else:  # "budget_exhausted"
         lines.append(
@@ -236,15 +237,25 @@ def format_summary(result: CalibResult) -> str:
     else:
         lines.append("  none")
 
+    if result.own_margin_nodes:
+        lines.append("")
+        lines.append(
+            "Nodes with an energy margin of their own (left as set, no "
+            "calibrated margin; remove it to calibrate the node):"
+        )
+        for node, what in result.own_margin_nodes.items():
+            resid = final_residual.get(node, 0.0)
+            lines.append(f"  {node:<24} {what}   final residual={resid:>14,.1f} MWh")
+
     if result.stop_reason == "stalled" and trajectory:
         lines.append("")
         lines.append(
             f"Residual unserved energy still {trajectory[-1].total_unserved:,.1f} "
             f"MWh at exit, but the calibration is CONVERGED MODULO the "
-            f"resource-capped nodes above: that residual sits on the "
-            f"guard-flagged nodes, which need firm capacity / imports / "
-            f"storage — not more demand margin. Raising --iterations will not "
-            f"help; the demand-margin lever is exhausted."
+            f"nodes above: that residual sits on the guard-flagged nodes, "
+            f"which need firm capacity / imports / storage — not more demand "
+            f"margin — or on nodes with a margin of their own. Raising "
+            f"--iterations will not help; the demand-margin lever is exhausted."
         )
     elif result.stop_reason == "budget_exhausted" and trajectory:
         lines.append("")

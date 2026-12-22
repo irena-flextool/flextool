@@ -1,16 +1,15 @@
-"""Tests for the calibrator's resilient solve-success detector.
+"""Tests for the calibrator's solve-success detector.
 
 Output files are synthesised with the *real* FlexTool parquet writer
 (:func:`flextool.lean_parquet.write_lean_parquet`) at the exact on-disk
-shape the detector reads (``output_parquet/<subdir>/<key>.parquet``), so
-the tests exercise the same footer-metadata read path the calibrator will
-hit — without paying for a real solve.
+shape the detector reads (``output_parquet/<subdir>/<key>.parquet``), next to
+a run record ``_run_status.json`` of the shape the engine writes, so the
+tests exercise the calibrator's read path without paying for a real solve.
 """
 
 from __future__ import annotations
 
-import os
-import time
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +22,7 @@ from flextool.calibrate import (
     default_required_outputs,
 )
 from flextool.lean_parquet import write_lean_parquet
+from flextool.run_record import RESULTS_FORMAT, RUN_STATUS_FILE
 
 
 # --- fixtures / helpers -----------------------------------------------------
@@ -45,10 +45,17 @@ def _cost_frame(n_rows: int = 2) -> pd.DataFrame:
     return pd.DataFrame({"value": [3.14, 2.71][:n_rows]}, index=idx)
 
 
+def _write_record(parquet_dir: Path, state: str = "succeeded", parquet_state: str = "written") -> None:
+    """The run record of a finished run: its state and the state of its parquet."""
+    parquet_dir.mkdir(parents=True, exist_ok=True)
+    record = {"state": state, "outputs": {"parquet_state": parquet_state, "results_format": RESULTS_FORMAT}}
+    (parquet_dir / RUN_STATUS_FILE).write_text(json.dumps(record), encoding="utf-8")
+
+
 def _write_outputs(parquet_dir: Path, *, slack_rows: int = 3,
                    cost_rows: int = 2) -> None:
-    """Write both required parquets into *parquet_dir* at the real shape."""
-    parquet_dir.mkdir(parents=True, exist_ok=True)
+    """Write both required parquets into *parquet_dir* at the real shape, with the record of a succeeded run."""
+    _write_record(parquet_dir)
     write_lean_parquet(
         _slack_frame(slack_rows), parquet_dir / "node_slack_up_d_e.parquet"
     )
@@ -92,7 +99,6 @@ def test_complete_outputs_exit_zero_succeeds(parquet_dir: Path):
     assert outcome.outputs_complete is True
     assert outcome.exit_code == 0
     assert all(isinstance(c, OutputCheck) and c.ok for c in outcome.per_solve)
-    assert "exit code 0" in outcome.reason
 
 
 def test_complete_outputs_no_exit_code_succeeds(parquet_dir: Path):
@@ -102,41 +108,42 @@ def test_complete_outputs_no_exit_code_succeeds(parquet_dir: Path):
     assert outcome.exit_code is None
 
 
-# --- the writer-KeyError case: nonzero exit, complete outputs ---------------
+# --- the exit code and the run record decide ---------------------------------
 
 
-def test_complete_outputs_nonzero_exit_overrides_to_success(parquet_dir: Path):
-    # The override is only safe when freshness is verified, so started_at
-    # must be supplied (files are written 'now', after started).
-    started = time.time() - 5.0
+def test_exit_3_fails_even_with_complete_outputs(parquet_dir: Path):
+    """Exit 3 is "writing the results failed": the parquet may be partial, so complete-looking required files do
+    not make it a success (before, any non-zero exit with fresh files was overridden to success)."""
     _write_outputs(parquet_dir)
-    outcome = assess_solve(parquet_dir, exit_code=1, started_at=started)
-    assert outcome.succeeded is True
-    assert outcome.outputs_complete is True
-    assert outcome.exit_code == 1
-    # Reason must call out the overridden exit, and name the writer-crash
-    # rationale so an operator understands why a nonzero exit passed.
-    assert "OVERRIDDEN" in outcome.reason
-    assert "Shared-alternative write failed" in outcome.reason
-
-
-def test_nonzero_exit_without_started_at_fails(parquet_dir: Path):
-    """The closed stale-masking hole.
-
-    Complete outputs + nonzero exit but NO started_at: freshness is
-    unverifiable, so the override cannot be made safely — a genuinely
-    failed solve could have left a prior run's outputs lingering.  Must
-    FAIL rather than override to success.
-    """
-    _write_outputs(parquet_dir)
-    outcome = assess_solve(parquet_dir, exit_code=1)  # no started_at
+    _write_record(parquet_dir, state="failed", parquet_state="partial")
+    outcome = assess_solve(parquet_dir, exit_code=3)
     assert outcome.succeeded is False
-    # Outputs ARE complete; the refusal is about freshness, not completeness.
     assert outcome.outputs_complete is True
-    assert outcome.exit_code == 1
-    assert "freshness" in outcome.reason.lower()
-    assert "started_at" in outcome.reason
-    assert "OVERRIDDEN" not in outcome.reason
+    assert "writing the results failed" in outcome.reason
+
+
+def test_nonzero_exit_fails(parquet_dir: Path):
+    _write_outputs(parquet_dir)
+    outcome = assess_solve(parquet_dir, exit_code=1)
+    assert outcome.succeeded is False
+    assert "exit code 1" in outcome.reason
+
+
+def test_a_record_that_is_not_usable_fails(parquet_dir: Path):
+    """Exit 0 but the record says the run failed: not trusted."""
+    _write_outputs(parquet_dir)
+    _write_record(parquet_dir, state="failed", parquet_state="none")
+    outcome = assess_solve(parquet_dir, exit_code=0)
+    assert outcome.succeeded is False
+    assert "not usable" in outcome.reason
+
+
+def test_no_record_fails(parquet_dir: Path):
+    _write_outputs(parquet_dir)
+    (parquet_dir / RUN_STATUS_FILE).unlink()
+    outcome = assess_solve(parquet_dir, exit_code=0)
+    assert outcome.succeeded is False
+    assert "no run record" in outcome.reason
 
 
 # --- genuine failures: missing / empty / corrupt outputs --------------------
@@ -197,47 +204,6 @@ def test_missing_output_dir_fails(tmp_path: Path):
     assert outcome.succeeded is False
     assert outcome.outputs_complete is False
     assert "does not exist" in outcome.reason
-
-
-# --- stale-output guard (the detectable prior-run masking case) -------------
-
-
-def test_stale_outputs_nonzero_exit_fails_with_started_at(parquet_dir: Path):
-    """A genuine failure that left a *previous* run's files in place.
-
-    write_outputs is skipped on a failed cascade and does NOT empty the
-    parquet dir, so stale complete files remain.  With ``started_at`` set to
-    'now' and the files back-dated, the detector must catch the staleness
-    and fail rather than treating exit!=0 + complete as the writer-crash
-    success.
-    """
-    _write_outputs(parquet_dir)
-    old = time.time() - 3600.0
-    for fn in default_required_outputs():
-        os.utime(parquet_dir / fn, (old, old))
-    started = time.time()
-    outcome = assess_solve(
-        parquet_dir, exit_code=1, started_at=started
-    )
-    assert outcome.succeeded is False
-    assert outcome.outputs_complete is False
-    stale = [c for c in outcome.per_solve if not c.ok]
-    assert stale, "expected stale outputs to be flagged"
-    assert all(c.present and c.num_rows and not c.fresh for c in stale)
-    assert "STALE" in outcome.reason
-
-
-def test_fresh_outputs_nonzero_exit_succeeds_with_started_at(parquet_dir: Path):
-    """The true writer-crash case: fresh, complete outputs + nonzero exit."""
-    started = time.time() - 5.0  # subprocess launched a moment ago
-    _write_outputs(parquet_dir)  # written 'now', i.e. after started
-    outcome = assess_solve(
-        parquet_dir, exit_code=1, started_at=started
-    )
-    assert outcome.succeeded is True
-    assert outcome.outputs_complete is True
-    assert "OVERRIDDEN" in outcome.reason
-    assert "verified fresh" in outcome.reason
 
 
 # --- custom required_outputs (keys and filenames both accepted) -------------

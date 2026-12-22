@@ -603,7 +603,7 @@ def test_timed_calibration_injects_the_residual_representative_periods(tmp_path)
     migrate_database(url)
     cfg = CalibConfig(
         iterations=1, slack_threshold_mwh=1.0, damping_first=1.0,
-        damping_remaining=0.5, over_build_tightness=0.0,
+        damping_remaining=0.5,
         warm_start_cache_dir=tmp_path / "cache", work_dir=tmp_path / "w",
         out_root=tmp_path / "o", sizing="timed",
     )
@@ -641,11 +641,10 @@ def test_run_calibration_drives_slack_down(tmp_path_factory):
         slack_threshold_mwh=1.0,
         damping_first=1.0,
         damping_remaining=1.0,
-        over_build_tightness=0.0,
         # stall_fraction=0.0 makes the guard a strict no-op: freezing needs
         # ΔSlack < 0 (residual GREW), which never happens while slack is
         # monotone improving — so the guard cannot flag on this converging
-        # fixture (the role tightness=0.0 played under the old η gate).
+        # fixture.
         stall_fraction=0.0,
         warm_start_cache_dir=root / "cache",
         work_dir=root / "work",

@@ -112,13 +112,14 @@ def _install(
             started_at=0.0,
         )
 
-    def fake_assess_solve(assess_dir, *, exit_code, required_outputs, started_at):
+    def fake_assess_solve(assess_dir, *, exit_code, required_outputs):
         return SimpleNamespace(succeeded=True, reason="")
 
     monkeypatch.setattr(ni, "_guard_no_timed_energy_margin", lambda url, scen: None)
     monkeypatch.setattr(ni, "_full_chain_solves", lambda url, scen: list(full_chain))
     monkeypatch.setattr(ni, "_select", select)
     monkeypatch.setattr(ni, "_write_solves_override_alt", solves_override)
+    monkeypatch.setattr(ni, "_remove_solves_override_alt", lambda url, alt: None)
     monkeypatch.setattr(ni, "run_solve", fake_run_solve)
     monkeypatch.setattr(ni, "assess_solve", fake_assess_solve)
     monkeypatch.setattr(ni, "read_unit_capacity_total", caps_reader)
@@ -354,7 +355,7 @@ def test_stable_alt_name_leaves_one_timeset(tmp_path, monkeypatch):
             assess_dir=Path(out_root) / "assess", returncode=0, started_at=0.0
         )
 
-    def fake_assess_solve(assess_dir, *, exit_code, required_outputs, started_at):
+    def fake_assess_solve(assess_dir, *, exit_code, required_outputs):
         return SimpleNamespace(succeeded=True, reason="")
 
     monkeypatch.setattr(ni, "run_solve", fake_run_solve)
@@ -392,6 +393,47 @@ def test_stable_alt_name_leaves_one_timeset(tmp_path, monkeypatch):
         ]
     assert len(pvs) == 1
     assert len(list(pvs[0].indexes)) == 2
+
+
+def _stack(url: str, scenario: str) -> list[str]:
+    with open_database_mapping(url) as db:
+        return [sa["alternative_name"] for sa in
+                sorted(db.get_scenario_alternative_items(scenario_name=scenario), key=lambda sa: sa["rank"])]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_solves_override_is_gone_after_the_run(tmp_path, monkeypatch, fails):
+    """The run steers its solves through ``netload_2rp_2h_solves`` (``model.solves`` = the dispatch solves here);
+    after it — finished, or failed at its first solve — the scenario's stack is its own alternative plus the
+    representative-period alternative (written before the first solve), and the override alternative is gone, so
+    the scenario runs its own ``model.solves`` again."""
+    url = _build_iter_db(tmp_path / "override.sqlite")
+    seen: list[list[str]] = []
+
+    def fake_run_solve(u, scenario, *, work_dir, out_root, cache_dir, out_subdir=None, threads=None,
+                       launcher="calibrator", solver_config_dir=None):
+        seen.append(_stack(u, scenario))
+        return SimpleNamespace(assess_dir=Path(out_root) / "assess", returncode=1 if fails else 0, started_at=0.0)
+
+    monkeypatch.setattr(ni, "run_solve", fake_run_solve)
+    monkeypatch.setattr(ni, "assess_solve", lambda a, *, exit_code, required_outputs:
+                        SimpleNamespace(succeeded=exit_code == 0, reason="exit code 1"))
+    monkeypatch.setattr(ni, "read_unit_capacity_total", lambda a: {"wind": 5.0})
+    monkeypatch.setattr(ni, "read_total_system_cost", lambda a: 1.0)
+    config = NetloadIterConfig(
+        n_rp=2, period_length=2, iterations=0, scenario="base", invest_solves=["invest_solve"],
+        dispatch_solves=["invest_solve"], work_dir=tmp_path / "work", out_root=tmp_path / "out",
+        alternative_name="netload_2rp_2h",
+    )
+    if fails:
+        with pytest.raises(NetloadIterError):
+            run_netload_iteration(url, config)
+    else:
+        run_netload_iteration(url, config)
+    assert seen[0] == ["base", "netload_2rp_2h", "netload_2rp_2h_solves"]
+    assert _stack(url, "base") == ["base", "netload_2rp_2h"]
+    with open_database_mapping(url) as db:
+        assert not db.get_alternative_item(name="netload_2rp_2h_solves")
 
 
 def test_fail_closed_on_timed_energy_margin(tmp_path):

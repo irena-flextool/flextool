@@ -29,13 +29,12 @@ import flextool.calibrate._loop as loop_mod
 from flextool.calibrate._loop import CalibConfig, run_calibration
 
 
-def _config(tmp_path: Path, *, iterations: int, tightness: float) -> CalibConfig:
+def _config(tmp_path: Path, *, iterations: int) -> CalibConfig:
     return CalibConfig(
         iterations=iterations,
         slack_threshold_mwh=1.0,
         damping_first=1.0,
         damping_remaining=1.0,
-        over_build_tightness=tightness,
         warm_start_cache_dir=tmp_path / "cache",
         work_dir=tmp_path / "work",
         out_root=tmp_path / "out",
@@ -54,7 +53,7 @@ def _install_scripted_solve(monkeypatch, signals):
     are stubbed constant/success; the slack penalty is an unused zero.
     """
     state = {"i": -1, "earlier": [("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")],
-             "restored": []}
+             "restored": [], "own": {}}
 
     def fake_invest_weight_W(url, scenario):
         return 1000.0
@@ -71,7 +70,7 @@ def _install_scripted_solve(monkeypatch, signals):
             started_at=0.0,
         )
 
-    def fake_assess_solve(assess_dir, *, exit_code, started_at):
+    def fake_assess_solve(assess_dir, *, exit_code):
         return SimpleNamespace(succeeded=True, reason="")
 
     def fake_read_residual(assess_dir):
@@ -83,6 +82,7 @@ def _install_scripted_solve(monkeypatch, signals):
     def fake_read_penalty(assess_dir):
         return 0.0, {}
 
+    monkeypatch.setattr(loop_mod, "own_energy_margins", lambda url, scenario: dict(state["own"]))
     monkeypatch.setattr(loop_mod, "invest_weight_W", fake_invest_weight_W)
     monkeypatch.setattr(loop_mod, "write_calib_alt", fake_write_calib_alt)
     monkeypatch.setattr(loop_mod, "calib_alt_node_values", lambda url, scenario: list(state["earlier"]))
@@ -113,7 +113,7 @@ def test_run_calibration_stalls_and_stops_early(tmp_path, monkeypatch):
     _install_scripted_solve(monkeypatch, signals)
 
     # Budget is 5 adjustments (6 solves); the stall must cut it short at 3.
-    config = _config(tmp_path, iterations=5, tightness=0.1)
+    config = _config(tmp_path, iterations=5)
     result = run_calibration("db.sqlite", "scenA", config)
 
     assert result.stop_reason == "stalled"
@@ -136,7 +136,7 @@ def test_run_calibration_converged(tmp_path, monkeypatch):
     ]
     _install_scripted_solve(monkeypatch, signals)
 
-    config = _config(tmp_path, iterations=5, tightness=0.1)
+    config = _config(tmp_path, iterations=5)
     result = run_calibration("db.sqlite", "scenA", config)
 
     assert result.stop_reason == "converged"
@@ -158,7 +158,7 @@ def test_run_calibration_budget_exhausted(tmp_path, monkeypatch):
     ]
     _install_scripted_solve(monkeypatch, signals)
 
-    config = _config(tmp_path, iterations=3, tightness=0.1)
+    config = _config(tmp_path, iterations=3)
     result = run_calibration("db.sqlite", "scenA", config)
 
     assert result.stop_reason == "budget_exhausted"
@@ -189,7 +189,7 @@ def test_budget_exhausted_final_adders_match_last_solved_state(
     ]
     _install_scripted_solve(monkeypatch, signals)
 
-    config = _config(tmp_path, iterations=3, tightness=0.1)
+    config = _config(tmp_path, iterations=3)
     result = run_calibration("db.sqlite", "scenA", config)
 
     assert result.stop_reason == "budget_exhausted"
@@ -221,7 +221,7 @@ def test_run_calibration_streams_progress_banners(tmp_path, monkeypatch, capsys)
     ]
     _install_scripted_solve(monkeypatch, signals)
 
-    config = _config(tmp_path, iterations=3, tightness=0.1)
+    config = _config(tmp_path, iterations=3)
     run_calibration("db.sqlite", "scenA", config)
 
     out = capsys.readouterr().out
@@ -268,7 +268,7 @@ def test_calibration_clears_only_its_own_result_folder(tmp_path, monkeypatch, de
         return SimpleNamespace(assess_dir=folder, returncode=0, started_at=0.0)
 
     monkeypatch.setattr(loop_mod, "run_solve", solve_writing_results)
-    config = _config(tmp_path, iterations=1, tightness=0.1)
+    config = _config(tmp_path, iterations=1)
     config.out_root = project
     config.debug = debug
     run_calibration("db.sqlite", "base", config)
@@ -305,7 +305,7 @@ def test_a_calibration_of_one_source_leaves_the_same_named_scenario_of_others(tm
         return SimpleNamespace(assess_dir=folder, returncode=0, started_at=0.0)
 
     monkeypatch.setattr(loop_mod, "run_solve", solve_writing_results)
-    config = _config(tmp_path, iterations=1, tightness=0.1)
+    config = _config(tmp_path, iterations=1)
     config.out_root = project
     config.out_subdir = "base_2"
     run_calibration("db.sqlite", "base", config)
@@ -331,7 +331,7 @@ def test_only_the_first_write_of_a_calibration_clears_the_alternative(tmp_path, 
         clears.append(clear)
 
     monkeypatch.setattr(loop_mod, "write_calib_alt", recording_write_calib_alt)
-    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert clears == [True, False, False]
 
 
@@ -344,14 +344,72 @@ def test_a_failed_calibration_puts_the_earlier_calibration_back(tmp_path, monkey
     ]
     state = _install_scripted_solve(monkeypatch, signals)
 
-    def fail_second(assess_dir, *, exit_code, started_at):
+    def fail_second(assess_dir, *, exit_code):
         return SimpleNamespace(succeeded=state["i"] == 0, reason="not trusted")
 
     monkeypatch.setattr(loop_mod, "assess_solve", fail_second)
     with pytest.raises(loop_mod.CalibError):
-        run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+        run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert state["restored"] == [[("node", "west", "energy_margin_adder", 7.0, "scenA_adeq_calib")]]
 
     state = _install_scripted_solve(monkeypatch, signals)
-    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5, tightness=0.1))
+    run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
     assert state["restored"] == []
+
+
+def test_a_node_with_its_own_margin_gets_no_calibrated_margin(tmp_path, monkeypatch, capsys):
+    """``west`` has energy_margin_method inflow_multiplier 1.1 of its own and sheds 100 MWh, ``east`` sheds
+    50 MWh.  The first step (W = 1000, damping 1) gives east 50 / 1000 = 0.05 MWh/step and west nothing: the user's
+    multiplier stays in force, the run says so and lists west."""
+    signals = [
+        {"residual": {"west": 100.0, "east": 50.0}, "curtailment": {}},
+        {"residual": {"west": 100.0, "east": 0.0}, "curtailment": {}},
+    ]
+    state = _install_scripted_solve(monkeypatch, signals)
+    state["own"] = {"west": "inflow_multiplier 1.1"}
+    written: list[dict] = []
+    monkeypatch.setattr(loop_mod, "write_calib_alt",
+                        lambda url, scenario, adders, *, clear=False: written.append(dict(adders)))
+    result = run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=1))
+    assert written == [{}, {"east": pytest.approx(0.05)}]
+    assert result.own_margin_nodes == {"west": "inflow_multiplier 1.1"}
+    assert "left as set and get no calibrated margin: west (inflow_multiplier 1.1)" in capsys.readouterr().out
+
+
+def _stop_file(tmp_path, monkeypatch):
+    stop_file = tmp_path / "stop" / "stop"
+    stop_file.parent.mkdir()
+    monkeypatch.setenv(loop_mod.RUN_STOP_FILE_ENV, str(stop_file))
+    return stop_file
+
+
+def test_a_stop_during_a_solve_ends_through_the_restore(tmp_path, monkeypatch):
+    """The window writes the stop file while iteration 1 solves; the supervisor stops its engine, the solve fails,
+    and the calibration ends as stopped with the earlier calibration put back."""
+    signals = [
+        {"residual": {"west": 100.0}, "curtailment": {}},
+        {"residual": {"west": 50.0}, "curtailment": {}},
+    ]
+    state = _install_scripted_solve(monkeypatch, signals)
+    stop_file = _stop_file(tmp_path, monkeypatch)
+
+    def stopped_second(assess_dir, *, exit_code):
+        if state["i"] == 1:
+            stop_file.write_text("stopped from the FlexTool window", encoding="utf-8")
+            return SimpleNamespace(succeeded=False, reason="the run was killed")
+        return SimpleNamespace(succeeded=True, reason="")
+
+    monkeypatch.setattr(loop_mod, "assess_solve", stopped_second)
+    with pytest.raises(loop_mod.CalibStopped, match="stopped at iteration 1 \\(stopped from the FlexTool window\\)"):
+        run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
+    assert state["restored"] == [state["earlier"]]
+
+
+def test_a_stop_before_a_solve_starts_none(tmp_path, monkeypatch):
+    """A stop file already there: no solve starts, the alternative is restored."""
+    state = _install_scripted_solve(monkeypatch, [{"residual": {"west": 1.0}, "curtailment": {}}])
+    _stop_file(tmp_path, monkeypatch).write_text("project switched", encoding="utf-8")
+    with pytest.raises(loop_mod.CalibStopped):
+        run_calibration("db.sqlite", "scenA", _config(tmp_path, iterations=5))
+    assert state["i"] == -1
+    assert state["restored"] == [state["earlier"]]

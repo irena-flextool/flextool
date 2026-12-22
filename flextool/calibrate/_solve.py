@@ -5,7 +5,7 @@ The calibrator does **not** solve in-process: it launches a fresh
 address space per solve, matching how the model is run in production) and
 then reads the produced parquet outputs.  This module owns that launch —
 building the argv (with the warm-start flags), capturing the launch
-time (needed by the solve-success detector's freshness check), and running
+time (the iteration's solve time), and running
 the subprocess with its stdout+stderr merged into one captured stream.
 
 Warm start
@@ -48,10 +48,10 @@ from flextool.sqlite_url import sqlite_url_string
 class SolveRun:
     """Raw record of one ``cmd_run_flextool`` subprocess.
 
-    ``returncode`` — the subprocess exit code (a weak success signal; see
+    ``returncode`` — the subprocess exit code (see
                      :mod:`flextool.calibrate._solve_status`).
     ``started_at`` — POSIX wall-clock time captured immediately before the
-                     subprocess launched, for the detector's freshness check.
+                     subprocess launched (the iteration's solve time).
     ``assess_dir`` — the directory that directly holds this run's result
                      parquets (``<out_root>/output_parquet/<out_subdir or scenario>``).
     ``stdout``     — the merged stdout+stderr text of the subprocess.
