@@ -18,8 +18,9 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 - `tools/lp_snapshot.py`: proves what a change does to the LP (byte-identical for refactors; every diff explained).
   It builds the engine of the checkout it sits in (it sets `PYTHONPATH` and checks the import); run the tool of the
   tree you changed.  Other `tools/*.py` and `python -c` in a worktree still need `PYTHONPATH=<worktree>`.
-- Hooks (`.claude/settings.json`): a Stop hook runs ruff and the static guard tests on a dirty tree; a Bash hook
-  refuses full-suite pytest runs and `-n` > 8; deny rules block destructive git.  A refusal explains itself.
+- Hooks (`.claude/settings.json`): a Stop hook runs ruff and the static guard tests on the dirty tree you work in; a
+  Bash hook refuses full-suite pytest runs and more than 8 workers (pass `-n 8` or fewer: the addopts default is
+  `-n auto`); deny rules block destructive git.  A refusal explains itself.
 
 ## Rules for every change
 - No shortcuts.  Nothing deferred to TODOs or later phases; a real blocker is reported, not worked around.

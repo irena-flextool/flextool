@@ -205,8 +205,9 @@ dev = [
     "pytest>=9.2,<10",
     "pytest-timeout>=2.3",
     # Parallel test execution.  The default ``addopts`` runs the suite with
-    # ``-n 8`` (see ``[tool.pytest.ini_options]`` below), so xdist is a hard
-    # dev/CI requirement, not optional.
+    # ``-n auto`` (see ``[tool.pytest.ini_options]`` below), so xdist is a hard
+    # dev/CI requirement, not optional.  Locally the Bash hook
+    # (tools/agent_bash_guard.py) asks agents for an explicit ``-n 8`` or fewer.
     "pytest-xdist>=3.0",
     "ruff>=0.5",
     "setuptools>=61",
