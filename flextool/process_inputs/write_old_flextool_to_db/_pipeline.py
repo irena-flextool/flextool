@@ -18,6 +18,8 @@ from flextool.process_inputs.write_old_flextool_to_db._report import (
     _Counters,
 )
 from flextool.process_inputs.write_old_flextool_to_db._helpers import (
+    _add_item,
+    _add_scenario,
     _get_master_param,
     logger,
 )
@@ -126,11 +128,8 @@ def write_old_flextool_to_db(
         if _get_master_param(data, "mode invest") == 1:
             counters.assumptions.extend(_online_in_invest_note(data, None))
 
-        # Add the alternative
-        try:
-            db.add_alternative(name=alternative_name)
-        except SpineDBAPIError:
-            pass  # May already exist
+        # Add the alternative (one already there, with --no-purge, is used)
+        _add_item(db, "alternative", counters, name=alternative_name)
 
         # Write in dependency order:
         # 1. Commodities and fuel market nodes
@@ -178,12 +177,7 @@ def write_old_flextool_to_db(
                                   entities_added, entity_alts_added)
 
         # 11. Create a scenario that uses our alternative
-        db.add_scenario_item(name=alternative_name)
-        db.add_scenario_alternative_item(
-            scenario_name=alternative_name,
-            alternative_name=alternative_name,
-            rank=1,
-        )
+        _add_scenario(db, alternative_name, [alternative_name], counters)
         logger.info("Created scenario '%s'.", alternative_name)
 
         # Commit everything

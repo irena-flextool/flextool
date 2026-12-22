@@ -234,6 +234,64 @@ def _constraint_groups(data: OldFlexToolData, counters: _Counters | None = None)
     return groups
 
 
+def unit_group_storage_name(unit_group: str) -> str:
+    """The group that holds a FlexTool 2 unitGroup's MWh investment limits."""
+    return f"{unit_group}_storage"
+
+
+def unit_group_storage_clashes(data: OldFlexToolData, unit_group: str) -> bool:
+    """Whether another group the import writes (a grid, nodeGroup, unitGroup, node-level, reserve or CO2 group)
+    has the name of *unit_group*'s storage group."""
+    taken = ({gn.grid for gn in data.grid_nodes} | {ng.name for ng in data.node_groups}
+             | {ug.name for ug in data.unit_groups} | {_node_group_name(gn.node) for gn in data.grid_nodes}
+             | {f"reserve_{gn.node}" for gn in data.grid_nodes} | {"co2_price"})
+    return unit_group_storage_name(unit_group) in taken
+
+
+def _write_unit_group_storage(
+    db: DatabaseMapping,
+    unit_group: str,
+    storage_nodes: list[str],
+    max_mwh: float | None,
+    min_mwh: float | None,
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+) -> None:
+    """The group :func:`unit_group_storage_name` over *storage_nodes* with the MWh investment limits."""
+    name = unit_group_storage_name(unit_group)
+    _add_entity(db, "group", name, alt_name, counters, entities_added, entity_alts_added)
+    for node in storage_nodes:
+        _add_relationship(db, "group__node", (name, node), alt_name, counters,
+                          entities_added, entity_alts_added)
+    write_group_invest_limits(db, name, max_mwh, min_mwh, alt_name, counters)
+
+
+def write_group_invest_limits(
+    db: DatabaseMapping,
+    group: str,
+    max_invest: float | None,
+    min_invest: float | None,
+    alt_name: str,
+    counters: _Counters,
+    *,
+    scenario: bool = False,
+) -> None:
+    """A FlexTool 2 unitGroup's investment limits on *group*: ``invest_method invest_total`` with
+    ``invest_max_total`` (FT2: 0 or empty is no limit, ``inf`` in FlexTool 4, which needs the maximum of the
+    method) and ``invest_min_total``.  Nothing without a limit, unless *scenario*: a sensitivity writes all three,
+    so a 0 there replaces the base limit."""
+    if not scenario and not (_positive(max_invest) or _positive(min_invest)):
+        return
+    _add_param(db, "group", (group,), "invest_method", "invest_total", alt_name, counters)
+    _add_param(db, "group", (group,), "invest_max_total",
+               max_invest if _positive(max_invest) else float("inf"), alt_name, counters)
+    if scenario or _positive(min_invest):
+        _add_param(db, "group", (group,), "invest_min_total",
+                   min_invest if _positive(min_invest) else 0.0, alt_name, counters)
+
+
 def _write_groups(
     data: OldFlexToolData,
     db: DatabaseMapping,
@@ -317,47 +375,56 @@ def _write_groups(
         _add_entity(db, "group", ug.name, alt_name, counters,
                      entities_added, entity_alts_added)
 
-        has_invest_limits = (
-            (ug.max_invest_mw is not None and ug.max_invest_mw > 0)
-            or (ug.min_invest_mw is not None and ug.min_invest_mw > 0)
-        )
-        if has_invest_limits:
-            _add_param(db, "group", (ug.name,), "invest_method", "invest_total",
-                       alt_name, counters)
-        _add_param_if_set(db, "group", (ug.name,), "invest_max_total",
-                          ug.max_invest_mw, alt_name, counters)
-        _add_param_if_set(db, "group", (ug.name,), "invest_min_total",
-                          ug.min_invest_mw, alt_name, counters)
+        # FT2 maximum_MW_unitGroup / minimum_MW_unitGroup: sum of v_invest of the members, a storage unit once
+        # (its discharger; the charger invests the same through <unit>_charger_link).
+        write_group_invest_limits(db, ug.name, ug.max_invest_mw, ug.min_invest_mw, alt_name, counters)
 
         _add_param(db, "group", (ug.name,), "flow_aggregator", "yes",
                    alt_name, counters)
 
         # Link units to this group
+        storage_nodes: list[str] = []
         for unit in ug_units.get(ug.name, []):
             if unit.output_node is None:
                 continue
+            unit_name = _get_unit_name(unit)
             if _needs_charger_discharger(unit, data):
                 # Storage units are represented as charger + discharger
-                unit_name = _get_unit_name(unit)
                 charger = f"{unit_name}_charger"
                 discharger = f"{unit_name}_discharger"
-                _add_relationship(db, "group__unit", (ug.name, charger),
-                                  alt_name, counters, entities_added, entity_alts_added)
-                _add_relationship(db, "group__unit__node",
-                                  (ug.name, charger, unit.output_node),
-                                  alt_name, counters, entities_added, entity_alts_added)
                 _add_relationship(db, "group__unit", (ug.name, discharger),
                                   alt_name, counters, entities_added, entity_alts_added)
-                _add_relationship(db, "group__unit__node",
-                                  (ug.name, discharger, unit.output_node),
-                                  alt_name, counters, entities_added, entity_alts_added)
+                for part in (charger, discharger):
+                    _add_relationship(db, "group__unit__node",
+                                      (ug.name, part, unit.output_node),
+                                      alt_name, counters, entities_added, entity_alts_added)
+                storage_nodes.append(f"{unit_name}_storage")
             else:
-                unit_name = _get_unit_name(unit)
                 _add_relationship(db, "group__unit", (ug.name, unit_name),
                                   alt_name, counters, entities_added, entity_alts_added)
                 _add_relationship(db, "group__unit__node",
                                   (ug.name, unit_name, unit.output_node),
                                   alt_name, counters, entities_added, entity_alts_added)
+
+        # FT2 maximum_MWh_unitGroup / minimum_MWh_unitGroup: sum of v_investStorage of the members.  A FlexTool
+        # group has one investment limit for its units and storages alike, so the MWh limits get a group of
+        # their own over the storage nodes (a sensitivity may set them later).
+        has_mwh = _positive(ug.max_invest_mwh) or _positive(ug.min_invest_mwh)
+        if storage_nodes and unit_group_storage_clashes(data, ug.name):
+            if has_mwh:
+                counters.unmapped.append(UnmappedItem(
+                    "unitGroup", "max invest MWh / min invest MWh", [ug.name],
+                    f"FlexTool 4 gives these to a group '{unit_group_storage_name(ug.name)}' of the unit group's "
+                    "storages, but the workbook already has a group of that name, so they were not carried over. "
+                    "Rename that group and import again, or set them on a group of the storages by hand."))
+        elif storage_nodes:
+            _write_unit_group_storage(db, ug.name, storage_nodes, ug.max_invest_mwh, ug.min_invest_mwh,
+                                      alt_name, counters, entities_added, entity_alts_added)
+        elif has_mwh:
+            counters.unmapped.append(UnmappedItem(
+                "unitGroup", "max invest MWh / min invest MWh", [ug.name],
+                "the unit group has no storage unit (a unit type with 'eff charge'), so FlexTool 4 has no "
+                "storage investment for the limit to apply to."))
 
     logger.info("Wrote %d unit groups.", len(data.unit_groups))
 

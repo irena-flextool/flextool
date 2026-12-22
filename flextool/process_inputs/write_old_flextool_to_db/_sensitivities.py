@@ -19,6 +19,7 @@ from flextool.process_inputs.write_old_flextool_to_db._report import (
     _Counters,
 )
 from flextool.process_inputs.write_old_flextool_to_db._helpers import (
+    _add_item,
     _add_param,
     _find_inflow_profile,
     _ft2_capacity,
@@ -33,6 +34,7 @@ from flextool.process_inputs.write_old_flextool_to_db._helpers import (
     _norm_key,
     _positive,
     _storage_max_invest,
+    _add_scenario,
     logger,
 )
 from flextool.process_inputs.write_old_flextool_to_db._units import (
@@ -40,6 +42,7 @@ from flextool.process_inputs.write_old_flextool_to_db._units import (
     _online_in_invest_note,
     _write_charge_limit,
     _write_online_params,
+    _write_ramps,
 )
 from flextool.process_inputs.write_old_flextool_to_db._unmapped import (
     _UNMAPPED,
@@ -49,6 +52,9 @@ from flextool.process_inputs.write_old_flextool_to_db._unmapped import (
 from flextool.process_inputs.write_old_flextool_to_db._network import (
     _constraint_groups,
     _node_group_name,
+    unit_group_storage_clashes,
+    unit_group_storage_name,
+    write_group_invest_limits,
 )
 from flextool.process_inputs.write_old_flextool_to_db._version import (
     _require_import_version,
@@ -189,6 +195,7 @@ def _apply_master_override(
         pass  # with the units' online parameters, in _apply_online_overrides
 
     elif "use ramps" in param or "use_ramps" in ov.param_name.lower():
+        # The base writes the ramps only with use_ramps on: switched on here, the limits come with the method.
         enabled = float(value) == 1 if isinstance(value, (int, float)) else False
         for unit in data.units:
             if unit.output_node is None:
@@ -196,16 +203,22 @@ def _apply_master_override(
             ut = _get_unit_type(data, unit)
             ramp_up = ut.params.get("ramp up (p.u. per min)") if ut else None
             ramp_down = ut.params.get("ramp down (p.u. per min)") if ut else None
-            if (ramp_up and ramp_up > 0) or (ramp_down and ramp_down > 0):
-                unit_name = _get_unit_name(unit)
-                rel = (unit_name, unit.output_node)
-                if _entity_exists(existing_entities, "unit__outputNode", rel):
-                    if enabled:
-                        _add_param(db, "unit__outputNode", rel,
-                                   "ramp_method", "ramp_limit", alt_name, counters)
-                    else:
-                        _add_param(db, "unit__outputNode", rel,
-                                   "ramp_method", "none", alt_name, counters)
+            if not (_positive(ramp_up) or _positive(ramp_down)):
+                continue
+            unit_name = _get_unit_name(unit)
+            if _needs_charger_discharger(unit, data):
+                arcs = [(f"{unit_name}_charger", f"{unit_name}_storage"),
+                        (f"{unit_name}_discharger", unit.output_node)]
+            else:
+                arcs = [(unit_name, unit.output_node)]
+            for rel in arcs:
+                if not _entity_exists(existing_entities, "unit__outputNode", rel):
+                    continue
+                if enabled:
+                    _write_ramps(db, data, unit, rel, alt_name, counters)
+                else:
+                    _add_param(db, "unit__outputNode", rel,
+                               "ramp_method", "none", alt_name, counters)
 
     elif "use non synchronous" in param or "use_non_synchronous" in ov.param_name.lower():
         enabled = float(value) == 1 if isinstance(value, (int, float)) else False
@@ -547,14 +560,25 @@ def _apply_fuel_override(
                              ov.entity_ids.get("fuel"))
 
 
+def _unit_group_limit(ov: SensitivityOverride) -> tuple[bool, bool] | None:
+    """(MWh, maximum) of a unitGroup ``max/min invest MW(h)`` override, else ``None``."""
+    param_lower = ov.param_name.lower()
+    if "invest" not in param_lower or not ("max" in param_lower or "min" in param_lower):
+        return None
+    return "mwh" in param_lower, "max" in param_lower
+
+
 def _apply_unit_group_override(
     ov: SensitivityOverride,
+    data: OldFlexToolData,
     db: DatabaseMapping,
     alt_name: str,
     counters: _Counters,
     existing_entities: set[tuple[str, tuple[str, ...]]],
+    scenario_overrides: list[SensitivityOverride],
 ) -> None:
-    """Apply a unitGroup-section sensitivity override."""
+    """Apply a unitGroup-section sensitivity override: the scenario's MW (or MWh) limits of the group, the
+    base's where the scenario has no override, written once with the first override of the pair."""
     group_name = ov.entity_ids.get("unitGroup")
     if not group_name:
         logger.warning("unitGroup override missing 'unitGroup' identifier; skipping.")
@@ -564,20 +588,35 @@ def _apply_unit_group_override(
         logger.warning("Group '%s' not found in DB; skipping unitGroup override.", group_name)
         return
 
-    param_lower = ov.param_name.lower()
-    value = ov.value
-
-    if "max invest" in param_lower:
-        _add_param(db, "group", (group_name,), "invest_max_total", value, alt_name, counters)
-        if isinstance(value, (int, float)) and float(value) > 0:
-            _add_param(db, "group", (group_name,), "invest_method", "invest_total",
-                       alt_name, counters)
-    elif "min invest" in param_lower:
-        _add_param(db, "group", (group_name,), "invest_min_total", value, alt_name, counters)
-    else:
-        _unknown_sensitivity(counters, alt_name, "unitGroup", ov.param_name,
-                             ov.entity_ids.get("unitGroup"))
-
+    kind = _unit_group_limit(ov)
+    if kind is None:
+        _unknown_sensitivity(counters, alt_name, "unitGroup", ov.param_name, group_name)
+        return
+    mwh = kind[0]
+    target = unit_group_storage_name(group_name) if mwh else group_name
+    if mwh and unit_group_storage_clashes(data, group_name):
+        _unknown_sensitivity(counters, alt_name, "unitGroup", ov.param_name, group_name)
+        return
+    if not _entity_exists(existing_entities, "group", (target,)):
+        counters.unmapped.append(UnmappedItem(
+            "Sensitivity definitions / unitGroup", ov.param_name, [f"{group_name} [{alt_name}]"],
+            "the unit group has no storage unit (a unit type with 'eff charge'), so FlexTool 4 has no storage "
+            "investment for the limit to apply to."))
+        return
+    pair = [o for o in scenario_overrides
+            if o.section == "unitGroup" and o.entity_ids.get("unitGroup") == group_name
+            and (_unit_group_limit(o) or (None,))[0] == mwh]
+    if pair[0] is not ov:
+        return
+    base = next((ug for ug in data.unit_groups if ug.name == group_name), None)
+    limits = {True: None, False: None}
+    if base is not None:
+        limits = ({True: base.max_invest_mwh, False: base.min_invest_mwh} if mwh
+                  else {True: base.max_invest_mw, False: base.min_invest_mw})
+    for other in pair:
+        limits[_unit_group_limit(other)[1]] = (
+            float(other.value) if isinstance(other.value, (int, float)) else None)
+    write_group_invest_limits(db, target, limits[True], limits[False], alt_name, counters, scenario=True)
 
 
 def _units_override_kind(param_lower: str) -> str | None:
@@ -1008,34 +1047,17 @@ def write_sensitivities_to_db(
         existing_entities = _build_existing_entity_set(db)
 
         # Ensure base alternative exists
-        try:
-            db.add_alternative(name=base_alternative)
-        except SpineDBAPIError:
-            pass
+        _add_item(db, "alternative", counters, name=base_alternative)
 
         # Create a "base" scenario with just the base alternative
-        try:
-            db.add_scenario_item(name="base")
-        except SpineDBAPIError:
-            pass
-        try:
-            db.add_scenario_alternative_item(
-                scenario_name="base",
-                alternative_name=base_alternative,
-                rank=1,
-            )
-        except SpineDBAPIError:
-            pass
+        _add_scenario(db, "base", [base_alternative], counters)
 
         for scenario_name, overrides in sensitivities.items():
             logger.info("Processing sensitivity scenario: '%s' (%d overrides)",
                         scenario_name, len(overrides))
 
             # 1. Create alternative for this scenario
-            try:
-                db.add_alternative(name=scenario_name)
-            except SpineDBAPIError:
-                pass
+            _add_item(db, "alternative", counters, name=scenario_name)
 
             # 2. Compute effective master params (base + all master overrides)
             effective_master = _get_effective_master_params(data, overrides)
@@ -1073,7 +1095,7 @@ def write_sensitivities_to_db(
                     )
                 elif ov.section == "unitGroup":
                     _apply_unit_group_override(
-                        ov, db, scenario_name, counters, existing_entities,
+                        ov, data, db, scenario_name, counters, existing_entities, overrides,
                     )
                 elif ov.section == "units":
                     _apply_units_override(
@@ -1100,26 +1122,7 @@ def write_sensitivities_to_db(
                 )
 
             # 6. Create scenario with base + sensitivity alternatives
-            try:
-                db.add_scenario_item(name=scenario_name)
-            except SpineDBAPIError:
-                pass
-            try:
-                db.add_scenario_alternative_item(
-                    scenario_name=scenario_name,
-                    alternative_name=base_alternative,
-                    rank=1,
-                )
-            except SpineDBAPIError:
-                pass
-            try:
-                db.add_scenario_alternative_item(
-                    scenario_name=scenario_name,
-                    alternative_name=scenario_name,
-                    rank=2,
-                )
-            except SpineDBAPIError:
-                pass
+            _add_scenario(db, scenario_name, [base_alternative, scenario_name], counters)
 
             logger.info("Created scenario '%s' with alternatives: [%s, %s]",
                         scenario_name, base_alternative, scenario_name)

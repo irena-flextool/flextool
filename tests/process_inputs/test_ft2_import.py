@@ -1559,3 +1559,132 @@ def test_formula_scan_skips_a_workbook_excel_calculated(tmp_path: Path) -> None:
         target.writestr("xl/calcChain.xml", '<calcChain xmlns="http://schemas.openxmlformats.org/'
                         'spreadsheetml/2006/main"><c r="B2" i="1"/></calcChain>')
     assert uncached_formulas(str(calculated), ["gridNode"]) == []
+
+
+def _battery_in_unit_group(sheets: dict[str, list[list]], **limits: float) -> None:
+    """The battery (10 MW existing, invested storage 20 MWh) in unitGroup ``BatGroup`` with *limits*
+    (``unitGroup`` sheet columns), its own max invest 50 MW / 100 MWh."""
+    col = UNITS_HEADER.index
+    battery = next(row for row in sheets["units"] if row[col("unit type")] == "battery")
+    battery[col("unitGroup")] = "BatGroup"
+    battery[col("max invest (MW)")] = 50
+    header = sheets["unitGroup"][0]
+    row = ["BatGroup"] + [None] * (len(header) - 1)
+    for key, value in limits.items():
+        row[header.index(key)] = value
+    sheets["unitGroup"].append(row)
+
+
+@pytest.mark.solver
+def test_unit_group_counts_a_storage_unit_once(
+    test_solver_config_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FT2 maximum_MW_unitGroup / minimum_MW_unitGroup sum v_invest of the group's units, a storage unit once;
+    maximum_MWh_unitGroup / minimum_MWh_unitGroup sum its v_investStorage.  BatGroup: max = min = 10 MW, max =
+    min = 30 MWh, so the battery invests exactly 10 MW (charger and discharger alike, FT2's one v_invest) and
+    30 MWh (hand values).  Before: charger and discharger were both members, 5 MW each; the MWh limits were
+    dropped, unreported."""
+    import polars as pl
+
+    sheets = ft2_sheets()
+    _battery_in_unit_group(sheets, **{"max invest MW": 10, "min invest MW": 10,
+                                      "max invest MWh": 30, "min invest MWh": 30})
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    report = import_old_flextool_xlsm(str(xlsm), url, strict=True)
+    assert not report.failed
+    with open_database_mapping(url) as db:
+        members = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__unit")}
+        nodes = {tuple(e["entity_byname"]) for e in db.get_items("entity", entity_class_name="group__node")}
+    assert members == {("BatGroup", "battery_nodeA_discharger")}
+    # group__node of the storage's node counts the storage in the group's investment (docs: groups.md)
+    assert ("BatGroup_storage", "battery_nodeA_storage") in nodes
+    assert _values(url, "group", "invest_max_total") == {
+        (("BatGroup",), "base"): 10.0, (("BatGroup_storage",), "base"): 30.0}
+    assert _values(url, "group", "invest_min_total") == {
+        (("BatGroup",), "base"): 10.0, (("BatGroup_storage",), "base"): 30.0}
+
+    work = tmp_path / "run"
+    work.mkdir()
+    raw = _solve(url, test_solver_config_dir, work, monkeypatch)
+    invest = pl.read_parquet(raw / "v_invest__invest.parquet")
+    # v_invest is per unitsize: the existing 10 MW of each unit, 20 MWh of the storage.
+    assert invest["battery_nodeA_discharger"][0] * 10 == pytest.approx(10.0, abs=1e-6)
+    assert invest["battery_nodeA_charger"][0] * 10 == pytest.approx(10.0, abs=1e-6)
+    assert invest["battery_nodeA_storage"][0] * 20 == pytest.approx(30.0, abs=1e-6)
+
+
+def test_unit_group_min_only_and_without_storage(tmp_path: Path) -> None:
+    """A unitGroup with only a minimum: FT2 has no maximum, FlexTool 4's invest_total needs one, so inf.  A
+    sensitivity replaces the MWh pair (max 0 = no limit in FT2: inf; min 15).  The MWh limits of a group without
+    a storage unit are reported."""
+    sheets = ft2_sheets()
+    _battery_in_unit_group(sheets, **{"min invest MW": 10, "max invest MWh": 30})
+    col = UNITS_HEADER.index
+    coal = next(row for row in sheets["units"] if row[col("unit type")] == "coal")
+    coal[col("unitGroup")] = "CoalGroup"
+    sheets["unitGroup"].append(["CoalGroup", None, None, 40, None, None])
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    master = write_workbook(tmp_path / "flexTool.xlsx", {"Sensitivity definitions": [
+        ["Scenario definitions unitGroup:", "Sheet", "unitGroup", "max invest MWh", "min invest MWh"],
+        ["MoreStorage", "unitGroup", "BatGroup", 0, 15], []]})
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    report = import_old_flextool_xlsm(str(xlsm), url, master=str(master), strict=True)
+    assert not report.failed
+    maximum = _values(url, "group", "invest_max_total")
+    minimum = _values(url, "group", "invest_min_total")
+    assert maximum[(("BatGroup",), "base")] == float("inf")
+    assert minimum[(("BatGroup",), "base")] == 10.0
+    assert maximum[(("BatGroup_storage",), "base")] == 30.0
+    assert (("BatGroup_storage",), "base") not in minimum
+    assert maximum[(("BatGroup_storage",), "MoreStorage")] == float("inf")
+    assert minimum[(("BatGroup_storage",), "MoreStorage")] == 15.0
+    assert (("BatGroup",), "MoreStorage") not in maximum
+    assert any(u.sheet == "unitGroup" and u.entities == ["CoalGroup"] for u in report.unmapped)
+
+
+def test_storage_unit_with_only_a_ramp_down_limit(tmp_path: Path) -> None:
+    """FT2 unit_rampDown is its own set: a storage unit type with only 'ramp down' 0.5 is ramp limited.  Both arcs
+    get ramp_method ramp_limit and the down speed, no up speed (before: no method, the limit did nothing)."""
+    sheets = ft2_sheets()
+    for row in sheets["master"]:
+        if row[0] == "use_ramps":
+            row[1] = 1
+    battery = next(row for row in sheets["unit_type"] if row[0] == "battery")
+    battery[UNIT_TYPE_HEADER.index("ramp down (p.u. per min)")] = 0.5
+    xlsm = write_workbook(tmp_path / "model.xlsx", sheets)
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    assert not import_old_flextool_xlsm(str(xlsm), url, strict=True).failed
+    arcs = [("battery_nodeA_charger", "battery_nodeA_storage"), ("battery_nodeA_discharger", "nodeA")]
+    method = _values(url, "unit__outputNode", "ramp_method")
+    down = _values(url, "unit__outputNode", "ramp_speed_down")
+    up = _values(url, "unit__outputNode", "ramp_speed_up")
+    for arc in arcs:
+        assert method[(arc, "base")] == "ramp_limit"
+        assert down[(arc, "base")] == 0.5
+        assert (arc, "base") not in up
+
+
+def test_refused_alternative_is_in_the_report(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An alternative the database refuses is a failed write in the report (the import then exits 1), not a
+    silent pass; an alternative and scenario already there (a second import with --no-purge) are used."""
+    from spinedb_api import DatabaseMapping, SpineDBAPIError
+
+    xlsm = write_workbook(tmp_path / "model.xlsx", ft2_sheets())
+    master = write_master_workbook(tmp_path / "flexTool.xlsx")
+    url = f"sqlite:///{tmp_path / 'model.sqlite'}"
+    assert not import_old_flextool_xlsm(str(xlsm), url, master=str(master), migrate=False).failed
+    again = import_old_flextool_xlsm(str(xlsm), url, master=str(master), purge=False, migrate=False)
+    assert not any(line.startswith(("alternative", "scenario")) for line in again.failed)
+
+    original = DatabaseMapping.add_alternative
+
+    def refuse_margin(self, **kwargs):
+        if kwargs.get("name") == "Margin":
+            raise SpineDBAPIError("refused for the test")
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(DatabaseMapping, "add_alternative", refuse_margin, raising=False)
+    fresh = f"sqlite:///{tmp_path / 'fresh.sqlite'}"
+    report = import_old_flextool_xlsm(str(xlsm), fresh, master=str(master), migrate=False)
+    assert "alternative Margin: refused for the test" in report.failed

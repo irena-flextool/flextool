@@ -36,6 +36,7 @@ from flextool.process_inputs.write_old_flextool_to_db._helpers import (
     _has_eff_charge,
     _make_time_map,
     _needs_charger_discharger,
+    _positive,
     _storage_max_invest,
     _unit_flag,
     logger,
@@ -280,6 +281,21 @@ def _write_storage_start_end(
                alt_name, counters)
 
 
+def _write_ramps(db: DatabaseMapping, data: OldFlexToolData, unit: UnitInstance, arc: tuple[str, str],
+                 alt_name: str, counters: _Counters) -> None:
+    """The unit type's ramp limits on the ``unit__outputNode`` *arc*: ``ramp_method ramp_limit`` when either
+    limit is above 0 (FT2 ``unit_rampUp`` / ``unit_rampDown`` are separate), and each limit above 0."""
+    ramp_up = _get_unit_type_param(data, unit, "ramp up (p.u. per min)")
+    ramp_down = _get_unit_type_param(data, unit, "ramp down (p.u. per min)")
+    if not (_positive(ramp_up) or _positive(ramp_down)):
+        return
+    _add_param(db, "unit__outputNode", arc, "ramp_method", "ramp_limit", alt_name, counters)
+    if _positive(ramp_up):
+        _add_param(db, "unit__outputNode", arc, "ramp_speed_up", ramp_up, alt_name, counters)
+    if _positive(ramp_down):
+        _add_param(db, "unit__outputNode", arc, "ramp_speed_down", ramp_down, alt_name, counters)
+
+
 def _write_charge_limit(db: DatabaseMapping, charger: str, storage_node: str, eff_charge: Any, alt_name: str,
                         counters: _Counters, *, sensitivity: bool = False) -> None:
     """FT2 limits the grid-side charge to the unit capacity (``flexModel.mod`` 639-645, ``v_charge <= capacity``); a
@@ -402,19 +418,7 @@ def _write_storage_units(
 
         # Charger ramps
         if use_ramps:
-            ramp_up = _get_unit_type_param(data, unit, "ramp up (p.u. per min)")
-            ramp_down = _get_unit_type_param(data, unit, "ramp down (p.u. per min)")
-            if ramp_up is not None and ramp_up > 0:
-                _add_param(db, "unit__outputNode",
-                           (charger_name, storage_node),
-                           "ramp_method", "ramp_limit", alt_name, counters)
-                _add_param(db, "unit__outputNode",
-                           (charger_name, storage_node),
-                           "ramp_speed_up", ramp_up, alt_name, counters)
-            if ramp_down is not None and ramp_down > 0:
-                _add_param(db, "unit__outputNode",
-                           (charger_name, storage_node),
-                           "ramp_speed_down", ramp_down, alt_name, counters)
+            _write_ramps(db, data, unit, (charger_name, storage_node), alt_name, counters)
 
         # Charger inertia on inputNode (the grid side); an input always counts as demand in the non-synchronous
         # limit, so only the discharger gets is_non_synchronous.
@@ -463,19 +467,7 @@ def _write_storage_units(
 
         # Discharger ramps
         if use_ramps:
-            ramp_up = _get_unit_type_param(data, unit, "ramp up (p.u. per min)")
-            ramp_down = _get_unit_type_param(data, unit, "ramp down (p.u. per min)")
-            if ramp_up is not None and ramp_up > 0:
-                _add_param(db, "unit__outputNode",
-                           (discharger_name, output_node),
-                           "ramp_method", "ramp_limit", alt_name, counters)
-                _add_param(db, "unit__outputNode",
-                           (discharger_name, output_node),
-                           "ramp_speed_up", ramp_up, alt_name, counters)
-            if ramp_down is not None and ramp_down > 0:
-                _add_param(db, "unit__outputNode",
-                           (discharger_name, output_node),
-                           "ramp_speed_down", ramp_down, alt_name, counters)
+            _write_ramps(db, data, unit, (discharger_name, output_node), alt_name, counters)
 
         # ── Investment params ──────────────────────────────────────
         inv_cost_kw = _get_unit_type_param(data, unit, "inv.cost/kw")
@@ -711,18 +703,7 @@ def _write_units(
 
         # Ramp parameters
         if use_ramps:
-            ramp_up = _get_unit_type_param(data, unit, "ramp up (p.u. per min)")
-            ramp_down = _get_unit_type_param(data, unit, "ramp down (p.u. per min)")
-            if (ramp_up is not None and ramp_up > 0) or (ramp_down is not None and ramp_down > 0):
-                _add_param(db, "unit__outputNode",
-                           (unit_name, unit.output_node),
-                           "ramp_method", "ramp_limit", alt_name, counters)
-                _add_param_if_set(db, "unit__outputNode",
-                                  (unit_name, unit.output_node),
-                                  "ramp_speed_up", ramp_up, alt_name, counters)
-                _add_param_if_set(db, "unit__outputNode",
-                                  (unit_name, unit.output_node),
-                                  "ramp_speed_down", ramp_down, alt_name, counters)
+            _write_ramps(db, data, unit, (unit_name, unit.output_node), alt_name, counters)
 
     logger.info("Wrote %d units.", len(data.units))
 

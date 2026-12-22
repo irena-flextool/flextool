@@ -41,6 +41,31 @@ def _refused(counters: _Counters, what: str, exc: SpineDBAPIError) -> None:
     counters.failed.append(message)
 
 
+def _add_item(
+    db: DatabaseMapping,
+    item_type: str,
+    counters: _Counters,
+    lookup: dict[str, Any] | None = None,
+    **fields: Any,
+) -> None:
+    """Add an ``alternative``, ``scenario`` or ``scenario_alternative`` item with *fields*.  One the database has
+    already (found by *lookup*, else by *fields*) is used; any other refusal is listed (:func:`_refused`)."""
+    try:
+        getattr(db, f"add_{item_type}")(**fields)
+    except SpineDBAPIError as exc:
+        if not db.get_item(item_type, **(lookup if lookup is not None else fields)):
+            _refused(counters, f"{item_type} {', '.join(str(v) for v in fields.values())}", exc)
+
+
+def _add_scenario(db: DatabaseMapping, name: str, alternatives: list[str], counters: _Counters) -> None:
+    """Add the scenario *name* with *alternatives* in rank order 1, 2, ... (:func:`_add_item`)."""
+    _add_item(db, "scenario", counters, name=name)
+    for rank, alternative in enumerate(alternatives, start=1):
+        _add_item(db, "scenario_alternative", counters,
+                  lookup={"scenario_name": name, "alternative_name": alternative},
+                  scenario_name=name, alternative_name=alternative, rank=rank)
+
+
 def _add_entity_and_activity(
     db: DatabaseMapping,
     class_name: str,

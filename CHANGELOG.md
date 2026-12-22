@@ -248,6 +248,18 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   the storage, not its internal node or connection.  A two-level (period x time) profile above 1.5 gets the
   "entered as percent" warning (W-0307).  W-0004 (user constraint without variables in a solve) no longer names
   the constraints that have no coefficient in the scenario.
+- `flextool-read-matpower`: a branch with `rateA` 0 (unlimited in MATPOWER) gets a capacity no flow can reach
+  (before: 0 MW, the line carried nothing); parallel branches get their own names (`line_1_2`, `line_1_2_2`; before,
+  the import failed); a transformer's tap ratio scales its reactance as in MATPOWER's DC model, and a phase shift,
+  which FlexTool cannot represent, gets a warning; a piecewise-linear generator cost becomes its average slope
+  (before: free) and `Pmin` a lower limit on the generator's output.  The database is built next to the target and
+  replaces it only when the import succeeds; a frozen target is refused.
+- FlexTool 2 import: a unitGroup's MW investment limits count a storage unit once (before, its charger and
+  discharger each counted, so the storage got half the limit), its MWh limits are imported on a group
+  `<unitGroup>_storage` of the storages (before: dropped without a report line), and a limit with only a minimum
+  gets an unlimited maximum.  A storage unit type with only a ramp-down limit is ramp limited, and a `use_ramps`
+  sensitivity switches the ramps of storage units too.  An alternative or scenario the database refuses is in the
+  failure report (before: skipped silently).
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
