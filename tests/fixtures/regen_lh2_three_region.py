@@ -84,7 +84,6 @@ from build_lh2_three_region import (  # noqa: E402
 from _augment_added import (  # noqa: E402
     ADDED_ALTERNATIVES as AUGMENT_ALTERNATIVES,
     ADDED_ENTITIES as AUGMENT_ENTITIES,
-    ADDED_SCENARIOS as AUGMENT_SCENARIOS,
 )
 
 
@@ -1050,16 +1049,18 @@ def _build_sqlite(
     # Step 2: drop what was added to tests.json after the LH2 fixtures were
     # built (the alternatives above and what the _augment_*.py scripts add,
     # see _augment_added.py), so the build reproduces the committed JSONs.
+    # Every tests.json scenario goes too: step 4 prunes the topology, solves
+    # and timelines they run on, so none of them could run here (their input
+    # checks fail: no timestep_duration, or keys of periods this database
+    # does not have).  Only the LH2 scenarios of step 3 remain.
     url = f"sqlite:///{db_path.resolve()}"
     with open_database_mapping(url) as db:
         for name in BASELINE_ALTERNATIVES_NOT_CARRIED + AUGMENT_ALTERNATIVES:
             alt = db.get_item("alternative", name=name)
             if alt:
                 db.remove_item("alternative", alt["id"])
-        for name in AUGMENT_SCENARIOS:
-            scenario = db.get_item("scenario", name=name)
-            if scenario:
-                db.remove_item("scenario", scenario["id"])
+        for scenario in db.find_scenarios():
+            db.remove_item("scenario", scenario["id"])
         # Multi-dimensional entities first: removing a 0-d entity removes
         # the entities built on it as well.
         for class_name, byname in sorted(AUGMENT_ENTITIES, key=lambda e: -len(e[1])):

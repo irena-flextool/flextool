@@ -250,6 +250,8 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   the constraints that have no coefficient in the scenario.
 
 ### Improvements
+- The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
+  solve does: no fee in that period (the side keeps its sense), so a fee can start in a later period.
 - Reading the input database before a run is faster on models with long time series (on a model with 200
   hourly series of a year, a quarter to a third of the time it took): each parameter is read once for every
   table that uses it, each value is decoded once, and the tables are built column by column.  A stored value

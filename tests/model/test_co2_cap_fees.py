@@ -355,6 +355,44 @@ def test_fee_zero_warns(tmp_path, coded_log):
     assert log.count("[W-0656]") == 1 and "co2g" in log
 
 
+def _per_period(shape: str, period: str) -> list:
+    """Fee 20 under one period key: a period map, or a one-tier ladder period -> tier -> price."""
+    if shape == "period":
+        return pack(pmap([(period, 20.0)], index_name="period"), "map")
+    tier = {"type": "map", "index_type": "str", "data": [["price", 20.0]]}
+    return pack({"index_type": "str", "index_name": "period", "data": [
+        [period, {"type": "map", "index_type": "str", "index_name": "tier", "data": [["1", tier]]}]]}, "map")
+
+
+@pytest.mark.parametrize("shape", ["period", "ladder"])
+def test_per_period_fee_without_the_solve_period_has_no_fee_there(tmp_path, shape):
+    """A per-period fee (map or ladder) keyed only by p0 (a period of ``model.periods_available``, not of the solve)
+    gives p1 no value: no fee there, the cap stays hard (compliance_fees.md, "Not set ... no fee").  The LP is the
+    one without a fee, no ``vq_co2_max_period`` column, and the cost the hard cap's 100 (case 1)."""
+    from tests.model.test_user_constraint_fees import _lp
+
+    def spec(caps):
+        s = _spec(caps=caps)
+        s["parameter_values"].append(["model", "flextool", "periods_available", array(["p0", "p1"]), "init"])
+        return s
+
+    hard = _run(spec([PERIOD_CAP]), tmp_path / "hard")
+    gap = _run(spec([PERIOD_CAP, ("fee_above_co2_max_period", _per_period(shape, "p0"))]), tmp_path / "gap")
+    assert _costs(gap) == pytest.approx([100.0], rel=1e-9)
+    lp = _lp(gap[0].flex_data)
+    assert not any(c.startswith("vq_co2_max_period[") for c in lp["cols"])
+    assert lp == _lp(hard[0].flex_data)
+
+
+@pytest.mark.parametrize("shape", ["period", "ladder"])
+def test_per_period_fee_with_a_mistyped_period_is_an_error(tmp_path, shape):
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
+    fee = _per_period(shape, "q1")
+    with pytest.raises(FlexToolConfigError, match="map key 'q1' is not a period. Did you mean 'p1'"):
+        _run(_spec(caps=[PERIOD_CAP, ("fee_above_co2_max_period", fee)]), tmp_path)
+
+
 
 # ---------------------------------------------------------------------------
 # 7. A zero total cap

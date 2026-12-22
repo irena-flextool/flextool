@@ -1,7 +1,8 @@
 """The input checks of #104 / #213 / #170, items 46 / 65 and audit bug 8 raise nothing on the shipped data.
 
 Every scenario of ``tests/fixtures/tests.json``, of ``h2_trade_parity.json`` (representative periods), of
-``stoch_two_period.json`` and ``stochastics.json`` (stochastic branch periods) and of each canonical JSON
+``stoch_two_period.json`` and ``stochastics.json`` (stochastic branch periods), of the three
+``lh2_three_region*.json`` (a tests.json schema with its own topology, periods y2030 / y2040) and of each canonical JSON
 (``flextool/schemas/canonical_databases``) is read as ``input_derivation.run`` reads it (the profile alternatives from the whole database, then the scenario
 filter) and goes through ``validate_profile_links``, ``validate_basic_sanity``,
 ``validate_zero_conversion_coeff``, ``validate_period_keys`` (with the whole database's periods) and
@@ -34,7 +35,8 @@ CANONICAL = sorted(Path(str(package_data_path("schemas/canonical_databases"))).g
 # h2_trade_parity: representative periods; stoch_two_period / stochastics: stochastic branch periods.
 SOURCES = [FLEXTOOL_ROOT / "tests" / "fixtures" / name
            for name in ("tests.json", "h2_trade_parity.json", "stoch_two_period.json", "stochastics.json",
-                        "case14_dc_power_flow.json", "null_override_clears_map.json")] + CANONICAL
+                        "case14_dc_power_flow.json", "null_override_clears_map.json", "lh2_three_region.json",
+                        "lh2_three_region_rp_invest.json", "lh2_three_region_trade_invest.json")] + CANONICAL
 
 
 # The coded warnings of a scenario as ``<code> <name>: <details>`` lines (tests/_support/coded_warnings.py).
