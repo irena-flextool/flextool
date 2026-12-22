@@ -5,6 +5,7 @@ from flextool.process_outputs.write_outputs import write_outputs
 from flextool.run_record import EarlierResultsError
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 from flextool.update_flextool.db_handle import database_mapping, open_database_mapping
+from flextool.scenario_comparison.db_reader import recorded_output_subdir
 from spinedb_api.filters.tools import name_from_dict
 import logging
 import sys
@@ -113,7 +114,7 @@ def main():
                         output_location = param_value['parsed_value']
                     else:
                         raise FileNotFoundError(f"Could not find output data location directory for scenario {scenario_name} from db {output_locations_db_url}.")
-                    subdir = scenario_name
+                    subdir = recorded_output_subdir(db_map, scenario_name)
 
                 try:
                     write_outputs(

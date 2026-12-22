@@ -195,7 +195,7 @@ solver's native output and any crash dump.
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
 | `--output-location DIR` | Override output location path |
-| `--output-subdir NAME` | Subdirectory under `output_parquet/` etc. (default: scenario name) |
+| `--output-subdir NAME` | Subdirectory under `output_parquet/` etc. (default: scenario name). With an Output-info database (the second positional argument) it is recorded there as the scenario's `output_subdir`, where `write_outputs.py --output-locations-db-url` and `scenario_results.py` find the run's results. |
 | `--flextool-location PATH` | Spine Toolbox shim: directs outputs to the FlexTool repo root rather than the work directory |
 | `--work-folder DIR` | Working directory for intermediate files (default: CWD). Enables parallel scenario execution by isolating each run |
 | `--only-first-file-per-plot` | Only produce the first file for each plot (quick overview mode) |
@@ -276,7 +276,7 @@ All arguments are optional. When run from the terminal, you typically provide `-
 |---|---|
 | `--scenario-name NAME` | Scenario with raw outputs available (when re-plotting a single scenario from the terminal) |
 | `--input-db-url URL` | Input DB with scenario filter (used when `run_flextool.py` chains into this command from Toolbox) |
-| `--output-locations-db-url URL` | Output-locations DB holding paths of existing outputs (re-plotting from Toolbox) |
+| `--output-locations-db-url URL` | Output-locations DB holding paths of existing outputs (re-plotting from Toolbox): each scenario's `output_location` and result folder `output_subdir` (the scenario name when a run did not record one) |
 | `--settings-db-url URL` | Settings DB consulted for unset parameters |
 | `--read-parquet-dir DIR` | Read from existing parquet files instead of raw CSVs (faster) |
 | `--config-path PATH` | Output configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`) |

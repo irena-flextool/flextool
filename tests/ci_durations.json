@@ -899,6 +899,7 @@
  "tests/test_open_results_db.py": 2.4,
  "tests/test_output_column_metadata.py": 0.0,
  "tests/test_output_csv_names.py": 12.0,
+ "tests/test_output_info_subdir.py": 7.6,
  "tests/test_output_metadata_renderers.py": 0.1,
  "tests/test_output_work_folder_isolation.py": 215.4,
  "tests/test_parameter_group_coverage.py": 2.4,

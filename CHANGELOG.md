@@ -341,6 +341,24 @@ a parameter of your own uses stays).
   database counted: a region set in two alternatives of the scenario stopped the run ("duplicate subproblem names"),
   a value in an alternative the scenario does not use added a region, and a scenario that set a region to `none`
   kept it as a region (its nodes were not hosted in the master).
+- Two input sources with the same file name (a file in `input_sources/` and an external file added with *Add*)
+  keep their own source numbers and each runs its own file.  Before, the numbers were stored by file name: the two
+  swapped numbers at every refresh of the window (so each file's runs wrote into the other's result folders), and
+  a run of the file in `input_sources/` read the external file.  The numbers are now stored by the file's path in
+  the project; `settings.yaml` of an earlier version is read as before and saved in the new form.
+- A calibration started from the window writes the scenario's own result folder, `output_parquet/<scenario>_<source
+  number>/`, and its report under `calibration_reports/<scenario>_<source number>/`.  Before, it wrote the bare
+  `output_parquet/<scenario>/`, which the window listed as a separate result of an unknown source, and when the
+  scenario's name ended in digits (`base_2030`) as a result of a "source 2030" that does not exist.  `python -m
+  flextool.calibrate` and `python -m flextool.representative_periods.netload_iterate` take `--output-subdir`
+  (default: the scenario name).
+- A result folder named after its scenario (a run from the command line or Spine Toolbox into a project) is no
+  longer taken for another source's result when the scenario's name ends in digits: the window reads the scenario
+  from the folder's run record, so `base_2030/` of scenario `base_2030` is not scenario `base` of a source 2030.
+- A run with an Output-info database records its result folder there (`output_subdir`, which `--output-subdir`
+  sets).  `write_outputs.py --output-locations-db-url` and `scenario_results.py` with that database read the results
+  from it; before, they looked in the folder named after the scenario, so a run written with `--output-subdir` was
+  not found.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the

@@ -55,6 +55,7 @@ from spinedb_api import to_database, DateTime
 from flextool.update_flextool.db_handle import open_database_mapping
 from spinedb_api.exception import NothingToCommit
 from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
+from flextool.scenario_key import OUTPUT_SUBDIR_PARAMETER
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -1394,6 +1395,23 @@ def _run_scenario(*, args, run_options, rec, scenario_name, work_folder, output_
                 entity_class_name="scenario",
                 entity_byname=(scenario_name,),
                 parameter_definition_name="output_location",
+                alternative_name=scenario_name,
+                value=value,
+                type=type_
+            )
+
+            # The result folder under output_parquet/ (--output-subdir; the scenario name by default): the
+            # readers of this database find the run's parquets there.
+            output_db.add_or_update_parameter_definition(
+                entity_class_name="scenario",
+                name=OUTPUT_SUBDIR_PARAMETER,
+                description="Result folder of the run under output_parquet/ of its output location"
+            )
+            value, type_ = to_database(output_subdir)
+            output_db.add_or_update_parameter_value(
+                entity_class_name="scenario",
+                entity_byname=(scenario_name,),
+                parameter_definition_name=OUTPUT_SUBDIR_PARAMETER,
                 alternative_name=scenario_name,
                 value=value,
                 type=type_
