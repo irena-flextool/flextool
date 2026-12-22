@@ -221,8 +221,10 @@ flextool/                          The installed Python package
 │                                    contract (flextool_axis_contract.json).
 ├── run_options.py                 Option resolver + env-variable registry.
 ├── scenario_key.py                The identity of a result folder (<scenario>_<source
-│                                    number>, read with its run record) and of an
-│                                    input source (its project-relative path).
+│                                    number>, read with its run record), its settings
+│                                    key (<source>|<scenario>), an input source's
+│                                    identity (its project-relative path) and a run's
+│                                    Output-info record.
 └── lean_parquet.py                Tiny parquet loader used by the GUI
                                      ResultViewer.
 

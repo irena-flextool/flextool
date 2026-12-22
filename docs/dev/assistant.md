@@ -23,7 +23,8 @@ agent; and FlexTool's own chat with an AI service ("AI assistant chat" below). U
   types is fetched and the mapping closed, so no file handle stays open. The scenario view (rank order,
   `entity_alternative`) is computed in our code; spinedb-api's scenario filter is only the oracle of
   its test. Input sources and their numbers come from `gui.input_sources` / `gui.settings_io` (Tk-free), read
-  only; a spreadsheet is read through its conversion `intermediate/<stem>.sqlite`.
+  only; a spreadsheet is read through its conversion (`project_paths.intermediate_db`: `intermediate/<stem>.sqlite`,
+  `<stem>.external.sqlite` for one from outside the project).
 - **Results** (`results/`). A run folder is offered only when `run_record.results_usable` says so (architecture.md [Run record](architecture.md#run-record)); the message comes from `unusable_code`. Tables are read and aggregated wide (`flextool/lean_parquet.py`
   footer layout); only a reduced frame is unpivoted. `check_aggregation` refuses sums with no meaning (power over
   time, annual values over periods, levels, ratios). Units are worded only by `unit_wording.py`, as the default
