@@ -46,6 +46,9 @@ def main(argv: list[str] | None = None) -> int:
         except FileExistsError as exc:
             print(str(exc), file=sys.stderr)
             return 1
+        except (DataVersionError, FileLockError, MigrationBackupError, MigrationRestoreError) as exc:
+            print(f"No migrated copy of {source} was written: {exc}", file=sys.stderr)
+            return 1
         print(f"Migrated copy written to {destination} (from '{marker.label}', version {marker.version}); "
               f"{source} was not changed.")
         return 0

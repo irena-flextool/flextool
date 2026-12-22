@@ -244,7 +244,14 @@ def _upgrade_locked(
 
         # ── Step 2: FlexTool data version upgrade ──────────────────
         version_before = _read_flextool_version(db_url)
-        if version_before is not None and version_before < FLEXTOOL_DB_VERSION:
+        if version_before is None:
+            from flextool.update_flextool.data_version import DataVersionError, read_data_version_ro
+
+            try:
+                read_data_version_ro(db_path)
+            except DataVersionError as exc:
+                messages.append(f"{db_path.name}: not migrated: {exc}")
+        elif version_before < FLEXTOOL_DB_VERSION:
             if not _ensure_backup():
                 messages.append(backup_error)
                 return was_upgraded, True, messages

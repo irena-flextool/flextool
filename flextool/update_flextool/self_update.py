@@ -444,21 +444,32 @@ TOOLBOX_PROJECT = Path(".spinetoolbox/project.json")
 _PROJECT_KEPT = Path(".spinetoolbox/project_temp.json")
 
 
-def _pull_checkout(root: Path) -> bool:
+def _pull_checkout(root: Path, project_kept: bool) -> bool:
     """Bring the git checkout *root* to the newest FlexTool with ``git pull --ff-only``; ``True`` on success.
 
-    Only the Spine Toolbox project file is put back to the shipped one first (Spine Toolbox rewrites it, which would
-    stop the pull; the user's copy is kept and merged back by :func:`migrate_project`).  Other local edits to
-    tracked files stay: a pull they conflict with stops with git's message, and so does a branch that has
-    diverged (no merge commit is made)."""
+    With *project_kept* (the update runs in *root* and has a copy of its Spine Toolbox project file, merged back by
+    :func:`migrate_project`), that file is put back to the shipped one first: Spine Toolbox rewrites it, which would
+    stop the pull.  Other local edits to tracked files stay: a pull they conflict with stops with git's message,
+    and so does a branch that has diverged (no merge commit is made)."""
     project = TOOLBOX_PROJECT.as_posix()
-    changed = subprocess.run(["git", "diff", "--quiet", "--", project], cwd=root)
-    if changed.returncode == 1:
-        completed = subprocess.run(["git", "restore", "--", project], cwd=root)
-        if completed.returncode != 0:
-            print(f"Failed to put back the shipped {project}; FlexTool was not updated.", file=sys.stderr)
-            return False
-    completed = subprocess.run(["git", "pull", "--ff-only"], cwd=root)
+    try:
+        if project_kept:
+            # Staged or not: compared with the last commit.  1 = changed, 0 = as shipped, anything else = git error.
+            changed = subprocess.run(["git", "diff", "--quiet", "HEAD", "--", project], cwd=root)
+            if changed.returncode not in (0, 1):
+                print(f"git could not compare {project} in {root}; FlexTool was not updated.", file=sys.stderr)
+                return False
+            if changed.returncode == 1:
+                completed = subprocess.run(["git", "restore", "--staged", "--worktree", "--source=HEAD", "--",
+                                            project], cwd=root)
+                if completed.returncode != 0:
+                    print(f"Failed to put back the shipped {project}; FlexTool was not updated.", file=sys.stderr)
+                    return False
+        completed = subprocess.run(["git", "pull", "--ff-only"], cwd=root)
+    except FileNotFoundError:
+        print("git was not found; FlexTool was not updated. Install git, or run with --skip-git to update only the "
+              "databases and templates.", file=sys.stderr)
+        return False
     if completed.returncode != 0:
         print("Failed to get the new version (git pull --ff-only, see its message above); FlexTool was not updated. "
               "Commit or set aside the local changes git names, or run with --skip-git to update only the "
@@ -484,11 +495,13 @@ def update_flextool(skip_git) -> int:
         shutil.copy(TOOLBOX_PROJECT, _PROJECT_KEPT)
     try:
         if root is None:
-            print("FlexTool is not installed from a git checkout, so this updates only the databases and templates of "
-                  "this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update FlexTool in "
-                  "the FlexTool window).")
+            print("FlexTool does not run from an editable git checkout, so this updates only the databases and "
+                  "templates of this folder. To upgrade FlexTool itself: pip install --upgrade flextool (or Update "
+                  "FlexTool in the FlexTool window); for a clone installed without -e, git pull and pip install there "
+                  "(or run python update_flextool.py in the clone).")
         else:
-            if not skip_git and not _pull_checkout(root):
+            here = has_project and Path.cwd().resolve() == Path(root).resolve()
+            if not skip_git and not _pull_checkout(root, here):
                 return 1
             # Re-install the package so that code and dependency changes from git pull take effect.
             _reinstall_if_needed()

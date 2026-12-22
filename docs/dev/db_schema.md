@@ -215,13 +215,18 @@ The user-facing updater is implemented in
 [`flextool/update_flextool/self_update.py`](https://github.com/irena-flextool/flextool/blob/main/flextool/update_flextool/self_update.py).
 On each run it:
 
-1. `git pull` the FlexTool source tree
-2. `pip install --upgrade` to refresh Python dependencies
-3. Run `migrate_database` against every `.sqlite` under `templates/`
-   and against the user's `input_data.sqlite` if present
-4. Initialise the input DB from the master template if it doesn't exist
+1. In an editable git checkout (not with `--skip-git`): put back the shipped
+   `.spinetoolbox/project.json` (when the update runs in the checkout; the user's
+   copy is merged back afterwards) and `git pull --ff-only`; then
+   `pip install --upgrade [-e]` to refresh the dependencies.  Elsewhere (a PyPI
+   install) it says how to upgrade FlexTool and goes on with the folder's files.
+2. Seed the missing runtime files and rebuild stale template and example
+   databases (`ensure_runtime_files`)
+3. Run `migrate_database` against `input_data.sqlite` and the Spine Toolbox
+   project's *Input data* database; one that cannot be migrated is listed and
+   the update exits with 1
 
-This is what the GUI's *Update* button invokes.
+The window's *Update FlexTool* button runs `install_info.upgrade_steps` instead.
 
 ## Adding a schema change
 

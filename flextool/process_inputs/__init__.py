@@ -128,10 +128,8 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
             if rows and rows[0] and rows[0][0]:
                 first_cell = str(rows[0][0]).strip()
                 if first_cell.lower().startswith("generated from flextool sqlite"):
-                    version: int | None = None
-                    m = re.search(r"version:\s*(\d+)", first_cell)
-                    if m:
-                        version = int(m.group(1))
+                    m = re.search(r"version:\s*(\S+)", first_cell)
+                    version = _whole_number(m.group(1)) if m else None
                     logger.info(
                         "Detected SELF_DESCRIBING format (version %s): %s",
                         version, file_path.name,

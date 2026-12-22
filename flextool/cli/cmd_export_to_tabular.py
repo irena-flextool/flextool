@@ -1,6 +1,7 @@
 """CLI entry point for exporting a FlexTool Spine DB to Excel (.xlsx) format."""
 
 import argparse
+import sys
 
 from flextool.export_to_tabular import export_to_excel
 
@@ -54,14 +55,19 @@ def main() -> None:
         if args.groups
         else None
     )
-    export_to_excel(
-        args.db_url,
-        args.output_path,
-        include_advanced=args.include_advanced,
-        include_groups=include_groups,
-        units_row=args.units_row,
-        omit_empty_columns=args.omit_empty_columns,
-    )
+    from flextool.update_flextool.data_version import DataVersionError
+
+    try:
+        export_to_excel(
+            args.db_url,
+            args.output_path,
+            include_advanced=args.include_advanced,
+            include_groups=include_groups,
+            units_row=args.units_row,
+            omit_empty_columns=args.omit_empty_columns,
+        )
+    except DataVersionError as exc:     # no readable data version: the workbook could not be read back
+        sys.exit(str(exc))
 
 
 if __name__ == "__main__":

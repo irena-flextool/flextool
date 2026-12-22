@@ -327,7 +327,7 @@ def test_flextool_update_outside_a_toolbox_checkout_seeds_and_migrates(tmp_path:
     monkeypatch.setattr(su, "ensure_runtime_files", _seed)
     monkeypatch.setattr(su.subprocess, "run", lambda *a, **k: pytest.fail(f"ran {a}"))
     assert su.update_flextool(False) == 0
-    assert "not installed from a git checkout" in capsys.readouterr().out
+    assert "does not run from an editable git checkout" in capsys.readouterr().out
     assert (tmp_path / "results.sqlite").is_file() and not (tmp_path / ".spinetoolbox").exists()
 
 
@@ -398,8 +398,31 @@ def test_the_git_update_keeps_local_edits_and_pulls_fast_forward_only(tmp_path: 
 
     monkeypatch.setattr(su.subprocess, "run", _git)
     assert su.update_flextool(False) == 1
-    assert commands == [["git", "diff", "--quiet", "--", ".spinetoolbox/project.json"],
-                        ["git", "restore", "--", ".spinetoolbox/project.json"],
+    assert commands == [["git", "diff", "--quiet", "HEAD", "--", ".spinetoolbox/project.json"],
+                        ["git", "restore", "--staged", "--worktree", "--source=HEAD", "--",
+                         ".spinetoolbox/project.json"],
                         ["git", "pull", "--ff-only"]]
     assert project.read_text(encoding="utf-8") == '{"the": "user\'s project"}'
     assert not (tmp_path / ".spinetoolbox" / "project_temp.json").exists()
+
+
+def test_an_update_run_from_another_folder_leaves_the_checkouts_project_file(tmp_path: Path, monkeypatch) -> None:
+    """The checkout is elsewhere: its project file was not copied, so it is not put back; only the pull runs."""
+    from flextool.update_flextool import install_info
+    from flextool.update_flextool import self_update as su
+
+    root, work = tmp_path / "checkout", tmp_path / "work"
+    (work / ".spinetoolbox").mkdir(parents=True)
+    (work / ".spinetoolbox" / "project.json").write_text("{}", encoding="utf-8")
+    root.mkdir()
+    monkeypatch.chdir(work)
+    monkeypatch.setattr(install_info, "git_checkout_root", lambda: root)
+    commands: list[list[str]] = []
+
+    def _git(argv, **kwargs):
+        commands.append(list(argv))
+        return subprocess.CompletedProcess(argv, 1)
+
+    monkeypatch.setattr(su.subprocess, "run", _git)
+    assert su.update_flextool(False) == 1
+    assert commands == [["git", "pull", "--ff-only"]]
