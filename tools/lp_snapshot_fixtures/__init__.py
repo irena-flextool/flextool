@@ -2,7 +2,9 @@
 
 A patched fixture appends an override alternative to a fixture scenario's alternative chain; the patch functions
 live in the family modules (``_invest_reserve``, ``_stochastic``, ``_ramp_aggregation``, ``_coarse_storage``,
-``_network_misc``) on the helpers of ``_common``.  ``tools/lp_snapshot.py`` puts this folder's parent on
+``_network_misc``, ``_limits_fees``, ``_storage_rows``) on the helpers of ``_common``; ``_coarse_twins`` makes the
+coarse-step twin of a fixture (``COARSE_TWINS``).  ``lp_snapshot.py coverage`` says which equation families the
+set reaches.  ``tools/lp_snapshot.py`` puts this folder's parent on
 ``sys.path`` and imports the package; no module here imports ``lp_snapshot`` (it runs as ``__main__``).
 """
 from __future__ import annotations
@@ -85,6 +87,7 @@ from ._ramp_aggregation import (
     _patch_rp_multi_base_period,
     _patch_rp_multi_base_solve,
     _patch_uc_midhorizon,
+    _patch_uc_midhorizon_input,
     _patch_uc_ramp_free_start,
     _patch_uc_two_periods,
 )
@@ -126,6 +129,7 @@ from ._limits_fees import (
     _patch_user_constraint_capacity_fees,
     _patch_user_constraint_senses,
 )
+from ._coarse_twins import COARSE_PATCHES, COARSE_TWINS
 from ._storage_rows import (
     _patch_storage_holding_windows,
     _patch_storage_ties,
@@ -305,6 +309,8 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "storage_holding_windows": _patch_storage_holding_windows,
     "storage_ties": _patch_storage_ties,
     "market_reserve": _patch_market_reserve,
+    "uc_midhorizon_input": _patch_uc_midhorizon_input,
+    **COARSE_PATCHES,
 }
 
 
@@ -547,11 +553,13 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("storage_holding_windows", _T),
     ("storage_ties", _T),
     ("market_reserve", _T),
+    ("uc_midhorizon_input", _F + "stoch_two_period_midhorizon_nreal0.json"),
 )
 
 FIXTURES: tuple[Fixture, ...] = (
     *(Fixture(n, j, sc) for n, j, sc in _PLAIN),
     *(Fixture(n, j, n, patch=n) for n, j in _PATCHED),
+    *(Fixture(n, j, n, patch=n) for n, (j, _base, _patch) in COARSE_TWINS.items()),
 )
 
 

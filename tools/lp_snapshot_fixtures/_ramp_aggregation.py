@@ -262,6 +262,30 @@ def _patch_uc_midhorizon(data: dict) -> dict:
                             ["unit", "base", "startup_cost", 50.0]])
 
 
+def _patch_uc_midhorizon_input(data: dict) -> dict:
+    """uc_midhorizon with unit ``peak`` (50 MW, integer online, min_load 0.2): fuel (node ``fuel``, supply 500 MW)
+    to elec and node ``steam`` (two outputs: an indirect unit), ramped on its elec output and its fuel input; and
+    ``base`` (linear online) the same way, ramped on its fuel input: the branch shut-down rows of the output and the
+    input arcs, linear and integer."""
+    data = _patch_uc_midhorizon(data)
+    return _overlay(data, name="uc_midhorizon_input", base="uc_midhorizon",
+                    entities=[["node", "fuel"], ["node", "steam"], ["unit__inputNode", ["base", "fuel"]],
+                              ["unit__outputNode", ["base", "steam"]],
+                              ["unit", "peak"], ["unit__inputNode", ["peak", "fuel"]],
+                              ["unit__outputNode", ["peak", "elec"]], ["unit__outputNode", ["peak", "steam"]]],
+                    values=[["node", "fuel", "node_type", "balance"], ["node", "fuel", "inflow", 500.0],
+                            ["node", "fuel", "penalty_up", 10000.0], ["node", "fuel", "penalty_down", 1.0],
+                            ["node", "steam", "node_type", "balance"], ["node", "steam", "inflow", -5.0],
+                            ["node", "steam", "penalty_up", 100.0], ["node", "steam", "penalty_down", 1.0],
+                            *_ramp_on("unit__inputNode", ["base", "fuel"], 0.002),
+                            ["unit", "peak", "existing", 50.0], ["unit", "peak", "efficiency", 1.0],
+                            ["unit", "peak", "startup_method", "integer"], ["unit", "peak", "min_load", 0.2],
+                            ["unit", "peak", "startup_cost", 20.0],
+                            ["unit__outputNode", ["peak", "elec"], "other_operational_cost", 30.0],
+                            *_ramp_on("unit__outputNode", ["peak", "elec"], 0.002),
+                            *_ramp_on("unit__inputNode", ["peak", "fuel"], 0.002)])
+
+
 def _patch_ramp_stoch_rolling(data: dict) -> dict:
     """Ramp on coal_plant in the rolling stochastic 1-week fixture: every
     forecast branch of a continuation roll ramps from the realized flow."""
