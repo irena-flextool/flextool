@@ -160,10 +160,11 @@ def test_seg_axis_vocabulary(built) -> None:
     assert built[2]["seg"].categories.to_list() == ["0", "1", "2", "3"]
 
 
-def test_reader_refuses_a_constant(tmp_path_factory) -> None:
-    from flextool.engine.input._param_shapes import piecewise_curve_frame
-
-    reader, _ = _reader(_db(tmp_path_factory, {"A": 0.4}))
-    with pytest.raises(FlexToolConfigError, match="unit 'A', parameter 'piecewise_linear_efficiency': the value is "
-                                                  "a constant. This parameter takes a curve"):
-        piecewise_curve_frame(reader)
+def test_a_constant_curve_is_refused_before_the_reader(tmp_path_factory) -> None:
+    """A constant ``piecewise_linear_efficiency`` (the schema allows only maps of 1 or 2 levels) stops the scenario's
+    build at the value-type check, before a reader is made."""
+    url = _db(tmp_path_factory, {"A": 0.4})
+    with pytest.raises(FlexToolConfigError, match="unit 'A', parameter 'piecewise_linear_efficiency' \\(alternative "
+                                                  "'base'\\): a number; piecewise_linear_efficiency takes a map with 1 "
+                                                  "or 2 index levels"):
+        _reader(url)
