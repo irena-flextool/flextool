@@ -377,7 +377,7 @@ class CalibrateDialog(tk.Toplevel):
         self._var_force_window.set("" if s.calib_rp_force_window is None else str(s.calib_rp_force_window))
         self._var_rp_mode.set(s.calib_rp_scenario_mode or "add")
         self._var_max_iterations.set(str(s.calib_max_iterations))
-        self._var_sizing.set(s.calib_sizing or "timed")
+        self._var_sizing.set(s.calib_sizing)
         self._var_overshoot_pct.set(str(s.calib_overshoot_pct))
         self._var_damping_first.set(str(s.calib_damping_first))
         self._var_damping_remaining.set(str(s.calib_damping_remaining))

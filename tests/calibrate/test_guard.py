@@ -207,6 +207,7 @@ def _cfg(stall_fraction: float):
         work_dir=Path("/nonexistent"),
         out_root=Path("/nonexistent"),
         stall_fraction=stall_fraction,
+        sizing="uniform",  # the guard tests size with W, no per-cell profile
     )
 
 

@@ -28,9 +28,11 @@ overshoot the first correction by the rep-weight factor (~121× here).
 
 The W source (why it is robust)
 -------------------------------
-``W`` is a fixed property of the scenario's invest timeline, computed ONCE
-per run straight from the input DB by REUSING the engine's own per-solve
-derivations — the same code paths preprocessing uses — never the
+``W`` is a fixed property of the scenario's invest timeline — the invest
+periods the run realises, each counted once in the solve that realises it
+(dispatch solves and look-ahead periods carry no margin or no residual) —
+computed ONCE per run straight from the input DB by REUSING the engine's own
+per-solve derivations — the same code paths preprocessing uses — never the
 ``--csv-dump`` files (``solve_data/*.csv``), which are gated AND overwritten
 by the LAST (dispatch) sub-solve and so do NOT reflect the invest grid:
 
@@ -79,22 +81,70 @@ from flextool.sqlite_url import _normalise_url
 _SHED_TOL_MWH = 1e-6
 
 
-def _invest_solves(sc: "SolveConfig") -> list[str]:
-    """Return the model's top-level solve names — the invest solves.
+# The ``--sizing`` modes and the default every caller takes (the CLI,
+# :class:`._loop.CalibConfig`; the window's settings pin the same value in a
+# test, since the window must not import the engine at start).  Both modes
+# inject the same annual energy; ``timed`` places it at the cells that shed.
+SIZING_MODES = ("timed", "uniform")
+DEFAULT_SIZING = "timed"
 
-    ``model.solves`` (``SolveConfig.model_solve``) lists the solves the model
-    runs; in a nested-invest model the top-level solve IS the invest solve
-    (it CONTAINS the dispatch sub-solves), and in a flat single-solve model
-    that one solve is both invest and dispatch.  Either way the top-level
-    solve carries the ``(d, t)`` grid the ``energy_margin_adder`` is
-    broadcast over, which is exactly the grid ``W`` must be measured on.
+
+def _realised_invest_grids(
+    source: "SpineDbReader", sc: "SolveConfig", scenario: str,
+) -> list[tuple[str, list[str], object]]:
+    """The invest grid the margin is sized on: ``[(solve, periods, aggregates)]``.
+
+    The engine applies ``energy_margin_adder`` only in a solve with
+    ``invest_periods`` (``_energy_margin_adder.py``), and the calibrator reads
+    the residual on the periods the run realises.  So the grid is every solve
+    of the run (``solves_in_run``: ``model.solves`` and the solves they
+    contain) that invests, with those of its invest periods it realises
+    (``realized_periods`` or ``realized_invest_periods``), each period once (the
+    first solve that realises it).  Left out: dispatch solves (no invest
+    periods) and look-ahead periods (invested in, realised by a later solve or
+    not at all).  *aggregates* is the solve's
+    :func:`derive_per_solve_aggregates` (its ``(d, t)`` grid and period shares).
     """
-    solves: list[str] = []
-    for solve_list in sc.model_solve.values():
-        for s in solve_list:
-            if s not in solves:
-                solves.append(s)
-    return solves
+    if not sc.model_solve:
+        raise ValueError(
+            f"scenario {scenario!r}: no model.solves — cannot resolve the "
+            "invest solve to size the adder against."
+        )
+    seen: set[str] = set()
+    out: list[tuple[str, list[str], object]] = []
+    for solve in sc.solves_in_run():
+        invest = [str(p) for p, _ in sc.invest_periods.get(solve, [])]
+        if not invest:
+            continue
+        realised = {str(p) for p, _ in sc.realized_periods.get(solve, [])}
+        realised |= {str(p) for p, _ in sc.realized_invest_periods.get(solve, [])}
+        periods = [p for p in invest if p in realised and p not in seen]
+        if not periods:
+            continue
+        agg = derive_per_solve_aggregates(source, solve)
+        if agg is None:
+            raise ValueError(
+                f"scenario {scenario!r}, solve {solve!r}: could not derive the "
+                "per-solve (d, t) grid / period share from the DB "
+                "(missing solve.period_timeset / timeline.timestep_duration)."
+            )
+        seen.update(periods)
+        out.append((solve, periods, agg))
+    if not out:
+        raise ValueError(
+            f"scenario {scenario!r}: no solve invests in a period it realises — "
+            "the energy margin has no invest grid to be sized on."
+        )
+    return out
+
+
+def _share_by_period(agg, periods: list[str]) -> dict[str, float]:
+    """``{period: complete_period_share_of_year}`` of *agg* for *periods*."""
+    shares = {
+        str(d): float(v)
+        for d, v in agg.complete_period_share_of_year.select("d", "value").iter_rows()
+    }
+    return {d: shares[d] for d in periods if d in shares}
 
 
 def w_from_grids(
@@ -211,7 +261,8 @@ def invest_weight_W(url: str, scenario: str) -> float:
     """Compute the annualisation weight ``W`` for *scenario*'s invest solve.
 
     ``W = Σ_{d ∈ invest periods} (Σ_t timestep_weight(d, t)) / period_share(d)``
-    using the ACTUAL per-``(d, t)`` ``timestep_weight`` the engine builds
+    over the realised invest periods of the solves that invest (each once;
+    :func:`_realised_invest_grids`), using the ACTUAL per-``(d, t)`` ``timestep_weight`` the engine builds
     (default / ``timeset_weights`` / ``representative_period_weights``), so a
     constant per-timestep adder ``a`` injects annual demand ``a · W`` for
     every weighting regime; see the module docstring.
@@ -228,35 +279,14 @@ def invest_weight_W(url: str, scenario: str) -> float:
     """
     url = _normalise_url(url)
     sc = SolveConfig.load_from_db_url(url, scenario)
-    invest_solves = _invest_solves(sc)
-    if not invest_solves:
-        raise ValueError(
-            f"scenario {scenario!r}: no model.solves — cannot resolve the "
-            "invest solve to size the adder against."
-        )
-
     source = SpineDbReader(url, scenario)
     tc = TimelineConfig.load_from_db_url(url, scenario)
 
     total = 0.0
-    for solve in invest_solves:
-        agg = derive_per_solve_aggregates(source, solve)
-        if agg is None:
-            raise ValueError(
-                f"scenario {scenario!r}, solve {solve!r}: could not derive the "
-                "per-solve (d, t) grid / period share from the DB "
-                "(missing solve.period_timeset / timeline.timestep_duration). "
-                "W cannot be computed."
-            )
+    for solve, periods, agg in _realised_invest_grids(source, sc, scenario):
         # Σ_t timestep_weight per period (actual engine weights, all regimes).
         weight_by_d = _weight_sum_by_period(source, sc, tc, solve, agg.dt_complete)
-        share_by_d = {
-            str(d): float(v)
-            for d, v in agg.complete_period_share_of_year.select(
-                "d", "value"
-            ).iter_rows()
-        }
-        # Restrict to the periods that actually have a share (the grid).
+        share_by_d = _share_by_period(agg, periods)
         weight_by_d = {d: weight_by_d[d] for d in share_by_d if d in weight_by_d}
         total += w_from_grids(weight_by_d, share_by_d)
 
@@ -311,7 +341,7 @@ def sized_increments(
 
 
 # ===========================================================================
-# T2 — the ``timed`` sizer: place the additive margin at the low-VRE stress
+# The ``timed`` sizer: place the additive margin at the low-VRE stress
 # hours (per-timestep) instead of spreading it flat.
 # ===========================================================================
 #
@@ -355,26 +385,33 @@ def sized_increments(
 # annualiser applies) and the folded shape ``slack_rep(rep, h)`` summing to
 # ``S = Σ_cell slack_rep`` over the cells we can inject on::
 #
-#     adder(rep, h) = overshoot · λ · res · (slack_rep(rep, h) / S) / tw_rep(rep, h)
+#     adder(rep, h) = overshoot · λ · res · (slack_rep(rep, h) / S)
+#                     · share(d) / tw_rep(rep, h)
 #
-# The annualised injected energy is then EXACT and independent of both the
-# dt-table form and ``tw_rep`` (it CANCELS in the weighted sum)::
+# where ``share(d)`` is the cell's period share of the year
+# (``complete_period_share_of_year``, the share ``W`` divides by).  The
+# annualiser computes ``Σ_t value·tw / share(d)``, so the annualised injected
+# energy is EXACT and independent of the dt-table form, ``tw_rep`` and the
+# share (both CANCEL)::
 #
-#     Σ_cell adder·tw_rep = overshoot · λ · res · (Σ_cell slack_rep / S)
-#                         = overshoot · λ · res
+#     Σ_cell adder·tw_rep / share(d) = overshoot · λ · res · (Σ_cell slack_rep / S)
+#                                    = overshoot · λ · res
+#
+# Without ``share(d)`` a sampled timeline (share < 1: representative periods,
+# sampled weeks) would get ``overshoot·λ·res / share`` — 8760 / sampled hours
+# times too much.
 #
 # — the SAME total energy the uniform sizer injects (``overshoot·λ·res``),
 # placed at the stressed cells, correct whether the dt table is pre-unfolded
-# (``S == res`` ⇒ ``adder = overshoot·λ·slack_rep/tw_rep``, unchanged from the
-# naive fold) or on the representative grid (``S ≠ res`` ⇒ the shape is scaled
+# (``S == res``) or on the representative grid (``S ≠ res`` ⇒ the shape is scaled
 # up to the annual magnitude).  ``λ`` is ``damping_first`` on the first
 # correction else ``damping_remaining`` (identical to uniform); ``overshoot``
 # is the same ``>1`` planning-margin safety multiplier the uniform sizer uses.
 #
 # Non-RP invest solve
 # -------------------
-# When the invest solve is NOT representative-period the base timeline IS the
-# invest grid; the fold degenerates to identity (each cell maps to itself with
+# When the invest solve is NOT representative-period (a full year or sampled
+# weeks) the base timeline IS the invest grid; the fold degenerates to identity (each cell maps to itself with
 # weight 1) and ``tw_rep`` is the per-cell ``p_timestep_weight`` (dense 1.0 or
 # the normalised ``timeset_weights``).  The formula then places the adder at
 # each timestep in proportion to that timestep's own slack, normalised to the
@@ -386,6 +423,7 @@ def size_timed(
     residual: dict[str, float],
     fold_edges: list[tuple[str, str, str, float]],
     tw_rep: dict[tuple[str, str], float],
+    period_share: dict[str, float],
     *,
     lam: float,
     overshoot: float = 1.0,
@@ -395,7 +433,7 @@ def size_timed(
 
     The fold supplies only the per-cell stress SHAPE; the injected MAGNITUDE
     is taken from the TRUE annual residual *residual[node]* (see the module's
-    T2 comment).  Each shedding node's folded shape is normalised so the
+    timed-sizer comment).  Each shedding node's folded shape is normalised so the
     annualised injected energy equals ``overshoot · λ · residual[node]`` —
     correct whether ``dt_slack`` was pre-unfolded onto the base timeline
     (``Σ shape == residual``, so the per-cell adder is unchanged from the
@@ -421,6 +459,10 @@ def size_timed(
     tw_rep:
         ``{(period, rep_time): timestep_weight}`` — the engine per-cell weight
         the adder is divided by (and the annualiser multiplies back).
+    period_share:
+        ``{period: complete_period_share_of_year}`` — the share the annualiser
+        divides a period's ``Σ_t value·tw`` by; every period of a kept cell
+        must have one.
     lam:
         Damping factor λ.
     overshoot:
@@ -432,8 +474,8 @@ def size_timed(
     ``{node: {(period, rep_time): adder}}`` for every shedding node.  Cells
     with zero folded slack (or a non-positive ``tw_rep``) are omitted, so the
     map carries only the stressed representative cells, and
-    ``Σ_cell adder·tw_rep == overshoot · λ · residual[node]`` over the kept
-    cells.
+    ``Σ_cell adder·tw_rep / share(period) == overshoot · λ · residual[node]``
+    over the kept cells — the annual energy the uniform adder injects.
     """
     out: dict[str, dict[tuple[str, str], float]] = {}
     for node, res in residual.items():
@@ -464,13 +506,28 @@ def size_timed(
         if shape_total <= 0.0:
             continue
         # NORMALISE the shape to the true annual residual: distribute
-        # overshoot·λ·res over the cells by their shape fraction, then divide
-        # by tw_rep so the annualiser recovers exactly that energy.
+        # overshoot·λ·res over the cells by their shape fraction, then scale by
+        # share / tw_rep so the annualiser (Σ value·tw / share) recovers
+        # exactly that energy.
         scale = overshoot * lam * res / shape_total
-        adder = {cell: scale * sr / tw for cell, (sr, tw) in valid.items()}
+        adder = {
+            cell: scale * sr * _share_of(period_share, cell[0]) / tw
+            for cell, (sr, tw) in valid.items()
+        }
         if adder:
             out[node] = adder
     return out
+
+
+def _share_of(period_share: dict[str, float], period: str) -> float:
+    """The period share of *period*; a missing or non-positive one is an error."""
+    share = period_share.get(period)
+    if share is None or share <= 0.0:
+        raise ValueError(
+            f"period {period!r}: no positive period_share ({share!r}) — cannot "
+            "annualise the timed adder."
+        )
+    return share
 
 
 def _timeline_steps_and_index(
@@ -581,29 +638,29 @@ def _identity_edges_and_tw(
     sc: "SolveConfig",
     solve: str,
     dt_complete: "pl.DataFrame",
-    periods: set[str] | None = None,
+    periods: set[str],
 ) -> tuple[list[tuple[str, str, str, float]], dict[tuple[str, str], float]]:
     """Identity fold (non-RP): each invest cell maps to itself, weight 1.
 
     ``tw_rep`` is the per-cell ``p_timestep_weight`` (dense 1.0 or the
-    normalised ``timeset_weights``); *periods*, when given, restricts the grid
-    to the non-RP periods of a mixed solve.
+    normalised ``timeset_weights``); *periods* restricts the grid to the
+    realised invest periods that are not representative.
     """
-    grid = dt_complete
-    if periods is not None:
-        grid = grid.filter(pl.col("d").cast(pl.Utf8).is_in(list(periods)))
+    grid = dt_complete.filter(pl.col("d").cast(pl.Utf8).is_in(list(periods)))
     edges = [
         (str(d), str(t), str(t), 1.0)
         for d, t in grid.select("d", "t").iter_rows()
     ]
     param = p_timestep_weight_from_source(source, dt_complete, solve)
-    tw_rep: dict[tuple[str, str], float] = {}
+    weights: dict[tuple[str, str], float] = {}
     if param is not None and param.frame.height > 0:
         for d, t, v in param.frame.select("d", "t", "value").iter_rows():
-            tw_rep[(str(d), str(t))] = float(v)
+            weights[(str(d), str(t))] = float(v)
     # Any cell without an explicit weight defaults to the trivial 1.0.
-    for period, base_time, _rt, _w in edges:
-        tw_rep.setdefault((period, base_time), 1.0)
+    tw_rep = {
+        (period, base_time): weights.get((period, base_time), 1.0)
+        for period, base_time, _rt, _w in edges
+    }
     return edges, tw_rep
 
 
@@ -623,8 +680,10 @@ def timed_increments(
     the DB and applies the pure :func:`size_timed`.  Each shedding node's
     base-timeline slack supplies the stress SHAPE, normalised to the node's
     TRUE annual residual and converted to a per-cell ``energy_margin_adder``
-    that (weighted by ``tw_rep``) injects exactly ``overshoot · λ · residual``
-    annual MWh — the same total as uniform, placed at the stressed hours.
+    that (weighted by ``tw_rep``, divided by the period share) injects exactly
+    ``overshoot · λ · residual`` annual MWh — the same total as uniform,
+    placed at the stressed hours.  The cells are those of the invest grid
+    ``W`` is measured on (:func:`_realised_invest_grids`).
     ``overshoot`` (default ``1.0``) is the planning-margin safety multiplier.
 
     The fold reuses the engine's own rep-weight machinery
@@ -635,41 +694,28 @@ def timed_increments(
     sc = SolveConfig.load_from_db_url(url, scenario)
     tc = TimelineConfig.load_from_db_url(url, scenario)
     source = SpineDbReader(url, scenario)
-    invest_solves = _invest_solves(sc)
-    if not invest_solves:
-        raise ValueError(
-            f"scenario {scenario!r}: no model.solves — cannot resolve the "
-            "invest solve for timed sizing."
-        )
 
     all_edges: list[tuple[str, str, str, float]] = []
     tw_rep: dict[tuple[str, str], float] = {}
-    for solve in invest_solves:
-        active = sc.timesets_used_by_solves.get(solve, [])
-        rp_pairs = [(str(p), ts) for p, ts in active if ts in tc.rp_weights]
-        nonrp_periods = {str(p) for p, ts in active if ts not in tc.rp_weights}
-        if rp_pairs:
-            for period, ts in rp_pairs:
+    period_share: dict[str, float] = {}
+    for solve, periods, agg in _realised_invest_grids(source, sc, scenario):
+        period_share.update(_share_by_period(agg, periods))
+        active = [
+            (str(p), ts) for p, ts in sc.timesets_used_by_solves.get(solve, [])
+            if str(p) in periods
+        ]
+        for period, ts in active:
+            if ts in tc.rp_weights:
                 edges, tw = _rp_fold_edges_and_tw(tc, period, ts)
                 all_edges.extend(edges)
                 tw_rep.update(tw)
-            # Mixed solve: any non-RP period folds through the identity path.
-            if nonrp_periods:
-                agg = derive_per_solve_aggregates(source, solve)
-                if agg is not None:
-                    edges, tw = _identity_edges_and_tw(
-                        source, sc, solve, agg.dt_complete, nonrp_periods,
-                    )
-                    all_edges.extend(edges)
-                    tw_rep.update(tw)
-        else:
-            agg = derive_per_solve_aggregates(source, solve)
-            if agg is None:
-                raise ValueError(
-                    f"scenario {scenario!r}, solve {solve!r}: could not derive "
-                    "the invest (d, t) grid for identity-fold timed sizing."
-                )
-            edges, tw = _identity_edges_and_tw(source, sc, solve, agg.dt_complete)
+        # The non-RP periods (all of them in a non-RP solve) fold through the
+        # identity path.
+        nonrp_periods = {p for p, ts in active if ts not in tc.rp_weights}
+        if nonrp_periods:
+            edges, tw = _identity_edges_and_tw(
+                source, sc, solve, agg.dt_complete, nonrp_periods,
+            )
             all_edges.extend(edges)
             tw_rep.update(tw)
 
@@ -679,12 +725,14 @@ def timed_increments(
             "the invest solve(s)."
         )
     return size_timed(
-        dt_slack, residual, all_edges, tw_rep,
+        dt_slack, residual, all_edges, tw_rep, period_share,
         lam=lam, overshoot=overshoot, tol=tol,
     )
 
 
 __all__ = [
+    "DEFAULT_SIZING",
+    "SIZING_MODES",
     "invest_weight_W",
     "scalar_adder",
     "size_timed",

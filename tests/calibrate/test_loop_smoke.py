@@ -56,6 +56,7 @@ def test_run_calibration_smoke(tmp_path: Path):
         work_dir=tmp_path / "work",
         out_root=tmp_path / "out",
         debug=False,
+        sizing="uniform",
     )
 
     result = run_calibration(url, SCENARIO, config)

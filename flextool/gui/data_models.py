@@ -163,7 +163,9 @@ class ProjectSettings:
     calib_rp_scenario_mode: str = "add"  # "detached" | "add" | "new_scenario"
     calib_selected_solves: list[str] = field(default_factory=list)
     calib_max_iterations: int = 8
-    calib_sizing: str = "timed"  # "timed" | "uniform"
+    # "timed" | "uniform"; the calibrator's DEFAULT_SIZING (calibrate/_sizing.py),
+    # kept literal so the window does not import the engine at start; a test pins it.
+    calib_sizing: str = "timed"
     calib_overshoot_pct: float = 0.0
     calib_damping_first: float = 1.0
     calib_damping_remaining: float = 0.5

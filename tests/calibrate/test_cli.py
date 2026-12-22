@@ -55,8 +55,8 @@ def test_build_parser_defaults():
     assert args.final_write_methods == ["csv"]
     assert args.skip_final_outputs is False
     assert args.results_db_url is None
-    # Sizing defaults to the uniform (constant per-timestep) placement.
-    assert args.sizing == "uniform"
+    # Sizing defaults to the timed placement, the calibrator's one default.
+    assert args.sizing == "timed"
     # Overshoot safety multiplier defaults to off (1.0); guard stall fraction
     # defaults to 0.05.
     assert args.overshoot == 1.0

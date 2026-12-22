@@ -124,3 +124,16 @@ def test_calib_legacy_add_to_scenario_migrates(tmp_path: Path):
         )
         loaded = load_project_settings(tmp_path)
         assert loaded.calib_rp_scenario_mode == expected
+
+
+def test_calib_sizing_default_is_the_calibrators():
+    """The window's sizing default is the calibrator's one default.
+
+    ``ProjectSettings`` keeps it as a literal (the window does not import the
+    engine at start); the command line and ``CalibConfig`` read
+    ``DEFAULT_SIZING``.  The settings loader accepts exactly the CLI's modes.
+    """
+    from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
+
+    assert ProjectSettings().calib_sizing == DEFAULT_SIZING
+    assert set(SIZING_MODES) == {"timed", "uniform"}

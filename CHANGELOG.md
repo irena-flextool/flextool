@@ -11,6 +11,22 @@ removes the value lists `has_DC`, `has_invest`, `optional_output` and `results`,
 a parameter of your own uses stays).
 
 ### Behaviour changes — read before upgrading
+- **The calibrator sizes its energy margin right; re-run your calibrations.**  Each step adds the measured
+  shortfall (times damping and overshoot) as extra demand of the investment solve.  Since 4.7.0 it added the wrong
+  amount in two cases:
+  - *`timed` sizing* (the window's default) on an investment solve that does not cover the whole year —
+    representative periods or sampled weeks — added the shortfall times 8760 / the hours the solve covers: 182 times
+    with 48 representative hours, 438 times with 20 sampled hours.  The margins written to `<scenario>_adeq_calib`
+    are that much too large, so the scenario over-invests, or the calibrator stopped bumping the node as
+    resource-capped.  A full-year investment solve got the right amount.
+  - *`uniform` sizing* counted the dispatch solves of `model.solves` and the periods a solve invests in only to look
+    ahead, so each step was too small: half with an investment solve followed by a dispatch solve, or with a solve
+    that also invests in the next period; four sevenths with four myopic solves that each look one period ahead.  A
+    calibration needed more iterations and could end at its iteration limit short of adequate.  `timed` sizing also
+    put part of the margin on those time steps.
+  Re-run the calibration of every scenario calibrated with either: a new calibration replaces the earlier margins.
+  `--sizing` of `python -m flextool.calibrate` now defaults to `timed`, as in the window (it was `uniform`); the help
+  names the default.
 - `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
 - The ladder purchase a roll of a rolling solve carries to the next roll (what the next roll's tier caps subtract) is
   the part its realized time steps draw: their net purchase from the node over the roll's whole purchase, every tier

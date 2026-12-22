@@ -40,6 +40,7 @@ def _config(tmp_path: Path, *, iterations: int, tightness: float) -> CalibConfig
         work_dir=tmp_path / "work",
         out_root=tmp_path / "out",
         debug=False,
+        sizing="uniform",  # the scripted solves give totals, no per-cell profile
     )
 
 

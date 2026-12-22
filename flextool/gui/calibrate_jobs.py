@@ -131,7 +131,9 @@ class CalibJobSpec:
     db_url: str
     scenario: str
     iterations: int
-    sizing: str = "uniform"
+    # The window passes ``ProjectSettings.calib_sizing`` (no default here, so
+    # the settings' default is the only one on this side).
+    sizing: str
     overshoot_pct: float = 0.0
     damping_first: float = 1.0
     damping_remaining: float = 0.5

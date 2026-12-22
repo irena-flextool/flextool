@@ -48,6 +48,7 @@ def _calib_spec(scenario: str) -> CalibJobSpec:
         db_url="sqlite:///m.sqlite",
         scenario=scenario,
         iterations=1,
+        sizing="timed",
     )
 
 
@@ -102,7 +103,7 @@ def test_a_bare_result_folder_of_another_source_is_not_cleared(tmp_path: Path, m
     runner = _SerialRunner("test")
     launch_calibration_jobs(
         mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", iterations=1, source_number=2)],
+        jobs=[CalibJobSpec(db_url="sqlite:///m2.sqlite", scenario="base", iterations=1, sizing="timed", source_number=2)],
     )
     runner.wait(timeout=30)
     job = _find_job(mgr, "calibrate:refused")
@@ -113,7 +114,7 @@ def test_a_bare_result_folder_of_another_source_is_not_cleared(tmp_path: Path, m
 
     launch_calibration_jobs(
         mgr, python_exe=sys.executable, project_path=tmp_path, runner=runner, bare_output_owners={"base": 1},
-        jobs=[CalibJobSpec(db_url="sqlite:///m1.sqlite", scenario="base", iterations=1, source_number=1)],
+        jobs=[CalibJobSpec(db_url="sqlite:///m1.sqlite", scenario="base", iterations=1, sizing="timed", source_number=1)],
     )
     runner.wait(timeout=30)
     assert _find_job(mgr, "calibrate:base").status == JobStatus.SUCCESS

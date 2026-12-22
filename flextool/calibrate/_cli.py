@@ -29,6 +29,7 @@ from flextool.calibrate._final_outputs import (
     write_final_outputs,
 )
 from flextool.calibrate._report import format_summary, write_report
+from flextool.calibrate._sizing import DEFAULT_SIZING, SIZING_MODES
 
 DEFAULT_WORK_DIR = Path("calib_work")
 DEFAULT_OUT_ROOT = Path("calib_out")
@@ -138,14 +139,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--sizing",
-        choices=("uniform", "timed"),
-        default="uniform",
+        choices=SIZING_MODES,
+        default=DEFAULT_SIZING,
         dest="sizing",
         help=(
-            "Adder placement mode. 'uniform' (default): a constant "
-            "per-timestep margin sized lambda*residual/W. 'timed': the SAME "
-            "total energy placed per-cell at the low-VRE stress hours, folded "
-            "from node_slack_up_dt_e onto the representative timeline."
+            "Where the margin goes (default: %(default)s); both inject the "
+            "residual's annual energy (times damping and overshoot). 'timed': "
+            "at the time steps of the investment solve where the node sheds, "
+            "folded from node_slack_up_dt_e onto that solve's time steps. "
+            "'uniform': the same constant amount in every time step "
+            "(lambda*residual/W)."
         ),
     )
     parser.add_argument(

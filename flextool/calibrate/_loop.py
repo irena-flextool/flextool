@@ -44,6 +44,7 @@ from flextool.calibrate._readers import (
 )
 from flextool.calibrate._sizing import (
     _SHED_TOL_MWH,
+    DEFAULT_SIZING,
     invest_weight_W,
     sized_increments,
     timed_increments,
@@ -94,11 +95,13 @@ class CalibConfig:
     ``debug``               — when True, archive each iteration's outputs to
                               ``out_root/out_iter_<k>/<scenario>/`` instead of clearing
                               them.
-    ``sizing``              — adder placement mode: ``"uniform"`` (default) —
-                              a constant per-timestep margin sized ``λ·res/W``;
-                              or ``"timed"`` — the same total energy placed
-                              per-cell at the low-VRE stress hours (folded from
-                              ``node_slack_up_dt_e``).
+    ``sizing``              — adder placement mode (default
+                              :data:`._sizing.DEFAULT_SIZING`): ``"timed"`` —
+                              the residual's annual energy placed per-cell at
+                              the cells that shed (folded from
+                              ``node_slack_up_dt_e``); or ``"uniform"`` — the
+                              same annual energy as a constant per-timestep
+                              margin sized ``λ·res/W``.
     ``final_write_methods`` — output formats to regenerate from the final
                               surviving parquet AFTER the loop, without
                               re-solving (a subset of csv/excel/spinedb/plot;
@@ -126,7 +129,7 @@ class CalibConfig:
     work_dir: Path
     out_root: Path
     debug: bool = False
-    sizing: str = "uniform"
+    sizing: str = DEFAULT_SIZING
     overshoot: float = 1.0
     stall_fraction: float = 0.05
     final_write_methods: tuple[str, ...] = ("csv",)
