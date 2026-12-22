@@ -443,6 +443,8 @@ def _timelines_text(timelines: dict[str, list[str]]) -> str:
 
 
 _ISO_STAMP = re.compile(r"^(\d{4})-\d\d-\d\d[T ]")
+#: The form in which a date-time key is read (``str()`` of spinedb-api's DateTime) and a Spine time series' stamps.
+_FULL_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$")
 
 
 def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict[str, list[str]],
@@ -463,6 +465,11 @@ def _off_keys_hint(keys: list[str], lower_steps: dict[str, str], timelines: dict
         if step_years and key_years.isdisjoint(step_years):
             return stored + (f" Its stamps are of year {', '.join(sorted(key_years))}, the timelines' of "
                              f"{', '.join(sorted(step_years))}.")
+        other_form = next((s for steps in timelines.values() for s in steps[:1]
+                           if _ISO_STAMP.match(s) and not _FULL_STAMP.match(s)), None)
+        if step_years and other_form is not None and all(_FULL_STAMP.match(k) for k in keys[:50]):
+            return stored + (f" Its stamps are read as {keys[0]!r} and the timelines' steps are written as "
+                             f"{other_form!r}: name the steps in the full form (seconds included).")
         if not step_years:
             return stored + (" Its keys are date-time stamps and the timelines' steps are not: name the time steps "
                              "by date and time (2050-01-01T00:00:00, ...), or store the value as a map keyed by the "

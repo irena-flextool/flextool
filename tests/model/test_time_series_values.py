@@ -161,3 +161,63 @@ def test_the_excel_export_reads_a_series_as_its_map(tmp_path_factory) -> None:
     assert isinstance(value, api.Map) and value.index_name == "time"
     assert [str(k) for k in value.indexes] == ["2050-01-01T00:00:00", "2050-01-01T01:00:00"]
     assert list(value.values) == [0.1, 2.0]
+
+
+def test_a_series_on_a_timeline_without_seconds_names_the_form(tmp_path_factory) -> None:
+    """Steps written ``2050-01-01T00:00`` (the docs allow any name): the series' stamps read with seconds, so none
+    is a step; the message shows both forms."""
+    minutes = [s[:-3] for s in STAMPS]
+    model = [["timeline", "y2020", "timestep_duration", _str_map([[s, 1.0] for s in minutes])],
+             ["timeset", "2day", "timeset_duration", _str_map([[minutes[0], 48.0]])],
+             ["timeset", "5weeks", "timeset_duration", _str_map([[minutes[i], 4.0] for i in (0, 8, 12, 24, 36)])]]
+    url, scen = make_db(tmp_path_factory, alt="ts_minutes", base_chain=PLANT_CHAIN,
+                        values=model + [_inflow(_packed(_series([v for _k, v in HOURLY])))])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    msg = str(err.value)
+    assert ("It is stored as a Spine time series, which FlexTool reads by its time stamps. Its stamps are read as "
+            "'2050-01-01T00:00:00' and the timelines' steps are written as '2050-01-01T00:00': name the steps in the "
+            "full form (seconds included).") in msg, msg
+
+
+def test_a_series_on_a_parameter_that_cannot_vary_over_time_says_so(tmp_path_factory) -> None:
+    url, scen = make_db(tmp_path_factory, alt="ts_period_only", base_chain=PLANT_CHAIN,
+                        values=[["unit", "coal_plant", "startup_cost", _packed(_series([123.0] * 3))]])
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert ("unit 'coal_plant', parameter 'startup_cost' (alternative 'ts_period_only'): the value is stored as a "
+            "Spine time series (a time-varying value), but startup_cost cannot vary over time.") in str(err.value), \
+        str(err.value)
+
+
+def test_the_excel_export_names_a_series_it_cannot_write(tmp_path_factory, capsys) -> None:
+    from flextool.export_to_tabular.db_reader import read_database
+
+    url, _scen = make_db(tmp_path_factory, alt="ts_export_left", base_chain=PLANT_CHAIN,
+                         values=[_inflow(_packed(_series([1.0, 2.0], repeat=True))),
+                                 ["node", "heat", "inflow", _packed(_series([0.5]))]])
+    capsys.readouterr()
+    contents = read_database(url)
+    assert ("node", ("west",), "inflow", "ts_export_left") not in contents.parameter_values
+    assert ("node", ("heat",), "inflow", "ts_export_left") in contents.parameter_values
+    assert ("Warning: 1 value(s) stored as a Spine time series that repeats or ignores the year are not exported "
+            "(FlexTool cannot read them): node west inflow (alternative 'ts_export_left').") in capsys.readouterr().out
+
+
+def test_many_series_are_read_through_several_chunks(tmp_path_factory, monkeypatch) -> None:
+    """The converted texts are bound in chunks (SQLite's text limit); with a chunk of 1 character each value is its
+    own chunk, and every one still reads as its map, also on a second open of the unchanged file."""
+    from flextool.spinedb_backend import _time_series_maps
+
+    monkeypatch.setattr(_time_series_maps, "_CHUNK_CHARS", 1)
+    monkeypatch.setattr(_time_series_maps, "_LAST_FILE", [])
+    url, _scen = make_db(tmp_path_factory, alt="ts_chunks", base_chain=PLANT_CHAIN, values=[
+        ["node", node, "inflow", _packed(_series([float(i), 2.0 * i]))] for i, node in enumerate(("west", "heat"), 1)])
+    for _open in range(2):
+        with open_database_mapping(url) as db:
+            read_time_series_as_maps(db)
+            got = {pv["entity_byname"][0]: json.loads(pv["value"])["data"]
+                   for pv in db.find_parameter_values(alternative_name="ts_chunks")}
+        assert got == {"west": [["2050-01-01T00:00:00", 1.0], ["2050-01-01T01:00:00", 2.0]],
+                       "heat": [["2050-01-01T00:00:00", 2.0], ["2050-01-01T01:00:00", 4.0]]}
+    assert len(_time_series_maps._LAST_FILE[2]) == 2

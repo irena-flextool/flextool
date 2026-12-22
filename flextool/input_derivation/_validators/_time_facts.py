@@ -200,7 +200,7 @@ def database_time_facts(db) -> DatabaseTimeFacts:
     timesteps: set[str] = set()
     timelines: list[tuple[str, str, frozenset[str]]] = []
     for pv in _pv_rows(db, "timeline", "timestep_duration"):
-        if pv["type"] not in ("map", "time_series"):
+        if pv["type"] != "map":     # (a Spine time series is read as a map: spinedb_backend._time_series_maps)
             continue
         steps = frozenset(str(k) for k in _parsed_then_evict(pv).indexes)
         timesteps |= steps

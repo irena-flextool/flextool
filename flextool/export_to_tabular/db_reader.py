@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -160,9 +161,20 @@ def _read_parameter_definitions(db: DatabaseMapping, dc: DatabaseContents) -> No
     dc.parameter_definitions = dict(groups)
 
 
+#: A time series inside a map's database JSON.
+_NESTED_SERIES = re.compile(rb'"type"\s*:\s*"time_series"')
+
+
 def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
-    """Read parameter values keyed by (class, entity_byname, param, alt)."""
+    """Read parameter values keyed by (class, entity_byname, param, alt).  A time series left as one (it repeats or
+    ignores the year: no FlexTool parameter takes it, :mod:`flextool.spinedb_backend._time_series_maps`) has no sheet
+    form: it is left out, and one warning line names such values."""
+    left_out: list[str] = []
     for pv in db.get_parameter_value_items():
+        if pv["type"] == "time_series" or pv["type"] == "map" and _NESTED_SERIES.search(pv["value"]):
+            left_out.append(f"{pv['entity_class_name']} {'/'.join(pv['entity_byname'])} {pv['parameter_name']} "
+                            f"(alternative {pv['alternative_name']!r})")
+            continue
         value = from_database(pv["value"], pv["type"])
         value = _convert_numpy(value)
         key = (
@@ -172,6 +184,10 @@ def _read_parameter_values(db: DatabaseMapping, dc: DatabaseContents) -> None:
             pv["alternative_name"],
         )
         dc.parameter_values[key] = value
+    if left_out:
+        print(f"Warning: {len(left_out)} value(s) stored as a Spine time series that repeats or ignores the year are "
+              f"not exported (FlexTool cannot read them): {', '.join(left_out[:5])}"
+              f"{' and more' if len(left_out) > 5 else ''}.")
 
 
 def _read_alternatives(db: DatabaseMapping, dc: DatabaseContents) -> None:

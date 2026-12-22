@@ -14,6 +14,7 @@ from flextool.engine.input._solve_step_aggregation import TIME_AGGREGATION
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
 from flextool.spinedb_backend._storage_view_mapping import is_projected
+from flextool.spinedb_backend._time_series_maps import stored_as_time_series
 from flextool.input_derivation._validators._common import _pv_rows, _str_values
 from flextool.input_derivation._validators._time_facts import (
     DatabaseTimeFacts,
@@ -253,7 +254,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only; an unnamed one of a
     parameter that takes a period x time map is its period level, also when none of its keys is a period), the period level of a
     per-period ladder (period → tier → {price, quantity}); the other rank-3 maps (stochastic time) are not checked.
-    A Spine time series is no parameter's type (``validate_value_types`` refuses it first).
+    A Spine time series is read as a map named ``time`` (``spinedb_backend._time_series_maps``): on a parameter
+    that cannot vary over time it is the ``time`` error below, naming it as a time series.
 
     Period universe: the periods of the **whole** database (``whole``, :func:`database_time_facts`), so a key
     that is a period of another scenario's solve, or listed in ``model.periods_available``, is fine; the
@@ -402,7 +404,9 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
                     f"{where}: map key{'' if one else 's'} {_shown(bad)} {'is not a period' if one else 'are not periods'}"
                     f".{_did_you_mean(bad[:3], keys, scenario_periods, suggestable, branch)}")
             elif code == "time":
-                shape_errors.append(f"{where}: map key {bad[0]!r} is a time step, but {par} cannot vary over time. Use a "
+                what = ("the value is stored as a Spine time series (a time-varying value)"
+                        if stored_as_time_series(src, pv["id"]) else f"map key {bad[0]!r} is a time step")
+                shape_errors.append(f"{where}: {what}, but {par} cannot vary over time. Use a "
                               "constant or a map keyed by period (p2020: ..., p2030: ...).")
             elif code == "number":
                 shape_errors.append(f"{where}: map keys are numbers ({_shown(bad)}); periods are names such as "
