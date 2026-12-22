@@ -521,8 +521,9 @@ def test_the_post_batch_comparison_leaves_out_a_success_without_new_parquet(mana
 @pytest.mark.parametrize("exit_code", [0, 1])
 def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succeeded(manager, monkeypatch, exit_code):
     """The comparison of b and c with pngs and a workbook: on success the window's callback gets the folders and
-    the workbook (in the plot folder, of 2 members); the manager never writes the settings itself (before, it
-    wrote folder names into the key lists, also after a failed comparison, from its own thread)."""
+    the workbook (in the project folder, as the Gen. button writes it, of 2 members); the manager never writes the
+    settings itself (before, it wrote folder names into the key lists, also after a failed comparison, from its
+    own thread)."""
     _run_folder(manager.project_path, "b", state="succeeded")
     _run_folder(manager.project_path, "c", state="succeeded")
     manager.settings.auto_generate_comp_plots = True
@@ -542,9 +543,44 @@ def test_the_post_batch_comparison_is_recorded_by_the_window_only_when_it_succee
     monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
     manager._run_post_execution()
 
-    expected = [(manager.project_path, ["b", "c"], True, "output_plot_comparisons/compare_2_scens.xlsx")]
+    expected = [(manager.project_path, ["b", "c"], True, "compare_2_scens.xlsx")]
     assert done == (expected if exit_code == 0 else [])
     assert (manager.settings.comp_plots_scenarios, manager.settings.comp_excel_scenarios) == ([], [])
+
+
+@pytest.mark.parametrize("dispatch_box, debug", [(False, "off"), (True, "basic")])
+def test_the_post_batch_comparison_runs_the_gen_buttons_command(manager, monkeypatch, dispatch_box, debug):
+    """Auto-gen of both comparison outputs runs exactly the command of the Gen. buttons over the same folders, so
+    the Png settings' "Dispatch plots" box and Debug apply, the viewer's comparison parquet is written and the
+    workbook goes to the project folder (before: --dispatch-plots whatever the box, no --debug, no
+    --comparison-parquet-dir, no --excel-dir)."""
+    _run_folder(manager.project_path, "b", state="succeeded")
+    _run_folder(manager.project_path, "c", state="succeeded")
+    manager.settings.auto_generate_comp_plots = True
+    manager.settings.auto_generate_comp_excel = True
+    manager.settings.comparison_plot_settings.dispatch_plots = dispatch_box
+    manager.settings.debug_level = debug
+    manager._jobs = [_job(s, JobStatus.SUCCESS, i) for i, s in enumerate("bc", start=10)]
+    commands: list[list[str]] = []
+
+    class FakePopen:
+        def __init__(self, cmd, **kwargs):
+            commands.append(list(cmd))
+            self.stdout = iter(())
+            self.pid = 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(em.subprocess, "Popen", FakePopen)
+    manager._run_post_execution()
+
+    actions = OutputActionManager(manager.project_path, manager.settings)
+    gen = actions._build_comparison_cmd([(0, "b"), (0, "c")], plots=True, excel=True)
+    assert commands == [gen]
+    assert ("--dispatch-plots" in gen, any(a.startswith("--debug") for a in gen)) == (dispatch_box, dispatch_box)
+    assert gen[gen.index("--excel-dir") + 1] == str(manager.project_path)
+    assert "--comparison-parquet-dir" in gen
 
 
 @pytest.fixture

@@ -86,7 +86,7 @@ class ExecutionManager(_JobCommands):
                 final state.
             on_comparison_done: Callback, from the post-batch thread, after the comparison made after a batch
                 succeeded: ``(project path, compared result folders, comparison pngs made, workbook written
-                relative to the project or None)``.  The settings are the caller's to change (on its own
+                into the project folder, its name, or None)``.  The settings are the caller's to change (on its own
                 thread), never this thread's.
         """
         self._lock = threading.Lock()

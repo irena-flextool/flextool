@@ -18,6 +18,63 @@ from flextool.run_record import describe_unusable, read_status_settled, results_
 from flextool.safe_names import describe_name, output_name_problem
 
 
+def active_plot_configs(ps, config_file: str | None = None) -> list[str]:
+    """The plot configurations to draw for the plot settings *ps* (``PlotSettings``): its ``active_configs``, else
+    every configuration of its configuration file (*config_file* when given, else ``ps.config_file``, else the
+    bundled ``default_plots.yaml``), else ``["default"]``."""
+    if ps.active_configs:
+        return ps.active_configs
+    from flextool._resources import package_data_path
+    from flextool.gui.config_parser import parse_plot_configs
+
+    config_file = config_file if config_file is not None else ps.config_file
+    if config_file:
+        config_path = Path(config_file)
+        if not config_path.is_absolute():
+            config_path = Path.cwd() / config_path
+    else:
+        config_path = package_data_path("schemas/default_plots.yaml")
+    return parse_plot_configs(config_path) or ["default"]
+
+
+def comparison_command(project_path: Path, settings, folders: list[str], *, plots: bool, excel: bool) -> list[str]:
+    """The ``cmd_scenario_results`` command line of a comparison of the result *folders* of the project: the same for
+    the Gen. buttons (comparison pngs: *plots*; comparison Excel: *excel*) and the automatic comparison after a batch
+    (both, as its Auto-gen boxes say).  It writes the comparison parquet the Result viewer reads, the plots into
+    ``output_plot_comparisons/``, with the dispatch plots when the Png settings' "Dispatch plots" box is ticked (and
+    the per-node ones with Debug on), and the workbook into the project folder."""
+    comp = settings.comparison_plot_settings
+    cmd: list[str] = [
+        sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_scenario_results",
+        "--parquet-base-dir", str(project_paths.parquet_dir(project_path)),
+        "--alternatives", *folders,
+        "--plot-dir", str(project_paths.plot_comparisons_dir(project_path)),
+        "--comparison-parquet-dir", str(project_paths.parquet_comparison_dir(project_path)),
+    ]
+    # A setting that still names the removed default_comparison_plots.yaml: the comparison plots are in
+    # default_plots.yaml.
+    cfg_file = comp.config_file
+    if cfg_file and cfg_file.endswith("default_comparison_plots.yaml"):
+        cfg_file = cfg_file.replace("default_comparison_plots.yaml", "default_plots.yaml")
+    if cfg_file:
+        cmd.extend(["--output-config-path", cfg_file])
+    cmd.extend(["--active-configs", *active_plot_configs(comp, cfg_file)])
+    if comp.duration > 0:
+        cmd.extend(["--plot-rows", str(comp.start_time), str(comp.start_time + comp.duration - 1)])
+    if plots and comp.dispatch_plots:
+        cmd.append("--dispatch-plots")
+        # With Debug on, the per-node dispatch plots too.
+        if settings.debug_level != "off":
+            cmd.append(f"--debug={settings.debug_level}")
+    if excel:
+        cmd.extend(["--write-to-xlsx", "--write-dispatch-xlsx", "--excel-dir", str(project_path)])
+    if comp.only_first_file:
+        cmd.append("--only-first-file-per-plot")
+    if comp.write_plot_data:
+        cmd.append("--write-plot-data")
+    return cmd
+
+
 class _JobCommands:
     """Build a scenario's command line; run the comparison after a batch (mixin of :class:`ExecutionManager`)."""
 
@@ -72,18 +129,7 @@ class _JobCommands:
             cmd.extend(["--output-config", single.config_file])
 
         # Active configs — pass all available if none explicitly set
-        active = single.active_configs
-        if not active:
-            from flextool._resources import package_data_path
-            from flextool.gui.config_parser import parse_plot_configs
-            if single.config_file:
-                config_path = Path(single.config_file)
-                if not config_path.is_absolute():
-                    config_path = Path.cwd() / config_path
-            else:
-                config_path = package_data_path("schemas/default_plots.yaml")
-            active = parse_plot_configs(config_path) or ["default"]
-        cmd.extend(["--active-configs", *active])
+        cmd.extend(["--active-configs", *active_plot_configs(single)])
 
         # Plot rows (start_time .. start_time + duration - 1)
         if single.duration > 0:
@@ -230,60 +276,8 @@ class _JobCommands:
             logger.info("No successful scenarios with usable results; skipping comparison")
             return
 
-        cmd = [
-            sys.executable,
-            SAFE_PATH_FLAG, "-m",
-            "flextool.cli.cmd_scenario_results",
-            "--parquet-base-dir",
-            str(project_paths.parquet_dir(self.project_path)),
-            "--alternatives",
-            *all_scenarios,
-            "--plot-dir",
-            str(project_paths.plot_comparisons_dir(self.project_path)),
-        ]
-
-        comp = settings.comparison_plot_settings
-
-        # Self-heal stale settings still pointing at the removed
-        # default_comparison_plots.yaml — comparison rendering now lives
-        # in default_plots.yaml.
-        cfg_file = comp.config_file
-        if cfg_file and cfg_file.endswith("default_comparison_plots.yaml"):
-            cfg_file = cfg_file.replace(
-                "default_comparison_plots.yaml", "default_plots.yaml",
-            )
-
-        if cfg_file:
-            cmd.extend(["--output-config-path", cfg_file])
-
-        active = comp.active_configs
-        if not active:
-            from flextool._resources import package_data_path
-            from flextool.gui.config_parser import parse_plot_configs
-            if cfg_file:
-                config_path = Path(cfg_file)
-                if not config_path.is_absolute():
-                    config_path = Path.cwd() / config_path
-            else:
-                config_path = package_data_path("schemas/default_plots.yaml")
-            active = parse_plot_configs(config_path) or ["default"]
-        cmd.extend(["--active-configs", *active])
-
-        if comp.duration > 0:
-            first_row = comp.start_time
-            last_row = comp.start_time + comp.duration - 1
-            cmd.extend(["--plot-rows", str(first_row), str(last_row)])
-
-        if do_comp_plots:
-            cmd.append("--dispatch-plots")
-
-        if do_comp_excel:
-            cmd.extend(["--write-to-xlsx", "--write-dispatch-xlsx"])
-
-        if comp.only_first_file:
-            cmd.append("--only-first-file-per-plot")
-        if comp.write_plot_data:
-            cmd.append("--write-plot-data")
+        # The command the Gen. buttons run, with both outputs the Auto-gen boxes ask for.
+        cmd = comparison_command(self.project_path, settings, all_scenarios, plots=do_comp_plots, excel=do_comp_excel)
 
         logger.info("Running post-execution comparison:\n%s", format_cmd_for_log(cmd))
 
@@ -340,14 +334,10 @@ class _JobCommands:
             self.append_stdout(job.job_id, "Comparison failed with exception")
         finally:
             self.finish_job(job.job_id, success)
-        # A comparison that succeeded is recorded (its folders, and the workbook it wrote: no --excel-dir, so in
-        # the plot folder) by the window, on its own thread; a failed or killed one changes no record.
+        # A comparison that succeeded is recorded (its folders, and the workbook it wrote into the project folder)
+        # by the window, on its own thread; a failed or killed one changes no record.
         if success and self._on_comparison_done is not None:
-            workbook = None
-            if do_comp_excel:
-                workbook = (project_paths.plot_comparisons_dir(self.project_path)
-                            / project_paths.comparison_workbook(len(all_scenarios))
-                            ).relative_to(self.project_path).as_posix()
+            workbook = project_paths.comparison_workbook(len(all_scenarios)) if do_comp_excel else None
             try:
                 self._on_comparison_done(self.project_path, list(all_scenarios), do_comp_plots, workbook)
             except Exception:

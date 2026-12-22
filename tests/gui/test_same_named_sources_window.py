@@ -167,10 +167,10 @@ def test_two_same_named_sources_through_the_window(window, tmp_path: Path, monke
     # The post-batch comparison's record (on the Tk thread): the folders' keys and the workbook it wrote.
     main.project_settings.comp_plots_scenarios = []
     main._record_auto_comparison(project, ["base_1", "base_2"], True,
-                                 "output_plot_comparisons/compare_2_scens.xlsx")
+                                 "compare_2_scens.xlsx")
     assert main.project_settings.comp_plots_scenarios == ["1|base", "2|base"]
     assert main.project_settings.comp_excel_scenarios == ["1|base", "2|base"]
-    assert main.project_settings.comp_excel_workbook == "output_plot_comparisons/compare_2_scens.xlsx"
+    assert main.project_settings.comp_excel_workbook == "compare_2_scens.xlsx"
 
     # Two workbooks of one name: two conversions, two databases.
     monkeypatch.setattr(main_window_module.MainWindow, "_xlsx_convert_next", lambda self: None)

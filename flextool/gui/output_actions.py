@@ -12,8 +12,8 @@ from typing import Callable, TYPE_CHECKING
 from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG, child_env
 from flextool.gui.cli_format import format_cmd_for_log
-from flextool.gui.config_parser import parse_plot_configs
-from flextool.gui.data_models import PlotSettings, ProjectSettings
+from flextool.gui.data_models import ProjectSettings
+from flextool.gui.execution_manager._commands import active_plot_configs, comparison_command
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
@@ -182,28 +182,6 @@ class OutputActionManager:
         ]
 
     # ------------------------------------------------------------------
-    # Config helpers
-    # ------------------------------------------------------------------
-
-    @staticmethod
-    def _resolve_active_configs(ps: PlotSettings, default_config: str) -> list[str]:
-        if ps.active_configs:
-            return ps.active_configs
-        if ps.config_file:
-            config_path = Path(ps.config_file)
-            if not config_path.is_absolute():
-                config_path = Path.cwd() / config_path
-        else:
-            # Bundled default — ``default_config`` is the historical
-            # repo-relative path (``templates/default_plots.yaml``);
-            # we resolve it against ``schemas/`` in the
-            # package so wheel installs work.
-            from flextool._resources import package_data_path
-            basename = Path(default_config).name
-            config_path = package_data_path(f"schemas/{basename}")
-        return parse_plot_configs(config_path) or ["default"]
-
-    # ------------------------------------------------------------------
     # Command builders
     # ------------------------------------------------------------------
 
@@ -229,8 +207,7 @@ class OutputActionManager:
         if single.config_file:
             cmd.extend(["--config-path", single.config_file])
 
-        active = self._resolve_active_configs(single, "templates/default_plots.yaml")
-        cmd.extend(["--active-configs", *active])
+        cmd.extend(["--active-configs", *active_plot_configs(single)])
 
         if single.duration > 0:
             first_row = single.start_time
@@ -251,60 +228,10 @@ class OutputActionManager:
         plots: bool,
         excel: bool,
     ) -> list[str]:
-        settings = self.settings
-        comp = settings.comparison_plot_settings
-        parquet_base = project_paths.parquet_dir(self.project_path)
-        plot_dir = project_paths.plot_comparisons_dir(self.project_path)
-
-        subdirs = self.comparison_folders(scenario_ids)
-
-        cmd: list[str] = [
-            sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_scenario_results",
-            "--parquet-base-dir", str(parquet_base),
-            "--alternatives", *subdirs,
-            "--plot-dir", str(plot_dir),
-        ]
-
-        comparison_parquet_dir = project_paths.parquet_comparison_dir(self.project_path)
-        cmd.extend(["--comparison-parquet-dir", str(comparison_parquet_dir)])
-
-        if comp.config_file:
-            # Self-heal stale settings still pointing at the removed
-            # default_comparison_plots.yaml.
-            cfg_file = comp.config_file
-            if cfg_file.endswith("default_comparison_plots.yaml"):
-                cfg_file = cfg_file.replace(
-                    "default_comparison_plots.yaml", "default_plots.yaml",
-                )
-            cmd.extend(["--output-config-path", cfg_file])
-
-        active = self._resolve_active_configs(comp, "templates/default_plots.yaml")
-        cmd.extend(["--active-configs", *active])
-
-        if comp.duration > 0:
-            first_row = comp.start_time
-            last_row = comp.start_time + comp.duration - 1
-            cmd.extend(["--plot-rows", str(first_row), str(last_row)])
-
-        if plots and comp.dispatch_plots:
-            cmd.append("--dispatch-plots")
-
-        # When the project debug level is on, generate per-node dispatch
-        # plots too (Stage 4.4).  Reuse the project ``debug_level`` rather
-        # than inventing a new flag; ``off`` stays node-plot-free.
-        if plots and comp.dispatch_plots and settings.debug_level != "off":
-            cmd.append(f"--debug={settings.debug_level}")
-
-        if excel:
-            cmd.extend(["--write-to-xlsx", "--write-dispatch-xlsx"])
-            cmd.extend(["--excel-dir", str(self.project_path)])
-
-        if comp.only_first_file:
-            cmd.append("--only-first-file-per-plot")
-        if comp.write_plot_data:
-            cmd.append("--write-plot-data")
-
-        return cmd
+        """The comparison of the usable result folders of *scenario_ids* (:meth:`comparison_folders`), the command
+        the automatic comparison after a batch runs too (:func:`comparison_command`)."""
+        return comparison_command(self.project_path, self.settings, self.comparison_folders(scenario_ids),
+                                  plots=plots, excel=excel)
 
     # ------------------------------------------------------------------
     # Internal helpers

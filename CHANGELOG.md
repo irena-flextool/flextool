@@ -418,6 +418,11 @@ a parameter of your own uses stays).
   got the same colour for good (`coal_1` and `coal_chp_1` both blue), and running one input source's scenarios
   deleted the colours you picked for the entities only another input source has.  The colours of entities that no
   input source of the project has any more are still removed, but only when every source could be read.
+- The automatic comparison after a batch (Auto-gen of Comparison pngs / Excel) runs the same command as the Gen.
+  buttons: the Png settings' *Dispatch plots* box applies (before, dispatch, ramp envelope and ramp frequency plots
+  were drawn whatever it said), Debug adds the per-node dispatch plots, the comparison data the Result viewer reads
+  is refreshed, and the workbook goes to the project folder, where Open and the ✓ look (before, to
+  `output_plot_comparisons/`, so it was never opened).
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
