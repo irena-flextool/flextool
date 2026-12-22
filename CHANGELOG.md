@@ -4,10 +4,11 @@ Data version 89.  The upgrade removes the storage parameter `invest_forced`, whi
 value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
 `invest_method` that has period limits), and where that alternative already has a value there, that value is kept;
 where a scenario takes one of the two from a higher alternative, the value is not moved (the two limits would
-contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database solves the same model.  The
-upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node` and `group.transfer_method`
-(where they are the shipped text) to state the DC power-flow input checks below.  It removes the value lists `has_DC`, `has_invest`,
-`optional_output` and `results`, which no parameter uses (a list that a parameter of your own uses stays).
+contradict); the upgrade prints each storage it changed or did not move.  Without `invest_forced` values a database
+solves the same model.  The upgrade also rewrites the descriptions of `connection.reactance`, `group.reference_node`
+and `group.transfer_method` (where they are the shipped text) to state the DC power-flow input checks below.  It
+removes the value lists `has_DC`, `has_invest`, `optional_output` and `results`, which no parameter uses (a list that
+a parameter of your own uses stays).
 
 ### Behaviour changes — read before upgrading
 - `co2_max_total` 0 is a cap of 0 tonnes, as the documentation says.  Before, 0 meant no cap.
