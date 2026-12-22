@@ -12,7 +12,7 @@ from flextool.assistant import cli, mcp_server, prompt, unit_wording
 from flextool.assistant.errors import MESSAGES
 from flextool.assistant.inputs import _values
 from flextool.assistant.inputs._notes import traps
-from flextool.assistant.inputs._schema import shipped_schema
+from flextool.update_flextool.shipped_schema import shipped_schema
 from flextool.assistant.results import _entity
 from flextool.assistant.registry import DATA_SENTENCE, all_tools
 from flextool.update_flextool import FLEXTOOL_DB_VERSION

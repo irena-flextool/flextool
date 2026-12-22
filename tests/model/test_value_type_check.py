@@ -1,0 +1,181 @@
+"""Values of a type the parameter does not take, and the period coverage of a per-period annual ladder.
+
+``validate_value_types`` (first of ``input_derivation.run``'s checks) compares every explicit value with the shipped
+schema's ``parameter_types``.  Before it an array ``inflow`` with ``use_original`` removed the node's demand without
+a word, a map whose branches differ in depth crashed the engine reader with a bare ``IndexError``, a map
+``reactance`` crashed with a ``TypeError`` and a period map ``virtual_unitsize`` changed the LP.
+
+``validate_period_keys`` checks the period level of a per-period ``price_ladder_annual`` (period → tier → {price,
+quantity}) and that it covers the periods of the solves that run.  Before it a ladder without a solve period, or
+with a mistyped one, left the commodity free and unlimited in that period (LP equal to a price-0, unlimited tier).
+
+Databases: ``tests/fixtures/tests.json`` + one override alternative.  Schema types (``spinedb_schema.json``):
+``node.inflow`` float, map 1, map 3; ``node.penalty_up`` float, map 1, 2, 3; ``connection.reactance`` and
+``unit.virtual_unitsize`` float only (the connection ``dc_line`` is added in the override alternative).  Ladder chain ``init, west, coal, ladder_ann_on, 5weeks``: the solve
+``y2020_5week`` has ``period_timeset`` p2020, p2025, ``invest_periods`` p2020, p2025, ``realized_periods`` p2020, so the
+periods of the solves that run are p2020 and p2025; ``ladder_ann_on`` sets coal's ``price_method`` to
+``price_ladder_annual`` with a ladder for p2020, p2025, p2030 and p2035.  Messages are the expected text, written
+by hand.
+"""
+from __future__ import annotations
+
+import pytest
+import spinedb_api as api
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.update_flextool.db_handle import open_database_mapping
+from tests.engine._unit_db import PLANT_CHAIN, b64, make_db, run
+
+TYPE_HEADER = "Values of a type the parameter does not take:\n  "
+KEY_HEADER = "Map keys that are not periods of any solve in the database:\n  "
+KEY_ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
+GAP_HEADER = "Period maps without a value for a period of the solves that run:\n  "
+LADDER_CHAIN = ["init", "west", "coal", "ladder_ann_on", "5weeks"]
+#: A connection active in the override alternative (a value of an inactive entity is not in the scenario).
+DC_LINE = [["connection", "dc_line", None]]
+
+
+@pytest.fixture(autouse=True)
+def _strict_autoscale(monkeypatch):
+    monkeypatch.setenv("FLEXTOOL_AUTOSCALE_STRICT", "1")
+
+
+def _map(data: list, index_name: str | None = None) -> dict:
+    value: dict = {"index_type": "str", "data": data}
+    if index_name is not None:
+        value["index_name"] = index_name
+    return value
+
+
+def _nested(data: list) -> dict:
+    return {"type": "map", **_map(data)}
+
+
+def _type_check(url: str, scenario: str) -> None:
+    from flextool.input_derivation._validators import validate_value_types
+
+    with open_database_mapping(url) as db:
+        db.fetch_all("entity")
+        db.fetch_all("parameter_value")
+        api.filters.scenario_filter.scenario_filter_from_dict(
+            db, api.filters.scenario_filter.scenario_filter_config(scenario))
+        validate_value_types(db)
+
+
+def _period_check(url: str, scenario: str) -> None:
+    """``validate_period_keys`` as ``input_derivation.run`` calls it (whole-database facts, then the filter)."""
+    from flextool.input_derivation import _validators as v
+    from flextool.spinedb_backend import SpineDBBackend
+
+    with open_database_mapping(url) as db:
+        db.fetch_all("entity")
+        db.fetch_all("parameter_value")
+        whole = v.database_time_facts(db)
+        api.filters.scenario_filter.scenario_filter_from_dict(
+            db, api.filters.scenario_filter.scenario_filter_config(scenario))
+        backend = SpineDBBackend.__new__(SpineDBBackend)
+        backend._db = db
+        backend._api = api
+        backend._scenario_name = scenario
+        v.validate_period_keys(backend, whole)
+
+
+# ---- value types -----------------------------------------------------------------------------------------------
+
+
+def test_values_off_the_type_list_are_listed_together(tmp_path_factory) -> None:
+    values = [
+        ["node", "west", "inflow", b64({"value_type": "float", "data": [-1.0, -1.0]}, "array")],
+        ["node", "west", "penalty_up", b64(_map([["p2020", 5.0], ["p2025", _nested([["t0001", 1.0]])]]), "map")],
+        ["connection", "dc_line", "reactance", b64(_map([["p2020", 0.1]]), "map")],
+        ["unit", "coal_plant", "virtual_unitsize", b64(_map([["p2020", 250.0]]), "map")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_bad", values=values, base_chain=PLANT_CHAIN, entities=DC_LINE)
+    with pytest.raises(FlexToolConfigError) as err:
+        _type_check(url, scen)
+    lines = str(err.value).removeprefix(TYPE_HEADER).split("\n  ")
+    assert str(err.value).startswith(TYPE_HEADER)
+    assert sorted(lines) == sorted([
+        "node 'west', parameter 'inflow' (alternative 'vt_bad'): an array; inflow takes a constant, or a map with "
+        "1 or 3 index levels.",
+        "node 'west', parameter 'penalty_up' (alternative 'vt_bad'): a map whose branches have 1 and 2 index "
+        "levels; every branch of a map needs the same number of levels; penalty_up takes a constant, or a map with "
+        "1 or 2 or 3 index levels.",
+        "connection 'dc_line', parameter 'reactance' (alternative 'vt_bad'): a map with 1 index level; reactance "
+        "takes a constant.",
+        "unit 'coal_plant', parameter 'virtual_unitsize' (alternative 'vt_bad'): a map with 1 index level; "
+        "virtual_unitsize takes a constant.",
+    ])
+
+
+def test_values_on_the_type_list_pass(tmp_path_factory) -> None:
+    values = [
+        ["node", "west", "inflow", b64(_map([["t0001", -1.0], ["t0002", -2.0]], "time"), "map")],
+        ["node", "west", "penalty_up", b64(_map([["p2020", _nested([["t0001", 1.0]])]], "period"), "map")],
+        ["connection", "dc_line", "reactance", b64(0.1, "float")],
+        ["unit", "coal_plant", "virtual_unitsize", b64(250.0, "float")],
+    ]
+    url, scen = make_db(tmp_path_factory, alt="vt_good", values=values, base_chain=PLANT_CHAIN, entities=DC_LINE)
+    _type_check(url, scen)
+
+
+def test_array_inflow_with_use_original_stops_the_run(tmp_path_factory) -> None:
+    """End to end: the array inflow no longer runs without the node's demand."""
+    values = [["node", "west", "inflow", b64({"value_type": "float", "data": [-1.0] * 72}, "array")],
+              ["node", "west", "inflow_method", b64("use_original", "str")]]
+    url, scen = make_db(tmp_path_factory, alt="vt_arr", values=values, base_chain=PLANT_CHAIN)
+    with pytest.raises(FlexToolConfigError) as err:
+        run(tmp_path_factory, url, scen)
+    assert str(err.value) == TYPE_HEADER + (
+        "node 'west', parameter 'inflow' (alternative 'vt_arr'): an array; inflow takes a constant, or a map with 1 "
+        "or 3 index levels.")
+
+
+# ---- per-period annual ladder ------------------------------------------------------------------------------------
+
+
+def _tier(price: float, quantity: float) -> dict:
+    return _nested([["price", price], ["quantity", quantity]])
+
+
+def _ladder(periods: list[str]) -> list:
+    return b64(_map([[p, _nested([["1", _tier(20.0, 1e5)], ["2", _tier(25.0, 1e5)]])] for p in periods]), "map")
+
+
+def test_ladder_without_a_solve_period_stops_the_run(tmp_path_factory) -> None:
+    url, scen = make_db(tmp_path_factory, alt="lad_gap", base_chain=LADDER_CHAIN,
+                        values=[["commodity", "coal", "price_ladder_annual", _ladder(["p2020"])]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _period_check(url, scen)
+    assert str(err.value) == GAP_HEADER + (
+        "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_gap'): no ladder for period 'p2025', "
+        "where the solves that run need one (without it the commodity would be free and unlimited there). Give a "
+        "ladder for every period, or a two-level ladder (tier → price, quantity) for all periods.")
+
+
+def test_ladder_with_a_mistyped_period_stops_the_run(tmp_path_factory) -> None:
+    url, scen = make_db(tmp_path_factory, alt="lad_typo", base_chain=LADDER_CHAIN,
+                        values=[["commodity", "coal", "price_ladder_annual",
+                                 _ladder(["p2020", "y2025", "p2030", "p2035"])]])
+    with pytest.raises(FlexToolConfigError) as err:
+        _period_check(url, scen)
+    assert str(err.value) == KEY_HEADER + (
+        "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_typo'): map key 'y2025' is not a "
+        "period. Did you mean 'p2025'?") + KEY_ESCAPE + "\n" + GAP_HEADER + (
+        "commodity 'coal', parameter 'price_ladder_annual' (alternative 'lad_typo'): no ladder for period 'p2025', "
+        "where the solves that run need one (without it the commodity would be free and unlimited there). Give a "
+        "ladder for every period, or a two-level ladder (tier → price, quantity) for all periods.")
+
+
+def test_ladder_covering_the_solve_periods_passes(tmp_path_factory) -> None:
+    url, scen = make_db(tmp_path_factory, alt="lad_good", base_chain=LADDER_CHAIN,
+                        values=[["commodity", "coal", "price_ladder_annual", _ladder(["p2020", "p2025"])]])
+    _period_check(url, scen)
+
+
+def test_ladder_of_a_commodity_priced_otherwise_is_not_required_to_cover(tmp_path_factory) -> None:
+    """The ladder is not read when ``price_method`` is ``price``: a missing period there is no error."""
+    url, scen = make_db(tmp_path_factory, alt="lad_unused", base_chain=LADDER_CHAIN,
+                        values=[["commodity", "coal", "price_ladder_annual", _ladder(["p2020"])],
+                                ["commodity", "coal", "price_method", b64("price", "str")]])
+    _period_check(url, scen)

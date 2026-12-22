@@ -21,10 +21,12 @@ The validators live as their own package because:
 Modules, by topic:
 
 - ``_common``: parameter-value rows and the value readers and numeric screens the checks share.
+- ``_value_types``: values of a type the parameter does not take (the schema's type list).
 - ``_time_facts``: the periods and time steps of the scenario and of the whole database
   (:class:`DatabaseTimeFacts`, :func:`database_time_facts`), the solves that run, the period-axis parameters.
 - ``_time``: timelines without durations, ``inflow`` keyed by period, time-series keys off every timeline.
-- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps.
+- ``_period_keys``: map keys of period-axis parameters that are not periods, profile period maps, per-period annual
+  ladders without a period of the solves that run.
 - ``_network``: groups, nodes and connections (capacity margin, group limits and memberships, node connections,
   units of measure, connection delay and start-up, reserves, ladder methods).
 - ``_processes``: unit inputs (min-load and piecewise efficiency, whole units, start-up inputs, input shares,
@@ -48,6 +50,7 @@ from flextool.input_derivation._validators._time import (
     validate_timeline_timestep_duration,
 )
 from flextool.input_derivation._validators._names import validate_names
+from flextool.input_derivation._validators._value_types import validate_value_types
 from flextool.input_derivation._validators._period_keys import (
     validate_period_keys,
 )
@@ -103,6 +106,7 @@ __all__ = [
     "validate_time_series_keys",
     "validate_period_keys",
     "validate_names",
+    "validate_value_types",
     "database_time_facts",
     "DatabaseTimeFacts",
     "validate_profile_links",

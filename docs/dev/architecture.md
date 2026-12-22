@@ -289,9 +289,12 @@ Runs once per run, before the first solve (the per-solve work is
 preprocessing step (commodity ladder, DC power flow, process methods,
 period sets, ...). The package's `run` in `__init__.py`:
 
-1. Spec-driven entity / default-value loops over the backend, then the checks of
-   the user's data (most validators run here, before any derivation, and report
-   together in one `FlexToolConfigError`), then the parameter spec loop.
+1. The value-type check (every value against the shipped schema's `parameter_types`,
+   `update_flextool/shipped_schema.py`; first, because the other checks read values by
+   their schema types), the spec-driven entity / default-value loops over the backend,
+   then the checks of the user's data (most validators run here, before any derivation,
+   and report together in one `FlexToolConfigError`), then the parameter spec loop.  The
+   period-key check reads its parameters from `_param_shapes.PERIOD_AXIS_PARAMS`.
 2. DB-driven derivations (DC power flow, process method, commodity ladders) and
    the checks that need the process method.
 3. The input-frame emitters (the run's sets).
@@ -521,10 +524,9 @@ fraction (caps continuous online below 1; forbids integer online entirely).
   time step; under an outer level labelled `period` the unnamed inner level `x` is the time step); other unnamed
   2-D Maps stay `stochastic` (only 3-level Maps fill `pbt_profile`), and `validate_period_keys` stops the run on
   them. Gap: the CSV `pdtProfile` seed has no period tier.
-- *Guarded by schema only* — `invest_max_total` and `virtual_unitsize` are `float`-only in `parameter_types`, so
-  the `keep="last"` collapse in `_e_explicit_param` and in the `virtual_unitsize` sub-branch of
-  `_entity_unitsize_lf` bites only if a value is authored against its declared type (value types are not yet
-  enforced strictly).
+- *Guarded by schema* — `invest_max_total` and `virtual_unitsize` are `float`-only in `parameter_types`, and the
+  input derivation's value-type check refuses any other type, so the `keep="last"` collapse in `_e_explicit_param`
+  and in the `virtual_unitsize` sub-branch of `_entity_unitsize_lf` never sees a map.
 
 ### `flextool/process_inputs/` — tabular → Spine DB
 
@@ -683,6 +685,7 @@ message_sources.py               The list's sources (W-0490, upgraded, unreadabl
 | `initialize_database.py` (`initialize_database`) | Create new DB from JSON template. |
 | `ensure_settings_db.py` | Idempotent settings-DB creation. |
 | `test_fixtures.py` | Migrate `tests/fixtures/*.json` to current schema and sync their schema sections. |
+| `shipped_schema.py` | The shipped `spinedb_schema.json` read once: classes, parameters (descriptions with the extension variants resolved), `parameter_types`, value lists; `ranks_in_words`. Read by the value-type check, the assistant and the docs build. |
 | `fixture_schema.py` | Schema sections of fixture / canonical JSONs generated from `spinedb_schema.json`; sync rules and drift listing. |
 | `extensions.py` | Database extensions: the rules (`EXTENSIONS`) that tag each class, definition and value-list entry with one extension (untagged = core), expanded by `sync_master_json_template` into the `extensions` section of `spinedb_schema.json` (never imported into a database); the installed list (`flextool_extension:<name>` metadata, written by `initialize_database` and step 88); `add_extensions` (`flextool-extensions add`); the shipped defaults the engine readers fall back to. |
 | `canonical_databases.py` | Materialise / migrate canonical example DBs from JSON. |

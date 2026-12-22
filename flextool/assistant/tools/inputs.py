@@ -22,7 +22,7 @@ from flextool.assistant.errors import (
 )
 from flextool.assistant.inputs import _db, _values
 from flextool.assistant.inputs._notes import notes_for
-from flextool.assistant.inputs._schema import ranks_in_words, shipped_schema
+from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 from flextool.assistant.inputs._units import NodeTopology, node_topology, parameter_unit_info
 from flextool.assistant.registry import Fit, make_tool
 from flextool.assistant.unit_wording import (

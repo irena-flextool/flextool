@@ -26,7 +26,7 @@ from typing import Any
 
 from flextool import units_of_measure as uom
 from flextool.units_of_measure import NOT_UNITS, bracket
-from flextool.assistant.inputs._schema import shipped_schema
+from flextool.update_flextool.shipped_schema import shipped_schema
 from flextool.assistant.unit_wording import DIMENSIONLESS
 
 _COUNT_FORMS = {"[MW or count]": "MW"}

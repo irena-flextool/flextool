@@ -49,9 +49,10 @@ def test_two_level_commodity_price_is_an_error(tmp_path_factory) -> None:
                         values=[["commodity", "coal", "price", map2("x", "x", {"p2020": {"t0001": 99.0}})]])
     with pytest.raises(FlexToolConfigError) as err:
         run(tmp_path_factory, url, scen)
-    text = str(err.value)
-    assert "commodity 'coal', parameter 'price': the value has 2 index levels" in text
-    assert "a constant, or a map over periods or over time (1 level)" in text
+    # Refused by the value-type check (the schema's type list of price: float, map 1, map 3), before the shape reader.
+    assert str(err.value) == (
+        "Values of a type the parameter does not take:\n  commodity 'coal', parameter 'price' (alternative "
+        "'lp_price_d2'): a map with 2 index levels; price takes a constant, or a map with 1 or 3 index levels.")
 
 
 def test_two_level_period_parameter_is_an_error(tmp_path_factory) -> None:
@@ -59,9 +60,13 @@ def test_two_level_period_parameter_is_an_error(tmp_path_factory) -> None:
     unit.  Before: dropped without a message."""
     url, scen = make_db(tmp_path_factory, alt="lp_imp_d2", base_chain=PLANT_CHAIN,
                         values=[["unit", PLANT, "invest_max_period", map2("x", "x", {"p2020": {"a": 1.0}})]])
-    with pytest.raises(FlexToolConfigError, match=r"unit 'coal_plant', parameter 'invest_max_period': the value "
-                                                  r"has 2 index levels"):
+    # Refused by the value-type check (the schema's type list: float, map 1), before the shape reader.
+    with pytest.raises(FlexToolConfigError) as err:
         run(tmp_path_factory, url, scen)
+    assert str(err.value) == (
+        "Values of a type the parameter does not take:\n  unit 'coal_plant', parameter 'invest_max_period' "
+        "(alternative 'lp_imp_d2'): a map with 2 index levels; invest_max_period takes a constant, or a map with 1 "
+        "index level.")
 
 
 def test_period_name_on_the_tier_level_of_a_ladder_is_an_error(tmp_path_factory) -> None:

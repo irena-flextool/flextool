@@ -1,5 +1,5 @@
-"""Map keys of period-axis parameters that are not periods (items 46 / 65), and the profile period maps the model
-cannot read (items 73, 223).
+"""Map keys of period-axis parameters that are not periods (items 46 / 65), the profile period maps the model
+cannot read (items 73, 223) and the per-period annual ladders without a period of the solves that run.
 
 Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
 
@@ -9,10 +9,11 @@ import difflib
 import json
 import re
 
+from flextool.engine.input._param_shapes import PARAM_ALLOWED_SHAPES, Shape
 from flextool.engine.input._solve_state import FlexToolConfigError
 from flextool import run_warnings
 from flextool.spinedb_backend._storage_view_mapping import is_projected
-from flextool.input_derivation._validators._common import _pv_rows
+from flextool.input_derivation._validators._common import _pv_rows, _str_values
 from flextool.input_derivation._validators._time_facts import (
     DatabaseTimeFacts,
     _branch_periods,
@@ -78,9 +79,13 @@ def _shown(keys: list[str]) -> str:
 
 
 def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
-                        timesteps: frozenset[str] | set[str], timesteps_b: frozenset[bytes], step_forms=None):
+                        timesteps: frozenset[str] | set[str], timesteps_b: frozenset[bytes], step_forms=None,
+                        ladder: bool = False):
     """``(code, level keys, offending keys)`` of one Map value of a period-axis parameter, or None when its keys
-    are fine (or not period keys; rank 3 and deeper are not checked).  A value of a time-capable parameter whose
+    are fine (or not period keys; rank 3 and deeper are not checked, except the period level of a per-period
+    ladder: ``ladder``, a parameter that takes period → tier → {price, quantity}, whose rank-3 value has its
+    outer level, unnamed or named ``period``, checked as periods; its rank-2 value, when the parameter takes no time
+    map, is tier → {price, quantity} and has no period level).  A value of a time-capable parameter whose
     first key is a time step is a time series: it is never parsed (one regex on the database JSON).  Codes:
     ``unknown`` (keys that are no period), ``time`` (a time-step key on a parameter that cannot vary over time; a
     key that is also a period of the database is a period, #76), ``number`` (numeric keys), ``nothing`` (a silent
@@ -98,8 +103,10 @@ def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
         return None
     levels = _value_levels(value)
     rank = len(levels)
-    if rank not in (1, 2):
+    if rank not in (1, 2) and not (ladder and rank == 3):
         return None
+    if ladder and rank == 2 and not takes_time:
+        return None  # tier → {price, quantity}: no period level (a misnamed level is the shape reader's error)
     label = _normalise_label(levels[0][0])
     keys = list(dict.fromkeys(levels[0][1]))
     if not keys:
@@ -111,8 +118,10 @@ def _period_key_finding(raw: bytes, takes_time: bool, universe: set[str],
         bad = [k for k in keys if k not in universe]
         return ("unknown", keys, bad) if bad else None
 
-    if label == "period":
+    if label == "period" or (rank == 3 and label is None):
         return unknown()
+    if rank == 3:
+        return None
     if rank == 2:
         # The outer level of a period x time map (a silent outer level reads as period when its keys hit periods
         # and no time step; else it is a branch or time level, not checked).
@@ -195,9 +204,28 @@ def _profile_period_finding(raw: bytes, universe: set[str], universe_b: tuple[by
     return ("missing", missing) if missing else None
 
 
+def _ladder_periods(raw: bytes) -> set[str] | None:
+    """The period keys of a per-period ladder value (period → tier → {price, quantity}: three levels, the outer one
+    unnamed or named ``period``), None for a ladder without a period level (tier → {price, quantity})."""
+    from flextool.engine.input._param_shapes import _normalise_label
+
+    value = json.loads(raw)
+    if not isinstance(value, dict):
+        return None
+    levels = _value_levels(value)
+    if len(levels) != 3 or _normalise_label(levels[0][0]) not in (None, "period"):
+        return None
+    return set(levels[0][1])
+
+
+#: The ladder whose per-period value must cover the periods of the solves that run, and the price method that reads it.
+_ANNUAL_LADDER = ("commodity", "price_ladder_annual")
+
+
 _PERIOD_KEY_HEADER = "Map keys that are not periods of any solve in the database:\n  "
 _PERIOD_KEY_ESCAPE = "\nIf a key is a period of data you keep for other models, add it to model.periods_available."
 _PERIOD_SHAPE_HEADER = "Period maps that the model cannot read:\n  "
+_PERIOD_GAP_HEADER = "Period maps without a value for a period of the solves that run:\n  "
 
 
 def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
@@ -208,8 +236,10 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     ``p2030x``) is dropped without a word: ``existing`` became 0, ``startup_cost`` vanished, an extra key of
     ``co2_max_period`` was ignored.  Checked once per run (``input_derivation.run``, before the parameter read):
     the explicit values of the period-axis parameters (:func:`_period_axis_params`; maps keyed by a constraint or
-    by hours are not period maps), rank 1 and 2 maps (rank 2: the outer level only; rank 3, the stochastic and
-    ladder maps, is out of scope), time series.
+    by hours are not period maps; a part-load curve's period level is checked with the curve,
+    ``validate_piecewise_linear_inputs``), rank 1 and 2 maps (rank 2: the outer level only), the period level of a
+    per-period ladder (period → tier → {price, quantity}), time series; the other rank-3 maps (stochastic time) are
+    not checked.
 
     Period universe: the periods of the **whole** database (``whole``, :func:`database_time_facts`), so a key
     that is a period of another scenario's solve, or listed in ``model.periods_available``, is fine; the
@@ -237,6 +267,10 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
       or labelled ``period``) without a value for some periods of the solves that run (:func:`_used_solve_periods`; a solve no model runs does not count) → one warning per map (the profile is 0 there; the parameter resolver would drop such an
       entity without a word, ``_param_shapes._resolve._silent_entity_axes``).
 
+    * ``commodity.price_ladder_annual`` per period on a commodity with ``price_method`` *price_ladder_annual*: a
+      period of the solves that run (:func:`_used_solve_periods`) without a ladder → error (the commodity would be
+      free and unlimited in that period; a stochastic branch period takes its anchor's ladder).
+
     Each error names the entity, the parameter, the alternative and up to 3 keys, with the closest period
     (:func:`_period_suggestions`).  Without ``whole`` (a source that is not a URL) the universe is the scenario's,
     so the keys that are not periods are a warning (W-0312); the time-step, time-series and numeric-key errors
@@ -245,8 +279,8 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
 
     ``time_vocab``: :func:`_scenario_time_vocab` of ``src`` when the caller has it (``input_derivation.run``),
     so the scenario's periods and timelines are not read twice.  The error lists the keys that are not periods
-    (header :data:`_PERIOD_KEY_HEADER`, then the ``periods_available`` hint) and the maps of the wrong kind
-    (:data:`_PERIOD_SHAPE_HEADER`) as two blocks.
+    (header :data:`_PERIOD_KEY_HEADER`, then the ``periods_available`` hint), the maps of the wrong kind
+    (:data:`_PERIOD_SHAPE_HEADER`) and the ladders without a period (:data:`_PERIOD_GAP_HEADER`) as blocks.
     """
     if time_vocab is None:
         time_vocab = _scenario_time_vocab(src)
@@ -269,7 +303,14 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     errors: list[str] = []      # keys that are no period (depend on the universe)
     shape_errors: list[str] = []  # time steps, time series and numbers (always errors)
     unknown_entities: list[str] = []  # the entities of ``errors`` (W-0312 without ``whole``)
+    gap_errors: list[str] = []  # per-period annual ladders without a period of the solves that run
+    ladder_priced: set[str] | None = None  # commodities with price_method price_ladder_annual
+    ladder_seen: dict[bytes, set[str] | None] = {}
     for (cls, par), takes_time in sorted(_period_axis_params().items()):
+        shapes = PARAM_ALLOWED_SHAPES.get((cls, par), ())
+        if Shape.MAP_PERIOD_LOAD in shapes:
+            continue  # a part-load curve: its period level is checked with the curve (validate_piecewise_linear_inputs)
+        ladder = Shape.MAP_PERIOD_TIER_FACET in shapes
         for pv in _pv_rows(src, cls, par):
             if is_projected(pv):
                 continue  # a storage's value on its node: checked (and named) as the storage's own row
@@ -323,7 +364,24 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
             finding = seen.get(cache_key, False)
             if finding is False:
                 finding = seen[cache_key] = _period_key_finding(raw, takes_time, universe, timesteps, timesteps_b,
-                                                                   step_forms)
+                                                                   step_forms, ladder)
+            if (cls, par) == _ANNUAL_LADDER:
+                if ladder_priced is None:
+                    ladder_priced = {byname[0] for byname, method in _str_values(src, "commodity", "price_method").items()
+                                     if method == "price_ladder_annual"}
+                if pv["entity_byname"][0] in ladder_priced:
+                    if raw not in ladder_seen:
+                        ladder_seen[raw] = _ladder_periods(raw)
+                    if ladder_seen[raw] is not None:
+                        if solve_periods is None:
+                            solve_periods = _used_solve_periods(src)
+                        missing = sorted(solve_periods - ladder_seen[raw])
+                        if missing:
+                            gap_errors.append(
+                                f"{where}: no ladder for period{'' if len(missing) == 1 else 's'} {_shown(missing)}, "
+                                "where the solves that run need one (without it the commodity would be free and "
+                                "unlimited there). Give a ladder for every period, or a two-level ladder (tier → "
+                                "price, quantity) for all periods.")
             if finding is None:
                 continue
             code, keys, bad = finding
@@ -349,5 +407,7 @@ def validate_period_keys(src, whole: DatabaseTimeFacts | None = None,
     blocks = [unknown] if unknown else []
     if shape_errors:
         blocks.append(_PERIOD_SHAPE_HEADER + "\n  ".join(shape_errors))
+    if gap_errors:
+        blocks.append(_PERIOD_GAP_HEADER + "\n  ".join(gap_errors))
     if blocks:
         raise FlexToolConfigError("\n".join(blocks))

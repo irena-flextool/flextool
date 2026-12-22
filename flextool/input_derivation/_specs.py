@@ -288,7 +288,7 @@ _PARAMETER_SPECS: list[dict] = [
                     ("node", "availability"), ("node", "storage_state_reference_value")],
         "header": "node,nodeParam,time,pt_node",
         "filename": "input/pt_node.csv",
-        "filter_in_type": ["1d_map", "array", "time_series"],
+        "filter_in_type": ["1d_map"],
         "filter_out_index": "period",
         "param_print": True,
     },
@@ -318,7 +318,7 @@ _PARAMETER_SPECS: list[dict] = [
         "cl_pars": [("node", "inflow")],
         "header": "node,time,pt_node_inflow",
         "filename": "input/pt_node_inflow.csv",
-        "filter_in_type": ["1d_map", "array", "time_series"],
+        "filter_in_type": ["1d_map"],
         "filter_out_index": "period",
     },
     {

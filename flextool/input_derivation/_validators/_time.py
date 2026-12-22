@@ -122,16 +122,17 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
     time); it cannot be period-based (docs/reference/entities_and_time.md, 'Timesteps and periods').  A period-keyed value is not
     read by any path: before this check it silently became inflow 0.  Flagged:
       * a 1-D map with index_name 'period';
-      * any 2-D map (the schema has no rank-2 inflow; a period x time map is the usual intent);
       * a 1-D map with another index_name whose keys are all period names and none a timestep name.
+    A 2-D map (a period x time map is the usual intent) is refused before, by :func:`validate_value_types` (the
+    schema has no rank-2 inflow).
 
     Period names: the keys of every ``solve.period_timeset``, the entries of the 1-D period arrays of a solve
     (``realized_periods``, ``invest_periods``, ``realized_invest_periods``, ``plans_to_lower_solve_periods``) and the index
     keys at every level of their Map variants (never Map values: nested-investment variants map period to a Map).
     Timestep names: the keys of every ``timeline.timestep_duration``.  Both sets are built first (only when some
     inflow is a map), then each map is classified right after its one decode (:func:`decode_value`, nothing cached
-    on the item): the stored rank comes with the decode, only rank-1 and rank-2 maps are built (rank 2 for its
-    first-level keys only), and only the first 3 keys of an offending map are kept.
+    on the item): the stored rank comes with the decode, only rank-1 maps are built, and only the first 3 keys of an
+    offending map are kept.
 
     ``src`` is the ``SpineDBBackend`` of ``input_derivation.run`` (or a scenario-filtered ``DatabaseMapping``);
     ``vocab`` the ``(periods, timelines)`` of :func:`_scenario_time_vocab`, shared with
@@ -148,13 +149,11 @@ def validate_node_inflow_not_period(src, vocab: tuple[set[str], dict[str, list[s
 
     problems: list[str] = []
     for pv in inflow_maps:
-        value, rank = decode_value(pv["value"], pv["type"], map_ranks=(1, 2))
-        if rank not in (1, 2):
+        value, rank = decode_value(pv["value"], pv["type"], map_ranks=(1,))
+        if rank != 1:
             continue
         indexes = value.indexes
-        if rank == 2:
-            reason = "a 2-D map"
-        elif value.index_name == "period":
+        if value.index_name == "period":
             reason = "index_name 'period'"
         elif _keys_all_periods(indexes, periods, timesteps):
             reason = "all map keys are period names"

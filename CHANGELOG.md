@@ -227,6 +227,15 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   steps printed "has been done before" and went on.  A `solve.solver_arguments` value that cannot be read stops the
   upgrade through data version 56 naming the solve (before: left unconverted).  A database without the
   `solve_advanced` or `timeline` parameter group no longer stops the upgrade through data versions 45–64.
+- A value of a type its parameter does not take stops the run with an error naming the entity, the parameter, the
+  alternative and the types the parameter takes.  Before, an array `inflow` with `inflow_method` *use_original*
+  dropped the node's demand without a word, a map whose branches have different numbers of index levels or a map
+  `reactance` / `base_MVA` crashed the run with an internal error, and a period map `virtual_unitsize` changed the
+  model.
+- A per-period `price_ladder_annual` (period → tier → {price, quantity}) of a commodity priced by that ladder must
+  have a ladder for every period of the solves that run, and its period keys are checked like those of the other
+  period maps: a missing or mistyped period stops the run.  Before, the commodity was free and unlimited in that
+  period, without a word.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200

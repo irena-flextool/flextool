@@ -212,24 +212,15 @@ def database_time_facts(db) -> DatabaseTimeFacts:
 
 @functools.lru_cache(maxsize=1)
 def _period_axis_params() -> dict[tuple[str, str], bool]:
-    """``{(class, parameter): takes a time map}`` of the parameters with a period axis, from the schema: every
-    parameter whose shipped-schema description has a shape sentence (``Constant or period.``, ``Constant, period,
-    time or period+time.``) naming ``period`` or ``period+time``, except the ``solve`` / ``model`` time structure;
-    it takes a time map when the sentence names ``time``, ``period+time`` or ``stochastic time``.  Plus the node /
-    node__profile names the storage view gives those storage / storage__profile parameters (``NODE_PARAMETERS``,
-    ``PROFILE_FEES``; their projected rows are checked as the storage's own).  Maps keyed by something else
-    (``constraint_flow_coeff`` by constraint, ``delay`` by hours) have no such sentence."""
-    from flextool.assistant.inputs._schema import shape_sentence, shape_tokens, shipped_schema
+    """``{(class, parameter): takes a time map}`` of the parameters with a period axis: the table
+    ``_param_shapes.PERIOD_AXIS_PARAMS``, plus the node / node__profile names the storage view gives those
+    storage / storage__profile parameters (``NODE_PARAMETERS``, ``PROFILE_FEES``; their projected rows are checked as
+    the storage's own).  Maps keyed by something else (``constraint_flow_coeff`` by constraint, ``delay`` by hours)
+    are not in the table."""
+    from flextool.engine.input._param_shapes import PERIOD_AXIS_PARAMS
     from flextool.engine.input._storage_view import NODE_PARAMETERS, PROFILE_CLASS, PROFILE_FEES
 
-    out: dict[tuple[str, str], bool] = {}
-    for (cls, par), definition in shipped_schema().parameters.items():
-        if cls in ("solve", "model"):
-            continue
-        sentence = shape_sentence(definition.description)
-        tokens = set(shape_tokens(sentence)) if sentence else set()
-        if tokens & {"period", "period+time"}:
-            out[(cls, par)] = bool(tokens & {"time", "period+time"}) or any("stochastic time" in t for t in tokens)
+    out = dict(PERIOD_AXIS_PARAMS)
     storage_class, node_class = PROFILE_CLASS
     for (cls, par), takes_time in list(out.items()):
         if cls == "storage" and par in NODE_PARAMETERS:

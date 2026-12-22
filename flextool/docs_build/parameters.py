@@ -24,7 +24,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from flextool.assistant.inputs._schema import ranks_in_words, shape_sentence, shape_tokens, shipped_schema
+from flextool.assistant.inputs._schema import shape_sentence, shape_tokens
+from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
 from flextool.units_of_measure import bracket
 from flextool.assistant.inputs._units import parameter_unit
 from flextool.export_to_tabular.formatting import description_cell_value

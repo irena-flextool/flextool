@@ -91,7 +91,8 @@ Modules
 -------
 
 * ``_types`` — :class:`Shape`, :class:`AxisName`, :class:`LeafKind`, :class:`ParamAxes`, :class:`ResolvedShape`.
-* ``_table`` — :data:`PARAM_ALLOWED_SHAPES` and the parameter sets kept with it.
+* ``_table`` — :data:`PARAM_ALLOWED_SHAPES` and the parameter sets kept with it (:data:`PERIOD_AXIS_PARAMS`: every
+  parameter with a period axis, for the input checks).
 * ``_source`` — reading a parameter frame / a view without some entities from the input source.
 * ``_labels`` — raw ``index_name`` label paths: normalisation, allow-list checks and their user messages.
 * ``_stochastic_time`` — stochastic-time entities and the load's folded emit frames.
@@ -115,6 +116,7 @@ from flextool.engine.input._param_shapes._types import (
 from flextool.engine.input._param_shapes._table import (
     LADDER_PARAMS,
     PARAM_ALLOWED_SHAPES,
+    PERIOD_AXIS_PARAMS,
     PERIOD_TIME_PARAMS,
     STOCHASTIC_TIME_PARAMS,
 )
@@ -173,6 +175,7 @@ __all__ = [
     "LADDER_PARAMS",
     "LeafKind",
     "PARAM_ALLOWED_SHAPES",
+    "PERIOD_AXIS_PARAMS",
     "PERIOD_TIME_PARAMS",
     "ParamAxes",
     "ResolvedShape",

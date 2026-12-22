@@ -128,12 +128,14 @@ def run(
     Pipeline
     --------
 
-    1. **Spec loops and input checks** — the default-value and entity
-       spec loops (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their
-       frames under ``input/<stem>``; the checks of the user's data
-       (timeline durations, time-series and period keys, names, profile
-       links, basic sanity) run next and report together; then the
-       parameter spec loop (``_PARAMETER_SPECS``).
+    1. **Spec loops and input checks** — the value types are checked
+       first (every value against the schema's type list, before anything
+       reads a value); the default-value and entity spec loops
+       (``_DEFAULT_VALUES_SPECS``, ``_ENTITY_SPECS``) put their frames under
+       ``input/<stem>``; the checks of the user's data (timeline durations,
+       time-series and period keys, names, profile links, basic sanity) run
+       next and report together; then the parameter spec loop
+       (``_PARAMETER_SPECS``).
     2. **DB-driven derivations** (DC power flow, process method, commodity
        ladder cumulative + annual + sets), with the checks that need the
        process method.
@@ -174,6 +176,7 @@ def run(
         validate_time_series_keys,
         validate_period_keys,
         validate_names,
+        validate_value_types,
         database_time_facts,
         storages_with_values,
         warn_inactive_storages,
@@ -238,6 +241,8 @@ def run(
         # The storage view: the backend and the validators read the storages as the engine models them.
         from flextool.spinedb_backend._storage_view_mapping import StorageViewMapping
 
+        # Values of a type the parameter does not take, before the storage view or any check reads a value.
+        validate_value_types(db)
         stored_db = db  # the names as the user gave them (the storage view adds the internal parts of storages)
         db = StorageViewMapping(db)
         # Step 1 — SpineDBBackend spec loops.

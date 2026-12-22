@@ -1,0 +1,106 @@
+"""Values of a type the parameter does not take: every explicit value against the schema's type list.
+
+Part of :mod:`flextool.input_derivation._validators` (see the package docstring)."""
+
+from __future__ import annotations
+
+import json
+
+from flextool.engine.input._solve_state import FlexToolConfigError
+from flextool.spinedb_backend._storage_view_mapping import is_projected
+
+#: Value types that hold one level of their own inside a map (spinedb-api's indexed values).
+_INDEXED_TYPES = frozenset(("time_series", "array", "time_pattern"))
+
+_HEADER = "Values of a type the parameter does not take:\n  "
+
+
+def _map_depths(raw: bytes) -> set[int]:
+    """The depths of the leaves of a map value's database JSON, as spinedb-api's ``map_dimensions`` counts them:
+    the map itself is depth 1, a nested map one level more, a time series or array inside a map one level more.
+    A map without a nested typed value (no ``"type"`` in its JSON: a quoted key or text cannot hold that sequence
+    unescaped) is depth 1 without being decoded; a nested one is decoded as JSON and walked (no value objects)."""
+    if b'"type"' not in raw:
+        return {1}
+    depths: set[int] = set()
+    stack = [(json.loads(raw), 1)]
+    while stack:
+        node, depth = stack.pop()
+        data = node.get("data")
+        if isinstance(data, dict):
+            elements = list(data.values())
+        elif isinstance(data, list):
+            elements = [e[1] if isinstance(e, list) and len(e) == 2 else e for e in data]
+        else:
+            elements = []
+        if not elements:
+            depths.add(depth)
+        for element in elements:
+            kind = element.get("type") if isinstance(element, dict) else None
+            if kind == "map":
+                stack.append((element, depth + 1))
+            elif kind in _INDEXED_TYPES:
+                depths.add(depth + 1)
+            else:
+                depths.add(depth)
+    return depths
+
+
+def _given(kind: str, depths: set[int] | None) -> str:
+    """The stored value's type in words."""
+    if kind == "map":
+        assert depths is not None
+        if len(depths) > 1:
+            levels = sorted(depths)
+            return (f"a map whose branches have {', '.join(map(str, levels[:-1]))} and {levels[-1]} index levels; "
+                    "every branch of a map needs the same number of levels")
+        rank = next(iter(depths))
+        return f"a map with {rank} index level{'' if rank == 1 else 's'}"
+    return {"float": "a number", "str": "a text value", "bool": "a boolean", "array": "an array",
+            "time_series": "a time series", "time_pattern": "a time pattern", "date_time": "a date-time value",
+            "duration": "a duration"}.get(kind, f"a value of type '{kind}'")
+
+
+def validate_value_types(db) -> None:
+    """Stop the run on explicit values whose type the parameter does not take (the shipped schema's
+    ``parameter_types``, :func:`flextool.update_flextool.shipped_schema.shipped_schema`).
+
+    Spine does not enforce a definition's type list on write (Spine Toolbox's value editor and scripts can store any
+    type).  A value off the list was read wrongly or not at all: an array ``inflow`` lost the node's demand
+    without a word, a map whose branches differ in depth crashed the reader, a map ``reactance`` crashed with a
+    ``TypeError``, a period map ``virtual_unitsize`` changed the model.  Checked: every explicit value of the
+    scenario (``db``: the scenario-filtered mapping, the names as the user gave them) of a parameter the schema
+    types: its type, a map's number of index levels (:func:`_map_depths`), and that every branch of a map has the
+    same depth.  One :class:`FlexToolConfigError` lists every offender with the types the parameter takes.  Runs
+    first among the input checks (``input_derivation.run``), because the others read the values by their schema
+    types.  A parameter the shipped schema does not define is not checked."""
+    from flextool.update_flextool.shipped_schema import ranks_in_words, shipped_schema
+
+    types = shipped_schema().value_types
+    depth_seen: dict[bytes, set[int]] = {}
+    errors: list[str] = []
+    for pv in db.find_parameter_values():
+        kind = pv["type"]
+        if kind is None or is_projected(pv):
+            continue
+        cls, par = pv["entity_class_name"], pv["parameter_definition_name"]
+        allowed = types.get((cls, par))
+        if not allowed:
+            continue
+        depths: set[int] | None = None
+        if kind == "map":
+            raw = pv["value"]
+            if isinstance(raw, str):
+                raw = raw.encode()
+            depths = depth_seen.get(raw)
+            if depths is None:
+                depths = depth_seen[raw] = _map_depths(raw)
+            if len(depths) == 1 and ("map", next(iter(depths))) in allowed:
+                continue
+        elif any(name == kind for name, _rank in allowed):
+            continue
+        entity = ", ".join(str(b) for b in pv["entity_byname"])
+        errors.append(f"{cls} '{entity}', parameter '{par}' (alternative '{pv['alternative_name']}'): "
+                      f"{_given(kind, depths)}; {par} takes {ranks_in_words(allowed)}.")
+    if errors:
+        raise FlexToolConfigError(_HEADER + "\n  ".join(errors))

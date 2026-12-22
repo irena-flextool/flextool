@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from flextool.assistant.inputs._schema import shipped_schema
+from flextool.update_flextool.shipped_schema import shipped_schema
 from flextool.units_of_measure import bracket
 
 
