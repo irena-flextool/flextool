@@ -172,7 +172,7 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
         wb.close()
 
 
-def read_specification_changelog_version(file_path: str | Path) -> int | None:
+def read_specification_changelog_version(file_path) -> int | None:
     """Return the template version of a specification-format Excel.
 
     Specification (3.x) Excels carry a ``version`` sheet whose changelog table
@@ -183,33 +183,40 @@ def read_specification_changelog_version(file_path: str | Path) -> int | None:
 
     Returns ``None`` when the file has no such changelog (e.g. a
     self-describing Excel, a CSV directory, or an unreadable file), so callers
-    can safely skip the check for non-specification inputs.
+    can safely skip the check for non-specification inputs.  *file_path*: a
+    ``.xlsx`` or ``.ods`` file, or the workbook an import has opened
+    (:func:`~flextool.process_inputs.read_tabular_with_specification.open_workbook`).
     """
-    import openpyxl
+    import contextlib
 
-    try:
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
-    except Exception:
-        return None
-    try:
-        sheet_names_lower = {s.lower(): s for s in wb.sheetnames}
+    import pandas as pd
+
+    from flextool.process_inputs.read_tabular_with_specification import open_workbook
+
+    if isinstance(file_path, pd.ExcelFile):
+        opened = contextlib.nullcontext(file_path)
+    else:
+        try:
+            opened = open_workbook(file_path)
+        except ValueError:
+            return None
+    with opened as wb:
+        sheet_names_lower = {s.lower(): s for s in wb.sheet_names}
         if "version" not in sheet_names_lower:
             return None
-        ws = wb[sheet_names_lower["version"]]
-        best: int | None = None
-        for i, row in enumerate(ws.iter_rows(values_only=True)):
-            if i < 3 or not row:  # skip the intro text + the header row (idx 2)
-                continue
-            cell = row[0]
-            if cell is None:
-                continue
-            m = re.match(r"\s*(\d+)", str(cell))
-            if m:
-                value = int(m.group(1))
-                best = value if best is None else max(best, value)
-        return best
-    finally:
-        wb.close()
+        column = wb.parse(sheet_name=sheet_names_lower["version"], header=None, usecols=[0]).iloc[:, 0].tolist()
+    # The changelog starts after its header row (``Version number``; row 3 of the template).
+    header = next((i for i, cell in enumerate(column) if str(cell).strip().lower().startswith("version number")),
+                  None)
+    if header is None:
+        return None
+    best: int | None = None
+    for cell in column[header + 1:]:
+        m = re.match(r"\s*(\d+)", str(cell)) if isinstance(cell, (str, int, float)) and cell == cell else None
+        if m:
+            value = int(m.group(1))
+            best = value if best is None else max(best, value)
+    return best
 
 
 def unsupported_specification_message(version: int | None) -> str:

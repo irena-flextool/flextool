@@ -48,12 +48,13 @@ def main():
             input_path, input_type = args.tabular_file_path, 'excel'
         else:
             input_path, input_type = args.csv_directory_path, 'csv'
-        from flextool.process_inputs.write_to_input_db import UnsupportedLayoutError
-        from flextool.update_flextool.data_version import DataVersionError
+        from flextool.process_inputs.write_to_input_db import IncompleteImport
 
         try:
             write_to_flextool_input_db(input_path, tabular_reader, args.target_db_url, input_type)
-        except (UnsupportedLayoutError, DataVersionError, FileNotFoundError) as exc:
+        except (ValueError, FileNotFoundError, IncompleteImport) as exc:
+            # A layout older than the importer, an unreadable workbook or one without the tables, a target without
+            # a data version or file, or items the database refused (written: everything else).
             sys.exit(str(exc))
         return
 

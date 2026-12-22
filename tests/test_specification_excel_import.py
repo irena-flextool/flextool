@@ -18,7 +18,7 @@ Covered behaviours:
 * legacy ``solve_mode`` values;
 * missing optional columns and an empty time-series sheet are quiet;
 * the same map written by two mappings (reserve_group_t) is a quiet no-op;
-* an unknown column header is reported and the final status is honest.
+* an unknown column header is reported and the import ends with an error.
 """
 from __future__ import annotations
 
@@ -285,15 +285,20 @@ def test_blank_period_warning_and_status(imported):
 
 
 def test_unknown_column_is_reported(tmp_path, capsys):
+    from flextool.process_inputs.write_to_input_db import IncompleteImport
+
     xlsx = _older_layout_workbook(tmp_path / "unknown.xlsx", extra_node_column="no_such_column")
-    reader = _import(xlsx, tmp_path / "unknown.sqlite")
+    initialize_database(str(_V25_TEMPLATE), str(tmp_path / "unknown.sqlite"))
+    reader = TabularReader(str(_SPEC))
+    # Its values have no parameter to land in: the import ends with an error.
+    with pytest.raises(IncompleteImport, match=r"Import finished with \d+ error\(s\)"):
+        write_to_flextool_input_db(str(xlsx), reader, f"sqlite:///{tmp_path / 'unknown.sqlite'}", "excel")
     out = capsys.readouterr()
     text = out.out + out.err
     assert "Sheet 'node_c': column 'no_such_column' is not a column of this sheet" in text
     assert reader.warning_count == 2  # the unknown column + the blank annual_flow periods
-    assert reader.error_count >= 1    # its values have no parameter to land in
+    assert reader.error_count >= 1
     assert "All data processed successfully!" not in text
-    assert "Import finished with" in text
 
 
 def test_no_periods_available_when_solves_cover_the_data(imported):

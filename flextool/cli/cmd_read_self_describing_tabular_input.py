@@ -1,8 +1,18 @@
-"""CLI entry point for importing a self-describing FlexTool Excel file to a Spine DB."""
+"""CLI entry point for importing a self-describing FlexTool Excel file to a Spine DB.
+
+Exits with an error (status 1) and a message when a sheet cannot be recognised (nothing is written) or when the
+database refuses any of the workbook's items (everything else is written; the message lists the refused items).
+"""
 
 import argparse
+import sys
 
-from flextool.process_inputs.read_self_describing_excel import read_behaviour_markers, read_self_describing_excel
+from flextool.process_inputs.read_self_describing_excel import (
+    UnrecognisedSheets,
+    read_behaviour_markers,
+    read_self_describing_excel,
+)
+from flextool.process_inputs.write_to_input_db import IncompleteImport
 from flextool.process_inputs import detect_excel_format
 from flextool.process_inputs.write_self_describing_to_db import (
     restore_behaviour_markers,
@@ -47,7 +57,10 @@ def main() -> None:
     args = parser.parse_args()
 
     print(f"Reading Excel: {args.xlsx_path}")
-    sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
+    try:
+        sheets = read_self_describing_excel(args.xlsx_path, skip_sheets={"navigate", "version"})
+    except UnrecognisedSheets as exc:
+        sys.exit(str(exc))
 
     total_records = sum(len(s.records) for s in sheets)
     total_links = sum(len(s.link_entities) for s in sheets)
@@ -57,11 +70,14 @@ def main() -> None:
     settle_workbook_extensions(args.target_db_url, sheets, detect_excel_format(args.xlsx_path).extensions,
                                new_target=args.new_target)
     print(f"Writing to database: {args.target_db_url}")
-    write_sheet_data_to_db(
-        sheets, args.target_db_url,
-        purge_first=not args.no_purge,
-        keep_entities=args.keep_entities,
-    )
+    try:
+        write_sheet_data_to_db(
+            sheets, args.target_db_url,
+            purge_first=not args.no_purge,
+            keep_entities=args.keep_entities,
+        )
+    except IncompleteImport as exc:
+        sys.exit(str(exc))
     restore_behaviour_markers(args.target_db_url, read_behaviour_markers(args.xlsx_path))
     print("Import complete!")
 

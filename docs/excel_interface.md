@@ -226,6 +226,11 @@ This import first deletes the data of the target database (entities, alternative
 values) and then writes the workbook's data. To add a workbook's data to a database instead, give `--no-purge`:
 see [How to replace a dataset and keep the old one as an alternative](how_to/outputs.md#how-to-replace-a-dataset-and-keep-the-old-one-as-an-alternative).
 
+The import stops with an error, and writes nothing, when a sheet holds data but is not a FlexTool sheet (its
+definition rows were changed, or it is a sheet of your own): move such content to another file.  When the database
+refuses a value (a parameter name it does not have, say after a header was edited, or a row without an
+alternative), the import writes everything else and then ends with an error that lists each refused value.
+
 For a workbook of any format — v2 of any version, v1 specification-driven, or a FlexTool 2.x `.xlsm` —
 `cmd_read_tabular_input` does what the FlexTool window does: it builds the database from the matching template,
 migrates it to the current version and replaces the target database's data with it (Spine Toolbox's **Read input

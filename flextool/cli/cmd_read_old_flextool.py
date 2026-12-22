@@ -100,6 +100,10 @@ def main() -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
     print(report.format())
+    if report.failed:
+        print(f"Error: {len(report.failed)} item(s) could not be written (listed above); the import is incomplete.",
+              file=sys.stderr)
+        return 1
     print("Import complete!")
     return 0
 

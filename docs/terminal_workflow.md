@@ -398,13 +398,17 @@ python -m flextool.cli.cmd_read_self_describing_tabular_input \
 | `--keep-entities` | Keep existing entities during purge (default: purge all) |
 | `--no-purge` | Do not purge existing data before importing |
 
+A sheet with data that is not a FlexTool sheet stops the import before anything is written.  Values the database
+refuses are listed after everything else is written, and the command exits with status 1.
+
 ### Import a workbook of any format
 
 `flextool-read-tabular-input` replaces the data of an input database by a workbook, as the FlexTool window converts
 one: it reads a self-describing workbook of any version, a FlexTool 3.x specification workbook (or a folder of its
 CSV files) and a FlexTool 2.x `.xlsm`, builds the database from the matching template, migrates it to the current
 data version and only then puts it in place of the target (a missing target is created; after a failed step the
-target is unchanged; a frozen target is refused).  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
+target is unchanged; a frozen target is refused).  A value, entity or sheet of the workbook that cannot be imported
+is a failed step: the command lists it and exits with an error.  Spine Toolbox's **Read input spreadsheet** step and `flextool-execute-workflow
 --tabular-file-path` run it.
 
 ```bash
@@ -438,7 +442,7 @@ python -m flextool.cli.cmd_read_old_flextool \
 | `--alternative-name NAME` | Name for the alternative (default: `base`) |
 | `--no-purge` | Do not purge existing data before importing |
 | `--no-migrate` | Leave the database at version 56 instead of migrating it |
-| `--strict` | Stop with an error, and leave no database, when a value cannot be written (default: list it in the report) |
+| `--strict` | Stop with an error, and leave no database, when a value cannot be written (default: list it in the report and exit with status 1) |
 | `--verbose`, `-v` | Debug logging |
 
 The importer writes the data at a fixed database version (56) and then migrates the database to the current version. The sensitivities are written before the migration, so give `--master` in the same command. A database that is already at another version is refused: writing version-56 data into it would lose every value whose name or meaning changed since. So is a database that has data but is not a FlexTool database. `flextool.cli.cmd_import_sensitivities MASTER BASE.xlsm sqlite:///db.sqlite` adds sensitivities later only to a database left at version 56 with `--no-migrate`; migrate it afterwards with `flextool-migrate-database db.sqlite`. Giving the master workbook as the input file stops with a message that names the right files. A database the command migrates carries no behaviour-change notices: they describe changes between FlexTool 4 versions, which an imported FlexTool 2 model never ran on. A database left at version 56 with `--no-migrate` and migrated later with `flextool-migrate-database` does carry them; they can be ignored for an imported FlexTool 2 model.

@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import openpyxl
@@ -1524,6 +1525,10 @@ def read_behaviour_markers(file_path: str) -> list[tuple[str, str]]:
         wb.close()
 
 
+class UnrecognisedSheets(ValueError):
+    """Sheets of a self-describing workbook that hold cells but are none of its sheet kinds: nothing is read."""
+
+
 def read_self_describing_excel(
     file_path: str,
     skip_sheets: set[str] | None = None,
@@ -1536,6 +1541,11 @@ def read_self_describing_excel(
 
     Returns:
         List of SheetData objects, one per successfully parsed sheet.
+
+    Raises :class:`UnrecognisedSheets` naming every sheet that holds a value but whose kind the reader cannot find
+    (its definition rows were changed, or the sheet is not FlexTool's): its data would be left out.  An empty sheet
+    is ignored, also one with only the ``navigate`` link the export writes in A1 (a sheet whose parameters are all
+    of extensions the database does not have).
     """
     if skip_sheets is None:
         skip_sheets = {"navigate", "version"}
@@ -1543,16 +1553,36 @@ def read_self_describing_excel(
     # One read-only pass per sheet: each sheet's values are read row by row into a grid, used, and dropped.
     wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
     results: list[SheetData] = []
+    unrecognised: list[str] = []
     try:
         for sheet_name in wb.sheetnames:
             if sheet_name in skip_sheets:
                 continue
-            sheet_data = _read_sheet(read_sheet_grid(wb[sheet_name]))
+            grid = read_sheet_grid(wb[sheet_name])
+            sheet_data = _read_sheet(grid)
             if sheet_data is not None:
                 results.append(sheet_data)
+            elif _holds_data(grid):
+                unrecognised.append(sheet_name)
     finally:
         wb.close()
+    if unrecognised:
+        raise UnrecognisedSheets(
+            f"{Path(file_path).name}: FlexTool cannot tell what the sheet(s) {', '.join(map(repr, unrecognised))} "
+            "hold (no entity class or parameter definition rows of a FlexTool sheet were found), so their data "
+            "would be left out. Restore the definition rows the export wrote, or move other content to another "
+            "file; the workbook was not imported.")
     return results
+
+
+def _holds_data(grid: SheetGrid) -> bool:
+    """Whether a cell of *grid* holds a value, other than the export's ``navigate`` link in A1."""
+    for r, row in enumerate(grid.rows):
+        for c, cell in enumerate(row):
+            if cell is None or not str(cell).strip() or (r, c) == (0, 0) and str(cell).strip() == "navigate":
+                continue
+            return True
+    return False
 
 
 def _read_sheet(ws: SheetGrid) -> SheetData | None:
@@ -1568,7 +1598,6 @@ def _read_sheet(ws: SheetGrid) -> SheetData | None:
         logger.info("Sheet '%s' (scenario): %d records", sheet_name, len(sheet_data.records))
         return sheet_data
     if meta is None:
-        logger.debug("Skipping sheet '%s': no metadata found", sheet_name)
         return None
     sheet_data = extract_sheet_data(ws, meta)
     logger.info("Sheet '%s': %d records, %d links", sheet_name, len(sheet_data.records),

@@ -32,6 +32,56 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _refused(counters: _Counters, what: str, exc: SpineDBAPIError) -> None:
+    """A write the database refused: listed in the report (a ``strict`` import stops at the first)."""
+    message = f"{what}: {exc}"
+    if counters.strict:
+        raise ImportStrictError(f"Could not add {message}") from exc
+    logger.warning("Could not add %s", message)
+    counters.failed.append(message)
+
+
+def _add_entity_and_activity(
+    db: DatabaseMapping,
+    class_name: str,
+    byname: tuple[str, ...],
+    alt_name: str,
+    counters: _Counters,
+    entities_added: set[tuple[str, tuple[str, ...]]],
+    entity_alts_added: set[tuple[str, tuple[str, ...], str]],
+) -> bool:
+    """Add the entity *byname* of *class_name* (unless this import or the database has it) and its activity in
+    *alt_name*; a refused write is listed (:func:`_refused`).  Whether the entity was added now."""
+    added = False
+    named = f"{class_name} {'/'.join(byname)}"
+    key = (class_name, byname)
+    if key not in entities_added:
+        entities_added.add(key)
+        try:
+            db.add_entity(entity_class_name=class_name, entity_byname=byname)
+            added = True
+        except SpineDBAPIError as exc:
+            if not db.get_item("entity", entity_class_name=class_name, entity_byname=byname):
+                _refused(counters, named, exc)
+
+    ea_key = (class_name, byname, alt_name)
+    if ea_key not in entity_alts_added:
+        entity_alts_added.add(ea_key)
+        try:
+            db.add_entity_alternative(
+                entity_class_name=class_name,
+                entity_byname=byname,
+                alternative_name=alt_name,
+                active=True,
+            )
+            counters.entity_alternatives += 1
+        except SpineDBAPIError as exc:
+            if not db.get_item("entity_alternative", entity_class_name=class_name, entity_byname=byname,
+                               alternative_name=alt_name):
+                _refused(counters, f"activity of {named} [{alt_name}]", exc)
+    return added
+
+
 def _add_entity(
     db: DatabaseMapping,
     class_name: str,
@@ -42,31 +92,8 @@ def _add_entity(
     entity_alts_added: set[tuple[str, tuple[str, ...], str]],
 ) -> None:
     """Add a 0-dimensional entity and its entity_alternative."""
-    key = (class_name, (name,))
-    if key not in entities_added:
-        entities_added.add(key)
-        try:
-            db.add_entity(entity_class_name=class_name, name=name)
-            counters.entities += 1
-        except SpineDBAPIError as exc:
-            logger.debug("Entity %s '%s' may already exist: %s", class_name, name, exc)
-
-    ea_key = (class_name, (name,), alt_name)
-    if ea_key not in entity_alts_added:
-        entity_alts_added.add(ea_key)
-        try:
-            db.add_entity_alternative(
-                entity_class_name=class_name,
-                entity_byname=(name,),
-                alternative_name=alt_name,
-                active=True,
-            )
-            counters.entity_alternatives += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Entity alternative %s '%s' alt='%s' may already exist: %s",
-                class_name, name, alt_name, exc,
-            )
+    if _add_entity_and_activity(db, class_name, (name,), alt_name, counters, entities_added, entity_alts_added):
+        counters.entities += 1
 
 
 def _add_relationship(
@@ -79,33 +106,8 @@ def _add_relationship(
     entity_alts_added: set[tuple[str, tuple[str, ...], str]],
 ) -> None:
     """Add a multi-dimensional entity (relationship) and its entity_alternative."""
-    key = (class_name, elements)
-    if key not in entities_added:
-        entities_added.add(key)
-        try:
-            db.add_entity(entity_class_name=class_name, entity_byname=elements)
-            counters.relationships += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Relationship %s %s may already exist: %s", class_name, elements, exc,
-            )
-
-    ea_key = (class_name, elements, alt_name)
-    if ea_key not in entity_alts_added:
-        entity_alts_added.add(ea_key)
-        try:
-            db.add_entity_alternative(
-                entity_class_name=class_name,
-                entity_byname=elements,
-                alternative_name=alt_name,
-                active=True,
-            )
-            counters.entity_alternatives += 1
-        except SpineDBAPIError as exc:
-            logger.debug(
-                "Relationship entity_alt %s %s alt='%s' may already exist: %s",
-                class_name, elements, alt_name, exc,
-            )
+    if _add_entity_and_activity(db, class_name, elements, alt_name, counters, entities_added, entity_alts_added):
+        counters.relationships += 1
 
 
 def _add_param(
@@ -132,14 +134,13 @@ def _add_param(
         )
         counters.parameters += 1
     except SpineDBAPIError as exc:
-        message = (
-            f"{class_name}.{param_name} {'/'.join(entity_byname)} "
-            f"[{alt_name}]: {exc}"
-        )
-        if counters.strict:
-            raise ImportStrictError(f"Could not add param {message}") from exc
-        logger.warning("Could not add param %s", message)
-        counters.failed.append(message)
+        what = f"{class_name}.{param_name} {'/'.join(entity_byname)} [{alt_name}]"
+        if db.get_item("parameter_value", entity_class_name=class_name, entity_byname=entity_byname,
+                       parameter_definition_name=param_name, alternative_name=alt_name):
+            # An import with --no-purge into a database that has the value: kept.
+            logger.warning("The database already has %s: kept, the workbook's value is not imported.", what)
+        else:
+            _refused(counters, what, exc)
 
 
 def _add_param_if_set(

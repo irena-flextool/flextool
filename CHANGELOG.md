@@ -214,6 +214,19 @@ upgrade also rewrites the descriptions of `connection.reactance`, `group.referen
   merged back into it) and it pulls fast-forward only.  A database that fails to migrate no longer stops the others,
   a Spine Toolbox project of FlexTool 3.0–3.1 no longer stops the update, and `python update_flextool.py` exits
   with code 1 when a database was not migrated.
+- An import that cannot write part of its input ends with an error that lists what was left out, instead of log
+  warnings and a success message.  Self-describing workbook: a value, entity, alternative or scenario row the
+  database refuses (a renamed parameter header dropped every value under it, unseen), and a sheet with data that
+  is not a FlexTool sheet (it was skipped without a message; now nothing is imported).  FlexTool 3.x workbooks and
+  CSV folders: the errors the import counted (it ended with exit code 0).  FlexTool 2 workbooks: values and entities
+  the database refused.  The FlexTool window and `flextool-read-tabular-input` then leave the database unchanged.  A
+  value the database already has in an import with `--no-purge` is kept, as before.  An empty CSV folder, or a
+  workbook with no sheet of a FlexTool 3.x input, is refused with a message (before: an internal error), and the
+  layout check and the report of unread sheets now also read `.ods` workbooks.
+- A database migration that fails to commit a step stops (the database is restored from its copy); before, some
+  steps printed "has been done before" and went on.  A `solve.solver_arguments` value that cannot be read stops the
+  upgrade through data version 56 naming the solve (before: left unconverted).  A database without the
+  `solve_advanced` or `timeline` parameter group no longer stops the upgrade through data versions 45–64.
 
 ### Improvements
 - Reading the input database before a run is faster on models with long time series (on a model with 200
