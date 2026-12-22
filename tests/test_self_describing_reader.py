@@ -548,6 +548,7 @@ class TestWorkbookRead:
 
     def test_a_sheet_declaring_a_wrong_size_is_read_to_its_last_cell(self, tmp_path):
         # The file says the sheet is A1 only (as some writers leave it); rows 2-3 are still read.
+        import re
         import zipfile
 
         src = _save(tmp_path / "w.xlsx", [["a", 1], ["b", 2], ["c", 3]])
@@ -556,8 +557,9 @@ class TestWorkbookRead:
             for item in zin.infolist():
                 data = zin.read(item.filename)
                 if item.filename == "xl/worksheets/sheet1.xml":
-                    assert b'<dimension ref="A1:B3"/>' in data
-                    data = data.replace(b'<dimension ref="A1:B3"/>', b'<dimension ref="A1"/>')
+                    # openpyxl versions differ in the space before "/>".
+                    data, count = re.subn(rb'<dimension ref="A1:B3"\s*/>', b'<dimension ref="A1"/>', data)
+                    assert count == 1
                 zout.writestr(item, data)
         grid = _read_grid(dst)
         assert (grid.max_row, grid.max_column) == (3, 2)
