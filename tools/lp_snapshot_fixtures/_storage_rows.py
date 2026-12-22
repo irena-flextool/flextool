@@ -139,3 +139,17 @@ def _patch_storage_profile_reserve(data: dict) -> dict:
         vals += [["profile", profile, "profile", level], ["storage__profile", link, "profile_target", target],
                  ["storage__profile", link, "profile_method", method]]
     return _overlay(data, name="storage_profile_reserve", base="wind_battery_round_trip", entities=ents, values=vals)
+
+
+def _patch_roll_free_start(data: dict) -> dict:
+    """The rolling fullYear dispatch (horizon 36 h, jump 24 h) with the battery forward and starting free: the roll
+    that reaches the end of the model ends it at least at the level the first roll chose
+    (storage_state_roll_match)."""
+    return _overlay(data, name="roll_free_start",
+                    base=["init", "west", "battery", "wind", "coal", "fullYear", "dispatch_fullYear_roll"],
+                    values=[["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 36.0],
+                            ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 24.0],
+                            ["storage", "battery", "storage_binding_method", "bind_forward_only"],
+                            ["storage", "battery", "storage_solve_horizon_method", "free"],
+                            ["storage", "battery", "storage_start_end_method", "fix_nothing"]])
+

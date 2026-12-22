@@ -36,6 +36,10 @@ from ._invest_reserve import (
     _patch_stoch_na_reserve,
 )
 from ._stochastic import (
+    _patch_extension_stochastic,
+    _patch_flowgroup_min_stochastic_path,
+    _patch_rsd_flow_fix,
+    _patch_stoch_within_solve_storage,
     _patch_capacity_margin_stoch,
     _patch_chp_misc,
     _patch_co2_cap_minload,
@@ -134,6 +138,7 @@ from ._coarse_twins import COARSE_PATCHES, COARSE_TWINS
 from ._storage_rows import (
     _patch_rp_chain_ends,
     _patch_rp_sequence,
+    _patch_roll_free_start,
     _patch_storage_profile_reserve,
     _patch_rp_stoch_free_start,
     _patch_storage_holding_windows,
@@ -320,6 +325,11 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rp_sequence": _patch_rp_sequence,
     "storage_profile_reserve": _patch_storage_profile_reserve,
     "nested_follow_quantity": _patch_nested_follow_quantity,
+    "roll_free_start": _patch_roll_free_start,
+    "extension_stochastic": _patch_extension_stochastic,
+    "flowgroup_min_stochastic_path": _patch_flowgroup_min_stochastic_path,
+    "rsd_flow_fix": _patch_rsd_flow_fix,
+    "stoch_within_solve_storage": _patch_stoch_within_solve_storage,
     **COARSE_PATCHES,
 }
 
@@ -569,6 +579,11 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("rp_sequence", _F + "lh2_three_region_rp_invest.json"),
     ("storage_profile_reserve", _T),
     ("nested_follow_quantity", _T),
+    ("roll_free_start", _T),
+    ("extension_stochastic", _F + "stoch_two_period_hedge.json"),
+    ("flowgroup_min_stochastic_path", _F + "stoch_two_period_hedge.json"),
+    ("rsd_flow_fix", _F + "rolling_separate_dispatch.json"),
+    ("stoch_within_solve_storage", _F + "stochastics.json"),
 )
 
 FIXTURES: tuple[Fixture, ...] = (
