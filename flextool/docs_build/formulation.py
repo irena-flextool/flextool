@@ -2,6 +2,9 @@
 
 The header grammar is declared in ``docs/dev/engine.md`` "Equation headers"; :func:`parse_headers` is its
 one reader.  A header that breaks the grammar raises :class:`HeaderGrammarError` naming its file and line.
+
+The parser imports no other FlexTool module, so a tool can load this file by path without the package
+(``tools/related_tests.py``).
 """
 from __future__ import annotations
 
@@ -9,8 +12,6 @@ import ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
-
-from flextool.docs_build import scope
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]          # .../flextool
 MODEL_DIR = PACKAGE_DIR / "engine" / "model"
@@ -404,6 +405,8 @@ def section_text(markdown: str, title: str) -> str:
 
 def render_formulation(markdown_root: Path) -> str:
     """The formulation page (Markdown)."""
+    from flextool.docs_build import scope
+
     engine_md = (markdown_root / scope.ENGINE_DOC).read_text(encoding="utf-8")
     preamble = section_text(engine_md, scope.FORMULATION_PREAMBLE_SECTION)
     out = [
