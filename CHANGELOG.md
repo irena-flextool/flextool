@@ -306,6 +306,16 @@ a parameter of your own uses stays).
   `tools/output_snapshot.py compare`) fails a fixture that failed in either snapshot and a compare of two empty
   folders.  `coverage` checks every equation family the `EQ.` headers declare and fails on a family no fixture
   emits.
+- Developers: `tools/related_tests.py` reads every name of an equation header (before, the first of each: 234 of
+  320), relates a tool of `tools/` to the tests that load it, lists the changed modules that no test relates to, and
+  takes under a second.  The Bash hook refuses the pytest runs above 8 workers or over the whole suite that it let
+  through (no `-n`, `-n auto`, `--numprocesses`, an `--ignore` value, a glob over folders, `bash -c`, a second line,
+  …); the Stop hook checks the tree the agent works in, also after a change without Python files.  A commit to the
+  `lp_snapshot` fixture patches marks only the corpus entries whose input it changed as stale.
+- The model formulation page of the web documentation no longer ends with an empty "Benders decomposition master"
+  section, and a section title no longer names a local file.  The docs build fails on a malformed equation header
+  instead of leaving the equation out, checks every published page against the private-names list, and the web
+  documentation is redeployed on every change to the package it is generated from.
 
 ### Improvements
 - The compliance-fee docs say what a period map or a per-period fee ladder that leaves out a period of the
