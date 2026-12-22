@@ -1,5 +1,5 @@
 """``lp_snapshot`` fixture patches: priced limits (compliance fees on profiles and user constraints), window limits,
-user constraints per period, period total and window, and market-stage reserve fixes.
+user constraints per period, period total and window, and market-stage fixes.
 
 Each patch is a ``tests.json`` scenario with an override alternative; the values follow the model tests that pin
 the families (``tests/model/test_profile_fees.py``, ``test_window_limits.py``, ``test_user_constraint_fees.py``,
@@ -131,21 +131,24 @@ def _patch_user_constraint_capacity_fees(data: dict) -> dict:
                     values=constraints + [["unit", "wind_plant", "constraint_capacity_coeff", _coeffs(names)]])
 
 
-def _patch_market_reserve(data: dict) -> dict:
-    """A market design over tests.json's 48 h: day-ahead ``da`` (24 h rolls) fixes the upward reserve award of
-    group ``thermal`` = {coal_plant}, the only provider of reserve ``ru`` on ``electricity``; real time ``rt`` (12 h
-    rolls) holds it (reserve_fix_eq; tests/engine/test_market_reserve.py)."""
+def _patch_market_fixes(data: dict) -> dict:
+    """A market design over tests.json's 48 h: day-ahead ``da`` (24 h rolls) fixes the flows, the units online
+    (linear) and the upward reserve award of group ``thermal`` = {coal_plant}, the only provider of reserve ``ru``
+    on ``electricity``; real time ``rt`` (12 h rolls) holds them (flow_fix_eq, online_fix_eq_linear, reserve_fix_eq;
+    tests/engine/test_market_fixes.py, test_market_reserve.py)."""
     ents, vals = _reserve("ru", "up", "electricity", [("unit", "coal_plant", "west")], reservation=40.0)
     timed = [["period_timeset", {"index_type": "str", "index_name": "period", "data": [["p2020", "2day"]]}],
              ["realized_periods", {"type": "array", "value_type": "str", "data": ["p2020"]}]]
+    fixes = {"index_type": "str", "index_name": "decision_type",
+             "data": [["flow", "thermal"], ["online", "thermal"], ["reserve", "thermal"]]}
     solves = {"mkt": timed + [["solve_mode", "market_design"],
                               ["market_stages", {"type": "array", "value_type": "str", "data": ["da", "rt"]}]],
-              "da": timed + [["rolling_solve_jump", 24.0], ["rolling_solve_horizon", 24.0],
-                             ["fixes", {"index_type": "str", "index_name": "decision_type",
-                                        "data": [["reserve", "thermal"]]}]],
+              "da": timed + [["rolling_solve_jump", 24.0], ["rolling_solve_horizon", 24.0], ["fixes", fixes]],
               "rt": timed + [["rolling_solve_jump", 12.0], ["rolling_solve_horizon", 12.0]]}
-    return _overlay(data, name="market_reserve", base=["init", "west", "coal"],
+    return _overlay(data, name="market_fixes", base=["init", "west", "coal"],
                     entities=ents + [["group", "thermal"], ["group__unit", ["thermal", "coal_plant"]]]
                     + [["solve", s] for s in solves],
                     values=vals + [["solve", s, p, v] for s, params in solves.items() for p, v in params]
-                    + [["model", "flexTool", "solves", {"type": "array", "value_type": "str", "data": ["mkt"]}]])
+                    + [["model", "flexTool", "solves", {"type": "array", "value_type": "str", "data": ["mkt"]}],
+                       ["unit", "coal_plant", "startup_method", "linear"], ["unit", "coal_plant", "min_load", 0.2],
+                       ["unit", "coal_plant", "startup_cost", 10.0]])

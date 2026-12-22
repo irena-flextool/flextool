@@ -69,6 +69,7 @@ from ._ramp_aggregation import (
     _patch_nested_fix_price,
     _patch_nested_fix_quantity,
     _patch_nested_fix_usage,
+    _patch_nested_follow_quantity,
     _patch_ramp_6h,
     _patch_ramp_avail_section,
     _patch_ramp_blocks,
@@ -123,7 +124,7 @@ from ._coarse_storage import (
     _patch_storage_sequence_start_end,
 )
 from ._limits_fees import (
-    _patch_market_reserve,
+    _patch_market_fixes,
     _patch_profile_fees_hard,
     _patch_profile_fees_soft,
     _patch_user_constraint_capacity_fees,
@@ -131,6 +132,10 @@ from ._limits_fees import (
 )
 from ._coarse_twins import COARSE_PATCHES, COARSE_TWINS
 from ._storage_rows import (
+    _patch_rp_chain_ends,
+    _patch_rp_sequence,
+    _patch_storage_profile_reserve,
+    _patch_rp_stoch_free_start,
     _patch_storage_holding_windows,
     _patch_storage_ties,
 )
@@ -308,8 +313,13 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "user_constraint_capacity_fees": _patch_user_constraint_capacity_fees,
     "storage_holding_windows": _patch_storage_holding_windows,
     "storage_ties": _patch_storage_ties,
-    "market_reserve": _patch_market_reserve,
+    "market_fixes": _patch_market_fixes,
     "uc_midhorizon_input": _patch_uc_midhorizon_input,
+    "rp_chain_ends": _patch_rp_chain_ends,
+    "rp_stoch_free_start": _patch_rp_stoch_free_start,
+    "rp_sequence": _patch_rp_sequence,
+    "storage_profile_reserve": _patch_storage_profile_reserve,
+    "nested_follow_quantity": _patch_nested_follow_quantity,
     **COARSE_PATCHES,
 }
 
@@ -552,8 +562,13 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("user_constraint_capacity_fees", _T),
     ("storage_holding_windows", _T),
     ("storage_ties", _T),
-    ("market_reserve", _T),
+    ("market_fixes", _T),
     ("uc_midhorizon_input", _F + "stoch_two_period_midhorizon_nreal0.json"),
+    ("rp_chain_ends", _F + "lh2_three_region_rp_invest.json"),
+    ("rp_stoch_free_start", _F + "lh2_three_region_rp_invest.json"),
+    ("rp_sequence", _F + "lh2_three_region_rp_invest.json"),
+    ("storage_profile_reserve", _T),
+    ("nested_follow_quantity", _T),
 )
 
 FIXTURES: tuple[Fixture, ...] = (

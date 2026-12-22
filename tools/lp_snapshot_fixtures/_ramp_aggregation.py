@@ -38,6 +38,15 @@ def _patch_nested_fix_price(data: dict) -> dict:
     return _nested(data, "nested_fix_price", "fix_price")
 
 
+def _patch_nested_follow_quantity(data: dict) -> dict:
+    """follow_quantity: each roll's horizon ends at least at the planned level (a shortfall costs 500 per MWh),
+    the end of the model at least at the plan (a hard floor)."""
+    data = _nested(data, "nested_follow_quantity", "follow_quantity")
+    data["parameter_values"].append(["storage", "battery", "storage_nested_shortfall_penalty", _pack(500.0),
+                                     "nested_follow_quantity"])
+    return data
+
+
 def _rp_weights(bases: list[str], reps: tuple[str, str]) -> dict:
     data = []
     for i, b in enumerate(bases):

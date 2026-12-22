@@ -6,6 +6,7 @@ The corpus asks only that every row family is built and the chain solves; the te
 """
 from __future__ import annotations
 
+from ._coarse_storage import _rp_stoch
 from ._common import _overlay, _pmap
 
 #: init / west / coal: west's demand, coal_plant 500 MW (one 48 h dispatch solve of 1-h steps).
@@ -72,3 +73,69 @@ def _patch_storage_ties(data: dict) -> dict:
         _builtin("T_ext", "west", number_of_existing_storages=1.0, lifetime_technical=10.0,
                  life_extension_years=10.0, life_extension_cost=0.001, **common))
     return _overlay(data, name="storage_ties", base=_MULTI_PERIOD, entities=ents, values=vals)
+
+
+_FO_B = "bind_forward_only_blended_weights"
+
+
+def _patch_rp_chain_ends(data: dict) -> dict:
+    """The representative-period chain ends of lh2_three_region_rp_invest's forward chains
+    (tests/engine/test_rp_storage_chain_ends.py): lh2_A a free start (within the capacity, the end at least the
+    start), lh2_B fix_start_end 0.5 / 0.25, lh2_C its start and end from the reference value 0.5."""
+    return _overlay(data, name="rp_chain_ends", base="lh2_three_region_rp_invest", values=[
+        ["storage", "lh2_A", "storage_binding_method", _FO_B], ["storage", "lh2_A", "storage_start_end_method", "fix_nothing"],
+        ["storage", "lh2_B", "storage_binding_method", _FO_B],
+        ["storage", "lh2_B", "storage_start_end_method", "fix_start_end"], ["storage", "lh2_B", "storage_state_end", 0.25],
+        ["storage", "lh2_C", "storage_binding_method", _FO_B], ["storage", "lh2_C", "storage_start_end_method", "fix_nothing"],
+        ["storage", "lh2_C", "storage_solve_horizon_method", "use_reference_value"],
+        ["storage", "lh2_C", "storage_state_reference_value", 0.5]])
+
+
+def _patch_rp_stoch_free_start(data: dict) -> dict:
+    """rp_stoch_first_period with the three lh2 chains starting free (fix_nothing): each forecast's chain start is
+    a decision, tied over the forecasts."""
+    data = _rp_stoch(data, "rp_stoch_fan", "y2030", "t0001")
+    return _overlay(data, name="rp_stoch_free_start", base="rp_stoch_fan",
+                    values=[["storage", n, "storage_start_end_method", "fix_nothing"] for n in ("lh2_A", "lh2_B", "lh2_C")])
+
+
+def _patch_rp_sequence(data: dict) -> dict:
+    """lh2_three_region_rp_invest split into two representative-period solves, ``seq_1`` over y2030 and ``seq_2``
+    over y2040, the lh2 chains forward and starting free: seq_1's chains start free within the capacity and end at
+    least at their start; seq_2's start from the level carried over (rp_inter_period_start_carry) and end at least
+    at the level the model started them from (rp_inter_period_start_match)."""
+    def solve(period: str) -> list:
+        one = {"type": "array", "value_type": "str", "data": [period]}
+        return [["period_timeset", _pmap({period: f"rp_{period}__lh2_three_region_rp_invest"})],
+                ["realized_periods", one], ["invest_periods", one], ["realized_invest_periods", one],
+                ["years_represented", _pmap({period: 10.0})], ["solve_mode", "single_solve"]]
+    solves = {"seq_1": solve("y2030"), "seq_2": solve("y2040")}
+    return _overlay(data, name="rp_sequence", base="lh2_three_region_rp_invest",
+                    entities=[["solve", s] for s in solves],
+                    values=[["solve", s, k, v] for s, rows in solves.items() for k, v in rows]
+                    + [["model", "flexTool", "solves", {"type": "array", "value_type": "str", "data": list(solves)}]]
+                    + [row for n in ("lh2_A", "lh2_B", "lh2_C")
+                       for row in (["storage", n, "storage_binding_method", _FO_B],
+                                   ["storage", n, "storage_start_end_method", "fix_nothing"])])
+
+
+def _patch_storage_profile_reserve(data: dict) -> dict:
+    """wind_battery_round_trip's built-in battery holding up and down reserve on electricity with a discharge
+    profile (upper_limit 0.5) and a charge profile (lower_limit 0.1): the profile rows of a storage connection that
+    holds reserve at its node."""
+    ents, vals = [], []
+    for r, ud in (("rsu", "up"), ("rsd", "down")):
+        grp, link = [r, ud, "electricity"], [r, ud, "battery_built_in"]
+        ents += [["upDown", ud], ["reserve", r], ["reserve__upDown__group", grp], ["reserve__upDown__storage", link]]
+        vals += [["reserve__upDown__group", grp, "reserve_method", "timeseries_only"],
+                 ["reserve__upDown__group", grp, "reservation", 20.0],
+                 ["reserve__upDown__group", grp, "penalty_reserve", 1000.0],
+                 ["reserve__upDown__storage", link, "max_share", 1.0],
+                 ["reserve__upDown__storage", link, "reliability", 1.0]]
+    for profile, target, method, level in (("dis_cap", "discharge", "upper_limit", 0.5),
+                                           ("chg_floor", "charge", "lower_limit", 0.1)):
+        link = ["battery_built_in", profile]
+        ents += [["profile", profile], ["storage__profile", link]]
+        vals += [["profile", profile, "profile", level], ["storage__profile", link, "profile_target", target],
+                 ["storage__profile", link, "profile_method", method]]
+    return _overlay(data, name="storage_profile_reserve", base="wind_battery_round_trip", entities=ents, values=vals)
