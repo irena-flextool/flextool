@@ -15,7 +15,7 @@ from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
-from flextool.gui.execution_manager._memory_guard import _wrap_for_memory_cap
+from flextool.gui.execution_manager._memory_guard import scope_command
 from flextool.run_record import describe_unusable, read_status_settled, results_usable
 from flextool.safe_names import describe_name, output_name_problem
 
@@ -81,7 +81,7 @@ class _JobCommands:
     (mixin of :class:`ExecutionManager`)."""
 
     def stream_child(self, job: ExecutionJob, cmd: list[str], *, cwd: Path | str | None,
-                     env: dict[str, str] | None = None, popen_extras: dict | None = None, on_spawn=None,
+                     env: dict[str, str] | None = None, on_spawn=None,
                      on_line=None) -> int:
         """Run *cmd* as *job*'s child process and return its exit code; each line of its output (stderr merged)
         goes to the job's log (and to *on_line*, when given).
@@ -90,14 +90,14 @@ class _JobCommands:
         as the scenario runs do, so a name outside the Windows code page reads the same in every job.  *env*
         defaults to :func:`flextool._child_python.child_env`; a given one gets ``PYTHONUNBUFFERED`` and
         ``PYTHONIOENCODING`` too.  The child becomes ``job.process``, so Kill stops it; a given *on_spawn* (``proc``)
-        does that instead, before the first line is read (with a memory cap, or a stop that came first).  An error
+        does that instead, before the first line is read (a stop that came first).  An error
         while reading kills the child and its tree before it propagates: no child outlives its job.  The caller
         finishes the job.
         """
         env = dict(child_env() if env is None else env, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
         proc = subprocess.Popen(
             cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-            bufsize=1, cwd=None if cwd is None else str(cwd), env=env, **(popen_extras or {}),
+            bufsize=1, cwd=None if cwd is None else str(cwd), env=env,
         )
         try:
             if on_spawn is None:
@@ -341,18 +341,7 @@ class _JobCommands:
             estimate_gb, _src = self._compute_memory_budget_for_job(None)
             with self._lock:
                 job.memory_cap_gb = estimate_gb
-            wrapped_cmd, popen_extras, post_spawn = _wrap_for_memory_cap(
-                cmd, estimate_gb
-            )
-
-            def _cap(proc: subprocess.Popen) -> None:
-                handle = post_spawn(proc) if post_spawn is not None else None
-                with self._lock:
-                    job.process = proc
-                    job.memory_cap_handle = handle
-
-            return_code = self.stream_child(job, wrapped_cmd, cwd=flextool_root, popen_extras=popen_extras,
-                                            on_spawn=_cap)
+            return_code = self.stream_child(job, scope_command(cmd), cwd=flextool_root)
             success = return_code == 0
             if not success:
                 self.append_stdout(

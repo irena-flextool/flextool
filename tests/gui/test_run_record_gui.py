@@ -42,8 +42,8 @@ STUB = Path(__file__).resolve().parents[1] / "run_record" / "_stub_engine.py"
 
 @pytest.fixture
 def manager(tmp_path, monkeypatch) -> ExecutionManager:
-    monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
-    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(em, "scope_command", list)
+    monkeypatch.setattr(_commands, "scope_command", list)
     return ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
 
 
@@ -197,8 +197,8 @@ def test_cleanup_keeps_calling_its_progress_callback_while_it_waits(manager):
 
 
 def test_the_list_is_refreshed_after_the_record_is_finished(tmp_path, monkeypatch):
-    monkeypatch.setattr(em, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
-    monkeypatch.setattr(_commands, "_wrap_for_memory_cap", lambda cmd, estimate_gb: (list(cmd), {}, None))
+    monkeypatch.setattr(em, "scope_command", list)
+    monkeypatch.setattr(_commands, "scope_command", list)
     folder = tmp_path / "output_parquet" / "scen"
     at_status: list[str] = []
     at_close: list[str] = []

@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 from datetime import datetime
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 import psutil
 
@@ -49,76 +49,23 @@ def _slice_exists(name: str) -> bool:
     return loaded
 
 
-def _wrap_linux(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """Wrap via systemd-run user scope for slice isolation; no memory cap.
+def scope_command(cmd: list[str]) -> list[str]:
+    """*cmd* run in a transient ``systemd-run --user --scope`` on Linux when ``systemd-run`` is there (in the
+    ``FLEXTOOL_SLICE`` cgroup slice when it is loaded), for scheduling isolation; elsewhere *cmd* itself.
 
-    MemoryHigh throttles allocations (stalls the process) and MemoryMax kills
-    it — both interfere with large polars collect_all calls.  The watchdog is
-    the sole memory enforcer.  systemd-run is still used so the process can be
-    placed in a cgroup slice (FLEXTOOL_SLICE) for scheduling isolation.
+    No memory property is set: ``MemoryHigh`` throttles allocations and ``MemoryMax`` kills the process, both of
+    which stall or abort large polars ``collect_all`` calls.  :class:`MemoryWatchdog` is the sole memory enforcer
+    on every platform.
     """
-    if not shutil.which("systemd-run"):
-        return cmd, {}, None
+    if not sys.platform.startswith("linux") or not shutil.which("systemd-run"):
+        return list(cmd)
     wrapped = ["systemd-run", "--user", "--scope", "--quiet"]
     slice_name = os.environ.get("FLEXTOOL_SLICE")
     if slice_name and _slice_exists(slice_name):
         wrapped.append(f"--slice={slice_name}")
     wrapped.append("--")
     wrapped.extend(cmd)
-    return wrapped, {}, None
-
-
-def _wrap_windows(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """No OS-level memory cap on Windows — MemoryWatchdog is the sole enforcer."""
-    return cmd, {}, None
-
-
-def _wrap_macos(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """No OS-level memory cap on macOS — MemoryWatchdog is the sole enforcer."""
-    return cmd, {}, None
-
-
-def _wrap_for_memory_cap(
-    cmd: list[str],
-    estimate_gb: float,
-) -> tuple[list[str], dict, Callable[[subprocess.Popen], object | None] | None]:
-    """Optionally wrap a command with a soft memory hint and return Popen extras.
-
-    Returns a triple ``(wrapped_cmd, popen_extras, post_spawn)``:
-
-    * ``wrapped_cmd`` — argv to hand to ``subprocess.Popen``.
-    * ``popen_extras`` — kwargs to merge into the ``Popen`` call.
-    * ``post_spawn`` — optional callable invoked with the spawned ``Popen``;
-      its return value MUST be retained by the caller until the child exits.
-
-    Per-platform mechanism:
-
-    * Linux: transient ``systemd-run --user --scope`` for cgroup slice
-      isolation only (``FLEXTOOL_SLICE``). No memory property is set —
-      ``MemoryHigh`` throttles allocations and ``MemoryMax`` kills the
-      process, both of which stall or abort large solver runs.
-    * Windows / macOS: no OS-level wrapping.
-
-    ``MemoryWatchdog`` is the sole memory enforcer on all platforms.
-    """
-    if estimate_gb < 0:
-        estimate_gb = 0
-    if sys.platform.startswith("linux"):
-        return _wrap_linux(cmd, estimate_gb)
-    if sys.platform == "win32":
-        return _wrap_windows(cmd, estimate_gb)
-    if sys.platform == "darwin":
-        return _wrap_macos(cmd, estimate_gb)
-    return cmd, {}, None
+    return wrapped
 
 
 # --- Solver "warmed" detection ---------------------------------------------

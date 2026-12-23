@@ -31,7 +31,7 @@ from flextool.run_record import (
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.execution_manager._helpers import logger
 from flextool.gui.execution_manager._jobs import ExecutionJob, JobStatus, JobType
-from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, _wrap_for_memory_cap
+from flextool.gui.execution_manager._memory_guard import MemoryWatchdog, _is_solver_warm_marker, scope_command
 from flextool.gui.execution_manager._aux_stop import AUX_RESTORE_GRACE_S, stop_aux_tree
 from flextool.gui.execution_manager._commands import _JobCommands
 
@@ -735,9 +735,7 @@ class ExecutionManager(_JobCommands):
                 with self._lock:
                     job.memory_cap_gb = estimate_gb
 
-                wrapped_cmd, popen_extras, post_spawn = _wrap_for_memory_cap(
-                    cmd, estimate_gb
-                )
+                wrapped_cmd = scope_command(cmd)
                 logger.info("Running job %d (%s):\n%s", job.job_id, job.scenario_name, format_cmd_for_log(wrapped_cmd))
                 # The command as a terminal would run it (``flextool-run ...``): the first line of the progress
                 # output, for copying, and of the run's _run.log.
@@ -765,12 +763,10 @@ class ExecutionManager(_JobCommands):
                     text=True, encoding="utf-8", errors="replace", bufsize=1,
                     cwd=str(flextool_root), env=env,
                 )
-                popen_kwargs.update(popen_extras)
                 # Taken just before the start: a record in the folder that started at or after it is this
                 # run's own (or a later run's), never one to replace (``record_run_without_marker``).
                 launch = (now_iso(), list(cmd))
                 proc = subprocess.Popen(wrapped_cmd, **popen_kwargs)
-                cap_handle = post_spawn(proc) if post_spawn is not None else None
                 killed = False
                 with self._lock:
                     # Check if killed while we were setting up
@@ -778,7 +774,6 @@ class ExecutionManager(_JobCommands):
                         killed = True
                     else:
                         job.process = proc
-                        job.memory_cap_handle = cap_handle
 
                 if killed:
                     kill_process_tree(proc)

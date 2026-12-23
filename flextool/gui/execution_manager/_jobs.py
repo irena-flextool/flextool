@@ -96,7 +96,3 @@ class ExecutionJob:
     # The job's own process reads ``stop_file`` too and ends cleanly on it (a calibration puts the earlier
     # calibration back): a stop waits for it (``_aux_stop.AUX_RESTORE_GRACE_S``) before killing it.
     graceful_stop: bool = False
-    # Opaque per-platform handle returned by `_wrap_for_memory_cap` post_spawn
-    # (e.g. Windows Job Object). Must outlive the Popen, else the cap is
-    # released when the last handle closes. None on platforms that don't need it.
-    memory_cap_handle: object | None = None
