@@ -154,7 +154,26 @@ def test_the_time_window_keeps_the_ramp_frequency_page():
                              ("single", _DISPATCH_VIEWS[2], 0)):
         stub = types.SimpleNamespace(
             _updating_time_range=False, _suppress_duration_save=True, _file_index=2, replots=0,
-            _mode=_Var(mode), _dispatch_view_name=lambda view=view: view)
+            _mode=_Var(mode), _dispatch_view_name=lambda view=view: view, _start_var=_Var(0), _duration_var=_Var(168))
         stub._trigger_replot = lambda stub=stub: setattr(stub, "replots", stub.replots + 1)
         ResultViewer._on_time_range_changed(stub)
         assert (stub._file_index, stub.replots) == (page, 1)
+
+
+def test_an_unreadable_time_window_does_not_replot():
+    """While the Duration (or Start) box holds no number, e.g. emptied to type a new value, the plot stays as it was:
+    no replot (before, the plot was replaced by "Plot error: expected floating-point number")."""
+    import tkinter as tk
+    import types
+
+    class _Empty:
+        def get(self):
+            raise tk.TclError('expected floating-point number but got ""')
+
+    for start, duration in ((_Var(0), _Empty()), (_Empty(), _Var(168)), (_Var(0), _Var(0))):
+        stub = types.SimpleNamespace(
+            _updating_time_range=False, _suppress_duration_save=True, _file_index=2, replots=0,
+            _mode=_Var("single"), _dispatch_view_name=lambda: "", _start_var=start, _duration_var=duration)
+        stub._trigger_replot = lambda stub=stub: setattr(stub, "replots", stub.replots + 1)
+        ResultViewer._on_time_range_changed(stub)
+        assert (stub._file_index, stub.replots) == (2, 0)

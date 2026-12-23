@@ -36,10 +36,13 @@ Editing an input source jumps out to the Spine database editor or a spreadsheet 
 
 ## Top bar: Project
 
-Each project lives in `projects/<name>/` and owns its own input sources, execution history, and `settings.yaml`. The **Project** drop-down switches between projects; **Project menu** opens a popup with:
+Each project lives in `projects/<name>/` and owns its own input sources, execution history, and `settings.yaml`. The **Project** drop-down switches between projects; **Projects…** next to it opens the project dialog: create / rename / delete projects, and **Export…** / **Import…** a project package (see [Sharing a project](#sharing-a-project)).
 
-- **Manage projects…** — create / rename / delete projects, and **Export…** / **Import…** a project package (see [Sharing a project](#sharing-a-project)).
-- **UI font size** — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
+At the top right are **Messages** (see [Messages](#messages)), **UI settings…** and **Update FlexTool…** ([Update notifications](install_gui.md#update-notifications)). **UI settings…** opens a menu with:
+
+- **UI font size** (not on Windows, where the theme's fonts ignore it; use the display scaling there) — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
+- **Code/log font size** — the size of the fixed-width font of the logs: **Auto (match UI)**, the same choices, or **Custom…**.
+- **Theme** — **OS theme** follows the desktop's light or dark setting (Windows, macOS, GNOME; dark when it cannot be read), or **Dark** / **Light**. Takes effect on the next launch and is persisted to `projects/projects.yaml`.
 - **Reset window layout** — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.
 
 The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. A project name is one folder name that works on every system: no `/` or `\`, no leading `.`, none of `< > : " | ? *`, no Windows device name (`CON`, `NUL`, ...) and no trailing dot or space; the same holds for the name of a new input source file. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window. The most recently used project is reopened on the next launch.
@@ -78,7 +81,7 @@ The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the projec
 | --- | --- |
 | Add | Add a new `.xlsx` or `.sqlite` source. Imports are migrated to the current FlexTool DB version automatically. |
 | Edit | SQLite opens in the Spine database editor; Excel opens in the OS default spreadsheet app. Double-click does the same. |
-| Convert | Convert an `.xlsx` input source to a SQLite database. |
+| Convert | Convert an `.xlsx` input source to a SQLite database, or a `.sqlite` source to an Excel file. |
 | Delete | Remove the selected source from the project. External references unlink the reference; the file on disk is untouched. |
 | Refresh | Rescan `input_sources/` on disk. |
 
@@ -172,7 +175,7 @@ A row appears here as soon as a scenario produces a parquet result tree under `o
 | E | Check / uncheck all rows (from anywhere in the main window, as above) |
 | Space | Check / uncheck the selected rows (when this list has the focus) |
 | Right-click | Check selected / View results / Delete irrevocably |
-| Click the **View** column | Open the scenario's plot directory |
+| Click the **View** column | Open the [Result viewer](#result-viewer) on the scenario's results (the run log when its latest run has no usable results) |
 
 Rows whose `#` (source number) no longer matches any current input source are shown greyed (foreground `#888888`) and tagged **orphan**. The row stays so the outputs are visible and can be deleted explicitly with **Delete selected results irrevocably**.
 
@@ -182,23 +185,24 @@ The **Outputs** table replaces the older *Auto-generate* checkbox group and *Out
 
 | Column | Meaning |
 | --- | --- |
-| **Output** | Display name (Scenario pngs, Scenario Excels, Scenario csvs, Comparison pngs, Comparison Excel). |
+| **Output** | Display name (Scenario pngs, Scenario Excels, Scenario csvs, Comparison pngs, Comparison SpineDB, Comparison Excel). |
 | **Auto-gen** | Checkbox: produce this output automatically after every successful scenario run. Persisted to `settings.yaml`. |
-| **Status** | Clickable cell. Blank = not run, **✓** = produced, **⊘** = last attempt failed, animated spinner = currently running. Clicking the cell (re-)generates the output for the **checked** executed scenarios. |
-| **Action** | **Show** opens the output folder in the system file manager; for **Comparison Excel** the label is **Open** because the target is a single file: the workbook the last comparison wrote. |
+| **Gen.** | Button that (re-)generates the output for the **checked** executed scenarios. **↻ –** = not made yet, **↻ ✓** = made, **↻ ✗** = the last attempt failed, an animated spinner = running. **Comparison SpineDB** (`results.sqlite` in the project folder) is written only while scenarios run (tick its Auto-gen and run them): it cannot be made from the parquet results, so its button only shows whether the file exists. |
+| (no title) | **Show** opens the output folder in the system file manager; **Open** opens the single file of **Comparison SpineDB** (in the Spine database editor) and **Comparison Excel** (the workbook the last comparison wrote). |
 
-Parquet is always written for an executed scenario, regardless of any Auto-gen tick. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later by clicking the Status cell of the relevant row.
+Parquet is always written for an executed scenario, regardless of any Auto-gen tick. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later with the **Gen.** button of the relevant row.
 
 ## Side menu
 
-The narrow column to the left of the Outputs table holds five user-tunable controls. It is split into a top group and a bottom group by a flexible spacer:
+The narrow column to the left of the Outputs table is split into a top group (run settings) and a bottom group (windows) by a flexible spacer:
 
-- **Save memory** — checkbox that passes `--save-memory` to scenario runs. After the LP is built, polar-high's polars / numpy LP source is dropped, the LP is written to a temp MPS file, and HiGHS solves it in a separate subprocess (via `cmd_solve_mps`) so the solver's working set lives outside the FlexTool address space. Trades ~+90 s I/O per sub-solve for ~5–10 GB lower peak RSS. Also disables warm-LP reuse across cascade iterations (every sub-solve cold-rebuilds).
-- **Debug** — checkbox that passes `--debug --csv-dump` to scenario runs. `--debug` turns on verbose engine logging; `--csv-dump` writes the cascade's processed inputs to disk after the last sub-solve for inspection.
-- **OS theme / Dark / Light** — theme radio buttons. **OS theme** follows the desktop's light or dark setting (Windows, macOS, GNOME; dark when it cannot be read). Takes effect on the next launch and is persisted to `projects/projects.yaml`.
-- **Png settings** — opens the plot configuration dialog (see [Png settings](#png-settings)).
-- **Execution jobs** — opens the [Execution jobs](#execution-jobs) window.
-- **Results viewer** — opens the [Result viewer](#result-viewer). When the viewer is already open the button relabels to **Update view scenarios**.
+- **Save memory** — checkbox that passes `--save-memory` to scenario runs. After the LP is built, polar-high's polars / numpy LP source is dropped, the LP is written to a temp MPS file, and HiGHS solves it in a separate subprocess (via `cmd_solve_mps`) so the solver's working set lives outside the FlexTool address space. Trades ~30-60 s of file I/O per sub-solve for ~5–10 GB lower peak RSS. Also disables warm-LP reuse across cascade iterations (every sub-solve cold-rebuilds).
+- **Solver options…** — opens the [Solver options](#solver-options-on-this-computer) dialog.
+- **Debug: Off / Basic / Full** — what scenario runs and comparisons pass as `--debug`. **Off** passes nothing. **Basic** passes `--debug=basic`: DEBUG-level engine logging and memory checkpoints. **Full** passes `--debug=full --csv-dump`: Basic plus tracemalloc-backed memory diagnostics (`solve_data/memory_diagnostics.csv`; it slows allocation-heavy phases 2-5 times) and the cascade's processed inputs kept on disk after the run. With Basic or Full, a comparison with **Dispatch plots** on also draws them for every node.
+- **Png settings…** — opens the plot configuration dialog (see [Png settings](#png-settings)).
+- **AI assistant…** — opens the [AI assistant](ai_assistant.md), with its settings button next to it.
+- **Execution jobs…** — opens the [Execution jobs](#execution-jobs) window.
+- **Results viewer…** — opens the [Result viewer](#result-viewer). When the viewer is already open the button relabels to **Update view scenarios**.
 
 ### Png settings
 
@@ -235,7 +239,7 @@ The top of the window holds five spinboxes and the Memory guard switch, their na
 | --- | --- | --- |
 | Max. parallel executions | **1** | Number of scenario subprocesses that may run concurrently. |
 | Threads per run | **1** | Threads of each run: FlexTool's data processing and the solver (every solver's thread count: HiGHS, Gurobi, CPLEX, Xpress, COPT; it replaces the value in the solver's option file). Passed to each subprocess as `--threads`; runs executed in parallel each use this many. |
-| Memory budget/job (GB, 0=auto) | **0.0** (auto) | Soft target. Jobs are allowed to exceed it when memory is available. Only enforced when free RAM drops below the reserve **and** swap growth reaches the allowance — the watchdog then kills whichever running job is most over its budget. In **auto** mode, every successful run records its measured peak × 1.5 as the budget for the next run, persisted under `scenario_resource_history`. First-run fallback is `(system memory − reserve) ÷ max parallel jobs`. |
+| Memory budget/job (GB, 0=auto) | **0.0** (auto) | Soft target. Jobs are allowed to exceed it when memory is available. Only enforced when free RAM drops below the reserve **and** swap growth reaches the allowance — the watchdog then kills whichever running job is most over its budget. In **auto** mode, every successful run records its measured peak × 1.05 as the budget for the next run, persisted under `scenario_resource_history`. First-run fallback is `(system memory − reserve) ÷ max parallel jobs`. |
 | Min free RAM (GB) | **0.5** | Floor for system free memory. The watchdog acts only when this floor is breached **and** the swap allowance is exhausted. |
 | Allow swap (GB) | **0.0** | How much swap **growth** to tolerate, measured since FlexTool started (pre-existing swap is ignored). 0 means kill as soon as free RAM dips below the reserve. |
 
@@ -270,8 +274,8 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 | S | Focus the Scenarios list |
 | P | Focus the Plots list |
 | ↑ / ↓ | Navigate scenarios / plots |
-| ← / → | Previous / next variant in the current plot |
 | PgUp / PgDn | Previous / next file of the plot ("File n/m") |
+| ← / → | Previous / next file, like PgUp / PgDn, except in the lists and text fields: in the Plots list → opens a group or moves to the variant grid and ← closes a group or goes to its parent; in the variant grid they choose the previous / next variant; in the Scenarios list they scroll; in the Duration box they move its cursor |
 | Ctrl-A | Select all comparison rows |
 | Alt-↑ / Alt-↓ | Reorder comparison rows |
 | Tab | Cycle focus between the three panes |
@@ -282,7 +286,7 @@ The Plots list shows the plot groups and their plots by name. Their order comes 
 
 In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the demand ramp as a solid yellow line and the net-load ramp as a dotted black one) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
 
-Click the **Results viewer** button in the side menu, or **View results** in the right-click menu of an executed scenario, to open it. Closing the main window also closes the viewer.
+Click the **Results viewer…** button in the side menu, or **View results** in the right-click menu of an executed scenario, to open it. Closing the main window also closes the viewer.
 
 Two behaviour notes worth knowing:
 
@@ -322,7 +326,7 @@ The shipped solver options are unpacked to `solver_config/` in the project, wher
 ## Where things live on disk
 
 - `projects/projects.yaml` — global settings (theme, font sizes, last project, jobs-window sash).  FlexTool writes this file and `settings.yaml` whole through a temporary file, so a crash never leaves half a file; a file it cannot read is kept as `<name>.damaged-<date>-<time>` before the defaults are used (for a project, the message list says so).
-- `projects/<project>/settings.yaml` — project settings: Auto-gen flags, Debug / Save-memory checkboxes, per-project `execution_limits` and `max_workers`, `input_source_numbers`, `bare_output_owners`, `scenario_resource_history`, viewer state.
+- `projects/<project>/settings.yaml` — project settings: Auto-gen flags, the Debug level and the Save-memory checkbox, per-project `execution_limits` and `max_workers`, `input_source_numbers`, `bare_output_owners`, `scenario_resource_history`, viewer state.
 - `projects/<project>/input_sources/` — `.xlsx` and `.sqlite` input files.
 - `projects/<project>/solver_config/` (optional) and `solver_config/` in the FlexTool workspace (the folder FlexTool is started from) — the solver option files (`highs.opt`…) that every run and calibration started from the GUI uses, file by file: each solver's file comes from the project's folder, else the workspace's, else FlexTool's default (the GUI passes both folders to each run as `--workspace-solver-config-dir`, so it does not matter where a project's input database is); `$FLEXTOOL_SOLVER_CONFIG_DIR`, set before the GUI starts, replaces the workspace's folder (the project's stays first). The files of each folder are trusted (full file paths, server settings) only when this computer set up its workspace or project: for the workspace, FlexTool created its `solver_config/`, or found only its own default files there, or you ticked "Trust this workspace's solver option files" (Solver options → On this computer). Otherwise they get the input database's rules, file by file; see [Which option folders are trusted](solvers/index.md#which-option-folders-are-trusted). The folders of `$FLEXTOOL_SOLVER_CONFIG_DIR` are trusted. Each run copies the files it used to `projects/<project>/work/<run>/solve_data/solver_config/`. An imported project has the options it was shipped with in its `solver_config/`.
 - `output_parquet/<scenario>_<src#>/` — canonical results, always written. New writes always carry the `_<src#>` suffix so the folder name itself records which source produced it. Pre-existing bare-name folders from older projects are still readable via `bare_output_owners`; the GUI flags rows whose source no longer exists as **orphan**.
@@ -330,7 +334,7 @@ The shipped solver options are unpacked to `solver_config/` in the project, wher
 - `output_excel/output_<scenario>_<src#>.xlsx` — Excel export of one scenario, named after its result folder (before FlexTool 4.4, `output_<scenario>.xlsx`, shared by all sources of the scenario).
 - `output_csv/<scenario>_<src#>/` — CSV export of one scenario.
 - `output_plot_comparisons/` — comparison plots.
-- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook of `N` result folders (the comparison made after a batch writes it in `output_plot_comparisons/`). Two comparisons of as many folders write the same file; **Open** opens the one the last comparison wrote, which the project settings record (`comp_excel_workbook`).
+- `compare_<N>_scens.xlsx` in the project folder — the comparison Excel workbook of `N` result folders, from the **Gen.** button and from the comparison made after a batch alike. Two comparisons of as many folders write the same file; **Open** opens the one the last comparison wrote, which the project settings record (`comp_excel_workbook`).
 - `output_parquet_comparison/` — parquet feeding the comparison plots and viewer.
 
 ## See also

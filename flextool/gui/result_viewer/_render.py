@@ -310,6 +310,12 @@ class RenderMixin:
         """
         if self._updating_time_range:
             return
+        try:  # an emptied box (typing a new number) or 0 steps: keep the plot until the window is readable again
+            readable = int(self._start_var.get()) >= 0 and int(self._duration_var.get()) > 0
+        except (tk.TclError, ValueError):
+            readable = False
+        if not readable:
+            return
         if not self._suppress_duration_save:
             letter = self._active_variant or self._last_slider_variant
             if letter:

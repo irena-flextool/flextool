@@ -516,7 +516,7 @@ class OutputsMixin:
 
     @safe_callback
     def _on_show_comp_excel(self) -> None:
-        """Open the first .xlsx from output_plot_comparisons/."""
+        """Open the comparison workbook the last comparison wrote (recorded as ``comp_excel_workbook``)."""
         if not self.current_project:
             return
         mgr = self._ensure_output_action_mgr()

@@ -574,23 +574,23 @@ class MainWindow(
         _row_tooltips: dict[str, str] = {
             "scen_plots": (
                 "Per-scenario PNG plots written under\n"
-                "<output>/<scenario>/plots/.\n"
+                "output_plots/<scenario>_<source #>/.\n"
                 "Layout and time ranges follow Png settings;\n"
                 "the result viewer is independent of these files."
             ),
             "scen_excel": (
                 "Per-scenario Excel workbook with the main result\n"
-                "tables (flows, capacities, costs, …) written under\n"
-                "<output>/<scenario>/."
+                "tables (flows, capacities, costs, …) written as\n"
+                "output_excel/output_<scenario>_<source #>.xlsx."
             ),
             "scen_csvs": (
                 "Per-scenario CSV exports of the result tables\n"
-                "under <output>/<scenario>/csv/.\n"
+                "under output_csv/<scenario>_<source #>/.\n"
                 "Handy for piping into other tools."
             ),
             "comp_plots": (
                 "PNG plots overlaying the checked executed scenarios,\n"
-                "written under <output>/comparison/plots/.\n"
+                "written under output_plot_comparisons/.\n"
                 "Regenerated whenever the set of checked scenarios\n"
                 "changes."
             ),
@@ -601,13 +601,13 @@ class MainWindow(
                 "\n"
                 "Produced only during the solve — tick Auto-gen and\n"
                 "(re-)run the scenarios. It cannot be regenerated from\n"
-                "the stored parquet files, so the Status button only\n"
+                "the stored parquet files, so the Gen. button only\n"
                 "reports whether the file exists."
             ),
             "comp_excel": (
                 "Single Excel workbook comparing the checked executed\n"
-                "scenarios side by side, written to\n"
-                "<output>/comparison/."
+                "scenarios side by side, written to the project\n"
+                "folder as compare_<N>_scens.xlsx."
             ),
         }
 

@@ -82,8 +82,17 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 
 | Command | Entry point |
 |---|---|
-| `flextool-gui` | `flextool.gui.__main__:main` |
-| `flextool-read-old` | `flextool.cli.cmd_read_old_flextool:main` |
+| `flextool-gui`, `flextool` | `flextool.gui.__main__:main` (the FlexTool window) |
+| `flextool-run` | `flextool_run_supervisor:main` (runs `flextool.cli.cmd_run_flextool` as a child process and writes `_run.log`) |
+| `flextool-execute-workflow` | `flextool.cli.cmd_execute_flextool_workflow:cli` |
+| `flextool-write-outputs` | `flextool.cli.cmd_write_outputs:cli` |
+| `flextool-scenario-results` | `flextool.cli.cmd_scenario_results:cli` |
+| `flextool-read-tabular-input` | `flextool.cli.cmd_read_tabular_input:main` |
+| `flextool-read-self-describing-tabular-input` | `flextool.cli.cmd_read_self_describing_tabular_input:main` |
+| `flextool-read-old` | `flextool.cli.cmd_read_old_flextool:cli` |
+| `flextool-import-sensitivities` | `flextool.cli.cmd_import_sensitivities:cli` (FlexTool v2 sensitivities into an imported database; `flextool-read-old --master` does both) |
+| `flextool-read-matpower` | `flextool.cli.cmd_read_matpower:main` (import a MATPOWER case) |
+| `flextool-export-to-tabular` | `flextool.cli.cmd_export_to_tabular:main` |
 | `flextool-migrate-database` | `flextool.cli.cmd_migrate_database:main` |
 | `flextool-extensions` | `flextool.cli.cmd_extensions:main` (create a new database with core only or a choice of extensions, list and add extensions: [Database extensions](#database-extensions)) |
 | `flextool-freeze` | `flextool.cli.cmd_freeze_database:main` |
@@ -92,6 +101,8 @@ After `pip install -e .` or `pip install .`, these commands are available direct
 | `flextool-project` | `flextool.cli.cmd_project_package:main` |
 | `flextool-time-runs` | `flextool.cli.cmd_time_runs:main` |
 | `flextool-trust-workspace` | `flextool.cli.cmd_trust_workspace:main` (trust a workspace's or project's solver option files on this computer: [Which option folders are trusted](solvers/index.md#which-option-folders-are-trusted)) |
+| `flextool-update` | `flextool.cli.cmd_update_flextool:main` |
+| `flextool-assistant` | `flextool_assistant_entry:main` (the read-only tools for AI assistants: [AI assistant](ai_assistant.md)) |
 
 ---
 
@@ -127,7 +138,8 @@ python execute_flextool_workflow.py INPUT_DB_URL OUTPUT_DB_URL SCENARIO_NAME [op
 | `--write-methods METHOD [...]` | Output formats to generate (default: those of `run_flextool.py`, `plot parquet`, or the settings database's). Choices: `plot`, `parquet`, `excel`, `csv`, `spinedb`. Parquet is the canonical output: the plots, the FlexTool window and the scenario comparison read it. `spinedb` dumps the processed results into a SpineDB using the FlexTool results schema (one Spine alternative per run, named after the scenario, so multiple runs coexist in one file). |
 | `--output-subdir DIR` | Subdirectory for output files (default: scenario name) |
 | `--output-config PATH` | Path to output configuration YAML (default: bundled `flextool/schemas/default_plots.yaml`); as in `run_flextool.py`, a file that does not exist stops the run |
-| `--debug` | Forward `--debug` to the model run (enables verbose memory checkpoints and per-solve CSV diagnostics) |
+| `--debug [LEVEL]` | Passed on to the model run: `off` (default), `basic` (bare `--debug`) or `full`; see `--debug` of `run_flextool.py` |
+| `--threads N` | Threads for the model run, passed on as its `--threads` (default: the available cores) |
 
 ### Input sources
 
@@ -206,7 +218,7 @@ solver's native output and any crash dump.
 
 | Flag | Description |
 |---|---|
-| `--debug` | Enable verbose logging, per-checkpoint memory trace, and a `solve_data/memory_diagnostics.csv` per-solve CSV |
+| `--debug [LEVEL]` | `off` (default): user-facing messages only. `basic` (bare `--debug`): DEBUG log level and a memory checkpoint trace. `full`: `basic` plus tracemalloc-backed memory diagnostics, `solve_data/memory_diagnostics.csv`; it slows allocation-heavy phases 2-5 times |
 | `--csv-dump` | Preserve cascade debug artefacts on disk: `input/`, `solve_data/`, `cross_solve/`, and `output_raw/` mirrors. Off by default (these directories are normally cleaned up after the run) |
 
 **Scaling and solver tuning:**
@@ -228,7 +240,7 @@ script); a given flag wins over the variable, and the variable over the solve's 
 | `--solver-config-dir PATH` | A folder of the solver option files (`highs.opt`, `gurobi.opt`, ...); repeat the flag for several folders, highest first: each solver's file comes from the first folder that has it, else FlexTool's default, and only the folders given are read. Unset: `solver_config/` next to the input database; for a GUI project database the project's `solver_config/`, then the workspace's, file by file; then the Spine Toolbox project folder (`--project-folder-file`), then the current folder; FlexTool's defaults with a warning when none has an option file. The run header's `Solver config:` line names the folder of each file; the run copies the files to `<work folder>/solve_data/solver_config/` (see [Where the option files come from](solvers/index.md#where-the-option-files-come-from)). The files of a folder named here are trusted; a folder found by itself is trusted only in a workspace or project this computer set up ([Which option folders are trusted](solvers/index.md#which-option-folders-are-trusted)). Env fallback: `FLEXTOOL_SOLVER_CONFIG_DIR` (several folders separated by `:`, on Windows `;`) |
 | `--workspace-solver-config-dir PATH` | A solver option folder the launcher found, as the FlexTool window passes them (the project's `solver_config/` when it has one, then the workspace's); repeat for several, highest first. Read file by file like `--solver-config-dir`, but each folder's files are trusted only when its workspace or project is one this computer set up. Given with `--solver-config-dir` or `FLEXTOOL_SOLVER_CONFIG_DIR`, these folders come first. No environment variable |
 | `--solver-log-level {silent,normal,verbose}` | Solver log output (default `normal`); `silent` also hides a commercial solver's log (still saved as `solve_data/subprocess/<solve>.log`); `verbose` is HiGHS only. Env fallback: `FLEXTOOL_SOLVER_LOG_LEVEL` |
-| `--save-memory` | Opt-in peak-RSS reduction: after the LP matrix is built, drop polar-high's polars/numpy source, write the LP to a temp MPS file, and solve it in a separate HiGHS subprocess (via `cmd_solve_mps`) so the solver's working set lives outside the FlexTool address space. Frees ~5-10 GB on large models at ~+90 s I/O per sub-solve. Also disables warm-LP reuse across cascade iterations. See [architecture.md](dev/architecture.md). Env fallback: `FLEXTOOL_SAVE_MEMORY=1` |
+| `--save-memory` | Opt-in peak-RSS reduction: after the LP matrix is built, drop polar-high's polars/numpy source, write the LP to a temp MPS file, and solve it in a separate HiGHS subprocess (via `cmd_solve_mps`) so the solver's working set lives outside the FlexTool address space. Frees ~5-10 GB on large models at ~30-60 s of file I/O per sub-solve. Also disables warm-LP reuse across cascade iterations. See [architecture.md](dev/architecture.md). Env fallback: `FLEXTOOL_SAVE_MEMORY=1` |
 | `--warm-start` | Reuse a cached HiGHS basis for solves of the same model structure, in-process and with `--save-memory` (Benders solves excepted); any mismatch falls back to a cold solve. Env fallback: `FLEXTOOL_WARM_START=1` |
 | `--basis-cache-dir PATH` | Folder of the `--warm-start` basis cache (default `<work folder>/basis_cache`); share one folder to reuse bases between runs. Env fallback: `FLEXTOOL_BASIS_CACHE_DIR` |
 | `--benders-workers N` | Threads for the region solves of a Benders solve (default, or `0`: the number of regions, at most cores minus one). Env fallback: `FLEXTOOL_BENDERS_WORKERS` |
@@ -336,7 +348,9 @@ python scenario_results.py [DB_URL] [options]
 
 | Flag | Description |
 |---|---|
-| `--parquet-base-dir DIR` | Base directory containing per-scenario parquet subdirectories |
+| `--parquet-base-dir DIR` | Base directory containing per-scenario parquet subdirectories (instead of `DB_URL`; needs `--alternatives`) |
+| `--parquet-subdir DIR` | The parquet folder of each result location (default: `output_parquet`) |
+| `--settings-db-url URL` | Settings database that fills in the options not given on the command line |
 | `--alternatives NAME [...]` | Specify scenario/alternative names manually |
 | `--dispatch-plots` | Generate dispatch area plots for nodes and node groups |
 | `--write-to-xlsx` | Write combined results to Excel file |
@@ -344,12 +358,14 @@ python scenario_results.py [DB_URL] [options]
 | `--output-config-path PATH` | Plot configuration YAML (default: the bundled `flextool/schemas/default_plots.yaml`, which also holds the comparison plots); a file that does not exist stops the comparison (exit code 1) with its path |
 | `--active-configs NAME [...]` | Which plot configuration sets to use (default: `default`) |
 | `--plot-rows START END` | First and last row to plot in time series (default: `0 167`) |
-| `--plot-dir DIR` | Directory for comparison plots (default: `output_plot_comparisons`) |
-| `--excel-dir DIR` | Directory for comparison Excel files |
+| `--plot-dir DIR` | Directory for comparison plots (default: `output_plot_comparisons/` of the project when the compared results share one, else of the current folder) |
+| `--excel-dir DIR` | Directory for comparison Excel files (default: the `--plot-dir`) |
 | `--plot-file-format FORMAT` | File format for plots: `png` or `svg` |
 | `--shared-legend` | Use shared legend across subplots |
 | `--only-first-file-per-plot` | Only produce the first file for each plot |
 | `--write-plot-data` | Also write the data drawn in each plot, dispatch plots included, as a CSV file next to it; see [Results](results.md#plotted-data-as-csv) |
+| `--comparison-parquet-dir DIR` | Also write the combined comparison parquet files here (the result viewer's comparison mode reads them) |
+| `--debug [LEVEL]` | `off` (default); any other level also draws dispatch plots for every node, not only the node groups |
 
 ### Examples
 
@@ -738,7 +754,7 @@ These examples use the bundled `templates/examples.sqlite` database and the `bas
 ### 1. Run a full workflow from an existing database
 
 ```bash
-# Run model and generate outputs (plots, parquet, CSV)
+# Run model and generate outputs (plots and parquet, the default --write-methods)
 # No --tabular-file-path / --csv-directory-path → Phase 1 is skipped automatically
 python execute_flextool_workflow.py \
     templates/examples.sqlite \
@@ -747,7 +763,7 @@ python execute_flextool_workflow.py \
 
 # Output plots are saved to output_plots/base/
 # Parquet files are saved to output_parquet/base/
-# CSV files are saved to output_csv/base/
+# (add --write-methods plot parquet csv for CSV files in output_csv/base/)
 ```
 
 ### 2. Import from Excel and run
@@ -894,10 +910,10 @@ After running the workflow, outputs are organized as follows:
 <output location>/
   output_plots/<scenario>/          # PNG plot files
   output_parquet/<scenario>/        # Parquet data files
-  output_csv/<scenario>/            # CSV data files
-  output_excel/output_<scenario>.xlsx  # Excel workbook, one per result folder
+  output_csv/<scenario>/            # CSV data files (--write-methods csv)
+  output_excel/output_<scenario>.xlsx  # Excel workbook, one per result folder (--write-methods excel)
   output_plot_comparisons/          # Cross-scenario comparison plots
-  solve_data/                       # Solver progress and timing
+  solve_data/                       # Solver progress and timing (in the --work-folder, default the current folder)
 ```
 
 The output location is the current directory, or the path given with `--output-location`. The FlexTool GUI writes into the project folder (`projects/<Name>/`), and its folder names carry the input source number (`<scenario>_<src#>`).

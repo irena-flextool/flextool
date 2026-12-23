@@ -65,6 +65,20 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- The result viewer: ← / → in the Duration box move its cursor again instead of paging the plot, and while the box
+  is empty (to type a new number) the plot stays as it was instead of showing "Plot error: expected
+  floating-point number".
+- The window's docs and tooltips match the window: the Projects… and UI settings… buttons (the theme is in UI
+  settings), the side menu (Solver options…, Debug Off / Basic / Full — only Full adds `--csv-dump` — and AI
+  assistant…), the Outputs table (Gen. column, ↻ – / ↻ ✓ / ↻ ✗, the Comparison SpineDB row) and the output folders
+  its tooltips name, the View column (opens the result viewer), Convert (both directions), the auto memory budget
+  (measured peak × 1.05, not × 1.5; the watchdog acts only when free RAM is short and swap has grown) and the
+  viewer's ← / → keys.
+- The terminal docs list every installed command (`flextool-run`, `flextool-execute-workflow`,
+  `flextool-scenario-results`, … were missing; `flextool-read-old` named the wrong function), the `--debug` levels
+  (only `full` writes `memory_diagnostics.csv`), the workflow's `--threads` and the comparison's `--parquet-subdir`,
+  `--settings-db-url`, `--comparison-parquet-dir` and `--debug`; CSV files are written only with
+  `--write-methods csv`.  `--save-memory` costs about 30-60 s of file I/O per sub-solve (the docs said 90 s).
 - The command line run, its options and its exit codes:
   - A run whose results are complete but whose record in the output database (the second argument of
     `flextool-run`, `output_info.sqlite` in Spine Toolbox) could not be written ends with exit code 5 and the line

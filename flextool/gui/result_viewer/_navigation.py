@@ -8,6 +8,15 @@ import tkinter as tk
 from tkinter import ttk
 
 
+
+def _arrow_belongs_to_widget(event: tk.Event) -> bool:  # type: ignore[type-arg]
+    """Left / Right on the plot tree and scenario list expand / collapse and scroll, and in a text field (the
+    Duration box, a ``ttk.Spinbox`` / ``ttk.Combobox`` are ``ttk.Entry``) they move the cursor: they page the plot's
+    files only elsewhere."""
+    if getattr(event, "keysym", "") not in ("Left", "Right"):
+        return False
+    return isinstance(event.widget, (ttk.Treeview, tk.Listbox, tk.Entry, ttk.Entry, tk.Spinbox, tk.Text))
+
 class NavigationMixin:
     """The result viewer's modes, file pages and focus shortcuts."""
 
@@ -132,13 +141,8 @@ class NavigationMixin:
                 return None
         except (tk.TclError, AttributeError):
             return None
-        # For Left/Right arrows, let the plot tree and scenario listbox
-        # handle them natively (expand/collapse, scrolling)
-        keysym = getattr(event, "keysym", "")
-        if keysym in ("Left", "Right"):
-            w = event.widget
-            if isinstance(w, (ttk.Treeview, tk.Listbox)):
-                return None
+        if _arrow_belongs_to_widget(event):
+            return None
         self._on_prev_file()
         return "break"
 
@@ -149,13 +153,8 @@ class NavigationMixin:
                 return None
         except (tk.TclError, AttributeError):
             return None
-        # For Left/Right arrows, let the plot tree and scenario listbox
-        # handle them natively (expand/collapse, scrolling)
-        keysym = getattr(event, "keysym", "")
-        if keysym in ("Left", "Right"):
-            w = event.widget
-            if isinstance(w, (ttk.Treeview, tk.Listbox)):
-                return None
+        if _arrow_belongs_to_widget(event):
+            return None
         self._on_next_file()
         return "break"
 

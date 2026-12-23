@@ -250,3 +250,27 @@ def test_an_unticked_folder_keeps_its_place_in_the_saved_order(tmp_path: Path) -
     stub._on_comp_tree_reordered(["c_1", "a_1"])
     assert settings.executed_scenario_order == ["1|c", "1|b", "1|a"]
     assert stub.replots == [1]
+
+
+# ── Left / Right in a text box ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_left_and_right_in_the_duration_box_move_its_cursor_not_the_file(tk_root, tmp_path: Path) -> None:
+    """← / → page the plot's files from a button or the plot, but in the Duration box (a spin box, a text field)
+    they are the box's own: the handler leaves them to it (returns ``None``) and the file stays.  By hand: three
+    files, on the second (index 1); → from the Duration box keeps index 1, → from the window itself goes to 2."""
+    project = tmp_path / "P"
+    (project / "output_parquet").mkdir(parents=True)
+    viewer = ResultViewer(tk_root, project, ProjectSettings())
+    try:
+        _pump(tk_root, 0.2)
+        viewer._file_count, viewer._file_index = 3, 1
+        viewer._trigger_replot = lambda: None
+        for widget in (viewer._duration_spin,):
+            assert viewer._on_next_file_event(types.SimpleNamespace(widget=widget, keysym="Right")) is None
+            assert viewer._on_prev_file_event(types.SimpleNamespace(widget=widget, keysym="Left")) is None
+            assert viewer._file_index == 1
+        assert viewer._on_next_file_event(types.SimpleNamespace(widget=viewer, keysym="Right")) == "break"
+        assert viewer._file_index == 2
+    finally:
+        viewer.destroy()

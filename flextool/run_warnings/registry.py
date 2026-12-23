@@ -18,7 +18,11 @@ W-0500..W-0599  ``flextool/run_warnings/_engine_specs.py``             the engin
                                                                        results, the solver's outcome
 W-0600..W-0699  ``flextool/run_warnings/_behaviour_specs.py``          behaviour-change notices (merged into
                                                                        ``ENGINE_SPECS``; their texts are also
-                                                                       read by ``engine/_behaviour_changes``)
+                                                                       read by ``engine/_behaviour_changes``);
+                                                                       the range also holds engine codes
+                                                                       (``_engine_specs.py``), the solve-window
+                                                                       codes (``_window_specs.py``) and
+                                                                       W-0636 / W-0640 (this module)
 W-0700..W-0999  ``flextool/run_warnings/_engine_specs.py``             the engine, continued (W-070x: the
                                                                        fixes of market stages, in
                                                                        ``_market_specs.py``)

@@ -82,12 +82,13 @@ flowchart LR
 ```
 
 Each `cmd_*.py` is a thin argparse wrapper; the work lives in the linked
-packages. Every CLI command also has an installed entry point in
-`pyproject.toml` (the `flextool-*` names).
+packages. The installed entry points are `[project.scripts]` (and `[project.gui-scripts]`) in
+`pyproject.toml`; two modules have none: `cmd_open_results_db` (the Spine Toolbox tool that opens
+`results.sqlite`, run as `open_results_db.py`) and `cmd_solve_mps` (the `--save-memory` HiGHS child).
 
 | CLI module | Entry point | Purpose |
 |---|---|---|
-| `cmd_run_flextool` | `flextool-run` | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
+| `cmd_run_flextool` | `flextool-run` (the supervisor runs it as a child) | Run the cascade (`run_chain_from_db` / `run_orchestration`) plus output processing for a scenario. |
 | `cmd_write_outputs` | `flextool-write-outputs` | Replay `process_outputs.write_outputs` over an existing parquet folder. |
 | `cmd_scenario_results` | `flextool-scenario-results` | Combine parquets from multiple scenario folders into comparison plots / Excel. |
 | `cmd_read_tabular_input` | `flextool-read-tabular-input` | Replace an input DB by a workbook of any format at the current version (`process_inputs/workbook_import.py`, shared with the window's conversion). |
@@ -100,7 +101,13 @@ packages. Every CLI command also has an installed entry point in
 | `cmd_migrate_database` | `flextool-migrate-database` | Upgrade an input DB to the current schema version. |
 | `cmd_flatten_storages` | `flextool-flatten-storages` | Convert old *node_is_the_storage* storages into built-in ones in a copy, with a report (`update_flextool/flatten_storages.py`). |
 | `cmd_update_flextool` | `flextool-update` | `git pull` + project-side migration in one step. |
-| `cmd_gui` (via `flextool.gui.__main__`) | `flextool-gui` | Launch the Tkinter desktop application. |
+| `cmd_extensions` | `flextool-extensions` | Create a database with a choice of extensions, list and add extensions (`update_flextool/extensions.py`). |
+| `cmd_freeze_database` | `flextool-freeze` | Freeze / unfreeze a released database. |
+| `cmd_repair_value_list` | `flextool-repair-value-list` | Repair a database that W-0490 names and restore method defaults an old upgrade left empty. |
+| `cmd_project_package` | `flextool-project` | Export / import a project package (`project_package/`). |
+| `cmd_time_runs` | `flextool-time-runs` | Time scenario runs phase by phase. |
+| `cmd_trust_workspace` | `flextool-trust-workspace` | Trust a workspace's or project's solver option files on this computer. |
+| `flextool.gui.__main__` | `flextool-gui`, `flextool` (gui-scripts) | Launch the Tkinter desktop application. |
 
 Two entry points are top-level modules outside `flextool/cli/` (`[tool.setuptools] py-modules`), because they
 must act before `import flextool`: `flextool_run_supervisor` (`flextool-run`, see "Run record") and
@@ -225,8 +232,8 @@ flextool/                          The installed Python package
 │                                    key (<source>|<scenario>), an input source's
 │                                    identity (its project-relative path) and a run's
 │                                    Output-info record.
-└── lean_parquet.py                Tiny parquet loader used by the GUI
-                                     ResultViewer.
+└── lean_parquet.py                Writer and reader of every result table's
+                                     parquet (compact index metadata).
 
 Top-level modules that run before `import flextool` (py-modules):
   flextool_run_supervisor.py (flextool-run), flextool_assistant_entry.py
@@ -509,7 +516,7 @@ fraction (caps continuous online below 1; forbids integer online entirely).
 - period-agnostic aggregate — `group_by("e").agg(pl.col("value").max())` (`_entity_unitsize_lf`,
   `_node_unitsize_lf`: the cascade only needs "non-zero", and the per-period MAX is non-zero iff any period is);
 - explicit dual check — `period_col = "period" if "period" in cols else "x"` / `for cand in ("period","x")`
-  (`_ed_explicit_period_param`, `_per_solve_sets`);
+  (`_per_solve_sets`);
 - per-row scalar detection — treat any single non-`name`/`value` column as the period dim and classify
   scalar-vs-map by that column's *per-row* null-ness, so a constant value sharing a class with period-Map siblings
   (surfaces as `x = null`) broadcasts instead of zeroing (`params/_lifetime_inputs._per_entity_param_lf`).
@@ -517,8 +524,7 @@ fraction (caps continuous online below 1; forbids integer online entirely).
 **Coverage** (`tests/engine/test_silent_default_index_pdt.py`):
 
 - *Safe* — `availability`, `inflow`, `other_operational_cost`, `reservation` (resolver-routed); the `existing` /
-  `lifetime` / `virtual_unitsize` per-period chains (`_per_entity_param_lf`); `_ed_explicit_period_param`,
-  `_per_solve_sets`; `profile` in real solves (reads the engine-written canonical `pt_profile` / `pbt_profile`).
+  `lifetime` / `virtual_unitsize` per-period chains (`_per_entity_param_lf`); `_per_solve_sets`; `profile` in real solves (reads the engine-written canonical `pt_profile` / `pbt_profile`).
 - *Profile tiers* — `_profiles._classify_profile_rows` reads a 1-D profile Map without an index name by its keys
   against the solve's `_param_shapes._period_time_vocab(dt)` (`_silent_map_tier`): periods only → period tier
   (`_profile_period_only_lf` reads `x` as the period), else time tier; the `InMemoryReader` column fallback uses
@@ -636,7 +642,8 @@ Exports a Spine input DB to `.xlsx` in the self-describing (v2) format.
 
 ### `flextool/gui/` — Tkinter desktop application
 
-Spawns CLI commands as subprocesses; never imports the engine directly.
+Runs scenarios, outputs and comparisons as CLI subprocesses; it imports only the engine's database readers
+(`solve_reader.py` → `engine.input._db_reader`) and its behaviour-change notices (`engine._behaviour_changes`).
 
 ```
 __main__.py                      Entry point → MainWindow.
@@ -992,9 +999,9 @@ unit-commitment continuity rule and the recipe for a new handoff carrier are in
 variable and dual to harvest from the live `highspy.Highs` instance:
 `v_flow`, `v_state`, `v_invest`, `v_divest`, `vq_*`, period / total /
 cumulative invest-cap duals, `co2_max_*` duals, the discount-factor-adjusted
-`v_dual_node_balance`, and so on. Each `VariableSpec` carries an
-`unscale_by` field so row / objective scaling is undone before the parquet
-is written.
+`v_dual_node_balance`, and so on. Each `VariableSpec` carries a
+`value_scale` multiplier (for duals the solve's `1 / scale_the_objective`, read at write time) so the
+objective scaling is undone before the parquet is written.
 
 To add a new variable or dual: append a `VariableSpec` to `VARIABLE_SPECS`.
 No other changes required.

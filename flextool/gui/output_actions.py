@@ -31,7 +31,7 @@ class OutputActionManager:
     Each action creates an auxiliary job in the :class:`ExecutionManager` so
     its output is visible in the ExecutionWindow.  When the command finishes
     the optional *on_complete* callback is invoked **from the worker thread**
-    -- the caller should use ``root.after()`` to safely update tkinter.
+    -- it must not touch Tk; it hands GUI work to the Tk thread with ``MainWindow.post_to_main``.
     """
 
     def __init__(

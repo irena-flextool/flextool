@@ -93,7 +93,7 @@ flowchart TD
     E --> M
     M --> F{gap ≤ tol?}
     F -- iterate --> C
-    F -- stop --> G[BendersResult<br/>region_objectives, LB/UB, log]
+    F -- stop --> G[BendersResult<br/>region_costs, LB/UB, gap]
 ```
 
 ### 2.2 Region declaration
@@ -298,10 +298,9 @@ incumbent `UB`, and the current gap; the orchestrator also prints a final
 convergence + LB/UB sandwich summary. The same data is available on the
 returned `BendersResult`:
 
-- `BendersResult.iteration_log` — per-iteration dicts (LB / UB / gap
-  trajectory)
+- `BendersResult.iterations` — the number of outer iterations
 - `BendersResult.lower_bound` / `upper_bound` / `gap` — final values
-- `BendersResult.region_objectives` — per-region recourse cost at the
+- `BendersResult.region_costs` — per-region recourse cost at the
   incumbent
 - `BendersResult.converged` — True iff the gap dropped below `tol`
   before the iteration cap

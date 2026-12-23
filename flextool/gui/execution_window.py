@@ -278,12 +278,12 @@ class ExecutionWindow(tk.Toplevel):
         _budget_tip = (
             "Default budget for each job. Soft target — jobs are allowed to\n"
             "exceed it when the system has memory to spare. Only enforced\n"
-            "when free RAM drops below the reserve or swap grows past the\n"
-            "allowance: the watchdog then kills whichever running job is\n"
+            "when free RAM drops below the reserve and swap has grown past\n"
+            "the allowance: the watchdog then kills whichever running job is\n"
             "most over its budget.\n"
             "\n"
             "0 = auto: after a scenario has been run successfully, its\n"
-            "measured peak (×1.5 safety margin) becomes its budget for the\n"
+            "measured peak (×1.05 safety margin) becomes its budget for the\n"
             "next run, persisted in the project's settings.yaml. Scenarios\n"
             "that haven't been run yet fall back to:\n"
             "    (system memory − reserve) ÷ max parallel jobs."
@@ -945,7 +945,7 @@ class ExecutionWindow(tk.Toplevel):
     def schedule_refresh(self) -> None:
         """Schedule a job list refresh on the main thread, coalescing bursts.
 
-        Safe to call from any thread. Repeated calls before the pending
+        Tk thread only (worker threads go through ``MainWindow.post_to_main``). Repeated calls before the pending
         refresh runs are collapsed into a single rebuild, so a streaming job
         (one call per output line) cannot flood the event loop.
         """
