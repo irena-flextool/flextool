@@ -146,7 +146,7 @@ def _cases(tmp_path: Path) -> dict[str, tuple[type, Callable[[tk.Misc], object]]
         "group_picker": (GroupPickerDialog, lambda h: GroupPickerDialog(h, [{"name": "g1"}, {"name": "g2"}], [])),
         "file_picker": (FilePickerDialog, lambda h: FilePickerDialog(h, initialdir=tmp_path)),
         "update": (UpdateDialog, lambda h: UpdateDialog(
-            h, install_description="a test install", is_git=False, default_toolbox=False, toolbox_installed=False,
+            h, install_description="a test install", is_git=False, toolbox_installed=False,
             check_on_startup=False, update_available=None, check_fn=lambda: False,
             post_to_main=lambda *a, **k: None)),
         "add": (AddDialog, lambda h: AddDialog(h, project)),
@@ -213,7 +213,7 @@ def test_a_check_that_cannot_tell_says_so_and_keeps_update_available(host) -> No
     cannot = ("Status: could not check for updates (offline, or no answer from the server).", "normal")
     for check, expected in ((lambda: None, cannot), (offline, cannot),
                             (lambda: False, ("Status: you are up to date.", "disabled"))):
-        dlg = UpdateDialog(host, install_description="a test install", is_git=False, default_toolbox=False,
+        dlg = UpdateDialog(host, install_description="a test install", is_git=False,
                            toolbox_installed=False, check_on_startup=False, update_available=None, check_fn=check,
                            post_to_main=lambda fn, *a: posted.append((fn, a)))
         posted: list = []          # the worker posts its result; the test's main loop applies it (as the window)

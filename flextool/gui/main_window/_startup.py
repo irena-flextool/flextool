@@ -329,18 +329,16 @@ class StartupMixin:
             return
         self._open_project_dialog()
 
-    def _on_update_flextool(self, preselect_toolbox: bool = False) -> None:
+    def _on_update_flextool(self) -> None:
         """Open the Update dialog and, if confirmed, run the update as a job."""
         from flextool.gui.dialogs.update_dialog import UpdateDialog
         from flextool.gui.execution_manager import JobType
         from flextool.update_flextool import install_info
 
-        default_toolbox = preselect_toolbox or install_info.toolbox_installed()
         dlg = UpdateDialog(
             self,
             install_description=install_info.describe_install(),
             is_git=install_info.is_git_install(),
-            default_toolbox=default_toolbox,
             toolbox_installed=install_info.toolbox_installed(),
             check_on_startup=self.global_settings.check_updates_on_startup,
             update_available=self._update_available,

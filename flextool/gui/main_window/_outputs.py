@@ -572,7 +572,7 @@ class OutputsMixin:
                 f"The Spine DB Editor, which opens {source_name}",
             )
             if choice == "update":
-                self._on_update_flextool(preselect_toolbox=True)
+                self._on_update_flextool()
             elif choice == "other":
                 try:
                     open_file_in_default_app(results_db)

@@ -22,7 +22,7 @@ class TestParseDefaultPlots:
     @pytest.fixture()
     def groups(self) -> list[PlotGroup]:
         assert _DEFAULT_PLOTS.is_file(), f"Missing {_DEFAULT_PLOTS}"
-        return parse_plot_config(_DEFAULT_PLOTS)
+        return parse_plot_config(_DEFAULT_PLOTS).groups
 
     def test_has_ten_groups(self, groups):
         assert len(groups) >= 10
@@ -101,7 +101,7 @@ class TestHiddenEntriesWithoutMapDimensions:
         """)
         config_file = tmp_path / "test_plots.yaml"
         config_file.write_text(yaml_content)
-        groups = parse_plot_config(config_file)
+        groups = parse_plot_config(config_file).groups
 
         all_numbers = set()
         for g in groups:
@@ -129,7 +129,7 @@ class TestShortNameEqualsFullName:
         """)
         config_file = tmp_path / "test.yaml"
         config_file.write_text(yaml_content)
-        groups = parse_plot_config(config_file)
+        groups = parse_plot_config(config_file).groups
         entry = groups[0].entries[0]
         assert entry.short_name == entry.full_name
 
@@ -138,19 +138,19 @@ class TestMissingFile:
     """Test behaviour with missing or invalid files."""
 
     def test_missing_file_returns_empty(self, tmp_path):
-        result = parse_plot_config(tmp_path / "nonexistent.yaml")
+        result = parse_plot_config(tmp_path / "nonexistent.yaml").groups
         assert result == []
 
     def test_invalid_yaml_returns_empty(self, tmp_path):
         bad_file = tmp_path / "bad.yaml"
         bad_file.write_text(": : : invalid yaml [[[")
-        result = parse_plot_config(bad_file)
+        result = parse_plot_config(bad_file).groups
         assert result == []
 
     def test_empty_plots_returns_empty(self, tmp_path):
         config_file = tmp_path / "empty.yaml"
         config_file.write_text("plots:\n")
-        result = parse_plot_config(config_file)
+        result = parse_plot_config(config_file).groups
         assert result == []
 
 
@@ -160,4 +160,4 @@ def test_a_group_number_of_a_user_comes_after_the_shipped_groups(tmp_path):
                       f"        map_dimensions_for_plots: [d_e, s_b]\n" for n in (12, 10, 11, 7))
     path = tmp_path / "plots.yaml"
     path.write_text("plots:\n" + entries, encoding="utf-8")
-    assert [g.number for g in parse_plot_config(path)] == ["7", "10", "11", "12"]
+    assert [g.number for g in parse_plot_config(path).groups] == ["7", "10", "11", "12"]

@@ -180,33 +180,10 @@ class ResultViewer(
         # Availability manifest for three-level variant display
         self._current_availability: set[tuple[str, str]] = set()
 
-        # Comparison tree state — the on-disk set the last regen was
-        # built for may differ from the viewer's current ticks until a
-        # regen is triggered.
-        self._comp_needs_regen: bool = False
-
-        # Monotonic generation counter for comparison combine requests.
-        # Each user-driven state change bumps this; background workers
-        # capture the value at submit time, and the GUI completion
-        # callback drops results whose captured gen is no longer the
-        # latest. Prevents stale data from leaking onto the plot when
-        # the user toggles checkboxes faster than combines complete.
-        # Tk callbacks run single-threaded on the main thread, so plain
-        # attribute access is safe here.
-        self._comp_request_gen: int = 0
-
-        # Viewer scenarios (NOT current scenarios) scheduled for the next
-        # comparison combine, set by :meth:`refresh_to_viewer_scenarios`
-        # so :meth:`_regenerate_comparison` knows which subdirs to fold
-        # into the combined parquets.  ``None`` means "no scheduled
-        # refresh — fall back to the legacy current-tree-based path".
-        self._scheduled_viewer_scenarios: list[str] | None = None
-
         # Dispatch mode state
         self._dispatch_mappings: DispatchMappings | None = None
         self._dispatch_results: TimeSeriesResults | None = None
         self._dispatch_scenario: str = ""  # folder name dispatch data is loaded for
-        self._dispatch_data_tag: str = ""  # in-data scenario tag (may differ from folder)
         # Per (scenario folder, nodeGroup / node key): the y-range shown so far; per key: the column union
         # (_stable_dispatch_axes).
         self._dispatch_ylims: dict[tuple[str, str], tuple[float, float]] = {}
@@ -584,33 +561,6 @@ class ResultViewer(
     # Update
     # ------------------------------------------------------------------
 
-    def _on_update(self) -> None:
-        """Backward-compatible alias for :meth:`refresh_to_viewer_scenarios`.
-
-        The contract is that the main window's
-        "Update view scenarios" button is the only path that rebuilds the
-        combined comparison parquets, and the main window now calls
-        :meth:`refresh_to_viewer_scenarios` directly with an explicit
-        desired set.  This shim remains so any older call sites or
-        diagnostic tools that still reference ``_on_update`` keep working
-        — it derives ``desired`` from the persisted main-window-checked
-        list.
-        """
-        from flextool.scenario_key import (
-            parse_key, resolve_subdir_for_read,
-        )
-        bare_owners = self._settings.bare_output_owners
-        desired: list[str] = []
-        for entry in self._settings.checked_executed_scenarios:
-            try:
-                src_num, scen_name = parse_key(entry)
-            except ValueError:
-                continue
-            desired.append(
-                resolve_subdir_for_read(bare_owners, src_num, scen_name)
-            )
-        self.refresh_to_viewer_scenarios(desired)
-
     def _read_metadata_scenarios(self) -> list[str]:
         """Return the scenario list recorded in ``_metadata.json``.
 
@@ -687,13 +637,9 @@ class ResultViewer(
             # Schedule the rebuild for *exactly* the desired set, then
             # kick off the combine.  ``_on_comparison_ready`` will
             # repopulate the plot tree once the parquets land.
-            self._scheduled_viewer_scenarios = list(desired)
-            self._settings.scenarios_changed = False
-            self._comp_needs_regen = True
             self._regenerate_comparison(list(desired))
         else:
             # Sets match — no rebuild, just refresh availability + plot.
-            self._comp_needs_regen = False
             self._on_mode_changed()
 
         try:

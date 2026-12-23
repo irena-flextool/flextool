@@ -77,29 +77,6 @@ class PlotConfigData:
     groups: list[PlotGroup] = field(default_factory=list)
     default_durations: dict[str, int | str] = field(default_factory=dict)
 
-    # Allow legacy callers that treat the result as a list of groups
-    # (iteration, len, indexing, equality with []) to keep working.
-    def __iter__(self):
-        return iter(self.groups)
-
-    def __len__(self) -> int:
-        return len(self.groups)
-
-    def __getitem__(self, index):
-        return self.groups[index]
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, PlotConfigData):
-            return (
-                self.groups == other.groups
-                and self.default_durations == other.default_durations
-            )
-        if isinstance(other, list):
-            return self.groups == other
-        return NotImplemented
-
-    def __bool__(self) -> bool:
-        return bool(self.groups) or bool(self.default_durations)
 
 
 
@@ -207,9 +184,6 @@ def parse_plot_config(config_path: Path) -> PlotConfigData:
       excluded.
     * ``default_durations`` — mapping of variant letter to default time-range
       duration (``int`` or the sentinel string ``"all"``).
-
-    The returned object is iterable / indexable / comparable to a list of
-    :class:`PlotGroup`, so legacy callers keep working.
     """
     if not config_path.is_file():
         logger.warning("Plot config file not found: %s", config_path)

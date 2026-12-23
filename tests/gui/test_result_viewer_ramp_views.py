@@ -67,7 +67,7 @@ class _FakeViewer:
         res.timestep_hours_dt = _param("timestep_hours", [100.0, 100.0, 50.0, 50.0])
         res.transition_hours_dt = _param("transition_hours", [1.0, math.nan, 1.0, math.nan])
         self._dispatch_results = res
-        self._dispatch_data_tag = SCEN
+        self._dispatch_scenario = SCEN
         self._project_path = project_path
         self._start_var = tk.IntVar(root, value=0)
         self._duration_var = tk.IntVar(root, value=10)

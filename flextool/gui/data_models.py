@@ -246,10 +246,6 @@ class ProjectSettings:
     # honoured by ExecutionManager.
     max_workers: int = 1
 
-    # Transient flag (not persisted): set by execution manager when scenarios
-    # finish, cleared by the result viewer when it picks up the changes.
-    scenarios_changed: bool = field(default=False, repr=False)
-
 
 @dataclass
 class ExecutionLimits:

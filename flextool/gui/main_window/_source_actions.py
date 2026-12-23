@@ -618,7 +618,7 @@ class SourceActionsMixin:
                     "The Spine DB Editor, which edits .sqlite input sources",
                 )
                 if choice == "update":
-                    self._on_update_flextool(preselect_toolbox=True)
+                    self._on_update_flextool()
                 elif choice == "other":
                     try:
                         open_file_in_default_app(filepath)
@@ -720,7 +720,7 @@ class SourceActionsMixin:
             install_info.manual_toolbox_command(),
             buttons=(("Open Update FlexTool", "update"), ("Cancel", None)), docs=_DOCS_TOOLBOX,
         ) == "update":
-            self._on_update_flextool(preselect_toolbox=True)
+            self._on_update_flextool()
 
     # ── Delete button handler ───────────────────────────────────────
 

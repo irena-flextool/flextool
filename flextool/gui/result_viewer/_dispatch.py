@@ -22,7 +22,7 @@ from flextool.scenario_comparison.dispatch_data import (
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
-from flextool.scenario_comparison.dispatch_mappings import load_dispatch_mappings, resolve_data_scenario_tag
+from flextool.scenario_comparison.dispatch_mappings import load_dispatch_mappings
 from flextool.scenario_comparison.dispatch_plots import _build_dispatch_figure
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
 from flextool.gui.result_viewer._helpers import (
@@ -198,12 +198,8 @@ class DispatchMixin:
                 mapping_fields[key] = df_copy
             else:
                 mapping_fields[key] = df
+        # Data and mappings are now both tagged by the folder identity (``_dispatch_scenario``), which slices them.
         self._dispatch_mappings = DispatchMappings(**mapping_fields)
-        # Data and mappings are now both tagged by the folder identity, so
-        # the cached slice key is just the folder name.
-        self._dispatch_data_tag = resolve_data_scenario_tag(
-            self._dispatch_mappings, scenario,
-        )
 
         # Load TimeSeriesResults
         scenario_folders = build_scenario_folders_from_dir(
@@ -316,7 +312,7 @@ class DispatchMixin:
 
         if not self._load_dispatch_data(scenario):
             return "no_table"
-        frame = scenario_frame(self._dispatch_results, entity_kind_table(kind), self._dispatch_data_tag)
+        frame = scenario_frame(self._dispatch_results, entity_kind_table(kind), self._dispatch_scenario)
         if frame is None:
             return "no_table"
         return "ok" if entity_columns(frame, entity) is not None else "no_entity"
@@ -356,7 +352,7 @@ class DispatchMixin:
             self._plot_canvas.show_message(f"Could not load dispatch data for {scenario}")
             return
         results = self._dispatch_results
-        tag = self._dispatch_data_tag
+        tag = self._dispatch_scenario
         frame = scenario_frame(results, entity_kind_table(kind), tag)
         if frame is None:
             self._plot_canvas.show_message(
@@ -519,7 +515,7 @@ class DispatchMixin:
             template.get('categories', {}).get('dispatch', {}).keys()
         )
         df_node, inflow = prepare_node_dispatch_data(
-            results, self._dispatch_data_tag, node, config_order=config_order,
+            results, self._dispatch_scenario, node, config_order=config_order,
             special_order=special_order,
         )
 
@@ -602,7 +598,7 @@ class DispatchMixin:
         # Prepare dispatch data — slice by the in-data scenario tag, which
         # may differ from the folder name (GUI run-index suffix).
         df_dispatch, inflow = prepare_dispatch_data(
-            results, mappings, self._dispatch_data_tag, node_group,
+            results, mappings, self._dispatch_scenario, node_group,
             config_order=config_order, special_order=special_order,
         )
 

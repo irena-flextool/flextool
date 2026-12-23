@@ -262,13 +262,6 @@ class ComparisonMixin:
         except Exception:
             logger.warning("Could not persist comp_viewer_scenarios", exc_info=True)
 
-    def _set_comp_check(self, name: str, checked: bool) -> None:
-        """Flip the check glyph on one row."""
-        if not self._comp_tree.exists(name):
-            return
-        glyph = self._COMP_CHECK_ON if checked else self._COMP_CHECK_OFF
-        self._comp_tree.set(name, "check", glyph)
-
     def _on_comp_tree_toggled(self, _changed: list[str]) -> None:
         """CheckTreeController callback: filter-only replot after a toggle.
 
@@ -375,17 +368,7 @@ class ComparisonMixin:
         opens a plot, :meth:`_display_comparison_from_single` reads each
         viewer scenario's raw parquet, derives a comparison config from
         the single-mode rules + ``scenario_rule``, and renders.
-
-        ``_comp_request_gen`` is still bumped so any in-flight async
-        work from earlier rebuilds doesn't clobber the current state
-        on completion — kept for forward-compatibility if async work
-        is reintroduced here.
         """
-        # Bump the generation counter — current state-change supersedes
-        # any earlier in-flight async render that hasn't completed yet.
-        self._comp_request_gen += 1
-        gen = self._comp_request_gen
-
         self._plot_canvas.show_message("Updating comparison data...")
 
         try:
@@ -394,10 +377,10 @@ class ComparisonMixin:
             logger.warning(
                 "Failed to write comparison metadata: %s", exc, exc_info=True,
             )
-            self._on_comparison_failed(gen, exc)
+            self._on_comparison_failed(exc)
             return
 
-        self._on_comparison_ready(gen)
+        self._on_comparison_ready()
 
     def _write_comparison_metadata(self, scenario_names: list[str]) -> None:
         """Atomically write ``output_parquet_comparison/_metadata.json``.
@@ -427,20 +410,9 @@ class ComparisonMixin:
             tmp_path.unlink(missing_ok=True)
             raise
 
-    def _on_comparison_ready(self, gen: int) -> None:
-        """Called on main thread when comparison parquets are ready.
-
-        Drops the result if a newer state-change has been queued since
-        this combine was submitted; otherwise refreshes caches, refreshes
-        the comparison tree (to reflect the new viewer scenarios), and
-        triggers a replot.
-        """
-        if gen != self._comp_request_gen:
-            # A newer request has superseded this one; ignore the stale
-            # result so the plot keeps the latest selection in flight.
-            return
-        self._comp_needs_regen = False
-        self._scheduled_viewer_scenarios = None
+    def _on_comparison_ready(self) -> None:
+        """After the viewer-scenarios set was written: refreshes caches, refreshes the comparison tree (to reflect
+        the new viewer scenarios), and triggers a replot."""
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
         self._clear_live_plan()
@@ -463,14 +435,6 @@ class ComparisonMixin:
         # Try to display current selection
         self._trigger_replot()
 
-    def _on_comparison_failed(self, gen: int, exc: BaseException) -> None:
-        """Called on main thread when a comparison combine raised.
-
-        Suppresses the error message if a newer request has superseded
-        this one — the in-flight render shouldn't be clobbered by a
-        stale failure.
-        """
-        if gen != self._comp_request_gen:
-            return
-        self._scheduled_viewer_scenarios = None
+    def _on_comparison_failed(self, exc: BaseException) -> None:
+        """When the viewer-scenarios set could not be written: says so in the plot area."""
         self._plot_canvas.show_message(f"Comparison update failed:\n{exc}")

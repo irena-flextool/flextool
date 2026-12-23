@@ -822,7 +822,6 @@ class ExecutionManager(_JobCommands):
                     job.process = None
                     if return_code == 0:
                         job.status = JobStatus.SUCCESS
-                        self.settings.scenarios_changed = True
                         runtime_s = (
                             (now - job.start_time).total_seconds()
                             if job.start_time else 0.0

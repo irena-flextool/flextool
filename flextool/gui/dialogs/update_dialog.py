@@ -39,7 +39,6 @@ class UpdateDialog(tk.Toplevel):
         *,
         install_description: str,
         is_git: bool,
-        default_toolbox: bool,
         toolbox_installed: bool,
         check_on_startup: bool,
         update_available: bool | None,

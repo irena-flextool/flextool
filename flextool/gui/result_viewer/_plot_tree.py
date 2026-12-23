@@ -9,7 +9,7 @@ import tkinter as tk
 from pathlib import Path
 
 from flextool import project_paths
-from flextool.gui.plot_config_reader import PlotConfigData, PlotEntry, parse_plot_config
+from flextool.gui.plot_config_reader import PlotEntry, parse_plot_config
 from flextool.gui.result_viewer._helpers import _DISPATCH_GROUP_PREFIX, _DISPATCH_NODE_PREFIX, _is_dispatch_iid
 
 
@@ -40,12 +40,8 @@ class PlotTreeMixin:
 
         config_path = self._get_config_path_for_mode()
         parsed = parse_plot_config(config_path)
-        if isinstance(parsed, PlotConfigData):
-            self._plot_groups = parsed.groups
-            self._template_default_durations = dict(parsed.default_durations)
-        else:  # defensive: legacy list shape
-            self._plot_groups = list(parsed)
-            self._template_default_durations = {}
+        self._plot_groups = parsed.groups
+        self._template_default_durations = dict(parsed.default_durations)
 
         # The tree shows names only: the group / entry numbers order the tree and key the remembered selection
         # (``last_entry``), but they would take room in the narrow pane.

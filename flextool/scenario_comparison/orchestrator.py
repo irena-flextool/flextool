@@ -243,25 +243,6 @@ def comparison_column_units(name: str, df, unit_ctx) -> "tuple[dict | None, dict
     return meta, row_units(name, df.index, df.columns, unit_ctx)
 
 
-def dispatch_unit_context(unit_ctx, tags) -> dict:
-    """``{dispatch scenario tag: UnitContext}``: the dispatch data is tagged with the scenario name, which a
-    folder with the run-index suffix (``S2_Dry_1``) does not equal; such a tag takes its folder's context (the
-    folders of one tag merged, see :func:`~flextool.plot_outputs.unit_labels.merged_context`)."""
-    import re
-
-    from flextool.plot_outputs.unit_labels import merged_context
-
-    out = {}
-    for tag in tags:
-        if tag in unit_ctx:
-            out[tag] = unit_ctx[tag]
-            continue
-        folders = {f: c for f, c in unit_ctx.items() if re.fullmatch(re.escape(str(tag)) + r"_\d+", str(f))}
-        if folders:
-            out[tag] = merged_context(folders)
-    return out
-
-
 def unit_differences(sheets, unit_ctx) -> list[str]:
     """One note per comparison table whose same column has different units in different scenarios (the units are
     shown per scenario, never summed): ``[]`` without node units."""
@@ -405,17 +386,9 @@ def run(
         mappings = DispatchMappings()
         combined_mapping_dfs = {}
 
-    # Folder names (``scenarios``) drive paths, _metadata.json and the
-    # viewer-set match, but dispatch slicing keys off the scenario tag
-    # embedded in the data — which differs when a folder carries the GUI
-    # run-index suffix (folder S2_Dry_1 → tag S2_Dry).  Resolve the tags
-    # from the data and use them for every dispatch slice.
+    # The dispatch data and mappings are tagged with the folder names (``combine_dispatch_mappings`` /
+    # ``combine_parquet_files`` re-tag them), in the order the data holds them.
     dispatch_scenarios = data_scenario_tags(mappings) or scenarios
-
-    # Derive group_node_df for summary plots (needs 'scenario' as column)
-    group_node_combined = combined_mapping_dfs.get('group_node')
-    if group_node_combined is not None and not group_node_combined.empty:
-        group_node_combined.reset_index()
 
     # Additively seed discovered entity / scenario colors into the project
     # ``plot_settings.yaml`` (the durable, comment-preserving colors file the
@@ -541,7 +514,7 @@ def run(
                 debug=debug,
                 settings_path=color_path,
                 write_plot_data=write_plot_data,
-                unit_ctx=dispatch_unit_context(unit_ctx, dispatch_scenarios),
+                unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
             )
         else:
             print("Warning: Cannot generate dispatch plots - missing dispatch mappings")

@@ -47,7 +47,7 @@ def _entries() -> dict:
 def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    groups = parse_plot_config(_DEFAULT_PLOTS)
+    groups = parse_plot_config(_DEFAULT_PLOTS).groups
     assert [g.number for g in groups] == ["0", "1", "2", "3", "4", "5", "6", "7", "10", "8", "9"]
     storages = groups[8]
     assert storages.name == "Storages"
@@ -65,7 +65,7 @@ def test_the_storages_group_is_ten_and_shown_after_nodes() -> None:
 def test_the_storage_flows_are_with_the_flows_and_the_capacities_with_the_capacities() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS)}
+    by_name = {g.name: g for g in parse_plot_config(_DEFAULT_PLOTS).groups}
     flows = [(e.full_name, {v.result_key for v in e.variants}) for e in by_name["Flows"].entries]
     assert [name for name, _ in flows][2:4] == ["Flows connection", "Storage flows"]
     assert flows[3][1] == {"storage_node_flow_dt_ee", "storage_node_flow_d_eep"}
@@ -78,7 +78,7 @@ def test_the_storage_flows_are_with_the_flows_and_the_capacities_with_the_capaci
 def test_cost_by_storage_is_in_costs_after_cost_by_node() -> None:
     from flextool.gui.plot_config_reader import parse_plot_config
 
-    costs = next(g for g in parse_plot_config(_DEFAULT_PLOTS) if g.name == "Costs")
+    costs = next(g for g in parse_plot_config(_DEFAULT_PLOTS).groups if g.name == "Costs")
     names = [e.full_name for e in costs.entries]
     assert names[names.index("Cost by node") + 1] == "Cost by storage"
     entry = _entries()["Cost by storage"]

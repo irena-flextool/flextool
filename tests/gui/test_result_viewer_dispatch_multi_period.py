@@ -60,7 +60,7 @@ class _FakeViewer:
         ).set_index("scenario")
         self._dispatch_results = res
         self._dispatch_mappings = m
-        self._dispatch_data_tag = SCEN
+        self._dispatch_scenario = SCEN
         self._project_path = project_path
         self._start_var = tk.IntVar(root, value=0)
         self._duration_var = tk.IntVar(root, value=10)
