@@ -123,6 +123,26 @@ a parameter of your own uses stays).
   - A file that is not a database, or a damaged one, is reported as "FlexTool cannot read this database file", first
     saying "This file is not a FlexTool database, or it is damaged."  Before, the message said FlexTool could not tell
     whether the file was frozen, and the cause was only on its last line.
+- Failure messages say what failed and what to check:
+  - An infeasible or unbounded solve ends the run log with its reason, e.g. "solve for y2020_2day_dispatch is
+    infeasible: no assignment of the variables satisfies all constraints. Check nodes with penalty_method off and
+    hard constraints without slack."  The executed row's tooltip says the same.  Before, the log went on with
+    "Error: 1" and a Python traceback that read like a crash; `--debug` still shows the traceback.
+  - A scenario with no nodes stops with "This scenario has no nodes; add a node with an inflow (see the tutorial,
+    Step 1)."  A scenario whose nodes are all commodity nodes keeps its message about `node_type`.  Neither shows a
+    traceback any more.  Before, an empty scenario (the tutorial seed before Step 1) got the `node_type` message.
+  - A misspelled parameter header in an Excel file gives one line for the column: "sheet 'unit_c' column 'exisitng'
+    is not a parameter of unit (did you mean 'existing'?); 29 values not imported".  Before, there was one line for
+    each value and no suggestion.
+  - A normal run's log no longer has the note "plot settings name results this run did not write; not plotted" (the
+    code W-0406 is retired): leaving out a plot of a result the run does not write is normal.  The debug log lists
+    them.
+  - **Add** in Database extensions records "Added extensions: Reserves, Stochastics to core.sqlite" as a job in the
+    Execution window, as the documentation says.  Before, nothing in the window said what was added.
+  - The import message of a project whose shipped solver option file has an unknown option names the option first,
+    with "Did you mean 'mip_feasibility_tolerance'?" on its own line, and then says that the file is held.  Its
+    paths are relative to the workspace (`projects/teamcase/solver_config`).  Before, it was one long paragraph with
+    three full paths.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

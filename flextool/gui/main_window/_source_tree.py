@@ -230,7 +230,17 @@ class SourceTreeMixin:
             )
             return False
 
-        dialog = DatabaseExtensionsDialog(self, path, source.name, before_add=no_uncommitted_changes)
+        def to_job_log(line: str) -> None:
+            self._ensure_execution_mgr()
+            if self.execution_mgr is not None:
+                from flextool.gui.execution_manager import JobType
+
+                self.execution_mgr.record_finished_job(
+                    JobType.MIGRATION, f"Database extensions: {source.name}", f"extensions:{path}", [line],
+                    success=True, source_path=path)
+
+        dialog = DatabaseExtensionsDialog(self, path, source.name, before_add=no_uncommitted_changes,
+                                          report=to_job_log)
         try:
             dialog.wait_window()
         except tk.TclError:

@@ -280,7 +280,8 @@ def test_verify_detects_a_modified_file(workspace: dict, capsys: pytest.CaptureF
     assert "input_sources/model.sqlite: the checksum does not match" in capsys.readouterr().err
 
 
-def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.CaptureFixture) -> None:
+def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.CaptureFixture,
+                                           monkeypatch: pytest.MonkeyPatch) -> None:
     out = workspace["root"] / "cli.flextool.zip"
     code = cli.main(["export", str(workspace["project"]), "-o", str(out), "--results", "B_2", "--no-external",
                      "--solver-config-dir", str(workspace["config"])])
@@ -293,16 +294,21 @@ def test_cli_export_results_and_solver_hint(workspace: dict, capsys: pytest.Capt
     assert report.solver_config == [("highs.opt", "different")]
     assert "-mip_rel_gap = 0.05" in report.solver_config_diffs["highs.opt"]
     assert "+mip_rel_gap = 0.01" in "\n".join(pp.describe_import(report))
+    # Paths relative to the workspace (the current folder, as in the GUI): projects/Other, solver_config.
+    monkeypatch.chdir(workspace["root"])
+    report = pp.import_project(out, workspace["projects"], "Other2", solver_config_dir=workspace["config"])
     hint = report.solver_config_hint
+    other = Path("projects") / "Other2"
     assert hint.startswith(
-        f"The shipped solver options are in {workspace['projects'] / 'Other' / 'solver_config'}. Runs of this project "
-        f"use them ahead of the workspace's ({workspace['config']}), file by file, with the input database's rules")
+        f"The shipped solver options are in {other / 'solver_config'}. Runs of this project use them ahead of the "
+        f"workspace's (solver_config), file by file, with the input database's rules")
+    assert pp.describe_import(report)[0] == f"Imported project 'Other2' to {other}."
     # Review b2b3 M2: the hint never sends the files to a trusted place without saying they are trusted there.
     assert "until you trust them" in hint and "Trust this project's solver option files" in hint
     assert "its file paths and server settings reach the solver, so read it first." in hint
     assert "is trusted there (a copy you make is your own edit)" in hint
     # The terminal route of the same trust (review b2b3 L6), for users without the FlexTool window.
-    assert f"flextool-trust-workspace {workspace['projects'] / 'Other'}" in hint
+    assert f"flextool-trust-workspace {other} in a terminal in the workspace" in hint
 
 
 def _status_in(zip_path: Path, run: str) -> dict:
@@ -619,6 +625,24 @@ def test_import_activates_clean_files_and_holds_back_path_options(workspace: dic
     # One rule with the run (item 240 B3): renaming the file back is not enough, the project must be trusted.
     assert "get the input database's rules until you trust them" in text
     assert "rename it to cplex.opt and tick \"Trust this project's solver option files\"" in text
+
+
+def test_an_unknown_option_leads_the_import_note_with_its_suggestion_on_its_own_line(workspace: dict) -> None:
+    """A shipped highs.opt whose line 2 has a HiGHS name not in FlexTool's list, one edit from a listed one: the
+    note names the option first, the suggestion on the next line, then that the file is held."""
+    own = workspace["project"] / "solver_config"
+    own.mkdir()
+    (own / "highs.opt").write_text("threads = 2\nmip_feasibility_tolerance_custom = 1e-6\n", encoding="utf-8")
+    out = workspace["root"] / "out" / "unknown.flextool.zip"
+    pp.export_project(workspace["project"], out, [], solver_config_dir=[own])
+    report = pp.import_project(out, workspace["projects"], "Unknown", solver_config_dir=workspace["config"])
+    lines = pp.held_file_line("highs.opt", report.solver_config_held["highs.opt"]).splitlines()
+    assert len(lines) == 3, lines
+    assert lines[0].startswith("Solver options highs.opt, line 2: mip_feasibility_tolerance_custom = 1e-6: it is not "
+                               "in FlexTool's list of HiGHS parameters")
+    assert lines[1] == "Did you mean 'mip_feasibility_tolerance'?"
+    assert lines[2].startswith("Solver options highs.opt: kept as solver_config/highs.opt.review and not used")
+    assert "those refuse the line above" in lines[2]
 
 
 def test_export_leaves_out_a_file_with_server_or_path_lines(

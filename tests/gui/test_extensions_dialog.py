@@ -195,7 +195,8 @@ def _buttons(widget):
 def test_the_extensions_dialog_adds_the_ticked_extension(root, tmp_path, caplog):
     db = tmp_path / "core.sqlite"
     initialize_database(SCHEMA, str(db), extensions=())
-    dialog = DatabaseExtensionsDialog(root, db, "core.sqlite")
+    reported: list[str] = []
+    dialog = DatabaseExtensionsDialog(root, db, "core.sqlite", report=reported.append)
     assert _ticked(dialog.rows) == set() and _enabled(dialog.rows) == set(EVERY)
     assert not dialog.add_button.instate(["disabled"])
     dialog.rows.boxes["user_constraints"].invoke()
@@ -205,8 +206,35 @@ def test_the_extensions_dialog_adds_the_ticked_extension(root, tmp_path, caplog)
     assert "reserve" not in _classes(db)
     assert _ticked(dialog.rows) == {"user_constraints"}
     assert _enabled(dialog.rows) == set(EVERY) - {"user_constraints"}
-    assert any("user_constraints" in record.getMessage() for record in caplog.records)
+    # The title of the extension (the tag table: user_constraints = "User constraints").
+    assert reported == ["Added extensions: User constraints to core.sqlite"]
+    assert [r.getMessage() for r in caplog.records] == reported
     dialog.cancel()
+
+
+@pytest.mark.gui
+def test_add_of_two_extensions_writes_one_line_to_the_job_log(root, tmp_path):
+    """Reserves and Stochastics ticked on a core-only database (neither needs another): one finished job in the
+    Execution window, "Database extensions: core.sqlite", whose log is the one line naming both by title."""
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
+
+    db = tmp_path / "core.sqlite"
+    initialize_database(SCHEMA, str(db), extensions=())
+    mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
+
+    def to_job_log(line: str) -> None:
+        mgr.record_finished_job(JobType.MIGRATION, "Database extensions: core.sqlite", f"extensions:{db}", [line],
+                                success=True, source_path=db)
+
+    dialog = DatabaseExtensionsDialog(root, db, "core.sqlite", report=to_job_log)
+    dialog.rows.boxes["reserves"].invoke()
+    dialog.rows.boxes["stochastics"].invoke()
+    dialog.add()
+    dialog.cancel()
+    [job] = mgr.get_jobs()
+    assert (job.display_name, job.status) == ("Database extensions: core.sqlite", JobStatus.SUCCESS)
+    assert mgr.get_stdout(job.job_id) == ["Added extensions: Reserves, Stochastics to core.sqlite"]
 
 
 @pytest.mark.gui
@@ -243,3 +271,38 @@ def test_the_docs_button_names_a_heading_of_the_gui_page():
     page, _, anchor = extensions_dialog.DOCS.partition("#")
     text = (Path(__file__).resolve().parents[2] / "docs" / page).read_text(encoding="utf-8")
     assert anchor == "database-extensions" and "\n### Database extensions\n" in text
+
+
+def test_the_window_puts_the_added_line_in_a_finished_job(tmp_path, monkeypatch):
+    """Right-click → Database extensions… in the main window: the dialog's report line becomes the log of a finished
+    job named after the input source (the window's own wiring; the dialog is replaced by one that reports)."""
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.execution_manager import ExecutionManager, JobStatus
+    from flextool.gui.main_window._source_tree import SourceTreeMixin
+
+    db = tmp_path / "core.sqlite"
+    mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
+
+    class _Reporting:
+        def __init__(self, _parent, path, name, before_add=None, report=None):
+            report(extensions_dialog.added_line(name, {"reserves"}, {"reserves"}))
+
+        def wait_window(self):
+            return None
+
+    monkeypatch.setattr(extensions_dialog, "DatabaseExtensionsDialog", _Reporting)
+    window = SimpleNamespace(
+        input_source_mgr=SimpleNamespace(resolve_path=lambda _source: db),
+        db_editor_mgr=SimpleNamespace(has_uncommitted_changes=lambda _path: False),
+        execution_mgr=mgr, _ensure_execution_mgr=lambda: None)
+    SourceTreeMixin._on_database_extensions(window, SimpleNamespace(name="core.sqlite"))
+    [job] = mgr.get_jobs()
+    assert (job.display_name, job.status, job.source_path) == ("Database extensions: core.sqlite", JobStatus.SUCCESS,
+                                                               db)
+    assert mgr.get_stdout(job.job_id) == ["Added extensions: Reserves to core.sqlite"]
+
+
+def test_the_added_line_names_the_titles_in_flextool_order_or_says_nothing_was_needed():
+    assert (extensions_dialog.added_line("m.sqlite", {"stochastics", "reserves"}, {"stochastics", "reserves"})
+            == "Added extensions: Reserves, Stochastics to m.sqlite")
+    assert extensions_dialog.added_line("m.sqlite", set(), {"reserves"}) == "m.sqlite already has Reserves"

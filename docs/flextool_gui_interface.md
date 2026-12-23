@@ -119,8 +119,8 @@ value. Upgraded databases, the example databases and the tutorial seed have ever
 
 Right-click a `.sqlite` source → **Database extensions…** lists FlexTool's extensions with their titles and what each
 needs: the ones the database has are ticked and greyed. Tick the ones to add and press **Add**: FlexTool writes their
-classes, parameters and value-list entries into the database (as `flextool-extensions add` does) and the log says
-what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. **Add** is disabled,
+classes, parameters and value-list entries into the database (as `flextool-extensions add` does), and a finished
+job "Database extensions: <file>" in the Execution window says what was added. Ticking an extension ticks the ones it needs. An extension cannot be removed. **Add** is disabled,
 with the reason below the list, when the database has every extension, is frozen, or is not at this FlexTool's data
 version (refresh the input sources to upgrade it first); a database with uncommitted changes in the database editor
 asks you to commit or discard them first.

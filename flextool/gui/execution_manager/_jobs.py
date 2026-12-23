@@ -25,7 +25,7 @@ class JobType(Enum):
     CONVERSION = auto()     # xlsx → sqlite pre-conversion
     OUTPUT_ACTION = auto()  # output generation (plots, Excel, CSV, comparison)
     OLD_CONVERT = auto()    # old FlexTool 2.0 import
-    MIGRATION = auto()      # database schema / data version migration
+    MIGRATION = auto()      # database schema / data version migration, extensions added
     UPDATE = auto()         # FlexTool self-update (git pull / pip upgrade)
     DB_EDITOR = auto()      # Spine DB Editor launch (recorded only on failure)
     ENV_REPAIR = auto()     # native-library compatibility fix (polars compat runtime, highspy pin)

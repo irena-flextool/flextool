@@ -708,20 +708,15 @@ class SourceActionsMixin:
         if self.execution_mgr is not None:
             from flextool.gui.execution_manager import JobType
 
-            job = self.execution_mgr.add_auxiliary_job(
+            job = self.execution_mgr.record_finished_job(
                 JobType.DB_EDITOR,
                 f"Spine DB Editor: {source_name}",
                 f"db_editor:{db_path}",
+                [f"The Spine DB Editor exited immediately (code {proc.returncode}) when opening '{source_name}'.\n",
+                 *(details or "(no output captured)").splitlines()],
+                success=False,
                 source_path=db_path,
             )
-            self.execution_mgr.append_stdout(
-                job.job_id,
-                f"The Spine DB Editor exited immediately (code "
-                f"{proc.returncode}) when opening '{source_name}'.\n",
-            )
-            for line in (details or "(no output captured)").splitlines():
-                self.execution_mgr.append_stdout(job.job_id, line)
-            self.execution_mgr.finish_job(job.job_id, False)
             self._open_or_raise_execution_window()
             if self.execution_window is not None:
                 self.execution_window.select_job(job.job_id)

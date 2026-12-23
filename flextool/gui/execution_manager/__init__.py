@@ -433,6 +433,16 @@ class ExecutionManager(_JobCommands):
         self._notify_status_change(job)
         return job
 
+    def record_finished_job(self, job_type: JobType, display_name: str, action_key: str, lines: list[str], *,
+                            success: bool, source_path: Path | None = None) -> ExecutionJob:
+        """Add a finished auxiliary job whose log is *lines*: the record of something the GUI did itself (a
+        database change, an editor that would not start), shown in the Execution window with the jobs."""
+        job = self.add_auxiliary_job(job_type, display_name, action_key, source_path=source_path)
+        for line in lines:
+            self.append_stdout(job.job_id, line)
+        self.finish_job(job.job_id, success)
+        return job
+
     def start_auxiliary_job(self, job: ExecutionJob) -> bool:
         """Start the PENDING auxiliary job *job* (``add_auxiliary_job(pending=True)``): RUNNING from now.  False,
         and nothing changes, when it was stopped (KILLED) or removed from the list while it waited: its worker then
