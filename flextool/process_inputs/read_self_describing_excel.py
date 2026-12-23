@@ -17,10 +17,12 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import openpyxl
+from flextool.process_inputs.cell_workbook import open_cell_workbook
 
 if TYPE_CHECKING:
     from openpyxl.worksheet._read_only import ReadOnlyWorksheet
+
+    from flextool.process_inputs.cell_workbook import OdsSheet
 
 logger = logging.getLogger(__name__)
 
@@ -225,8 +227,8 @@ class SheetGrid:
     max_column: int
 
 
-def read_sheet_grid(ws: ReadOnlyWorksheet) -> SheetGrid:
-    """The values of a worksheet of a workbook loaded ``read_only``, read row by row in one pass.
+def read_sheet_grid(ws: ReadOnlyWorksheet | OdsSheet) -> SheetGrid:
+    """The values of a worksheet of a workbook :func:`open_cell_workbook` opened, read row by row in one pass.
 
     The size the file declares is not used: a sheet without one, or with a wrong one, is read to its last cell.
     """
@@ -1526,7 +1528,7 @@ def read_behaviour_markers(file_path: str) -> list[tuple[str, str]]:
     from flextool.process_inputs import workbook_metadata_rows
     from flextool.update_flextool.db_migration import BEHAVIOUR_CHANGE_MARKER_PREFIX
 
-    wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)  # reads only the metadata sheets
+    wb = open_cell_workbook(file_path)  # reads only the metadata sheets
     try:
         return workbook_metadata_rows(wb, BEHAVIOUR_CHANGE_MARKER_PREFIX)
     finally:
@@ -1547,7 +1549,7 @@ def read_self_describing_excel(
     """Read all self-describing sheets from an Excel workbook.
 
     Args:
-        file_path: Path to the .xlsx file.
+        file_path: Path to the .xlsx or .ods file.
         skip_sheets: Sheet names to skip (e.g. navigate, version).
 
     Returns:
@@ -1562,7 +1564,7 @@ def read_self_describing_excel(
         skip_sheets = {"navigate", "version"}
 
     # One read-only pass per sheet: each sheet's values are read row by row into a grid, used, and dropped.
-    wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+    wb = open_cell_workbook(file_path)
     results: list[SheetData] = []
     unrecognised: list[str] = []
     try:

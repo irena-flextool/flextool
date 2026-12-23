@@ -54,7 +54,7 @@ class ConversionMixin:
 
     @safe_callback
     def _on_convert_source(self) -> None:
-        """Convert the selected input source between xlsx and sqlite formats."""
+        """Convert the selected input source: a workbook (xlsx, ods) to sqlite, a sqlite to xlsx."""
         if not self.input_source_mgr or not self.current_project:
             return
 
@@ -68,7 +68,7 @@ class ConversionMixin:
         source_name = source.name
         ext = Path(source_name).suffix.lower()
 
-        if ext == ".xlsx":
+        if ext in (".xlsx", ".ods"):
             self._convert_xlsx_to_sqlite(source_name)
         elif ext == ".sqlite":
             self._convert_sqlite_to_xlsx(source_name)

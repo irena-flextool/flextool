@@ -28,10 +28,10 @@ def _import_legacy_timeset_timeline(db, input_path: str) -> None:
     ``timeset_duration`` value, set ``timeline`` in the same alternative.
     Without it the solve fails with "Failed to map timeset to timeline".
     """
-    import openpyxl
+    from flextool.process_inputs.cell_workbook import open_cell_workbook
 
     try:
-        wb = openpyxl.load_workbook(input_path, read_only=True, data_only=True)
+        wb = open_cell_workbook(input_path)
     except Exception:
         return
     try:

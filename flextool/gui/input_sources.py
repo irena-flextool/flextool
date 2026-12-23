@@ -303,6 +303,25 @@ class InputSourceManager:
             logger.warning("Error reading scenarios from %s", filepath, exc_info=True)
             return None
 
+    def read_scenarios_ods(self, filepath: Path) -> list[str] | None:
+        """The scenario names of an ``.ods`` workbook: row 2 of its 'scenario' sheet from column B on, as
+        :meth:`read_scenarios_xlsx` reads an ``.xlsx`` (``None`` without the sheet or when the file cannot be read,
+        logged).  calamine reads the file and releases it."""
+        from flextool.process_inputs.cell_workbook import OdsWorkbook
+
+        try:
+            wb = OdsWorkbook(filepath)
+            try:
+                if "scenario" not in wb.sheetnames:
+                    return None
+                row = next(wb["scenario"].iter_rows(min_row=2, max_row=2, min_col=2), ())
+            finally:
+                wb.close()
+        except Exception:
+            logger.warning("Error reading scenarios from %s", filepath, exc_info=True)
+            return None
+        return [text for text in (str(v).strip() for v in row if v is not None) if text]
+
     def read_scenarios_sqlite(self, filepath: Path) -> list[str] | None:
         """The scenario names of a Spine database sqlite file (``[]`` without scenarios: its alternatives are not
         runnable on their own); ``None`` when the file cannot be read as a Spine database (logged)."""
@@ -939,8 +958,10 @@ class InputSourceManager:
     ) -> list[str] | None:
         """Dispatch scenario reading based on file type."""
         ext = filepath.suffix.lower()
-        if ext in (".xlsx", ".ods"):
+        if ext == ".xlsx":
             return self.read_scenarios_xlsx(filepath)
+        elif ext == ".ods":
+            return self.read_scenarios_ods(filepath)
         elif ext == ".sqlite":
             return self.read_scenarios_sqlite(filepath)
         return None

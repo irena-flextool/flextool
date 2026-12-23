@@ -57,7 +57,7 @@ _METADATA_CELLS = (("navigate", NAVIGATE_VERSION_CELL[1], NAVIGATE_VERSION_CELL[
 
 def workbook_metadata_rows(wb, prefix: str) -> list[tuple[str, str]]:
     """The metadata rows ``(name, value)`` whose name starts with *prefix* that an exported workbook (an open
-    ``openpyxl`` workbook) carries: on the navigate sheet below the version (columns F/G) or on the version sheet below
+    :func:`~flextool.process_inputs.cell_workbook.open_cell_workbook` workbook) carries: on the navigate sheet below the version (columns F/G) or on the version sheet below
     row 1 (columns A/B); sorted, without duplicates."""
     rows: set[tuple[str, str]] = set()
     sheets = {name.lower(): name for name in wb.sheetnames}
@@ -113,13 +113,13 @@ def detect_excel_format(file_path: str | Path) -> ExcelFormatInfo:
     * **OLD_V2** — file has a ``master`` sheet (FlexTool 2.x).
     * **UNKNOWN** — none of the above.
     """
-    import openpyxl
+    from flextool.process_inputs.cell_workbook import open_cell_workbook
 
     file_path = Path(file_path)
     try:
-        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        wb = open_cell_workbook(file_path)
     except Exception:
-        logger.warning("Cannot open '%s' as an Excel file.", file_path)
+        logger.warning("Cannot open '%s' as an Excel or ODS workbook.", file_path)
         return ExcelFormatInfo(ExcelFormat.UNKNOWN)
 
     try:

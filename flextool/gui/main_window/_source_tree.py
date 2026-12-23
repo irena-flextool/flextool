@@ -439,10 +439,10 @@ class SourceTreeMixin:
         else:
             self.edit_source_btn.configure(state="disabled")
 
-        # ── Convert: exactly one selected, xlsx or sqlite, status OK, not external ──
+        # ── Convert: exactly one selected, xlsx, ods or sqlite, status OK, not external ──
         if len(selected) == 1:
             source, status = selected[0]
-            is_convertible = source.name.lower().endswith((".xlsx", ".sqlite"))
+            is_convertible = source.name.lower().endswith((".xlsx", ".ods", ".sqlite"))
             if is_convertible and status == STATUS_OK and not source.external_rel_path:
                 self.convert_source_btn.configure(state="normal")
             else:

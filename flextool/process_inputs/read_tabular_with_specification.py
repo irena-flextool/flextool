@@ -6,6 +6,8 @@ from typing import Dict, List, Any, Optional, Tuple
 import logging
 from spinedb_api import to_database, Map, Array
 
+from flextool.process_inputs.cell_workbook import is_ods
+
 # Backward-compatible remapping for parameter *names* that older
 # specification-format Excel sheets still carry in their header row but that
 # later schema versions renamed.  The import always targets a v25-or-later
@@ -117,11 +119,13 @@ _ACTIVE_FALSE = frozenset({"no", "false", "0", "0.0", ""})
 
 
 def open_workbook(path: str | Path) -> pd.ExcelFile:
-    """The workbook *path* (.xlsx or .ods), opened once for all the sheets an import reads (calamine; openpyxl for a
-    file calamine cannot open)."""
+    """The workbook *path* (.xlsx or .ods), opened once for all the sheets an import reads (calamine; openpyxl for an
+    .xlsx calamine cannot open; an .ods only calamine reads, so its error is the one reported)."""
     try:
         return pd.ExcelFile(path, engine='calamine')
-    except Exception:
+    except Exception as calamine_exc:
+        if is_ods(path):
+            raise ValueError(f"'{path}' cannot be read as an ODS workbook: {calamine_exc}") from calamine_exc
         try:
             return pd.ExcelFile(path, engine='openpyxl')
         except Exception as exc:
@@ -807,7 +811,10 @@ class TabularReader:
 
         try:
             raw_df = workbook.parse(sheet_name=physical_sheet, header=None, na_filter=True)
-        except Exception:
+        except Exception as calamine_exc:
+            if is_ods(workbook.io):
+                raise ValueError(f"Sheet '{physical_sheet}' of the ODS workbook cannot be read: "
+                                 f"{calamine_exc}") from calamine_exc
             try:
                 self.logger.info(f"Calamine engine could not read sheet '{physical_sheet}', trying openpyxl.")
                 raw_df = pd.read_excel(workbook.io, sheet_name=physical_sheet, engine='openpyxl', header=None,

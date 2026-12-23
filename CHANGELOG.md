@@ -65,6 +65,11 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- An `.ods` workbook (LibreOffice's own format) works as an input source.  Before, the window showed every `.ods`
+  source as an error row (it read the file as an `.xlsx`), and the import (the window's conversion and
+  `flextool-read-tabular-input`) did not recognise an exported workbook saved as `.ods` and failed on blank periods.
+  It now reads as the same workbook saved as `.xlsx`, and the Convert button turns it into a `.sqlite`.  An `.ods`
+  that cannot be read reports why, instead of "openpyxl does not support .ods".
 - The warning "storage ends free…; its storage_state_start energy is usable" [W-0534] no longer appears for a
   `bind_within_solve` storage with `fix_start` in a nested rolling solve whose roll ends in a period the upper solve
   does not plan (`plans_to_lower_solve_periods`): that roll's end is held at the `storage_state_start` share of the

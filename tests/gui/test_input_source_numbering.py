@@ -462,3 +462,21 @@ def test_a_database_without_scenarios_lists_none_not_its_alternatives(tmp_path: 
     broken = tmp_path / "broken.sqlite"
     broken.write_text("not a database", encoding="utf-8")
     assert mgr.read_scenarios_sqlite(broken) is None
+
+
+def test_an_ods_workbook_lists_the_scenarios_of_its_scenario_sheet(tmp_path: Path) -> None:
+    """An ``.ods`` source lists its scenarios as an ``.xlsx`` does: row 2 of the 'scenario' sheet from column B on
+    (``s1``, ``s2``; the empty cell after them ends nothing, it is skipped), with status ``ok``.  It was always an
+    error row: the ``.xlsx`` reader opened it.  An ``.ods`` that is no workbook is an error row."""
+    from tests._support.ods import write_ods
+
+    project = _project(tmp_path)
+    write_ods(project / "input_sources" / "book.ods", {
+        "navigate": [["Constants"]],
+        "scenario": [["navigate", "Scenario names"], ["index:", "s1", "s2", None]],
+    })
+    (project / "input_sources" / "damaged.ods").write_bytes(b"not a zip archive")
+    mgr, _settings = _mgr(project)
+    sources = {s.name: s for s in mgr.refresh()}
+    assert (sources["book.ods"].status, sources["book.ods"].scenarios) == ("ok", ["s1", "s2"])
+    assert sources["damaged.ods"].status == "error"
