@@ -391,13 +391,7 @@ class ProjectMixin:
         # Load project settings
         projects_dir = get_projects_dir()
         project_path = projects_dir / name
-        # A project imported by an earlier 4.4 build has its shipped solver options in imported_solver_config/,
-        # which no run reads: rename it to solver_config/ (screened) before any job of the project is built.
         from flextool._solver_config_source import note_project_set_up_here
-        from flextool.project_package import adopt_imported_solver_config
-        for line in adopt_imported_solver_config(project_path):
-            logger.info(line)
-            print(line, flush=True)
         # Item 240 B3: a project whose solver_config/ holds nothing but FlexTool's defaults, with no received file
         # waiting for review, is noted as set up here, so option files put there later are trusted.
         note_project_set_up_here(project_path)

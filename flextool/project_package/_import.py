@@ -34,7 +34,6 @@ from flextool.project_package._solver_config import (
 from flextool.project_package._verify import (
     _check_hashes,
     _check_members,
-    _dest_rel,
     _manifest_of,
     _unfinished_message,
     version_messages,
@@ -146,7 +145,7 @@ def _import(
         try:
             partial.mkdir()
             for arcname, facts in manifest.files.items():
-                dest = partial / _dest_rel(arcname[len(prefix):])
+                dest = partial / arcname[len(prefix):]
                 if not dest.resolve().is_relative_to(partial.resolve()):
                     raise PackageError(f"Member '{arcname}' would be written outside the project folder.")
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -163,7 +162,7 @@ def _import(
             for sub in project_paths.project_subdirs():
                 (partial / sub).mkdir(exist_ok=True)
             dropped_refs = _drop_outside_refs(partial)
-            held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR, drop_templates=True)
+            held, dropped = settle_shipped_solver_config(partial / SOLVER_CONFIG_DIR)
             if name_taken(projects_dir, target_name):
                 raise NameClashError(target_name, suggest_name(projects_dir, target_name))
             # A project deleted earlier from this path may still be on this computer's trusted list: the received

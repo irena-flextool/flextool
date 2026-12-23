@@ -29,9 +29,6 @@ PLOT_SETTINGS_FILE = "plot_settings.yaml"
 INPUT_DIR = "input_sources"
 RESULTS_DIR = project_paths.PARQUET
 SOLVER_CONFIG_DIR = "solver_config"
-#: Where an earlier 4.4 development build's import put the shipped solver option files inside the project (not read
-#: by a run); the FlexTool window renames it to ``solver_config/`` (:func:`adopt_imported_solver_config`).
-IMPORTED_SOLVER_CONFIG_DIR = "imported_solver_config"
 #: The suffix of a shipped option file kept back for the user to check (:func:`settle_shipped_solver_config`).
 HELD_SUFFIX = ".review"
 
@@ -63,10 +60,10 @@ EXECUTABLE_SUFFIXES = frozenset({
     ".cpl", ".lnk", ".url", ".desktop", ".sh", ".command", ".app", ".jar", ".reg", ".hta",
 })
 #: Folder names a solver option folder goes by (compared without case: Windows and macOS file systems ignore it).  A
-#: package holds solver options only in its top-level ``solver_config/``, which import unpacks to
-#: ``imported_solver_config/``, never read by itself.  A folder of such a name deeper in a project (next to an
-#: input database in ``input_sources/``) is one FlexTool looks in for option files, so a package must not plant one.
-_SOLVER_CONFIG_FOLDER_KEYS = frozenset({SOLVER_CONFIG_DIR.casefold(), IMPORTED_SOLVER_CONFIG_DIR.casefold()})
+#: package holds solver options only in its top-level ``solver_config/``.  A folder of such a name deeper in a
+#: project (next to an input database in ``input_sources/``) is one FlexTool looks in for option files, so a
+#: package must not plant one.
+_SOLVER_CONFIG_FOLDER_KEYS = frozenset({SOLVER_CONFIG_DIR.casefold()})
 #: The largest modification time a package may record: the end of year 9999, in ns.
 _MAX_MTIME_NS = 253_402_300_799 * 10**9
 #: Free space kept on the disk on top of the unpacked size of a package.

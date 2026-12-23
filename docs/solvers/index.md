@@ -729,8 +729,7 @@ workspace, only from people you trust, as you would a program.
 A GUI project (for its own `projects/<project>/solver_config/`) gets on the
 list when the FlexTool window creates it, when the window opens it while its
 `solver_config/` is missing or holds nothing but FlexTool's default files and
-no received file waits for review (no `<solver>.opt.review`, no
-`imported_solver_config/`), and when you tick "Trust this project's solver
+no received file waits for review (no `<solver>.opt.review`), and when you tick "Trust this project's solver
 option files" (Solver options → On this computer, with the project open). A
 project imported from a package is never listed by being imported or opened
 with its shipped files in place, and importing at the path of a project

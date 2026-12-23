@@ -408,9 +408,7 @@ def holds_only_flextool_defaults(folder: Path) -> bool:
 #: How :meth:`SolverConfigSource.describe` marks a folder that is not trusted (a GUI project's: :data:`UNTRUSTED_SHORT_PROJECT`).
 UNTRUSTED_SHORT = "not a workspace this computer set up: its files get the input database's rules"
 UNTRUSTED_SHORT_PROJECT = "not a project this computer set up: its files get the input database's rules"
-#: The folder in which FlexTool 4.4 development builds unpacked a package's solver options (never read by a run).
-IMPORTED_SOLVER_CONFIG_FOLDER = "imported_solver_config"
-#: The suffix of a shipped option file that project import or the first open holds back (never read by a run).
+#: The suffix of a shipped option file that project import holds back (never read by a run).
 HELD_SUFFIX = ".review"
 
 
@@ -462,11 +460,9 @@ def untrusted_note(folder: Path, reason: str, problem: str | None = None, *, cha
 
 
 def awaits_review(project: Path) -> bool:
-    """Whether the GUI project *project* holds received solver option files that are not in use yet: an
-    ``imported_solver_config/`` (a 4.4 development build's import) or a held ``<solver>.opt.review``."""
+    """Whether the GUI project *project* holds received solver option files that are not in use yet: a held
+    ``<solver>.opt.review``."""
     try:
-        if (project / IMPORTED_SOLVER_CONFIG_FOLDER).exists():
-            return True
         own = project / SOLVER_CONFIG_FOLDER
         return own.is_dir() and any(entry.name.casefold().endswith(".opt" + HELD_SUFFIX) for entry in own.iterdir())
     except OSError:
@@ -496,7 +492,7 @@ def note_project_set_up_here(project: str | os.PathLike) -> bool:
 
 def forget_trusted_folder(folder: str | os.PathLike) -> None:
     """Take *folder* (a project or workspace) off this computer's trusted list, when it is on it: before received
-    files arrive at that path (a project import, the first open's rename of ``imported_solver_config/``) or after
+    files arrive at that path (a project import) or after
     the folder is deleted, so a later folder at the same path does not inherit the trust.  A settings file that
     cannot be read or written is logged."""
     from flextool._local_solver_settings import LocalSolverSettingsError, remove_trusted_workspace, trust_status

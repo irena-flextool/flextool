@@ -29,8 +29,7 @@ item 6.
 - **Adding and removing trust.** Only `ensure_runtime_files` (when it creates `solver_config/` or finds only
   unedited templates, `holds_only_flextool_defaults`), the GUI's project create / open
   (`note_project_set_up_here`: only with nothing received waiting, `awaits_review`) and the GUI's explicit "trust
-  this workspace / project" add to the list; project import, the first-open rename of `imported_solver_config/`
-  and project deletion take the path off (`forget_trusted_folder`); nothing inside a workspace
+  this workspace / project" add to the list; project import and project deletion take the path off (`forget_trusted_folder`); nothing inside a workspace
   (`templates/project_folder.txt` included) is a trust anchor. An entry is bound to the folder trusted
   (`folder_identity`: device + inode + birth time, Windows volume serial + file ID + creation time, `st_ctime`
   before Python 3.12; ext4 reuses a deleted folder's inode at once, so the birth time is needed, and a stored one

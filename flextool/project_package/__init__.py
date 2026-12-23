@@ -53,7 +53,6 @@ from flextool.project_package._common import (
     INPUT_DIR,
     RESULTS_DIR,
     SOLVER_CONFIG_DIR,
-    IMPORTED_SOLVER_CONFIG_DIR,
     HELD_SUFFIX,
     DROPPED_SETTINGS,
     REGENERATED,
@@ -85,7 +84,6 @@ from flextool.project_package._solver_config import (
     TRUST_PROJECT_SETTING,
     held_file_line,
     solver_config_activation_hint,
-    adopt_imported_solver_config,
 )
 from flextool.project_package._runs import (
     list_runs,
@@ -119,7 +117,6 @@ __all__ = [
     'FORMAT',
     'FORMAT_VERSION',
     'HELD_SUFFIX',
-    'IMPORTED_SOLVER_CONFIG_DIR',
     'INPUT_DIR',
     'ImportReport',
     'MANIFEST_NAME',
@@ -140,7 +137,6 @@ __all__ = [
     'TRUST_PROJECT_SETTING',
     'VerifyReport',
     'active_run_message',
-    'adopt_imported_solver_config',
     'always_included',
     'axis_bounds_for_runs',
     'component_problem',

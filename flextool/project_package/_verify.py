@@ -70,15 +70,9 @@ def _unsafe(name: str) -> bool:
     return any(part in ("..", "") for part in PurePosixPath(name).parts) or name != PurePosixPath(name).as_posix()
 
 
-def _dest_rel(rel: str) -> str:
-    """Where the member *rel* (relative to ``<Name>/``) is unpacked in the project: at the same place (the
-    shipped solver options too: ``solver_config/``)."""
-    return rel
-
-
 def _in_nested_solver_config(rel: str) -> bool:
     """Whether the project file *rel* (relative POSIX path) lies in a solver option folder other than the top-level
-    ``solver_config/`` (any folder named ``solver_config`` or ``imported_solver_config``, in any case)."""
+    ``solver_config/`` (any folder named ``solver_config``, in any case)."""
     folders = rel.split("/")[:-1]
     return any(
         name.casefold() in _SOLVER_CONFIG_FOLDER_KEYS and not (depth == 0 and name == SOLVER_CONFIG_DIR)
@@ -153,7 +147,7 @@ def _check_members(zf: zipfile.ZipFile, manifest: Manifest) -> list[str]:
         reason = _facts_problem(listed, facts)
         if reason is not None:
             problems.append(reason)
-        dests.append(_dest_rel(listed[len(prefix):]))
+        dests.append(listed[len(prefix):])
     problems.extend(_case_clashes(dests))
     return problems
 

@@ -399,20 +399,19 @@ def test_a_relative_folder_named_like_the_default_stays_untrusted(tmp_path, monk
 
 def test_a_project_is_noted_only_when_nothing_received_waits_in_it(tmp_path) -> None:
     """The window notes a project it creates or opens when its ``solver_config/`` is missing or holds only
-    FlexTool's defaults and no received file waits for review; edited files, a held ``.review`` file or a 4.4
-    development build's ``imported_solver_config/`` keep it off the list."""
+    FlexTool's defaults and no received file waits for review; edited files or a held ``.review`` file keep it off
+    the list."""
     from flextool._solver_config_source import forget_trusted_folder, note_project_set_up_here
 
     projects = tmp_path / "ws" / "projects"
-    fresh, edited, held, old = (projects / name for name in ("Fresh", "Edited", "Held", "Old"))
-    for project in (fresh, edited, held, old):
+    fresh, edited, held = (projects / name for name in ("Fresh", "Edited", "Held"))
+    for project in (fresh, edited, held):
         project.mkdir(parents=True)
     (edited / "solver_config").mkdir()
     (edited / "solver_config" / "gurobi.opt").write_text(PROJECT_GUROBI, encoding="utf-8")
     (held / "solver_config").mkdir()
     (held / "solver_config" / "gurobi.opt.review").write_text(PROJECT_GUROBI, encoding="utf-8")
-    (old / "imported_solver_config").mkdir()
-    assert [note_project_set_up_here(p) for p in (fresh, edited, held, old)] == [True, False, False, False]
+    assert [note_project_set_up_here(p) for p in (fresh, edited, held)] == [True, False, False]
     assert note_project_set_up_here(fresh) is False  # already listed
     assert settings.trusted_workspaces() == (settings.workspace_key(fresh),)
     forget_trusted_folder(fresh)

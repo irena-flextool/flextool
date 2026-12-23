@@ -1,5 +1,5 @@
-"""The solver option files of a project package: which ones an export ships, how an import holds the ones a
-run would refuse, and adopting an earlier build's ``imported_solver_config/``."""
+"""The solver option files of a project package: which ones an export ships and how an import holds the ones a
+run would refuse."""
 from __future__ import annotations
 
 import os
@@ -8,7 +8,6 @@ from pathlib import Path
 
 from flextool.project_package._common import (
     HELD_SUFFIX,
-    IMPORTED_SOLVER_CONFIG_DIR,
     SOLVER_CONFIG_DIR,
     _rename_with_retry,
     logger,
@@ -60,7 +59,7 @@ def effective_solver_config_files(folders: list[Path]) -> dict[str, Path]:
 
 
 def settle_shipped_solver_config(
-    folder: Path, *, drop_templates: bool, replace_held: bool = True,
+    folder: Path,
 ) -> tuple[dict[str, list[str]], list[str]]:
     """Screen the solver option files of a shipped project's ``solver_config/`` *folder* (another person's files).
 
@@ -69,9 +68,9 @@ def settle_shipped_solver_config(
     a server or licence setting, a parameter name not in FlexTool's list, a CPLEX name that starts with ``set``:
     :func:`flextool.engine.solve._solver_dispatch.untrusted_option_file_problems`, the same check as such a run)
     is renamed to ``<solver>.opt.review`` (its modification time kept): no run reads it until the user has checked
-    it, renamed it back and trusted the project's solver option files.  An existing ``<solver>.opt.review`` is replaced with *replace_held* (a package that
-    ships one: that file is never read), else the screen raises :class:`FileExistsError`.  With *drop_templates*
-    an unedited FlexTool template is removed (runs never take one from a project folder).  Every file is read and
+    it, renamed it back and trusted the project's solver option files.  An existing ``<solver>.opt.review`` is
+    replaced (a package that ships one: that file is never read).  An unedited FlexTool template is removed (runs
+    never take one from a project folder).  Every file is read and
     screened before anything is renamed; when a rename fails, the files already held are renamed back and the
     error is raised, so a caller never takes a half-screened folder.  Returns ``({file name: problems} of the
     held files, [file names of the removed templates]})``.
@@ -98,8 +97,6 @@ def settle_shipped_solver_config(
             path = folder / file_name
             target = path.with_name(file_name + HELD_SUFFIX)
             if os.path.lexists(target):
-                if not replace_held:
-                    raise FileExistsError(f"{target} exists already: move it away, then open the project again")
                 target.unlink()
             _rename_with_retry(path, target)
             done.append((path, target))
@@ -111,10 +108,9 @@ def settle_shipped_solver_config(
                 logger.warning("Could not rename %s back to %s", target, path)
         raise
     dropped: list[str] = []
-    if drop_templates:
-        for path in templates:
-            path.unlink()
-            dropped.append(path.name)
+    for path in templates:
+        path.unlink()
+        dropped.append(path.name)
     return held, dropped
 
 
@@ -157,7 +153,7 @@ TRUST_PROJECT_SETTING = ("\"Trust this project's solver option files\" (Solver o
 
 
 def held_file_line(name: str, problems: list[str]) -> str:
-    """What a held shipped option file waits for (the import report and the first-open log line).  The rule is
+    """What a held shipped option file waits for (the import report).  The rule is
     the one a run applies (item 240 B3): an imported project's option files get the input database's rules until
     the user trusts them, so renaming the file back alone does not make the refused lines pass."""
     return (f"Solver options {name}: kept as {SOLVER_CONFIG_DIR}/{name}{HELD_SUFFIX} and not used, because this "
@@ -180,64 +176,4 @@ def solver_config_activation_hint(project_path: Path, workspace_dirs: list[Path]
             "FLEXTOOL_SOLVER_CONFIG_DIR, is trusted there (a copy you make is your own edit): its file paths and "
             "server settings reach the solver, so read it first.")
 
-
-def adopt_imported_solver_config(project_path: str | Path) -> list[str]:
-    """Rename an earlier import's ``imported_solver_config/`` to ``solver_config/`` (its runs then use the
-    shipped files), screened first as at import (:func:`settle_shipped_solver_config`, in
-    ``imported_solver_config/``, which no run reads; unedited templates stay, runs skip them).  Only when
-    ``solver_config/`` does not exist.  Returns the lines to log: what was done, one per held file; when both
-    folders exist, one line saying ``imported_solver_config/`` is not read; nothing when there is no
-    ``imported_solver_config/``.  When a file cannot be read or held, or the folder cannot be renamed, nothing is
-    changed (the files held so far are renamed back) and one line says the project's runs keep using the
-    workspace's solver options.
-    """
-    from flextool._solver_config_source import SOLVER_NAMES, is_unedited_template
-
-    project_path = Path(project_path)
-    imported = project_path / IMPORTED_SOLVER_CONFIG_DIR
-    own = project_path / SOLVER_CONFIG_DIR
-    name = project_path.name
-    if not imported.is_dir():
-        return []
-    if own.exists():
-        return [f"Project {name}: {IMPORTED_SOLVER_CONFIG_DIR}/ is not read; this project's runs use "
-                f"{SOLVER_CONFIG_DIR}/ (move any file you need from it and delete {IMPORTED_SOLVER_CONFIG_DIR}/)."]
-    keep = (f"{IMPORTED_SOLVER_CONFIG_DIR}/ is left as it is and this project's runs keep using the workspace's "
-            "solver options.")
-    try:
-        held, _dropped = settle_shipped_solver_config(imported, drop_templates=False, replace_held=False)
-    except OSError as exc:
-        return [f"Project {name}: cannot check the solver option files in {imported} ({exc}); " + keep]
-    from flextool._solver_config_source import forget_trusted_folder
-
-    # The received files must not inherit a trust noted for this path (item 240 B3).
-    forget_trusted_folder(project_path)
-    try:
-        _rename_with_retry(imported, own)
-    except OSError as exc:
-        for file_name in held:
-            try:
-                (imported / (file_name + HELD_SUFFIX)).rename(imported / file_name)
-            except OSError:  # it stays held: never read by a run
-                logger.warning("Could not rename %s back in %s", file_name + HELD_SUFFIX, imported)
-        return [f"Project {name}: cannot rename {IMPORTED_SOLVER_CONFIG_DIR}/ to {SOLVER_CONFIG_DIR}/ ({exc}); "
-                + keep]
-
-    def used(solver: str) -> bool:
-        path = own / f"{solver}.opt"
-        try:
-            return path.is_file() and not is_unedited_template(solver, path.read_bytes())
-        except OSError:
-            return False
-
-    active = [f"{s}.opt" for s in SOLVER_NAMES if used(s)]
-    if active:
-        what = (f"now use its solver option files ({', '.join(active)}) ahead of the workspace's, with the input "
-                f"database's rules until you trust them ({TRUST_PROJECT_SETTING}).")
-    else:
-        what = "keep using the workspace's solver options (it holds no edited option file that a run uses)."
-    lines = [f"Project {name}: renamed {IMPORTED_SOLVER_CONFIG_DIR}/ to {SOLVER_CONFIG_DIR}/. This project's runs "
-             + what]
-    lines.extend(f"Project {name}: " + held_file_line(file_name, problems) for file_name, problems in held.items())
-    return lines
 

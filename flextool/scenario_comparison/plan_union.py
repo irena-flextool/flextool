@@ -32,21 +32,10 @@ from typing import Any
 import pandas as pd
 
 from flextool import project_paths
-
-try:
-    from flextool.lean_parquet import read_lean_parquet
-except ImportError:  # pragma: no cover — defensive fallback
-    read_lean_parquet = None  # type: ignore[assignment]
+from flextool.lean_parquet import read_lean_parquet
 
 
 logger = logging.getLogger(__name__)
-
-
-def _read_parquet(path: Path) -> pd.DataFrame:
-    """Read a parquet file, preferring the lean reader when available."""
-    if read_lean_parquet is not None:
-        return read_lean_parquet(path)
-    return pd.read_parquet(path)
 
 
 def _cfg_get(cfg: Any, name: str) -> Any:
@@ -222,7 +211,7 @@ def union_raw_data(
         if not path.is_file():
             continue
         try:
-            df = _read_parquet(path)
+            df = read_lean_parquet(path)
         except Exception as exc:  # noqa: BLE001
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
             continue

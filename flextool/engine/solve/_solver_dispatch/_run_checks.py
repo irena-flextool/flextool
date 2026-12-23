@@ -73,7 +73,7 @@ def untrusted_option_file_problems(solver: str, text: str) -> list[str]:
     each line; a line FlexTool drops anyway, :data:`_HIGHS_OPT_IGNORED_KEYS` / :data:`_FLEXTOOL_OWN_OPTIONS`, is
     skipped), with this computer's switch for unlisted names.  One message per refused line, ``line N: <name>
     <value>: <why>``; a server option's value is shown as ``<hidden>`` (it can be a licence key or a password).
-    Project import and the first open of an imported project hold back a file with a message
+    Project import holds back a file with a message
     (``flextool.project_package.settle_shipped_solver_config``), so the import and the run follow one rule."""
     highs = solver == "highs"
     own = _FLEXTOOL_OWN_OPTIONS.get(solver, frozenset())
