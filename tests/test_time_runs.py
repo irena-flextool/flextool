@@ -81,7 +81,7 @@ def test_one_example_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 def test_db_runs_from_a_copy_with_the_gui_threads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """``--db``: the run gets a copy (the file is unchanged), ``--threads 1``, the workspace's
     option folder (``--workspace-solver-config-dir``, judged for trust as the window's) and the GUI's UTF-8
-    environment."""
+    environment with the malloc arena cap."""
     import hashlib
     import subprocess
 
@@ -89,6 +89,7 @@ def test_db_runs_from_a_copy_with_the_gui_threads(tmp_path: Path, monkeypatch: p
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("FLEXTOOL_SOLVER_CONFIG_DIR", raising=False)
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
     db_folder = tmp_path / "my #project"  # '#' would break an unencoded file: URI
     url = cmd_time_runs._build_sqlite(cmd_time_runs._resolve_source("templates_examples"), db_folder)
     db = Path(url.removeprefix("sqlite:///"))
@@ -119,6 +120,7 @@ def test_db_runs_from_a_copy_with_the_gui_threads(tmp_path: Path, monkeypatch: p
     assert cmd[cmd.index("--workspace-solver-config-dir") + 1] == str(tmp_path / "solver_config")
     assert "--solver-config-dir" not in cmd
     assert env["PYTHONIOENCODING"] == "utf-8" and env["FLEXTOOL_PHASE_TIMING"] == "1"
+    assert env["MALLOC_ARENA_MAX"] == "4"  # as the window: glibc reads it when the engine starts
     assert "[1/1] coal (" in buf.getvalue()
 
 

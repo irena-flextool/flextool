@@ -15,7 +15,7 @@ from typing import Callable
 import psutil
 
 from flextool import project_paths
-from flextool._child_python import child_env
+from flextool._child_python import engine_env
 from flextool._safe_text import printable
 from flextool.safe_names import describe_name, output_name_problem, require_strictly_inside
 from flextool._process_tree import kill_process_tree
@@ -739,8 +739,9 @@ class ExecutionManager(_JobCommands):
                 flextool_root = Path.cwd()  # subprocess cwd — user workspace, formerly the repo root
 
                 # The pipe-owner variables (docs/dev/architecture.md, "Runtime options" item 4): the engine prints
-                # the run-record marker instead of copying its own output into _run.log, and writes UTF-8 unbuffered.
-                env = child_env(
+                # the run-record marker instead of copying its own output into _run.log, and writes UTF-8 unbuffered;
+                # glibc's malloc arena cap, which glibc reads when the engine starts (``engine_env``).
+                env = engine_env(
                     PYTHONUNBUFFERED="1",
                     PYTHONIOENCODING="utf-8",
                     **{RUN_LOG_OWNER_ENV: "1"},

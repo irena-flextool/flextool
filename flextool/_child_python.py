@@ -12,6 +12,12 @@ may import from their own folder.
 This module uses the standard library only.  Two files cannot import it and spell the flag themselves:
 ``flextool_run_supervisor.py`` and ``flextool/env_check.py`` (both stdlib-only, loaded without importing the
 ``flextool`` package).  ``tests/test_child_python_safe_path.py`` checks every launcher.
+
+A process that starts an engine run (the window's scenario runner, ``cmd_time_runs``; the ``flextool-run``
+supervisor spells it itself) uses :func:`engine_env`, which also caps glibc's malloc arenas at
+:data:`ARENA_CAP_VALUE` unless the environment already has a value.  glibc reads ``MALLOC_ARENA_MAX`` when a
+process starts, so the cap must be in the engine's environment from the start: setting it inside the engine would
+reach only the engine's own children.
 """
 from __future__ import annotations
 
@@ -23,6 +29,9 @@ from typing import Mapping
 SAFE_PATH_FLAG = "-P"
 #: The environment variable with the same effect, inherited by grandchildren.
 SAFE_PATH_ENV = "PYTHONSAFEPATH"
+#: glibc's malloc arena cap (Linux; no effect without glibc) and the value an engine run starts with.
+ARENA_CAP_ENV = "MALLOC_ARENA_MAX"
+ARENA_CAP_VALUE = "4"
 
 
 def python_argv(*args: str, python: str | None = None) -> list[str]:
@@ -43,6 +52,14 @@ def child_env(base: Mapping[str, str] | None = None, **extra: str) -> dict[str, 
     return env
 
 
+def engine_env(base: Mapping[str, str] | None = None, **extra: str) -> dict[str, str]:
+    """:func:`child_env` for a process that runs the engine: also ``MALLOC_ARENA_MAX=4`` unless *base* or *extra*
+    has a value (the user's value wins)."""
+    env = child_env(base, **extra)
+    env.setdefault(ARENA_CAP_ENV, ARENA_CAP_VALUE)
+    return env
+
+
 def pip_env(base: Mapping[str, str] | None = None, **extra: str) -> dict[str, str]:
     """A copy of *base* (default :data:`os.environ`) with the *extra* variables and without ``PYTHONSAFEPATH``, for
     the pip steps (see the module docstring)."""
@@ -51,4 +68,7 @@ def pip_env(base: Mapping[str, str] | None = None, **extra: str) -> dict[str, st
     return env
 
 
-__all__ = ["SAFE_PATH_ENV", "SAFE_PATH_FLAG", "child_env", "pip_env", "python_argv", "python_module_argv"]
+__all__ = [
+    "ARENA_CAP_ENV", "ARENA_CAP_VALUE", "SAFE_PATH_ENV", "SAFE_PATH_FLAG", "child_env", "engine_env",
+    "pip_env", "python_argv", "python_module_argv",
+]

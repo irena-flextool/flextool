@@ -65,6 +65,11 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- The memory cap `MALLOC_ARENA_MAX=4` (glibc's malloc arenas, Linux) now applies to the engine, as the documentation
+  says.  FlexTool set it inside the running engine, after glibc had read it, so it reached only the engine's child
+  processes.  `flextool-run`, the FlexTool window, the workflow runner, the calibrator and the representative-period
+  iteration now start the engine with it; a value you set is kept.  An engine started directly
+  (`python -m flextool.cli.cmd_run_flextool`, `run_flextool.py`, Spine Toolbox) gets it only when you set it.
 - The result viewer: ← / → in the Duration box move its cursor again instead of paging the plot, and while the box
   is empty (to type a new number) the plot stays as it was instead of showing "Plot error: expected
   floating-point number".

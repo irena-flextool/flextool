@@ -8,6 +8,7 @@ the ``_run.log`` header into *folder*, prints the marker, and then, by *mode*:
 * ``segv``: prints a Python line, writes a line straight to fd 1 and segfaults with ``faulthandler`` on;
 * ``sigkill``: kills itself with SIGKILL;
 * ``exit0``: exits 0 without finishing its status;
+* ``env-exit0``: prints ``MALLOC_ARENA_MAX=<its value, or unset>`` and exits 0 without finishing its status;
 * ``exit1``: prints a line and exits 1 without finishing its status;
 * ``sleep``: prints a line and sleeps for a minute (until it is killed);
 * ``stubborn``: ignores SIGINT and SIGTERM, prints a line and sleeps for a minute;
@@ -79,6 +80,9 @@ def main() -> None:
     elif mode == "sigkill":
         print("about to be killed", flush=True)
         os.kill(os.getpid(), signal.SIGKILL)
+    elif mode == "env-exit0":
+        print(f"MALLOC_ARENA_MAX={os.environ.get('MALLOC_ARENA_MAX', 'unset')}", flush=True)
+        sys.exit(0)
     elif mode == "exit0":
         print("done", flush=True)
         sys.exit(0)

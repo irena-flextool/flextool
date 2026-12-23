@@ -17,7 +17,9 @@ has the terminal, before the child starts; ``_owner`` classifies exits with the 
 The engine's command line passes through unchanged (``--threads`` too: the child reads it from its own command
 line), plus ``--run-launcher flextool-run`` when it names no launcher.  The child's environment is this
 process's, plus three variables that describe the pipe (``FLEXTOOL_RUN_LOG_OWNER=1``, ``PYTHONIOENCODING=utf-8``,
-``PYTHONUNBUFFERED=1``) and ``PYTHONSAFEPATH=1``; ``os.environ`` itself is not changed for them.
+``PYTHONUNBUFFERED=1``), ``PYTHONSAFEPATH=1`` and, when this process's environment has none, glibc's malloc arena
+cap ``MALLOC_ARENA_MAX=4`` (glibc reads it when a process starts, so it is set here, not in the engine; the name and
+value match ``flextool/_child_python.py``); ``os.environ`` itself is not changed for them.
 ``FLEXTOOL_RUN_STOP_FILE`` is left out of it.  The child runs with ``python -P`` (and ``PYTHONSAFEPATH``), so the
 folder ``flextool-run`` is started from is not on its ``sys.path``: a project folder holding a ``flextool/`` folder
 cannot replace the installed FlexTool.  The console and ``_run.log`` get the child's lines with control characters
@@ -54,6 +56,10 @@ ENGINE_MODULE = "flextool.cli.cmd_run_flextool"
 #: the folder ``flextool-run`` is started from is never imported instead of FlexTool (``flextool/_child_python.py``,
 #: which this stdlib-only module cannot import).
 SAFE_PATH_FLAG = "-P"
+#: glibc's malloc arena cap the engine starts with unless the environment has a value (as
+#: ``flextool/_child_python.py``, which this module cannot import).
+ARENA_CAP_ENV = "MALLOC_ARENA_MAX"
+ARENA_CAP_VALUE = "4"
 #: The launcher label this supervisor records (``--run-launcher``) and writes in the log.
 LAUNCHER = "flextool-run"
 #: After SIGTERM / SIGHUP, the child gets this many seconds to end before it is killed.
@@ -149,8 +155,9 @@ def engine_command() -> list[str]:
 
 
 def child_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
-    """A copy of *environ* (default ``os.environ``) plus the pipe owner's three variables and ``PYTHONSAFEPATH=1``,
-    without the stop file's variable (it is this process's, not the engine's)."""
+    """A copy of *environ* (default ``os.environ``) plus the pipe owner's three variables, ``PYTHONSAFEPATH=1`` and
+    ``MALLOC_ARENA_MAX=4`` unless *environ* has a value, without the stop file's variable (it is this process's, not
+    the engine's)."""
     owner = load_owner()
     env = dict(os.environ if environ is None else environ)
     env.pop(owner.RUN_STOP_FILE_ENV, None)
@@ -158,6 +165,7 @@ def child_environment(environ: Mapping[str, str] | None = None) -> dict[str, str
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONSAFEPATH"] = "1"
+    env.setdefault(ARENA_CAP_ENV, ARENA_CAP_VALUE)
     return env
 
 

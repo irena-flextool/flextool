@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from flextool import project_paths
-from flextool._child_python import child_env, python_module_argv
+from flextool._child_python import engine_env, python_module_argv
 from flextool._resources import package_data_path
 from flextool._solver_config_source import gui_solver_config_ladder, solver_config_dir_flags
 from flextool.sqlite_url import sqlite_url_string
@@ -262,8 +262,8 @@ def run_one(run: Run, folder: Path, threads: int = GUI_DEFAULT_THREADS) -> RunRe
             cmd += ["--workspace-solver-config-dir", str(found_folder)]
     cmd += solver_config_dir_flags([named_folder for named_folder in named if named_folder.is_dir()])
     # As the FlexTool window: UTF-8 output (a redirected stdout on Windows is otherwise the locale code page,
-    # and a non-Latin name in a print could stop the run), unbuffered.
-    env = child_env(FLEXTOOL_PHASE_TIMING="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+    # and a non-Latin name in a print could stop the run), unbuffered, with glibc's malloc arena cap.
+    env = engine_env(FLEXTOOL_PHASE_TIMING="1", PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     log_path = folder / "run.log"
     with open(log_path, "w", encoding="utf-8", errors="replace") as log:
         t0 = time.perf_counter()

@@ -331,7 +331,7 @@ ENV_KNOBS: dict[str, EnvKnob] = {
         _user("FLEXTOOL_NO_UPDATE_CHECK", "the GUI does not look for a newer FlexTool at start"),
         _user("FLEXTOOL_DPI", "GUI screen resolution override"),
         _user("FLEXTOOL_SLICE", "systemd slice for GUI-started runs (Linux)"),
-        _user("MALLOC_ARENA_MAX", "glibc malloc arena cap; run_flextool sets 4 unless you set it"),
+        _user("MALLOC_ARENA_MAX", "glibc malloc arena cap; FlexTool's engine launchers set 4 unless you set it"),
         _user("POLARS_PREFER_PKG", "which polars build loads first; a value you set is kept"),
         _user("POLARS_FORCE_PKG", "force one polars build; also skips FlexTool's processor check"),
         _user("FLEXTOOL_RUN_LOG_MAX_BYTES", "bytes of a run's _run.log kept from its end (4 MiB, at most 256 MiB); "

@@ -80,6 +80,19 @@ def test_the_gui_writes_the_log_and_hides_the_marker(manager, tmp_path):
     assert record["state"] == "succeeded" and record["error"]["type"] == "RecordIncomplete"
 
 
+def test_the_gui_starts_the_engine_with_the_malloc_arena_cap_unless_one_is_set(manager, tmp_path, monkeypatch):
+    """glibc reads ``MALLOC_ARENA_MAX`` when a process starts: the window's engine gets ``4`` in its environment,
+    or the value the window's environment has."""
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+    job = _stub_job(manager, tmp_path / "output_parquet" / "capped", "env-exit0")
+    manager._run_job(job)
+    assert "MALLOC_ARENA_MAX=4" in job.stdout_lines
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "2")
+    job = _stub_job(manager, tmp_path / "output_parquet" / "own", "env-exit0")
+    manager._run_job(job)
+    assert "MALLOC_ARENA_MAX=2" in job.stdout_lines
+
+
 def test_a_job_killed_from_the_gui_is_recorded_as_killed(manager, tmp_path):
     folder = tmp_path / "output_parquet" / "scen"
     job = _stub_job(manager, folder, "sleep")

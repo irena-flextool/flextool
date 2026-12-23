@@ -121,7 +121,7 @@ def test_the_child_environment_adds_the_pipe_variables_and_leaves_os_environ_alo
     env = supervisor.child_environment({"FLEXTOOL_THREADS": "3"})
     assert env == {
         "FLEXTOOL_THREADS": "3", "FLEXTOOL_RUN_LOG_OWNER": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUNBUFFERED": "1",
-        "PYTHONSAFEPATH": "1",
+        "PYTHONSAFEPATH": "1", "MALLOC_ARENA_MAX": "4",
     }
     supervisor.child_environment()
     assert "FLEXTOOL_RUN_LOG_OWNER" not in os.environ
@@ -130,6 +130,29 @@ def test_the_child_environment_adds_the_pipe_variables_and_leaves_os_environ_alo
 def test_the_engine_does_not_get_the_stop_file_variable():
     env = supervisor.child_environment({"FLEXTOOL_RUN_STOP_FILE": "/somewhere/stop", "HOME": "/h"})
     assert "FLEXTOOL_RUN_STOP_FILE" not in env and env["HOME"] == "/h"
+
+
+def test_the_engine_starts_with_the_malloc_arena_cap_unless_one_is_set(tmp_path, monkeypatch):
+    """glibc reads ``MALLOC_ARENA_MAX`` when a process starts, so the cap is in the engine's environment from the
+    start: ``4`` when the supervisor's environment has none, the value it has otherwise."""
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+    assert supervisor.run_supervised([str(tmp_path / "a"), "env-exit0"], child_cmd=_stub_cmd()) == 0
+    assert "MALLOC_ARENA_MAX=4" in _log(tmp_path / "a")
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "2")
+    assert supervisor.run_supervised([str(tmp_path / "b"), "env-exit0"], child_cmd=_stub_cmd()) == 0
+    assert "MALLOC_ARENA_MAX=2" in _log(tmp_path / "b")
+    assert supervisor.child_environment({"MALLOC_ARENA_MAX": "1"})["MALLOC_ARENA_MAX"] == "1"
+
+
+def test_the_supervisor_spells_the_cap_as_the_flextool_launchers_do():
+    """The supervisor cannot import ``flextool._child_python``: its copy of the name and value matches."""
+    from flextool._child_python import ARENA_CAP_ENV, ARENA_CAP_VALUE, engine_env
+
+    assert (supervisor.ARENA_CAP_ENV, supervisor.ARENA_CAP_VALUE) == (
+        ARENA_CAP_ENV, ARENA_CAP_VALUE)
+    assert engine_env({})[ARENA_CAP_ENV] == ARENA_CAP_VALUE == "4"
+    assert engine_env({ARENA_CAP_ENV: "2"}, HOME="/h") == {
+        ARENA_CAP_ENV: "2", "HOME": "/h", "PYTHONSAFEPATH": "1"}
 
 
 _SUPERVISOR_CODE = (
