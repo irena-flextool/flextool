@@ -249,6 +249,7 @@ class ProjectMixin:
                 pass
             self._lock_check_timer_id = None
         self._clear_all_lists()
+        self._show_project_lists(False)
         self.input_source_mgr = None
         self.avail_scenario_mgr = None
         self.exec_scenario_mgr = None
@@ -460,6 +461,7 @@ class ProjectMixin:
                     )
 
         self._clear_all_lists()
+        self._show_project_lists(True)
         self._refresh_input_sources(trigger="project_open")
         self._refresh_executed_scenarios()
 
@@ -477,6 +479,29 @@ class ProjectMixin:
 
         # Keep the AI assistant's runtime context file of this project.
         self._assistant.project_opened(name)
+
+    def _show_project_lists(self, shown: bool) -> None:
+        """Show the input-source and scenario lists (*shown*: a project is open), or cover each with a placeholder
+        that says to open a project; Add and Refresh work only with a project."""
+        covers = getattr(self, "_list_covers", None)
+        if covers is None:
+            covers = []
+            for i, frame in enumerate(self._list_frames):
+                text = ("No project is open. Choose one in the Project list at the top, or create one with "
+                        "Projects\u2026") if i == 0 else ""
+                covers.append(ttk.Label(frame, text=text, anchor="nw", justify="left",
+                                        wraplength=self._char_width * 30,
+                                        padding=(self._char_width, self._line_height // 2)))
+            self._list_covers = covers
+        for cover in covers:
+            if shown:
+                cover.place_forget()
+            else:
+                cover.place(relx=0, rely=0, relwidth=1, relheight=1)
+                cover.lift()
+        state = ["!disabled"] if shown else ["disabled"]
+        self.add_source_btn.state(state)
+        self.refresh_btn.state(state)
 
     def _clear_all_lists(self) -> None:
         """Clear all treeview widgets."""

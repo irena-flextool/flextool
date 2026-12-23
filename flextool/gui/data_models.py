@@ -340,6 +340,9 @@ class InputSourceInfo:
     frozen_label: str | None = None
     # The frozen marker and version for the status tooltip ("" when not frozen).
     frozen_note: str = ""
+    # The FlexTool data version a workbook (xlsx, ods) records, None for a database or a workbook without one;
+    # the row shows it when it is not this FlexTool's (``version_mark``).
+    data_version: int | None = None
 
     @property
     def key(self) -> str:
@@ -348,6 +351,15 @@ class InputSourceInfo:
         from flextool.scenario_key import source_key
 
         return source_key(self.name, self.external_rel_path)
+
+    @property
+    def version_mark(self) -> str:
+        """`` (v<N>)`` after the row's name when the workbook's data version is not this FlexTool's, else ``""``."""
+        from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+        if self.data_version is None or self.data_version == FLEXTOOL_DB_VERSION:
+            return ""
+        return f" (v{self.data_version})"
 
 
 @dataclass

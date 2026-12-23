@@ -1,6 +1,10 @@
 """The window's Excel conversion jobs end, whatever happens: a failed step of "Update" ends its job as failed, and
 an xlsx pre-conversion that a project switch dropped neither crashes nor touches the window that follows.
 
+"Update" of ``old.xlsx`` (data version 80) keeps the workbook as it was, as ``old.v80.bak.xlsx``, and replaces
+``old.xlsx`` with the export only when the export succeeded: after a failed export ``old.xlsx`` still holds its
+bytes and no copy is made; the export's work file never stays behind in ``intermediate/``.
+
 Tk-free: the methods run unbound on stand-in hosts, the child processes are stand-ins and the worker threads run
 when the test says.  Expected values by hand: a step that exits 1 → the job finished once, as failed, and the
 input list refreshed once; before, the job stayed RUNNING (no finish) and nothing was posted.
@@ -95,6 +99,51 @@ def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.M
 
     assert manager.finished == [(7, False)]
     assert posted == [host._refresh_input_sources]
+
+
+class _ExportingManager(_Manager):
+    """The export child (the command with ``--units-row``) writes its target, the path before that flag."""
+
+    def stream_child(self, job, cmd, **kwargs) -> int:
+        code = super().stream_child(job, cmd, **kwargs)
+        if "--units-row" in cmd and code == 0:
+            Path(cmd[cmd.index("--units-row") - 1]).write_bytes(b"updated")
+        return code
+
+
+@pytest.mark.parametrize("returncodes", [[0, 0], [0, 1]], ids=["export succeeds", "export fails"])
+def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncodes) -> None:
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    workbook = project / "input_sources" / "old.xlsx"
+    workbook.write_bytes(b"version 80")
+    monkeypatch.setattr(_conversion, "get_projects_dir", lambda: tmp_path / "projects")
+    monkeypatch.setattr(process_inputs, "detect_excel_format",
+                        lambda _p: SimpleNamespace(format=process_inputs.ExcelFormat.SELF_DESCRIBING, version=80))
+    plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
+    monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
+    monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
+    monkeypatch.setattr(importlib.import_module("flextool.update_flextool.db_migration"), "migrate_database",
+                        lambda *_a, **_k: None)
+
+    manager = _ExportingManager(returncodes)
+    host = SimpleNamespace(
+        current_project="P", execution_mgr=manager, execution_window=None,
+        _ensure_execution_mgr=lambda: None, _open_or_raise_execution_window=lambda: None,
+        _refresh_input_sources=lambda: None, post_to_main=lambda fn, *args: None,
+    )
+    ConversionMixin._update_xlsx_version(host, "old.xlsx")
+
+    kept = project / "input_sources" / "old.v80.bak.xlsx"
+    if returncodes == [0, 0]:
+        assert manager.finished == [(7, True)]
+        assert workbook.read_bytes() == b"updated"
+        assert kept.read_bytes() == b"version 80"
+    else:
+        assert manager.finished == [(7, False)]
+        assert workbook.read_bytes() == b"version 80"
+        assert not kept.exists()
+    assert list((project / "intermediate").iterdir()) == []
 
 
 def test_a_dropped_preconversion_ends_on_its_own_manager(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

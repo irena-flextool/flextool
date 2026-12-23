@@ -19,6 +19,7 @@ from flextool.scenario_key import (
 )
 
 if TYPE_CHECKING:
+    from flextool.process_inputs import ExcelFormatInfo
     from flextool.update_flextool.list_default_restore import LostDefaults
     from flextool.update_flextool.value_list_history import Finding
 
@@ -119,6 +120,8 @@ class InputSourceManager:
         self._newer_warned: set[tuple[Path, int]] = set()
         # SHA-256 of frozen files by (path, size, mtime), for the migrated-copy check.
         self._sha_cache: dict[tuple[Path, int, int], str] = {}
+        # The format of workbook sources by (path, size, mtime_ns), so a refresh opens only changed workbooks.
+        self._workbook_cache: dict[tuple[Path, int, int], ExcelFormatInfo] = {}
 
     # ── Public API ────────────────────────────────────────────────────
 
@@ -160,6 +163,20 @@ class InputSourceManager:
                 )
             )
         return sources
+
+    def workbook_info(self, filepath: Path) -> ExcelFormatInfo:
+        """The format and data version of the workbook *filepath* (``detect_excel_format``), read again only when
+        its size or modification time changed."""
+        st = filepath.stat()
+        key = (filepath, st.st_size, st.st_mtime_ns)
+        info = self._workbook_cache.get(key)
+        if info is None:
+            from flextool.process_inputs import detect_excel_format
+
+            info = detect_excel_format(filepath)
+            self._workbook_cache = {k: v for k, v in self._workbook_cache.items() if k[0] != filepath}
+            self._workbook_cache[key] = info
+        return info
 
     def source_by_key(self, key: str) -> InputSourceInfo | None:
         """The live source whose :attr:`InputSourceInfo.key` is *key* (``None`` when none is)."""
@@ -449,6 +466,8 @@ class InputSourceManager:
             if not filepath.exists():
                 source.status = "error"
                 continue
+            if source.file_type in ("xlsx", "ods"):
+                source.data_version = self.workbook_info(filepath).version
 
             # Check for lock file (editing indicator)
             if self._check_lock(filepath):

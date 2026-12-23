@@ -410,6 +410,7 @@ class MainWindow(
         # --- Input sources Treeview (rows 2-8, col 0) ---
         input_frame = ttk.Frame(outer)
         input_frame.grid(row=2, column=0, rowspan=7, sticky="nsew", padx=(0, 5))
+        self._list_frames = [input_frame]
         input_frame.columnconfigure(0, weight=1)
         input_frame.rowconfigure(0, weight=1)
 
@@ -808,6 +809,7 @@ class MainWindow(
 
         avail_frame = ttk.Frame(outer)
         avail_frame.grid(row=row, column=0, columnspan=2, sticky="nsew", padx=(0, 5))
+        self._list_frames.append(avail_frame)
         avail_frame.columnconfigure(0, weight=1)
         avail_frame.rowconfigure(0, weight=1)
 
@@ -852,6 +854,7 @@ class MainWindow(
         # ── Row 11: Executed scenarios Treeview ──────────────────────
         exec_frame = ttk.Frame(outer)
         exec_frame.grid(row=row, column=2, columnspan=4, sticky="nsew", padx=(20, 0))
+        self._list_frames.append(exec_frame)
         exec_frame.columnconfigure(0, weight=1)
         exec_frame.rowconfigure(0, weight=1)
 
@@ -1053,6 +1056,7 @@ class MainWindow(
                 pass
 
         # ── Startup logic ────────────────────────────────────────────
+        self._show_project_lists(False)  # until a project opens
         self._startup()
 
     # ── Auto-hide scrollbar helper ──────────────────────────────────

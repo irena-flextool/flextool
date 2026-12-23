@@ -17,6 +17,7 @@ from flextool.gui.main_window._helpers import (
     STATUS_ERR,
     STATUS_OK,
     _DOCS_MIGRATION,
+    _DOCS_OLD_WORKBOOK,
     _GHOST_IID_PREFIX,
     _is_ghost_iid,
     logger,
@@ -26,6 +27,36 @@ from flextool.gui.main_window._helpers import (
 def _folders(count: int) -> str:
     """ "The result folder" / "The N result folders", for the ghost-row questions."""
     return "The result folder" if count == 1 else f"The {count} result folders"
+
+
+def updatable_workbook(source: InputSourceInfo) -> bool:
+    """Whether "Update to current version…" is offered for *source*: an ``.xlsx`` in ``input_sources/`` (an
+    external file is never rewritten from the project; FlexTool writes no ``.ods``) at an older data version, not
+    open for editing."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+    return (source.name.lower().endswith(".xlsx") and not source.external_rel_path and source.status != "editing"
+            and source.data_version is not None and source.data_version < FLEXTOOL_DB_VERSION)
+
+
+def old_workbook_tip(source: InputSourceInfo) -> str:
+    """The tooltip line of a workbook whose data version is not this FlexTool's (``version_mark``)."""
+    from flextool.update_flextool import FLEXTOOL_DB_VERSION
+
+    assert source.data_version is not None
+    if source.data_version > FLEXTOOL_DB_VERSION:
+        return (f"FlexTool data version {source.data_version}, newer than this FlexTool ({FLEXTOOL_DB_VERSION}): "
+                "update FlexTool to run it.")
+    if updatable_workbook(source):
+        then = "Right-click \u2192 Update to current version rewrites the file (the old one is kept)."
+    elif source.external_rel_path:
+        then = "It is outside the project: FlexTool does not rewrite it."
+    elif source.status == "editing":
+        then = "Close it in the spreadsheet program to update it."
+    else:
+        then = "Right-click \u2192 Convert makes it a database at the current version."
+    return (f"FlexTool data version {source.data_version}; this FlexTool is at {FLEXTOOL_DB_VERSION}. A run upgrades "
+            f"a converted copy each time; the file stays as it is.\n{then}")
 
 
 class SourceTreeMixin:
@@ -92,6 +123,10 @@ class SourceTreeMixin:
         menu = self._styled_popup_menu(self)
         menu.add_command(label="Edit", command=self._on_edit_source)
         menu.add_command(label="Convert", command=self._on_convert_source)
+        live = self._source_for_iid(item) if item else None
+        if live is not None and updatable_workbook(live):
+            menu.add_command(label="Update to current version\u2026",
+                             command=lambda s=live: self._on_update_workbook(s))
         source = self._sqlite_menu_source(item)
         if source is not None:
             menu.add_separator()
@@ -118,7 +153,41 @@ class SourceTreeMixin:
         menu.add_command(label="Delete", command=self._on_delete_source)
         menu.add_separator()
         menu.add_command(label="Refresh", command=self._on_refresh_sources)
+        if live is not None:
+            menu.add_separator()
+            menu.add_command(label="Properties\u2026", command=lambda s=live: self._on_source_properties(s))
         popup_at_pointer(menu, event)
+
+    def _on_update_workbook(self, source: InputSourceInfo) -> None:
+        """Right-click "Update to current version…": after a confirm, rewrite the older workbook *source* at this
+        FlexTool's data version (``_update_xlsx_version``, which keeps the workbook as it was beside it)."""
+        from flextool.update_flextool import FLEXTOOL_DB_VERSION
+        from flextool.update_flextool.migration_backup import kept_workbook_path
+
+        assert self.input_source_mgr is not None and source.data_version is not None
+        path = self.input_source_mgr.resolve_path(source)
+        kept = kept_workbook_path(path, source.data_version)
+        if message_box.ask(
+            self, "Update the Excel file?",
+            f"{source.name} is at FlexTool data version {source.data_version}; this FlexTool is at "
+            f"{FLEXTOOL_DB_VERSION}. The update reads it, upgrades the data and writes the file again in the current "
+            f"layout. The file as it is now is kept beside it as {kept.name}, which is not listed as an input source.",
+            "Close the file in your spreadsheet program first.",
+            buttons=(("Update", "update"), ("Cancel", None)), docs=_DOCS_OLD_WORKBOOK,
+        ) != "update":
+            return
+        self._update_xlsx_version(source.name)
+
+    def _on_source_properties(self, source: InputSourceInfo) -> None:
+        """Right-click "Properties…": the file's location, size, dates, data version and extensions."""
+        from flextool.gui.dialogs.source_properties_dialog import SourcePropertiesDialog
+
+        assert self.input_source_mgr is not None
+        dialog = SourcePropertiesDialog(self, source, self.input_source_mgr)
+        try:
+            dialog.wait_window()
+        except tk.TclError:
+            pass
 
     def _sqlite_menu_source(self, item: str):
         """The live sqlite source of a right-clicked row, for the extensions and Freeze / Unfreeze actions (else
@@ -371,6 +440,8 @@ class SourceTreeMixin:
             tip_lines.append("File is currently open for editing.")
         if live is not None and live.frozen_note:
             tip_lines.append(live.frozen_note)
+        if live is not None and live.version_mark:
+            tip_lines.append(old_workbook_tip(live))
         if live is not None and live.external_rel_path:
             tip_lines.append(
                 f"External reference: {live.external_rel_path}\n"

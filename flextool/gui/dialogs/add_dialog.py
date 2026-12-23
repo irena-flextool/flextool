@@ -210,18 +210,26 @@ def _ask_migration_choice(
     version: int | None,
     current_version: int,
 ) -> str:
-    """#64: ask how to handle an older Excel file that is being copied into the project.
+    """#64: ask how to handle an older Excel file that is being copied into the project.  An ``.ods`` is only
+    converted: FlexTool writes no ``.ods``, so it cannot be updated in place.
 
     Returns:
         ``"sqlite"`` to convert to Spine DB, ``"excel"`` to migrate and
         keep as Excel, or ``"cancel"`` to do nothing (Cancel, Escape and the window button).
     """
+    if filename.lower().endswith(".xlsx"):
+        how = ("Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
+               "This changes the copy in the project; the file you chose stays as it is.")
+        buttons = (("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None))
+    else:
+        how = ("Convert it to a database: the database editor can open it. This changes the copy in the project; "
+               "the file you chose stays as it is.")
+        buttons = (("Convert to database", "sqlite"), ("Cancel", None))
     answer = message_box.ask(
         parent, "Upgrade this Excel file",
         _older_version_text(filename, version, current_version),
-        "Convert it to a database (recommended: the database editor can open it), or update the Excel file. "
-        "This changes the copy in the project; the file you chose stays as it is.",
-        buttons=(("Convert to database", "sqlite"), ("Update Excel", "excel"), ("Cancel", None)),
+        how,
+        buttons=buttons,
         docs=_DOCS_EXCEL,
     )
     return answer if answer is not None else "cancel"

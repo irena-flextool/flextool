@@ -84,10 +84,17 @@ The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the projec
 | Convert | Convert an `.xlsx` input source to a SQLite database, or a `.sqlite` source to an Excel file. |
 | Delete | Remove the selected source from the project. External references unlink the reference; the file on disk is untouched. |
 | Refresh | Rescan `input_sources/` on disk. |
+| Properties… (right-click) | The file's location, size, when it was created (where the system records it) and last modified, its format, FlexTool data version and [extensions](#database-extensions), whether it is frozen, and how many scenarios it has. |
 
 The **checkbox** column decides whether the source's scenarios appear in **Available scenarios**. The **#** column is the source's persistent number — it is assigned the first time the source is seen and stored in `settings.yaml` (`input_source_numbers`). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that **Delete** only removes the reference.
 
-Right-click a row for the same actions as the buttons. Column headers sort the list; the active sort direction is shown by a small arrow.
+Right-click a row for the same actions as the buttons. Column headers sort the list; the active sort direction is shown by a small arrow. While no project is open, the input-source and scenario lists are empty and say to choose or create a project; **Add** and **Refresh** wait for one.
+
+### Excel sources of an older version
+
+An Excel source (`.xlsx` or `.ods`) whose FlexTool data version is not this FlexTool's shows the version after its name, e.g. `model.xlsx (v68)`; hovering over the row says what it means. Such a file runs as it is: each run converts it to a database and upgrades that database, and the file itself is not changed. A file from a newer FlexTool does not run; update FlexTool.
+
+Right-click an older `.xlsx` in `input_sources/` → **Update to current version…** rewrites the file at the current version, after a confirm: FlexTool reads it into a database, upgrades that, and exports it again in the current layout. The file as it was is kept beside it as `<name>.v<version>.bak.xlsx` (e.g. `model.v68.bak.xlsx`), which is not listed as an input source; the new file replaces the old one only when the export has succeeded. Close the file in your spreadsheet program first. The data is the same after the update, but the layout is the current one: renamed sheets get their new names, and a file from before data version 88 (which does not list its extensions) gets the sheets of every [extension](#database-extensions), as an upgraded database does. An `.ods` is not rewritten (FlexTool writes no `.ods`): **Convert** makes it a database. An external reference is never rewritten from the project.
 
 ### Migration and frozen databases
 
@@ -129,7 +136,7 @@ FlexTool was started from. Both copy the files you choose into the project's `in
 copy another name, type it in the section's **New name** field before you click its button and choose one file: the copy keeps the file's extension (`tutorial` or `tutorial.sqlite` both give
 `tutorial.sqlite`). With the field empty, every chosen file keeps its own name. A file already in the input sources
 with that name is replaced only after you agree. An older `.xlsx` asks first whether to convert it to a database or
-update it as Excel; an older `.sqlite` is migrated when the list is refreshed (above).
+update it as Excel (the update keeps the copy as it was, see [Excel sources of an older version](#excel-sources-of-an-older-version)); an older `.ods` is only converted; an older `.sqlite` is migrated when the list is refreshed (above).
 
 ### Add an empty FlexTool input database or Excel
 

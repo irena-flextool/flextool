@@ -254,7 +254,9 @@ class ConversionMixin:
         """Migrate an older xlsx to the current version in-place.
 
         Round-trips through a temporary SQLite database:
-        old xlsx → temp sqlite (import + migrate) → updated xlsx.
+        old xlsx → temp sqlite (import + migrate) → updated xlsx.  The workbook as it was is kept beside it as
+        ``<stem>.v<version>.bak.xlsx`` (``migration_backup.kept_workbook_path``; not listed as an input source), and
+        the export writes a work file in ``intermediate/`` that replaces the workbook only when it is complete.
         """
         from flextool.gui.execution_manager import JobType
         from flextool.process_inputs import (
@@ -290,11 +292,15 @@ class ConversionMixin:
         tmp_db_url = sqlite_url_string(tmp_sqlite)
         import_cmd = [sys.executable, SAFE_PATH_FLAG, "-m", plan.module, *plan.import_args(xlsx_path, tmp_db_url)]
 
+        # The export's work file: on the project's file system, so it replaces the workbook in one rename.
+        work_dir = project_path / "intermediate"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        work_xlsx = work_dir / f"{xlsx_path.stem}.update.xlsx"
         export_cmd = [
             sys.executable, SAFE_PATH_FLAG, "-m",
             "flextool.cli.cmd_export_to_tabular",
             tmp_db_url,
-            str(xlsx_path),
+            str(work_xlsx),
             "--units-row",  # the GUI's workbooks show units; descriptions are in the notes
         ]
 
@@ -342,25 +348,30 @@ class ConversionMixin:
                     mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
                     return
 
-                # The workbook is rewritten in place: a migration that crosses the version keeping a copy keeps
-                # the workbook as it was (FlexTool 4.7 can still read it).
-                from flextool.update_flextool.migration_backup import (
-                    KEPT_COPY_VERSION,
-                    keeps_copy,
-                    kept_workbook_path,
-                )
-                if (info.version is not None and keeps_copy(xlsx_path)
-                        and info.version < KEPT_COPY_VERSION <= CURRENT_FLEXTOOL_DB_VERSION):
+                # Step 3: export back to Excel, into the work file
+                mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
+                mgr.append_stdout(job.job_id, " ".join(export_cmd))
+                work_xlsx.unlink(missing_ok=True)  # a leftover of an earlier failed update
+                returncode = mgr.stream_child(job, export_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {returncode}); "
+                                                  f"{source_name} was not changed.")
+                    return
+
+                # The workbook is rewritten in place: the one as it was is kept first (not of a test copy of a
+                # FlexTool test build, whose original is that copy).
+                from flextool.update_flextool.migration_backup import keeps_copy, kept_workbook_path
+                if keeps_copy(xlsx_path):
+                    assert info.version is not None  # plan_workbook_import refuses a workbook without one
                     kept = kept_workbook_path(xlsx_path, info.version)
                     _shutil.copy2(xlsx_path, kept)
                     mgr.append_stdout(job.job_id, f"\nThe workbook before the update is kept as {kept.name}.")
-
-                # Step 3: export back to Excel
-                mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
-                mgr.append_stdout(job.job_id, " ".join(export_cmd))
-                returncode = mgr.stream_child(job, export_cmd, cwd=flextool_root)
-                if returncode != 0:
-                    mgr.append_stdout(job.job_id, f"\nExport failed (exit code {returncode}).")
+                try:
+                    os.replace(work_xlsx, xlsx_path)
+                except OSError as exc:  # Windows: the workbook is open in another program
+                    mgr.append_stdout(job.job_id, f"\n{source_name} could not be replaced ({exc.strerror or exc}): "
+                                                  "close the programs that use it and update it again; it was "
+                                                  "not changed.")
                     return
 
                 success = True
@@ -377,6 +388,7 @@ class ConversionMixin:
                     _shutil.rmtree(tmp_dir, ignore_errors=True)
                 except Exception:
                     pass
+                work_xlsx.unlink(missing_ok=True)
                 # Every way out of a step ends the job (a failed step returns above).
                 mgr.finish_job(job.job_id, success)
                 self.post_to_main(self._refresh_input_sources)

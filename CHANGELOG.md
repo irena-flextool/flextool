@@ -61,6 +61,11 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- Updating an older Excel file in place (**Add** → copy → **Update Excel**) always keeps the file as it was, as
+  `<name>.v<version>.bak.xlsx` beside it; before, only an update from before data version 85 kept it.  The updated
+  file replaces the old one only when the export has succeeded: before, a failed export could leave it half written.
+- The **Add** dialog offers **Update Excel** only for an `.xlsx`.  Before, it offered it for an older `.ods` too, and
+  the update wrote an `.xlsx` workbook under the `.ods` name.
 - An `.ods` workbook (LibreOffice's own format) works as an input source.  Before, the window showed every `.ods`
   source as an error row (it read the file as an `.xlsx`), and the import (the window's conversion and
   `flextool-read-tabular-input`) did not recognise an exported workbook saved as `.ods` and failed on blank periods.
@@ -644,6 +649,13 @@ a parameter of your own uses stays).
     garbles).
 
 ### Improvements
+- Input sources: an Excel source whose FlexTool data version is not this FlexTool's shows it after its name, e.g.
+  `model.xlsx (v68)`, and its tooltip says what to do.  Right-click an older `.xlsx` → **Update to current version…**
+  rewrites it at the current version and keeps the file as it was beside it (`model.v68.bak.xlsx`); before, a file
+  could be updated only when it was added.  Right-click → **Properties…** shows a source's location, size, dates,
+  format, data version, extensions and frozen state.
+- With no project open, the input-source and scenario lists say to choose or create a project, and **Add** and
+  **Refresh** are disabled.
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping
   files on a background thread, and the result values are read only to order names the file does not list yet, from
   as few folders as hold them (on a project of 67 runs of one model the window took 26 s to open, the names now

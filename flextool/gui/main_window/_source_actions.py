@@ -520,10 +520,9 @@ class SourceActionsMixin:
                 tags = ("external",)
             else:
                 tags = ()
+            display_name = source.name + source.version_mark
             if source.external_rel_path:
-                display_name = f"{source.name}  \u2192  {source.external_rel_path}"
-            else:
-                display_name = source.name
+                display_name += f"  \u2192  {source.external_rel_path}"
             # The row is the source's key (its path): an internal and an external file may share a name.
             self.input_sources_tree.insert(
                 "",

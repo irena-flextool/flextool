@@ -11,6 +11,9 @@ Expected values by hand:
   ``None``, the lock-check timer cancelled, the message list without a project, the Calibrate dialog destroyed
   without its close (which would write into P), and no ``P`` folder recreated by a viewer close;
 * with a job waiting: F2 rename and the Project dialog's rename and delete are refused, saying why;
+* with no project open (at start, after the open project is deleted) each of the three lists is covered by a
+  placeholder (the input-source one says to open a project) and Add and Refresh are disabled; an open project shows
+  the lists and enables both;
 * layout reset: the viewer closes before the saved sizes are cleared, so its size is not written back;
 * a manager the window dropped is freed once its jobs are done (``atexit`` holds only a weak reference).
 
@@ -151,6 +154,44 @@ def test_deleting_the_open_project_clears_the_window(window, tmp_path: Path) -> 
     assert dialog.ended == ["destroy"]
     assert main._result_viewer is None
     assert not project.exists()
+
+
+def _covered(main: main_window_module.MainWindow) -> list[bool]:
+    return [bool(cover.winfo_manager()) for cover in main._list_covers]
+
+
+def test_the_lists_are_covered_while_no_project_is_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import shutil
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("FLEXTOOL_NO_UPDATE_CHECK", "1")
+    monkeypatch.setattr(main_window_module.MainWindow, "_startup", lambda self: None)
+    project = tmp_path / "projects" / "P"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "output_parquet").mkdir()
+    try:
+        main = main_window_module.MainWindow()
+    except tk.TclError:
+        pytest.skip("No display available")
+    try:
+        main.update()
+        assert _covered(main) == [True, True, True]
+        assert "No project is open" in main._list_covers[0].cget("text")
+        assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
+
+        main._switch_project("P")
+        main.update()
+        assert _covered(main) == [False, False, False]
+        assert not main.add_source_btn.instate(["disabled"]) and not main.refresh_btn.instate(["disabled"])
+
+        shutil.rmtree(project)
+        main._reset_to_no_project()
+        main.update()
+        assert _covered(main) == [True, True, True]
+        assert main.add_source_btn.instate(["disabled"]) and main.refresh_btn.instate(["disabled"])
+    finally:
+        main.destroy()
+        gc.collect()
 
 
 def test_rename_and_delete_are_refused_while_jobs_wait(window, tmp_path: Path,
