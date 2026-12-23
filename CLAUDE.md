@@ -34,8 +34,9 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 - Never make a test pass by loosening it (tolerance, skip / xfail, deleted assert, golden regenerated "to match");
   report instead.  Expected values are derived by hand from the fixture and the docs, never copied from new output.
 - Windows (CI runs it, local runs don't): no file names built from reprs or free text; compare `Path` objects, not
-  path strings; close sqlite / DatabaseMapping handles in `finally`; `os.replace` over an existing file;
-  `encoding="utf-8"` on text I/O and subprocess (ruff checks `open()`).
+  path strings; close sqlite / DatabaseMapping handles in `finally`; replace an existing file with
+  `flextool._atomic_write.write_text_atomic` (temp file, `os.replace`, sharing retry); `encoding="utf-8"` on text
+  I/O and subprocess (ruff checks `open()`).
 - User-facing text (docs, CHANGELOG, messages, templates): a CHANGELOG entry under the release being built; no
   private model names (a local pre-commit hook checks); no session labels ("critique #2", "fix 4(b)") in code,
   comments or test names — describe the behaviour.  Questions and decisions for the owner never go in commits, PRs,

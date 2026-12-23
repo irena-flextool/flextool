@@ -39,7 +39,8 @@ except (AttributeError, ValueError, OSError):
     pass
 from flextool._safe_text import make_printable
 from flextool._mem_sampler import start_mem_sampler
-from flextool.process_outputs.write_outputs import print_solve_summary, resolve_output_settings, write_outputs
+from flextool.process_outputs._output_settings import resolve_output_settings
+from flextool.process_outputs._solve_summary import print_solve_summary
 from flextool.common_utils.viewer_failures import ViewerFilesFailed
 from flextool import project_paths
 from flextool import run_record
@@ -1298,6 +1299,8 @@ def _write_results(*, args, rec, scenario_name, last_step, run_options, work_fol
     """The output stage of a run whose solves were accepted: ``write_outputs`` with the last solve's data, then the
     clean-up of ``output_raw/``.  Returns ``(solve summary text or None, ViewerFilesFailed or None)``; any other
     error is raised (the caller ends the run with :data:`EXIT_OUTPUT_FAILED`)."""
+    # The writer (matplotlib, the plot and table modules: about 0.2 s) is imported only when a run gets here.
+    from flextool.process_outputs.write_outputs import write_outputs
     settings_db_url = args.settings_db_url
     wf = work_folder
     solve_summary = None  # the text of summary_solve.csv (write_outputs), printed at the end of the run
