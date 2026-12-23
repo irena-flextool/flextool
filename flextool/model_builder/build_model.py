@@ -10,8 +10,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import yaml
 
+from flextool._yaml_file import load_yaml_file
 from flextool.model_builder.encoding import (
     make_array,
     make_map,
@@ -569,8 +569,7 @@ def build_model(
         The generated model data dictionary (with raw Python values).
     """
     yaml_path = Path(yaml_path)
-    with open(yaml_path, encoding="utf-8") as f:
-        spec = yaml.safe_load(f)
+    spec = load_yaml_file(yaml_path)
 
     builder = ModelBuilder(spec, seed=seed)
     result = builder.build()

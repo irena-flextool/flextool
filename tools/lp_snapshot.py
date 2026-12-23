@@ -347,11 +347,11 @@ def _bound_tag(layer3: dict) -> str | None:
 def _collect_autoscale_plan(work: Path) -> list[dict]:
     """Every solve's Layer 3 decision and scaling-guard verdict, read from
     ``work/solve_data/autoscale_<solve>.yaml``, sorted by solve name."""
-    import yaml
+    from flextool._yaml_file import load_yaml_file
 
     out: list[dict] = []
     for path in sorted((work / "solve_data").glob("autoscale_*.yaml")):
-        tree = yaml.safe_load(path.read_text()) or {}
+        tree = load_yaml_file(path) or {}
         layer3 = tree.get("layer3") or {}
         guard = tree.get("guard") or {}
         out.append({

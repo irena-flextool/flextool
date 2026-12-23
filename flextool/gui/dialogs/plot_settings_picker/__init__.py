@@ -45,6 +45,7 @@ from tkinter import ttk
 import yaml
 
 # The logger first: it was created before every class of the picker.
+from flextool._yaml_file import parse_yaml
 from flextool.gui.dialogs.plot_settings_picker._helpers import (
     _CATEGORY_SECTIONS,
     _ENTITY_CLASSES,
@@ -380,7 +381,7 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         """``(the settings mapping, None)``, or ``({}, why it is not one)``;
         an empty file is an empty mapping."""
         try:
-            parsed = yaml.safe_load(text)
+            parsed = parse_yaml(text)
         except yaml.YAMLError as exc:
             reason = f"it is not valid YAML: {exc}"
         else:

@@ -12,8 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from flextool._yaml_file import load_yaml_file
 from flextool.export_to_tabular.db_reader import DatabaseContents
 
 
@@ -56,8 +55,7 @@ class SheetSpec:
 def load_settings() -> dict:
     """Load export_settings.yaml from the same directory as this module."""
     settings_path = Path(__file__).parent / "export_settings.yaml"
-    with open(settings_path, encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return load_yaml_file(settings_path)
 
 
 def _ladder_kind(entity_class: str, param_name: str) -> str | None:

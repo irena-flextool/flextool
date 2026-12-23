@@ -24,6 +24,7 @@ import yaml
 
 from flextool import project_paths
 from flextool._atomic_write import retry_sharing, write_text_atomic
+from flextool._yaml_file import parse_yaml
 from flextool.scenario_key import path_keyed_numbers, path_keyed_sources
 from flextool.gui.data_models import (
     DEFAULT_FONT_SIZE_PT,
@@ -152,7 +153,7 @@ def _load_mapping(path: Path, on_unreadable: OnUnreadable | None) -> dict | None
         return None
     _NOT_SAVED.discard(path)
     try:
-        data = yaml.safe_load(raw.decode("utf-8"))
+        data = parse_yaml(raw.decode("utf-8"))
         reason = "" if isinstance(data, dict) else "it does not hold a mapping of settings"
     except UnicodeDecodeError as exc:
         reason = f"it is not UTF-8 text ({exc.reason})"

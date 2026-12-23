@@ -10,8 +10,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-
+from flextool._yaml_file import load_yaml_file
 from flextool.process_outputs._output_meta import (
     OUTPUT_DESCRIPTION,
     OUTPUT_DIMS,
@@ -52,7 +51,7 @@ def stems() -> list[str]:
 
 def csv_names(settings: Path = DEFAULT_SETTINGS) -> dict[str, str]:
     """CSV file stem of each table under the default output settings (the ``rename`` display names)."""
-    data = yaml.safe_load(settings.read_text(encoding="utf-8")) or {}
+    data = load_yaml_file(settings) or {}
     out: dict[str, str] = {}
     for key, entry in (data.get("rename") or {}).items():
         out[str(key)] = str(entry[0]) if isinstance(entry, list) and entry else str(entry)

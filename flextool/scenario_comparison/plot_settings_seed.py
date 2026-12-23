@@ -41,6 +41,9 @@ from pathlib import Path
 
 import yaml
 
+from flextool._atomic_write import write_text_atomic
+from flextool._yaml_file import load_yaml_file
+
 # Entity classes managed in the ``entities`` section (the group class is split
 # into nodeGroup/flowGroup by membership upstream).  Legacy ``group`` is NOT
 # listed — old projects keep an inert ``entities.group`` section, never
@@ -71,9 +74,8 @@ def _load_mapping(path: Path) -> dict:
 
     Raises :class:`ValueError` on a parse error or a non-mapping top level.
     """
-    text = path.read_text(encoding="utf-8")
     try:
-        parsed = yaml.safe_load(text)
+        parsed = load_yaml_file(path)
     except yaml.YAMLError as exc:  # pragma: no cover - corrupt file
         raise ValueError(f"Cannot parse {path}: {exc}") from exc
     if parsed is None:
@@ -125,7 +127,7 @@ def seed_colors_into_plot_settings(
     ``entities.*`` is pruned — never ``categories.*`` (schema-fixed) nor
     ``scenarios``.  When *prune_entities* is ``None`` the call is add-only.
 
-    The file is loaded with :func:`yaml.safe_load`, modified, and re-dumped
+    The file is loaded with :func:`~flextool._yaml_file.load_yaml_file`, modified, and re-dumped
     with ``sort_keys=False`` so KEY ORDER (= stacking order) is preserved and
     ``"#RRGGBB"`` values round-trip as quoted strings.  ``categories.*``,
     ``scenarios``, and any unmanaged keys are preserved.
@@ -185,5 +187,6 @@ def seed_colors_into_plot_settings(
     if not modified:
         return False
 
-    path.write_text(dump_plot_settings(data), encoding="utf-8")
+    # Atomically: a new file, so the cached parse of the old one (load_yaml_file) is never taken for it.
+    write_text_atomic(path, dump_plot_settings(data))
     return True

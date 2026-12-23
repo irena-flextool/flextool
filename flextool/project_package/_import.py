@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
 from flextool.safe_names import typed_name_problem
 from flextool.project_package._common import (
     HELD_SUFFIX,
@@ -233,7 +234,7 @@ def _drop_outside_refs(project_dir: Path) -> list[str]:
     if not path.is_file():
         return []
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data = load_yaml_file(path)
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackageError(f"The project settings ({SETTINGS_FILE}) in the package cannot be read: {exc}") from exc
     if not isinstance(data, dict):

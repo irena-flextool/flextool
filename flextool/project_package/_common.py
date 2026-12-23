@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
 from flextool.safe_names import windows_component_problem as component_problem  # the one copy of the Windows rules
 
 
@@ -340,9 +341,8 @@ def _load_settings(project_dir: Path) -> dict:
     if not path.is_file():
         return {}
     try:
-        with open(path, encoding="utf-8") as handle:
-            data = yaml.safe_load(handle)
-    except (OSError, yaml.YAMLError) as exc:
+        data = load_yaml_file(path)
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
         raise PackageError(f"Unable to read {path}: {exc}") from exc
     if not isinstance(data, dict):
         return {}

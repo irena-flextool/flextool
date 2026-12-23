@@ -48,8 +48,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from flextool._yaml_file import load_yaml_file
 from flextool.update_flextool.db_migration import migrate_repository_database
 from flextool.update_flextool.export_database import export_database
 from flextool.update_flextool.fixture_schema import report_drift
@@ -80,8 +79,7 @@ def _load_recipes() -> dict[str, dict[str, Any]]:
     """
     if not RECIPES_FILE.is_file():
         raise RuntimeError(f"Recipes file missing: {RECIPES_FILE}")
-    with open(RECIPES_FILE, encoding="utf-8") as f:
-        return yaml.safe_load(f) or {}
+    return load_yaml_file(RECIPES_FILE) or {}
 
 
 def _filter_db(
