@@ -86,7 +86,7 @@ The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the projec
 | Refresh | Rescan `input_sources/` on disk. |
 | Properties… (right-click) | The file's location, size, when it was created (where the system records it) and last modified, its format, FlexTool data version and [extensions](#database-extensions), whether it is frozen, and how many scenarios it has. |
 
-The **checkbox** column decides whether the source's scenarios appear in **Available scenarios**. The **#** column is the source's persistent number — it is assigned the first time the source is seen and stored in `settings.yaml` (`input_source_numbers`). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that **Delete** only removes the reference.
+The **checkbox** column decides whether the source's scenarios appear in **Available scenarios**; with no source ticked the list is empty. A source you add arrives ticked, with all its scenarios checked. The **#** column is the source's persistent number — it is assigned the first time the source is seen and stored in `settings.yaml` (`input_source_numbers`). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that **Delete** only removes the reference.
 
 Right-click a row for the same actions as the buttons. Column headers sort the list; the active sort direction is shown by a small arrow. While no project is open, the input-source and scenario lists are empty and say to choose or create a project; **Add** and **Refresh** wait for one.
 
@@ -166,11 +166,11 @@ The keys below work wherever the focus is in the main window, except while you t
 | A | Select all rows (and focus the list) |
 | Space | Check / uncheck the selected rows |
 | Alt-C | Same as Space |
-| F9 | Add checked scenarios to the execution list |
+| F9 | Add the checked scenarios to the execution list |
 | Click column header | Sort by that column |
 | Right-click | Check selected / Add selected to execution jobs |
 
-The **Add checked scenarios to the execution list** button queues every checked row. Scenarios already pending or running are skipped.
+The **Add N checked scenarios to the execution list** button queues every checked row; N is how many are checked, and with none it is disabled. The rows stay checked, so after a change to the input the same press runs the same set again. A scenario already waiting is not queued twice. One already running is left alone, unless its input source was opened in the database editor from FlexTool after it started: then FlexTool asks whether to **Restart all checked scenarios** (the running ones are stopped and run again), **Add only the ones not yet running**, or **Cancel**. A change made with another program does not trigger the question.
 
 ## Executed scenarios `[X]`
 

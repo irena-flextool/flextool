@@ -22,7 +22,7 @@ from pathlib import Path
 from tkinter import filedialog, ttk
 
 from flextool import project_package as pp
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
@@ -32,7 +32,6 @@ logger = logging.getLogger(__name__)
 WARNING_FG = "#e0a800"
 GREY_FG = "#808080"
 ERROR_FG = "#d03030"
-_CHECKED, _UNCHECKED = "■", "□"
 _POLL_MS = 100
 
 
@@ -196,12 +195,11 @@ class ExportDialog(tk.Toplevel):
                 note, tags = "input changed after the run", ("stale",)
             else:
                 note, tags = "", ()
-            self.tree.insert("", "end", iid=run.name, values=(_UNCHECKED, run.name, format_size(run.bytes), note),
+            self.tree.insert("", "end", iid=run.name, values=(CHECK_OFF, run.name, format_size(run.bytes), note),
                              tags=tags)
         if not self._runs:
             ttk.Label(runs, text="This project has no results.", foreground=GREY_FG).pack(anchor="w")
-        self.checks = CheckTreeController(self.tree, checked_glyph=_CHECKED, unchecked_glyph=_UNCHECKED,
-                                          on_toggle=lambda _iids: self._update_total())
+        self.checks = CheckTreeController(self.tree, on_toggle=lambda _iids: self._update_total())
 
         self.total_label = ttk.Label(self, text="")
         self.total_label.pack(anchor="w", **pad)

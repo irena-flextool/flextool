@@ -13,8 +13,8 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app, open_folder
 from flextool.sqlite_url import sqlite_url_string
+from flextool.gui.check_tree import CHECK_ON
 from flextool.gui.main_window._helpers import (
-    CHECK_ON,
     _GEN_EXISTS,
     _GEN_FAILED,
     _GEN_PENDING,

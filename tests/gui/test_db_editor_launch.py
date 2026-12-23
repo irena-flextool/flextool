@@ -138,3 +138,30 @@ def test_manager_warns_when_toolbox_not_importable(
     assert popen_calls == []
     assert "spinetoolbox" in caplog.text and sys.executable in caplog.text
     assert not mgr.is_editor_running(Path("x.sqlite"))
+
+
+def test_opened_since_follows_the_editor_sessions(toolbox_stub_no_path, popen_calls, tmp_path) -> None:
+    """A database counts as opened since a time when an editor session of it was open at any moment from then on:
+    opened later, still open, or closed later.  Times by hand around 10:00."""
+    from datetime import datetime
+
+    def at(hour: int, minute: int) -> datetime:
+        return datetime(2026, 12, 23, hour, minute)
+
+    mgr = DbEditorManager()
+    before, after, open_, launched = (tmp_path / f"{n}.sqlite" for n in ("before", "after", "open", "launched"))
+    mgr.close_session(mgr.record_open(before, at(9, 50)), at(9, 55))
+    mgr.close_session(mgr.record_open(after, at(10, 1)), at(10, 2))
+    mgr.record_open(open_, at(9, 50))
+    proc = mgr.open_database("sqlite:///launched.sqlite", launched)
+    try:
+        paths = [before, after, open_, launched]
+        assert mgr.opened_since(at(10, 0), paths) == [after, open_, launched]
+        assert mgr.opened_since(at(10, 3), paths[:3]) == [open_]
+        # The launched editor ends: FlexTool sees it closed now, so it was open after 10:00 but not after now.
+        popen_calls[0].returncode = 0
+        assert mgr.opened_since(at(10, 0), [launched]) == [launched]
+        assert not mgr.is_editor_running(launched)
+        assert mgr.opened_since(datetime.now().replace(year=2100), [launched]) == []
+    finally:
+        mgr.read_launch_output(proc)

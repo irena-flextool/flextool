@@ -18,7 +18,7 @@ from flextool._resources import package_data_path
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import load_global_settings
 from flextool.gui.assistant.entry import AssistantEntry
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
 from flextool.gui.data_models import DEFAULT_FONT_SIZE_PT, GlobalSettings, ProjectSettings, ScenarioInfo
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
@@ -27,8 +27,7 @@ from flextool.gui.execution_window import ExecutionWindow
 from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
+    AVAILABLE_HINT,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
     _SOLVER_DEFAULT,
@@ -43,7 +42,7 @@ from flextool.gui.main_window._source_tree import SourceTreeMixin
 from flextool.gui.main_window._source_actions import SourceActionsMixin, upgrade_one
 from flextool.gui.main_window._conversion import ConversionMixin
 from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
-from flextool.gui.main_window._execution import ExecutionMixin
+from flextool.gui.main_window._execution import ExecutionMixin, run_button_text
 from flextool.gui.main_window._outputs import OutputsMixin
 
 if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib and pandas, Calibrate the engine
@@ -450,8 +449,6 @@ class MainWindow(
         self._input_sources_check_ctrl = CheckTreeController(
             self.input_sources_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_input_sources_toggled,
             can_check=lambda iid: not _is_ghost_iid(iid),
         )
@@ -845,6 +842,8 @@ class MainWindow(
         self.available_tree.column("source_num", width=cw * 3, minwidth=cw * 3, stretch=False)
         self.available_tree.column("scenario_name", width=cw * 25, minwidth=cw * 12, stretch=True)
         self.available_tree.grid(row=0, column=0, sticky="nsew")
+        # Over the empty list while the project has input sources and none is ticked (_update_available_scenarios).
+        self.available_hint = ttk.Label(avail_frame, text=AVAILABLE_HINT)
 
         avail_scroll = ttk.Scrollbar(avail_frame, orient="vertical", command=self.available_tree.yview)
         avail_scroll.grid(row=0, column=1, sticky="ns")
@@ -853,8 +852,6 @@ class MainWindow(
         self._available_check_ctrl = CheckTreeController(
             self.available_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_available_toggled,
         )
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)
@@ -927,8 +924,6 @@ class MainWindow(
         self._executed_check_ctrl = CheckTreeController(
             self.executed_tree,
             check_column="check",
-            checked_glyph=CHECK_ON,
-            unchecked_glyph=CHECK_OFF,
             on_toggle=self._on_executed_toggled,
             can_check=self._executed_row_checkable,
         )
@@ -958,7 +953,7 @@ class MainWindow(
         self.check_btn.grid(row=0, column=1, padx=(0, 10))
 
         self.add_to_execution_btn = ttk.Button(
-            bottom_left, text="Add checked scenarios to\nthe execution list [F9]",
+            bottom_left, text=run_button_text(0),
             command=self._on_add_to_execution,
         )
         self.add_to_execution_btn.grid(row=0, column=2, padx=(0, 10))

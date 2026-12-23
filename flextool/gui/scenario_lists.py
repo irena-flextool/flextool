@@ -10,6 +10,7 @@ from tkinter import ttk
 
 from flextool import project_paths
 from flextool import run_record
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import TIMESTAMP_FORMAT, ExecutedScenarioInfo, ProjectSettings, ScenarioInfo
 from flextool.safe_names import require_strictly_inside, result_workbook_name
 from flextool.scenario_key import (
@@ -27,11 +28,6 @@ from flextool.scenario_key import (
 
 logger = logging.getLogger(__name__)
 
-# Unicode checkbox characters (mirrors main_window constants)
-# Using geometric shapes (U+25A1 / U+25A3) which render noticeably larger
-# than ballot box characters at the same font size.
-CHECK_ON = "\u25a0"   # ■
-CHECK_OFF = "\u25a1"  # □
 
 
 def row_checkable(info: ExecutedScenarioInfo) -> bool:
@@ -136,7 +132,7 @@ STATE_TAGS = {
 
 
 def row_check_glyph(info: ExecutedScenarioInfo, checked: bool) -> str:
-    """The check-column text of a row: ■ / □ when it is checkable, else the glyph of its latest run's state."""
+    """The check-column text of a row: ``CHECK_ON`` / ``CHECK_OFF`` when it is checkable, else the glyph of its latest run's state."""
     if info.checkable:
         return CHECK_ON if checked else CHECK_OFF
     return STATE_GLYPHS.get(info.run_state or "", "\u2717")

@@ -12,15 +12,10 @@ logger = logging.getLogger(__name__)
 _SOLVER_DEFAULT = "default"
 
 
-# Unicode checkbox characters for Treeview checkbox simulation.
-# Checked = filled square U+25A0, unchecked = empty square U+25A1. Solid-vs-empty
-# is the highest-contrast pair and both render large; the previous checked glyph
-# U+25A3 differed from U+25A1 only by a small inner mark, so it read as "small /
-# hard to tell if checked", most acutely on Windows.
-CHECK_ON = "\u25a0"   # ■
-CHECK_OFF = "\u25a1"  # □
 STATUS_OK = "\u2713"      # ✓
 STATUS_ERR = "\u2717"     # ✗
+# Over the empty Available scenarios list while no input source is ticked.
+AVAILABLE_HINT = "Tick an input source to list its scenarios"
 # The tooltip of a red row whose database has a message in the message list.
 ERROR_ROW_TIP = "FlexTool cannot use this file. Double-click for what to do."
 STATUS_EMPTY = "\u25cb"   # (no scenarios; Geometric Shapes circle — was U+2300 diameter sign)

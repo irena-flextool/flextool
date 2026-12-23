@@ -19,9 +19,8 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.sqlite_url import sqlite_url_string
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
     STATUS_EDITING,
     STATUS_EMPTY,
     STATUS_ERR,
@@ -215,8 +214,9 @@ class SourceActionsMixin:
                 if src_num in new_source_numbers:
                     self.available_tree.set(item, "check", CHECK_ON)
 
-        # 5. Persist the updated check states
+        # 5. Persist the updated check states; the run button counts them
         self._save_checked_available_scenarios()
+        self._update_add_to_execution_style()
 
     def _on_refresh_sources(self) -> None:
         """Refresh input sources by re-scanning the directory."""

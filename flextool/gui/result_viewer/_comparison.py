@@ -11,6 +11,7 @@ from pathlib import Path
 import pandas as pd
 
 from flextool import project_paths
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
@@ -193,16 +194,12 @@ class ComparisonMixin:
     # Comparison scenarios tree (viewer-mode check state)
     # ------------------------------------------------------------------
 
-    # Unicode check glyphs — matches the main window's input/executed trees.
-    _COMP_CHECK_ON = "\u25a0"   # ■
-    _COMP_CHECK_OFF = "\u25a1"  # □
-
     def _get_comparison_scenarios(self) -> list[str]:
         """Return list of checked scenario names for comparison."""
         result: list[str] = []
         for iid in self._comp_tree.get_children():
             values = self._comp_tree.item(iid, "values")
-            if values and values[0] == self._COMP_CHECK_ON:
+            if values and values[0] == CHECK_ON:
                 result.append(values[1])
         return result
 
@@ -242,7 +239,7 @@ class ComparisonMixin:
                     pass
 
         for name in scenarios:
-            glyph = self._COMP_CHECK_ON if name in checked_set else self._COMP_CHECK_OFF
+            glyph = CHECK_ON if name in checked_set else CHECK_OFF
             self._comp_tree.insert(
                 "", "end", iid=name, values=(glyph, name),
             )

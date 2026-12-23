@@ -99,6 +99,17 @@ a parameter of your own uses stays).
     that has ended on this computer says so, never "may still be running elsewhere".
   - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
     keeps its red colour while it is selected.
+- Check marks and queueing:
+  - Every list and dialog draws a checked row as a tick in a box (☑) and an unchecked one as an empty box (☐).
+    Before, a filled and a hollow square were hard to tell apart, worst at small sizes on the dark theme.
+  - The run button counts the checked scenarios: "Add 90 checked scenarios to the execution list [F9]", updated as
+    checks change, so the scenarios of a newly added source (which arrive checked) are visible before F9.  Before, the
+    button showed no count and stayed greyed after adding a source until the next click.
+  - F9 with scenarios that are already waiting or running adds only the others, without a note.  When the input
+    source of a running one was opened in the database editor from FlexTool after it started, FlexTool asks whether to
+    restart all checked scenarios, add only the ones not yet running, or cancel.
+  - With no input source ticked, Available scenarios is empty and says "Tick an input source to list its
+    scenarios".  Before, it listed the scenarios of every source, so unticking the only source seemed to do nothing.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

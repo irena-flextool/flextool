@@ -13,12 +13,13 @@ from flextool.assistant import _files
 from flextool.assistant.context import ViewerState
 from flextool.assistant.runtime_context import RuntimeContextWriter, runtime_path
 from flextool.gui.assistant.gui_state import ContextPublisher, context_snapshot, snapshot_from_main
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.data_models import ExecutedScenarioInfo, ScenarioInfo
 from tests.gui.assistant.tk_helpers import pump
 
 pytestmark = pytest.mark.gui
 
-ON, OFF = "■", "□"
+ON, OFF = CHECK_ON, CHECK_OFF
 FAILED = {"state": "failed", "error": {"message": "the solver found no solution"},
           "outputs": {"parquet_state": "previous_run"}}
 SUCCEEDED = {"state": "succeeded", "outputs": {"parquet_state": "written"}}

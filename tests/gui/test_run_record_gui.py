@@ -688,8 +688,7 @@ def test_the_executed_list_unchecks_and_refuses_rows_whose_run_did_not_succeed(p
     # The name and timestamp columns are untouched (sorting and lookups use them).
     assert tree.set(rows["bad"], "timestamp") == "05.11.26 14:02"
     # Neither a click nor the space bar checks such a row.
-    ctrl = CheckTreeController(tree, check_column="check", checked_glyph=mw.CHECK_ON,
-                               unchecked_glyph=mw.CHECK_OFF, can_check=host._executed_row_checkable)
+    ctrl = CheckTreeController(tree, check_column="check", can_check=host._executed_row_checkable)
     tree.selection_set([rows["bad"], rows["old"]])
     ctrl.toggle_selected()
     assert tree.set(rows["bad"], "check") == "✗" and tree.set(rows["old"], "check") == mw.CHECK_ON

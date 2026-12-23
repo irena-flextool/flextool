@@ -5,6 +5,7 @@ A mixin of :class:`flextool.gui.main_window.MainWindow`.
 from __future__ import annotations
 
 import sys
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,23 +19,24 @@ from flextool.gui.execution_window import ExecutionWindow
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.sqlite_url import sqlite_url_string
-from flextool.gui.main_window._helpers import CHECK_ON, STATUS_EDITING, _DOCS_MIGRATION, logger
+from flextool.gui.check_tree import CHECK_ON
+from flextool.gui.main_window._helpers import STATUS_EDITING, _DOCS_MIGRATION, logger
+
+
+def run_button_text(checked: int) -> str:
+    """The label of the run button with *checked* scenarios checked."""
+    if checked == 0:
+        return "Add checked scenarios to\nthe execution list [F9]"
+    noun = "scenario" if checked == 1 else "scenarios"
+    return f"Add {checked} checked {noun} to\nthe execution list [F9]"
 
 
 class ExecutionMixin:
     """The main window's execution queue and jobs."""
 
     def _update_add_to_execution_style(self) -> None:
-        """Update the Add-to-execution button state + style.
-
-        Two states, driven by checked rows in ``available_tree``:
-
-        - 0 checked scenarios → button is disabled, plain style.
-        - ≥1 checked scenarios → button is enabled, Accent style.
-
-        The label is static ("Add checked scenarios to the execution
-        list [F9]") in both states.
-        """
+        """Update the Add-to-execution button: its label counts the checked rows of ``available_tree``
+        (:func:`run_button_text`); with none it is disabled and plain, else enabled and Accent."""
         # Collect checked rows: each row is (source_number, scenario_name).
         checked_pairs: list[tuple[int, str]] = []
         for item in self.available_tree.get_children():
@@ -48,20 +50,13 @@ class ExecutionMixin:
                 continue
             checked_pairs.append((src_num, values[2]))
 
+        text = run_button_text(len(checked_pairs))
         if not checked_pairs:
-            self.add_to_execution_btn.configure(
-                state="disabled",
-                style="TButton",
-                text="Add checked scenarios to\nthe execution list [F9]",
-            )
+            self.add_to_execution_btn.configure(state="disabled", style="TButton", text=text)
             self.calibrate_btn.configure(state="disabled")
             return
 
-        self.add_to_execution_btn.configure(
-            state="normal",
-            style="Accent.TButton",
-            text="Add checked scenarios to\nthe execution list [F9]",
-        )
+        self.add_to_execution_btn.configure(state="normal", style="Accent.TButton", text=text)
         self.calibrate_btn.configure(state="normal")
 
     def _update_execution_menu_style(self) -> None:
@@ -182,36 +177,7 @@ class ExecutionMixin:
             if not checked:
                 return
 
-        # Filter out scenarios already in the execution queue (pending or running)
-        self._ensure_execution_mgr()
-        assert self.execution_mgr is not None
-
-        # By (source number, scenario): same-named scenarios of two sources are two runs (two result folders).
-        already_queued: set[tuple[int, str]] = {
-            (job.source_number, job.scenario_name)
-            for job in self.execution_mgr.get_jobs()
-            if job.job_type == JobType.SCENARIO and job.status in (JobStatus.PENDING, JobStatus.RUNNING)
-        }
-
-        duplicates = [s for s in checked if (s.source_number, s.name) in already_queued]
-        new_scenarios = [s for s in checked if (s.source_number, s.name) not in already_queued]
-
-        if duplicates and not new_scenarios:
-            message_box.tell(
-                self, "These scenarios are already running",
-                "All selected scenarios are already waiting or running, so none were added:",
-                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
-            )
-            return
-
-        if duplicates:
-            message_box.tell(
-                self, "Some scenarios were skipped",
-                "These are already waiting or running:",
-                message_box.name_list([f"{s.name} ({s.source_name})" for s in duplicates]),
-                "The others were added.",
-            )
-
+        new_scenarios = self._scenarios_to_queue(checked)
         if not new_scenarios:
             return
 
@@ -235,6 +201,56 @@ class ExecutionMixin:
         # Handle xlsx scenarios through pre-conversion
         if xlsx_scenarios:
             self._start_xlsx_preconversion(xlsx_scenarios)
+
+    def _scenarios_to_queue(self, checked: list[ScenarioInfo]) -> list[ScenarioInfo]:
+        """The scenarios of *checked* to queue, by (source number, scenario): same-named scenarios of two sources
+        are two runs.
+
+        A scenario already waiting stays in its place (it reads its input when it starts).  One already running is
+        left alone, unless its input source was opened in the database editor since the earliest of those runs
+        started: then the user chooses to restart all of *checked* (the running ones are stopped and queued
+        again), to add only the others, or to cancel (nothing).
+        """
+        self._ensure_execution_mgr()
+        assert self.execution_mgr is not None
+        live = {
+            (job.source_number, job.scenario_name): job
+            for job in self.execution_mgr.get_jobs()
+            if job.job_type == JobType.SCENARIO and job.status in (JobStatus.PENDING, JobStatus.RUNNING)
+        }
+        new_scenarios = [s for s in checked if (s.source_number, s.name) not in live]
+        running = [job for s in checked
+                   if (job := live.get((s.source_number, s.name))) is not None and job.status is JobStatus.RUNNING]
+        skipped = [s.name for s in checked if (s.source_number, s.name) in live]
+        if skipped:
+            logger.info("Already waiting or running, not added again: %s", skipped)
+        if not running:
+            return new_scenarios
+        since = min(job.start_time or datetime.now() for job in running)
+        opened = set(self.db_editor_mgr.opened_since(since, [job.source_path for job in running if job.source_path]))
+        edited = [job for job in running if job.source_path in opened]
+        if not edited:
+            return new_scenarios
+        answer = message_box.ask(
+            self, "Restart the running scenarios?",
+            "These checked scenarios are running, and their input source was opened in the database editor from "
+            "FlexTool after they started:",
+            message_box.name_list([f"{job.scenario_name} ({job.source_name})" for job in edited]),
+            "A run reads its input when it starts, so these runs may not include what was changed there.  "
+            "FlexTool does not see changes made with other programs.",
+            buttons=(("Restart all checked scenarios", "restart"), ("Add only the ones not yet running", "add"),
+                     ("Cancel", None)),
+            default="add",
+        )
+        if answer is None:
+            return []
+        if answer == "add":
+            return new_scenarios
+        for job in running:
+            self.execution_mgr.kill_job(job.job_id)
+        restarted = {(job.source_number, job.scenario_name) for job in running}
+        logger.info("Restarting: %s", sorted(name for _number, name in restarted))
+        return [s for s in checked if (s.source_number, s.name) not in live or (s.source_number, s.name) in restarted]
 
     def _sqlite_sources_not_current(self, scenarios: list[ScenarioInfo]) -> dict[Path, str]:
         """The sqlite input sources (their files) of *scenarios* that are not current, each with the reason

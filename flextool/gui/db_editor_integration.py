@@ -7,13 +7,35 @@ import os
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from flextool._child_python import child_env
 from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class EditorSession:
+    """One time a database was open in the database editor.
+
+    *process* is the editor FlexTool launched; ``None`` for a session FlexTool learnt of another way (it stays open
+    until :meth:`DbEditorManager.close_session` ends it).  *closed_at* is when FlexTool saw it end (at or after the
+    real end, as the process is polled), ``None`` while it is open.
+    """
+
+    path: Path
+    opened_at: datetime
+    process: subprocess.Popen | None = None
+    closed_at: datetime | None = None
+
+    def open_at_or_after(self, when: datetime) -> bool:
+        """Whether the session was open at any time at or after *when*: opened then or later, or not closed
+        before it."""
+        return self.opened_at >= when or self.closed_at is None or self.closed_at >= when
 
 
 class DbEditorManager:
@@ -23,6 +45,9 @@ class DbEditorManager:
     - Warn when a user tries to execute scenarios whose source database
       is still open in an editor.
     - Open additional databases by launching new editor instances.
+    - Tell whether a database was open in an editor since a time
+      (:meth:`opened_since`), so a scenario still running from before
+      an edit can be restarted.
 
     The editor is started with the interpreter running FlexTool
     (``<sys.executable> -m spinetoolbox.spine_db_editor.main <url>...``,
@@ -35,9 +60,10 @@ class DbEditorManager:
     """
 
     def __init__(self) -> None:
-        # The database file (as the caller resolved it) -> its editor processes (a file can be opened several times).
-        # Keyed by path: an internal and an external source, or two projects' results.sqlite, may share a name.
-        self._processes: dict[Path, list[subprocess.Popen]] = {}
+        # The database file (as the caller resolved it) -> its editor sessions, open and ended, of this FlexTool
+        # process (a file can be opened several times).  Keyed by path: an internal and an external source, or two
+        # projects' results.sqlite, may share a name.
+        self._sessions: dict[Path, list[EditorSession]] = {}
         # Captured stdout/stderr per launched process, so an immediate crash
         # (e.g. an incomplete Spine Toolbox install) can be shown in the GUI
         # instead of only printing a traceback to the launching terminal.
@@ -107,9 +133,21 @@ class DbEditorManager:
 
         if log_path is not None:
             self._launch_logs[proc] = log_path
-        self._processes.setdefault(db_path, []).append(proc)
+        self.record_open(db_path, datetime.now(), proc)
         self._reap_dead(db_path)
         return proc
+
+    def record_open(self, db_path: Path, when: datetime, process: subprocess.Popen | None = None) -> EditorSession:
+        """Record that *db_path* is open in the database editor from *when* (its *process*, when FlexTool has
+        it); returns the session."""
+        session = EditorSession(db_path, when, process)
+        self._sessions.setdefault(db_path, []).append(session)
+        return session
+
+    def close_session(self, session: EditorSession, when: datetime | None = None) -> None:
+        """End an open *session* at *when* (now by default)."""
+        if session.closed_at is None:
+            session.closed_at = when or datetime.now()
 
     def read_launch_output(self, proc: subprocess.Popen) -> str:
         """Return (and consume) the captured launch output for *proc*.
@@ -138,8 +176,18 @@ class DbEditorManager:
     def is_editor_running(self, db_path: Path) -> bool:
         """Return ``True`` if at least one editor process is alive for the database *db_path*."""
         self._reap_dead(db_path)
-        procs = self._processes.get(db_path, [])
-        return any(p.poll() is None for p in procs)
+        return any(s.process is not None and s.closed_at is None for s in self._sessions.get(db_path, []))
+
+    def opened_since(self, when: datetime, db_paths: Iterable[Path]) -> list[Path]:
+        """The databases of *db_paths* that were open in the database editor at any time at or after *when*
+        (opened then or later, or still open then), as far as FlexTool knows: an edit made with another program
+        or a script is not seen."""
+        found: list[Path] = []
+        for path in dict.fromkeys(db_paths):
+            self._reap_dead(path)
+            if any(s.open_at_or_after(when) for s in self._sessions.get(path, [])):
+                found.append(path)
+        return found
 
     def has_uncommitted_changes(self, db_path: Path) -> bool:
         """Heuristic check for potential uncommitted changes.
@@ -178,22 +226,19 @@ class DbEditorManager:
     # ── Internals ─────────────────────────────────────────────────
 
     def _reap_dead(self, db_path: Path) -> None:
-        """Remove finished processes from the tracking list.
+        """Close the sessions of *db_path* whose editor process has ended.
 
         A process that exited cleanly has its launch log discarded here; a
         non-zero exit keeps its log so :meth:`read_launch_output` can still
         surface the failure to the user.
         """
-        procs = self._processes.get(db_path)
-        if procs is None:
-            return
-        alive: list[subprocess.Popen] = []
-        for p in procs:
-            if p.poll() is None:
-                alive.append(p)
-            elif p.returncode == 0:
-                self._drop_log(p)
-        self._processes[db_path] = alive
+        for session in self._sessions.get(db_path, []):
+            proc = session.process
+            if session.closed_at is not None or proc is None or proc.poll() is None:
+                continue
+            self.close_session(session)
+            if proc.returncode == 0:
+                self._drop_log(proc)
 
     def _drop_log(self, proc: subprocess.Popen) -> None:
         """Discard the captured launch log for *proc*, if any."""

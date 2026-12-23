@@ -6,7 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from tkinter import ttk
 
-from flextool.gui.check_tree import CheckTreeController
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON, CheckTreeController
 from flextool.gui.config_parser import parse_plot_configs
 from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
@@ -184,17 +184,11 @@ class _PlotSection:
         self._config_check_ctrl = CheckTreeController(
             self._config_tree,
             check_column="check",
-            checked_glyph=self._CHECK_ON,
-            unchecked_glyph=self._CHECK_OFF,
         )
 
         self._populate_configs()
 
     # ── Public helpers ────────────────────────────────────────────
-
-    # Unicode checkbox characters (same as main window)
-    _CHECK_ON = "\u25a0"   # ■
-    _CHECK_OFF = "\u25a1"  # □
 
     def collect(self) -> PlotSettings:
         """Return a ``PlotSettings`` built from the current widget state."""
@@ -204,7 +198,7 @@ class _PlotSection:
         active: list[str] = []
         for item in self._config_tree.get_children():
             values = self._config_tree.item(item, "values")
-            if values and values[0] == self._CHECK_ON:
+            if values and values[0] == CHECK_ON:
                 active.append(values[1])
         dispatch = self._dispatch_var.get() if self._dispatch_var is not None else self._settings.dispatch_plots
         return PlotSettings(
@@ -236,9 +230,9 @@ class _PlotSection:
 
         for name in config_names:
             if is_same_file and saved_active:
-                check = self._CHECK_ON if name in saved_active else self._CHECK_OFF
+                check = CHECK_ON if name in saved_active else CHECK_OFF
             else:
-                check = self._CHECK_ON
+                check = CHECK_ON
             self._config_tree.insert("", "end", values=(check, name))
 
     def _on_change_config(self) -> None:

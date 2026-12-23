@@ -12,7 +12,7 @@ from datetime import datetime
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
-from flextool.gui.main_window._helpers import CHECK_ON
+from flextool.gui.check_tree import CHECK_ON
 
 
 #: Widget classes that type the keys they get (an editable combobox is a TCombobox that is not read-only).

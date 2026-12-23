@@ -15,12 +15,12 @@ from flextool.gui.data_models import ExecutedScenarioInfo
 from flextool.gui.scenario_lists import executed_row_state, row_check_glyph
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
+from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.main_window._helpers import (
-    CHECK_OFF,
-    CHECK_ON,
     STATUS_EDITING,
     UNREADABLE_RESCANS,
     UNREADABLE_RESCAN_MS,
+    _is_ghost_iid,
 )
 
 
@@ -228,16 +228,18 @@ class ScenarioListsMixin:
         for item in self.available_tree.get_children():
             self.available_tree.delete(item)
 
+        selected_sources = self._checked_source_keys() if self.input_source_mgr else []
+        has_sources = any(not _is_ghost_iid(item) for item in self.input_sources_tree.get_children())
+        if self.input_source_mgr and has_sources and not selected_sources:
+            self.available_hint.place(in_=self.available_tree, relx=0.5, rely=0.3, anchor="center")
+        else:
+            self.available_hint.place_forget()
         if not self.input_source_mgr:
             self._update_add_to_execution_style()
             return
 
-        selected_sources = self._checked_source_keys()
-        # If nothing is selected, show all scenarios
-        if not selected_sources:
-            scenarios = self.input_source_mgr.get_all_scenarios()
-        else:
-            scenarios = self.input_source_mgr.get_all_scenarios(selected_sources)
+        # No source ticked: no scenarios (get_all_scenarios of no keys would list every source's).
+        scenarios = self.input_source_mgr.get_all_scenarios(selected_sources) if selected_sources else []
 
         # Apply persistent ordering via AvailableScenarioManager
         if self.avail_scenario_mgr:

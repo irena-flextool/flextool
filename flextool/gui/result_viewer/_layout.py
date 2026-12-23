@@ -115,8 +115,6 @@ class LayoutMixin:
         self._comp_check_ctrl = CheckTreeController(
             self._comp_tree,
             check_column="check",
-            checked_glyph=self._COMP_CHECK_ON,
-            unchecked_glyph=self._COMP_CHECK_OFF,
             on_toggle=self._on_comp_tree_toggled,
         )
         from flextool.gui.tree_reorder import DragReorderController
