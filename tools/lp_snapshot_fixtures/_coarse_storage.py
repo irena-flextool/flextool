@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from ._common import _chain, _overlay, _pmap, _storage, _tmap
 from ._invest_reserve import _reserve
-from ._ramp_aggregation import _RAMP_COAL, _nested
+from ._ramp_aggregation import _RAMP_COAL, _nested, _patch_nested_fix_quantity
 
 # ---- coarse new_stepduration groups (c15b: Q1 #11, #12, #33, #36, #8) ----
 
@@ -262,6 +262,41 @@ def _patch_nested_fix_quantity_reference(data: dict) -> dict:
     data = _nested(data, "nested_fix_quantity_reference_base", "fix_quantity")
     return _overlay(data, name="nested_fix_quantity_reference", base="nested_fix_quantity_reference_base",
                     values=[["storage", "battery", "storage_solve_horizon_method", "use_reference_value"]])
+
+
+def _nested_unhanded(data: dict, name: str, values: list) -> dict:
+    """nested_fix_quantity with the battery bind_within_solve + fix_start (start 0.1 of 50 MWh) and horizon method
+    free, plus ``values``: the dispatch rolls start from fix_start, not from the storage solve's targets."""
+    data = _patch_nested_fix_quantity(data)
+    return _overlay(data, name=name, base="nested_fix_quantity", values=[
+        ["storage", "battery", "storage_binding_method", "bind_within_solve"],
+        ["storage", "battery", "storage_solve_horizon_method", "free"], *values])
+
+
+def _periods(*periods: str) -> dict:
+    return {"type": "array", "value_type": "str", "data": list(periods)}
+
+
+def _patch_nested_close_share(data: dict) -> dict:
+    """The storage solve realises p2030 + p2035 and hands only p2020 + p2025 to the dispatch, which realises p2020 +
+    p2025 in one roll of 288 h (the four 72-h periods): the roll is the instance's first and closing one, its
+    horizon ends at p2035 t0072 where no upper target lies, so the end is pinned at the fix_start share of the
+    capacity in service (storage_state_roll_close_share, = 0.1 x 50 MWh)."""
+    return _nested_unhanded(data, "nested_close_share", [
+        ["solve", "storage_fullYear_6h", "plans_to_lower_solve_periods", _periods("p2020", "p2025")],
+        ["solve", "storage_fullYear_6h", "realized_periods", _periods("p2030", "p2035")],
+        ["solve", "dispatch_fullYear_roll", "realized_periods", _periods("p2020", "p2025")],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_horizon", 288.0],
+        ["solve", "dispatch_fullYear_roll", "rolling_solve_jump", 288.0]])
+
+
+def _patch_nested_anchor_share(data: dict) -> dict:
+    """The storage solve hands p2025-p2035 but not p2020 (horizon 36 h, jump 24 h): the first dispatch roll's
+    horizon ends at p2020 t0036, inside a period without an upper target, so it is anchored at least at the
+    fix_start share of the capacity in service (storage_state_roll_anchor_share, >= 0.1 x 50 MWh)."""
+    return _nested_unhanded(data, "nested_anchor_share", [
+        ["solve", "storage_fullYear_6h", "plans_to_lower_solve_periods", _periods("p2025", "p2030", "p2035")],
+        ["solve", "storage_fullYear_6h", "realized_periods", _periods("p2020", "p2025", "p2030", "p2035")]])
 
 
 def _patch_storage_fix_start_end_blocks(data: dict) -> dict:

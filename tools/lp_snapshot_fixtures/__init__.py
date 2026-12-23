@@ -113,6 +113,8 @@ from ._coarse_storage import (
     _patch_coarse_uc,
     _patch_lp_mapex,
     _patch_lp_vu_alt,
+    _patch_nested_anchor_share,
+    _patch_nested_close_share,
     _patch_nested_fix_quantity_reference,
     _patch_nested_rolling_storage_uc,
     _patch_rolling_blocks_fix_start,
@@ -287,6 +289,8 @@ PATCHES: dict[str, Callable[[dict], dict]] = {
     "rp_stoch_first_period": _patch_rp_stoch_first_period,
     "rp_stoch_dispatch": _patch_rp_stoch_dispatch,
     "rolling_blocks_fix_start": _patch_rolling_blocks_fix_start,
+    "nested_close_share": _patch_nested_close_share,
+    "nested_anchor_share": _patch_nested_anchor_share,
     "stoch_rolling_realization_solve": _patch_stoch_rolling_realization_solve,
     "rsd_storage_reserve": _patch_rsd_storage_reserve,
     "nested_rolling_storage_uc": _patch_nested_rolling_storage_uc,
@@ -592,6 +596,8 @@ _PATCHED: tuple[tuple[str, str], ...] = (
     ("stoch_within_solve_storage", _F + "stochastics.json"),
     ("rp_stoch_dispatch", _F + "lh2_three_region_rp_invest.json"),
     ("rolling_blocks_fix_start", _T),
+    ("nested_close_share", _T),
+    ("nested_anchor_share", _T),
     ("stoch_rolling_realization_solve", _F + "stochastics.json"),
 )
 
