@@ -38,10 +38,6 @@ a parameter of your own uses stays).
   variable `FLEXTOOL_NATIVE_SCENARIO`.  `run_chain` was a wrapper that found the database and scenario from a work
   folder name; call `flextool.engine.run_chain_from_db(input_db_url, scenario_name, keep_solutions=True)` instead,
   which returns one `OrchestrationStep` per solve with the fields `ChainStep` had.
-- `--region` of `flextool-run` is removed.  It wrote one Benders region's inputs to `input_region_<group>/` and
-  stopped, but with rules of its own that differ from the regions the Benders solve builds (a unit that no region
-  group lists was kept in every region), so it did not show what a region solves.  The run log of a Benders solve
-  lists its regions, the master-hosted nodes and the connections and arcs in the master.
 - `flextool-update` and the window's *Update FlexTool* no longer discard your edits to FlexTool's files (`git
   restore .`): they put back only Spine Toolbox's own files in `.spinetoolbox/`, keep your project's items, and pull
   fast-forward only.  A local edit that conflicts with the update stops it with git's message.
@@ -214,6 +210,10 @@ a parameter of your own uses stays).
 - Benders decomposition: a CO2 cap, reserve requirement, flowGroup flow limit or commodity price ladder over members
   of several regions is an error before any solve (before, each region held the whole limit); a user constraint
   over several regions now holds, through the Benders master.
+- `--region` of `flextool-run` is removed.  It wrote one Benders region's inputs to `input_region_<group>/` and
+  stopped, but with rules of its own that differ from the regions the Benders solve builds (a unit that no region
+  group lists was kept in every region), so it did not show what a region solves.  The run log of a Benders solve
+  lists its regions, the master-hosted nodes and the connections and arcs in the master.
 - A storage's `invest_forced` (moved by the data version 89 upgrade, see above) now takes effect through
   `invest_min_period` / `invest_max_period`; before, it had no effect.
 - The results database names a two-way connection with its nodes in the input's order, so `flow_to_first_node_t`
