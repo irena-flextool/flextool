@@ -141,12 +141,14 @@ def test_the_db_editor_launch_output_is_read_as_utf8(tmp_path: Path):
 def test_the_db_editor_child_is_asked_for_utf8(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from flextool.gui import db_editor_integration
 
+    # An editor that crashed at launch (exit 1): the window reads the launch output only of such a child, and the
+    # manager discards a cleanly ended child's output (were it read, the test would race that discard).
     script = tmp_path / "editor.sh"
-    script.write_text('#!/bin/sh\necho "$PYTHONIOENCODING"\n', encoding="utf-8")
+    script.write_text('#!/bin/sh\necho "$PYTHONIOENCODING"\nexit 1\n', encoding="utf-8")
     script.chmod(0o755)
     monkeypatch.setattr(db_editor_integration, "spine_toolbox_available", lambda: True)
     monkeypatch.setattr(db_editor_integration, "spine_db_editor_argv", lambda _url: [str(script)])
     mgr = db_editor_integration.DbEditorManager()
     proc = mgr.open_database("sqlite:///x.sqlite", tmp_path / "x.sqlite")
-    proc.wait(timeout=30)
+    assert proc.wait(timeout=30) == 1
     assert mgr.read_launch_output(proc).strip() == "utf-8"
