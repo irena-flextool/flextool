@@ -326,8 +326,9 @@ class InputSourceInfo:
     name: str
     file_type: str  # "xlsx" or "sqlite"
     number: int
-    # "ok", "error", "empty", "editing", "retired", or "frozen_old" (a frozen
+    # "ok", "error", "empty", "editing", "retired", "frozen_old" (a frozen
     # sqlite older than this FlexTool that the user did not migrate: not runnable)
+    # or "newer" (a sqlite newer than this FlexTool: its scenarios are listed, not runnable)
     status: str
     scenarios: list[str] = field(default_factory=list)
     # Set when the source lives outside the project; stored as POSIX path
@@ -347,6 +348,8 @@ class InputSourceInfo:
     # The FlexTool data version a workbook (xlsx, ods) records, None for a database or a workbook without one;
     # the row shows it when it is not this FlexTool's (``version_mark``).
     data_version: int | None = None
+    # The FlexTool data version of a database newer than this FlexTool (status "newer"), else None.
+    newer_version: int | None = None
 
     @property
     def key(self) -> str:

@@ -20,6 +20,7 @@ from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.sqlite_url import sqlite_url_string
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
+from flextool.gui.data_models import InputSourceInfo
 from flextool.gui.main_window._helpers import (
     STATUS_EDITING,
     STATUS_EMPTY,
@@ -138,6 +139,19 @@ def upgrade_one(
                          notices, undecided, undecided_nodes, undecided_lifetime, kept[0] if kept else None)
 
 
+def status_glyph(source: InputSourceInfo) -> str:
+    """The status column of a live input-source row, as its latest refresh found it."""
+    if source.status == "ok":
+        return STATUS_FROZEN if source.frozen_label is not None else STATUS_OK
+    if source.status == "frozen_old":
+        return STATUS_FROZEN_OLD
+    if source.status == "editing":
+        return STATUS_EDITING
+    if source.status == "empty":
+        return STATUS_EMPTY
+    return STATUS_ERR
+
+
 class SourceActionsMixin:
     """The main window's input-source actions."""
 
@@ -211,7 +225,7 @@ class SourceActionsMixin:
                     src_num = int(values[1])  # source_number column
                 except (ValueError, IndexError):
                     continue
-                if src_num in new_source_numbers:
+                if src_num in new_source_numbers and self._available_row_checkable(item):
                     self.available_tree.set(item, "check", CHECK_ON)
 
         # 5. Persist the updated check states; the run button counts them
@@ -417,11 +431,12 @@ class SourceActionsMixin:
 
     def _warn_newer_databases(self) -> None:
         """One warning box for the input databases newer than this FlexTool that were not warned about this session
-        (the latest migration plan found them; they are left as they are)."""
+        (the latest migration plan found them; they are left as they are).  The window keeps what it warned about,
+        so a project switch does not warn again."""
         from flextool.update_flextool.data_version import newer_version_message
         from flextool.gui.dialogs import message_box
 
-        newer = self.input_source_mgr.newer_to_warn()
+        newer = self.input_source_mgr.newer_to_warn(self._newer_warned)
         if not newer:
             return
         title = ("This database is newer than this FlexTool" if len(newer) == 1
@@ -492,16 +507,10 @@ class SourceActionsMixin:
                 )
                 continue
 
-            if source.status == "ok":
-                status_char = STATUS_FROZEN if source.frozen_label is not None else STATUS_OK
-            elif source.status == "frozen_old":
-                status_char = STATUS_FROZEN_OLD
-            elif source.status == "editing":
+            if source.status == "ok" and self._open_in_database_editor(source):
                 status_char = STATUS_EDITING
-            elif source.status == "empty":
-                status_char = STATUS_EMPTY
             else:
-                status_char = STATUS_ERR
+                status_char = status_glyph(source)
 
             # Restore checkbox: if we have saved state, only check those in saved list;
             # otherwise default to CHECK_ON (first load / no saved state)
@@ -510,7 +519,7 @@ class SourceActionsMixin:
             else:
                 check_char = CHECK_ON
 
-            if source.status == "error":
+            if source.status in ("error", "newer"):
                 tags = ("error",)
             elif source.status == "frozen_old":
                 tags = ("retired",)
@@ -548,6 +557,13 @@ class SourceActionsMixin:
         self._update_input_button_states()
 
         self._messages_recompute(trigger, sources)
+
+    def _open_in_database_editor(self, source) -> bool:
+        """Whether the sqlite *source* is open in a database editor FlexTool knows of (launched, or found when the
+        project opened)."""
+        if not source.name.lower().endswith(".sqlite"):
+            return False
+        return self.db_editor_mgr.is_editor_running(self.input_source_mgr.resolve_path(source))
 
     def _messages_recompute(self, trigger: str = "other", sources: list | None = None) -> None:
         """Recompute the message list (indicator, open window, auto-show); nothing on a host without one."""

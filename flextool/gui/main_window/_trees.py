@@ -304,6 +304,40 @@ class TreesMixin:
         tree.see(next_item)
         return "break"
 
+    # ── Row tooltips ──────────────────────────────────────────────
+
+    def _show_row_tip(self, slot: str, event: tk.Event, text: str, wraplength: int = 0) -> None:  # type: ignore[type-arg]
+        """Show *text* next to the pointer of *event* in the row tooltip kept in the attribute *slot* (one per
+        list), moving and relabelling it when it is already shown."""
+        tip = getattr(self, slot)
+        if tip is not None:
+            try:
+                tip.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
+                tip.children["!label"].configure(text=text)
+                return
+            except (tk.TclError, KeyError):
+                setattr(self, slot, None)
+        tw = tk.Toplevel(self)
+        tw.wm_overrideredirect(True)
+        tw.wm_attributes("-topmost", True)
+        tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
+        tk.Label(
+            tw, text=text, justify="left", wraplength=wraplength,
+            background="#333333", foreground="#ffffff",
+            relief="solid", borderwidth=1, padx=8, pady=4,
+        ).pack()
+        setattr(self, slot, tw)
+
+    def _hide_row_tip(self, slot: str) -> None:
+        """Remove the row tooltip kept in the attribute *slot*, if shown."""
+        tip = getattr(self, slot)
+        if tip is not None:
+            try:
+                tip.destroy()
+            except tk.TclError:
+                pass
+            setattr(self, slot, None)
+
     # ── Checkbox state persistence helpers ────────────────────────
 
     def _collect_checked_input_sources(self) -> None:

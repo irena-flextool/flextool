@@ -165,3 +165,63 @@ def test_opened_since_follows_the_editor_sessions(toolbox_stub_no_path, popen_ca
         assert mgr.opened_since(datetime.now().replace(year=2100), [launched]) == []
     finally:
         mgr.read_launch_output(proc)
+
+
+def _editor_like_process(db: Path) -> subprocess.Popen:
+    """A process whose command line reads like the editor FlexTool starts (``python ... -m <module> --
+    sqlite:///<db>``) while it only sleeps: ``-c`` takes the program, the rest are its arguments."""
+    return subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)", "-m", MODULE, "--", f"sqlite:///{db}"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def test_redetect_finds_an_editor_left_open_and_sees_it_close(tmp_path) -> None:
+    """An editor started before this FlexTool (a restart) on ``a.sqlite``: the scan of the running processes records
+    one open session for it, none for ``b.sqlite``, and a second scan adds no second one.  When the process ends the
+    session closes and ``is_editor_running`` turns false."""
+    a, b = tmp_path / "a.sqlite", tmp_path / "b.sqlite"
+    a.write_bytes(b"")
+    b.write_bytes(b"")
+    editor = _editor_like_process(a)
+    try:
+        mgr = DbEditorManager()
+        assert mgr.redetect([a, b]) == [a]
+        assert mgr.redetect([a, b]) == []
+        assert mgr.is_editor_running(a) and not mgr.is_editor_running(b)
+        (session,) = mgr._sessions[a]
+        assert session.process is None and session.found_process.pid == editor.pid
+    finally:
+        editor.kill()
+        editor.wait(timeout=10)
+    assert not mgr.is_editor_running(a)
+    assert session.closed_at is not None
+
+
+def test_only_editor_command_lines_count(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    """Of four processes naming ``a.sqlite``, the module run (as FlexTool starts it) and the ``spine-db-editor``
+    script (as a user may, on Windows the ``.exe`` launcher) count; a plain Python program and a process FlexTool may
+    not read do not."""
+    import psutil
+
+    db = tmp_path / "a.sqlite"
+    url = f"sqlite:///{db}"
+
+    class _Proc:
+        def __init__(self, pid: int, name: str, cmdline: list[str] | None) -> None:
+            self.pid, self.info, self._cmdline = pid, {"name": name}, cmdline
+
+        def cmdline(self) -> list[str]:
+            if self._cmdline is None:
+                raise psutil.AccessDenied(self.pid)
+            return self._cmdline
+
+    procs = [
+        _Proc(1, "python3", ["python3", "-P", "-m", MODULE, "--", url]),
+        _Proc(2, "spine-db-editor.exe", [r"C:\venv\Scripts\spine-db-editor.exe", url]),
+        _Proc(3, "python3", ["python3", "other.py", url]),
+        _Proc(4, "python", None),
+        _Proc(5, "bash", ["bash", "-c", f"spine-db-editor {url}"]),
+    ]
+    monkeypatch.setattr(db_editor_integration.psutil, "process_iter", lambda attrs: iter(procs))
+    found = db_editor_integration.running_editor_databases()
+    assert [(p.pid, path) for p, path in found] == [(1, db.resolve()), (2, db.resolve())]

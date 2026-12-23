@@ -17,11 +17,21 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.check_tree import CHECK_OFF, CHECK_ON
 from flextool.gui.main_window._helpers import (
+    EDITING_SOURCE_TAG,
+    NEWER_SOURCE_TAG,
     STATUS_EDITING,
     UNREADABLE_RESCANS,
     UNREADABLE_RESCAN_MS,
     _is_ghost_iid,
 )
+from flextool.gui.main_window._source_tree import editing_tip, newer_database_tip
+
+
+def _available_tags(source_number: int, editing: set[int], newer: set[int]) -> tuple[str, ...]:
+    """The tags of an Available scenarios row of source *source_number*: newer than this FlexTool (grey, not
+    checkable) and / or open for editing (the editing colour)."""
+    return ((NEWER_SOURCE_TAG,) if source_number in newer else ()) + (
+        (EDITING_SOURCE_TAG,) if source_number in editing else ())
 
 
 class ScenarioListsMixin:
@@ -117,32 +127,10 @@ class ScenarioListsMixin:
         if tip_text is None:
             self._hide_executed_state_tip()
             return
-        tip = self._executed_state_tip
-        if tip is not None:
-            try:
-                tip.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
-                tip.children["!label"].configure(text=tip_text)
-                return
-            except (tk.TclError, KeyError):
-                self._executed_state_tip = None
-        tw = tk.Toplevel(self)
-        tw.wm_overrideredirect(True)
-        tw.wm_attributes("-topmost", True)
-        tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
-        tk.Label(
-            tw, text=tip_text, justify="left", wraplength=self._char_width * 60,
-            background="#333333", foreground="#ffffff",
-            relief="solid", borderwidth=1, padx=8, pady=4,
-        ).pack()
-        self._executed_state_tip = tw
+        self._show_row_tip("_executed_state_tip", event, tip_text, wraplength=self._char_width * 60)
 
     def _hide_executed_state_tip(self) -> None:
-        if self._executed_state_tip is not None:
-            try:
-                self._executed_state_tip.destroy()
-            except tk.TclError:
-                pass
-            self._executed_state_tip = None
+        self._hide_row_tip("_executed_state_tip")
 
     def _on_available_right_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """Show context menu for available scenarios tree."""
@@ -245,31 +233,18 @@ class ScenarioListsMixin:
         if self.avail_scenario_mgr:
             scenarios = self.avail_scenario_mgr.update_scenarios(scenarios)
 
-        # Build a set of source numbers whose input source has editing status
-        editing_source_numbers: set[int] = set()
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[3] == STATUS_EDITING:
-                try:
-                    editing_source_numbers.add(int(values[2]))
-                except (ValueError, IndexError):
-                    pass
-
-        # Configure tag for editing-source scenarios (reddish background)
-        self.available_tree.tag_configure("editing_source", background="#662222")
-
+        editing = self._editing_source_numbers()
+        newer = self._newer_source_numbers()
         saved_checked_avail = set(self.project_settings.checked_available_scenarios)
         for scenario in scenarios:
             key = format_key(scenario.source_number, scenario.name)
-            check_char = CHECK_ON if key in saved_checked_avail else CHECK_OFF
-            tags: tuple[str, ...] = ()
-            if scenario.source_number in editing_source_numbers:
-                tags = ("editing_source",)
+            checkable = scenario.source_number not in newer
+            check_char = CHECK_ON if checkable and key in saved_checked_avail else CHECK_OFF
             self.available_tree.insert(
                 "",
                 "end",
                 values=(check_char, scenario.source_number, scenario.name),
-                tags=tags,
+                tags=_available_tags(scenario.source_number, editing, newer),
             )
 
         # Apply current sort mode
@@ -281,18 +256,9 @@ class ScenarioListsMixin:
         self._update_add_to_execution_style()
 
     def _update_available_scenario_tags(self) -> None:
-        """Update editing-source tags on existing available scenario rows without full repopulation."""
-        editing_source_numbers: set[int] = set()
-        for item in self.input_sources_tree.get_children():
-            values = self.input_sources_tree.item(item, "values")
-            if values and values[3] == STATUS_EDITING:
-                try:
-                    editing_source_numbers.add(int(values[2]))
-                except (ValueError, IndexError):
-                    pass
-
-        self.available_tree.tag_configure("editing_source", background="#662222")
-
+        """Update the editing / newer-database tags of the available scenario rows without repopulating them."""
+        editing = self._editing_source_numbers()
+        newer = self._newer_source_numbers()
         for item in self.available_tree.get_children():
             values = self.available_tree.item(item, "values")
             if not values:
@@ -301,10 +267,67 @@ class ScenarioListsMixin:
                 source_num = int(values[1])
             except (ValueError, IndexError):
                 continue
-            if source_num in editing_source_numbers:
-                self.available_tree.item(item, tags=("editing_source",))
-            else:
-                self.available_tree.item(item, tags=())
+            self.available_tree.item(item, tags=_available_tags(source_num, editing, newer))
+
+    def _editing_source_numbers(self) -> set[int]:
+        """The numbers of the input sources whose row shows them open for editing (▶)."""
+        numbers: set[int] = set()
+        for item in self.input_sources_tree.get_children():
+            values = self.input_sources_tree.item(item, "values")
+            if values and values[3] == STATUS_EDITING:
+                try:
+                    numbers.add(int(values[2]))
+                except (ValueError, IndexError):
+                    pass
+        return numbers
+
+    def _newer_source_numbers(self) -> set[int]:
+        """The numbers of the input sources that are databases newer than this FlexTool (their scenarios are
+        listed but cannot be checked)."""
+        mgr = self.input_source_mgr
+        if mgr is None:
+            return set()
+        return {s.number for s in mgr._sources if s.newer_version is not None}
+
+    def _available_row_checkable(self, item: str) -> bool:
+        """Whether an Available scenarios row may be checked: not one of a database newer than this FlexTool."""
+        try:
+            return not self.available_tree.tag_has(NEWER_SOURCE_TAG, item)
+        except tk.TclError:
+            return False
+
+    def _available_row_source(self, item: str):
+        """The live input source of the Available scenarios row *item*, else ``None``."""
+        mgr = self.input_source_mgr
+        values = self.available_tree.item(item, "values") if item else ()
+        if mgr is None or not values:
+            return None
+        try:
+            number = int(values[1])
+        except (ValueError, IndexError):
+            return None
+        return next((s for s in mgr._sources if s.number == number), None)
+
+    def _on_available_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        """Over a row of a source open for editing or of a database newer than this FlexTool, say so."""
+        item = self.available_tree.identify_row(event.y)
+        tags = self.available_tree.item(item, "tags") if item else ()
+        source = self._available_row_source(item) if tags else None
+        if source is None:
+            self._hide_available_row_tip()
+            return
+        lines: list[str] = []
+        if NEWER_SOURCE_TAG in tags and source.newer_version is not None:
+            lines.append(newer_database_tip(source))
+        if EDITING_SOURCE_TAG in tags:
+            lines.append(editing_tip(source.name))
+        if not lines:
+            self._hide_available_row_tip()
+            return
+        self._show_row_tip("_available_row_tip", event, "\n\n".join(lines), wraplength=self._char_width * 60)
+
+    def _hide_available_row_tip(self) -> None:
+        self._hide_row_tip("_available_row_tip")
 
     # ── Executed scenarios management ────────────────────────────
 

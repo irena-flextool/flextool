@@ -110,6 +110,19 @@ a parameter of your own uses stays).
     restart all checked scenarios, add only the ones not yet running, or cancel.
   - With no input source ticked, Available scenarios is empty and says "Tick an input source to list its
     scenarios".  Before, it listed the scenarios of every source, so unticking the only source seemed to do nothing.
+- Input-source rows mean one thing each:
+  - The scenarios of a source open in the database editor are dark blue, with the tooltip "tests.sqlite is open in
+    the database editor."; they clear within about 2 s of the editor closing.  An editor still open when FlexTool
+    starts again (or one you started yourself) is found when the project opens, so FlexTool still asks "Run with
+    uncommitted changes?".  Before, the rows were the same red as a file FlexTool cannot use, without a tooltip, the
+    red stayed for up to 13 s, and after a restart the open editor was forgotten.
+  - A database newer than this FlexTool is a red row whose tooltip names its data version and this FlexTool's; its
+    scenarios are listed in grey and cannot be checked.  The warning box appears once per database in a session, also
+    when you switch to another project and back.  Before, the row looked usable, its scenarios could be checked, and
+    the box came back after a project switch.
+  - A file that is not a database, or a damaged one, is reported as "FlexTool cannot read this database file", first
+    saying "This file is not a FlexTool database, or it is damaged."  Before, the message said FlexTool could not tell
+    whether the file was frozen, and the cause was only on its last line.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

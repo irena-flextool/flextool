@@ -21,6 +21,12 @@ ERROR_ROW_TIP = "FlexTool cannot use this file. Double-click for what to do."
 STATUS_EMPTY = "\u25cb"   # (no scenarios; Geometric Shapes circle — was U+2300 diameter sign)
 STATUS_EDITING = "\u25b6" # open in editor (Geometric Shapes; was U+23F3)
 STATUS_RETIRED = "\u2298" # ghost row: input file gone, only results remain
+# Available scenarios rows of a source open for editing: a dark blue, not the red of a file FlexTool cannot use.
+EDITING_SOURCE_TAG = "editing_source"
+EDITING_SOURCE_BG = "#1f3d5c"
+# Available scenarios rows of a database newer than this FlexTool: listed in grey, never checkable.
+NEWER_SOURCE_TAG = "newer_source"
+NEWER_SOURCE_FG = "#7a7a7a"
 # Frozen sqlite (``flextool-freeze``; a snowflake, as Tk 8.6 cannot show the
 # non-BMP lock emoji): at the current version and runnable, or older and not.
 STATUS_FROZEN = "\u2744"
@@ -67,6 +73,10 @@ _GEN_RING = "\u21bb"                  # recycle ring -- the clickable affordance
 _GEN_PENDING = f"{_GEN_RING} \u2013"  # not produced yet (ring + en-dash placeholder)
 _GEN_EXISTS = f"{_GEN_RING} \u2713"   # produced (ring + check)
 _GEN_FAILED = f"{_GEN_RING} \u2717"   # last run failed (ring + cross)
+
+#: How often (ms) the input sources are checked for being open in another program or the database editor: a
+#: closed editor clears its marks within this time.
+LOCK_CHECK_MS = 2000
 
 #: When a row's run record could not be read, the executed list is scanned again after this many ms, at most
 #: ``UNREADABLE_RESCANS`` times in a row.

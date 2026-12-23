@@ -904,6 +904,35 @@ def test_project_rename_keeps_its_messages(tmp_path, monkeypatch):
     assert set(after.pending("solver_defaults_updated")) == {project_key(tmp_path / "projects" / "Beta")}
 
 
+def test_a_file_that_is_not_a_database_says_so_first(tmp_path):
+    """Random bytes as ``broken.sqlite`` in input_sources: its message is titled as the docs name it, and its first
+    line says what the details (SQLite's "file is not a database", last) mean.  A locked file keeps the frozen-marker
+    wording, as the marker of a readable database could not be read."""
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.input_sources import InputSourceManager, PlanningNote
+
+    project = tmp_path / "project"
+    (project / "input_sources").mkdir(parents=True)
+    (project / "input_sources" / "broken.sqlite").write_bytes(os.urandom(4096))
+    mgr = InputSourceManager(project, ProjectSettings())
+    notes = mgr.plan_db_migrations()[3]
+    assert [(n.kind, n.name) for n in notes] == [("frozen_unreadable", "broken.sqlite")]
+    center = _center(tmp_path / "s.json", ms.unreadable_source(lambda: mgr.planning_notes))
+    center.recompute("refresh")
+    (msg,) = center.messages
+    assert msg.title == "FlexTool cannot read this database file"
+    assert msg.paragraphs[0] == "This file is not a FlexTool database, or it is damaged."
+    assert msg.paragraphs[-1] == "Details: file is not a database"
+    _check_style(msg)
+
+    damaged = PlanningNote("frozen_unreadable", "d.sqlite", tmp_path / "d.sqlite", "database disk image is malformed")
+    assert ms.unreadable_text(damaged)[0] == "FlexTool cannot read this database file"
+    locked = PlanningNote("frozen_unreadable", "l.sqlite", tmp_path / "l.sqlite", "database is locked")
+    title, paragraphs = ms.unreadable_text(locked)
+    assert title == "FlexTool cannot tell whether this file is frozen"
+    assert paragraphs[-1] == "Details: database is locked"
+
+
 def _set_version(path: Path, version: int) -> None:
     """As ``tests/update_flextool/test_frozen_guard.py::_set_version``: the ``model.version`` default."""
     from spinedb_api import DatabaseMapping, import_data

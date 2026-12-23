@@ -28,6 +28,10 @@ from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     AVAILABLE_HINT,
+    EDITING_SOURCE_BG,
+    EDITING_SOURCE_TAG,
+    NEWER_SOURCE_FG,
+    NEWER_SOURCE_TAG,
     UNREADABLE_RESCANS,
     _GEN_PENDING,
     _SOLVER_DEFAULT,
@@ -243,8 +247,12 @@ class MainWindow(
         self._xlsx_pending_scenarios: list[ScenarioInfo] = []
         self._xlsx_conversion_queue: list[tuple[str, Path]] = []
 
-        # Tooltip for input source status column
+        # Tooltip for input source status column, and of the Available scenarios rows
         self._input_status_tip: tk.Toplevel | None = None
+        self._available_row_tip: tk.Toplevel | None = None
+        # The databases newer than this FlexTool already warned about, as (resolved path, data version): one
+        # warning per database in a session, project switches included.
+        self._newer_warned: set[tuple[Path, int]] = set()
         # Executed-tree rows by item id (their run record decides whether they can be checked), the tooltip of a
         # row that cannot, and the jobs whose start (run record written) already refreshed the executed list.
         self._executed_row_info: dict[str, Any] = {}
@@ -853,7 +861,12 @@ class MainWindow(
             self.available_tree,
             check_column="check",
             on_toggle=self._on_available_toggled,
+            can_check=self._available_row_checkable,
         )
+        self.available_tree.tag_configure(EDITING_SOURCE_TAG, background=EDITING_SOURCE_BG)
+        self.available_tree.tag_configure(NEWER_SOURCE_TAG, foreground=NEWER_SOURCE_FG)
+        self.available_tree.bind("<Motion>", self._on_available_motion, add="+")
+        self.available_tree.bind("<Leave>", lambda _e: self._hide_available_row_tip(), add="+")
         self.available_tree.bind("<B1-Motion>", self._on_tree_drag_select)
         self.available_tree.bind("<Button-3>", self._on_available_right_click)
         self.available_tree.bind("<Shift-Up>", self._on_shift_arrow_up)

@@ -59,6 +59,21 @@ def old_workbook_tip(source: InputSourceInfo) -> str:
             f"a converted copy each time; the file stays as it is.\n{then}")
 
 
+def newer_database_tip(source: InputSourceInfo) -> str:
+    """The tooltip of a database newer than this FlexTool (its row and its scenarios' rows): both data versions."""
+    from flextool.update_flextool.data_version import newer_version_message
+
+    assert source.newer_version is not None
+    return newer_version_message(source.newer_version, subject=source.name) + " Its scenarios cannot be checked."
+
+
+def editing_tip(name: str) -> str:
+    """The tooltip of a source open for editing (its row and its scenarios' rows)."""
+    if name.lower().endswith(".sqlite"):
+        return f"{name} is open in the database editor."
+    return f"{name} is open in another program."
+
+
 class SourceTreeMixin:
     """The main window's input-source list."""
 
@@ -429,6 +444,8 @@ class SourceTreeMixin:
             )
         elif status_char == STATUS_EMPTY:
             tip_lines.append("No scenarios found in this file.")
+        elif live is not None and live.newer_version is not None:
+            tip_lines.append(newer_database_tip(live))
         elif status_char == STATUS_ERR:
             messages = getattr(self, "_messages", None)
             subject = self._row_message_subject(item)
@@ -437,7 +454,7 @@ class SourceTreeMixin:
             else:
                 tip_lines.append("Could not read scenarios (invalid or missing file).")
         elif status_char == STATUS_EDITING:
-            tip_lines.append("File is currently open for editing.")
+            tip_lines.append(editing_tip(live.name if live is not None else values[1]))
         if live is not None and live.frozen_note:
             tip_lines.append(live.frozen_note)
         if live is not None and live.version_mark:
@@ -450,39 +467,11 @@ class SourceTreeMixin:
         if not tip_lines:
             self._hide_input_status_tip()
             return
-        tip_text = "\n\n".join(tip_lines)
-
-        # Show or reposition tooltip
-        if self._input_status_tip is not None:
-            try:
-                self._input_status_tip.wm_geometry(
-                    f"+{event.x_root + 15}+{event.y_root + 10}"
-                )
-                self._input_status_tip.children["!label"].configure(text=tip_text)
-                return
-            except (tk.TclError, KeyError):
-                self._input_status_tip = None
-
-        tw = tk.Toplevel(self)
-        tw.wm_overrideredirect(True)
-        tw.wm_attributes("-topmost", True)
-        tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
-        lbl = tk.Label(
-            tw, text=tip_text, justify="left",
-            background="#333333", foreground="#ffffff",
-            relief="solid", borderwidth=1, padx=8, pady=4,
-        )
-        lbl.pack()
-        self._input_status_tip = tw
+        self._show_row_tip("_input_status_tip", event, "\n\n".join(tip_lines))
 
     def _hide_input_status_tip(self) -> None:
         """Destroy the input source status tooltip if visible."""
-        if self._input_status_tip is not None:
-            try:
-                self._input_status_tip.destroy()
-            except tk.TclError:
-                pass
-            self._input_status_tip = None
+        self._hide_row_tip("_input_status_tip")
 
     # ── Input source button state management ────────────────────────
 

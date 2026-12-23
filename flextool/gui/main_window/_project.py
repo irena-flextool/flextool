@@ -22,7 +22,9 @@ from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenar
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
 from flextool.gui.output_actions import OutputActionManager
 from flextool.gui.dialogs import message_box
+from flextool.gui.main_window._source_actions import status_glyph
 from flextool.gui.main_window._helpers import (
+    LOCK_CHECK_MS,
     STATUS_EDITING,
     STATUS_OK,
     _DOCS_EXECUTION,
@@ -462,6 +464,8 @@ class ProjectMixin:
 
         self._clear_all_lists()
         self._show_project_lists(True)
+        # Editors left open over a FlexTool restart (or started by the user) count as open ones.
+        self.db_editor_mgr.redetect(self._project_databases())
         self._refresh_input_sources(trigger="project_open")
         self._refresh_executed_scenarios()
 
@@ -680,11 +684,19 @@ class ProjectMixin:
 
     # ── Periodic lock file checking ───────────────────────────────────
 
+    def _project_databases(self) -> list[Path]:
+        """The sqlite input sources of the open project (as :meth:`InputSourceManager.resolve_path` gives them)."""
+        mgr = self.input_source_mgr
+        if mgr is None:
+            return []
+        return [path for source in mgr.scan_input_sources()
+                if (path := mgr.resolve_path(source)).suffix.lower() == ".sqlite"]
+
     def _start_lock_check_timer(self) -> None:
         """Start (or restart) the periodic lock file check timer."""
         if self._lock_check_timer_id is not None:
             self.after_cancel(self._lock_check_timer_id)
-        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+        self._lock_check_timer_id = self.after(LOCK_CHECK_MS, self._check_lock_files)
 
     def _check_lock_files(self) -> None:
         """Periodically check lock file status for existing input sources.
@@ -709,14 +721,8 @@ class ProjectMixin:
             if not filepath.exists():
                 continue
 
-            is_locked = self.input_source_mgr._check_lock(filepath)
-            # For sqlite files, also check if a tracked editor process is running
-            if (
-                not is_locked
-                and filepath.suffix.lower() == ".sqlite"
-                and self.db_editor_mgr.is_editor_running(filepath)
-            ):
-                is_locked = True
+            # A lock file, or (sqlite) a database editor FlexTool knows of
+            is_locked = self.input_source_mgr._check_lock(filepath) or self._open_in_database_editor(source)
             # Also treat sources being pre-converted as locked
             if not is_locked and filepath in self._xlsx_converting_sources:
                 is_locked = True
@@ -724,8 +730,9 @@ class ProjectMixin:
                 self.input_sources_tree.set(item, "status", STATUS_EDITING)
                 changed = True
             elif not is_locked and old_status_char == STATUS_EDITING:
-                # Lock was released -- mark as OK (will be verified on next full refresh)
-                self.input_sources_tree.set(item, "status", STATUS_OK)
+                # Lock released: the status of the latest refresh (an editing one shows OK until the next refresh)
+                glyph = status_glyph(source)
+                self.input_sources_tree.set(item, "status", STATUS_OK if glyph == STATUS_EDITING else glyph)
                 changed = True
 
         if changed:
@@ -734,7 +741,7 @@ class ProjectMixin:
             self._update_available_scenario_tags()
 
         # Re-schedule
-        self._lock_check_timer_id = self.after(5000, self._check_lock_files)
+        self._lock_check_timer_id = self.after(LOCK_CHECK_MS, self._check_lock_files)
 
     # ── Button enable/disable during operations ───────────────────────
 
