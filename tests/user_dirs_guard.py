@@ -72,6 +72,10 @@ _SANDBOX_VARIABLES = (("HOME", "home"), ("XDG_CONFIG_HOME", "home/.config"), ("X
                       # packaged option files, as on CI, never the ``solver_config/`` of the folder pytest runs in
                       # (a developer's checkout may hold one, e.g. with a looser mip_rel_gap).
                       ("FLEXTOOL_SOLVER_CONFIG_DIR", "solver_config"))
+#: A folder whose ``*.opt`` files the session's solver option folder starts with (default: none, so the runs take
+#: FlexTool's packaged files).  For a diagnostic run, e.g. a ``highs.opt`` that writes the solver's log and model
+#: to files (the CI workflow's probe input).
+SOLVER_OPTIONS_ENV = "FLEXTOOL_TEST_SOLVER_OPTION_FILES"
 #: The folders of the real home that no FlexTool user folder of a test may lie under.
 _REAL_HOME_CONFIG_DIRS = (".config", ".cache", ".local", "Library", "AppData")
 
@@ -146,6 +150,10 @@ def redirect() -> tuple[Path, Path | None]:
         path = Path(sandbox, folder)
         path.mkdir(parents=True, exist_ok=True)
         os.environ[variable] = str(path)
+    seed = os.environ.get(SOLVER_OPTIONS_ENV, "")
+    if made is not None and seed:
+        for option_file in Path(seed).glob("*.opt"):
+            shutil.copy2(option_file, Path(sandbox, "solver_config", option_file.name))
     home = Path(tempfile.mkdtemp(prefix="flextool-test-user-"))
     os.environ[USER_HOME_ENV] = str(home)
     os.environ[KEYRING_ENV] = NULL_KEYRING

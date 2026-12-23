@@ -19,6 +19,24 @@ on:
         description: "Also run the nightly-heavy job (~20 min, 2 Linux jobs)"
         type: boolean
         default: true
+      only:
+        description: >-
+          Probe: space-separated pytest node ids. When set, only the probe job runs (no matrix, no
+          nightly-heavy): each test `repeat` times alone, then their modules once under xdist
+        type: string
+        default: ""
+      os:
+        description: "Probe: runner"
+        type: string
+        default: macos-15
+      python:
+        description: "Probe: Python version"
+        type: string
+        default: "3.14"
+      repeat:
+        description: "Probe: runs of each test alone"
+        type: number
+        default: 5
 
 # The tests and every FlexTool run they start are single-threaded (polars and HiGHS): the xdist
 # workers already use every vCPU, so more threads per worker only oversubscribe the runner.
@@ -28,6 +46,8 @@ env:
 
 jobs:
   template-check:
+    # Not in a probe run (the `only` input).
+    if: ${{ !inputs.only }}
     name: Verify master template is up to date
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,8 +93,8 @@ jobs:
     # locks), and the one non-unique-optimum scenario (network_all_tech) is
     # skipped pending reformulation (see its skip_reason in
     # tests/scenarios.yaml). No `-x`: a failing shard still reports every
-    # failure and full timings. Not run on the nightly schedule.
-    if: github.event_name != 'schedule'
+    # failure and full timings. Not run on the nightly schedule, nor in a probe run (the `only` input).
+    if: github.event_name != 'schedule' && !inputs.only
     name: test (${{ matrix.cell.os }}, ${{ matrix.cell.python }}, shard ${{ matrix.shard }}/4)
     strategy:
       fail-fast: false
@@ -132,8 +152,10 @@ jobs:
     # tests run in no CI job (locally at each minor release). A fast representative of
     # each area stays in the PR run. Linux only: Linux is the authoritative
     # platform (Windows / macOS are non-blocking). A manual dispatch runs it unless
-    # its `nightly_heavy` input is unticked.
-    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly_heavy)
+    # its `nightly_heavy` input is unticked or it is a probe run (the `only` input).
+    if: >-
+      (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.nightly_heavy))
+      && !inputs.only
     name: nightly-heavy (ubuntu-latest, ${{ matrix.python }})
     strategy:
       fail-fast: false
@@ -171,3 +193,49 @@ jobs:
         uses: ./.github/actions/watchdog-dumps
         with:
           name: watchdog-nightly-heavy-${{ matrix.python }}
+
+  probe:
+    # A manual run with the `only` input: the named tests on one runner (`os`, `python`), each `repeat` times alone
+    # (no xdist workers), then their modules once under `-n logical` as a shard runs them, with the shards'
+    # environment and a 300 s per-test timeout.  .github/scripts/probe_tests.py writes the runner's facts, each
+    # run's pytest log, HiGHS log and last model, and the watchdog files (Python stacks, native stacks, memory and
+    # process snapshot of a stuck test) to $RUNNER_TEMP/probe, uploaded as the artifact `probe-<os>-<python>`.
+    if: github.event_name == 'workflow_dispatch' && inputs.only
+    name: probe (${{ inputs.os }}, ${{ inputs.python }})
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/constraints.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -e ".[dev]" -c .github/constraints.txt
+
+      - name: Probe the tests
+        env:
+          FLEXTOOL_AUTOSCALE_STRICT: "1"
+          PROBE_ONLY: ${{ inputs.only }}
+          PROBE_REPEAT: ${{ inputs.repeat }}
+        shell: bash
+        # The node ids come through the environment, never pasted into the script: split at spaces, no globbing
+        # (a parametrized id's `[...]` is not a pattern).
+        run: |
+          set -f
+          python .github/scripts/probe_tests.py --out "$RUNNER_TEMP/probe" --repeat "$PROBE_REPEAT" \
+            --timeout 300 $PROBE_ONLY
+
+      - name: Upload probe results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: probe-${{ inputs.os }}-${{ inputs.python }}
+          path: ${{ runner.temp }}/probe/
+          if-no-files-found: warn

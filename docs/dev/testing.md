@@ -326,6 +326,7 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 | `FLEXTOOL_NATIVE_PARITY_SWEEP` | unset (skipped) | `1` | Run the slow parity sweep of `tests/engine/test_orchestration.py` over every fixture (about 5 min per fixture). |
 | `FLEXTOOL_WRITE_SOLVER_HANDOFF_GOLDEN` | unset | `1` | Rewrite `tests/engine/data/solver_handoff_golden.json` from the current code (`tests/engine/test_solver_handoff_golden.py`; the test then skips). Only when a change to what the solvers are handed is intended. |
 | `FLEXTOOL_TEST_WATCHDOG_DIR` | `<temp>/flextool_test_watchdog` | folder | Where each test process writes its watchdog file (see "Hang watchdog" below). The CI workflows set it under `$RUNNER_TEMP` and upload the folder. |
+| `FLEXTOOL_TEST_SOLVER_OPTION_FILES` | unset | folder | The `*.opt` files of this folder are copied into the session's solver option folder when the suite starts, so every run of the tests takes them (default: none, FlexTool's packaged files). For a diagnostic run, e.g. a `highs.opt` that writes the solver's log and model; the CI probe sets it (see "Probing a test on one CI runner" below). |
 | `FLEXTOOL_TEST_RSS_BUDGET_MB` | `1500` | MB | RSS budget of the input-derivation memory test `tests/spinedb_backend/test_memory_budget.py`, for machines with unrelated memory pressure. |
 | `FLEXTOOL_TEST_KEYRING_LOG` | set by the suite | file | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers: every process appends a call that reached a system keyring backend, or a store or removal on the default keyring, to this file, and the session fails when it is not empty (`tests/user_dirs_guard.py`). Not for use by hand. |
 | `FLEXTOOL_TEST_SANDBOX` | set by the suite | folder | Set by the root `conftest.py` in the first process of a session and inherited by the xdist workers and the processes the tests start: `HOME` (`USERPROFILE` on Windows), `XDG_CONFIG_HOME`, `XDG_CACHE_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `APPDATA` and `LOCALAPPDATA` point into this temp folder, so a fallback to the platform's user folder stays inside it (`tests/user_dirs_guard.py`). Not for use by hand. |
@@ -334,22 +335,49 @@ Opt-in switches read by the test suite only (registered with audience `test` in 
 
 ### Hang watchdog
 
-Every test runs under two timers.  pytest-timeout (`timeout = 900`, `timeout_method = "thread"` in
-`pyproject.toml`; `@pytest.mark.timeout(N)` or `--timeout=N` change it) fails an ordinary hang.  Its timer is a
-Python thread, so it cannot run while a test is stuck in C code that holds the GIL (seen on macOS: a highspy or
-polars call that never returns).  For that case `tests/_support/watchdog.py` arms `faulthandler`'s watchdog, a C
-thread, for the same timeout plus 60 s (ini `flextool_watchdog_grace`): it writes every Python thread's stack and
-ends the process, xdist replaces the worker and reports the test as failed (`node down: Not properly terminated`).
-No timeout (`--timeout=0`) arms neither.
+Every test runs under pytest-timeout (`timeout = 900`, `timeout_method = "thread"` in `pyproject.toml`;
+`@pytest.mark.timeout(N)` or `--timeout=N` change it), which fails an ordinary hang: at the timeout its Python timer
+writes the stacks to the worker's terminal and ends the process.  Under xdist that output is lost (xdist does not
+forward a worker's output), and the timer cannot run while a test is stuck in C code that holds the GIL (a highspy
+or polars call that never returns).  `tests/_support/watchdog.py` arms with pytest-timeout, with its timeout *T*:
 
-xdist does not forward a worker's stderr, so the stacks go to a file: `<worker>-<pid>.log` (`main-<pid>.log`
-without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else `<temp>/flextool_test_watchdog`.  The file starts with the
-node id of the test the timer was armed for, and a process that ends cleanly deletes its file, so a file left
-behind names the test of a killed worker: with the stacks after `Timeout (h:mm:ss)!` when the watchdog killed it,
-without them when pytest-timeout did (its own dump went to the lost stderr).  In CI, the `test` and
-`nightly-heavy` jobs of `tests.yml`, the jobs of `tests-old-python.yml` and the `enum-mode` job of `ci.yml` print
-these files in a "Watchdog dumps" step and upload them as the artifact `watchdog-<job>` (on the run's summary
-page), both also when the tests failed or the job was cancelled; a job with no killed worker uploads nothing.
+- at `T - lead` (a quarter of *T*, at most 30 s) a Python timer writes every Python thread's stack to the file;
+  pytest-timeout then ends the test at *T*;
+- at `T + 60 s` (ini `flextool_watchdog_grace`) `faulthandler`'s watchdog, a C thread, writes every Python thread's
+  stack (after `Timeout (h:mm:ss)!`) and ends the process without the GIL: the case pytest-timeout cannot reach;
+- the process that runs the session (the xdist controller, or the only process) watches the files: when a test
+  passes `T - lead` it writes the native stacks of the stuck process with a memory and process snapshot to
+  `<worker>-<pid>.native.txt` (macOS `sample` and `vm_stat` / `top`; Linux `gdb`, `free` and `top`; Windows the
+  process list only).  A worker on Linux allows any process of its user to trace it (Yama).  Where the tool needs
+  more rights, `sudo -n` is tried (the CI runners have it).
+
+Either way xdist replaces a killed worker and reports the test as failed (`node down: Not properly terminated`).
+No timeout (`--timeout=0`) arms nothing.
+
+The files are `<worker>-<pid>.log` (`main-<pid>.log` without xdist) in `FLEXTOOL_TEST_WATCHDOG_DIR`, else
+`<temp>/flextool_test_watchdog`.  The `.log` starts with the node id of the test, the armed delay and the deadlines;
+a process that ends cleanly deletes its files, so a file left behind names the test of a killed worker, with the
+stacks.  In CI, the `test` and `nightly-heavy` jobs of `tests.yml`, the jobs of `tests-old-python.yml` and the
+`enum-mode` job of `ci.yml` print these files in a "Watchdog dumps" step and upload them as the artifact
+`watchdog-<job>` (on the run's summary page), both also when the tests failed or the job was cancelled; a job with
+no killed worker uploads nothing.
+
+### Probing a test on one CI runner
+
+A manual run of `tests.yml` with the `only` input (space-separated node ids) runs only the `probe` job, on the
+`os` (default `macos-15`) and `python` (default `3.14`) inputs: each test `repeat` times (default 5) alone without
+xdist workers, then their modules once under `-n logical` as a shard runs them, with the shards' environment and a
+300 s per-test timeout (`.github/scripts/probe_tests.py`).  The artifact `probe-<os>-<python>` holds the runner's
+facts (system, processor, memory, the CPUs Python sees, `pip freeze`, the highspy and polars builds), and per run
+the pytest log, the HiGHS log of every solve (`highs.log`), the model of the last solve that started
+(`last_model.mps`: after a hang, the one that hung) and the watchdog files.  The HiGHS options reach the tests
+through `FLEXTOOL_TEST_SOLVER_OPTION_FILES`: a folder whose `*.opt` files the session's solver option folder starts
+with (`tests/user_dirs_guard.py`).
+
+```bash
+gh workflow run tests.yml --ref <branch> \
+  -f only="tests/engine/test_x.py::test_y[integer]" -f os=macos-15 -f python=3.14 -f repeat=5
+```
 
 ## Running the tests
 
