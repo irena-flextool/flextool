@@ -90,12 +90,6 @@ class ThreadBudget:
     polars: int | None
     polars_source: PolarsSource
 
-    @property
-    def caller_set(self) -> bool:
-        """Whether a flag or ``FLEXTOOL_THREADS`` set the budget (else it is the available cores)."""
-        return self.source in ("cli", "env")
-
-
 _applied: ThreadBudget | None = None
 # The command line the decision was made for.  A later run in the same interpreter (a second run in a Spine
 # Toolbox console) has another command line, and polars' pool is then the earlier run's.

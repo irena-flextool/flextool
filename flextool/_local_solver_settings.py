@@ -882,30 +882,3 @@ def solver_wrapper(solver: str, environ: Mapping[str, str] | None = None) -> Sol
     return SolverWrapper(solver, check_wrapper(value, source=source), source)
 
 
-def set_solver_wrapper(solver: str, argv: list[str] | tuple[str, ...] | None, path: Path | None = None) -> None:
-    """Write the wrapper of *solver* to the settings file (``None`` or empty: remove it), after
-    :func:`check_wrapper`."""
-    if solver not in WRAPPER_SOLVERS:
-        raise ValueError(f"no solver wrapper for {solver!r}")
-    path = settings_path() if path is None else path
-    value = list(check_wrapper(list(argv), source=str(path))) if argv else None
-
-    def change(data: dict) -> None:
-        wrappers = data.get(WRAPPERS_KEY)
-        wrappers = dict(wrappers) if isinstance(wrappers, dict) else {}
-        if value is None:
-            wrappers.pop(solver, None)
-        else:
-            wrappers[solver] = value
-        data[WRAPPERS_KEY] = wrappers
-
-    update_settings_file(change, path)
-
-
-def set_allow_unlisted_parameters(value: bool, path: Path | None = None) -> None:
-    """Write ``allow_unlisted_parameters`` to the settings file."""
-
-    def change(data: dict) -> None:
-        data["allow_unlisted_parameters"] = bool(value)
-
-    update_settings_file(change, path)

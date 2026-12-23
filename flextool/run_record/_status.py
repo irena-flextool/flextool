@@ -130,13 +130,6 @@ def _mtime_iso(path: Path | None) -> str | None:
     return datetime.fromtimestamp(stamp).astimezone().isoformat(timespec="seconds")
 
 
-def db_path_from_url(db_url: str | None) -> Path | None:
-    """The file of a ``sqlite:///`` URL or bare path, without a ``?query``; ``None`` for other databases."""
-    from flextool.sqlite_url import sqlite_file_path
-
-    return sqlite_file_path(db_url)
-
-
 def _versions() -> dict[str, str | None]:
     """``versions`` of a run record: the plain FlexTool version (compared), the test-build tag (``None`` outside a
     test build; shown with the version, :func:`writer_version_label`) and the solver stack's versions."""
@@ -370,7 +363,9 @@ class RunRecorder:
         write_log_header(folder / RUN_LOG_FILE, rec.run_id, started_at)
 
         db_url = input.get("db_url")
-        db_path = db_path_from_url(db_url)
+        from flextool.sqlite_url import sqlite_file_path
+
+        db_path = sqlite_file_path(db_url)
         source_file = input.get("source_file")
         source_path = Path(source_file) if source_file else None
         rec._status = {
@@ -1055,7 +1050,6 @@ __all__ = [
     "NULL_RECORDER",
     "RunRecorder",
     "active",
-    "db_path_from_url",
     "effective_state",
     "options_resolved_record",
     "set_active",

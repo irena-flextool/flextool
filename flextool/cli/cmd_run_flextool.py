@@ -47,12 +47,12 @@ from flextool import run_record
 from flextool.cli._console import run_tool
 from flextool.cli._timing import TimingRecorder
 from flextool.run_options import RunOptions
-from flextool._solver_config_source import input_db_filesystem_path, resolve_solver_config_source
+from flextool._solver_config_source import resolve_solver_config_source
 from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 from spinedb_api.filters.tools import name_from_dict
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.sqlite_url import sqlite_url_string
+from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -205,8 +205,6 @@ def _run_solve(args, scenario_name, work_folder, timing_recorder, run_options=No
     ``flex_data`` + ``solution`` into ``write_outputs`` for the
     in-memory parameter / set namespace path.
     """
-    if scenario_name:
-        timing_recorder.set_scenario(scenario_name)
 
     # ``--csv-dump`` is a one-way debug snapshot from the live
     # FlexDataProvider: when on, the cascade dumps both
@@ -465,7 +463,7 @@ def resolve_output_path(input_db_url, flextool_location, output_location, cwd,
             return Path(project_folder_file).parent.parent
 
     # Tier 3 — GUI project layout: <project>/input_sources/<db>.sqlite.
-    db_fs_path = _input_db_filesystem_path(input_db_url)
+    db_fs_path = sqlite_file_path(input_db_url)
     if db_fs_path is not None:
         try:
             resolved = db_fs_path.resolve()
@@ -532,18 +530,6 @@ def _read_project_folder_file(project_folder_file):
     except OSError:
         return None
     return anchor / candidate
-
-
-def _input_db_filesystem_path(input_db_url):
-    """Best-effort filesystem path for a (possibly sqlite) input DB URL.
-
-    Returns a :class:`~pathlib.Path` for ``sqlite:///`` URLs and bare
-    filesystem paths, stripping any appended filter query-config
-    (``?spinedbfilter=...``); returns ``None`` for non-sqlite URLs (e.g.
-    ``mysql://``) or when the value is empty.  Does not touch the
-    filesystem — purely string → path.
-    """
-    return input_db_filesystem_path(input_db_url)
 
 
 def _run_options_from_args(args):
@@ -1035,7 +1021,7 @@ def main():
     # on ``runner.state.timing_recorder``, writes a structured timings.csv
     # at <work_folder>/solve_data/timings.csv (one row per phase, atomic
     # append style so a crash mid-run still leaves usable data).
-    timing_recorder = TimingRecorder(work_folder=wf, scenario=scenario_name)
+    timing_recorder = TimingRecorder(work_folder=wf)
     t_total_start = time.perf_counter()
 
     # Benders decomposition is now DB-driven and per-solve: the

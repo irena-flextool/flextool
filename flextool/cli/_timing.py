@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import csv
 import time
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -44,11 +43,10 @@ class TimingRecorder:
     and cumulative-since-start seconds for every phase of a flextool run.
     """
 
-    def __init__(self, work_folder: Path | str, scenario: Optional[str] = None) -> None:
+    def __init__(self, work_folder: Path | str) -> None:
         self.t0 = time.perf_counter()
         self.t0_wall = datetime.now(timezone.utc)
         self.work_folder = Path(work_folder)
-        self.scenario = scenario  # may be set later if cli didn't have it yet
         self._path = self.work_folder / "solve_data" / "timings.csv"
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._open_for_write()
@@ -58,10 +56,6 @@ class TimingRecorder:
         with open(self._path, "w", encoding="utf-8", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(_HEADER)
-
-    def set_scenario(self, name: str) -> None:
-        """Set/overwrite the scenario name (CLI may not know it at __init__)."""
-        self.scenario = name
 
     def record(
         self,
@@ -101,30 +95,6 @@ class TimingRecorder:
         # file in a parseable state.
         with open(self._path, "a", encoding="utf-8", newline="") as f:
             csv.writer(f).writerow(row)
-
-    @contextmanager
-    def section(
-        self,
-        phase: str,
-        *,
-        subphase: str = "",
-        solve: str = "",
-        roll_index: int | str = "",
-    ):
-        """Time a block: ``with recorder.section('write_input'): ...``."""
-        t_start = time.perf_counter()
-        try:
-            yield
-        finally:
-            elapsed = time.perf_counter() - t_start
-            self.record(
-                phase,
-                subphase=subphase,
-                solve=solve,
-                roll_index=roll_index,
-                seconds=elapsed,
-                t_start=t_start,
-            )
 
     @property
     def path(self) -> Path:

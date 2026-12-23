@@ -1053,13 +1053,11 @@ def _not_before(text: Any, reference: Any) -> bool:
 
 
 def _pid_alive(pid: Any) -> bool:
-    """Whether a process *pid* exists on this host; ``True`` when that cannot be told (``psutil`` missing)."""
+    """Whether a process *pid* exists on this host; ``True`` when that cannot be told."""
+    import psutil
+
     if not isinstance(pid, int):
         return False
-    try:
-        import psutil
-    except ImportError:
-        return True
     try:
         return psutil.pid_exists(pid)
     except (OSError, psutil.Error):

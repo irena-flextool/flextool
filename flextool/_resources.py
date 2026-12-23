@@ -18,11 +18,6 @@ Two helpers are exposed:
     return the unpacked site-packages path (importlib.resources
     materialises zipped data on demand, but we never ship zipped so
     in practice this is always a stable filesystem path).
-
-``package_data_text(relative)``
-    Convenience wrapper that returns the file contents as a string —
-    handy when the caller doesn't actually need a path (YAML/JSON
-    parsing).
 """
 
 from __future__ import annotations
@@ -38,6 +33,3 @@ def package_data_path(relative: str) -> Path:
     return Path(resources.files(flextool).joinpath(relative))
 
 
-def package_data_text(relative: str) -> str:
-    """Text contents of ``flextool/<relative>``."""
-    return resources.files(flextool).joinpath(relative).read_text(encoding="utf-8")

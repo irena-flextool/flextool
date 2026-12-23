@@ -68,13 +68,6 @@ def read_only_uri_of_posix(posix: str) -> str:
     return SQLITE_PREFIX + "file:" + quote(posix, safe="/:") + "?mode=ro&uri=true"
 
 
-def read_only_sqlite_url(path: str | os.PathLike[str]) -> URL:
-    """The SQLAlchemy URL of :func:`read_only_sqlite_url_string`."""
-    url = to_sqlalchemy_url(read_only_sqlite_url_string(path))
-    assert not isinstance(url, str)
-    return url
-
-
 def is_sqlite_url(url: str) -> bool:
     """Whether *url* is an SQLite URL: it starts with ``sqlite:`` (any case, leading blanks ignored).  A plain
     string test: ``sqlite:///Z:/a.sqlite`` and ``sqlite://///server/share/x.sqlite`` (a UNC path on a network

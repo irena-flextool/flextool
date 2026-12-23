@@ -319,17 +319,6 @@ def split_solver_config_dirs(value: str | os.PathLike | Sequence[str | os.PathLi
     return out
 
 
-def input_db_filesystem_path(input_db_url: str | os.PathLike | None) -> Path | None:
-    """The file of a SQLite input database URL or bare path, else ``None`` (a server database, empty value).
-
-    Strips the ``sqlite:///`` scheme and an appended Spine filter query (``?spinedbfilter=...``, which Spine
-    Toolbox adds).  Pure string -> path; does not touch the filesystem.
-    """
-    from flextool.sqlite_url import sqlite_file_path
-
-    return sqlite_file_path(input_db_url)
-
-
 def _has_option_file(folder: Path) -> bool:
     try:
         return any((folder / f"{name}.opt").is_file() for name in SOLVER_NAMES)
@@ -549,7 +538,9 @@ def is_flextool_workspace(folder: Path) -> bool:
 def _database_candidates(input_db_url: str | os.PathLike | None) -> list[list[tuple[Path, str]]]:
     """The bounded database-layout ladders of tier 2, in order: the folder next to the database, then (a GUI
     project's database) the project's and the workspace's folder."""
-    db_path = input_db_filesystem_path(input_db_url)
+    from flextool.sqlite_url import sqlite_file_path
+
+    db_path = sqlite_file_path(input_db_url)
     if db_path is None:
         return []
     try:
@@ -1042,7 +1033,6 @@ __all__ = [
     "forget_trusted_folder",
     "holds_only_flextool_defaults",
     "note_project_set_up_here",
-    "input_db_filesystem_path",
     "is_flextool_workspace",
     "is_project_solver_config",
     "is_template_copy",

@@ -142,11 +142,5 @@ class FlexToolRunner:
         # ``state.timing_recorder``.
         if timing_recorder is not None:
             self.state.timing_recorder = timing_recorder
-            # Late-bind scenario when the CLI couldn't pass it in.
-            if scenario_name and not timing_recorder.scenario:
-                timing_recorder.set_scenario(scenario_name)
         elif self.state.timing_recorder is None:
-            self.state.timing_recorder = TimingRecorder(
-                work_folder=resolved_work_folder,
-                scenario=scenario_name,
-            )
+            self.state.timing_recorder = TimingRecorder(work_folder=resolved_work_folder)

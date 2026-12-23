@@ -22,10 +22,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from flextool.cli.cmd_run_flextool import (
-    _input_db_filesystem_path,
-    resolve_output_path,
-)
+from flextool.cli.cmd_run_flextool import resolve_output_path
 
 
 def _touch_db(path: Path) -> Path:
@@ -349,24 +346,8 @@ def test_tier4_bare_path_input_db(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Helper: _input_db_filesystem_path edge cases.
+# A URL that is not SQLite never roots at a project.
 # ---------------------------------------------------------------------------
-
-
-def test_helper_non_sqlite_scheme_returns_none():
-    """A non-sqlite URL (e.g. mysql) is not a local file → None."""
-    assert _input_db_filesystem_path("mysql://user@host/db") is None
-
-
-def test_helper_empty_returns_none():
-    assert _input_db_filesystem_path("") is None
-    assert _input_db_filesystem_path(None) is None
-
-
-def test_helper_strips_query_config(tmp_path):
-    db = tmp_path / "a" / "b.sqlite"
-    got = _input_db_filesystem_path(f"sqlite:///{db}?spinedbfilter=xyz")
-    assert got == Path(str(db))
 
 
 def test_helper_non_sqlite_with_input_sources_does_not_fire_tier2(tmp_path):
