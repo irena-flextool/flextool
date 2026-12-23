@@ -74,12 +74,10 @@ def _ask_replace(parent: tk.Misc, filename: str, when: str = "Replacing it delet
     ) == "replace"
 
 
-def _tell_added(parent: tk.Misc, names: list[str], one: str, several: str) -> None:
-    """#69: the files just added; *one* takes the name, *several* comes before the list."""
-    if len(names) == 1:
-        message_box.tell(parent, "File added", one.format(names[0]))
-    else:
-        message_box.tell(parent, "Files added", several, message_box.name_list(names))
+def added_text(names: list[str], one: str, several: str) -> str:
+    """The line that says which files were just added: *one* takes the one name, *several* comes before the list of
+    names."""
+    return one.format(names[0]) if len(names) == 1 else f"{several} {', '.join(names)}"
 
 
 def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
@@ -421,7 +419,7 @@ class AddDialog(tk.Toplevel):
             "Copy from FlexTool template", "Choose and copy templates...", self._on_copy_template,
         )
 
-        # ── Close button (very bottom) ───────────────────────────────
+        # ── Close button (very bottom), and the line that says what was just added ─────
         close_frame = ttk.Frame(self)
         close_frame.pack(fill="x", side="bottom", padx=10, pady=(15, 10))
 
@@ -429,6 +427,14 @@ class AddDialog(tk.Toplevel):
             close_frame, text="Close", command=self._on_back
         )
         close_btn.pack(side="right")
+        self._status_label = ttk.Label(close_frame, text="", justify="left",
+                                       wraplength=get_metrics(self).cw * 60)
+        self._status_label.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+    def _say(self, text: str) -> None:
+        """Show *text* (what was just added) on the line at the bottom of the dialog: a confirmation is not a box to
+        close."""
+        self._status_label.configure(text=text)
 
     # ── Event handlers ──────────────────────────────────────────────
 
@@ -586,11 +592,13 @@ class AddDialog(tk.Toplevel):
 
         if copied_names:
             self.result = True
+            # The name was used: the next copy starts with an empty field (an old name would be prepended to).
+            name_var.set("")
         if ready_names:
-            _tell_added(
-                self, ready_names, "'{}' is copied into the project's input sources.",
+            self._say(added_text(
+                ready_names, "'{}' is copied into the project's input sources.",
                 "These files are copied into the project's input sources:",
-            )
+            ))
 
     def _run_migration_callback(self, callback, name: str) -> None:
         """Invoke a migration-start callback (``_convert_xlsx_to_sqlite`` / ``_update_xlsx_version``).
@@ -699,11 +707,11 @@ class AddDialog(tk.Toplevel):
 
         if added_names:
             self.result = True
-            _tell_added(
-                self, added_names,
+            self._say(added_text(
+                added_names,
                 "'{}' is now in the input sources as an external reference; the file stays where it is.",
                 "These files are now in the input sources as external references; they stay where they are:",
-            )
+            ))
 
     def _on_add_xlsx(self) -> None:
         """Create an empty FlexTool Excel from the JSON master template, with the extensions the user chooses."""
@@ -775,7 +783,7 @@ class AddDialog(tk.Toplevel):
                 tmp_sqlite.unlink(missing_ok=True)
 
         self.result = True
-        message_box.tell(self, "File created", f"'{filename}' is now in the input sources.")
+        self._say(f"'{filename}' is now in the input sources.")
 
     def _on_add_sqlite(self) -> None:
         """Create a new Spine database from the master template, with the extensions the user chooses."""
@@ -808,7 +816,7 @@ class AddDialog(tk.Toplevel):
             return
 
         self.result = True
-        message_box.tell(self, "File created", f"'{filename}' is now in the input sources.")
+        self._say(f"'{filename}' is now in the input sources.")
 
     def _on_convert_old_flextool(self) -> None:
         """Convert a FlexTool 2.0 input data file (and optionally the

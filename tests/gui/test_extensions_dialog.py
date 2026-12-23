@@ -78,7 +78,8 @@ def _adder(tmp_path: Path, name: str) -> SimpleNamespace:
     input_dir = tmp_path / "input_sources"
     input_dir.mkdir()
     var = SimpleNamespace(get=lambda: name)
-    return SimpleNamespace(_input_dir=input_dir, _sqlite_name_var=var, _xlsx_name_var=var, result=False)
+    return SimpleNamespace(_input_dir=input_dir, _sqlite_name_var=var, _xlsx_name_var=var, result=False,
+                           _say=lambda _text: None)
 
 
 @pytest.fixture()

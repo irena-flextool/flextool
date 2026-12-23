@@ -391,15 +391,21 @@ class FilePickerDialog(tk.Toplevel):
             self._current_dir = resolved
             self._populate()
 
-    def _on_location_enter(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """Handle Enter key in the location bar."""
+    def _on_location_enter(self, event: tk.Event) -> str:  # type: ignore[type-arg]
+        """Enter in the location bar: a folder is shown, a file (a full path, or a name in the folder shown) is
+        picked and the dialog closes; anything else puts the shown folder back."""
         typed = self._loc_var.get().strip()
         if typed:
-            candidate = Path(typed)
+            candidate = Path(typed).expanduser()
+            if not candidate.is_absolute():
+                candidate = self._current_dir / candidate
             if candidate.is_dir():
                 self._navigate_to(candidate)
+            elif candidate.is_file():
+                self._finish([candidate.resolve()])
             else:
                 self._loc_var.set(str(self._current_dir))
+        return "break"     # not also the dialog's Enter (OK on the list's selection)
 
     def _on_double_click(self, event: tk.Event) -> None:  # type: ignore[type-arg]
         """Handle double-click on a Treeview item."""
@@ -453,12 +459,11 @@ class FilePickerDialog(tk.Toplevel):
 
         if not selected_paths:
             return  # nothing to do, Ok should be disabled anyway
+        self._finish(selected_paths)
 
-        if self._multiple:
-            self._result = selected_paths
-        else:
-            self._result = selected_paths[0]
-
+    def _finish(self, paths: list[Path]) -> None:
+        """Close with *paths* as the result (a list when several may be picked)."""
+        self._result = paths if self._multiple else paths[0]
         self._grab.release()
         self.destroy()
 

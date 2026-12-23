@@ -202,6 +202,23 @@ class DbEditorManager:
         self._reap_dead(db_path)
         return any(s.editor_alive() for s in self._sessions.get(db_path, []))
 
+    def running_under(self, folder: Path) -> list[Path]:
+        """The tracked databases in *folder* (at any depth) that a database editor has open now: those a rename or
+        move of *folder* would leave the editor writing to a path that is gone."""
+        try:
+            root = Path(folder).resolve()
+        except OSError:
+            return []
+        found = []
+        for path in list(self._sessions):
+            try:
+                inside = Path(path).resolve().is_relative_to(root)
+            except OSError:
+                continue
+            if inside and self.is_editor_running(path):
+                found.append(path)
+        return found
+
     def redetect(self, db_paths: Iterable[Path]) -> list[Path]:
         """Record a session for each of *db_paths* that a running database editor has open and FlexTool does not
         track yet (an editor left open over a FlexTool restart, or one the user started); returns those paths.

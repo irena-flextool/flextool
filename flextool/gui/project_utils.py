@@ -81,6 +81,36 @@ def create_project(name: str) -> Path:
     return project_path
 
 
+#: The project the first start makes (the name the tutorial uses), its input source (a copy of the example database
+#: the first start seeds in ``templates/``) and the one scenario of it checked, ready to run.
+TUTORIAL_PROJECT = "tutorial"
+TUTORIAL_SOURCE = "examples.sqlite"
+TUTORIAL_SCENARIO = "coal"
+
+
+def create_tutorial_project(templates: Path) -> Path | None:
+    """Make the project :data:`TUTORIAL_PROJECT` with a copy of ``<templates>/examples.sqlite`` as its input source
+    (source number 1), that source checked and of its scenarios only :data:`TUTORIAL_SCENARIO`: a project to press
+    Run in.  Returns the project folder, or ``None`` (nothing made) when the example database is not there.  The
+    caller makes it only in a workspace with no project."""
+    from flextool.gui.data_models import ProjectSettings
+    from flextool.gui.settings_io import save_project_settings
+    from flextool.scenario_key import format_key, source_key
+
+    example = Path(templates) / TUTORIAL_SOURCE
+    if not example.is_file():
+        return None
+    project_path = create_project(TUTORIAL_PROJECT)
+    shutil.copy2(example, project_path / "input_sources" / TUTORIAL_SOURCE)
+    key = source_key(TUTORIAL_SOURCE, None)
+    save_project_settings(project_path, ProjectSettings(
+        input_source_numbers={key: 1},
+        checked_input_sources=[key],
+        checked_available_scenarios=[format_key(1, TUTORIAL_SCENARIO)],
+    ))
+    return project_path
+
+
 def list_projects() -> list[str]:
     """Return a sorted list of project directory names.
 

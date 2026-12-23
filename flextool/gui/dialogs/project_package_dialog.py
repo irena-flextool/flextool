@@ -1,4 +1,4 @@
-"""The project export and import dialogs (Manage projects → **Export…** / **Import…**).
+"""The project export, verify and import dialogs (Manage projects → **Export…** / **Verify…** / **Import…**).
 
 Export lists what every package holds (greyed), a checkbox tree of the project's result runs with their sizes, the
 external input files option and the package file; the total is the uncompressed size (parquet barely compresses).
@@ -25,7 +25,7 @@ from flextool import project_package as pp
 from flextool.gui.check_tree import CHECK_OFF, CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
+from flextool.gui.dialogs._modal_base import ModalBase, ModalGrab, retire_on_destroy
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +132,8 @@ class ExportDialog(tk.Toplevel):
         names = ", ".join(name for name, _size in inputs) or "none"
         lines = [
             f"Input sources ({format_size(input_bytes)}): {names}",
+            *([f"Left out (not input sources): {', '.join(self._fixed['left_out'])}"] if self._fixed["left_out"]
+              else []),
             "settings.yaml, without the settings of this machine (execution limits, parallel executions, "
             "learned memory budgets)",
         ]
@@ -527,6 +529,72 @@ class ImportDialog(tk.Toplevel):
         self.result = None
         self._grab.release()
         self.destroy()
+
+
+class VerifyDialog(ModalBase):
+    """The check of the package *zip_path* (``verify_package``: member names, every checksum, the versions), run on a
+    worker; the report (``describe_verify``) is shown in the dialog.  ``self.report`` is the report once done."""
+
+    _COLOURS = {"warning": WARNING_FG, "problem": ERROR_FG}
+
+    def __init__(self, parent: tk.Misc, zip_path: Path) -> None:
+        super().__init__(parent, f"Verify package {zip_path.name}")
+        self.report: pp.VerifyReport | None = None
+        self._zip_path = zip_path
+        self.heading(self.body, str(zip_path))
+        self.status_label = self.paragraph(self.body, "Checking the package…", pady=(self.lh // 2, 0))
+        self.lines_frame = ttk.Frame(self.body)
+        self.lines_frame.pack(fill="x")
+        row = self.buttons()
+        self.close_button = ttk.Button(row, text="Close", command=self.cancel)
+        self.close_button.pack(side="right")
+        self._worker = _Worker(lambda: pp.verify_package(zip_path))
+        self.show()
+        self.after(_POLL_MS, self._poll)
+
+    def initial_focus(self) -> tk.Misc | None:
+        return self.close_button
+
+    def _poll(self) -> None:
+        worker = self._worker
+        if not worker.done:
+            self.after(_POLL_MS, self._poll)
+            return
+        if worker.error is not None:
+            logger.warning("Verifying %s failed", self._zip_path, exc_info=worker.error)
+            self.status_label.configure(text=f"The package could not be checked: {worker.error}",
+                                        foreground=ERROR_FG)
+            return
+        self.report = worker.result  # type: ignore[assignment]
+        assert self.report is not None
+        self.status_label.configure(
+            text="The package is intact." if self.report.ok else "The package has problems: see the red lines.",
+            foreground="" if self.report.ok else ERROR_FG)
+        for kind, line in pp.describe_verify(self.report):
+            label = self.paragraph(self.lines_frame, line, pady=(2, 0))
+            if kind in self._COLOURS:
+                label.configure(foreground=self._COLOURS[kind])
+        _centre(self, self._parent)     # the report made it taller
+
+    def label_texts(self) -> list[str]:
+        """The report lines shown (for tests)."""
+        return [child.cget("text") for child in self.lines_frame.winfo_children()]
+
+    def cancel(self) -> None:
+        if not self._worker.done:
+            return      # the check reads the whole package; it ends by itself
+        self.close()
+
+
+def ask_verify(parent: tk.Misc) -> VerifyDialog | None:
+    """Choose a package file and open its :class:`VerifyDialog` (``None`` when no file was chosen)."""
+    from flextool.gui.dialogs.file_picker import FilePickerDialog
+
+    picker = FilePickerDialog(parent, title="Choose a FlexTool project package to verify", initialdir=str(Path.cwd()),
+                              filetypes=[("FlexTool project package", "*.zip"), ("All files", "*")])
+    if not picker.result:
+        return None
+    return VerifyDialog(parent, Path(picker.result))
 
 
 def show_export_dialog(parent: tk.Misc, project_dir: Path, *, jobs_running: Callable[[], bool] | None = None

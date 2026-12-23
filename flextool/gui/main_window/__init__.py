@@ -997,6 +997,9 @@ class MainWindow(
         self.bind_all("<F9>", lambda e: self._on_add_to_execution())
         self.bind_all("<Control-Key-a>", self._on_ctrl_a)
         self.bind_all("<Control-Key-A>", self._on_ctrl_a)
+        # In a text field (here and in every dialog) Ctrl+A selects all of its text instead.
+        from flextool.gui.text_fields import install_select_all
+        install_select_all(self)
         # The single keys work from every widget of the main window (bound on the root's tag, which only the main
         # window's widgets carry, so other windows and dialogs never get them), except while typing in a text
         # entry (_is_text_entry): 'a' selects all available scenarios, space checks / unchecks the selected

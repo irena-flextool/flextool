@@ -143,6 +143,28 @@ a parameter of your own uses stays).
     with "Did you mean 'mip_feasibility_tolerance'?" on its own line, and then says that the file is held.  Its
     paths are relative to the workspace (`projects/teamcase/solver_config`).  Before, it was one long paragraph with
     three full paths.
+- The project dialog, the Add dialog and project packages:
+  - **Create** in the project dialog opens the new project.  Before, it was only added to the list, and the next step
+    of the tutorial, **Add…**, needed a project.  The buttons that act on a project sit under the list, so none is
+    cut off at the dialog's default size (before, **Cancel** showed as "Canc").
+  - The project dialog has **Rename…** (a folder rename, as F2 does) and **Verify…**, which checks a package file
+    and shows what `flextool-project verify` prints: versions, warnings, and whether every file matches its checksum.
+    A project is not renamed while one of its databases is open in the database editor.
+  - The first start in a folder with no project makes the project `tutorial` with a copy of `examples.sqlite` as its
+    input source and the scenario *coal* checked, and opens it.  Before, the window opened on an empty project list.
+  - The Add dialog says what it added on a line at its bottom.  Before, a "File added" box had to be closed after each
+    copy.  The **New name** field is emptied once a copy is made, also after a copy that updates or converts an
+    older Excel file: before, the old name stayed, and Ctrl+A did not select it, so a new name typed over it was put
+    in front of it (`demand_dbold_case.sqlite`).
+  - Ctrl+A selects all of the text in every text field.  Before, it moved the cursor to the start of the line.
+  - A full file path typed in the file chooser's **Location**, then Enter, chooses that file.  Before, the chooser
+    went back to its folder.
+  - A project package carries only the input sources of `input_sources/`.  Before, it carried every file there,
+    such as the copy an Excel update keeps (`old_case.v25.bak.xlsx`).  The export dialog lists the files it leaves
+    out.
+  - *Solver options → On this computer* lists a received solver option file of the project that waits for review
+    (`highs.opt.review`) with "Review this file: it came with an imported project".  Before, it said that no file
+    differed from FlexTool's defaults.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

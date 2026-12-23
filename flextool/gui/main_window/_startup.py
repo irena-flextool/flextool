@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 
-from flextool.gui.project_utils import get_projects_dir
+from flextool.gui.project_utils import TUTORIAL_PROJECT, create_tutorial_project, get_projects_dir, list_projects
 from flextool.gui.settings_io import load_global_settings, save_global_settings
 from flextool.gui.dialogs import message_box
 from flextool.gui.main_window._helpers import _DOCS_TROUBLESHOOTING, _DOCS_UPDATING, logger
@@ -31,8 +31,13 @@ class StartupMixin:
         self._refresh_project_combo()
 
         recent = self.global_settings.recent_project
+        # A workspace with no project gets the tutorial project once the example database is seeded
+        # (``_open_tutorial_if_pending``), instead of the Project dialog.
+        self._tutorial_pending = not list_projects()
         if recent and (projects_dir / recent).is_dir():
             self._switch_project(recent)
+        elif self._tutorial_pending:
+            self.project_menu_btn.configure(style="Accent.TButton")
         else:
             # No valid recent project -- highlight Project menu and show dialog
             self.project_menu_btn.configure(style="Accent.TButton")
@@ -78,9 +83,30 @@ class StartupMixin:
             finally:
                 done.set()
                 self.post_to_main(self._show_runtime_files_progress, state)
+                self.post_to_main(self._open_tutorial_if_pending)
 
         threading.Thread(target=worker, name="flextool-runtime-files", daemon=True).start()
         self.after(500, self._show_runtime_files_progress, state, True)
+
+    def _open_tutorial_if_pending(self) -> None:
+        """After the start-up seeding of a workspace that had no project: make the project ``tutorial`` (the example
+        database as its input source, one scenario checked; ``create_tutorial_project``) and open it, unless a
+        project was made or opened meanwhile.  Without the example database the Project dialog opens, as for
+        any start without a project."""
+        if not getattr(self, "_tutorial_pending", False) or not self.winfo_exists():
+            return
+        self._tutorial_pending = False
+        if self.current_project is not None or list_projects():
+            return
+        try:
+            made = create_tutorial_project(get_projects_dir().parent / "templates")
+        except OSError:
+            logger.warning("The tutorial project was not made", exc_info=True)
+            made = None
+        if made is not None:
+            self._switch_project(TUTORIAL_PROJECT)
+        else:
+            self._show_project_dialog_if_needed()
 
     def _show_runtime_files_progress(self, state: dict, reveal: bool = False) -> None:
         """Show (*reveal*: from half a second on), update or remove the start-up line of ``_start_runtime_files``."""

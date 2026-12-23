@@ -24,13 +24,16 @@ _DOCS_SHARING = "flextool_gui_interface.md#sharing-a-project"
 #: Why a rename or delete of the open project is refused while its jobs run or wait (also the main window's F2).
 PROJECT_JOBS_RUNNING = ("The project has running or waiting jobs, which write into its folder. Wait for them to "
                         "finish, or stop them in the Execution window, and try again.")
+#: Why a rename of a project is refused while one of its databases is open in the database editor.
+PROJECT_EDITOR_OPEN = ("A database of the project is open in the database editor, which would go on writing to the "
+                       "old folder. Commit your changes, close the editor and try again.")
 
 
 class ProjectDialog(tk.Toplevel):
     """Modal dialog for creating, selecting, renaming, and deleting projects.
 
     After the dialog closes:
-      * ``self.result`` holds the selected project name (Open clicked) or
+      * ``self.result`` holds the project name to open (Open clicked, or the project just created or imported) or
         ``None`` if the user cancelled.
       * ``self.deleted_names`` lists projects that were deleted while the
         dialog was open.  The caller can use it to check whether the
@@ -41,11 +44,12 @@ class ProjectDialog(tk.Toplevel):
     *before_project_change(name)* is asked before a project is renamed or
     deleted (the AI assistant closes its chat window of that project and lets
     its workers finish); ``False`` refuses the change.  Rename and delete are
-    refused while *jobs_running(name)* is true.
+    refused while *jobs_running(name)* is true, a rename also while *editor_open(name)* is (a database of the
+    project open in the database editor).  *on_renamed(old, new)* is called after a rename.
 
-    **Export…** writes the selected project to a ``.flextool.zip`` package
-    (refused while *jobs_running(name)* is true); **Import…** unpacks one as a
-    new project, which is then opened (``self.result``).
+    **Rename…** (or F2) renames the selected project's folder.  **Export…** writes the selected project to a
+    ``.flextool.zip`` package (refused while *jobs_running(name)* is true); **Verify…** checks a package file;
+    **Import…** unpacks one as a new project, which is then opened (``self.result``).
     """
 
     def __init__(
@@ -54,6 +58,8 @@ class ProjectDialog(tk.Toplevel):
         current_project: str | None = None,
         before_project_change: Callable[[str], bool] | None = None,
         jobs_running: Callable[[str], bool] | None = None,
+        editor_open: Callable[[str], bool] | None = None,
+        on_renamed: Callable[[str, str], None] | None = None,
     ) -> None:
         super().__init__(parent)
         retire_on_destroy(self)  # its Tk variables, on the Tk thread
@@ -64,6 +70,8 @@ class ProjectDialog(tk.Toplevel):
         self._current_project = current_project
         self._before_project_change = before_project_change
         self._jobs_running = jobs_running
+        self._editor_open = editor_open
+        self._on_renamed = on_renamed
 
         # ── Modal behaviour ─────────────────────────────────────────
         self.transient(parent)
@@ -150,37 +158,35 @@ class ProjectDialog(tk.Toplevel):
         # Enable/disable Ok when listbox selection changes
         self._project_listbox.bind("<<ListboxSelect>>", lambda _e: self._update_ok_state())
 
+        # -- What to do with a project: under the list (the selected one, or a package file) --
+        actions = ttk.Frame(existing_frame)
+        actions.pack(fill="x", pady=(5, 0))
+        self._rename_btn = ttk.Button(actions, text="Rename…", command=self._start_inline_rename, state="disabled")
+        self._rename_btn.pack(side="left")
+        self._delete_btn = ttk.Button(actions, text="Delete", command=self._on_delete_clicked, state="disabled")
+        self._delete_btn.pack(side="left", padx=(10, 0))
+        self._export_btn = ttk.Button(actions, text="Export…", command=self._on_export_clicked, state="disabled")
+        self._export_btn.pack(side="left", padx=(10, 0))
+        self._verify_btn = ttk.Button(actions, text="Verify…", command=self._on_verify_clicked)
+        self._verify_btn.pack(side="left", padx=(10, 0))
+        self._import_btn = ttk.Button(actions, text="Import…", command=self._on_import_clicked)
+        self._import_btn.pack(side="left", padx=(10, 0))
+
         # -- Bottom buttons --
         btn_frame = ttk.Frame(self)
         btn_frame.pack(fill="x", **pad)
 
         self._open_btn = ttk.Button(btn_frame, text="Open the selected project", command=self._on_open, state="disabled")
         self._open_btn.pack(side="left")
-
-        self._delete_btn = ttk.Button(
-            btn_frame,
-            text="Delete",
-            command=self._on_delete_clicked,
-            state="disabled",
-        )
-        self._delete_btn.pack(side="left", padx=(10, 0))
-
-        self._export_btn = ttk.Button(
-            btn_frame, text="Export…", command=self._on_export_clicked, state="disabled",
-        )
-        self._export_btn.pack(side="left", padx=(10, 0))
-        self._import_btn = ttk.Button(btn_frame, text="Import…", command=self._on_import_clicked)
-        self._import_btn.pack(side="left", padx=(10, 0))
-
         self._cancel_btn = ttk.Button(btn_frame, text="Cancel", command=self._on_cancel)
         self._cancel_btn.pack(side="right")
 
     # ── Helpers ──────────────────────────────────────────────────────
 
     def _update_ok_state(self) -> None:
-        """Enable Open/Delete buttons when a project is selected."""
+        """Enable the buttons that act on the selected project when one is selected."""
         state = "normal" if self._project_listbox.curselection() else "disabled"
-        for button in (self._open_btn, self._delete_btn, self._export_btn):
+        for button in (self._open_btn, self._rename_btn, self._delete_btn, self._export_btn):
             button.configure(state=state)
 
     def _populate_projects(self) -> None:
@@ -202,6 +208,14 @@ class ProjectDialog(tk.Toplevel):
         if self._jobs_running is None or not self._jobs_running(name):
             return False
         message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
+        return True
+
+    def _editor_refuses(self, name: str) -> bool:
+        """Whether a database of project *name* is open in the database editor, which a rename would leave writing
+        to the old folder; the refusal is said."""
+        if self._editor_open is None or not self._editor_open(name):
+            return False
+        message_box.tell(self, "Close the database editor first", PROJECT_EDITOR_OPEN)
         return True
 
     def _project_change_allowed(self, name: str) -> bool:
@@ -234,19 +248,10 @@ class ProjectDialog(tk.Toplevel):
             logger.warning("Creating project %r failed", name, exc_info=True)
             message_box.tell(self, "The project was not created", str(exc), kind="error")
             return
-
-        self._populate_projects()
-        # Select the newly created project in the listbox
-        items = self._project_listbox.get(0, "end")
-        try:
-            idx = list(items).index(name)
-            self._project_listbox.selection_clear(0, "end")
-            self._project_listbox.selection_set(idx)
-            self._project_listbox.see(idx)
-        except ValueError:
-            pass
-        self._new_name_var.set("")
-        self._update_ok_state()
+        # The new project is opened: the next step is adding its input sources in the main window.
+        self.result = name
+        self._grab.release()
+        self.destroy()
 
     def _on_open(self) -> None:
         name = self._selected_project()
@@ -276,6 +281,14 @@ class ProjectDialog(tk.Toplevel):
             def jobs() -> bool:
                 return self._jobs_running(name)
         show_export_dialog(self, get_projects_dir() / name, jobs_running=jobs)
+
+    def _on_verify_clicked(self) -> None:
+        """Check a package file (its checksums and versions) and show the report."""
+        from flextool.gui.dialogs.project_package_dialog import ask_verify
+
+        dialog = ask_verify(self)
+        if dialog is not None:
+            self.wait_window(dialog)
 
     def _on_import_clicked(self) -> None:
         """Import a project package as a new project and open it."""
@@ -348,7 +361,7 @@ class ProjectDialog(tk.Toplevel):
             return
         index = sel[0]
         old_name = self._project_listbox.get(index)
-        if self._jobs_refuse(old_name):
+        if self._jobs_refuse(old_name) or self._editor_refuses(old_name):
             return
 
         # Cancel any previous rename entry
@@ -409,6 +422,8 @@ class ProjectDialog(tk.Toplevel):
         if old_name == self._current_project:
             self._current_project = new_name
             self.renamed_current = new_name
+        if self._on_renamed is not None:
+            self._on_renamed(old_name, new_name)
         self._populate_projects()
         # Re-select the renamed project
         items = self._project_listbox.get(0, "end")

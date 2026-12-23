@@ -16,7 +16,7 @@ from flextool.gui.settings_io import (
     solver_defaults_notice,
 )
 from flextool.gui.assistant.strings import PROJECT_STILL_FINISHING as ASSISTANT_STILL_FINISHING
-from flextool.gui.dialogs.project_dialog import PROJECT_JOBS_RUNNING
+from flextool.gui.dialogs.project_dialog import PROJECT_EDITOR_OPEN, PROJECT_JOBS_RUNNING
 from flextool.gui.input_sources import InputSourceManager
 from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenarioManager
 from flextool.gui.execution_manager import KILL_REASON_PROJECT_DELETED, KILL_REASON_PROJECT_SWITCHED
@@ -85,6 +85,9 @@ class ProjectMixin:
         if self._project_jobs_running(self.current_project):
             message_box.tell(self, "Wait for the runs to finish", PROJECT_JOBS_RUNNING)
             return
+        if self._project_editor_open(self.current_project):
+            message_box.tell(self, "Close the database editor first", PROJECT_EDITOR_OPEN)
+            return
 
         new_name = simpledialog.askstring(
             "Rename project",
@@ -130,6 +133,7 @@ class ProjectMixin:
             self._assistant.ensure_open(self.current_project)
             return
 
+        self._project_renamed(self.current_project, new_name)
         # Update global settings if the renamed project was the recent one
         if self.global_settings.recent_project == self.current_project:
             self.global_settings.recent_project = new_name
@@ -151,6 +155,8 @@ class ProjectMixin:
             self, current_project=self.current_project,
             before_project_change=self._before_project_change,
             jobs_running=self._project_jobs_running,
+            editor_open=self._project_editor_open,
+            on_renamed=self._project_renamed,
         )
 
         # The open project under the name the dialog left it with (it may
@@ -225,6 +231,20 @@ class ProjectMixin:
         self._xlsx_converting_sources.clear()
         self._xlsx_conversion_queue.clear()
         self._xlsx_pending_scenarios.clear()
+
+    def _project_editor_open(self, name: str) -> bool:
+        """Whether a database in project *name*'s folder is open in the database editor (a session this window
+        launched or found): a rename would leave that editor on a path that is gone."""
+        return bool(self.db_editor_mgr.running_under(get_projects_dir() / name))
+
+    def _project_renamed(self, old: str, new: str) -> None:
+        """Project *old* is now *new*: the databases of its folder already warned about as newer than this
+        FlexTool stay warned under their new paths (one warning per database in a session)."""
+        projects = get_projects_dir().resolve()
+        old_root, new_root = projects / old, projects / new
+        moved = {(path, version) for path, version in self._newer_warned if path.is_relative_to(old_root)}
+        self._newer_warned -= moved
+        self._newer_warned |= {(new_root / path.relative_to(old_root), version) for path, version in moved}
 
     def _project_jobs_running(self, name: str) -> bool:
         """Whether project *name* has running or pending execution jobs (only the open project can)."""

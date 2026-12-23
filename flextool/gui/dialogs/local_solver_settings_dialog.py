@@ -83,6 +83,21 @@ def _edited_option_files(folder: Path) -> list[str]:
     return edited
 
 
+#: The line of a received option file that waits for review (``<solver>.opt.review``), after its name.
+HELD_FILE_NOTE = ("Review this file: it came with an imported project. No run reads it until you rename it to end in\n"
+                  ".opt and tick the box above.")
+
+
+def _held_option_files(project: Path) -> list[str]:
+    """The project's ``<solver>.opt.review`` files (``held_option_files``); a folder that cannot be read lists none."""
+    from flextool._solver_config_source import held_option_files
+
+    try:
+        return held_option_files(project)
+    except OSError:
+        return []
+
+
 class LocalSolverSettingsDialog(tk.Toplevel):
     """The modal "On this computer" dialog.  *workspace* is the folder whose trust it shows (default: the current
     folder, the FlexTool window's workspace); *project* the open GUI project, whose own ``solver_config`` trust
@@ -223,14 +238,18 @@ class LocalSolverSettingsDialog(tk.Toplevel):
             row += 1
             own = self.project / "solver_config"
             edited = _edited_option_files(own)
-            ttk.Label(
-                body, justify="left", foreground="#666666",
-                text=(f"{own}\n"
-                      + (f"Edited: {', '.join(edited)}. Its runs use them over the workspace's files. Read them before\n"
-                         "you tick the box, above all when the project came from someone else."
-                         if edited else "No file there differs from FlexTool's defaults.")
-                      + (f"\n{self.project_trust_note}" if self.project_trust_note else "")),
-            ).grid(row=row, column=0, columnspan=3, sticky="w")
+            held = _held_option_files(self.project)
+            lines = [str(own)]
+            if edited:
+                lines.append(f"Edited: {', '.join(edited)}. Its runs use them over the workspace's files. Read them "
+                             "before\nyou tick the box, above all when the project came from someone else.")
+            lines += [f"{name}: {HELD_FILE_NOTE}" for name in held]
+            if not edited and not held:
+                lines.append("No file there differs from FlexTool's defaults.")
+            if self.project_trust_note:
+                lines.append(self.project_trust_note)
+            self.project_folder_label = ttk.Label(body, justify="left", foreground="#666666", text="\n".join(lines))
+            self.project_folder_label.grid(row=row, column=0, columnspan=3, sticky="w")
             row += 1
 
         buttons = ttk.Frame(body)
