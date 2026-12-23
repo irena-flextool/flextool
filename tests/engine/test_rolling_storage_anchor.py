@@ -19,6 +19,7 @@ Before, every roll cycled on itself from a free level: roll 1 could start at 70 
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import polars as pl
@@ -308,3 +309,79 @@ def test_notice_names_the_anchored_node_with_the_marker(tmp_path, coded_log):
     run_chain_from_db(url, SCENARIO, work_folder=tmp_path / "w1")
     lines = [ln for ln in coded_log().splitlines() if "rolling_cyclic_storage_anchored" in ln]
     assert len(lines) == 1 and "Affected nodes: tank." in lines[0]
+
+
+# A nested roll whose horizon ends in a period the upper solve does not hand down
+# ---------------------------------------------------------------------------
+# The lp_snapshot fixtures nested_close_share / nested_anchor_share (tools/lp_snapshot_fixtures/_coarse_storage.py):
+# nested_fix_quantity (invest -> 6-h storage solve -> rolling dispatch, four 72-h periods p2020..p2035) with the
+# battery bind_within_solve + fix_start 0.1 on 50 MWh in service (number_of_existing_storages 50 x unit_size_energy
+# 1, no investment in the dispatch), horizon method free.  No upper target lies at the first roll's horizon end, so
+# the end is pinned at the fix_start share 0.1 x 50 / 1 = 5 (state units of 1 MWh): = in the closing roll
+# (close_share), >= in a roll short of the instance's end (anchor_share).  The end is not free, so no W-0534.
+
+
+def _fixture_steps(tmp_path_factory, fixture: str, *, binding: str | None = None) -> dict:
+    """The solved steps of the lp_snapshot ``fixture`` (its patch on tests.json), the battery's
+    storage_binding_method of the fixture's alternative replaced by ``binding`` when given."""
+    import json
+
+    from flextool.engine import run_chain_from_db
+    from flextool.update_flextool.db_migration import migrate_database
+    from tests.db_utils import json_to_db
+    from tests.model.test_lp_snapshot_storage_fixtures import REPO, _lp_snapshot
+
+    lps = _lp_snapshot()
+    data = lps.PATCHES[fixture](json.loads((REPO / lps._T).read_text(encoding="utf-8")))
+    if binding is not None:
+        pack = sys.modules["lp_snapshot_fixtures._common"]._pack
+        hits = [row for row in data["parameter_values"]
+                if row[:3] == ["storage", "battery", "storage_binding_method"] and row[4] == fixture]
+        assert len(hits) == 1
+        hits[0][3] = pack(binding)
+    work = tmp_path_factory.mktemp(fixture)
+    (work / "fixture.json").write_text(json.dumps(data), encoding="utf-8")
+    url = json_to_db(work / "fixture.json", work / "fixture.sqlite")
+    migrate_database(url)
+    steps = run_chain_from_db(url, fixture, work_folder=work / "work", keep_solutions=True)
+    for step in steps.values():
+        assert step.solution is not None
+    return steps
+
+
+def _w0534(log: str) -> list[str]:
+    return [ln for ln in log.splitlines() if ln.endswith("[W-0534]")]
+
+
+def test_nested_roll_outside_the_handed_periods_closes_at_the_start_share(tmp_path_factory, coded_log):
+    """nested_close_share: one dispatch roll of 288 h holds p2020..p2035 (first and closing roll); the storage
+    solve hands p2020 + p2025 (fix_quantity targets at their ends), so the horizon end p2035 t0072 is closed at
+    the fix_start share: state = 5 MWh.  The end is pinned, so no endowment warning."""
+    steps = _fixture_steps(tmp_path_factory, "nested_close_share")
+    (roll,) = rolls(steps, "dispatch_fullYear_roll")
+    assert row_bounds(build(roll.flex_data), "storage_state_roll_close_share", "battery") == {
+        "storage_state_roll_close_share[battery,p2035,t0072]": (pytest.approx(5.0), pytest.approx(5.0))}
+    assert state(roll, "battery")["t0072"] == pytest.approx(5.0, abs=1e-6)
+    assert _w0534(coded_log()) == []
+
+
+def test_nested_roll_outside_the_handed_periods_is_anchored_at_the_start_share(tmp_path_factory, coded_log):
+    """nested_anchor_share: the storage solve hands p2025..p2035 but not p2020; the first dispatch roll (horizon
+    36 h) ends at p2020 t0036 with no upper target, so it is anchored at >= 5 MWh.  No endowment warning."""
+    steps = _fixture_steps(tmp_path_factory, "nested_anchor_share")
+    first = rolls(steps, "dispatch_fullYear_roll")[0]
+    lb, ub = row_bounds(build(first.flex_data), "storage_state_roll_anchor_share", "battery")[
+        "storage_state_roll_anchor_share[battery,p2020,t0036]"]
+    assert (lb, ub) == (pytest.approx(5.0), float("inf"))
+    assert state(first, "battery")["t0036"] >= 5.0 - 1e-6
+    assert _w0534(coded_log()) == []
+
+
+def test_nested_forward_chain_outside_the_handed_periods_is_an_endowment(tmp_path_factory, coded_log):
+    """nested_close_share with the battery bind_forward_only: no roll-end row, the chain from fix_start (5 MWh)
+    ends free at p2035 t0072, so the dispatch warns about the endowment, naming the battery (the storage solve,
+    a forward chain from fix_start too, warns as well)."""
+    steps = _fixture_steps(tmp_path_factory, "nested_close_share", binding="bind_forward_only")
+    lines = [ln for ln in _w0534(coded_log()) if "'dispatch_fullYear_roll'" in ln]
+    assert len(lines) == 1 and "('battery')" in lines[0], lines
+    assert not row_terms(build(rolls(steps, "dispatch_fullYear_roll")[0].flex_data), "storage_state_roll_close_share")

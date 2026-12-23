@@ -65,6 +65,10 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- The warning "storage ends free…; its storage_state_start energy is usable" [W-0534] no longer appears for a
+  `bind_within_solve` storage with `fix_start` in a nested rolling solve whose roll ends in a period the upper solve
+  does not plan (`plans_to_lower_solve_periods`): that roll's end is held at the `storage_state_start` share of the
+  capacity, so the start energy cannot be used up.  The model was right; only the warning was wrong.
 - The memory cap `MALLOC_ARENA_MAX=4` (glibc's malloc arenas, Linux) now applies to the engine, as the documentation
   says.  FlexTool set it inside the running engine, after glibc had read it, so it reached only the engine's child
   processes.  `flextool-run`, the FlexTool window, the workflow runner, the calibrator and the representative-period

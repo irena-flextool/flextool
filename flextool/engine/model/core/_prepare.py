@@ -380,7 +380,8 @@ def _check_storage_accounting(b: _Build) -> None:
       built (_warn_reference_below_start).  (fix_start_end with storage_state_end below storage_state_start is not
       warned about: a drawdown the user stated; the matching end still caps the investment.)
     * fix_start on a forward chain (bind_forward_only, bind_forward_only_blended_weights) whose capacity at the start
-      is not a decision of the solve, with an open end (no fix_end, no use_reference_value, no upper-level fix): the
+      is not a decision of the solve, with an open end (no fix_end, no use_reference_value, no upper-level fix, no
+      rolling roll end tied to a level): the
       start is an endowment the run may use up; a warning with its size (owner decision).
     * A forward chain without representative periods whose explicit start (fix_start, or the reference start of
       use_reference_value) is on capacity the solve invests in or extends during the start period, in a solve that
@@ -430,7 +431,12 @@ def _check_storage_accounting(b: _Build) -> None:
         nested = set(fixed["n"].to_list())
     reference = (set(str(n) for n in d.storage_use_reference_value["n"].to_list())
                  if _has_rows(d.storage_use_reference_value) else set())
-    open_end = forward - nested - reference - fix_end
+    # A rolling roll whose end is tied to a level (storage_roll_end: the carry, or the fix_start share where a nested
+    # roll's horizon ends outside the periods the upper solve hands down) is not open either.
+    from flextool.engine.preprocess.flex_data._readers import _roll_end_tied_nodes
+    tied = _roll_end_tied_nodes(getattr(d, "storage_roll_end", None))
+    tied = set() if tied is None else set(str(n) for n in tied["n"].to_list())
+    open_end = forward - nested - reference - fix_end - tied
     endowed = sorted(n for n in open_end & fix_start if n in share and not investable(n))
     if endowed and d.p_state_existing_capacity is not None:
         exist = {(str(n), str(p)): float(v) for n, p, v in d.p_state_existing_capacity.frame.select(

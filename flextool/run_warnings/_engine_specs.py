@@ -505,8 +505,9 @@ ENGINE_SPECS: tuple[WarningSpec, ...] = (
         body=(
             "The storages start the solve at `storage_state_start` on capacity the solve cannot change "
             "(existing capacity, no investment or life extension in the start period) and chain forward to a "
-            "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value` and no end fixed by an "
-            "upper-level solve. The run may then use this start energy without producing it. This is a valid "
+            "free end: `bind_forward_only`, no `fix_end`, no `use_reference_value`, no end fixed by an "
+            "upper-level solve and, in a rolling solve, no roll end held at a level (the carried level, or the "
+            "`storage_state_start` share where a nested roll ends in a period the upper solve does not plan). The run may then use this start energy without producing it. This is a valid "
             "model of an initial stock (an endowment). The warning is given in the first solve of each level "
             "(a start carried from an earlier solve is not an endowment). The debug log gives the energy per "
             "node and in total (MWh, on the existing capacity before any retirement in the solve).\n\n"
