@@ -746,6 +746,7 @@ a parameter of your own uses stays).
   used.
 - The plot configuration (`default_plots.yaml`, 100 kB) is read with the C YAML reader and once per file version:
   0.013 s instead of 0.12 s, which a run paid twice and the Result viewer up to six times per session.
+- Developers: the `[dev]` extra includes `networkx`, so CI tests the Result viewer's network view.
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 

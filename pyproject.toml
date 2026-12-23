@@ -208,6 +208,10 @@ dev = [
     # dev/CI requirement, not optional.  Locally the Bash hook
     # (tools/agent_bash_guard.py) asks agents for an explicit ``-n 8`` or fewer.
     "pytest-xdist>=3.0",
+    # The network view's tests (tests/gui/test_network_graph.py) draw with the
+    # viewer extra's networkx; build_network_figure asks for it before it reads
+    # the database, so without it CI would not test the view.
+    "networkx>=3.0",
     "ruff>=0.5",
     "setuptools>=61",
 ]

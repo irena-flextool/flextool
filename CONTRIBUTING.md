@@ -16,7 +16,8 @@
    pip install -e ".[dev]" -c .github/constraints.txt
    ```
    The `[dev]` extra pulls in `pytest` (pinned to the 9.x series), `pytest-xdist`,
-   `pytest-timeout`, `ruff` and `setuptools`. The CI workflows install the same
+   `pytest-timeout`, `ruff`, `setuptools` and `networkx` (the network view's tests draw
+   with it). The CI workflows install the same
    `.[dev]` extra with the same constraints file, so a local run uses the test tools
    and the polars / pandas / numpy versions CI uses (a result can depend on them:
    row order, `-0` in a written table). `pyproject.toml` keeps the wider ranges users
