@@ -17,44 +17,19 @@ from flextool.project_package._common import (
 )
 
 
-def _source_file_of_run(project_dir: Path, run: str, settings: dict) -> Path | None:
-    """The input file in the project (as it would be shipped) that the run *run* was made from."""
-    from flextool.scenario_key import LEGACY_SOURCE_NUMBER, folder_source
-
-    owners = {str(k): int(v) for k, v in (settings.get("bare_output_owners") or {}).items()}
-    number, _scenario = folder_source(project_dir / RESULTS_DIR / run, owners)
-    if number == LEGACY_SOURCE_NUMBER:
-        return None
-    record = (settings.get("source_registry") or {}).get(str(number)) or {}
-    rel = record.get("path") if isinstance(record, dict) else None
-    if not rel:
-        paths = {v: k for k, v in (settings.get("input_source_numbers") or {}).items()}
-        rel = paths.get(number)
-        if rel is None:
-            return None
-    return (project_dir / rel).resolve()
-
-
 def _run_is_stale(project_dir: Path, run: str, settings: dict) -> bool | None:
     """Whether the input file of *run* changed after the run read it (``None`` when it cannot be told)."""
-    from flextool.run_record import parse_iso
+    from flextool.run_record import input_change, read_status_file
+    from flextool.scenario_key import folder_source, source_file_of
 
-    status_path = project_dir / RESULTS_DIR / run / "_run_status.json"
-    try:
-        status = json.loads(status_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    recorded = status.get("input") if isinstance(status, dict) else None
-    if not isinstance(recorded, dict):
-        return None
-    source = _source_file_of_run(project_dir, run, settings)
-    if source is None or not source.is_file():
-        return None
-    then = recorded.get("source_file_mtime") if recorded.get("source_file") else recorded.get("db_mtime")
-    stamp = parse_iso(then)
-    if stamp is None:
-        return None
-    return int(source.stat().st_mtime) > int(stamp.timestamp())
+    folder = project_dir / RESULTS_DIR / run
+    owners = {str(k): int(v) for k, v in (settings.get("bare_output_owners") or {}).items()}
+    number, _scenario = folder_source(folder, owners)
+    registry = {str(k): v.get("path") for k, v in (settings.get("source_registry") or {}).items()
+                if isinstance(v, dict) and v.get("path")}
+    source = source_file_of(project_dir, number, registry, settings.get("input_source_numbers") or {})
+    change = input_change(read_status_file(folder), source)
+    return None if change is None else change.changed
 
 
 def _run_state(folder: Path) -> str | None:

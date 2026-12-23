@@ -40,12 +40,16 @@ Adding a warning
    100 characters.  ``body`` (Markdown) is the documentation: what it means and how to fix it.  A code that names
    no entity sets ``entityless=True`` (its line has no ``(...)`` part; the log guard checks the others name
    something).
-3. Emit it with :func:`flextool.run_warnings.warn_grouped` (or :func:`~flextool.run_warnings.note`).
+3. When the warning says the model differs from its input (something left out or ignored, a value replaced or
+   clipped, a method overridden), add the code to :data:`CHANGES_MODEL` with the reason: the window then counts a
+   run with it as "✓ N" instead of a plain ✓.  A warning that only advises (a likely mistake the model follows as
+   given, a units label, plots) and a note never go there.
+4. Emit it with :func:`flextool.run_warnings.warn_grouped` (or :func:`~flextool.run_warnings.note`).
 ``tests/run_warnings/test_run_warnings.py`` checks the codes, the templates and the docs fields.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 #: The published documentation's root; the page ``a/b.md`` of ``docs/`` is ``<it>a/b/`` (mkdocs directory URLs).
 DOCS_BASE_URL = "https://irena-flextool.github.io/flextool/"
@@ -76,6 +80,9 @@ class WarningSpec:
     entityless: bool = False
     #: How many names a line of several cases shows after "e.g." (1 for nearly every code).
     examples: int = 1
+    #: The warning says the model differs from its input (set from :data:`CHANGES_MODEL`): the window shows a run
+    #: with it as "✓ N", not as a clean run.
+    changes_model: bool = False
 
 
 _SPECS: tuple[WarningSpec, ...] = (
@@ -146,9 +153,88 @@ from flextool.run_warnings._input_specs import INPUT_SPECS  # noqa: E402
 # The solve-side codes (W-0500..W-0999: the engine's solves, preprocessing and results) likewise.
 from flextool.run_warnings._engine_specs import ENGINE_SPECS  # noqa: E402
 
+#: The warnings that say the model differs from its input, with why: an input left out or ignored, a value
+#: replaced or clipped, a method overridden.  ``changes_model`` of their specs is set from it.
+CHANGES_MODEL: dict[str, str] = {
+    "W-0100": "the storage node's demand is left out of the capacity margin",
+    "W-0101": "the group limit is ignored",
+    "W-0102": "the missing group limit is read as 0",
+    "W-0103": "the CO2 cap is ignored",
+    "W-0109": "increase_reserve_ratio is ignored",
+    "W-0110": "the reserve link provides no reserve",
+    "W-0200": "the part-load curve is flat without efficiency_at_min_load",
+    "W-0201": "piecewise_linear_efficiency is ignored",
+    "W-0202": "efficiency is ignored",
+    "W-0207": "the flow parameter is ignored on a startup_only arc",
+    "W-0213": "input_share_min is ignored",
+    "W-0214": "capacity_min_coeff no longer lowers the minimum load",
+    "W-0218": "the capacity coefficient is ignored",
+    "W-0219": "the connection is left out",
+    "W-0220": "the connection delay is ignored",
+    "W-0224": "virtual_unitsize is ignored",
+    "W-0225": "the life extension is never used",
+    "W-0227": "the process is left out",
+    "W-0231": "min_uptime / min_downtime is ignored",
+    "W-0300": "only slack can meet the node's inflow",
+    "W-0302": "nothing supplies the node: only slack balances it",
+    "W-0303": "nothing drains the node: only slack balances it",
+    "W-0306": "the profile is not applied",
+    "W-0309": "time-series values are not used",
+    "W-0310": "a profile value of 0 is used for missing periods",
+    "W-0311": "map values are not used",
+    "W-0312": "map values are dropped",
+    "W-0313": "the storage is left out",
+    "W-0315": "other_operational_cost is ignored",
+    "W-0317": "a storage conversion of 1 is used",
+    "W-0318": "the storage is left out",
+    "W-0400": "the price ladder is skipped",
+    "W-0402": "reference_node is ignored",
+    "W-0500": "one solve's realized dispatch is dropped",
+    "W-0502": "the realised state is not carried",
+    "W-0504": "the minimum up / down time look-back is cut short",
+    "W-0505": "new_stepduration has no effect",
+    "W-0506": "one roll's realized dispatch is dropped",
+    "W-0507": "listing the unit or connection in the group has no effect",
+    "W-0508": "the forecasts are ignored",
+    "W-0510": "the scaled inflow exceeds peak_inflow",
+    "W-0511": "the scaled inflow changes direction",
+    "W-0513": "the limit is dropped",
+    "W-0516": "the timeset block is cut to whole time steps",
+    "W-0517": "the timeset block is cut at the end of its timeline",
+    "W-0518": "time steps without a value are left out of the solve step",
+    "W-0521": "the existing capacity is 0 in every period",
+    "W-0522": "the investments are not offered",
+    "W-0523": "the life extensions are not offered",
+    "W-0524": "the investments are not offered",
+    "W-0525": "the investments are not offered",
+    "W-0535": "the matching storage end is not applied",
+    "W-0536": "storage_state_start is used instead of the reference value",
+    "W-0546": "HiGHS drops or refuses coefficient terms",
+    "W-0572": "the final solve of the Benders solve failed or disagrees",
+    "W-0580": "the storage closes at the carried level, not at its start",
+    "W-0581": "the first roll cycles the storage instead of starting from the upper level",
+    "W-0582": "the storage closes at the carried level, not at the period start",
+    "W-0585": "the relative capacity margin is 0",
+    "W-0586": "the reserve is left out",
+    "W-0587": "the stochastic-time value is not applied",
+    "W-0589": "the connection's efficiency is used as a unit conversion",
+    "W-0590": "other_operational_cost is ignored",
+    "W-0591": "the connection's efficiency is ignored",
+    "W-0593": "the forecasts are not solved",
+    "W-0595": "the storage window is not used",
+    "W-0596": "the age is ignored",
+    "W-0643": "the life extension is not used",
+    "W-0645": "the storage plan is clipped to the capacity",
+    "W-0650": "the CO2 limits are split evenly over time",
+    "W-0660": "the part of the storage window before the solve is not balanced",
+    "W-0663": "the part of the window before the solve is not counted",
+}
+
 #: ``{code: spec}`` of every code in use, in code order.
-WARNINGS: dict[str, WarningSpec] = {spec.code: spec for spec in sorted(_SPECS + INPUT_SPECS + ENGINE_SPECS,
-                                                                   key=lambda s: s.code)}
+WARNINGS: dict[str, WarningSpec] = {
+    spec.code: replace(spec, changes_model=True) if spec.code in CHANGES_MODEL else spec
+    for spec in sorted(_SPECS + INPUT_SPECS + ENGINE_SPECS, key=lambda s: s.code)
+}
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
 RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404"})
