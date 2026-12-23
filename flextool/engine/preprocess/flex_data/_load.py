@@ -130,24 +130,31 @@ def _years_represented_boundary(dt: "pl.DataFrame | None", db_reader, provider,
         db_reader, active, _drv_yr.bookkeeping_periods(dt, workdir, provider=provider), provider=provider)
 
 
-def _validate_has_balance(flex_data: "FlexData") -> None:
-    """Raise when no node of the solve has an energy balance (a user's model, at load; a reduced FlexData that
-    the engine derives from a loaded one, such as a Benders master holding only flows between regions, may have
-    none and still builds)."""
+def _validate_has_balance(flex_data: "FlexData", db_reader) -> None:
+    """Raise :class:`FlexToolConfigError` when no node of the solve has an energy balance (a user's model, at load; a
+    reduced FlexData that the engine derives from a loaded one, such as a Benders master holding only flows between
+    regions, may have none and still builds): one message when the scenario has no node at all (*db_reader*, the
+    scenario's input reader, lists none), another when its nodes are all commodity nodes."""
+    from flextool.engine.input._solve_state import FlexToolConfigError
+
     nb = flex_data.nodeBalance
     nbp = flex_data.nodeBalancePeriod
-    if (nb is None or nb.height == 0) and (nbp is None or nbp.height == 0):
-        raise ValueError(
-            "No node has an energy balance: every node resolved to "
-            "node_type = 'commodity' (or 'none'), so there is no "
-            "per-time-step balance ('balance'/'storage') and no period "
-            "balance ('balance_within_period') to solve.  Check the "
-            "node_type of your nodes and the alternative ranking of the "
-            "active scenario — a high-ranked alternative (e.g. 'Base') "
-            "that sets node_type = 'commodity' will override the "
-            "'balance'/'storage' assignments of lower-ranked "
-            "alternatives."
-        )
+    if (nb is not None and nb.height > 0) or (nbp is not None and nbp.height > 0):
+        return
+    if db_reader is not None and db_reader.entities("node").height == 0:
+        raise FlexToolConfigError(
+            "This scenario has no nodes; add a node with an inflow (see the tutorial, Step 1).")
+    raise FlexToolConfigError(
+        "No node has an energy balance: every node resolved to "
+        "node_type = 'commodity' (or 'none'), so there is no "
+        "per-time-step balance ('balance'/'storage') and no period "
+        "balance ('balance_within_period') to solve.  Check the "
+        "node_type of your nodes and the alternative ranking of the "
+        "active scenario — a high-ranked alternative (e.g. 'Base') "
+        "that sets node_type = 'commodity' will override the "
+        "'balance'/'storage' assignments of lower-ranked "
+        "alternatives."
+    )
 
 
 def load_flextool(source: "Path | str | FlexInputSource",
@@ -900,7 +907,7 @@ def load_flextool(source: "Path | str | FlexInputSource",
         # which calls ``cast_dim(..., None, ...)``).
         flex_data._axis_enums = axis_enums
 
-        _validate_has_balance(flex_data)
+        _validate_has_balance(flex_data, db_reader)
 
         result = _assign_param_names(flex_data)
         load_ok = True  # noqa: F841 — consumed by finally clause below

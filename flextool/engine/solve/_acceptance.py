@@ -230,6 +230,24 @@ _FAILURE_MESSAGES: dict[str, str] = {
 }
 
 
+#: The model statuses that say the model has no solution (not that the solver failed or stopped early): the run
+#: stops with :class:`~flextool.engine.input._solve_state.ModelStatusError`, its message without a traceback.
+NO_SOLUTION_STATUSES = frozenset({"kInfeasible", "kUnbounded", "kUnboundedOrInfeasible"})
+
+#: What to check after a failure status, appended to its message (the run log, the run record and the window's
+#: tooltip of the failed run show it).
+_FAILURE_HINTS: dict[str, str] = {
+    "kInfeasible": "Check nodes with penalty_method off and hard constraints without slack.",
+    "kUnboundedOrInfeasible": "Check nodes with penalty_method off and hard constraints without slack.",
+}
+
+
+def _failure_message(solve_name: str, status: str) -> str:
+    """The acceptance message of the failure status *status* (a key of :data:`_FAILURE_MESSAGES`), with its hint."""
+    hint = _FAILURE_HINTS.get(status)
+    return f"solve for {solve_name} {_FAILURE_MESSAGES[status]}" + (f". {hint}" if hint else "")
+
+
 @dataclass
 class Acceptance:
     """Outcome of :func:`classify_acceptance`.
@@ -722,7 +740,7 @@ def classify_acceptance(
             return Acceptance(
                 accepted=False,
                 near_optimal=False,
-                message=f"solve for {solve_name} {_FAILURE_MESSAGES[model_status]}",
+                message=_failure_message(solve_name, model_status),
                 scaling_hint=None,
                 model_status=model_status,
             )
@@ -766,7 +784,7 @@ def classify_acceptance(
         return Acceptance(
             accepted=False,
             near_optimal=False,
-            message=f"solve for {solve_name} {_FAILURE_MESSAGES[status]}",
+            message=_failure_message(solve_name, status),
             scaling_hint=_scaling_hint_for_reject(ranges_post, highs_options),
             model_status=status,
         )

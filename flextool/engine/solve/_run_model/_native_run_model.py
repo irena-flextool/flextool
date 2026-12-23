@@ -16,8 +16,10 @@ from flextool.engine.preprocess.emit import _solve_time as preprocessing_solve_t
 from flextool.engine.input._solve_state import (
     FlexToolConfigError,
     FlexToolSolveError,
+    ModelStatusError,
 )
 from flextool.engine.preprocess.emit import _solve_writers as solve_writers
+from flextool.engine.solve._acceptance import NO_SOLUTION_STATUSES
 from flextool.engine.preprocess.emit._pdt_lookup import READ_FIRST_FLAT
 from flextool.engine.preprocess import _provider_keys
 from flextool.engine.preprocess import _provider_translators
@@ -138,7 +140,8 @@ def native_run_model(state, solver) -> int:
 
     Raises:
         FlexToolConfigError: configuration errors.
-        FlexToolSolveError:  any per-solve non-zero exit status.
+        ModelStatusError:    a solve proved infeasible or unbounded (its acceptance message).
+        FlexToolSolveError:  any other per-solve non-zero exit status.
     """
     active_time_lists: dict = {}
     jump_lists: dict = {}
@@ -1519,6 +1522,7 @@ def native_run_model(state, solver) -> int:
         state.current_committed_window_check = (solve, realization_plans.get(solve), i < len(all_solves) - 1)
         _run_record = run_record.active()
         _run_record.solve_started(solve, complete_solve[solve], i, _log_anchor)
+        state.rejected_acceptance = None
         exit_status = solver.run(complete_solve[solve])
         _run_record.solve_finished(exit_status)
         state.current_committed_window_check = None
@@ -1534,6 +1538,10 @@ def native_run_model(state, solver) -> int:
                 "-------------------------------"
             )
         else:
+            rejected = state.rejected_acceptance
+            if rejected is not None and rejected.model_status in NO_SOLUTION_STATUSES:
+                # The cascade logged the reason (the acceptance message): the run ends with it.
+                raise ModelStatusError(rejected.message)
             message = f"Error: {exit_status}"
             state.logger.error(message)
             raise FlexToolSolveError(message)

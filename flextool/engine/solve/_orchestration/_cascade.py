@@ -2485,6 +2485,7 @@ def _drive_cascade(
                 self.state.logger.error(_acc.message)
                 if _acc.scaling_hint:
                     print(_acc.scaling_hint, flush=True)
+                self.state.rejected_acceptance = _acc
                 return 1
             # The two warnings below go to this module's logger: the runner's
             # own (``self.state.logger``) is held at ERROR during the cascade,
