@@ -195,7 +195,7 @@ def flatten_new_format(plots: dict) -> dict:
 
     A result_key of :data:`REMOVED_RESULT_TABLES` gets W-0407, once per key in a run (in the GUI, a session),
     naming the table that replaces it.  It stays in the output (the config is not rewritten); results of this
-    FlexTool have no such table, and the orchestrator leaves it out of W-0406.
+    FlexTool have no such table, and the orchestrator leaves it out of its debug line on plots without results.
     """
     flat: dict = {}
     for key, value in plots.items():

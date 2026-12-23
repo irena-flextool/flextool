@@ -237,7 +237,8 @@ WARNINGS: dict[str, WarningSpec] = {
 }
 
 #: Codes that were used once and are retired: never give them to a new warning (old logs still name them).
-RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404"})
+RETIRED: frozenset[str] = frozenset({"W-0509", "W-0316", "W-0636", "W-0640", "W-0594", "W-0598", "W-0404",
+                                  "W-0406"})
 
 
 def docs_url(code: str) -> str:

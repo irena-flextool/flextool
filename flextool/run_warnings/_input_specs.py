@@ -467,12 +467,6 @@ INPUT_SPECS: tuple[WarningSpec, ...] = (
        "group's `candidate_precapacity_to_avoid_big_m`.\n\n"
        "**How to fix:** give the line a small existing capacity (e.g. the "
        "`candidate_precapacity_to_avoid_big_m` value)."),
-    _w("W-0406", "plot settings name results this run did not write; not plotted",
-       "Plot of results that were not written", _PLOTS,
-       "The plot settings ask for result tables that the run did not write (an output that is switched off, or "
-       "a feature the model does not have), so those plots are skipped.\n\n"
-       "**How to fix:** nothing, or remove the plots from the plot settings.",
-       severity=NOTE),
     _w("W-0407", "plot settings name a table no longer written since 4.8.0; it is now {table}",
        "Plot of a result table removed in 4.8.0", _PLOTS,
        "Since FlexTool 4.8.0 the results of storages are in `storage_*` tables keyed by the storage's name "

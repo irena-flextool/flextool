@@ -1038,12 +1038,12 @@ def plot_dict_of_dataframes(results_dict, plot_dir, plot_settings,
 
     skipped_files = 0  # track files not plotted due to only_first_file
 
-    # Plot keys without results: one Note line for all (W-0406), the full list in the debug log.  A removed table
-    # had its own W-0407 (flatten_new_format).
+    # Plot keys without results are normal (an output switched off, a feature the model does not have): the debug
+    # log lists them.  A removed table had its own W-0407 (flatten_new_format).
     missing = [key for key in plot_settings if key not in results_dict and key not in REMOVED_RESULT_TABLES]
     if missing:
-        from flextool import run_warnings
-        run_warnings.note("W-0406", missing)
+        logger.debug("Plot settings name results this run did not write; not plotted: %s",
+                     ", ".join(map(str, missing)))
 
     for key in plot_settings:
         if key not in results_dict:
