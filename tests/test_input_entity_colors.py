@@ -297,6 +297,24 @@ def test_seed_adds_entities_additively(tmp_path):
     assert before != (project / "plot_settings.yaml").read_text(encoding="utf-8")
 
 
+def test_seed_reads_a_database_named_by_a_filtered_url(tmp_path):
+    """A Spine Toolbox URL with a filter query (``?spinedbfilter=...``) names the same file: its entities are
+    seeded (before, the query stayed in the path, the file "did not exist" and the source was skipped)."""
+    from spinedb_api.filters.scenario_filter import scenario_filter_config
+    from spinedb_api.filters.tools import append_filter_config
+
+    url = _build_input_db(tmp_path / "in.sqlite", {"unit": ["coal_plant"]})
+    with open_database_mapping(url) as db:
+        db.add_update_item("scenario", name="S")
+        db.add_update_item("scenario_alternative", scenario_name="S", alternative_name="Base", rank=1)
+        db.commit_session("scenario S")
+    project = _project_with_settings(tmp_path)
+    filtered = append_filter_config(url, scenario_filter_config("S"))
+    assert "?spinedbfilter=" in filtered
+    assert seed_input_entity_colors(project, [filtered]) is True
+    assert "coal_plant" in _load(project / "plot_settings.yaml")["entities"]["unit"]
+
+
 def test_seed_prunes_entities_no_longer_in_db(tmp_path):
     """The input DB is the authoritative full set: an entity present in the
     file but absent from the DB is removed on seed."""

@@ -89,13 +89,6 @@ def entity_columns(frame: pd.DataFrame | None, entity: str) -> pd.DataFrame | No
     return frame.xs(entity, axis=1, level=0)
 
 
-def entity_envelope(results, kind: str, entity: str, scenario: str) -> pd.DataFrame | None:
-    """The envelope of one node / group in one scenario: ``(period, time)`` rows, the band columns; ``None``
-    when the scenario has no envelope for it.  To read many entities, slice the scenario once
-    (:func:`scenario_frame`) and take each with :func:`entity_columns`."""
-    return entity_columns(scenario_frame(results, entity_kind_table(kind), scenario), entity)
-
-
 def hours_column(frame: pd.DataFrame | None, index: pd.Index) -> pd.Series:
     """The first column of a scenario's ``transition_hours_dt`` / ``timestep_hours_dt`` *frame*
     (:func:`scenario_frame`) on the rows of *index*; NaN where unknown (results written before the table

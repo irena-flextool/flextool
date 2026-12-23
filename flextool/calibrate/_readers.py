@@ -51,20 +51,12 @@ _SLACK_PENALTY_CATEGORY = "upward slack penalty"
 
 
 def _resolve_filename(key: str) -> str:
-    """Resolve an output *key* to its ``<key>.parquet`` basename.
+    """Resolve an output *key* to its ``<key>.parquet`` basename through the solve check's registry helper
+    (``flextool.calibrate._solve_status._registry_filename``), so an OUTPUT_TRANSFORM rename surfaces as a clear
+    error."""
+    from flextool.calibrate._solve_status import _registry_filename
 
-    Prefers P2's registry helper
-    (``flextool.calibrate._solve_status._registry_filename``) so an
-    OUTPUT_TRANSFORM rename surfaces as a clear error; falls back to the
-    ``<key>.parquet`` basename (which matches the OUTPUT_TRANSFORM keys) if
-    that private helper is ever removed.
-    """
-    try:
-        from flextool.calibrate._solve_status import _registry_filename
-
-        return _registry_filename(key)
-    except (ImportError, AttributeError):
-        return f"{key}.parquet"
+    return _registry_filename(key)
 
 
 def read_residual_unserved(assess_dir: Path) -> dict[str, float]:

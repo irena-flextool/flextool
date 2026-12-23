@@ -73,7 +73,7 @@ from flextool.engine.preprocess.params._per_solve_sets import derive_per_solve_a
 from flextool.engine.input._solve_config import SolveConfig
 from flextool.engine.input._spinedb_reader import SpineDbReader
 from flextool.engine.input._timeline import TimelineConfig
-from flextool.sqlite_url import _normalise_url
+from flextool.sqlite_url import as_db_url
 
 # Per-node absolute shed tolerance (MWh).  Nodes whose residual unserved
 # energy is at/below this are treated as non-shedding and get NO increment,
@@ -277,7 +277,7 @@ def invest_weight_W(url: str, scenario: str) -> float:
     ValueError
         If no invest solve / grid can be resolved, or ``W`` is non-positive.
     """
-    url = _normalise_url(url)
+    url = as_db_url(url)
     sc = SolveConfig.load_from_db_url(url, scenario)
     source = SpineDbReader(url, scenario)
     tc = TimelineConfig.load_from_db_url(url, scenario)
@@ -635,7 +635,6 @@ def _rp_fold_edges_and_tw(
 
 def _identity_edges_and_tw(
     source: "SpineDbReader",
-    sc: "SolveConfig",
     solve: str,
     dt_complete: "pl.DataFrame",
     periods: set[str],
@@ -690,7 +689,7 @@ def timed_increments(
     (``rp_weights`` + ``_compute_rp_frames``), never the on-disk
     ``timeline_matching_map.csv`` (the wrong, unreliable artifact).
     """
-    url = _normalise_url(url)
+    url = as_db_url(url)
     sc = SolveConfig.load_from_db_url(url, scenario)
     tc = TimelineConfig.load_from_db_url(url, scenario)
     source = SpineDbReader(url, scenario)
@@ -714,7 +713,7 @@ def timed_increments(
         nonrp_periods = {p for p, ts in active if ts not in tc.rp_weights}
         if nonrp_periods:
             edges, tw = _identity_edges_and_tw(
-                source, sc, solve, agg.dt_complete, nonrp_periods,
+                source, solve, agg.dt_complete, nonrp_periods,
             )
             all_edges.extend(edges)
             tw_rep.update(tw)

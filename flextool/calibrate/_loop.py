@@ -1,12 +1,10 @@
-"""Driver skeleton for the adequacy-margin calibrator (C1a).
+"""Driver of the adequacy-margin calibrator.
 
 This is the loop that COMPOSES P1's ``energy_margin_adder`` knob and P2's
 solve-success detector into an iterate-until-adequate cycle, plus the pure
-readers of :mod:`flextool.calibrate._readers`.  It runs end to end today —
-solve, verify, read the per-node residual unserved energy — but it does
-**not** yet size the adder or guard against over-build.  Those are C1b
-(sizing) and C1c (the over-build guard); this slice leaves a clean,
-signature-stable seam for them in :func:`compute_step`.
+readers of :mod:`flextool.calibrate._readers`: solve, verify, read the
+per-node residual unserved energy, size the adder increments and freeze a
+node whose shedding stalls (:func:`compute_step`).
 
 Loop shape (per iteration ``k`` in ``range(iterations + 1)``; ``k=0`` is the
 BASELINE)::
@@ -18,7 +16,7 @@ BASELINE)::
     4. residual  = read_residual_unserved(run.assess_dir)
        curtailment, penalty read too; record the iteration
     5. total_unserved <= slack_threshold_mwh  ⇒  converged, break
-    6. increments = compute_step(..., W=W)        # C1b sizing (no guard)
+    6. increments = compute_step(..., W=W)        # sizing; a stalled node is frozen
        adders[node] += increment                  # bumps shedding nodes
 
 The solve is *fail-closed*: an unverified solve (missing/stale/empty
@@ -239,7 +237,6 @@ class CalibResult:
 
 def compute_step(
     residual: dict[str, float],
-    penalty_by_node: dict[str, float],
     prev_record: IterRecord | None,
     config: CalibConfig,
     *,
@@ -292,9 +289,6 @@ def compute_step(
        STARTS shedding this round was never bumped, so it gets its first bump
        rather than being frozen.  On the first correction there is no prior to
        diff, so nothing is flagged and every shedding node is bumped.
-
-    ``penalty_by_node`` is this iteration's monetised slack, carried for
-    reporting/diagnostics.
 
     Returns ``(increments, newly_flagged)``: ``{node: increment_MWh}`` to ADD
     to the running adders (a missing node means "no change"), and the set of
@@ -592,7 +586,7 @@ def _calibration_loop(url: str, scenario: str, config: CalibConfig) -> CalibResu
         #    only the terminal budget_exhausted path changes.
         if k < config.iterations:
             increments, newly_flagged = compute_step(
-                residual, penalty_by_node, prev_record, config,
+                residual, prev_record, config,
                 W=W, flagged=flagged | set(own_margins),
                 url=url, scenario=scenario, dt_slack=dt_slack,
             )

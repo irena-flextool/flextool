@@ -41,7 +41,7 @@ from flextool import project_paths
 from flextool._solver_config_source import split_solver_config_dirs
 from flextool.run_options import Resolved, RunOptions
 from flextool._child_python import child_env, python_module_argv
-from flextool.sqlite_url import sqlite_url_string
+from flextool.sqlite_url import as_db_url
 
 
 @dataclass
@@ -153,7 +153,7 @@ def solve_argv(
     ``python -m flextool_run_supervisor`` followed by ``cmd_run_flextool`` arguments: the supervisor passes them
     to the engine unchanged and owns the run's ``_run.log``.
     """
-    url_norm = url if "://" in url else sqlite_url_string(url)
+    url_norm = as_db_url(url)
     chosen = {
         "warm_start": Resolved(True, "cli"),
         "basis_cache_dir": Resolved(str(cache_dir), "cli"),

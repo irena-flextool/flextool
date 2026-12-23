@@ -39,6 +39,7 @@ from pathlib import Path
 from spinedb_api import from_database
 from spinedb_api.exception import SpineDBAPIError
 
+from flextool.sqlite_url import sqlite_file_path
 from flextool.update_flextool.db_handle import database_mapping
 
 logger = logging.getLogger(__name__)
@@ -206,18 +207,6 @@ def fetch_flow_aggregator_flowgroups(db_url: str) -> set[str]:
     return result
 
 
-def _url_to_path(db_url: str) -> Path | None:
-    """Return the on-disk path for a ``sqlite:///`` URL, else ``None``.
-
-    Non-sqlite URLs (which FlexTool does not currently use for input DBs)
-    return ``None`` and are skipped by the existence check.
-    """
-    prefix = "sqlite:///"
-    if db_url.startswith(prefix):
-        return Path(db_url[len(prefix):])
-    return None
-
-
 def seed_input_entity_colors(
     project_path: Path,
     input_db_urls: list[str],
@@ -269,7 +258,7 @@ def seed_input_entity_colors(
         if not url or url in seen:
             continue
         seen.add(url)
-        path = _url_to_path(url)
+        path = sqlite_file_path(url)
         if path is None or not path.is_file():
             # xlsx source -> its intermediate database not yet created; skip it and prune nothing.
             every_source_read = False

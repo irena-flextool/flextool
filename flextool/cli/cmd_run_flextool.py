@@ -52,7 +52,7 @@ from flextool._thread_budget import header_text, peek_mismatch
 from flextool.update_flextool.ensure_settings_db import ensure_settings_db
 from spinedb_api.filters.tools import name_from_dict
 from flextool.update_flextool.db_handle import open_database_mapping
-from flextool.sqlite_url import sqlite_file_path, sqlite_url_string
+from flextool.sqlite_url import as_db_url, sqlite_file_path
 
 # Start the memory sampler as the first statement after imports.  The
 # few hundred ms of import-cascade RSS that precede this point are not
@@ -918,14 +918,9 @@ def main():
     # filesystem path ("path/to.sqlite") for any DB argument. Downstream
     # readers (SpineDbReader) already do this, but DatabaseMapping calls
     # in this file consume the args directly, so normalise once here.
-    def _as_db_url(value):
-        if value is None:
-            return None
-        return value if "://" in value else sqlite_url_string(value)
-
-    args.input_db_url = _as_db_url(args.input_db_url)
-    args.output_db_url = _as_db_url(args.output_db_url)
-    args.settings_db_url = _as_db_url(args.settings_db_url)
+    args.input_db_url = as_db_url(args.input_db_url)
+    args.output_db_url = as_db_url(args.output_db_url)
+    args.settings_db_url = as_db_url(args.settings_db_url)
 
     input_db_url = args.input_db_url
     settings_db_url = args.settings_db_url

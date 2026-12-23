@@ -92,7 +92,7 @@ from flextool.representative_periods.preprocess import (
 from flextool.representative_periods.scenario_stack import (
     add_alternative_to_scenario,
 )
-from flextool.sqlite_url import _normalise_url
+from flextool.sqlite_url import as_db_url
 
 # Required-output gates for the fail-closed solve assessment, per pass.
 _INVEST_REQUIRED = ("unit_capacity_ed_p", "node_slack_up_d_e")
@@ -235,7 +235,7 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
     method and adder value are seen.
     """
     scen_config = api.filters.scenario_filter.scenario_filter_config(scenario)
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         read_time_series_as_maps(db)   # Spine time series are read as time maps
         api.filters.scenario_filter.scenario_filter_from_dict(db, scen_config)
         db.fetch_all("parameter_value")
@@ -273,7 +273,7 @@ def _guard_no_timed_energy_margin(url: str, scenario: str) -> None:
 
 def _full_chain_solves(url: str, scenario: str) -> list[str]:
     """Return the scenario's ordered ``model.solves`` names (the full chain)."""
-    return [si.name for si in read_scenario_solves(_normalise_url(url), scenario)]
+    return [si.name for si in read_scenario_solves(as_db_url(url), scenario)]
 
 
 def _write_solves_override_alt(
@@ -289,7 +289,7 @@ def _write_solves_override_alt(
     auto-wired single-solve case) there is nothing to override, so the natural
     single solve runs and the override is skipped.
     """
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         models = get_single_entities(db=db, entity_class_name="model")
         if not models:
             return
@@ -330,7 +330,7 @@ def _solves_override_alt(config: "NetloadIterConfig") -> str:
 def _remove_solves_override_alt(url: str, alt_name: str) -> None:
     """Remove the ``model.solves`` override alternative *alt_name* — its value and its scenario links go with it —
     so the scenario runs its own solve chain again.  Nothing to do when it is not there."""
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         item = db.get_alternative_item(name=alt_name)
         if not item:
             return
@@ -346,7 +346,7 @@ def _read_rep_starts(url: str, timeset_name: str, alternative_name: str) -> tupl
     it back from the pinned ``(timeset, alternative)`` so the driver can detect
     when a re-selection reproduces the previous set (convergence).
     """
-    with open_database_mapping(_normalise_url(url)) as db:
+    with open_database_mapping(as_db_url(url)) as db:
         db.fetch_all("parameter_value")
         for pv in db.find_parameter_values(
             entity_class_name="timeset",
@@ -611,7 +611,7 @@ def _resolve_solves(
     """
     resolved_invest = invest_solves
     if not resolved_invest:
-        infos = read_scenario_solves(_normalise_url(url), scenario)
+        infos = read_scenario_solves(as_db_url(url), scenario)
         resolved_invest = [si.name for si in infos if si.has_invest_periods]
         if not resolved_invest:
             raise NetloadIterError(

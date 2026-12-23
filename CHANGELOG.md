@@ -74,6 +74,12 @@ a parameter of your own uses stays).
   its tooltips name, the View column (opens the result viewer), Convert (both directions), the auto memory budget
   (measured peak × 1.05, not × 1.5; the watchdog acts only when free RAM is short and swap has grown) and the
   viewer's ← / → keys.
+- The colours of an input database named by a filtered URL (Spine Toolbox's `?spinedbfilter=…`) are seeded into
+  `plot_settings.yaml`; before, the filter stayed in the file name and the database was skipped.
+- The twelve dialogs not built on the shared modal base (Add, Projects, Png settings, Update, Solver settings on
+  this computer, project Export / Import, Calibrate, the colour picker, …) release their Tk variables when closed,
+  as the others do, so a later garbage collection on a background thread cannot wait on the window.
+- The run log window of an executed scenario has only Close (its Stop and close button stopped nothing).
 - The FlexTool window no longer renames an `imported_solver_config/` folder (from a project imported by a FlexTool
   4.4 development build) to `solver_config/` when it opens a project; such a folder is not read.  Move its `.opt`
   files to the project's `solver_config/` by hand if you still need them.
