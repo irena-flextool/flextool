@@ -1,0 +1,30 @@
+# Removed features
+
+Features removed or shelved on purpose. Restore from git if ever needed; do not revive without the owner.
+
+Each line: name — what it did — why removed — commit to restore from (the removal commit's parent, `<sha>^`).
+
+- `--write-to-ods` (comparison, with its comparison-settings key) — was to write the combined results as an `.ods`
+  file — it did nothing; LibreOffice opens the `.xlsx` — `00528df5a^`.
+- `--show-plots` (comparison, with its comparison-settings key) — was to show the plots on screen as well — the
+  figures are drawn without a display (Agg), so it could show nothing — `00528df5a^`.
+- `_dispatch_metadata.json` — a per-result-folder file the output writer and the comparison wrote for the dispatch
+  plots — no reader used it (the viewer's reader was never called) — `7dbd9b2e5^`.
+- `--output-spreadsheet` (run) — a workbook path option — no code read it; `--write-methods excel` writes the
+  workbook — `e7726fbef^`.
+- `flextool-write-outputs` raw-CSV mode and its `--input-db-url` — wrote outputs from the engine's raw CSV files
+  instead of the parquet results — it always crashed; the command now always replays parquet — `e7726fbef^`.
+- `--over-build-tightness` (calibrator) — a tolerance for over-building in the calibration guard — replaced by
+  `--stall-fraction` in the guard redesign, nothing read it and the window never sent it — `28b3f309a^`.
+- `--region` (run) and `flextool/decomposition/` — wrote one Benders region's inputs to `input_region_<group>/` and
+  stopped — its region rules differed from the regions the Benders solve builds, so it did not show what a region
+  solves; the Benders run log lists the regions — `22c626d6c^`.
+- `combine_scenario_parquets` (`flextool.scenario_comparison`) — combined the parquet results of several scenarios
+  into comparison files — no caller but tests; the comparison command builds those files — `eb1e7880a^`.
+- `imported_solver_config/` adoption — the window renamed a 4.4 development build's `imported_solver_config/`
+  folder of an imported project to `solver_config/` — compatibility for a development build only — `f97887955^`.
+- `execution_limits` / `max_workers` in `projects.yaml` — global execution limits — loaded and saved but never
+  read (the project's own limits apply); an existing key is ignored and dropped on the next save — `23488fbab^`.
+- CSV reload (`flextool/engine/_csv_reload/`) — rebuilds a model from a CSV dump without the database — shelved,
+  not removed: the code and its opt-in tests (`tests/csv_reload/`, `-m csv_reload`) stay in the tree unmaintained;
+  the CSV dump itself is maintained — see `flextool/engine/_csv_reload/CLAUDE.md`.

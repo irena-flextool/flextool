@@ -58,4 +58,3 @@ update_flextool, process_outputs, gui, tests) load when you work in that folder 
 5. An emit refactor leaves the LP byte-identical — `engine/preprocess/emit/CLAUDE.md`; `tools/lp_snapshot.py`, the scenario
    goldens (`tests/expected/`) and the hand-derived emit tests.
 6. A new FlexData field is written by the CSV dump or says why not — `tests/engine/test_flexdata_field_routes.py`.
-   (The CSV *reload* is shelved: `engine/_csv_reload/CLAUDE.md`.)
