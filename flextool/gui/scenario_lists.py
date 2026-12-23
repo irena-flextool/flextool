@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import shutil
 from collections.abc import Mapping
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from tkinter import ttk
@@ -21,6 +22,7 @@ from flextool.scenario_key import (
     release_bare_owner,
     resolve_source_number,
     resolve_subdir_for_read,
+    source_file_of,
 )
 
 logger = logging.getLogger(__name__)
@@ -140,11 +142,68 @@ def row_check_glyph(info: ExecutedScenarioInfo, checked: bool) -> str:
     return STATE_GLYPHS.get(info.run_state or "", "\u2717")
 
 
-def row_state_tag(info: ExecutedScenarioInfo) -> str | None:
-    """The row tag of a row that cannot be checked (``None`` for a checkable row)."""
-    if info.checkable:
-        return None
-    return STATE_TAGS.get(info.run_state or "", "run_failed")
+#: The executed-tree tag of a checkable row whose input file changed after its run (amber).
+INPUT_CHANGED_TAG = "input_changed"
+#: The run column of a row whose run succeeded: ✓, followed by the number of its warnings that change what the
+#: model did.
+RUN_OK = "\u2713"
+
+
+@dataclass(frozen=True)
+class ExecutedRowState:
+    """What an executed row shows besides its name: its tag (colour), its run column and its tooltip."""
+
+    tag: str | None
+    run_mark: str
+    tooltip: str | None
+
+
+def run_finished_at(status: Mapping | None) -> float | None:
+    """When the run of the record *status* finished (a POSIX time), ``None`` when it has not or is not known."""
+    stamp = run_record.parse_iso(status.get("finished_at")) if isinstance(status, Mapping) else None
+    return stamp.timestamp() if stamp is not None else None
+
+
+def _short_time(when: datetime | None, other: datetime) -> str:
+    """*when* as ``hh:mm``, with the day (``TIMESTAMP_FORMAT``) when it is not the day of *other*."""
+    if when is None:
+        return "?"
+    when = when.astimezone()
+    return when.strftime("%H:%M") if when.date() == other.astimezone().date() else when.strftime(TIMESTAMP_FORMAT)
+
+
+def input_change_text(change: run_record.InputChange) -> str:
+    """The words of an input file that changed after the run: the row tooltip's and the viewer's."""
+    return (f"the input file changed after this run (run {_short_time(change.run_started, change.current)}, "
+            f"file {_short_time(change.current, change.current)}); FlexTool cannot tell which scenarios the "
+            "change affects")
+
+
+def executed_row_state(info: ExecutedScenarioInfo) -> ExecutedRowState:
+    """The state of an executed row, from its run record (and what the window knows of the run).
+
+    A row that cannot be checked takes its state's tag and says why; a usable one shows ✓ in the run column, or
+    "✓ N" with N warnings that change what the model did (``run_record.model_warnings``), listed in the tooltip,
+    and the amber tag when its input file changed after the run.  A folder without a run record shows no mark.
+    """
+    if not info.checkable:
+        return ExecutedRowState(
+            STATE_TAGS.get(info.run_state or "", "run_failed"), "",
+            f"{info.unusable_reason or 'latest run did not succeed'}.\n"
+            "Its results cannot be checked for plots or comparison; click \u25b6 to open its log.",
+        )
+    lines: list[str] = []
+    changed = info.input_change is not None and info.input_change.changed
+    if changed:
+        text = input_change_text(info.input_change)
+        lines.append(text[0].upper() + text[1:] + ".")
+    warnings = info.model_warnings
+    if warnings:
+        lines.append("1 warning that changes what the model did:" if len(warnings) == 1
+                     else f"{len(warnings)} warnings that change what the model did:")
+        lines.extend(f"  {line}" for line in warnings)
+    mark = "" if info.status is None else (f"{RUN_OK} {len(warnings)}" if warnings else RUN_OK)
+    return ExecutedRowState(INPUT_CHANGED_TAG if changed else None, mark, "\n".join(lines) or None)
 
 
 def _folder_timestamp(folder: Path, status: dict | None) -> str:
@@ -245,6 +304,19 @@ class ExecutedScenarioManager:
         # can update it in place when releasing ownership.
         self._settings = settings
 
+    def _source_file(self, source_number: int) -> Path | None:
+        """The input file of source *source_number* (``scenario_key.source_file_of``)."""
+        if self._settings is None:
+            return None
+        registry = {number: record.path for number, record in self._settings.source_registry.items()}
+        return source_file_of(self.project_path, source_number, registry, self._settings.input_source_numbers)
+
+    def folder_input_change(self, folder: Path) -> run_record.InputChange | None:
+        """:func:`run_record.input_change` of the result folder *folder* (``None`` when it cannot be told)."""
+        status = run_record.read_status_file(folder, strict=True)
+        number, _scenario = folder_source(folder, self._bare_owners)
+        return run_record.input_change(status, self._source_file(number))
+
     def scan_executed(self) -> list[ExecutedScenarioInfo]:
         """Scan output_parquet/ for subdirectories.
 
@@ -294,8 +366,12 @@ class ExecutedScenarioManager:
                 run_state=run_state,
                 parquet_state=parquet_state,
                 unusable_reason=run_record.describe_unusable(status, run_state),
+                folder=entry,
             )
             info.checkable = row_checkable(info)
+            if info.checkable and status is not None:
+                info.input_change = run_record.input_change(status, self._source_file(source_number))
+                info.model_warnings = run_record.model_warnings(status)
             results.append(info)
 
         return results
@@ -362,6 +438,26 @@ class ExecutedScenarioManager:
             "has_comp_excel": has_comp_excel,
             "has_comp_spinedb": has_comp_spinedb,
         }
+
+    def comparison_output_times(self) -> dict[str, float | None]:
+        """When the comparison outputs were last written (file times): ``comp_plots`` the newest comparison plot,
+        ``comp_excel`` the last comparison workbook; ``None`` for one that does not exist."""
+        newest: float | None = None
+        comp_dir = project_paths.plot_comparisons_dir(self.project_path)
+        if comp_dir.is_dir():
+            for f in comp_dir.iterdir():
+                if f.suffix.lower() in (".png", ".svg", ".pdf", ".html") and f.is_file():
+                    try:
+                        newest = max(newest or 0.0, f.stat().st_mtime)
+                    except OSError:
+                        continue
+        workbook = (recorded_comparison_workbook(self.project_path, self._settings)
+                    if self._settings is not None else None)
+        try:
+            excel = workbook.stat().st_mtime if workbook is not None else None
+        except OSError:
+            excel = None
+        return {"comp_plots": newest, "comp_excel": excel}
 
     def delete_results(self, scenario_ids: list[tuple[int, str]]) -> None:
         """Delete all output files for given scenarios.

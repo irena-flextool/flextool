@@ -74,9 +74,10 @@ def _main_window(tk_root, project: Path, monkeypatch) -> tk.Tk:
     host.current_project = project.name
     host.project_settings = settings
     host.executed_tree = ttk.Treeview(
-        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp"), show="headings")
+        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp", "run"), show="headings")
     host.view_results_btn = ttk.Button(tk_root)
     host.exec_scenario_mgr = ExecutedScenarioManager(project, settings)
+    host.execution_mgr = None
     host.input_source_mgr = None
     host._result_viewer = None
     host._executed_sort_mode = "timestamp"
@@ -88,7 +89,7 @@ def _main_window(tk_root, project: Path, monkeypatch) -> tk.Tk:
     for name in ("_sort_tree_items", "_collect_checked_executed_scenarios", "_save_checked_executed_scenarios",
                  "_executed_row_checkable", "_refresh_executed_scenarios", "_rescan_unreadable_rows",
                  "_view_scenario_plots", "_open_or_raise_result_viewer", "_main_window_checked_executed_subdirs",
-                 "_update_view_results_btn", "_get_scenario_db_map"):
+                 "_update_view_results_btn", "_get_scenario_db_map", "_with_window_outcomes"):
         setattr(host, name, MethodType(getattr(mw.MainWindow, name), host))
     return host
 

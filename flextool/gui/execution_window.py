@@ -38,6 +38,19 @@ _STATUS_ICONS: dict[JobStatus, str] = {
 }
 
 
+#: The jobs list's ttk style (``ExecutionWindow._paint_selection``).
+_JOBS_STYLE = "Jobs.Treeview"
+#: The text colour of the job rows by tag: failed or killed (red), forced pending (amber; they bypass the memory
+#: check), and their selected forms, lighter on the selection's blue.
+_ROW_COLOURS = {
+    "failed": "#ff3333",
+    "forced": "#e0a800",
+    "sel": "#ffffff",
+    "failed_sel": "#ffb3b3",
+    "forced_sel": "#ffe08a",
+}
+
+
 def _format_status_text(status: dict) -> str:
     """Format the dispatcher status dict as a single-line label."""
     base = (
@@ -421,7 +434,13 @@ class ExecutionWindow(tk.Toplevel):
             columns=("status", "source", "scenario", "peak", "timestamp"),
             show="headings",
             selectmode="extended",
+            style=_JOBS_STYLE,
         )
+        # The jobs list's own style maps no foreground for selected rows, so a selected failed row keeps a red
+        # tint (its "_sel" tag; ``_paint_selection``) instead of the white every selected row gets elsewhere.
+        ttk.Style(self).map(_JOBS_STYLE, foreground=[("disabled", "#888888")])
+        for tag, colour in _ROW_COLOURS.items():
+            self._job_tree.tag_configure(tag, foreground=colour)
         self._job_tree.heading("status", text="")
         self._job_tree.heading("source", text="#")
         self._job_tree.heading("scenario", text="Scenario")
@@ -690,6 +709,8 @@ class ExecutionWindow(tk.Toplevel):
         rows: list[tuple[str, tuple, tuple[str, ...]]] = []
         for job in jobs:
             icon = _STATUS_ICONS.get(job.status, "?")
+            if job.status is JobStatus.SUCCESS and job.model_warnings:
+                icon = f"{icon} {len(job.model_warnings)}"   # warnings that change what the model did
             ts = job.finish_timestamp if job.status in (JobStatus.SUCCESS, JobStatus.FAILED, JobStatus.KILLED) else ""
             if job.job_type == JobType.SCENARIO:
                 source_col = str(job.source_number)
@@ -709,11 +730,6 @@ class ExecutionWindow(tk.Toplevel):
         if rows == self._job_rows:
             return  # nothing changed: the 500 ms poll leaves the tree (its focus, selection, scroll) alone
 
-        # Configure tags for failed/killed rows (bright red) and forced
-        # pending rows (amber — they will bypass the memory-limit check).
-        self._job_tree.tag_configure("failed", foreground="#ff3333")
-        self._job_tree.tag_configure("forced", foreground="#e0a800")
-
         # Update the rows in place, so the focus row (Up / Down) and the selection stay; suppress
         # <<TreeviewSelect>> while a removed row leaves the selection.
         self._refreshing_list = True
@@ -730,8 +746,20 @@ class ExecutionWindow(tk.Toplevel):
                 else:
                     self._job_tree.insert("", index, iid=iid, values=values, tags=tags)
             self._job_rows = rows
+            self._paint_selection()
         finally:
             self._refreshing_list = False
+
+    def _paint_selection(self) -> None:
+        """Give each selected row the selected form of its tag (``failed_sel``, ``forced_sel``, else ``sel``) and
+        every other row its own tag: the jobs list's style leaves a selected row's text colour to its tag."""
+        selected = set(self._job_tree.selection())
+        for iid, _values, tags in self._job_rows:
+            if not self._job_tree.exists(iid):
+                continue
+            wanted = (tuple(f"{tag}_sel" for tag in tags) or ("sel",)) if iid in selected else tags
+            if tuple(self._job_tree.item(iid, "tags") or ()) != wanted:
+                self._job_tree.item(iid, tags=wanted)
 
     def _on_job_selected(self, _event: tk.Event) -> None:  # type: ignore[type-arg]
         """Handle selection change in the job tree.
@@ -742,6 +770,7 @@ class ExecutionWindow(tk.Toplevel):
         # Ignore events triggered programmatically during list refresh
         if self._refreshing_list:
             return
+        self._paint_selection()
 
         selection = self._job_tree.selection()
         if selection:

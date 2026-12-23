@@ -271,6 +271,7 @@ class ComparisonMixin:
         the main-window button's job.
         """
         self._on_comp_check_state_changed()
+        self._update_run_note(self._get_comparison_scenarios())
 
     def _on_comp_tree_ctrl_a(self, _event: tk.Event) -> str:
         """Ctrl-A selects every row (does not alter check state)."""

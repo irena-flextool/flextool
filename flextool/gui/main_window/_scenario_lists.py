@@ -12,7 +12,7 @@ from flextool.gui.project_utils import get_projects_dir
 from flextool.gui._menus import popup_at_pointer
 from flextool.scenario_key import format_key
 from flextool.gui.data_models import ExecutedScenarioInfo
-from flextool.gui.scenario_lists import row_check_glyph, row_state_tag
+from flextool.gui.scenario_lists import executed_row_state, row_check_glyph
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.main_window._helpers import (
@@ -84,6 +84,14 @@ class ScenarioListsMixin:
             src_num = int(values[1])
         except (ValueError, IndexError):
             return
+        if info is not None and info.log_lines is not None:
+            # A run that failed before its result folder existed: the log its job showed.
+            window = OutputLogWindow(self, f"Run log: {values[2]}")
+            window.append_line(f"# {info.unusable_reason}")
+            window.append_line("")
+            for line in info.log_lines:
+                window.append_line(line)
+            return
         subdir = resolve_subdir_for_read(self.project_settings.bare_output_owners, src_num, values[2])
         log_path = get_projects_dir() / project_paths.parquet_dir(self.current_project) / subdir / RUN_LOG_FILE
         window = OutputLogWindow(self, f"Run log: {subdir}")
@@ -101,16 +109,14 @@ class ScenarioListsMixin:
                 window.append_line(line)
 
     def _on_executed_motion(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """Over a row that cannot be checked, say why and that ▶ opens its log."""
+        """Over a row, its state (``executed_row_state``): why it cannot be checked and that ▶ opens its log, that
+        its input file changed after the run, or the warnings that change what the model did."""
         item = self.executed_tree.identify_row(event.y)
         info = self._executed_row_info.get(item) if item else None
-        if info is None or info.checkable:
+        tip_text = executed_row_state(info).tooltip if info is not None else None
+        if tip_text is None:
             self._hide_executed_state_tip()
             return
-        tip_text = (
-            f"{info.unusable_reason or 'latest run did not succeed'}.\n"
-            "Its results cannot be checked for plots or comparison; click \u25b6 to open its log."
-        )
         tip = self._executed_state_tip
         if tip is not None:
             try:
@@ -124,7 +130,7 @@ class ScenarioListsMixin:
         tw.wm_attributes("-topmost", True)
         tw.wm_geometry(f"+{event.x_root + 15}+{event.y_root + 10}")
         tk.Label(
-            tw, text=tip_text, justify="left",
+            tw, text=tip_text, justify="left", wraplength=self._char_width * 60,
             background="#333333", foreground="#ffffff",
             relief="solid", borderwidth=1, padx=8, pady=4,
         ).pack()
@@ -323,7 +329,7 @@ class ScenarioListsMixin:
         if not self.exec_scenario_mgr:
             return
 
-        executed = self.exec_scenario_mgr.scan_executed()
+        executed = self._with_window_outcomes(self.exec_scenario_mgr.scan_executed())
 
         # On first load (no items were in tree), restore from saved settings
         if not previously_checked:
@@ -344,13 +350,13 @@ class ScenarioListsMixin:
                 dropped_check = True
             view_text = "\u25b6"
             tags = ("orphan",) if info.source_number not in current_source_numbers else ()
-            state_tag = row_state_tag(info)
-            if state_tag is not None:
-                tags = (*tags, state_tag)
+            state = executed_row_state(info)
+            if state.tag is not None:
+                tags = (*tags, state.tag)
             iid = self.executed_tree.insert(
                 "",
                 "end",
-                values=(check_char, info.source_number, info.name, view_text, info.timestamp),
+                values=(check_char, info.source_number, info.name, view_text, info.timestamp, state.run_mark),
                 tags=tags,
             )
             self._executed_row_info[iid] = info
@@ -369,6 +375,34 @@ class ScenarioListsMixin:
 
         self._update_output_status()
         self._rescan_unreadable_rows(executed)
+
+    def _with_window_outcomes(self, executed: list[ExecutedScenarioInfo]) -> list[ExecutedScenarioInfo]:
+        """*executed* with what this window knows of its own runs beyond their folders: a run whose final record
+        could not be written (its record still says ``running``) is failed with that reason, and a run that failed
+        before its result folder existed is a failed row of its own (``ExecutionManager.failed_runs``)."""
+        from flextool.gui.execution_manager._outcomes import shown_path
+
+        mgr = self.execution_mgr
+        if mgr is None:
+            return executed
+        for info in executed:
+            status = info.status
+            if info.folder is None or status is None or status.get("state") != "running":
+                continue
+            reason = mgr.unwritten_record(info.folder, status.get("run_id"))
+            if reason is not None:
+                info.run_state, info.unusable_reason, info.checkable = "failed", reason, False
+        listed = {(info.source_number, info.name) for info in executed}
+        for run in mgr.failed_runs():
+            if (run.source_number, run.scenario_name) in listed:
+                continue
+            executed.append(ExecutedScenarioInfo(
+                name=run.scenario_name, source_number=run.source_number, timestamp=run.finish_timestamp,
+                run_state="failed", checkable=False, log_lines=run.log_lines,
+                unusable_reason=(f"latest run failed: {run.reason}; it has no result folder "
+                                 f"{shown_path(run.folder, mgr.project_path)}"),
+            ))
+        return executed
 
     def _rescan_unreadable_rows(self, executed: list[ExecutedScenarioInfo]) -> None:
         """Scan the executed list again in 1.5 s when a row's run record could not be read (at most 3 times).
@@ -426,6 +460,9 @@ class ScenarioListsMixin:
             return
 
         self.exec_scenario_mgr.delete_results(selected_ids)
+        if self.execution_mgr is not None:
+            for source_number, name in selected_ids:  # a run that failed before its folder existed: its row goes
+                self.execution_mgr.forget_failed_run(source_number, name)
         # Ownership of bare names may have been released → persist.
         self._save_current_settings()
         # Sweep dangling scenario references from settings.yaml. The

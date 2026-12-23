@@ -2,6 +2,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from flextool import run_record
 
 #: The UI body font size, in points, until the user picks another (UI settings -> UI font size).
 DEFAULT_FONT_SIZE_PT = 9
@@ -394,3 +398,11 @@ class ExecutedScenarioInfo:
     parquet_state: str | None = None
     checkable: bool = True
     unusable_reason: str | None = None
+    #: The result folder (``None`` for a run that failed before its folder existed).
+    folder: Path | None = None
+    #: The input file then and now (``run_record.input_change``) of a checkable row; ``None`` when not known.
+    input_change: run_record.InputChange | None = None
+    #: The run's warnings that change what the model did (``run_record.model_warnings``) of a checkable row.
+    model_warnings: list[str] = field(default_factory=list)
+    #: The log of a run that failed before its folder existed (the job's log; ▶ shows it), else ``None``.
+    log_lines: tuple[str, ...] | None = None

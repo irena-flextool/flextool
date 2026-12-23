@@ -82,6 +82,23 @@ a parameter of your own uses stays).
 - Enter in the viewer's **Duration** box or on the **Start** slider returns the focus to the Plots list, so the next ↓
   or S goes to the viewer instead of changing Duration.  Hovering a variant letter (`p a h w l` …) shows the same
   tooltip as the plot name: each letter with its unit and scope.
+- Executed scenarios says when a result is out of date, incomplete or warned about:
+  - A row whose input file was saved after its run is amber, and its tooltip says "the input file changed after this
+    run (run 10:40, file 10:52); FlexTool cannot tell which scenarios the change affects".  The Result viewer says the
+    same under its scenario list.  The ✓ of **Comparison pngs** and **Comparison Excel** turns amber when a checked
+    scenario was run again after the comparison was made.  Before, an old result looked current.
+  - A new column shows ✓ for a run whose results are usable, and "✓ 2" for one with two warnings that change what
+    the model did (an input left out or ignored, a value replaced, a method overridden, e.g. W-0303, a node that
+    nothing drains); the tooltip lists them.  The Execution jobs window shows the same count.  Warnings that only
+    advise do not count.  Before, a run with its demand left out looked like a clean run.
+  - A run that failed before its result folder existed (a read-only `output_parquet`) is a red row that names the
+    folder and the reason, e.g. "could not write the results: permission denied on output_parquet"; ▶ shows its job
+    log.  Before, nothing showed in the main window.
+  - A run whose final run record could not be written (a full disk) is red in both windows, with "results may be
+    incomplete: the run record could not be written (no space left on the disk)".  A record left unfinished by a run
+    that has ended on this computer says so, never "may still be running elsewhere".
+  - A job stopped from the window ends its log with "Stopped from the FlexTool window.", and a failed or stopped job
+    keeps its red colour while it is selected.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

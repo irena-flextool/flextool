@@ -182,6 +182,7 @@ def test_a_scenario_switch_moves_an_unavailable_variant() -> None:
         _viewer_settings=types.SimpleNamespace(last_scenario=""),
         _mode=types.SimpleNamespace(get=lambda: "single"),
         _get_selected_scenarios=lambda: ["S2"],
+        _update_run_note=lambda _folders: None,
         _update_tree_availability=lambda: None,
         _plot_tree=_Tree(),
         _is_entry_disabled=lambda _iid: False,

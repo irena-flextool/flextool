@@ -507,8 +507,29 @@ class ResultViewer(
         if folder in entries:
             return
         self._scenario_listbox.selection_clear(0, "end")
+        self._update_run_note([])
         self._supersede_render()
         self._plot_canvas.show_message(f"The results of {folder} cannot be shown: {self._why_not_listed(folder)}")
+
+    def _update_run_note(self, folders: list[str]) -> None:
+        """Say under the scenario list when the input file of a shown result folder changed after its run
+        (``scenario_lists.input_change_text``, the executed row's tooltip); hide the note otherwise."""
+        from flextool.gui.scenario_lists import ExecutedScenarioManager, input_change_text
+
+        manager = ExecutedScenarioManager(self._project_path, self._settings)
+        parquet_dir = project_paths.parquet_dir(self._project_path)
+        lines = []
+        for folder in folders:
+            change = manager.folder_input_change(parquet_dir / folder)
+            if change is not None and change.changed:
+                text = input_change_text(change)
+                lines.append(f"{folder}: {text}" if len(folders) > 1 else text[0].upper() + text[1:] + ".")
+        if lines:
+            self._run_note.configure(text="\n".join(lines))
+            self._run_note.grid()
+        else:
+            self._run_note.configure(text="")
+            self._run_note.grid_remove()
 
     def _why_not_listed(self, folder: str) -> str:
         """Why the result folder *folder* is not in the scenario list (:meth:`_scan_scenarios`)."""
@@ -536,6 +557,7 @@ class ResultViewer(
         scenarios = self._get_selected_scenarios()
         if scenarios:
             self._viewer_settings.last_scenario = scenarios[0]
+        self._update_run_note(scenarios)
 
         mode = self._mode.get()
         if mode == "network":

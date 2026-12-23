@@ -113,6 +113,8 @@ def test_a_job_killed_from_the_gui_is_recorded_as_killed(manager, tmp_path):
     assert record["error"]["message"] == "stopped from the FlexTool window"
     assert [s["state"] for s in record["solves"]] == ["error"]
     assert "sleeping" in (folder / RUN_LOG_FILE).read_text(encoding="utf-8").splitlines()
+    # The job's log pane ends with why it stopped.
+    assert manager.get_stdout(job.job_id)[-1] == "Stopped from the FlexTool window."
 
 
 def test_a_job_waits_while_another_job_uses_its_output_folder(manager):
@@ -650,10 +652,11 @@ def _executed_list_host(tk_root, project: Path, settings: ProjectSettings):
     """A bare Tk root with the ``MainWindow`` methods and state the executed list needs."""
     host = tk_root
     host.executed_tree = ttk.Treeview(
-        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp"), show="headings",
+        tk_root, columns=("check", "source_num", "scenario_name", "view", "timestamp", "run"), show="headings",
     )
     host.project_settings = settings
     host.exec_scenario_mgr = ExecutedScenarioManager(project, settings)
+    host.execution_mgr = None
     host._executed_sort_mode = "timestamp"
     host._executed_row_info = {}
     host._unreadable_rescan_id = None
@@ -664,6 +667,7 @@ def _executed_list_host(tk_root, project: Path, settings: ProjectSettings):
     host._executed_row_checkable = MethodType(mw.MainWindow._executed_row_checkable, host)
     host._refresh_executed_scenarios = MethodType(mw.MainWindow._refresh_executed_scenarios, host)
     host._rescan_unreadable_rows = MethodType(mw.MainWindow._rescan_unreadable_rows, host)
+    host._with_window_outcomes = MethodType(mw.MainWindow._with_window_outcomes, host)
     return host
 
 

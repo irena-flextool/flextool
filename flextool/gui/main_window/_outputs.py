@@ -22,6 +22,10 @@ from flextool.gui.main_window._helpers import (
     logger,
 )
 
+#: The tooltip of a comparison output's amber ✓.
+_COMPARISON_OLDER_TIP = ("A checked scenario was run again after this comparison was made: it shows the earlier "
+                         "results.  Press to make it again.")
+
 
 class OutputsMixin:
     """The main window's outputs and result viewer."""
@@ -227,10 +231,17 @@ class OutputsMixin:
             "comp_excel": comp_excel_match,
         }
 
+        stale = self._comparisons_older_than_runs(checked_keys, status_map)
+
         # Status text on the button doubles as the indicator: \u2713 when the
-        # output exists, \u2298 on a recorded failure, blank otherwise. The
-        # button itself is clickable to (re-)generate.
+        # output exists (amber when a member was run again after it), \u2298 on a
+        # recorded failure, blank otherwise. The button itself is clickable to
+        # (re-)generate.
         for key, has_output in status_map.items():
+            self.output_status_labels[key].configure(style="Gen.Stale.TButton" if key in stale else "Gen.TButton")
+            tip = self._output_status_tips.get(key)
+            if tip is not None:
+                tip.text = _COMPARISON_OLDER_TIP if key in stale else ""
             if has_output:
                 self.output_status_labels[key].configure(text=_GEN_EXISTS)
                 if key in self.output_action_btns:
@@ -246,10 +257,32 @@ class OutputsMixin:
 
         self._update_view_results_btn()
 
+    def _comparisons_older_than_runs(self, checked_keys: list[str], status_map: dict[str, bool]) -> set[str]:
+        """The comparison outputs (``comp_plots``, ``comp_excel``) of the checked set that a member's run finished
+        after (its run record's ``finished_at`` later than the output's file time)."""
+        from flextool.gui.scenario_lists import run_finished_at
+        from flextool.scenario_key import format_key
+
+        wanted = set(checked_keys)
+        finished = [
+            when for info in self._executed_row_info.values()
+            if format_key(info.source_number, info.name) in wanted
+            and (when := run_finished_at(info.status)) is not None
+        ]
+        if not finished:
+            return set()
+        newest_run = max(finished)
+        times = self.exec_scenario_mgr.comparison_output_times()
+        return {key for key, when in times.items()
+                if status_map.get(key) and when is not None and newest_run > when}
+
     def _reset_output_status(self) -> None:
         """Reset all output status indicators to the default blank state."""
         for key in self._output_display_names:
-            self.output_status_labels[key].configure(text=_GEN_PENDING)
+            self.output_status_labels[key].configure(text=_GEN_PENDING, style="Gen.TButton")
+            tip = self._output_status_tips.get(key)
+            if tip is not None:
+                tip.text = ""
             if key in self.output_action_btns:
                 self.output_action_btns[key].configure(style="Output.Grey.TButton")
 

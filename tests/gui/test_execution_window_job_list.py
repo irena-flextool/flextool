@@ -55,3 +55,39 @@ def test_the_job_list_keeps_its_focus_row(sv_ttk_root, tmp_path: Path):
     finally:
         window.destroy()
         mgr.cleanup()
+
+
+def test_a_run_with_model_changing_warnings_shows_their_count_and_a_failed_row_stays_red_when_selected(
+        sv_ttk_root, tmp_path: Path):
+    """A succeeded scenario job with one warning that changes what the model did shows "✓ 1"; a clean one "✓".
+    Selecting a failed job gives it the selected red tag (the jobs style maps no selected text colour, so the tag
+    decides it); a selected clean row is white; unselected, each row has its own tag again."""
+    from flextool.gui.execution_manager import ExecutionJob, JobStatus
+
+    mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
+    warned = ExecutionJob(job_id=0, scenario_name="coal", source_number=1, status=JobStatus.SUCCESS,
+                          model_warnings=("W-0303 node's units and connections only bring energy into it ('west')",))
+    clean = ExecutionJob(job_id=1, scenario_name="wind", source_number=1, status=JobStatus.SUCCESS)
+    failed = ExecutionJob(job_id=2, scenario_name="base", source_number=1, status=JobStatus.FAILED)
+    mgr._jobs = [warned, clean, failed]
+    mgr._next_id = 3
+    window = ExecutionWindow(sv_ttk_root, mgr)
+    try:
+        window.update()
+        tree = window._job_tree
+        assert tree.set("0", "status") == "✓ 1"
+        assert tree.set("1", "status") == "✓"
+        assert tree.item("2", "tags") == ("failed",)
+
+        tree.selection_set(("1", "2"))
+        window.update()
+        assert tree.item("2", "tags") == ("failed_sel",)
+        assert tree.item("1", "tags") == ("sel",)
+        assert str(tree.tag_configure("failed_sel", "foreground")) == "#ffb3b3"
+
+        tree.selection_set(("0",))
+        window.update()
+        assert tree.item("2", "tags") == ("failed",) and tree.item("1", "tags") == ""
+    finally:
+        window.destroy()
+        mgr.cleanup()
