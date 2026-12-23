@@ -169,6 +169,21 @@ def test_a_frozen_current_database_is_left_unchanged(tmp_path: Path, current_db_
     assert fz.sha256_of(db) == digest
 
 
+def test_cli_new_database_leaves_no_copies_and_prints_each_step(tmp_path: Path, capsys) -> None:
+    """A database just built (here at version 84, before the kept-copy version 85): ``--new-database`` migrates it
+    to the current version with no safety copy (``.premigration.bak``) and no kept copy (``.v84.bak``) beside it, and
+    prints one line per step, 84 → 85 first."""
+    db = tmp_path / "built.sqlite"
+    migrate_database(json_to_db(SEED, db), up_to=84)
+    capsys.readouterr()
+    assert cmd_migrate_database.main([str(db), "--new-database"]) == 0
+    assert fz.read_db_version_ro(db) == FLEXTOOL_DB_VERSION
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["built.sqlite"]
+    out = capsys.readouterr().out
+    assert f"Migrating from data version 84 to 85 (target {FLEXTOOL_DB_VERSION})" in out
+    assert out.count("Migrating from data version") == FLEXTOOL_DB_VERSION - 84
+
+
 # ── 3. GUI planning and the in-place upgrade ──────────────────────────
 
 

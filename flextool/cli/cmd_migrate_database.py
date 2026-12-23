@@ -2,7 +2,10 @@
 
 A frozen database (``flextool-freeze``) is not migrated in place: the command exits with code 2 unless it is given
 ``--copy-to PATH`` (migrate a copy; the original stays byte-identical) or ``--allow-migrate-frozen`` (migrate the
-frozen file itself; its marker is kept with the new version).
+frozen file itself; its marker is kept with the new version).  ``--new-database`` is for a database a program has
+just built from another file (FlexTool's window imports a workbook into one, then runs this command so that the
+migration's notes reach its job log): no safety copy and no kept copy of the old version; a failure leaves it half
+migrated, to be built again.  Each step is printed as it starts.
 """
 import argparse
 import sys
@@ -28,7 +31,14 @@ def build_parser() -> argparse.ArgumentParser:
                              "For a frozen database (the copy is not frozen and records what it was migrated from).")
     frozen.add_argument('--allow-migrate-frozen', action='store_true',
                         help="Migrate a frozen database in place; its frozen marker is kept with the new version.")
+    frozen.add_argument('--new-database', action='store_true',
+                        help="The database was just built from another file (an import): migrate it without a "
+                             "safety copy and keep no copy of the old version. A failure leaves it half migrated.")
     return parser
+
+
+def _print_step(current: int, target: int, step: int) -> None:
+    print(f"Migrating from data version {current} to {step} (target {target})", flush=True)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -51,7 +61,8 @@ def main(argv: list[str] | None = None) -> int:
               f"{source} was not changed.")
         return 0
     try:
-        migrate_database(args.filepath, allow_frozen=args.allow_migrate_frozen)
+        migrate_database(args.filepath, progress_callback=_print_step, allow_frozen=args.allow_migrate_frozen,
+                         backup=not args.new_database, keep_copy=not args.new_database)
     except FrozenDatabaseError as exc:
         print(str(exc), file=sys.stderr)
         return EXIT_FROZEN

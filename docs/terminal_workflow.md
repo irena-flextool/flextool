@@ -528,6 +528,10 @@ flextool-migrate-database input.sqlite
 | `filepath` | Path to the database file (absolute, or relative to the current folder) |
 | `--copy-to PATH` | Copy the database to `PATH` and migrate the copy; the original is not changed. For a frozen database. |
 | `--allow-migrate-frozen` | Migrate a frozen database in place; its frozen marker is kept with the new version. |
+| `--new-database` | For a database a program has just built from another file (FlexTool's window uses it after importing an Excel file): no safety copy and no kept copy of the old version. A failure leaves the database half migrated, to be built again. |
+
+The command prints each step as it starts ("Migrating from data version 84 to 85") and the notes of the steps that
+change or remove values.
 
 A migration is all or nothing. Before the first step it copies the database to `<database>.premigration.bak` in the same folder, so that folder needs free space as large as the database (without it the database is not migrated, and the message says so). When a step fails or the migration is cancelled (Ctrl+C), that copy is moved back over the database in one rename, so the database is exactly as it was; after a completed migration the copy is deleted. The same holds for `flextool-run --migrate`, `execute_flextool_workflow.py`, `flextool-update` and the FlexTool window. Only a migration that is killed outright, or a restore that fails, leaves the copy: the console names it and says how to put it back (close the programs that use the database, delete the database and rename the `.premigration.bak` file to the database's name). The next migration of that database refuses to start while the copy is there (the commands exit with code 1), names the copy and when it was made, and says how to go on, so the original is never overwritten: put the copy back as above, or delete it once the database is known to be good. A database already at the current version has nothing to migrate and is not held up by a leftover copy. On Windows, when another program holds the database open, the copy is written over it instead of renamed (the console says so).
 

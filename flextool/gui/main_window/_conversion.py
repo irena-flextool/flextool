@@ -47,6 +47,13 @@ def _unlink_sqlite(db_path: Path) -> None:
                 time.sleep(0.5)
 
 
+def migrate_new_database_cmd(db_path: Path | str) -> list[str]:
+    """The child command that migrates the database *db_path* an import has just built to the current version
+    (``flextool-migrate-database --new-database``): run as a step of the job, so the notes the migration steps print
+    (values they moved or removed) are in the job's log."""
+    return [sys.executable, SAFE_PATH_FLAG, "-m", "flextool.cli.cmd_migrate_database", str(db_path), "--new-database"]
+
+
 class ConversionMixin:
     """The main window's file conversions and auxiliary jobs."""
 
@@ -340,13 +347,14 @@ class ConversionMixin:
 
                 # Step 2: migrate temp sqlite to current version
                 mgr.append_stdout(job.job_id, "\nStep 2: Migrating database to current version...")
-                try:
-                    from flextool.update_flextool.db_migration import migrate_database as _migrate
-                    _migrate(str(tmp_sqlite), keep_copy=False)
-                    mgr.append_stdout(job.job_id, "Database migration completed.")
-                except Exception as mig_exc:
-                    mgr.append_stdout(job.job_id, f"Database migration failed: {mig_exc}")
+                migrate_cmd = migrate_new_database_cmd(tmp_sqlite)
+                mgr.append_stdout(job.job_id, " ".join(migrate_cmd))
+                returncode = mgr.stream_child(job, migrate_cmd, cwd=flextool_root)
+                if returncode != 0:
+                    mgr.append_stdout(job.job_id, f"Database migration failed (exit code {returncode}); "
+                                                  f"{source_name} was not changed.")
                     return
+                mgr.append_stdout(job.job_id, "Database migration completed.")
 
                 # Step 3: export back to Excel, into the work file
                 mgr.append_stdout(job.job_id, "\nStep 3: Exporting updated database to Excel...")
@@ -502,25 +510,18 @@ class ConversionMixin:
                         "=== Step 2: migrating the database schema to the "
                         "current version. ===",
                     )
-
-                    def _mig_progress(curr: int, target: int, nxt: int) -> None:
-                        mgr.append_stdout(
-                            job.job_id,
-                            f"  schema migration: v{curr} → v{nxt} (target v{target})",
-                        )
-
-                    try:
-                        from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, progress_callback=_mig_progress, keep_copy=False)
+                    migrate_cmd = migrate_new_database_cmd(migrate_db_path)
+                    mgr.append_stdout(job.job_id, " ".join(migrate_cmd))
+                    if mgr.stream_child(job, migrate_cmd, cwd=flextool_root) == 0:
                         mgr.append_stdout(
                             job.job_id,
                             f"Schema migration complete "
                             f"(database is now at v{CURRENT_FLEXTOOL_DB_VERSION}).",
                         )
-                    except Exception as exc:
+                    else:
                         success = False
                         failed_stage = "migration"
-                        mgr.append_stdout(job.job_id, f"Schema migration failed: {exc}")
+                        mgr.append_stdout(job.job_id, "Schema migration failed.")
 
                 # Publish atomically: the fully-imported, fully-migrated
                 # working file takes its real name only now.  Readers (the
@@ -751,13 +752,9 @@ class ConversionMixin:
 
                 if success and migrate_db_path:
                     mgr.append_stdout(job.job_id, "\nMigrating database...")
-                    try:
-                        from flextool.update_flextool.db_migration import migrate_database
-                        migrate_database(migrate_db_path, keep_copy=False)
-                        mgr.append_stdout(job.job_id, "Migration completed.")
-                    except Exception as exc:
-                        mgr.append_stdout(job.job_id, f"Migration failed: {exc}")
-                        success = False
+                    returncode = mgr.stream_child(job, migrate_new_database_cmd(migrate_db_path), cwd=flextool_root)
+                    success = returncode == 0
+                    mgr.append_stdout(job.job_id, "Migration completed." if success else "Migration failed.")
 
                 status = "succeeded" if success else f"failed (exit code {returncode})"
                 mgr.append_stdout(job.job_id, f"\n{source_name}: {status}")

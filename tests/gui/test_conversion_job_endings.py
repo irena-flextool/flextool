@@ -6,12 +6,13 @@ an xlsx pre-conversion that a project switch dropped neither crashes nor touches
 bytes and no copy is made; the export's work file never stays behind in ``intermediate/``.
 
 Tk-free: the methods run unbound on stand-in hosts, the child processes are stand-ins and the worker threads run
-when the test says.  Expected values by hand: a step that exits 1 → the job finished once, as failed, and the
-input list refreshed once; before, the job stayed RUNNING (no finish) and nothing was posted.
+when the test says.  "Update" runs three children: the import, the migration (``flextool-migrate-database
+--new-database``, so the notes of its steps are in the job log) and the export.  Expected values by hand: a step that
+exits 1 → the job finished once, as failed, and the input list refreshed once; before, the job stayed RUNNING (no
+finish) and nothing was posted.
 """
 from __future__ import annotations
 
-import importlib
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -32,10 +33,12 @@ class _Manager:
         self._converted_xlsx: set[Path] = set()
         self.finished: list[tuple[int, bool]] = []
         self.lines: list[str] = []
+        self.cmds: list[list[str]] = []
         self._codes = iter(returncodes)
 
-    def stream_child(self, job, _cmd, **_kwargs) -> int:
+    def stream_child(self, job, cmd, **_kwargs) -> int:
         """Each started child prints one line and exits with the next code of *returncodes*."""
+        self.cmds.append(list(cmd))
         self.append_stdout(job.job_id, "a line")
         return next(self._codes)
 
@@ -74,7 +77,8 @@ def _threads(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(_conversion.threading, "Thread", _Thread)
 
 
-@pytest.mark.parametrize("returncodes", [[1], [0, 1]], ids=["import fails", "export fails"])
+@pytest.mark.parametrize("returncodes", [[1], [0, 1], [0, 0, 1]],
+                         ids=["import fails", "migration fails", "export fails"])
 def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncodes) -> None:
     project = tmp_path / "projects" / "P"
     (project / "input_sources").mkdir(parents=True)
@@ -85,8 +89,6 @@ def test_a_failed_update_step_ends_the_job(tmp_path: Path, monkeypatch: pytest.M
     plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
     monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
-    monkeypatch.setattr(importlib.import_module("flextool.update_flextool.db_migration"), "migrate_database",
-                        lambda *_a, **_k: None)
 
     manager = _Manager(returncodes)
     posted: list = []
@@ -111,7 +113,7 @@ class _ExportingManager(_Manager):
         return code
 
 
-@pytest.mark.parametrize("returncodes", [[0, 0], [0, 1]], ids=["export succeeds", "export fails"])
+@pytest.mark.parametrize("returncodes", [[0, 0, 0], [0, 0, 1]], ids=["export succeeds", "export fails"])
 def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, returncodes) -> None:
     project = tmp_path / "projects" / "P"
     (project / "input_sources").mkdir(parents=True)
@@ -123,8 +125,6 @@ def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.Mo
     plan = SimpleNamespace(module="importer", import_args=lambda *_a: [], migrate_after=True)
     monkeypatch.setattr(workbook_import, "plan_workbook_import", lambda *_a: plan)
     monkeypatch.setattr(workbook_import, "prepare_import_database", lambda *_a: None)
-    monkeypatch.setattr(importlib.import_module("flextool.update_flextool.db_migration"), "migrate_database",
-                        lambda *_a, **_k: None)
 
     manager = _ExportingManager(returncodes)
     host = SimpleNamespace(
@@ -135,7 +135,10 @@ def test_an_update_keeps_the_old_workbook(tmp_path: Path, monkeypatch: pytest.Mo
     ConversionMixin._update_xlsx_version(host, "old.xlsx")
 
     kept = project / "input_sources" / "old.v80.bak.xlsx"
-    if returncodes == [0, 0]:
+    migrate = manager.cmds[1]
+    assert migrate[-3] == "flextool.cli.cmd_migrate_database" and migrate[-1] == "--new-database"
+    assert Path(migrate[-2]).name == "temp_import.sqlite"
+    if returncodes == [0, 0, 0]:
         assert manager.finished == [(7, True)]
         assert workbook.read_bytes() == b"updated"
         assert kept.read_bytes() == b"version 80"

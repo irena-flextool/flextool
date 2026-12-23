@@ -61,6 +61,14 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- Converting, updating or running an older Excel file in the window shows in its job log what the upgrade changed or
+  removed, e.g. "v70: deleted the old input-side capacity_min_coeff values".  Before, those notes went to the
+  terminal that started FlexTool (or nowhere), so values the upgrade deleted went unnoticed.  The upgrade now runs as
+  a step of the job (`flextool-migrate-database --new-database`, a new option for a database just built by an
+  import: no safety copy and no kept copy).
+- The Excel guide sent you to **Add empty FlexTool input Excel** to export a model; that makes an empty template.  It
+  now says that **Convert** exports a `.sqlite` source to Excel and moves the database to `converted/`, and that
+  `cmd_export_to_tabular` exports one and leaves it in place.
 - Updating an older Excel file in place (**Add** → copy → **Update Excel**) always keeps the file as it was, as
   `<name>.v<version>.bak.xlsx` beside it; before, only an update from before data version 85 kept it.  The updated
   file replaces the old one only when the export has succeeded: before, a failed export could leave it half written.

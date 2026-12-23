@@ -44,13 +44,26 @@ that were dropped during export — for example because their parameter group
 was unchecked — simply remain absent from the workbook and are not touched
 on import.
 
-## Exporting an Excel template
+## Exporting to Excel
 
-### From the FlexTool GUI
+### Your model, from the FlexTool GUI
+
+Select a `.sqlite` input source and press **Convert** (or right-click it →
+**Convert**). FlexTool exports the database to `<name>.xlsx` in the
+project's `input_sources` folder, and the workbook takes the database's
+place in the input sources: the database is **moved** to the project's
+`converted` folder, so nothing is lost, but it is no longer listed. To keep
+the database as the input source and get a workbook beside it, use the
+[terminal export](#from-the-terminal) instead.
+
+### An empty template, from the FlexTool GUI
 
 In the **Add input source** dialog, choose **Add empty FlexTool input
-Excel**. The GUI initialises a temporary template DB from the master JSON
-template, reads its parameter groups, and opens the **group picker**:
+Excel**. This makes a new, empty workbook from FlexTool's template; it does
+not export an existing model. The GUI asks which
+[extensions](flextool_gui_interface.md#database-extensions) the workbook
+gets, then reads the template's parameter groups and opens the **group
+picker**:
 
 - The picker is **DB-driven** — the checkbox list is built from the input
   DB's actual schema, so it always matches the parameters the running
@@ -73,7 +86,8 @@ After clicking **OK**, the workbook is saved into your project's
 
 ### From the terminal
 
-The same export is available without the GUI:
+`cmd_export_to_tabular` exports any FlexTool database (your model or a
+template) and leaves the database where it is:
 
 ```bash
 python -m flextool.cli.cmd_export_to_tabular \
