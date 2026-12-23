@@ -53,15 +53,16 @@ from flextool.project_package._verify import _in_nested_solver_config
 
 
 def always_included(project_dir: str | Path, solver_config_dir: object = None) -> dict:
-    """What every package of *project_dir* holds: ``{"inputs": [(name, bytes)], "external": [(name, path,
-    exists)], "settings": bool, "plot_settings": bool, "solver_config_files": {name: path},
-    "solver_config_dirs": [folders], "solver_config_withheld": {name: (path, problems)}}`` (the option files of
+    """What every package of *project_dir* holds: ``{"inputs": [(name, bytes)], "left_out": [names], "external":
+    [(name, path, exists)], "settings": bool, "plot_settings": bool, "solver_config_files": {name: path},
+    "solver_config_dirs": [folders], "solver_config_withheld": {name: (path, problems)}}`` (*left_out*: the files
+    of ``input_sources/`` that are not input sources, :func:`_input_files`; the option files of
     :func:`effective_solver_config_files` for the ladder of :func:`project_solver_config_dirs`, split by
     :func:`screen_export_solver_config`)."""
     project_dir = Path(project_dir)
     settings = _load_settings(project_dir)
-    inputs = [(p.relative_to(project_dir / INPUT_DIR).as_posix(), p.stat().st_size)
-              for p in _input_files(project_dir)]
+    carried, left_out = _input_files(project_dir)
+    inputs = [(p.relative_to(project_dir / INPUT_DIR).as_posix(), p.stat().st_size) for p in carried]
     external = []
     for name, rel in (settings.get("external_refs") or {}).items():
         path = (project_dir / rel).resolve()
@@ -69,7 +70,8 @@ def always_included(project_dir: str | Path, solver_config_dir: object = None) -
     folders = project_solver_config_dirs(project_dir, solver_config_dir)
     shipped, withheld = screen_export_solver_config(effective_solver_config_files(folders))
     return {
-        "inputs": inputs, "external": external, "settings": (project_dir / SETTINGS_FILE).is_file(),
+        "inputs": inputs, "left_out": [p.relative_to(project_dir / INPUT_DIR).as_posix() for p in left_out],
+        "external": external, "settings": (project_dir / SETTINGS_FILE).is_file(),
         "plot_settings": (project_dir / PLOT_SETTINGS_FILE).is_file(),
         "solver_config_files": shipped, "solver_config_dirs": folders, "solver_config_withheld": withheld,
     }
@@ -237,20 +239,11 @@ def _export(
 
     warnings: list[str] = []
     entries: list[_Entry] = []
-    inputs = _input_files(project_dir)
-    taken = {p.relative_to(project_dir / INPUT_DIR).as_posix().lower() for p in inputs}
+    # Only the input sources: a backup, a program, a nested solver_config/ or any other file there stays home.
+    inputs, _left_out = _input_files(project_dir)
+    taken = {p.name.lower() for p in inputs}
     for path in inputs:
-        if path.suffix.lower() in EXECUTABLE_SUFFIXES:
-            # Import refuses a package holding one (_content_problem): leave it out.
-            warnings.append(f"{path.name} is a program or script: it is not in the package.")
-            continue
-        rel_input = f"{INPUT_DIR}/{path.relative_to(project_dir / INPUT_DIR).as_posix()}"
-        if _in_nested_solver_config(rel_input):
-            # Import refuses it too: solver options travel only in the package's own solver_config/.
-            warnings.append(f"{rel_input} is in a solver option folder inside the project: it is not in the "
-                            f"package (the package carries the workspace's {SOLVER_CONFIG_DIR}/ files).")
-            continue
-        entries.append(_Entry(f"{INPUT_DIR}/{path.relative_to(project_dir / INPUT_DIR).as_posix()}", path))
+        entries.append(_Entry(f"{INPUT_DIR}/{path.name}", path))
         if path.with_name("~$" + path.name).exists():
             warnings.append(f"{path.name} is open in Excel: the package holds its last saved version.")
 

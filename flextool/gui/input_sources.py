@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 # File extensions recognised as input sources
-SUPPORTED_EXTENSIONS = {".xlsx", ".ods", ".sqlite"}
+SUPPORTED_EXTENSIONS = project_paths.INPUT_SUFFIXES
 
 
 @dataclass(frozen=True)

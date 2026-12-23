@@ -486,12 +486,50 @@ def test_code_and_unknown_files_in_a_package_are_refused(tmp_path: Path, member:
 
 
 def test_export_leaves_out_programs_and_the_package_imports(workspace: dict) -> None:
+    """A program in input_sources/ is not an input source: left out (and named in the export dialog's list)."""
     (workspace["project"] / "input_sources" / "helper.py").write_text("print('hi')\n", encoding="utf-8")
+    assert pp.always_included(workspace["project"], [workspace["config"]])["left_out"] == ["helper.py"]
     out, manifest = _export(workspace, ["A_1"])
     assert not any(name.endswith("helper.py") for name in manifest.files)
-    assert any("helper.py is a program or script" in w for w in manifest.export_warnings)
     report = pp.import_project(out, workspace["projects"], "Recv")
     assert not (report.project_path / "input_sources" / "helper.py").exists()
+
+
+def test_export_carries_only_the_input_sources(workspace: dict) -> None:
+    """Next to model.sqlite: the copy an Excel update keeps (old.v25.bak.xlsx), a backup made by hand
+    (model.20261222_121535.bak.sqlite), a note and a file in a subfolder.  None is an input source (the list shows
+    model.sqlite only), so the package holds model.sqlite and the bundled external ext.sqlite, and the export list
+    names the four left out, sorted by path."""
+    src = workspace["project"] / "input_sources"
+    (src / "old.v25.bak.xlsx").write_bytes(b"x")
+    shutil.copy2(src / "model.sqlite", src / "model.20261222_121535.bak.sqlite")
+    (src / "notes.txt").write_text("n", encoding="utf-8")
+    (src / "data").mkdir()
+    (src / "data" / "inflow.csv").write_text("t,v\n", encoding="utf-8")
+    fixed = pp.always_included(workspace["project"], [workspace["config"]])
+    assert [name for name, _size in fixed["inputs"]] == ["model.sqlite"]
+    assert fixed["left_out"] == ["data/inflow.csv", "model.20261222_121535.bak.sqlite", "notes.txt",
+                                 "old.v25.bak.xlsx"]
+    _out, manifest = _export(workspace, [])
+    assert sorted(name for name in manifest.files if "/input_sources/" in name) == [
+        "Proj/input_sources/ext.sqlite", "Proj/input_sources/model.sqlite"]
+
+
+def test_verify_report_lines(workspace: dict) -> None:
+    """The report the window's Verify… shows: on the package of the fixture (runs A_1, B_2) the last line is
+    OK with the number of files of its manifest; with one byte of model.sqlite flipped it is a problem line for
+    that file and no OK line."""
+    out, manifest = _export(workspace, ["A_1", "B_2"])
+    lines = pp.describe_verify(pp.verify_package(out))
+    assert lines[0][0] == "info" and lines[0][1].startswith("Project Proj, created ")
+    assert ("info", "Result runs: A_1, B_2") in lines
+    assert lines[-1] == ("ok", f"OK: {len(manifest.files)} files match their checksums. {pp.CHECKSUM_NOTE}")
+    bad = out.with_name("bad.flextool.zip")
+    _rewrite(out, bad, _tamper)
+    lines = pp.describe_verify(pp.verify_package(bad))
+    assert ("problem", "Proj/input_sources/model.sqlite: the checksum does not match the manifest (the file is "
+                       "damaged).") in lines
+    assert not [line for kind, line in lines if kind == "ok"]
 
 
 @pytest.mark.parametrize("tag", ["", "v85test"])
@@ -520,8 +558,8 @@ def test_export_leaves_out_a_solver_option_folder_inside_the_project(workspace: 
     (nested / "gurobi.opt").write_text("Threads 2\n", encoding="utf-8")
     out, manifest = _export(workspace, ["A_1"])
     assert not any("input_sources/solver_config" in name for name in manifest.files)
-    assert any("input_sources/solver_config/gurobi.opt is in a solver option folder" in w
-               for w in manifest.export_warnings)
+    assert pp.always_included(workspace["project"], [workspace["config"]])["left_out"] == [
+        "solver_config/gurobi.opt"]
     assert "solver_config/highs.opt" in {name.split("/", 1)[1] for name in manifest.files}
     report = pp.import_project(out, workspace["projects"], "Recv")
     assert not (report.project_path / "input_sources" / "solver_config").exists()
