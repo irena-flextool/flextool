@@ -25,7 +25,6 @@ import sys
 from pathlib import Path
 
 import openpyxl
-import pandas as pd
 import pytest
 
 from db_utils import json_to_db
@@ -40,6 +39,7 @@ from flextool.process_inputs.write_to_input_db import (
     write_to_flextool_input_db,
 )
 from flextool.update_flextool.initialize_database import initialize_database
+from tests._support.ods import xlsx_as_ods
 from tests.test_specification_excel_import import _SPEC, _V25_TEMPLATE, _current_layout_workbook, _import, _values
 
 FIXTURES = Path(__file__).resolve().parent.parent / "fixtures"
@@ -164,20 +164,10 @@ def test_a_workbook_without_specification_sheets_is_an_error(tmp_path):
         write_to_flextool_input_db(str(tmp_path / "other.xlsx"), TabularReader(str(_SPEC)), url, "excel")
 
 
-def _as_ods(xlsx: Path, ods: Path) -> Path:
-    """The workbook *xlsx* written as OpenDocument, sheet by sheet, cell by cell."""
-    wb = openpyxl.load_workbook(xlsx)
-    with pd.ExcelWriter(ods, engine="odf") as writer:
-        for ws in wb.worksheets:
-            pd.DataFrame(list(ws.iter_rows(values_only=True))).to_excel(
-                writer, sheet_name=ws.title, header=False, index=False)
-    return ods
-
-
 def test_an_ods_workbook_imports_as_the_xlsx_does(tmp_path):
     xlsx = _current_layout_workbook(tmp_path / "current.xlsx")
     _import(xlsx, tmp_path / "xlsx.sqlite")
-    _import(_as_ods(xlsx, tmp_path / "current.ods"), tmp_path / "ods.sqlite")
+    _import(xlsx_as_ods(xlsx, tmp_path / "current.ods"), tmp_path / "ods.sqlite")
     assert _values(tmp_path / "ods.sqlite") == _values(tmp_path / "xlsx.sqlite")
 
 
@@ -209,7 +199,7 @@ def test_an_old_changelog_is_refused_in_either_format(tmp_path, suffix):
     ws.append(["Version number", "Date", "Author", "Description"])
     ws.append([10, None, None, "a layout before the importer's oldest (12)"])
     wb.save(xlsx)
-    source = xlsx if suffix == ".xlsx" else _as_ods(xlsx, tmp_path / "old.ods")
+    source = xlsx if suffix == ".xlsx" else xlsx_as_ods(xlsx, tmp_path / "old.ods")
     url = _v25_db(tmp_path / "db.sqlite")
     with pytest.raises(UnsupportedLayoutError, match="the input layout of v10"):
         write_to_flextool_input_db(str(source), TabularReader(str(_SPEC)), url, "excel")

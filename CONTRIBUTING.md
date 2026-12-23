@@ -463,8 +463,7 @@ The input database may set only the parameters in FlexTool's list of each solver
   setuptools' finder module, and the bundle keeps working wherever it is unzipped or moved. The workflow runs it as
   a script after moving the clone into the bundle, and "Update FlexTool" (`self_update._reinstall_if_needed`) calls
   it after every editable reinstall; it acts only when the running Python is the bundle's `_internal/Python` next to
-  the clone, so venvs are untouched (tests: `tests/update_flextool/test_bundle_install.py`). odfpy is published only as an sdist and the embedded Python cannot build it
-  (its `._pth` file makes it ignore `PYTHONPATH`), so its wheel is built with the runner's Python first. The job
+  the clone, so venvs are untouched (tests: `tests/update_flextool/test_bundle_install.py`). The job
   ends with smoke steps: imports and `flextool.env_check` in the bundled Python, a solve of the `base` example, and
   `spinetoolbox.exe --list-items flextool` (headless). The embedded Python has no tkinter, so the FlexTool GUI does
   not run from the bundle. It also gets both polars runtimes (`polars[rtcompat]` of the installed polars, when the

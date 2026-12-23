@@ -9,8 +9,8 @@ Hand-derived expectations (the workbooks of ``test_read_tabular_input_pipeline``
 - A workbook exported from a current database with node ``n``, ``inflow`` -10 in alternative ``init``, saved as
   ``.ods``: detected as the same self-describing workbook (format and data version) as its ``.xlsx``; the import
   holds ``n`` with -10 in ``init`` and equals the import of the ``.xlsx``.
-- The 3.x specification workbook saved as ``.ods``: ``bat`` becomes a storage with ``storage_state_start`` 0.5 and
-  ``n`` keeps ``inflow`` -10, as from the ``.xlsx``.
+
+A 3.x specification workbook saved as ``.ods`` is tested in ``test_import_failures_are_errors``.
 """
 from __future__ import annotations
 
@@ -23,7 +23,6 @@ from tests.process_inputs.test_read_tabular_input_pipeline import (
     _contents,
     _current_db,
     _run,
-    _specification_workbook,
 )
 
 
@@ -50,15 +49,6 @@ def test_a_self_describing_workbook_saved_as_ods_imports_as_its_xlsx(tmp_path, m
     assert ("node", ("old",)) not in from_ods[1]
     assert from_ods[2][("node", ("n",), "inflow", "init")] == -10
     assert from_ods == _import(monkeypatch, xlsx, tmp_path / "from_xlsx.sqlite")
-
-
-def test_a_specification_workbook_saved_as_ods_imports(tmp_path, monkeypatch) -> None:
-    ods = xlsx_as_ods(_specification_workbook(tmp_path / "spec.xlsx"), tmp_path / "spec.ods")
-    _version, entities, values = _import(monkeypatch, ods, tmp_path / "input_data.sqlite")
-    assert {("node", ("bat",)), ("storage", ("bat",)), ("storage__node", ("bat", "bat")),
-            ("node", ("n",))} <= entities
-    assert values[("storage", ("bat",), "storage_state_start", "Base")] == 0.5
-    assert values[("node", ("n",), "inflow", "Base")] == -10
 
 
 def test_a_damaged_ods_reports_why_it_cannot_be_read(tmp_path) -> None:

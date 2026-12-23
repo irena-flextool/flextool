@@ -127,7 +127,6 @@ dependencies = [
     # parameter_group table that FlexTool's databases and Excel export use.
     "spinedb-api>=0.36.5,<0.37",
     "openpyxl",
-    "odfpy",
     "python-calamine",
     "xlsxwriter",
     "pyyaml",
