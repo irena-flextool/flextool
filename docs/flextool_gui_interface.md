@@ -182,7 +182,7 @@ A row appears here as soon as a scenario produces a parquet result tree under `o
 | E | Check / uncheck all rows (from anywhere in the main window, as above) |
 | Space | Check / uncheck the selected rows (when this list has the focus) |
 | Right-click | Check selected / View results / Delete irrevocably |
-| Click the **View** column | Open the [Result viewer](#result-viewer) on the scenario's results (the run log when its latest run has no usable results) |
+| Click the **View** column | Open the [Result viewer](#result-viewer) in Single mode on the scenario's results, adding them to its list when missing (the run log when its latest run has no usable results) |
 
 Rows whose `#` (source number) no longer matches any current input source are shown greyed (foreground `#888888`) and tagged **orphan**. The row stays so the outputs are visible and can be deleted explicitly with **Delete selected results irrevocably**.
 
@@ -198,6 +198,8 @@ The **Outputs** table replaces the older *Auto-generate* checkbox group and *Out
 | (no title) | **Show** opens the output folder in the system file manager; **Open** opens the single file of **Comparison SpineDB** (in the Spine database editor) and **Comparison Excel** (the workbook the last comparison wrote). |
 
 Parquet is always written for an executed scenario, regardless of any Auto-gen tick. Auto-gen only controls the derived artefacts; png / Excel / CSV outputs can always be (re-)generated later with the **Gen.** button of the relevant row.
+
+The Auto-gen of **Comparison pngs** and **Comparison Excel** compares, after a batch, the scenarios checked in **Executed scenarios** (the set **Gen.** uses), and only when at least two of them have usable results and the batch re-ran one of them; a batch of one unchecked scenario leaves the comparison you made as it is.
 
 ## Side menu
 
@@ -283,13 +285,14 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 | ↑ / ↓ | Navigate scenarios / plots |
 | PgUp / PgDn | Previous / next file of the plot ("File n/m") |
 | ← / → | Previous / next file, like PgUp / PgDn, except in the lists and text fields: in the Plots list → opens a group or moves to the variant grid and ← closes a group or goes to its parent; in the variant grid they choose the previous / next variant; in the Scenarios list they scroll; in the Duration box they move its cursor |
+| Enter | In the Duration box or on the Start slider: back to the Plots list |
 | Ctrl-A | Select all comparison rows |
 | Alt-↑ / Alt-↓ | Reorder comparison rows |
 | Tab | Cycle focus between the three panes |
 
 The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view. **Network** draws the nodes of the scenario's input database at their location, which it reads from node parameters `latitude` and `longitude` (or `lat` and `lon`); FlexTool's input data does not define them, so without them the view says which nodes have no location. It needs the Python package `networkx` (the `viewer` extra).
 
-The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen.
+The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen. The letters next to each plot are its variants, other views of the same result (over time, per period, a total over the horizon, …, as the plot settings define them); hovering a letter or the plot name lists them with their units and scope. A greyed letter has no data in the selected scenario.
 
 In **Dispatch** mode a selector next to the time range chooses what the selected node or node group shows: **Dispatch** (the stacked flows), **Ramp envelope** (how much the flows could still change toward the next step, over the Start / Duration window, with the demand ramp as a solid yellow line and the net-load ramp as a dotted black one) or **Ramp frequency** (a histogram of how fast the net load and the demand change, over every period of the selected scenario). See [Ramp envelope](results.md#ramp-envelope).
 

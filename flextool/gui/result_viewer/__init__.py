@@ -22,7 +22,7 @@ from flextool.gui.plot_config_reader import PlotEntry, PlotGroup
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 from flextool.scenario_comparison.data_models import DispatchMappings, TimeSeriesResults
-from flextool.gui.result_viewer._helpers import _is_dispatch_iid, logger
+from flextool.gui.result_viewer._helpers import logger
 from flextool.gui.result_viewer._layout import LayoutMixin
 from flextool.gui.result_viewer._plot_tree import PlotTreeMixin
 from flextool.gui.result_viewer._variants import VariantsMixin
@@ -74,6 +74,8 @@ class ResultViewer(
         self._settings = settings
         self._scenario_db_map = scenario_db_map or {}
         self._viewer_settings = settings.viewer_settings
+        #: Result folders opened with ▶ (:meth:`show_folder`): listed whether or not their rows are checked.
+        self._shown_folders: set[str] = set()
 
         # Plot config data
         self._plot_groups: list[PlotGroup] = []
@@ -433,7 +435,7 @@ class ResultViewer(
         listed = on_disk
         checked_keys = set(self._settings.checked_executed_scenarios)
         if checked_keys:
-            listed = [s for s in on_disk if keys[s] in checked_keys]
+            listed = [s for s in on_disk if keys[s] in checked_keys or s in self._shown_folders]
 
         # The saved order keeps every folder still on disk, listed or not (one unticked in the main window keeps
         # its place); newly listed folders go at the end.
@@ -484,29 +486,39 @@ class ResultViewer(
         self._scenario_listbox.see(idx)
         self._scenario_listbox.event_generate("<<ListboxSelect>>")
 
-    def show_scenario_in_single_mode(self, folder: str) -> None:
-        """Switch to single mode and select the result folder *folder* in the list (its entries are folders).
+    def show_folder(self, folder: str) -> None:
+        """Show the result folder *folder* in Single mode: the main window's ▶ of an executed row.
 
-        Used by the main window's "view" button so a click on one
-        executed scenario lands the user on its single-mode view. The
-        plot entry/variant restoration that follows is driven by the
-        viewer's existing last-entry/last-variant tracking, which is
-        intentionally not scenario-specific.
+        The folder joins the listed set (also when its row is not checked), the list is read again (a re-run may
+        have made a folder since it was last read) and the folder is selected.  When it cannot be listed (no such
+        folder, its latest run has no usable results), no other scenario stays selected: the selection is cleared
+        and the plot area says why.
         """
+        self._shown_folders.add(folder)
+        self._viewer_settings.last_scenario = folder
         if self._mode.get() != "single":
             self._mode.set("single")
             self._on_mode_changed()
+        self._populate_scenarios()
         try:
             entries = list(self._scenario_listbox.get(0, "end"))
         except tk.TclError:
             return
-        if folder not in entries:
+        if folder in entries:
             return
-        idx = entries.index(folder)
         self._scenario_listbox.selection_clear(0, "end")
-        self._scenario_listbox.selection_set(idx)
-        self._scenario_listbox.see(idx)
-        self._scenario_listbox.event_generate("<<ListboxSelect>>")
+        self._supersede_render()
+        self._plot_canvas.show_message(f"The results of {folder} cannot be shown: {self._why_not_listed(folder)}")
+
+    def _why_not_listed(self, folder: str) -> str:
+        """Why the result folder *folder* is not in the scenario list (:meth:`_scan_scenarios`)."""
+        from flextool.run_record import describe_unusable, read_status_file
+
+        path = project_paths.parquet_dir(self._project_path) / folder
+        if not path.is_dir():
+            return "it has no result folder"
+        return (describe_unusable(read_status_file(path, strict=True))
+                or "its results are not readable by this FlexTool")
 
     # ------------------------------------------------------------------
     # Scenario selection
@@ -533,11 +545,9 @@ class ResultViewer(
             # Re-populate dispatch tree (nodeGroups may differ per scenario)
             self._dispatch_scenario = ""  # force reload
             self._populate_dispatch_tree()
-            # Trigger replot if something is selected
-            selection = self._plot_tree.selection()
-            if selection and _is_dispatch_iid(selection[0]):
-                if scenarios:
-                    self._display_dispatch_iid(scenarios[0], selection[0])
+            # The selected node group of this scenario, or the message that it has none (never the figure of
+            # the scenario before).
+            self._render_first_dispatch_figure()
             return
         if mode == "comparison":
             # Scenario selection is informational in comparison mode

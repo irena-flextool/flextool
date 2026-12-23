@@ -30,6 +30,7 @@ from flextool.gui.result_viewer._helpers import (
     _DISPATCH_NODE_PREFIX,
     _DISPATCH_UNGROUPED_LABEL,
     _DISPATCH_VIEWS,
+    NO_DISPATCH_GROUP,
     _is_dispatch_iid,
     _scenario_unit_context,
     logger,
@@ -221,17 +222,16 @@ class DispatchMixin:
         the layout settles.
         """
         scenarios = self._get_selected_scenarios()
-        if not scenarios:
-            self._plot_canvas.show_message("Select a scenario to view dispatch")
-            return
         selection = self._plot_tree.selection()
-        if not selection or not _is_dispatch_iid(selection[0]):
-            # No node groups in the tree — nothing to render
-            self._plot_canvas.show_message(
-                "No dispatch node groups available for this scenario"
-            )
+        if scenarios and selection and _is_dispatch_iid(selection[0]):
+            self._display_dispatch_iid(scenarios[0], selection[0])
             return
-        self._display_dispatch_iid(scenarios[0], selection[0])
+        # Nothing to draw: a message, one page, and no figure of an earlier scenario or node group in a build.
+        self._supersede_render()
+        self._file_index = 0
+        self._file_count = 1
+        self._update_file_nav()
+        self._plot_canvas.show_message(NO_DISPATCH_GROUP if scenarios else "Select a scenario to view dispatch")
 
     def _display_dispatch_iid(self, scenario: str, iid: str) -> None:
         """Route a dispatch-tree iid to the right renderer.
@@ -603,7 +603,9 @@ class DispatchMixin:
         )
 
         if df_dispatch is None or df_dispatch.empty:
-            self._plot_canvas.show_message(f"No dispatch data for {node_group}")
+            self._plot_canvas.show_message(
+                f"No dispatch data for {node_group} in this scenario: its results hold nothing to stack for the "
+                "group's nodes.  The run's warnings in its log may say why.")
             return
 
         self._update_time_range(len(df_dispatch))

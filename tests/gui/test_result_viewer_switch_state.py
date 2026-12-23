@@ -223,7 +223,8 @@ def _result_folder(project: Path, folder: str, scenario: str) -> None:
 
 
 def _order_stub(project: Path, settings: ProjectSettings) -> types.SimpleNamespace:
-    stub = types.SimpleNamespace(_project_path=project, _settings=settings, saves=[], replots=[])
+    stub = types.SimpleNamespace(_project_path=project, _settings=settings, _shown_folders=set(), saves=[],
+                                 replots=[])
     for name in ("_scan_scenarios", "_folder_keys", "_key_folders", "_on_comp_tree_reordered"):
         setattr(stub, name, types.MethodType(getattr(ResultViewer, name), stub))
     stub._schedule_settings_save = lambda: stub.saves.append(1)

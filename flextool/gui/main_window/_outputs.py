@@ -578,14 +578,10 @@ class OutputsMixin:
     def _view_scenario_plots(self, source_number: int, scenario_name: str) -> None:
         """Open the ResultViewer in single mode on the result folder of ``(source_number, scenario_name)``.
 
-        The row is matched on both, so same-named scenarios from different sources don't alias, and the viewer
-        selects the row's folder (``scenario_key.resolve_subdir_for_read``): its list holds folders.
-
-        If the scenario is already part of the viewer set (its row is
-        checked in executed_tree), this is a pure single-view: the
-        viewer opens / raises without triggering a comparison rebuild.
-        If it isn't checked yet, we auto-check it and go through the
-        rebuild path so the new scenario shows up everywhere.
+        The row is matched on both, so same-named scenarios from different sources don't alias.  An unchecked row
+        is checked first (the viewer lists the checked rows); the viewer is opened or updated like the Results
+        viewer button does, then shows the row's folder (``ResultViewer.show_folder``), which says why when it
+        cannot.
         """
         from flextool.scenario_key import resolve_subdir_for_read
 
@@ -601,51 +597,11 @@ class OutputsMixin:
         if target_item is not None and not self._executed_row_checkable(target_item):
             self._open_run_log(target_item)
             return
-        was_already_checked = (
-            target_item is not None
-            and self.executed_tree.item(target_item, "values")[0] == CHECK_ON
-        )
-        if target_item is not None and not was_already_checked:
+        if target_item is not None and self.executed_tree.item(target_item, "values")[0] != CHECK_ON:
             self.executed_tree.set(target_item, "check", CHECK_ON)
             self._save_checked_executed_scenarios()
 
-        if was_already_checked:
-            self._open_result_viewer_no_rebuild()
-        else:
-            self._open_or_raise_result_viewer()
-
+        self._open_or_raise_result_viewer()
         if self._result_viewer is not None and self._result_viewer.winfo_exists():
-            self._result_viewer.show_scenario_in_single_mode(
+            self._result_viewer.show_folder(
                 resolve_subdir_for_read(self.project_settings.bare_output_owners, source_number, scenario_name))
-
-    def _open_result_viewer_no_rebuild(self) -> None:
-        """Open or raise the ResultViewer without triggering a rebuild.
-
-        Used by the View action: the user is asking for a single-mode
-        view of one scenario, so we mustn't kick off the comparison
-        combine just because metadata.json may be out of sync. The
-        explicit "Update view scenarios" button is still the way to
-        pull main-window check changes into the comparison set.
-        """
-        if (
-            self._result_viewer is not None
-            and self._result_viewer.winfo_exists()
-        ):
-            self._result_viewer.deiconify()
-            self._result_viewer.lift()
-            self._result_viewer.focus_force()
-            self._update_view_results_btn()
-            return
-
-        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
-
-        project_path = get_projects_dir() / self.current_project
-        self._result_viewer = ResultViewer(
-            master=self,
-            project_path=project_path,
-            settings=self.project_settings,
-            scenario_db_map=self._get_scenario_db_map(),
-            desired_viewer_scenarios=None,
-        )
-        self._update_view_results_btn()
-        self._result_viewer.bind("<Destroy>", lambda e: self._update_view_results_btn(), add="+")

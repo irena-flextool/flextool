@@ -956,6 +956,7 @@ class TestViewerActiveScenarioWiring:
             _mode=mode_var,
             _axis_manifest=None,
             _axis_manifest_mtime=0.0,
+            _shown_folders=set(),
         )
         # Bind the unbound methods from the class onto our shim so
         # ``self`` resolves to ``shim``.

@@ -124,7 +124,8 @@ class ExecutionManager(_JobCommands):
         self._on_run_record_closed = on_run_record_closed
         self._on_comparison_done = on_comparison_done
         self._scheduler_thread: threading.Thread | None = None
-        self._comparison_scenarios: list[str] = []
+        #: When the running batch started (:meth:`start`): the comparison after it looks at the jobs that ended since.
+        self._batch_started_at: datetime | None = None
         self._pending_select_job_id: int | None = None  # for auto-selecting new jobs in UI
 
         self._converted_xlsx: set[Path] = set()  # the workbook sources (their files) converted for this batch
@@ -483,6 +484,7 @@ class ExecutionManager(_JobCommands):
                 return
             self._wind_down = False
             self._stopped = False
+            self._batch_started_at = datetime.now()
 
         # Pre-create the shared results.sqlite once, in-process, before any
         # scenario subprocess runs. Each run writes its alternative at the

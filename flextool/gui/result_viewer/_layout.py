@@ -183,6 +183,8 @@ class LayoutMixin:
 
         # Canvas click and keyboard bindings
         self._variant_canvas.bind("<Button-1>", self._on_variant_canvas_click)
+        self._variant_canvas.bind("<Motion>", self._on_variant_grid_motion)
+        self._variant_canvas.bind("<Leave>", self._hide_tooltip)
         self._variant_canvas.bind("<FocusIn>", self._on_canvas_focus_in)
         self._variant_canvas.bind("<FocusOut>", lambda e: self._redraw_variant_grid())
         self._variant_canvas.bind("<Left>", self._on_variant_left)
@@ -264,6 +266,10 @@ class LayoutMixin:
             textvariable=self._duration_var, width=6,
         )
         self._duration_spin.grid(row=1, column=1, sticky="w")
+        # Enter ends the edit: the focus goes back to the Plots list, so the next arrow key or S is the viewer's.
+        for widget in (self._duration_spin, self._start_scale):
+            for sequence in ("<Return>", "<KP_Enter>"):
+                widget.bind(sequence, self._focus_plot_tree)
 
         button_row = self._build_colors_and_view_row(time_frame)
         button_row.grid(row=2, column=0, columnspan=2, sticky="w", pady=(4, 0))

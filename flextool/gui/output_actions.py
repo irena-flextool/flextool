@@ -12,12 +12,17 @@ from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG
 from flextool.gui.cli_format import format_cmd_for_log
 from flextool.gui.data_models import ProjectSettings
-from flextool.gui.execution_manager._commands import active_plot_configs, comparison_command, plot_config_path
+from flextool.gui.execution_manager._commands import (
+    active_plot_configs,
+    comparison_command,
+    comparison_folders,
+    comparison_intro,
+    plot_config_path,
+)
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
-from flextool.gui.scenario_lists import folder_results_usable, recorded_comparison_workbook
-from flextool.safe_names import output_name_problem
+from flextool.gui.scenario_lists import recorded_comparison_workbook
 
 if TYPE_CHECKING:
     from flextool.gui.execution_manager import ExecutionManager
@@ -112,8 +117,7 @@ class OutputActionManager:
         job = self._create_aux_job(action, "Comparison pngs")
 
         def _work() -> bool:
-            cmd = self._build_comparison_cmd(scenario_ids, plots=True, excel=False)
-            ok = self._run_subprocess(cmd, job)
+            ok = self._run_comparison(scenario_ids, job, plots=True, excel=False)
             if ok:
                 comp_dir = project_paths.plot_comparisons_dir(self.project_path)
                 first_png = self.find_first_plot(comp_dir)
@@ -132,8 +136,7 @@ class OutputActionManager:
         job = self._create_aux_job(action, "Comparison Excel")
 
         def _work() -> bool:
-            cmd = self._build_comparison_cmd(scenario_ids, plots=False, excel=True)
-            return self._run_subprocess(cmd, job)
+            return self._run_comparison(scenario_ids, job, plots=False, excel=True)
 
         self._start_thread(action, gen, _work, job)
 
@@ -154,19 +157,9 @@ class OutputActionManager:
         return workbook if workbook is not None and workbook.is_file() else None
 
     def comparison_folders(self, scenario_ids: list[tuple[int, str]]) -> list[str]:
-        """The result folders a comparison of *scenario_ids* takes: only folders whose latest run succeeded and
-        wrote its parquet (their run record says so, or they have none): a failed run's folder may still hold an
-        earlier run's parquet, which is not offered.  A folder name that is not a plain name
-        (``flextool.safe_names``) is never passed to the command."""
-        parquet_base = project_paths.parquet_dir(self.project_path)
-        return [
-            subdir
-            for subdir in (
-                resolve_subdir_for_read(self.settings.bare_output_owners, sn, name)
-                for sn, name in scenario_ids
-            )
-            if output_name_problem(subdir) is None and folder_results_usable(parquet_base / subdir)
-        ]
+        """The result folders a comparison of *scenario_ids* takes (:func:`comparison_folders`, which the comparison
+        after a batch uses too)."""
+        return comparison_folders(self.project_path, self.settings, scenario_ids)[0]
 
     # ------------------------------------------------------------------
     # Command builders
@@ -208,17 +201,13 @@ class OutputActionManager:
 
         return cmd
 
-    def _build_comparison_cmd(
-        self,
-        scenario_ids: list[tuple[int, str]],
-        *,
-        plots: bool,
-        excel: bool,
-    ) -> list[str]:
-        """The comparison of the usable result folders of *scenario_ids* (:meth:`comparison_folders`), the command
-        the automatic comparison after a batch runs too (:func:`comparison_command`)."""
-        return comparison_command(self.project_path, self.settings, self.comparison_folders(scenario_ids),
-                                  plots=plots, excel=excel)
+    def _run_comparison(self, scenario_ids: list[tuple[int, str]], job, *, plots: bool, excel: bool) -> bool:
+        """Run the comparison of *scenario_ids* as *job*; its log starts with the folders it compares."""
+        folders = self.comparison_folders(scenario_ids)
+        if job is not None:
+            self._execution_mgr.append_stdout(job.job_id, comparison_intro(folders))
+        cmd = comparison_command(self.project_path, self.settings, folders, plots=plots, excel=excel)
+        return self._run_subprocess(cmd, job)
 
     # ------------------------------------------------------------------
     # Internal helpers

@@ -60,7 +60,28 @@ a parameter of your own uses stays).
   `plot_settings.yaml`).  An error while preparing a dispatch is shown (the viewer's "Plot error", a failed
   comparison) instead of a missing plot.
 
+- **The automatic comparison after a batch compares the scenarios checked in Executed scenarios**, the same set
+  the **Gen.** buttons of Comparison pngs and Comparison Excel use, and only when at least two of them have usable
+  results and the batch re-ran one of them.  Before, it compared the scenarios of the batch and of earlier batches of
+  the session, also a single one: re-running one scenario replaced a three-scenario comparison made with **Gen.** by a
+  "comparison" of that one scenario in the same folder.  The comparison job's log starts with "Comparing N
+  scenarios: …"; the "Found and combined only 1 out of 5 possible files" lines (a result only some scenarios write)
+  are no longer printed.
+
 ### Fixes
+- The Result viewer shows the result you click: ▶ on an executed scenario opens Single mode on that row's result
+  folder, adds it to the viewer's list when it is missing (a scenario re-run since the list was read) and selects
+  it.  Before, with the row checked and the viewer open, it kept the earlier list and left another scenario
+  selected without a word.  When the folder cannot be shown, the plot area says why and no other scenario stays
+  selected.
+- Dispatch mode on a scenario without a node group to plot clears the plot and says "No node group to plot dispatch
+  for in this scenario (Dispatch shows node groups with print_dispatch); use Single", with **Prev / Next**
+  disabled.  Before, the previous scenario's figure stayed on screen, and File 1/2 with an active **Next** could stay.
+- The messages in the viewer's plot area (the Network view's "no location" message, for one) wrap to the width of
+  the area; before, a long one was cut off on both sides.
+- Enter in the viewer's **Duration** box or on the **Start** slider returns the focus to the Plots list, so the next ↓
+  or S goes to the viewer instead of changing Duration.  Hovering a variant letter (`p a h w l` …) shows the same
+  tooltip as the plot name: each letter with its unit and scope.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

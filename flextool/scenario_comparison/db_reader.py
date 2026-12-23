@@ -11,6 +11,7 @@ Functions:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import tempfile
 from pathlib import Path
@@ -22,6 +23,8 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
 from flextool.scenario_key import recorded_runs
+
+logger = logging.getLogger(__name__)
 
 
 #: The ``format`` of the ``_metadata.json`` :func:`write_comparison_metadata` writes.  Metadata without it (an
@@ -264,8 +267,9 @@ def combine_parquet_files(
             if row_order is not None:
                 row_order[variable_name] = own_rows
             if num_scenarios > 0 and len(dfs_to_append) < num_scenarios:
-                print(f"Found and combined only {len(dfs_to_append)} out of {num_scenarios} "
-                      f"possible files for variable '{variable_name}' (shape: {combined_df.shape})")
+                # A result that only some scenarios write (a feature the others do not use): normal, not a problem.
+                logger.debug("Found and combined only %d out of %d possible files for variable '%s' (shape: %s)",
+                             len(dfs_to_append), num_scenarios, variable_name, combined_df.shape)
         else:
             print(f"Warning: No valid data found for {filename}")
 
