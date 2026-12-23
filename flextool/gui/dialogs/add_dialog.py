@@ -83,14 +83,19 @@ def _tell_added(parent: tk.Misc, names: list[str], one: str, several: str) -> No
 
 
 def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
-    """True when an input source named *filename* would be listed; otherwise say why it would not (a name with a
-    test version's mark, ``project_paths.is_test_copy``) and return False."""
-    if project_paths.is_listed(Path(filename)):
+    """True when an input source named *filename* would be listed; otherwise say why it would not (a backup's name,
+    ``project_paths.is_backup``, or a test version's mark, ``project_paths.is_test_copy``) and return False."""
+    path = Path(filename)
+    if project_paths.is_listed(path):
         return True
+    if project_paths.is_backup(path):
+        why = f"'{filename}' is named as a backup ('.bak' before the extension), and FlexTool does not list backups"
+    else:
+        why = (f"'{filename}' has the mark of a copy made by a FlexTool test version ('.v<number>test.' in the name), "
+               "and FlexTool does not list such files")
     message_box.tell(
         parent, "Choose another file name",
-        f"'{filename}' has the mark of a copy made by a FlexTool test version ('.v<number>test.' in the name), "
-        "and FlexTool does not list such files as input sources.",
+        f"{why} as input sources.",
         "Give the file a name without that mark and add it again.",
         kind="warning",
     )

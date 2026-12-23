@@ -61,6 +61,9 @@ a parameter of your own uses stays).
   comparison) instead of a missing plot.
 
 ### Fixes
+- The input sources no longer list backups: a file with `.bak` just before its extension, such as
+  `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
+  made by hand or by a script showed as an input source with all its scenarios.
 - Converting, updating or running an older Excel file in the window shows in its job log what the upgrade changed or
   removed, e.g. "v70: deleted the old input-side capacity_min_coeff values".  Before, those notes went to the
   terminal that started FlexTool (or nowhere), so values the upgrade deleted went unnoticed.  The upgrade now runs as

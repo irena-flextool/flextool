@@ -13,7 +13,11 @@ stable across settings loss and surfaces deleted-but-not-empty sources:
 * a deleted file whose result folders survive is emitted as a retired
   "ghost" row carrying its recorded name + result count;
 * registry entries are garbage-collected once a number has neither a live
-  file nor any results, so empty ghosts never accumulate.
+  file nor any results, so empty ghosts never accumulate;
+* backups are not listed: ``.bak`` just before the extension, any case
+  (``m.20261222_121535.bak.sqlite``, ``m.v84.bak.xlsx``, ``m.v84.2.BAK.xlsx``);
+  ``m.sqlite.v84.bak`` has no input-source extension; ``m.bakery.sqlite`` is
+  not a backup.
 """
 
 from __future__ import annotations
@@ -480,3 +484,12 @@ def test_an_ods_workbook_lists_the_scenarios_of_its_scenario_sheet(tmp_path: Pat
     sources = {s.name: s for s in mgr.refresh()}
     assert (sources["book.ods"].status, sources["book.ods"].scenarios) == ("ok", ["s1", "s2"])
     assert sources["damaged.ods"].status == "error"
+
+
+def test_backups_are_not_listed(tmp_path: Path) -> None:
+    project = _project(tmp_path)
+    for name in ("m.sqlite", "m.20261222_121535.bak.sqlite", "m.v84.bak.xlsx", "m.v84.2.BAK.xlsx",
+                 "m.sqlite.v84.bak", "m.bakery.sqlite"):
+        _add_file(project, name)
+    mgr, _settings = _mgr(project)
+    assert sorted(s.name for s in mgr.refresh()) == ["m.bakery.sqlite", "m.sqlite"]
