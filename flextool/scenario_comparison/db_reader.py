@@ -5,7 +5,6 @@ Functions:
 - collect_parquet_files  : gather parquet paths grouped by filename
 - combine_parquet_files  : concat per-scenario parquets into combined DataFrames
 - get_scenario_results   : top-level convenience (returns TimeSeriesResults)
-- combine_scenario_parquets : combine per-scenario parquets from disk (for GUI)
 - comparison_members / write_comparison_metadata : the ``_metadata.json`` of the comparison files
 """
 
@@ -18,11 +17,9 @@ from pathlib import Path
 
 import pandas as pd
 from flextool import project_paths
-from flextool._yaml_file import load_yaml_file
-from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.update_flextool.db_handle import open_database_mapping
 
-from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
+from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
 from flextool.scenario_key import recorded_runs
 
@@ -353,128 +350,3 @@ def get_scenario_results(
     return scenario_folders, TimeSeriesResults.from_dict(combined_dfs, scenario_rows=row_order)
 
 
-def combine_scenario_parquets(
-    project_path: Path,
-    scenario_names: list[str],
-    output_dir: Path | None = None,
-) -> Path:
-    """Combine per-scenario parquet files into comparison parquets.
-
-    Reads parquets from ``project_path/output_parquet/<scenario>/`` for each
-    scenario, concatenates them with scenario as the top column MultiIndex
-    level, and writes the combined files to *output_dir* (defaults to
-    ``project_path/output_parquet_comparison/``).
-
-    Also writes:
-    - ``_metadata.json`` with the scenario list, the run each folder held and when the writing started
-    - ``timeline_breaks.parquet`` (merged from all scenarios)
-
-    Parameters
-    ----------
-    project_path : Path
-        Project root directory.
-    scenario_names : list[str]
-        Scenario names to combine.
-    output_dir : Path, optional
-        Where to write combined parquets. Defaults to
-        ``project_path / "output_parquet_comparison"``.
-
-    Returns
-    -------
-    Path
-        The output directory.
-    """
-    project_path = Path(project_path)
-    parquet_base = project_paths.parquet_dir(project_path)
-
-    if output_dir is None:
-        output_dir = project_paths.parquet_comparison_dir(project_path)
-    output_dir = Path(output_dir)
-
-    # 1. Build scenario folder mapping
-    scenario_folders = build_scenario_folders_from_dir(parquet_base, scenario_names)
-    if not scenario_folders:
-        raise FileNotFoundError(
-            f"No scenario directories found under {parquet_base} "
-            f"for scenarios: {scenario_names}"
-        )
-    # The runs the members hold, before any of their files is read (see settled_members).
-    member_dirs = {name: parquet_base / name for name in scenario_folders}
-    members_before = comparison_members(member_dirs)
-
-    # 2. Collect all parquet files grouped by filename
-    files_by_name = collect_parquet_files(scenario_folders, output_subdir="")
-
-    # 3. Combine parquet files across scenarios, and merge the scenarios' timeline breaks
-    # (a break of one scenario also cuts the others' lines: the scenarios share one time axis)
-    combined_dfs = combine_parquet_files(
-        files_by_name, num_scenarios=len(scenario_names)
-    )
-    from flextool.plot_outputs.format_helpers import load_timeline_breaks, write_timeline_breaks
-    break_times = load_timeline_breaks(*(parquet_base / name for name in scenario_folders))
-
-    # 4. Write combined DataFrames to output_dir, each stamped with this write's id
-    #    Skip mapping DataFrames (flat columns) — they have duplicate column
-    #    names after axis=1 concat and are handled separately via dispatch
-    #    mappings.  Only write time-series DataFrames (MultiIndex columns).
-    output_dir.mkdir(parents=True, exist_ok=True)
-    from flextool.run_record import now_iso
-    written_at = now_iso()
-    write_id = new_write_id()
-    for name, df in combined_dfs.items():
-        if df.empty:
-            continue
-        if not isinstance(df.columns, pd.MultiIndex):
-            continue
-        write_lean_parquet(df, output_dir / f"{name}.parquet", write_id=write_id)
-
-    # 5. Write metadata: the scenario folders and the runs they held, checked again after every read and write
-    write_comparison_metadata(output_dir, list(scenario_folders.keys()),
-                              settled_members(members_before, member_dirs), written_at, write_id)
-
-    # 6. Write the merged timeline breaks
-    write_timeline_breaks(output_dir, break_times)
-
-    written_count = sum(
-        1 for df in combined_dfs.values()
-        if not df.empty and isinstance(df.columns, pd.MultiIndex)
-    )
-    print(
-        f"Wrote comparison parquets for {len(scenario_folders)} scenarios "
-        f"({written_count} variables) to: {output_dir}"
-    )
-
-    # 7. Compute plot plans and availability for the comparison data.
-    # Read the merged single-mode YAML and derive comparison configs from
-    # each entry's ``scenario_rule`` (or an explicit
-    # ``comparison_overrides.map_dimensions_for_plots``); entries with
-    # neither have no comparison rendering and are dropped.  A failure is collected (the per-result plans one by
-    # one inside, this item around them) and fails the call after everything else is written.
-    viewer_failures = ViewerFailures("Scenario comparison")
-    with viewer_failures.item("the plot plans"):
-        from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-        from flextool.plot_outputs.color_template import resolve_plot_settings_path
-        from flextool.plot_outputs.config import flatten_new_format
-        from flextool.scenario_comparison.orchestrator import (
-            _derive_comparison_settings,
-        )
-        from flextool.gui.project_utils import get_projects_dir
-
-        config_path = get_projects_dir().parent / "templates" / "default_plots.yaml"
-        if config_path.is_file():
-            settings = load_yaml_file(config_path)
-            plot_settings = _derive_comparison_settings(
-                flatten_new_format(settings.get("plots", {}))
-            )
-            bt = break_times if len(break_times) else None
-            compute_all_plot_plans(
-                combined_dfs, plot_settings, output_dir,
-                plot_rows=(0, 167), break_times=bt,
-                strip_scenario_level=False,
-                color_path=resolve_plot_settings_path(project_path),
-                failures=viewer_failures,
-            )
-    viewer_failures.raise_collected()
-
-    # 7. Return the output directory
-    return output_dir

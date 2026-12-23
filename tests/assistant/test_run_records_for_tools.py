@@ -458,11 +458,26 @@ def _compare(ctx) -> dict:
     return _call(ctx, "compare_runs", table="unit_outputNode_d_ee", runs=["comparison"], by_difference=True)
 
 
+def _build_comparison(project: Path) -> None:
+    """The comparison command's build of ``base_1`` and ``high_1`` into ``output_parquet_comparison/`` (no plots)."""
+    from unittest.mock import patch
+
+    from flextool.scenario_comparison.orchestrator import run
+
+    config = project.parent / "plots.yaml"
+    config.write_text("plots: {}\n", encoding="utf-8")
+    parquet = str(project / "output_parquet")
+    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes"):
+        run(db_url=None, parquet_subdir="", plot_dir=str(project.parent / "plots"), output_config_path=str(config),
+            active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
+            dispatch_plots=False, scenario_folders={"base_1": parquet, "high_1": parquet},
+            comparison_parquet_dir=str(project / "output_parquet_comparison"))
+
+
 def test_comparison_files_record_their_runs_and_are_used_while_fresh(tmp_path: Path, tests_db: Path) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, ids = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     text = (project / "output_parquet_comparison" / "_metadata.json").read_text(encoding="utf-8")
     # The scenario list is written as before; the member runs and the time follow it.
     assert text.startswith('{"scenarios": ["base_1", "high_1"], "members": [')
@@ -485,11 +500,10 @@ def test_comparison_falls_back_to_member_folders(tmp_path: Path, tests_db: Path)
     from types import SimpleNamespace
 
     from flextool.gui.result_viewer import ResultViewer
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
     from tests.assistant.results_tables import succeed_writing, write_result
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     meta_path = project / "output_parquet_comparison" / "_metadata.json"
     fresh = meta_path.read_text(encoding="utf-8")
     ctx = make_context(project)
@@ -588,35 +602,16 @@ def _during_read(monkeypatch, module, action) -> None:
     monkeypatch.setattr(module, "combine_parquet_files", wrapped)
 
 
-def test_a_member_running_at_build_time_is_never_fresh(tmp_path: Path, tests_db: Path) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
-
+def test_a_member_running_at_build_time_is_left_out(tmp_path: Path, tests_db: Path) -> None:
+    """The comparison leaves out a scenario whose latest run is still running (terminal_workflow.md: "left out
+    with its reason"), so the files never stand for it, also after that run succeeds."""
     project, ids = _comparison_project(tmp_path, tests_db)
     high = project / "output_parquet" / "high_1"
     r2 = record_run(project, "high_1", "high", _running)        # R2 runs; the folder still holds R1's parquet
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     _finish_as_succeeded(high)                                   # R2 succeeds later
     assert read_status_file(high)["run_id"] == r2
-    assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
-    ctx = make_context(project)
-    assert _runs.comparison_state(ctx)["usable"] is False
-    assert _compare(ctx)["source"] == "run_folders"
-
-
-def test_a_member_that_finishes_during_the_read_is_not_fresh(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
-    """The sequence: running R2 at the before snapshot, succeeded R2 at the after snapshot, R1's parquet
-    read in between."""
-    from flextool.scenario_comparison import db_reader
-
-    project, ids = _comparison_project(tmp_path, tests_db)
-    high = project / "output_parquet" / "high_1"
-    record_run(project, "high_1", "high", _running)
-    _during_read(monkeypatch, db_reader, lambda: _finish_as_succeeded(high))
-    db_reader.combine_scenario_parquets(project, ["base_1", "high_1"])
-    assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
-    ctx = make_context(project)
-    assert _runs.comparison_state(ctx)["usable"] is False
-    assert _compare(ctx)["source"] == "run_folders"
+    assert _members(project) == [("base_1", ids["base_1"])]
 
 
 def test_a_member_whose_run_changes_during_the_read_is_not_fresh(tmp_path: Path, tests_db: Path,
@@ -625,12 +620,14 @@ def test_a_member_whose_run_changes_during_the_read_is_not_fresh(tmp_path: Path,
 
     project, ids = _comparison_project(tmp_path, tests_db)
     _during_read(monkeypatch, db_reader, lambda: record_run(project, "high_1", "high", succeed))
-    db_reader.combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
+    ctx = make_context(project)
+    assert _runs.comparison_state(ctx)["usable"] is False
+    assert _compare(ctx)["source"] == "run_folders"
 
 
-def test_an_unreadable_or_malformed_member_record_is_not_fresh(tmp_path: Path, tests_db: Path) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
+def test_an_unreadable_or_malformed_member_record_is_left_out(tmp_path: Path, tests_db: Path) -> None:
 
     project, ids = _comparison_project(tmp_path, tests_db)
     high = project / "output_parquet" / "high_1"
@@ -638,13 +635,13 @@ def test_an_unreadable_or_malformed_member_record_is_not_fresh(tmp_path: Path, t
     status_path.write_text("{", encoding="utf-8")                # cut short long ago: damaged
     then = time.time() - 60
     os.utime(status_path, (then, then))
-    combine_scenario_parquets(project, ["base_1", "high_1"])
-    assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
+    _build_comparison(project)
+    assert _members(project) == [("base_1", ids["base_1"])]      # left out, as a run that is not usable
     # A record of the wrong shape that still names its run.
     status_path.write_text(json.dumps({"state": "succeeded", "run_id": "a" * 32, "outputs": [1]}),
                            encoding="utf-8")
-    combine_scenario_parquets(project, ["base_1", "high_1"])
-    assert _members(project) == [("base_1", ids["base_1"]), ("high_1", None)]
+    _build_comparison(project)
+    assert _members(project) == [("base_1", ids["base_1"])]
 
 
 def test_the_db_mode_comparison_takes_a_before_snapshot(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
@@ -676,10 +673,9 @@ def test_the_db_mode_comparison_takes_a_before_snapshot(tmp_path: Path, tests_db
 def test_metadata_of_an_older_writer_is_never_fresh(tmp_path: Path, tests_db: Path) -> None:
     """Metadata without ``format`` 2 (an earlier writer that recorded a running member's id) is not used, even
     when that run has succeeded since."""
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     meta_path = project / "output_parquet_comparison" / "_metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     older = {"scenarios": meta["scenarios"], "written_at": meta["written_at"],
@@ -696,10 +692,9 @@ def test_metadata_of_an_older_writer_is_never_fresh(tmp_path: Path, tests_db: Pa
 def test_outputs_rewritten_without_a_new_run_are_not_fresh(tmp_path: Path, tests_db: Path) -> None:
     """``flextool-write-outputs`` rewrites a run's parquet under the same run id: only ``outputs.written_at``
     changes, and the comparison no longer stands for that member."""
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     ctx = make_context(project)
     assert _runs.comparison_state(ctx)["usable"] is True
     high = project / "output_parquet" / "high_1"
@@ -714,10 +709,9 @@ def test_outputs_rewritten_without_a_new_run_are_not_fresh(tmp_path: Path, tests
 
 
 def test_a_member_built_from_another_folder_is_not_fresh(tmp_path: Path, tests_db: Path) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     meta_path = project / "output_parquet_comparison" / "_metadata.json"
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     meta["members"][1]["path"] = str(tmp_path / "elsewhere" / "output_parquet" / "high_1")
@@ -727,10 +721,9 @@ def test_a_member_built_from_another_folder_is_not_fresh(tmp_path: Path, tests_d
 
 
 def test_comparison_files_carry_the_members_run_notes(tmp_path: Path, tests_db: Path) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     db = project / "input_sources" / "tests.sqlite"
     later = time.time() + 5
     os.utime(db, (later, later))
@@ -758,10 +751,9 @@ def _count_wide_reads(monkeypatch, after=None) -> list[Path]:
 
 
 def test_compare_runs_reads_the_comparison_file_once(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
     calls = _count_wide_reads(monkeypatch)
     out = _compare(make_context(project))
     assert out["source"] == "comparison_files" and len(calls) == 1
@@ -774,10 +766,9 @@ def test_compare_runs_reads_the_comparison_file_once(tmp_path: Path, tests_db: P
 
 def test_a_comparison_rewritten_during_the_read_is_not_used(tmp_path: Path, tests_db: Path, monkeypatch) -> None:
     from flextool.lean_parquet import read_lean_parquet, write_lean_parquet
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
 
     project, _ = _comparison_project(tmp_path, tests_db)
-    combine_scenario_parquets(project, ["base_1", "high_1"])
+    _build_comparison(project)
 
     def rewrite(path: Path) -> None:                              # another writer replaces the file meanwhile
         if path.parent.name == "output_parquet_comparison":

@@ -223,18 +223,6 @@ def test_comparison_plot_plan_failure_is_reported_after_the_other_files(solved, 
     assert plots.called
 
 
-def test_combined_comparison_parquets_report_a_plot_plan_failure(solved, tmp_path, monkeypatch):
-    import flextool.gui.project_utils as pu
-    from flextool.scenario_comparison.db_reader import combine_scenario_parquets
-
-    project = tmp_path / "project"
-    _write(solved, project, methods=("parquet",))
-    monkeypatch.setattr(pu, "get_projects_dir", _raise)
-    with pytest.raises(ViewerFilesFailed, match="the plot plans"):
-        combine_scenario_parquets(project, [SCENARIO])
-    assert (project / "output_parquet_comparison" / "_metadata.json").is_file()
-
-
 def test_the_comparison_command_exits_non_zero(monkeypatch, caplog):
     import flextool.cli.cmd_scenario_results as csr
 
