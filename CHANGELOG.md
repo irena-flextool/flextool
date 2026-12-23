@@ -165,6 +165,33 @@ a parameter of your own uses stays).
   - *Solver options → On this computer* lists a received solver option file of the project that waits for review
     (`highs.opt.review`) with "Review this file: it came with an imported project".  Before, it said that no file
     differed from FlexTool's defaults.
+- Windows that covered the main window, ran off the screen or opened things unasked:
+  - The Execution jobs window no longer opens by itself when a run or another job starts.  The progress shows beside
+    the run button: "4 to run · 2 running" over "3 done · 1 failed", the failed count in red; a click on it, or
+    **Execution jobs…**, opens the window.  *UI settings → Open the execution window when a run starts* brings back
+    the window opening by itself.  Before, it opened at almost the size of the screen over the main window on every
+    run and every **Gen.**, and hid a dialog that was still open.
+  - The Execution jobs window opens beside the main window when there is room, else at the right edge of the screen,
+    so the lists and the run button stay in view.  It opens on the running job, so **Progress** shows its log at
+    once (before: the last waiting job, and an empty pane).  Jobs waiting for a free thread are counted ("3 to run")
+    in the normal colour; red is kept for a memory limit and a memory guard that is off (before: "Thread limited" in
+    red for the normal queue).  **Close** closes it while jobs run, which go on.  A waiting job shows "…" instead of
+    a square that read as an empty check box.  An open dialog stays above the window when its job opens it.
+  - **Gen.** on Comparison pngs no longer opens the first comparison picture in the system's image viewer.  The ✓ and
+    **Show** of the row are the way to look.
+  - Every FlexTool window opens inside the screen: the run log (before: 1800 pixels wide, its close button off a
+    1600-pixel screen), the Png settings and Colors and order windows and the dialogs, sized to the monitor's work
+    area.
+  - After a font size change the main window grows to the size its widgets need, up to the screen, so no button or
+    name is cut (before: at 12 pt the run button was cut until the window was maximised).
+  - The Update dialog: after a check that could not tell (offline, or no answer), **Update** is off and the status
+    says it stays off until a check finds a newer version.  Before, a failed check turned **Update** on.
+  - The number fields of the Execution jobs window (Memory budget/job, Min free RAM, Allow swap, Max. parallel
+    executions, Threads per run) take only numbers as you type, like the Time limit field.  Before, `abc` could be
+    typed and was ignored without a word.
+  - **Refresh** says "Refreshed 14:05:09" in the line at the bottom of the window, and the first-start line ends with
+    "done" before it goes.  The key help of Colors and order wraps in a narrow window instead of being cut, and after
+    a colour edit Alt+↑ / Alt+↓ move the row without a click on it first.
 - The input sources no longer list backups: a file with `.bak` just before its extension, such as
   `model.20261222_121535.bak.sqlite`.  Before, only the copies FlexTool's upgrade keeps were left out, and a backup
   made by hand or by a script showed as an input source with all its scenarios.

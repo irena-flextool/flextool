@@ -903,23 +903,16 @@ class CalibrateDialog(tk.Toplevel):
         )
         return text
 
-    # Vertical margin left free below/above the window on a small screen
-    # (title bar + panel/taskbar) when the content would otherwise fill it.
-    _SCREEN_V_MARGIN = 96
-
     def _size_and_center(self, parent: tk.Misc) -> None:
-        """Size the window to content but cap the height to the screen.
-
-        The content width is used as-is; the height is ``min(content, screen -
-        margin)`` so on a short screen (≈1024 px) the body scrolls instead of
-        the window running off the top and bottom. The window is then centred
-        on the parent (placing it on the parent's monitor).
+        """Size the window to its content, cut to the screen (:func:`~flextool.gui.ui_metrics.fit_to_screen`: on a
+        short screen the body scrolls instead of the window running off it), centred on the parent.
 
         The body lives inside a Canvas, which does NOT propagate its scrolled
         content's requested size to the toplevel — so the natural size is
         measured from the inner content frame plus the fixed footer, not from
         ``self.winfo_reqheight()`` (which would report only the canvas default).
         """
+        from flextool.gui.ui_metrics import fit_to_screen
         try:
             # +18 px leaves room for the vertical scrollbar beside the canvas.
             dw = self._scroll_inner.winfo_reqwidth() + 18
@@ -927,21 +920,9 @@ class CalibrateDialog(tk.Toplevel):
                 self._scroll_inner.winfo_reqheight()
                 + self._footer_area.winfo_reqheight()
             )
-            screen_h = self.winfo_screenheight()
-            cap_h = min(content_h, max(400, screen_h - self._SCREEN_V_MARGIN))
-            self.geometry(f"{dw}x{cap_h}")
         except tk.TclError:
             return
-        try:
-            px = parent.winfo_rootx()
-            py = parent.winfo_rooty()
-            pw = parent.winfo_width()
-            ph = parent.winfo_height()
-            x = px + (pw - dw) // 2
-            y = max(0, py + (ph - cap_h) // 2)
-            self.geometry(f"+{x}+{y}")
-        except tk.TclError:
-            pass
+        fit_to_screen(self, dw, content_h, near=parent)
 
     # ── Persistence ───────────────────────────────────────────────────
     def _wire_traces(self) -> None:

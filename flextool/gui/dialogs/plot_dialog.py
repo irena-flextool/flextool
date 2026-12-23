@@ -14,6 +14,7 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.data_models import PlotSettings, ProjectSettings
 from flextool.gui.execution_manager._commands import plot_config_path
 from flextool.gui.settings_io import save_project_settings
+from flextool.gui.text_fields import accept_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +79,7 @@ class _PlotSection:
         self._start_var = tk.StringVar(value=str(settings.start_time))
         start_entry = ttk.Entry(self.frame, textvariable=self._start_var, width=10)
         start_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 4))
-        _register_int_validation(start_entry)
+        accept_numbers(start_entry)
 
         # ── Duration ───────────────────────────────────────────────
         row = 1
@@ -88,7 +89,7 @@ class _PlotSection:
         self._duration_var = tk.StringVar(value=str(settings.duration))
         dur_entry = ttk.Entry(self.frame, textvariable=self._duration_var, width=10)
         dur_entry.grid(row=row, column=1, sticky="w", padx=(10, 0), pady=(0, 4))
-        _register_int_validation(dur_entry)
+        accept_numbers(dur_entry)
 
         # ── Config file selector ───────────────────────────────────
         row = 2
@@ -317,7 +318,6 @@ class PlotDialog(tk.Toplevel):
 
         # ── Dialog size ──────────────────────────────────────────
         # One section now (was two side-by-side), so roughly half-width.
-        self.geometry(f"{cw * 104}x{lh * 42}")
         self.resizable(True, True)
         self.minsize(cw * 76, lh * 28)
 
@@ -326,17 +326,9 @@ class PlotDialog(tk.Toplevel):
         # Close via window-manager "X"
         self.protocol("WM_DELETE_WINDOW", self._on_ok)
 
-        # Centre on parent
-        self.update_idletasks()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = px + (pw - w) // 2
-        y = py + (ph - h) // 2
-        self.geometry(f"+{x}+{y}")
+        # Centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, cw * 104, lh * 42, near=parent)
 
         # Block until closed
         parent.wait_window(self)
@@ -445,16 +437,3 @@ def _parse_int(text: str, fallback: int) -> int:
         return max(0, value)
     except (ValueError, TypeError):
         return fallback
-
-
-def _register_int_validation(entry: ttk.Entry) -> None:
-    """Register a validation callback that only allows digits."""
-    vcmd = (entry.winfo_toplevel().register(_validate_int), "%P")
-    entry.configure(validate="key", validatecommand=vcmd)
-
-
-def _validate_int(new_value: str) -> bool:
-    """Return ``True`` if *new_value* is empty or consists entirely of digits."""
-    if new_value == "":
-        return True
-    return new_value.isdigit()

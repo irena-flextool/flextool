@@ -45,6 +45,7 @@ At the top right are **Messages** (see [Messages](#messages)), **UI settings…*
 - **UI font size** (not on Windows, where the theme's fonts ignore it; use the display scaling there) — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
 - **Code/log font size** — the size of the fixed-width font of the logs: **Auto (match UI)**, the same choices, or **Custom…**.
 - **Theme** — **OS theme** follows the desktop's light or dark setting (Windows, macOS, GNOME; dark when it cannot be read), or **Dark** / **Light**. Takes effect on the next launch and is persisted to `projects/projects.yaml`.
+- **Open the execution window when a run starts** (off by default) — the [Execution jobs](#execution-jobs) window opens by itself for each run and each other job (a conversion, **Gen.**). Off, the progress shows beside the run button and the window opens when you ask.
 - **Reset window layout** — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.
 
 The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. A project name is one folder name that works on every system: no `/` or `\`, no leading `.`, none of `< > : " | ? *`, no Windows device name (`CON`, `NUL`, ...) and no trailing dot or space; the same holds for the name of a new input source file. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window, and a project cannot be renamed while one of its databases is open in the database editor (close the editor first). The most recently used project is reopened on the next launch.
@@ -85,7 +86,7 @@ The **Input sources** panel lists every `.sqlite` and `.xlsx` file in the projec
 | Edit | SQLite opens in the Spine database editor; Excel opens in the OS default spreadsheet app. Double-click does the same. |
 | Convert | Convert an `.xlsx` input source to a SQLite database, or a `.sqlite` source to an Excel file. |
 | Delete | Remove the selected source from the project. External references unlink the reference; the file on disk is untouched. |
-| Refresh | Rescan `input_sources/` on disk. |
+| Refresh | Rescan `input_sources/` on disk; the line at the bottom of the window says "Refreshed hh:mm:ss". |
 | Properties… (right-click) | The file's location, size, when it was created (where the system records it) and last modified, its format, FlexTool data version and [extensions](#database-extensions), whether it is frozen, and how many scenarios it has. |
 
 The **checkbox** column decides whether the source's scenarios appear in **Available scenarios**; with no source ticked the list is empty. A source you add arrives ticked, with all its scenarios checked. The **#** column is the source's persistent number — it is assigned the first time the source is seen and stored in `settings.yaml` (`input_source_numbers`). When a source is deleted its number is freed only when no executed-scenario folder on disk still references it; the next new source picks the lowest free number, so a deleted slot is reused once its outputs are also cleaned up. While a source is open in the database editor (or a spreadsheet program), its status shows ▶ and its scenarios in **Available scenarios** are dark blue, with a tooltip that says so; the marks clear within about 2 s of the editor closing. An editor left open while FlexTool was restarted, or one you started yourself, is found when the project opens. Hovering over a row with an error, empty, "editing" or frozen status shows a Toplevel tooltip explaining the status; external references show their POSIX path relative to the project root and a reminder that **Delete** only removes the reference.
@@ -172,7 +173,7 @@ The keys below work wherever the focus is in the main window, except while you t
 | Click column header | Sort by that column |
 | Right-click | Check selected / Add selected to execution jobs |
 
-The **Add N checked scenarios to the execution list** button queues every checked row; N is how many are checked, and with none it is disabled. The rows stay checked, so after a change to the input the same press runs the same set again. A scenario already waiting is not queued twice. One already running is left alone, unless its input source was opened in the database editor from FlexTool after it started: then FlexTool asks whether to **Restart all checked scenarios** (the running ones are stopped and run again), **Add only the ones not yet running**, or **Cancel**. A change made with another program does not trigger the question.
+The **Add N checked scenarios to the execution list** button queues every checked row; N is how many are checked, and with none it is disabled.  Beside it the progress of the execution list shows: how many jobs are to run and running on the first line, done, stopped and failed (in red) on the second, e.g. "4 to run · 2 running" over "3 done · 1 failed".  A click on it opens the [Execution jobs](#execution-jobs) window. The rows stay checked, so after a change to the input the same press runs the same set again. A scenario already waiting is not queued twice. One already running is left alone, unless its input source was opened in the database editor from FlexTool after it started: then FlexTool asks whether to **Restart all checked scenarios** (the running ones are stopped and run again), **Add only the ones not yet running**, or **Cancel**. A change made with another program does not trigger the question.
 
 ## Executed scenarios `[X]`
 
@@ -240,7 +241,7 @@ The **Solver options…** dialog sets the log level, the time limit, the scaling
 
 ## Execution jobs
 
-The **Execution jobs** window is a separate `Toplevel` dedicated to queue management. It coexists with the main window — actions in the main window keep working while the jobs window is open.
+The **Execution jobs** window is a separate `Toplevel` dedicated to queue management. It coexists with the main window — actions in the main window keep working while the jobs window is open. It opens from **Execution jobs…** in the side menu or a click on the progress beside the run button; with *UI settings → Open the execution window when a run starts* it also opens by itself when a job starts. It opens beside the main window when there is room, else at the right edge of the screen, on the running job (its log shows at once). **Close** closes it at any time: the jobs go on. A dialog that is open stays above it.
 
 ### Resource controls
 
@@ -262,9 +263,11 @@ On all platforms the in-process `MemoryWatchdog` (5-second poll) is the sole mem
 
 ### Jobs table and progress pane
 
-The horizontal split has the Jobs tree on the left and a per-job log on the right; the sash position is persisted globally. The jobs tree has columns Status icon, source `#`, Scenario, Peak GB, and Timestamp. Failed and killed rows are tagged `failed` and rendered bright red (`#ff3333`).
+The horizontal split has the Jobs tree on the left and a per-job log on the right; the sash position is persisted globally. The jobs tree has columns Status icon (▶ running, … waiting, ✓ done, ✗ failed or stopped), source `#`, Scenario, Peak GB, and Timestamp. Failed and killed rows are tagged `failed` and rendered bright red (`#ff3333`).
 
-A status label at the bottom of the window shows `running/max threads | used/total GB`. When pending jobs are being held back the label appends `| Thread limited` (max workers reached) or `| Memory limited` (admission blocked by the reserve) and the label text turns theme-aware red — `#c62828` on the light theme, `#ff6b6b` on dark / OS-theme. The colour clears as soon as there are no pending jobs or the limit is no longer active.
+A status label at the bottom of the window shows the progress, as beside the run button, then `running/max threads | used/total GB`, e.g. `3 to run · 1 running | 1/1 threads | 4.0/16.0 GB`. Jobs waiting for a free thread are the normal queue. When waiting jobs are held back by free memory the label appends `| Memory limited` (admission blocked by the reserve), and with the memory guard off `| Memory guard OFF`; then the label text turns theme-aware red — `#c62828` on the light theme, `#ff6b6b` on dark / OS-theme. The colour clears as soon as there are no waiting jobs or the limit is no longer active.
+
+The spinboxes take only numbers as you type (a decimal point in the GB fields).
 
 ### Per-job actions
 

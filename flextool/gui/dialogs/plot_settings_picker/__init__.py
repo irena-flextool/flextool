@@ -232,16 +232,10 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         cw = _metrics.cw
         lh = _metrics.lh
         # The two-pane layout (a narrow left category selector + one entity
-        # list) needs only ~half the old notebook width, so the default is
-        # much narrower.  Width clamps to the screen (40px margin); height is
-        # a fixed 80% of the screen, positioned with a 10% top/bottom margin
-        # and centred horizontally.
-        _margin = 40
-        _w = min(cw * 59, self.winfo_screenwidth() - _margin)
-        _h = int(self.winfo_screenheight() * 0.8)
-        _y = int(self.winfo_screenheight() * 0.1)
-        _x = max(0, (self.winfo_screenwidth() - _w) // 2)
-        self.geometry(f"{_w}x{_h}+{_x}+{_y}")
+        # list) needs only ~half the old notebook width.  Height: 80% of the
+        # work area; centred on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen, work_area
+        fit_to_screen(self, cw * 59, int(work_area(parent)[3] * 0.8), near=parent)
         self.resizable(True, True)
         self.minsize(cw * 22, lh * 16)
 
@@ -331,19 +325,24 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
             self, text="Reading the entities of the result folders\u2026", foreground="gray", anchor="w",
         )
 
-        # ── Keyboard-shortcut hint strip (two rows) ───────────────
-        ttk.Label(
+        # ── Keyboard-shortcut hint strip: wraps at the window's width, so a narrow window cuts none of it ──
+        self._hint_label = ttk.Label(
             self,
             text=(
                 "Enter: edit selected row    "
-                "Alt+↑ / Alt+↓: move row    drag: reorder\n"
+                "Alt+↑ / Alt+↓: move row    drag: reorder    "
                 "Changes apply live    "
                 "Ctrl+Z: undo    Ctrl+Y: redo    Esc: close (keeps changes)"
             ),
             foreground="gray",
             anchor="w",
             justify="left",
-        ).grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
+            wraplength=cw * 55,
+        )
+        self._hint_label.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self._hint_label.bind(
+            "<Configure>", lambda e: self._hint_label.configure(wraplength=max(cw * 10, e.width)), add="+",
+        )
 
         # The entity discovery: on a worker thread, merged when it ends
         # (``_poll_discovery``); the status line says it is still reading.
@@ -1175,8 +1174,16 @@ class PlotSettingsPicker(_PickerDiscovery, tk.Toplevel):
         """Return keyboard focus to *tree* and re-select/refocus *item*.
 
         Called after a color dialog closes so the focus lands back in the
-        list (not lost to the window) and Enter can edit the next row.
+        list and Enter can edit the next row, or Alt+Up / Alt+Down move it,
+        without a click.  The window manager may give the focus to another
+        window as the dialog goes (the modal Png settings dialog this window
+        was opened from, which takes the grab back), so this window takes it
+        back first.
         """
+        try:
+            self.focus_force()
+        except tk.TclError:
+            pass
         tree.focus_set()
         if item and tree.exists(item):
             tree.selection_set(item)

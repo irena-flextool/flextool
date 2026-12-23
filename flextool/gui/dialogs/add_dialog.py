@@ -286,17 +286,9 @@ class AddDialog(tk.Toplevel):
         # Close via window-manager "X"
         self.protocol("WM_DELETE_WINDOW", self._on_back)
 
-        # Size to natural content (clamped to the screen) and centre on parent.
-        self.update_idletasks()
-        w = min(self.winfo_reqwidth(), self.winfo_screenwidth())
-        h = min(self.winfo_reqheight(), self.winfo_screenheight())
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        x = px + (pw - w) // 2
-        y = py + (ph - h) // 2
-        self.geometry(f"{w}x{h}+{x}+{y}")
+        # Size to natural content and centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, near=parent)
 
         # Block until closed
         parent.wait_window(self)
@@ -918,10 +910,7 @@ class AddDialog(tk.Toplevel):
             main_window = self.master
             mgr = self._execution_mgr  # capture for threads
 
-            # Make the output visible even if the execution window was closed.
-            main_window._open_or_raise_execution_window()
-            if main_window.execution_window is not None:
-                main_window.execution_window.select_job(job.job_id)
+            main_window._show_job(job.job_id)
 
             def _worker() -> None:
                 rc = 1

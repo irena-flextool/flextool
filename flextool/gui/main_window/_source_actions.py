@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import glob
 import threading
+from datetime import datetime
 from pathlib import Path
 
 from flextool import project_paths
@@ -191,7 +192,7 @@ class SourceActionsMixin:
             self._refresh_input_sources()
             self._autocheck_new_sources(old_sources)
         if dlg.old_convert_started:
-            self._open_or_raise_execution_window()
+            self._show_job()
 
     def _autocheck_new_sources(self, old_sources: set[str]) -> None:
         """Check (tick) the input sources whose keys are not in *old_sources* and their available scenarios."""
@@ -233,10 +234,11 @@ class SourceActionsMixin:
         self._update_add_to_execution_style()
 
     def _on_refresh_sources(self) -> None:
-        """Refresh input sources by re-scanning the directory."""
+        """Refresh input sources by re-scanning the directory; the status line says when ("Refreshed hh:mm:ss")."""
         if not self.input_source_mgr:
             return
         self._refresh_input_sources(trigger="refresh")
+        self._show_status(f"Refreshed {datetime.now():%H:%M:%S}")
 
     def _run_db_migrations_with_ui(self) -> tuple[list[str], list[str]]:
         """Plan, gather consent for, and run pending DB migrations with UI.
@@ -334,9 +336,7 @@ class SourceActionsMixin:
                 job_id, f"Migrating {total} database file(s) to the current version.\n" if total
                 else "Converting the storages of test copies.\n"
             )
-            self._open_or_raise_execution_window()
-            if self.execution_window is not None:
-                self.execution_window.select_job(job_id)
+            self._show_job(job_id)
 
         dialog = MigrationProgressDialog(
             self,

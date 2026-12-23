@@ -329,8 +329,7 @@ class OutputsMixin:
         self._output_action_failed.discard(key)
         self.output_status_labels[key].configure(state="disabled")
         self._start_spinner(key)
-        # Show progress in the execution window
-        self._open_or_raise_execution_window()
+        self._show_job()
         return ids
 
     @safe_callback

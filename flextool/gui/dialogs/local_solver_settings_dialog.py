@@ -258,6 +258,8 @@ class LocalSolverSettingsDialog(tk.Toplevel):
         ttk.Button(buttons, text="OK", command=self.ok).pack(side="right")
         self.bind("<Escape>", lambda _e: self.cancel())
         self.protocol("WM_DELETE_WINDOW", self.cancel)
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, near=parent)    # centred on the parent, inside the screen
         # The grab once the dialog is viewable; it goes back to the dialog underneath (Solver options) at close.
         self._grab = ModalGrab(self, focus=lambda: self)
         self._grab.start()

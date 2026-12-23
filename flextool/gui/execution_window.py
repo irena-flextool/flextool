@@ -5,14 +5,15 @@ from __future__ import annotations
 import logging
 import os
 import tkinter as tk
+from collections.abc import Iterable
 from tkinter import ttk
 
 from flextool.gui._menus import popup_at_pointer
-from flextool.gui.dialogs import message_box
-from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
+from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.gui.platform_utils import resolve_theme
 from flextool.gui.log_view import LogView
+from flextool.gui.text_fields import accept_numbers
 
 #: Hover text of the "Threads per run" setting.
 THREADS_PER_RUN_TIP = (
@@ -26,14 +27,15 @@ logger = logging.getLogger(__name__)
 
 # Status icons for the scenarios list.
 # Restricted to glyphs that render in the default Windows Tk fonts: the
-# check/ballot marks (U+2713/2717) and the Geometric Shapes block (U+25xx).
-# Emoji-range/Math glyphs (U+23F3 hourglass, U+2610 ballot box) rendered as
-# missing-glyph boxes on Windows, so RUNNING/PENDING use Geometric Shapes.
+# check/ballot marks (U+2713/2717), the Geometric Shapes block (U+25xx) and
+# the ellipsis.  A waiting job is "…", not a square: the lists of the main
+# window draw an unchecked box as ☐ (check_tree.py), and a waiting job is a
+# state, not something to tick.
 _STATUS_ICONS: dict[JobStatus, str] = {
     JobStatus.SUCCESS: "\u2713",   # ✓
     JobStatus.FAILED: "\u2717",    # ✗
     JobStatus.RUNNING: "\u25b6",   # running / active
-    JobStatus.PENDING: "\u25a1",   # queued / empty square
+    JobStatus.PENDING: "\u2026",   # … waiting to run
     JobStatus.KILLED: "\u2717",    # ✗
 }
 
@@ -51,24 +53,51 @@ _ROW_COLOURS = {
 }
 
 
-def _format_status_text(status: dict) -> str:
-    """Format the dispatcher status dict as a single-line label."""
+def progress_parts(jobs: Iterable[ExecutionJob]) -> list[tuple[str, bool]]:
+    """The progress of the execution list as its parts, those that are not 0, in this order: "N to run",
+    "N running", "N done", "N stopped" (stopped from the window) and "N failed" (failed, or stopped by the memory
+    guard), each with whether it is the failed part (drawn red).  The main window shows them beside its run
+    button and the Execution window in its status line."""
+    counts = dict.fromkeys(("to run", "running", "done", "stopped", "failed"), 0)
+    for job in jobs:
+        if job.status is JobStatus.PENDING:
+            counts["to run"] += 1
+        elif job.status is JobStatus.RUNNING:
+            counts["running"] += 1
+        elif job.status is JobStatus.SUCCESS:
+            counts["done"] += 1
+        elif job.status is JobStatus.KILLED and not job.killed_for_memory:
+            counts["stopped"] += 1
+        else:
+            counts["failed"] += 1
+    return [(f"{n} {word}", word == "failed") for word, n in counts.items() if n]
+
+
+#: Between the parts of the progress line.
+PROGRESS_SEPARATOR = " \u00b7 "
+
+
+def _format_status_text(status: dict, jobs: Iterable[ExecutionJob]) -> str:
+    """The status line: the progress (:func:`progress_parts`), then the dispatcher's threads and memory, and a
+    memory limit or a guard that is off.  Jobs waiting for a free thread are the normal queue: their count says
+    it."""
+    progress = PROGRESS_SEPARATOR.join(text for text, _failed in progress_parts(jobs))
     base = (
         f"{status['running']}/{status['max_threads']} threads | "
         f"{status['used_gb']:.1f}/{status['total_gb']:.1f} GB"
     )
+    if progress:
+        base = f"{progress} | {base}"
     if not status.get('memory_guard', True):
         base += " | Memory guard OFF"
-    if status['pending'] > 0:
-        if status['thread_limited']:
-            base += " | Thread limited"
-        elif status['memory_limited']:
-            base += " | Memory limited"
+    if status['pending'] > 0 and status['memory_limited'] and not status['thread_limited']:
+        base += " | Memory limited"
     return base
 
 
 def _limit_status_color(status: dict, theme: str) -> str | None:
-    """Return a foreground colour when pending jobs are being held back.
+    """Return a foreground colour for a real limit: waiting jobs held back by free memory, or the memory guard
+    off.  A queue waiting for a free thread is normal and keeps the normal colour.
 
     ``theme`` is the theme the window uses ("dark" / "light", ``platform_utils.resolve_theme``).  Returns
     ``None`` when no limit is active so the caller can clear the override.
@@ -76,9 +105,8 @@ def _limit_status_color(status: dict, theme: str) -> str | None:
     # A disabled memory guard is a standing safety warning, independent of
     # whether any job is currently being held back.
     guard_off = not status.get('memory_guard', True)
-    held = status.get('pending', 0) > 0 and (
-        status.get('thread_limited') or status.get('memory_limited')
-    )
+    held = (status.get('pending', 0) > 0 and status.get('memory_limited')
+            and not status.get('thread_limited'))
     if not (guard_off or held):
         return None
     return "#c62828" if theme == "light" else "#ff6b6b"
@@ -144,79 +172,13 @@ class ExecutionWindow(tk.Toplevel):
         self._line_height = lh
         self.minsize(cw * 70, lh * 20)
 
-        # Get main window position and dimensions
-        # Note: parent is the MainWindow (tk.Tk instance)
-        # We need to call update_idletasks() on parent to get accurate geometry
-        parent.update_idletasks()
-        main_x = parent.winfo_x()
-        main_y = parent.winfo_y()
-        main_w = parent.winfo_width()
-        screen_w = parent.winfo_screenwidth()
-        screen_h = parent.winfo_screenheight()
-
-        # Confine the default placement to the monitor the main window is on.
-        # winfo_screenwidth/height span ALL monitors, so sizing to them
-        # stretches this window across every display in a multi-monitor
-        # setup. Park this window on the main window's monitor first, then
-        # probe that monitor's work area (see current_monitor_bounds).
-        from flextool.gui.ui_metrics import current_monitor_bounds
-        self.geometry(f"+{main_x}+{main_y}")
-        bounds = current_monitor_bounds(self)
-        # Reserve taskbar/dock space: screeninfo reports the full monitor
-        # rectangle, so the margin is subtracted here for both paths.
-        taskbar_margin = self._line_height * 4
-        if bounds is not None:
-            mon_x, mon_y, mon_w, mon_h = bounds
-            usable_h = mon_h - taskbar_margin
-        else:
-            # Fallback: no per-monitor info — use the virtual desktop
-            # (no worse than the old behaviour).
-            mon_x, mon_y, mon_w, mon_h = 0, 0, screen_w, screen_h
-            usable_h = mon_h - taskbar_margin
-
-        # Tile to the right of the main window only when the right-hand gap is
-        # genuinely roomy — at least half the monitor. The old bar (cw*70, the
-        # bare-minimum window width) tiled into a cramped sliver whenever the
-        # main window left any gap at all; on a single 1920-wide display that
-        # right strip is too narrow to be useful. Below the bar (the common
-        # case, incl. a maximized main window that would otherwise push this
-        # off the right edge into an unrecoverable black box) we overlap the
-        # main window instead, leaving the leftmost ~10% uncovered so the menu
-        # stays reachable; that position is always fully on-screen.
-        mon_right = mon_x + mon_w
-        exec_x = main_x + main_w
-        right_room = mon_right - exec_x
-        if exec_x >= mon_x and right_room >= mon_w // 2:
-            self.geometry(f"{right_room}x{usable_h}+{exec_x}+{mon_y}")
-        else:
-            left_gap = mon_x + int(mon_w * 0.10)
-            exec_w = mon_right - left_gap
-            self.geometry(f"{exec_w}x{usable_h}+{left_gap}+{mon_y}")
-
-        # Restore the saved geometry for the current monitor configuration
-        # (the user's last manual placement on this layout). Overrides the
-        # default placement above when present.
-        if self._global_settings is not None:
-            from flextool.gui.ui_metrics import monitor_signature, resolve_saved_geometry
-            clamped = resolve_saved_geometry(
-                self._global_settings.exec_jobs_geometry,
-                monitor_signature(self),
-                screen_w, screen_h,
-                min_w=cw * 70, min_h=lh * 20,
-            )
-            if clamped is not None:
-                try:
-                    self.geometry(clamped)
-                except tk.TclError:
-                    pass
-
         self.columnconfigure(0, weight=1)
         self.rowconfigure(1, weight=1)
 
         # ── Top: the settings, their names on one row and the controls under them ──
         # Two rows rather than one long row: the single row needed about 1650 px at 100 % and was cut off on
         # 1366-px screens.
-        top_frame = ttk.Frame(self, padding=(10, 5))
+        top_frame = self._top_frame = ttk.Frame(self, padding=(10, 5))
         top_frame.grid(row=0, column=0, sticky="w")
 
         def _place(column: int, label: tk.Widget, control: tk.Widget) -> None:
@@ -241,6 +203,7 @@ class ExecutionWindow(tk.Toplevel):
             command=self._on_max_workers_changed,
         )
         _place(0, workers_label, self._max_workers_spin)
+        accept_numbers(self._max_workers_spin)
         # Sync on Enter key and focus-out (command only fires on arrow clicks)
         self._max_workers_spin.bind("<Return>", lambda e: self._on_max_workers_changed())
         self._max_workers_spin.bind("<FocusOut>", lambda e: self._on_max_workers_changed())
@@ -262,6 +225,7 @@ class ExecutionWindow(tk.Toplevel):
             command=self._on_cores_per_job_changed,
         )
         _place(1, threads_label, self._cores_per_job_spin)
+        accept_numbers(self._cores_per_job_spin)
         self._cores_per_job_spin.bind("<Return>", lambda e: self._on_cores_per_job_changed())
         self._cores_per_job_spin.bind("<FocusOut>", lambda e: self._on_cores_per_job_changed())
         attach_tooltip(threads_label, THREADS_PER_RUN_TIP)
@@ -282,6 +246,7 @@ class ExecutionWindow(tk.Toplevel):
             command=self._on_mem_cap_changed,
         )
         _place(2, mem_label, self._mem_cap_spin)
+        accept_numbers(self._mem_cap_spin, decimals=True)
         self._mem_cap_spin.bind("<Return>", lambda e: self._on_mem_cap_changed())
         self._mem_cap_spin.bind("<FocusOut>", lambda e: self._on_mem_cap_changed())
 
@@ -351,6 +316,7 @@ class ExecutionWindow(tk.Toplevel):
             command=self._on_min_free_changed,
         )
         _place(4, min_free_label, self._min_free_spin)
+        accept_numbers(self._min_free_spin, decimals=True)
         self._min_free_spin.bind("<Return>", lambda e: self._on_min_free_changed())
         self._min_free_spin.bind("<FocusOut>", lambda e: self._on_min_free_changed())
 
@@ -382,6 +348,7 @@ class ExecutionWindow(tk.Toplevel):
             command=self._on_swap_allow_changed,
         )
         _place(5, swap_label, self._swap_allow_spin)
+        accept_numbers(self._swap_allow_spin, decimals=True)
         self._swap_allow_spin.bind("<Return>", lambda e: self._on_swap_allow_changed())
         self._swap_allow_spin.bind("<FocusOut>", lambda e: self._on_swap_allow_changed())
 
@@ -503,7 +470,7 @@ class ExecutionWindow(tk.Toplevel):
         out_hscroll.grid(row=1, column=0, sticky="ew")
 
         # ── Buttons row ──────────────────────────────────────────────
-        btn_frame = ttk.Frame(self, padding=(10, 5, 10, 10))
+        btn_frame = self._btn_frame = ttk.Frame(self, padding=(10, 5, 10, 10))
         btn_frame.grid(row=2, column=0, sticky="ew")
 
         col = 0
@@ -552,9 +519,11 @@ class ExecutionWindow(tk.Toplevel):
         self._kill_all_btn.grid(row=0, column=col, rowspan=2, padx=(0, 10), sticky="ns")
 
         col += 1
-        self._status_label = ttk.Label(btn_frame, text="", anchor="center")
-        self._status_label.grid(row=0, column=col, rowspan=2, padx=15, sticky="ew")
-        btn_frame.columnconfigure(col, weight=1)  # status label stretches
+        # The status line under the buttons, as wide as the row: the progress and the threads and memory do not
+        # fit between the buttons.
+        self._status_label = ttk.Label(btn_frame, text="", anchor="w")
+        self._status_label.grid(row=2, column=0, columnspan=99, sticky="ew", pady=(6, 0))
+        btn_frame.columnconfigure(col, weight=1)  # the gap that keeps Copy log text and Close at the right
 
         col += 1
         self._copy_btn = ttk.Button(
@@ -563,7 +532,7 @@ class ExecutionWindow(tk.Toplevel):
         self._copy_btn.grid(row=0, column=col, rowspan=2, padx=(0, 10), sticky="ns")
 
         col += 1
-        self._close_btn = ttk.Button(btn_frame, text="Close", command=self._on_close_attempt)
+        self._close_btn = ttk.Button(btn_frame, text="Close", command=self._on_close)
         self._close_btn.grid(row=0, column=col, rowspan=2, sticky="ns")
 
         # ── Keyboard shortcuts for move ──────────────────────────────
@@ -571,15 +540,44 @@ class ExecutionWindow(tk.Toplevel):
         self.bind("<Next>", lambda e: self._on_move_down())
 
         # ── Window close handler ─────────────────────────────────────
-        self.protocol("WM_DELETE_WINDOW", self._on_close_attempt)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
+
+        self._place(parent)
 
         # ── Restore saved sash position (or apply default) ───────────
         self.after(50, self._restore_sash)
 
         # ── Initial population and start polling ─────────────────────
         self._refresh_job_list()
+        self.show_job()
         self._update_button_states()
         self._poll_updates()
+
+    def _place(self, parent: tk.Misc) -> None:
+        """First placement: the user's last place on this monitor layout (saved, cut to the screen), else as wide
+        as its settings and buttons need but at least half the work area, the work area's full height, beside the
+        main window when it fits there, else at the right edge of the work area, so the main window's lists and
+        run button stay in view (:func:`~flextool.gui.ui_metrics.fit_to_screen`)."""
+        from flextool.gui.ui_metrics import fit_to_screen, monitor_signature, resolve_saved_geometry, work_area
+
+        cw, lh = self._char_width, self._line_height
+        _ax, _ay, area_w, area_h = work_area(parent)
+        self.update_idletasks()
+        controls_w = max(self._top_frame.winfo_reqwidth(), self._btn_frame.winfo_reqwidth()) + cw * 2
+        fit_to_screen(self, max(controls_w, area_w // 2), area_h, near=parent, beside=True)
+        if self._global_settings is None:
+            return
+        clamped = resolve_saved_geometry(
+            self._global_settings.exec_jobs_geometry,
+            monitor_signature(self),
+            self.winfo_screenwidth(), self.winfo_screenheight(),
+            min_w=cw * 70, min_h=lh * 20,
+        )
+        if clamped is not None:
+            try:
+                self.geometry(clamped)
+            except tk.TclError:
+                pass
 
     # ------------------------------------------------------------------
     # Auto-hide scrollbar helper
@@ -700,7 +698,7 @@ class ExecutionWindow(tk.Toplevel):
             theme = resolve_theme(self._global_settings.theme if self._global_settings is not None else "dark")
             color = _limit_status_color(status, theme)
             self._status_label.config(
-                text=_format_status_text(status),
+                text=_format_status_text(status, jobs),
                 foreground=color if color is not None else "",
             )
         except (tk.TclError, AttributeError):
@@ -936,10 +934,6 @@ class ExecutionWindow(tk.Toplevel):
             state="normal" if has_pending_or_running else "disabled"
         )
 
-        # Close: only enabled when nothing is running or pending
-        self._close_btn.configure(
-            state="normal" if not has_pending_or_running else "disabled"
-        )
 
     # ------------------------------------------------------------------
     # Periodic polling
@@ -985,6 +979,18 @@ class ExecutionWindow(tk.Toplevel):
         if self.winfo_exists():
             self._refresh_job_list()
 
+    def show_job(self, job_id: int | None = None) -> None:
+        """Select and show the log of the job *job_id*; ``None``: of the first running job, else of the last job
+        (the window opens on a job whose log moves, not on the end of the queue)."""
+        if job_id is None:
+            jobs = self._mgr.get_jobs()
+            running = [job for job in jobs if job.status is JobStatus.RUNNING]
+            chosen = running[0] if running else (jobs[-1] if jobs else None)
+            if chosen is None:
+                return
+            job_id = chosen.job_id
+        self.select_job(job_id)
+
     def select_job(self, job_id: int) -> None:
         """Select and show the log for the job with *job_id*.
 
@@ -997,6 +1003,7 @@ class ExecutionWindow(tk.Toplevel):
         if self._job_tree.exists(iid):
             self._job_tree.selection_set(iid)
             self._job_tree.see(iid)
+            self._on_job_selected(None)     # its log at once, not at the <<TreeviewSelect>> event
 
     # ------------------------------------------------------------------
     # Button handlers
@@ -1269,15 +1276,8 @@ class ExecutionWindow(tk.Toplevel):
         except OSError as exc:  # the window still closes; only its layout is not remembered
             logger.warning("Could not save the Jobs window's layout to projects.yaml: %s", exc)
 
-    def _on_close_attempt(self) -> None:
-        """Handle the close button or window manager close request."""
-        if self._mgr.has_pending_or_running():
-            message_box.tell(
-                self, "Stop the jobs first",
-                "Some jobs are still running or waiting to run. Wait for them to finish, or stop them with Kill all, "
-                "then close this window.",
-                kind="warning", docs="flextool_gui_interface.md#execution-jobs",
-            )
-            return
+    def _on_close(self) -> None:
+        """Close (the button or the window manager): the window goes, the jobs go on; the progress stays beside
+        the main window's run button, and the window opens again from there or from **Execution jobs…**."""
         self._save_sash()
         self.destroy()

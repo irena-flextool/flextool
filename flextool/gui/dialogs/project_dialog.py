@@ -85,7 +85,6 @@ class ProjectDialog(tk.Toplevel):
         lh: int = _metrics.lh
 
         # ── Dialog size ─────────────────────────────────────────────
-        self.geometry(f"{cw * 70}x{lh * 30}")
         self.minsize(cw * 50, lh * 20)
 
         self._rename_entry: tk.Entry | None = None
@@ -96,17 +95,9 @@ class ProjectDialog(tk.Toplevel):
         # Close via window-manager "X"
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
 
-        # Centre on parent
-        self.update_idletasks()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = px + (pw - w) // 2
-        y = py + (ph - h) // 2
-        self.geometry(f"+{x}+{y}")
+        # Centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, cw * 70, lh * 30, near=parent)
 
         # Block until closed
         parent.wait_window(self)

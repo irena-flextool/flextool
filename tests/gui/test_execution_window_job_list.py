@@ -77,6 +77,10 @@ def test_a_run_with_model_changing_warnings_shows_their_count_and_a_failed_row_s
         tree = window._job_tree
         assert tree.set("0", "status") == "✓ 1"
         assert tree.set("1", "status") == "✓"
+        # The window opens on the last job (none runs): the failed one, selected.
+        assert tree.selection() == ("2",) and tree.item("2", "tags") == ("failed_sel",)
+        tree.selection_set(())
+        window.update()
         assert tree.item("2", "tags") == ("failed",)
 
         tree.selection_set(("1", "2"))

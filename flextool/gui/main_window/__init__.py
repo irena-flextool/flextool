@@ -279,11 +279,12 @@ class MainWindow(
         # ── Outer frame ──────────────────────────────────────────────
         outer = ttk.Frame(self, padding=10)
         outer.grid(row=0, column=0, sticky="nsew")
-        # The start-up line of ``_start_runtime_files`` (shown only while a slow first-start seeding runs).
+        # The status line (``_show_status``): the start-up line of a slow first-start seeding
+        # (``_start_runtime_files``), "Refreshed hh:mm:ss".  Hidden until it has something to say.
         self._runtime_files_done = threading.Event()
-        self._runtime_files_label = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
-        self._runtime_files_label.grid(row=1, column=0, sticky="ew")
-        self._runtime_files_label.grid_remove()
+        self._status_line = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
+        self._status_line.grid(row=1, column=0, sticky="ew")
+        self._status_line.grid_remove()
 
         # We'll use a high-level grid inside `outer`.
         # Top-section column layout:
@@ -305,15 +306,15 @@ class MainWindow(
 
         # ── Row 0: Project selector ──────────────────────────────────
         row = 0
-        project_label = ttk.Label(outer, text="Project:")
+        project_label = self._project_label = ttk.Label(outer, text="Project:")
         project_label.grid(row=row, column=0, sticky="w", padx=(0, 5))
 
         # The combo shares column 0 with the label, so it starts after the label's text at any DPI and font size.
         # The list shows as many projects as fit on the monitor (at least ten), sized each time it opens.
         self.project_combo = ttk.Combobox(outer, state="readonly", width=30)
         self.project_combo.configure(postcommand=self._fit_project_combo_height)
-        self.project_combo.grid(row=row, column=0, sticky="w",
-                                padx=(max(60, project_label.winfo_reqwidth() + 5), 5))
+        self.project_combo.grid(row=row, column=0, sticky="w")
+        self._place_project_combo()
         self.project_combo.bind("<<ComboboxSelected>>", self._on_project_combo_selected)
         self.project_combo.bind("<F2>", self._on_combo_rename)
         self.project_combo.bind("<Double-Button-1>", self._on_combo_rename)
@@ -951,7 +952,7 @@ class MainWindow(
         # ── Row 12: Bottom action buttons ────────────────────────────
         row = 12
         bottom_left = ttk.Frame(outer)
-        bottom_left.grid(row=row, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        bottom_left.grid(row=row, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         self.select_all_btn = ttk.Button(
             bottom_left, text="Select all [A]",
@@ -977,8 +978,28 @@ class MainWindow(
         )
         self.calibrate_btn.grid(row=0, column=3, padx=(0, 10))
 
+        # The progress of the execution list (``_update_progress``): the queue on the first line, the outcomes on
+        # the second, the failed count red.  A click opens the Execution jobs window.  The first line keeps room
+        # for 24 characters, so the window is wide enough for the counts before the first job (it does not
+        # resize itself when they appear).
+        progress = ttk.Frame(bottom_left, cursor="hand2")
+        progress.grid(row=0, column=4, sticky="w")
+        self._progress_queue_label = ttk.Label(progress, cursor="hand2", width=24)
+        self._progress_queue_label.grid(row=0, column=0, sticky="w")
+        ends = ttk.Frame(progress, cursor="hand2")
+        ends.grid(row=1, column=0, sticky="w")
+        self._progress_ends_label = ttk.Label(ends, cursor="hand2", padding=0)
+        self._progress_ends_label.pack(side="left")
+        self._progress_failed_label = ttk.Label(ends, cursor="hand2", foreground="#d9534f", padding=0)
+        self._progress_failed_label.pack(side="left")
+        self._progress_shown: list[tuple[str, bool]] = []
+        for widget in (progress, ends, self._progress_queue_label, self._progress_ends_label,
+                       self._progress_failed_label):
+            widget.bind("<Button-1>", lambda _e: self._on_execution_menu())
+            attach_tooltip(widget, "The jobs of the execution list.  Click to open the Execution jobs window.")
+
         bottom_right = ttk.Frame(outer)
-        bottom_right.grid(row=row, column=2, columnspan=5, sticky="e", pady=(8, 0))
+        bottom_right.grid(row=row, column=5, columnspan=2, sticky="e", pady=(8, 0))
 
         self.check_executed_btn = ttk.Button(
             bottom_right, text="Check/uncheck\nall [E]",
@@ -1087,6 +1108,7 @@ class MainWindow(
         # ── Startup logic ────────────────────────────────────────────
         self._show_project_lists(False)  # until a project opens
         self._startup()
+        self._poll_progress()
 
     # ── Auto-hide scrollbar helper ──────────────────────────────────
 

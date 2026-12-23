@@ -19,7 +19,6 @@ from flextool.gui.execution_manager._commands import (
     comparison_intro,
     plot_config_path,
 )
-from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
 from flextool.gui.scenario_lists import recorded_comparison_workbook
@@ -117,16 +116,8 @@ class OutputActionManager:
         job = self._create_aux_job(action, "Comparison pngs")
 
         def _work() -> bool:
-            ok = self._run_comparison(scenario_ids, job, plots=True, excel=False)
-            if ok:
-                comp_dir = project_paths.plot_comparisons_dir(self.project_path)
-                first_png = self.find_first_plot(comp_dir)
-                if first_png is not None:
-                    try:
-                        open_file_in_default_app(first_png)
-                    except OSError:
-                        logger.warning("Could not open comparison plot: %s", first_png)
-            return ok
+            # No image viewer opens: the cell's ✓ and Show are the way to look.
+            return self._run_comparison(scenario_ids, job, plots=True, excel=False)
 
         self._start_thread(action, gen, _work, job)
 
@@ -143,12 +134,6 @@ class OutputActionManager:
     # ------------------------------------------------------------------
     # File finders (used by Show/Open buttons)
     # ------------------------------------------------------------------
-
-    def find_first_plot(self, directory: Path) -> Path | None:
-        if not directory.is_dir():
-            return None
-        pngs = sorted(directory.rglob("*.png"))
-        return pngs[0] if pngs else None
 
     def find_comparison_excel(self) -> Path | None:
         """The workbook the last comparison Excel wrote (``comp_excel_workbook`` of the settings), or None.  Not any

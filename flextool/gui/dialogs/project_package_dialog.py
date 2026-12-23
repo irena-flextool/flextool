@@ -26,6 +26,7 @@ from flextool.gui.check_tree import CHECK_OFF, CheckTreeController
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalBase, ModalGrab, retire_on_destroy
+from flextool.gui.ui_metrics import fit_to_screen
 
 logger = logging.getLogger(__name__)
 
@@ -41,13 +42,6 @@ def format_size(n: int) -> str:
         if n >= scale:
             return f"{n / scale:.1f} {unit}"
     return f"{n} B"
-
-
-def _centre(win: tk.Toplevel, parent: tk.Misc) -> None:
-    win.update_idletasks()
-    x = parent.winfo_rootx() + (parent.winfo_width() - win.winfo_width()) // 2
-    y = parent.winfo_rooty() + (parent.winfo_height() - win.winfo_height()) // 2
-    win.geometry(f"+{max(x, 0)}+{max(y, 0)}")
 
 
 class _Worker:
@@ -116,7 +110,7 @@ class ExportDialog(tk.Toplevel):
         self._update_total()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         self.bind("<Escape>", lambda _e: self._on_close())
-        _centre(self, parent)
+        fit_to_screen(self, near=parent)
         self._grab = ModalGrab(self)    # the grab once the dialog is viewable
         self._grab.start()
 
@@ -394,7 +388,7 @@ class ImportDialog(tk.Toplevel):
         self._update_state()
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _e: self._on_cancel())
-        _centre(self, parent)
+        fit_to_screen(self, near=parent)
         self._grab = ModalGrab(self)    # the grab once the dialog is viewable
         self._grab.start()
 
@@ -574,7 +568,7 @@ class VerifyDialog(ModalBase):
             label = self.paragraph(self.lines_frame, line, pady=(2, 0))
             if kind in self._COLOURS:
                 label.configure(foreground=self._COLOURS[kind])
-        _centre(self, self._parent)     # the report made it taller
+        fit_to_screen(self, near=self._parent)     # the report made it taller
 
     def label_texts(self) -> list[str]:
         """The report lines shown (for tests)."""

@@ -281,6 +281,9 @@ class GlobalSettings:
     code_font_size_pt: int = 0    # TkFixedFont (logs, code views); 0 = auto = body
     # Check PyPI / the git remote for a newer version once at startup.
     check_updates_on_startup: bool = True
+    # Open the Execution jobs window by itself when a run or another job starts (UI settings).  Off: the progress
+    # shows beside the run button and the window opens on request.
+    open_execution_window_on_run: bool = False
     # env_fingerprint() of the environment for which the polars native
     # self-check last passed.  Empty / mismatched => the check re-runs once
     # at startup (so a fresh install or a swapped polars build is verified

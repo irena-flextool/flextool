@@ -129,7 +129,7 @@ class FilePickerDialog(tk.Toplevel):
             if height < _min_h:
                 height = _default_h
 
-        self.geometry(f"{width}x{height}")
+        self._wanted_size = (width, height)
         self.resizable(True, True)
         self.minsize(_min_w, _min_h)
 
@@ -143,20 +143,9 @@ class FilePickerDialog(tk.Toplevel):
         self.bind("<Return>", lambda e: self._on_ok())
         self.bind("<Escape>", lambda e: self._on_cancel())
 
-        # Centre on parent
-        self.update_idletasks()
-        try:
-            px = parent.winfo_rootx()
-            py = parent.winfo_rooty()
-            pw = parent.winfo_width()
-            ph = parent.winfo_height()
-        except Exception:
-            px, py, pw, ph = 100, 100, 800, 600
-        w = self.winfo_width()
-        h = self.winfo_height()
-        x = px + (pw - w) // 2
-        y = py + (ph - h) // 2
-        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+        # Centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+        fit_to_screen(self, *self._wanted_size, near=parent)
 
         # Block until closed
         parent.wait_window(self)

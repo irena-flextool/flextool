@@ -63,6 +63,11 @@ class ProjectMixin:
         elif not self.current_project:
             self.project_combo.set("")
 
+    def _place_project_combo(self) -> None:
+        """Start the project drop-down after the "Project:" label's text (they share column 0); again after a font
+        size change, which makes the label wider."""
+        self.project_combo.grid_configure(padx=(max(60, self._project_label.winfo_reqwidth() + 5), 5))
+
     def _fit_project_combo_height(self) -> None:
         """The project dropdown's ``postcommand``: as many rows as fit on the monitor (``fit_combobox_height``)."""
         from flextool.gui.ui_metrics import fit_combobox_height

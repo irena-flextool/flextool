@@ -480,6 +480,7 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         font_size_pt=data.get("font_size_pt", DEFAULT_FONT_SIZE_PT),
         code_font_size_pt=data.get("code_font_size_pt", 0),
         check_updates_on_startup=data.get("check_updates_on_startup", True),
+        open_execution_window_on_run=bool(data.get("open_execution_window_on_run", False)),
         polars_check_fingerprint=data.get("polars_check_fingerprint", ""),
         assistant_window_geometry=_as_geometry_map(data.get("assistant_window_geometry")),
     )

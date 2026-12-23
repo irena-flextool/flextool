@@ -99,15 +99,10 @@ class MigrationProgressDialog(tk.Toplevel):
         self.protocol("WM_DELETE_WINDOW", self._on_cancel)
         self.bind("<Escape>", lambda _e: self._on_cancel())
 
-        # Center on parent
-        self.update_idletasks()
-        pw = parent.winfo_width()
-        ph = parent.winfo_height()
-        px = parent.winfo_rootx()
-        py = parent.winfo_rooty()
-        dw = self.winfo_width()
-        dh = self.winfo_height()
-        self.geometry(f"+{px + (pw - dw) // 2}+{py + (ph - dh) // 2}")
+        # Centre on the parent, inside the screen.
+        from flextool.gui.ui_metrics import fit_to_screen
+
+        fit_to_screen(self, near=parent)
 
         # Kick off the spinner animation and the worker-update pump.
         self._spinner_after_id = self.after(200, self._tick_spinner)
