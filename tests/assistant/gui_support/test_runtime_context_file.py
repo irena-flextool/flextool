@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from flextool._atomic_write import process_start_time
+from flextool._atomic_write import process_start_time, retry_sharing
 from flextool.assistant import _files, cli, runtime_context
 from flextool.assistant.context import GuiState, ResultRef, gui_snapshot
 from flextool.assistant.runtime_context import RuntimeContextWriter, cleanup, read_runtime_context, runtime_path
@@ -51,6 +51,13 @@ def snapshot(project: Path, folder: str = "wind_1"):
                                                 f"latest run failed: see {project}/work/log"),),
                      results_selected=(), viewer=None)
     return gui_snapshot(project.name, state, taken_at="2026-11-07T10:00:00Z")
+
+
+def holds(path: Path, text: bytes) -> bool:
+    """Whether the file at *path* exists and contains *text*, read as the writer may be replacing it (on Windows a
+    read during the replace is refused for a moment: retried, as FlexTool's own readers do)."""
+    raw = retry_sharing(path.read_bytes, missing_ok=True)
+    return raw is not None and text in raw
 
 
 def wait_for(condition, timeout: float = 5.0) -> bool:
@@ -86,7 +93,7 @@ def test_round_trip_utf8_lf_and_no_absolute_path(project, tmp_path):
     writer.start()
     try:
         writer.publish_snapshot(snapshot(project))
-        assert wait_for(lambda: writer.path.exists() and b"wind_1" in writer.path.read_bytes())
+        assert wait_for(lambda: holds(writer.path, b"wind_1"))
         raw = writer.path.read_bytes()
         text = raw.decode("utf-8")
         assert b"\r\n" not in raw and "Vetyprojekti ä€" in text
@@ -129,7 +136,7 @@ def test_the_newest_live_file_wins_and_gone_or_stale_ones_are_ignored(project):
         writer.publish_snapshot(snapshot(project, folder))
     try:
         for writer, folder in ((mine, "mine_1"), (other, "other_1")):
-            assert wait_for(lambda w=writer, f=folder: w.path.exists() and f.encode() in w.path.read_bytes())
+            assert wait_for(lambda w=writer, f=folder: holds(w.path, f.encode()))
         now = datetime.now(timezone.utc)
         set_written_at(other.path, now - timedelta(seconds=10))
         set_written_at(mine.path, now - timedelta(seconds=5))
@@ -162,7 +169,7 @@ def test_a_file_whose_process_id_went_to_a_new_process_is_not_a_window(project):
     writer.start()
     writer.publish_snapshot(snapshot(project, "kept_1"))
     try:
-        assert wait_for(lambda: writer.path.exists() and b"kept_1" in writer.path.read_bytes())
+        assert wait_for(lambda: holds(writer.path, b"kept_1"))
         assert json.loads(writer.path.read_text(encoding="utf-8"))["started"] == real_start
     finally:
         assert writer.stop()
@@ -212,7 +219,7 @@ def test_get_gui_context_from_the_command_line_reads_the_window(project, capsys)
     writer.start()
     try:
         writer.publish_snapshot(snapshot(project))
-        assert wait_for(lambda: writer.path.exists() and b"wind_1" in writer.path.read_bytes())
+        assert wait_for(lambda: holds(writer.path, b"wind_1"))
         assert cli.main(argv) == 0
         live = json.loads(capsys.readouterr().out)
     finally:
@@ -242,12 +249,12 @@ def test_the_window_in_use_wins_over_a_later_heartbeat(project):
     try:
         b.start()
         b.publish_snapshot(snapshot(project, "b_1"))
-        assert wait_for(lambda: b.path.exists() and b"b_1" in b.path.read_bytes())
+        assert wait_for(lambda: holds(b.path, b"b_1"))
         a.start()
         assert wait_for(lambda: a.writes >= 1)
         clock_a.now = T0
         a.publish_snapshot(snapshot(project, "a_1"))
-        assert wait_for(lambda: a.path.exists() and b"a_1" in a.path.read_bytes())
+        assert wait_for(lambda: holds(a.path, b"a_1"))
         clock_b.now = T0 + timedelta(seconds=30)
         written = b.writes
         b.tick(active=False)
