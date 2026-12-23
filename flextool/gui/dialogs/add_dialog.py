@@ -14,7 +14,7 @@ from flextool import project_paths
 from flextool._child_python import SAFE_PATH_FLAG
 from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.input_sources import SUPPORTED_EXTENSIONS
 from flextool.gui.project_utils import get_projects_dir
@@ -240,6 +240,7 @@ class AddDialog(tk.Toplevel):
         convert_callback=None, update_xlsx_callback=None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Add input sources")
         self.result: bool = False
         self.old_convert_started: bool = False  # True if old FlexTool conversion was started

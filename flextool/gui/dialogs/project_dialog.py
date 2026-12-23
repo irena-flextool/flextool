@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from flextool.gui.assistant import strings as assistant_strings
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.project_utils import (
     create_project,
     get_projects_dir,
@@ -56,6 +56,7 @@ class ProjectDialog(tk.Toplevel):
         jobs_running: Callable[[str], bool] | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Project menu")
         self.result: str | None = None
         self.deleted_names: list[str] = []

@@ -8,7 +8,7 @@ from tkinter import ttk
 
 from flextool.gui.check_tree import CheckTreeController
 from flextool.gui.config_parser import parse_plot_configs
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.dialogs.file_picker import FilePickerDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.data_models import PlotSettings, ProjectSettings
@@ -305,6 +305,7 @@ class PlotDialog(tk.Toplevel):
         settings: ProjectSettings,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Plot settings")
         self._project_path = project_path
         self._settings = settings

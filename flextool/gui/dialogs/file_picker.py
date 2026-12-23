@@ -9,7 +9,7 @@ from pathlib import Path
 from tkinter import ttk
 
 from flextool.gui.data_models import TIMESTAMP_FORMAT
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +70,7 @@ class FilePickerDialog(tk.Toplevel):
             height: Dialog height in pixels (``None`` = auto).
         """
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title(title)
 
         self._multiple = multiple

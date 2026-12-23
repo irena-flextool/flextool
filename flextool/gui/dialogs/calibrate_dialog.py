@@ -65,6 +65,7 @@ from flextool.gui.calibrate_jobs import (
     launch_rp_jobs,
     solver_config_kwargs,
 )
+from flextool.gui.dialogs._modal_base import retire_on_destroy
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.gui.solve_reader import read_scenario_solves
 from flextool.representative_periods.scenario_stack import (
@@ -297,6 +298,7 @@ class CalibrateDialog(tk.Toplevel):
         show_execution_window: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Calibrate investments")
 
         self._scenarios = list(scenarios)

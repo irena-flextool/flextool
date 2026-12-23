@@ -7,7 +7,7 @@ import tkinter as tk
 from collections.abc import Callable
 from tkinter import ttk
 
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.ui_metrics import scaled_px
 
 logger = logging.getLogger(__name__)
@@ -46,6 +46,7 @@ class UpdateDialog(tk.Toplevel):
         post_to_main: Callable[..., None],
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Update FlexTool")
         self.transient(parent)
         self.resizable(False, False)

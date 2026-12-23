@@ -19,7 +19,7 @@ from tkinter import ttk
 from typing import Sequence
 
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.hover_tooltip import attach_tooltip
 
 
@@ -55,6 +55,7 @@ class GroupPickerDialog(tk.Toplevel):
         required: Sequence[str],
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title("Choose parameter groups")
         self.transient(parent)
         self._grab = ModalGrab(self)    # the grab once the dialog is viewable

@@ -214,7 +214,8 @@ class ModalBase(tk.Toplevel):
         self.modal = modal
         self.grab = ModalGrab(self, focus=self.initial_focus)
         self._parent = parent
-        self.bind("<Destroy>", self._retire, add="+")
+        self.bind("<Destroy>", self._release_grab, add="+")
+        retire_on_destroy(self)
 
     def _invoke_focused(self, _event: tk.Event) -> str | None:  # type: ignore[type-arg]
         """Return: invoke the focused button of this dialog (a ``ttk.Button`` only reacts to the space bar)."""
@@ -228,18 +229,9 @@ class ModalBase(tk.Toplevel):
             return "break"
         return None
 
-    def _retire(self, event: tk.Event) -> None:  # type: ignore[type-arg]
-        """The dialog is being destroyed (closed, or with its parent): on the Tk thread, give the grab back and
-        retire its Tk variables.  A closed dialog lives on in reference cycles (its widgets
-        name it as their master) until the cyclic garbage collector runs, on whichever thread allocates then — a
-        worker's.  A variable's ``__del__`` there would call Tcl, which waits for the Tk thread, which may itself
-        be waiting for that worker.  A retired variable is unset and its trace commands deleted here, and its
-        ``_tk`` is ``None``, so its later ``__del__`` returns at once (tkinter's own guard)."""
-        if event.widget is not self:
-            return
-        self.grab.release()
-        for var in _tk_variables(vars(self).values()):
-            retire_variable(var)
+    def _release_grab(self, event: tk.Event) -> None:  # type: ignore[type-arg]
+        if event.widget is self:
+            self.grab.release()
 
     def initial_focus(self) -> tk.Misc | None:
         return None
@@ -289,6 +281,24 @@ def _tk_variables(values: object) -> list[tk.Variable]:
         elif isinstance(value, (list, tuple)):
             found += [v for v in value if isinstance(v, tk.Variable)]
     return found
+
+
+def retire_on_destroy(window: tk.Misc) -> None:
+    """When *window* is destroyed (closed, or with its parent), retire its Tk variables on the Tk thread: those
+    among its attributes and one level into the dicts, lists and tuples among them (:func:`retire_variable`).
+
+    A closed window lives on in reference cycles (its widgets name it as their master) until the cyclic garbage
+    collector runs, on whichever thread allocates then — a worker's.  A variable's ``__del__`` there would call
+    Tcl, which waits for the Tk thread, which may itself be waiting for that worker.  A retired variable is unset
+    and its trace commands deleted here, and its ``_tk`` is ``None``, so its later ``__del__`` returns at once
+    (tkinter's own guard)."""
+
+    def retire(event: tk.Event) -> None:  # type: ignore[type-arg]
+        if event.widget is window:
+            for var in _tk_variables(vars(window).values()):
+                retire_variable(var)
+
+    window.bind("<Destroy>", retire, add="+")
 
 
 def retire_variable(var: tk.Variable) -> None:

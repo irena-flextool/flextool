@@ -32,7 +32,7 @@ from tkinter import filedialog, ttk
 
 from flextool import _local_solver_settings as local
 from flextool.gui.dialogs import message_box
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.ui_metrics import derived_font
 
 _DOCS_SOLVER = "flextool_gui_interface.md#solver-options-on-this-computer"
@@ -91,6 +91,7 @@ class LocalSolverSettingsDialog(tk.Toplevel):
     def __init__(self, parent: tk.Misc, *, workspace: Path | None = None, project: Path | None = None) -> None:
         data = local.read_settings_file()  # raises LocalSolverSettingsError (before any window); the opener shows it
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self._parent = parent
         self.workspace = Path(workspace) if workspace is not None else Path.cwd()
         self.project = Path(project) if project is not None else None

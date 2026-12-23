@@ -5,7 +5,7 @@ import queue
 import tkinter as tk
 from tkinter import ttk
 
-from flextool.gui.dialogs._modal_base import ModalGrab
+from flextool.gui.dialogs._modal_base import ModalGrab, retire_on_destroy
 from flextool.gui.ui_metrics import derived_font, font_size, scaled_px
 
 # Mirrors flextool.gui.main_window._helpers._SPINNER_FRAMES; duplicated to keep this
@@ -40,6 +40,7 @@ class MigrationProgressDialog(tk.Toplevel):
         note: str | None = None,
     ) -> None:
         super().__init__(parent)
+        retire_on_destroy(self)  # its Tk variables, on the Tk thread
         self.title(title)
         self.transient(parent)
         self.resizable(False, False)

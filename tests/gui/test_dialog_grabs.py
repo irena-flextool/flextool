@@ -98,6 +98,7 @@ def _check_dialog(host: tk.Toplevel, cls: type, open_dialog: Callable[[], object
         dialog = dialogs[-1] if dialogs else None
         if dialog is not None and dialog.winfo_viewable() and dialog.grab_current() is dialog:
             state["held"] = True
+            state["dialog"] = dialog
             _close(dialog)
             state["done"] = True
             return
@@ -112,6 +113,11 @@ def _check_dialog(host: tk.Toplevel, cls: type, open_dialog: Callable[[], object
     open_dialog()
     pump(host, lambda: bool(state["done"]), timeout=timeout + 2)
     assert state["held"], f"{cls.__name__} never held its grab"
+    # Closed: its Tk variables are retired on the Tk thread (unset, ``_tk`` None), so a garbage collection on a
+    # worker thread later never calls Tcl for them (dialogs/_modal_base.py, retire_on_destroy).
+    live = [name for name, value in vars(state["dialog"]).items()
+            if isinstance(value, tk.Variable) and getattr(value, "_tk", None) is not None]
+    assert live == [], f"{cls.__name__} left Tk variables unretired: {live}"
 
 
 def _close(dialog: tk.Toplevel) -> None:
