@@ -1018,22 +1018,24 @@ class ExpectedRun:
     output: dict[str, Any] = field(default_factory=dict)
 
 
-_HEAD_RUN_ID_TEXT = re.compile(rb'"run_id":\s*"([^"\\]*)"')
+#: ``run_id`` is the third key of a status: it is within the first bytes of the file (any separator after the colon).
+HEAD_BYTES = 512
+HEAD_RUN_ID = re.compile(rb'"run_id":\s*"([^"\\]*)"')
 #: The text of a run that ended before it started its record (status message and ``_run.log`` line).
 _NO_RECORD_TEXT = "the run ended before it started its run record"
 
 
-def _status_run_id(folder: Path) -> tuple[bool, Any]:
+def status_run_id(folder: Path) -> tuple[bool, Any]:
     """``(exists, run_id)`` of the status in *folder*, from its first bytes when they show it (else the whole
-    file; ``None`` when it does not read)."""
+    file; ``None`` when it does not read or names no run)."""
     try:
         with open(folder / RUN_STATUS_FILE, "rb") as fh:
-            head = fh.read(512)
+            head = fh.read(HEAD_BYTES)
     except FileNotFoundError:
         return False, None
     except OSError:
         head = b""
-    match = _HEAD_RUN_ID_TEXT.search(head)
+    match = HEAD_RUN_ID.search(head)
     if match is not None:
         return True, match.group(1).decode("utf-8", errors="replace")
     status = read_status_file(folder)
@@ -1187,7 +1189,7 @@ def _record_run_without_marker(
         fh.write(text)
     # The last look before the replace: a run that started meanwhile owns the folder.
     seen = (old is not None, old.get("run_id") if old is not None else None)
-    if _status_run_id(folder) != seen:
+    if status_run_id(folder) != seen:
         try:
             tmp.unlink()
         except OSError:
@@ -1205,7 +1207,7 @@ def _record_run_without_marker(
 
     # The log after the status, and only while the status is still this run's: a run that started meanwhile
     # has truncated the log to its own header.
-    if _status_run_id(folder) == (True, run_id):
+    if status_run_id(folder) == (True, run_id):
         line = f"# {launcher}: {_NO_RECORD_TEXT} (exit code {returncode}): {state}"
         if state != "failed":
             line += f", {reason}"

@@ -24,7 +24,6 @@ import glob
 import logging
 import math
 import os
-import re
 import platform as _platform
 import socket
 import sys
@@ -52,6 +51,7 @@ from flextool.run_record._owner import (
     now_iso,
     parse_iso,
     read_status_file,
+    status_run_id,
     unusable_reason,
     worst_verdict,
     write_log_header,
@@ -84,9 +84,6 @@ _MESSAGE_LIMIT = 2000
 _WARNING_MESSAGE_LIMIT = 500
 #: The longest wait before a failed write is tried again (the waits double from 1 s).
 _RETRY_MAX_SECONDS = 30.0
-#: ``run_id`` is the third key of a status: it is within the first bytes of the file.
-_HEAD_BYTES = 512
-_HEAD_RUN_ID = re.compile(rb'"run_id": "([0-9a-f]{32})"')
 
 
 def _monotonic() -> float:
@@ -527,24 +524,14 @@ class RunRecorder:
         """The ``run_id`` of another run that took the folder over, else ``None`` (caller holds the lock).
 
         Reads the first bytes of the file (``run_id`` is near its start); only when they do not show a run id is
-        the whole file read.  An absent or unreadable file is not a takeover: this run writes it again.
+        the whole file read (:func:`status_run_id`).  An absent or unreadable file, or one that names no run, is
+        not a takeover: this run writes it again.
         """
         assert self.folder is not None
-        try:
-            with open(self.folder / RUN_STATUS_FILE, "rb") as fh:
-                head = fh.read(_HEAD_BYTES)
-        except FileNotFoundError:
+        _exists, run_id = status_run_id(self.folder)
+        if run_id is None or run_id == self.run_id:
             return None
-        except OSError:
-            head = b""
-        match = _HEAD_RUN_ID.search(head)
-        if match is not None:
-            run_id = match.group(1).decode("ascii")
-            return None if run_id == self.run_id else run_id
-        on_disk = read_status_file(self.folder)
-        if on_disk is not None and on_disk.get("run_id") != self.run_id:
-            return str(on_disk.get("run_id"))
-        return None
+        return str(run_id)
 
     def _write(self, *, force: bool = False, final: bool = False, retry_now: bool = False) -> None:
         """Write the status (caller holds the lock); throttled unless *force*.

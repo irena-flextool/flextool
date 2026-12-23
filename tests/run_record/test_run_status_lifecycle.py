@@ -701,7 +701,7 @@ def test_a_solve_start_waits_for_the_throttle_and_the_running_status_is_compact(
     text = (folder / _owner.RUN_STATUS_FILE).read_text(encoding="utf-8")
     assert [s["name"] for s in read_status_file(folder)["solves"]] == ["y2030"]
     assert "\n" not in text and f'"run_id": "{rec.run_id}"' in text
-    assert _status._HEAD_RUN_ID.search(text[:_status._HEAD_BYTES].encode()).group(1).decode() == rec.run_id
+    assert _owner.HEAD_RUN_ID.search(text[:_owner.HEAD_BYTES].encode()).group(1).decode() == rec.run_id
     rec.solve_classified(model_status="kOptimal", acceptance="optimal", message="", objective=1.0, warm_used=False)
     rec.solve_finished(0)
     rec.finish("succeeded", exit_code=0, error=None)
