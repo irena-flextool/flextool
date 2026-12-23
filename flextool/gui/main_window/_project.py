@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import ttk, simpledialog
 
-from flextool.gui.project_utils import get_projects_dir, list_projects, rename_project
+from flextool.gui.project_utils import get_projects_dir, list_projects, project_name_problem, rename_project
 from flextool.gui.settings_io import (
     load_project_settings,
     save_global_settings,
@@ -30,6 +30,21 @@ from flextool.gui.main_window._helpers import (
     _STOP_AND_SWITCH,
     logger,
 )
+
+
+def _closing_note(window: tk.Tk, text: str) -> tk.Toplevel | None:
+    """Hide *window* (the main window) and show a small note saying what closing waits for (``None`` if Tk
+    refuses)."""
+    try:
+        window.withdraw()
+        note = tk.Toplevel(window)
+        note.title("FlexTool")
+        note.protocol("WM_DELETE_WINDOW", lambda: None)  # closing is already under way
+        ttk.Label(note, text=text, padding=16).pack()
+        note.update()
+        return note
+    except tk.TclError:
+        return None
 
 
 class ProjectMixin:
@@ -78,6 +93,10 @@ class ProjectMixin:
         if not new_name or new_name.strip() == self.current_project:
             return
         new_name = new_name.strip()
+        reason = project_name_problem(new_name)
+        if reason is not None:
+            message_box.tell(self, "Choose another project name", reason, kind="warning")
+            return
 
         # The AI assistant's chat window closes first and its workers get a
         # moment to finish; one still running a tool call refuses the rename.
@@ -489,17 +508,7 @@ class ProjectMixin:
         if not mgr.has_pending_or_running():
             mgr.cleanup()
             return
-        note: tk.Toplevel | None = None
-        try:
-            self.withdraw()
-            note = tk.Toplevel(self)
-            note.title("FlexTool")
-            note.protocol("WM_DELETE_WINDOW", lambda: None)  # closing is already under way
-            ttk.Label(note, text="Stopping the runs and finishing their run records\u2026",
-                      padding=16).pack()
-            note.update()
-        except tk.TclError:
-            note = None
+        note = _closing_note(self, "Stopping the runs and finishing their run records\u2026")
 
         def progress() -> None:
             if note is not None:
@@ -516,6 +525,25 @@ class ProjectMixin:
                     note.destroy()
                 except tk.TclError:
                     pass
+
+    def _wait_for_runtime_files(self) -> None:
+        """Let a start-up seeding still running (``_start_runtime_files``) finish before the process ends: a
+        database cut off half-written would stay broken (every later start finds it and keeps it)."""
+        done = self._runtime_files_done
+        if done.is_set():
+            return
+        note = _closing_note(self, "Finishing the set-up of FlexTool's files in this folder\u2026")
+        while not done.wait(0.1):
+            if note is not None:
+                try:
+                    note.update()
+                except tk.TclError:
+                    pass
+        if note is not None:
+            try:
+                note.destroy()
+            except tk.TclError:
+                pass
 
     def _on_close(self) -> None:
         """Save state and close the application."""
@@ -625,6 +653,7 @@ class ProjectMixin:
         except Exception:
             logger.exception("Error saving main-window geometry during close")
 
+        self._wait_for_runtime_files()
         try:
             self.destroy()
         except Exception:

@@ -21,26 +21,13 @@ from flextool.safe_names import describe_name, output_name_problem
 
 
 def plot_config_path(config_file: str | None) -> Path:
-    """The plot configuration file a plot settings' ``config_file`` names, as an absolute path.
+    """The plot configuration file a plot settings' ``config_file`` names, as an absolute path: the command lines'
+    rule (``process_outputs._output_settings.output_config_path``; the Plot settings dialog stores a path relative
+    to the window's working folder).  The command lines get the absolute path, since their processes run in
+    another folder."""
+    from flextool.process_outputs._output_settings import output_config_path
 
-    Unset: the bundled ``default_plots.yaml``.  Absolute paths are returned as-is.  A bare name like
-    ``default_plots.yaml`` or the legacy ``templates/default_plots.yaml`` (``default_comparison_plots.yaml``: its
-    plots are in ``default_plots.yaml`` now) is the bundled file of that name.  Any other relative path is resolved
-    against the window's working folder (the Plot settings dialog stores it relative to that folder); the command
-    lines pass the absolute path, since their processes run in another folder.
-    """
-    from flextool._resources import package_data_path
-
-    if not config_file:
-        return package_data_path("schemas/default_plots.yaml")
-    p = Path(config_file)
-    if p.is_absolute():
-        return p
-    if p.name == "default_comparison_plots.yaml":
-        return package_data_path("schemas/default_plots.yaml")
-    if p.name in {"default_plots.yaml", "default_plot_settings.yaml"}:
-        return package_data_path(f"schemas/{p.name}")
-    return Path.cwd() / p
+    return Path(output_config_path(config_file))
 
 
 def active_plot_configs(ps, config_file: str | None = None) -> list[str]:

@@ -13,6 +13,7 @@ from pathlib import Path
 import yaml
 
 from flextool import project_paths
+from flextool.safe_names import windows_component_problem as component_problem  # the one copy of the Windows rules
 
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,6 @@ _SOLVER_CONFIG_FOLDER_KEYS = frozenset({SOLVER_CONFIG_DIR.casefold(), IMPORTED_S
 _MAX_MTIME_NS = 253_402_300_799 * 10**9
 #: Free space kept on the disk on top of the unpacked size of a package.
 _DISK_MARGIN_BYTES = 64 * 10**6
-_WINDOWS_RESERVED = frozenset({"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
-                               *(f"LPT{i}" for i in range(1, 10))})
-_WINDOWS_BAD_CHARS = frozenset('<>:"|?*')
 
 
 class PackageError(RuntimeError):
@@ -287,17 +285,6 @@ def _is_lock_or_journal(name: str) -> bool:
     """Office and SQLite side files, lock files and run-record temp files: never packaged."""
     return (name.startswith(("~$", ".~lock.", RUN_STATUS_NAME + "."))
             or name.endswith(("-journal", "-wal", "-shm", ".lock")))
-
-
-def component_problem(part: str) -> str | None:
-    """Why *part* cannot be a file or folder name on Windows (``None`` when it can)."""
-    if any(c in _WINDOWS_BAD_CHARS or ord(c) < 32 for c in part):
-        return 'holds a character Windows does not allow in file names (< > : " | ? * or a control character)'
-    if part.endswith((".", " ")):
-        return "ends with a dot or a space, which Windows drops"
-    if part.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED:
-        return "is a name Windows reserves for devices (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
-    return None
 
 
 def _portability_problem(rel: str) -> str | None:

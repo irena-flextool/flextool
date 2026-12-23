@@ -12,6 +12,7 @@ over until a later load reads it.
 from __future__ import annotations
 
 import logging
+import math
 import shutil
 import threading
 from dataclasses import asdict
@@ -243,6 +244,8 @@ def load_project_settings(
     if _sll in ("silent", "normal", "verbose"):
         settings.solver_log_level = _sll
     _stl = data.get("solver_time_limit", settings.solver_time_limit)
+    if isinstance(_stl, float) and _stl >= 0 and math.isfinite(_stl):
+        _stl = round(_stl)  # a hand-edited 3600.0 or 90.5: whole seconds, as the field holds them
     if isinstance(_stl, int) and not isinstance(_stl, bool) and _stl >= 0:
         settings.solver_time_limit = _stl
     # ``solver_mip_gap`` / ``solver_mip_gap_set`` of older files are ignored (the GUI no longer sets the MIP gap),

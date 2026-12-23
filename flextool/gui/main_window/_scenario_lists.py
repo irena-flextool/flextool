@@ -366,7 +366,7 @@ class ScenarioListsMixin:
                 self.executed_tree, col_index=1, numeric=True, secondary_col=4,
             )
         else:  # timestamp
-            self._sort_tree_items(self.executed_tree, col_index=4, numeric=False)
+            self._sort_tree_items(self.executed_tree, col_index=4, numeric=False, by_time=True)
 
         self._update_output_status()
         self._rescan_unreadable_rows(executed)

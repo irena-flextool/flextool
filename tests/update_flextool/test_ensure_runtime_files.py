@@ -377,3 +377,64 @@ def test_rebuilt_template_is_a_warning_when_quiet(workspace, capfd, caplog):
     assert capfd.readouterr().out == ""
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1 and f"input_data_template.sqlite.v{OLD}.bak" in warnings[0]
+
+
+# ---------------------------------------------------------------------------
+# Item 1058: one build per JSON (the second database of a pair is a copy), the solver files first, a progress line
+# per group.  The database builders are stubs that write the JSON's name, so these run in milliseconds.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def stub_builders(monkeypatch):
+    from flextool.update_flextool import canonical_databases, self_update
+
+    built: list[str] = []
+
+    def _build(json_src, target, verbose=False):
+        built.append(target)
+        Path(target).write_text(f"built from {Path(json_src).name}", encoding="utf-8")
+
+    monkeypatch.setattr(self_update, "initialize_database", _build)
+    monkeypatch.setattr(self_update, "initialize_result_database",
+                        lambda target, _json, verbose=False: Path(target).write_text("results", encoding="utf-8"))
+    monkeypatch.setattr(canonical_databases, "rebuild_if_stale", lambda *a, **k: None)
+    monkeypatch.setattr(canonical_databases, "materialize", lambda *a, **k: None)
+    return built
+
+
+def test_each_json_is_built_once_and_its_second_database_copied(workspace, stub_builders):
+    """8 missing databases from 4 JSONs: 4 builds (the root ones), 4 byte-equal copies in templates/."""
+    ensure_runtime_files()
+    assert stub_builders == ["input_data.sqlite", "output_settings.sqlite", "output_info.sqlite",
+                             "comparison_settings.sqlite"]
+    for name in ("input_data", "output_settings", "output_info", "comparison_settings"):
+        template = "input_data_template" if name == "input_data" else name
+        assert (workspace / "templates" / f"{template}.sqlite").read_bytes() == \
+            (workspace / f"{name}.sqlite").read_bytes()
+    assert not list(workspace.rglob("*.tmp-*"))
+
+
+def test_an_existing_database_is_never_copied(workspace, stub_builders):
+    """The user's input_data.sqlite exists: its template is built from the JSON, not copied from the user's file."""
+    (workspace / "input_data.sqlite").write_text("the user's data", encoding="utf-8")
+    ensure_runtime_files()
+    assert "templates/input_data_template.sqlite" in stub_builders
+    assert (workspace / "templates" / "input_data_template.sqlite").read_text(encoding="utf-8") == \
+        "built from spinedb_schema.json"
+    assert (workspace / "input_data.sqlite").read_text(encoding="utf-8") == "the user's data"
+
+
+def test_progress_names_each_group_with_the_solver_files_first(workspace, stub_builders):
+    seen: list[str] = []
+    seeded_before_databases: list[bool] = []
+
+    def progress(text):
+        seen.append(text)
+        if text == "input and settings databases":
+            seeded_before_databases.append((workspace / "solver_config" / "highs.opt").is_file())
+
+    ensure_runtime_files(progress=progress)
+    assert seen == ["solver option files", "input and settings databases", "example databases and Excel templates",
+                    "results database"]
+    assert seeded_before_databases == [True]

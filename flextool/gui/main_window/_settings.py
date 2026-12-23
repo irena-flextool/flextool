@@ -419,19 +419,12 @@ class SettingsMixin:
         # Input guard for the free-text time-limit field below.  A plain
         # Entry widget — not a Spinbox: it spans too wide a range
         # (1 s … 10^9 s) for spin arrows to be useful.
-        def _validate_nonneg_number(proposed: str) -> bool:
-            # Allow empty / bare-dot mid-edit; otherwise require a
-            # parseable, non-negative number.  Rejects "-" and any
-            # negative value as you type, so the field can never hold a
-            # negative value.
-            if proposed in ("", "."):
-                return True
-            try:
-                return float(proposed) >= 0.0
-            except ValueError:
-                return False
+        def _validate_whole_seconds(proposed: str) -> bool:
+            # Whole seconds only (the field's variable holds an integer): digits, or empty mid-edit.  A sign,
+            # a decimal point or a letter is refused as it is typed.
+            return proposed == "" or proposed.isdigit()
 
-        _vcmd = (dlg.register(_validate_nonneg_number), "%P")
+        _vcmd = (dlg.register(_validate_whole_seconds), "%P")
 
         # Time limit
         ttk.Label(body, text="Time limit (s):").grid(
@@ -605,7 +598,7 @@ class SettingsMixin:
             try:
                 self.solver_time_limit_var.set(max(0, int(d_stl.get())))
             except (TypeError, ValueError, tk.TclError):
-                pass
+                self.solver_time_limit_var.set(0)  # an emptied field: no limit, as the tooltip says for 0
             _v_scl = d_scl.get()
             if _v_scl == _SOLVER_DEFAULT or _v_scl in SCALING_CHOICES:
                 self.scaling_var.set(_v_scl)

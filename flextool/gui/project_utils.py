@@ -39,11 +39,30 @@ def seed_plot_settings(project_path: Path) -> Path:
     return plot_settings_path
 
 
+def project_name_problem(name: str) -> str | None:
+    """Why *name*, typed for a new or renamed project, cannot be its folder name (``None`` when it can), as a
+    sentence: the rules of the project import (``safe_names.typed_name_problem``: one folder name on every system,
+    no leading ``.``, which :func:`list_projects` hides)."""
+    from flextool.safe_names import typed_name_problem
+
+    return typed_name_problem(name, "project name")
+
+
+def _require_project_name(name: str) -> None:
+    reason = project_name_problem(name)
+    if reason is not None:
+        from flextool.safe_names import UnsafeNameError
+
+        raise UnsafeNameError(reason)
+
+
 def create_project(name: str) -> Path:
     """Create a new project directory with all required subdirectories.
 
-    Returns the path to the newly created project directory.
+    Returns the path to the newly created project directory.  Raises ``safe_names.UnsafeNameError`` when *name*
+    cannot be a project name (:func:`project_name_problem`).
     """
+    _require_project_name(name)
     projects_dir = get_projects_dir()
     project_path = projects_dir / name
     project_path.mkdir(parents=True, exist_ok=True)
@@ -84,9 +103,11 @@ def rename_project(old_name: str, new_name: str) -> Path:
     Returns the path to the renamed project directory.
 
     Raises:
+        UnsafeNameError: If *new_name* cannot be a project name (:func:`project_name_problem`).
         FileNotFoundError: If the source project does not exist.
         FileExistsError: If a project with the new name already exists.
     """
+    _require_project_name(new_name)
     projects_dir = get_projects_dir()
     old_path = projects_dir / old_name
     new_path = projects_dir / new_name

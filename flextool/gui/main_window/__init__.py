@@ -8,10 +8,11 @@ The window's behaviour is in the mixins of this package, one topic each (``_star
 from __future__ import annotations
 
 import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import ttk
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from flextool._resources import package_data_path
 from flextool.gui.project_utils import get_projects_dir
@@ -24,8 +25,6 @@ from flextool.gui.scenario_lists import AvailableScenarioManager, ExecutedScenar
 from flextool.gui.execution_manager import ExecutionManager
 from flextool.gui.execution_window import ExecutionWindow
 from flextool.gui.output_actions import OutputActionManager
-from flextool.gui.result_viewer import ResultViewer
-from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.gui.db_editor_integration import DbEditorManager
 from flextool.gui.main_window._helpers import (
     CHECK_OFF,
@@ -47,8 +46,12 @@ from flextool.gui.main_window._scenario_lists import ScenarioListsMixin
 from flextool.gui.main_window._execution import ExecutionMixin
 from flextool.gui.main_window._outputs import OutputsMixin
 
+if TYPE_CHECKING:  # imported when first opened: the viewer brings matplotlib and pandas, Calibrate the engine
+    from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
+    from flextool.gui.result_viewer import ResultViewer
 
-__all__ = ["CHECK_OFF", "CHECK_ON", "UNREADABLE_RESCANS", "MainWindow", "upgrade_one"]
+
+__all__ = ["CHECK_OFF", "CHECK_ON", "UNREADABLE_RESCANS", "MainWindow", "upgrade_one", "GlobalSettings"]
 
 
 class MainWindow(
@@ -94,7 +97,7 @@ class MainWindow(
 
         # ── DPI scaling — must come before any widget/font access ─
         from flextool.gui.platform_utils import (
-            apply_dpi_scaling, scale_theme_fonts,
+            apply_dpi_scaling, resolve_theme, scale_theme_fonts,
         )
 
         dpi_factor = apply_dpi_scaling(self)
@@ -102,10 +105,7 @@ class MainWindow(
         # ── Apply sv_ttk theme before any widgets are created ─────
         import sv_ttk
 
-        if initial_theme == "light":
-            sv_ttk.set_theme("light")
-        else:
-            sv_ttk.set_theme("dark")  # "dark" and "os" both default to dark
+        sv_ttk.set_theme(resolve_theme(initial_theme))  # "os": the desktop's light or dark
 
         # Rescale sv_ttk's hardcoded pixel-size fonts for high-DPI displays
         scale_theme_fonts(self, dpi_factor)
@@ -219,7 +219,6 @@ class MainWindow(
 
         # ── State ──────────────────────────────────────────────────
         self.current_project: str | None = None
-        self.global_settings = GlobalSettings()
         self.project_settings = ProjectSettings()
         self.input_source_mgr: InputSourceManager | None = None
         self.avail_scenario_mgr: AvailableScenarioManager | None = None
@@ -269,6 +268,11 @@ class MainWindow(
         # ── Outer frame ──────────────────────────────────────────────
         outer = ttk.Frame(self, padding=10)
         outer.grid(row=0, column=0, sticky="nsew")
+        # The start-up line of ``_start_runtime_files`` (shown only while a slow first-start seeding runs).
+        self._runtime_files_done = threading.Event()
+        self._runtime_files_label = ttk.Label(self, anchor="w", padding=(10, 0, 10, 6))
+        self._runtime_files_label.grid(row=1, column=0, sticky="ew")
+        self._runtime_files_label.grid_remove()
 
         # We'll use a high-level grid inside `outer`.
         # Top-section column layout:

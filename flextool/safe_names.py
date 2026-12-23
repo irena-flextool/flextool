@@ -56,11 +56,50 @@ def file_name_problem(name: object, *, windows: bool = True) -> str | None:
     reason = _file_character_problem(name, windows=windows)
     if reason is not None:
         return reason
-    if name.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED:
-        return "is a name Windows reserves for devices (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+    if _is_windows_reserved(name):
+        return _RESERVED_REASON
     if windows and name.endswith((".", " ")):
-        return "ends with a dot or a space, which Windows drops"
+        return _TRAILING_REASON
     return None
+
+
+def windows_component_problem(part: str) -> str | None:
+    """Why *part* (one component of a path that has no ``/`` or ``\\``) cannot be a file or folder name on
+    Windows (``None`` when it can): a control character or one of ``< > : " | ? *``, a trailing dot or space, a
+    name Windows reserves for devices.  The Windows rules of :func:`file_name_problem`, for a project package's
+    member names."""
+    if _CONTROL.search(part) or any(c in _WINDOWS_BAD_CHARS for c in part):
+        return 'holds a character Windows does not allow in file names (< > : " | ? * or a control character)'
+    if part.endswith((".", " ")):
+        return _TRAILING_REASON
+    if _is_windows_reserved(part):
+        return _RESERVED_REASON
+    return None
+
+
+def typed_name_problem(name: str, what: str = "name") -> str | None:
+    """Why *name*, typed in the FlexTool window for a project or a file in it, cannot be used (``None`` when it
+    can), as a sentence: :func:`file_name_problem` (on every system: a project moves between machines), a leading
+    or trailing space, and a leading ``.`` (the project list and the input sources hide such names, and a project
+    import unpacks into ``.<name>.partial``).  *what* names it in the sentence ("project name")."""
+    if not name.strip():
+        return f"Enter a {what}."
+    if name != name.strip():
+        return f"The {what} '{name}' starts or ends with a space."
+    reason = file_name_problem(name)
+    if reason is not None:
+        return f"The {what} '{name}' {reason}."
+    if name.startswith("."):
+        return f"The {what} '{name}' starts with '.', and FlexTool hides such names."
+    return None
+
+
+def _is_windows_reserved(name: str) -> bool:
+    return name.split(".", 1)[0].rstrip(" ").upper() in _WINDOWS_RESERVED
+
+
+_RESERVED_REASON = "is a name Windows reserves for devices (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+_TRAILING_REASON = "ends with a dot or a space, which Windows drops"
 
 
 def _file_character_problem(name: str, *, windows: bool = True) -> str | None:

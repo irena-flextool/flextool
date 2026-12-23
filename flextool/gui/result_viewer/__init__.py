@@ -136,7 +136,6 @@ class ResultViewer(
         # renders for the same plot don't re-read the per-scenario plan
         # parquets.  The key prefix disambiguates the two flavours so
         # cache lookups never alias.
-        self._yaml_cache: dict[Path, dict] = {}
         self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
         self._unit_ctx_cache: dict = {}
@@ -332,16 +331,11 @@ class ResultViewer(
         self._bg_color = style.lookup("TLabel", "background") or "white"
 
         # ── Resolve config paths ─────────────────────────────────────
-        self._single_config_path = self._resolve_config_path(
-            self._settings.single_plot_settings.config_file,
-            "templates/default_plots.yaml",
-        )
+        self._single_config_path = self._resolve_config_path(self._settings.single_plot_settings.config_file)
         # Comparison mode now reads the same merged config as single mode;
         # entries with ``scenario_rule`` set carry the comparison-mode info.
         self._comparison_config_path = self._resolve_config_path(
-            self._settings.comparison_plot_settings.config_file,
-            "templates/default_plots.yaml",
-        )
+            self._settings.comparison_plot_settings.config_file)
 
         # ── Initial population ───────────────────────────────────────
         self._populate_scenarios()
@@ -396,29 +390,19 @@ class ResultViewer(
     # Config path resolution
     # ------------------------------------------------------------------
 
-    def _resolve_config_path(self, user_config: str, default_relative: str) -> Path:
-        """Resolve a plot config path.
+    def _resolve_config_path(self, user_config: str) -> Path:
+        """The plot configuration file *user_config* names, by the rule of the runs and the Png settings dialog
+        (``plot_config_path``: relative to the working folder).  A configured file that is missing is a warning
+        in the log and the bundled ``default_plots.yaml`` is shown (the runs refuse that file)."""
+        from flextool.gui.execution_manager._commands import plot_config_path
 
-        If *user_config* is set and exists, use it.  Otherwise fall back
-        to the bundled default that ships with the package (no longer a
-        repo-root path — works in wheel installs).
-        """
-        if user_config:
-            p = Path(user_config)
-            if p.is_absolute() and p.is_file():
-                return p
-            # Try relative to project
-            candidate = self._project_path / user_config
-            if candidate.is_file():
-                return candidate
-
-        # ``default_relative`` historically pointed at the repo-root
-        # ``templates/`` dir; the canonical YAML now lives inside the
-        # package as ``schemas/`` and is fetched via
-        # ``package_data_path`` so wheel installs find it too.
-        from flextool._resources import package_data_path
-        basename = Path(default_relative).name
-        return package_data_path(f"schemas/{basename}")
+        path = plot_config_path(user_config)
+        if path.is_file():
+            return path
+        bundled = plot_config_path(None)
+        logger.warning("The plot configuration file %s does not exist; the Result viewer shows %s instead.",
+                       path, bundled)
+        return bundled
 
     # ------------------------------------------------------------------
     # Scenario discovery
@@ -675,7 +659,6 @@ class ResultViewer(
 
         # Clear caches that depend on scenario contents — both the
         # rebuild-and-no-rebuild paths benefit from a fresh slate.
-        self._yaml_cache.clear()
         self._break_times_cache.clear()
         self._unit_ctx_cache.clear()
         self._current_availability = set()

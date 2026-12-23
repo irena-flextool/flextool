@@ -15,7 +15,6 @@ from flextool.gui.settings_io import save_project_settings
 from flextool.gui.data_models import ScenarioInfo
 from flextool.gui.execution_manager import ExecutionJob, ExecutionManager, JobStatus, JobType
 from flextool.gui.execution_window import ExecutionWindow
-from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.sqlite_url import sqlite_url_string
@@ -258,6 +257,8 @@ class ExecutionMixin:
             version = read_db_version_ro(path)
             if version is None:
                 stale[path] = "could not read the FlexTool version"
+            elif version > target:
+                stale[path] = f"FlexTool data version {version}, newer than this FlexTool ({target})"
             elif version != target:
                 stale[path] = f"FlexTool data version {version}, this FlexTool needs {target}"
             elif schema_outdated_ro(path):
@@ -280,13 +281,24 @@ class ExecutionMixin:
         still = self._sqlite_sources_not_current(scenarios)
         if not still:
             return scenarios
-        message_box.tell(
-            self, "These scenarios were not run",
-            "Their input sources are not up to date and were not upgraded:",
-            message_box.name_list([f"{path.name} ({still[path]})" for path in sorted(still)]),
-            "Upgrade them (for a frozen one: upgrade a copy), then run again.",
-            kind="warning", docs=_DOCS_MIGRATION,
-        )
+        from flextool.gui.db_version_check import get_target_flextool_version
+        from flextool.update_flextool.frozen import read_db_version_ro
+
+        target = get_target_flextool_version()
+        newer = {path for path in still if (version := read_db_version_ro(path)) is not None and version > target}
+        older = [path for path in sorted(still) if path not in newer]
+        text: list[str] = []
+        if older:
+            text += ["Their input sources are not up to date and were not upgraded:",
+                     message_box.name_list([f"{path.name} ({still[path]})" for path in older]),
+                     "Upgrade them (for a frozen one: upgrade a copy), then run again."]
+        if newer:
+            # The docs: running a source newer than FlexTool asks you to update FlexTool.
+            text += ["These input sources were made by a newer FlexTool:",
+                     message_box.name_list([f"{path.name} ({still[path]})" for path in sorted(newer)]),
+                     "Update FlexTool (the Update button, flextool-update, or pip install --upgrade flextool) to "
+                     "run them."]
+        message_box.tell(self, "These scenarios were not run", *text, kind="warning", docs=_DOCS_MIGRATION)
         return [s for s in scenarios if s.source_path not in still]
 
     def _on_execution_menu(self) -> None:
@@ -377,6 +389,8 @@ class ExecutionMixin:
             )
             for info in checked
         ]
+
+        from flextool.gui.dialogs.calibrate_dialog import CalibrateDialog  # imports the engine: when first opened
 
         dialog = CalibrateDialog(
             self,

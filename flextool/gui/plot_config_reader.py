@@ -7,6 +7,7 @@ from pathlib import Path
 import yaml
 
 from flextool.plot_outputs.config import _is_new_format_entry
+from flextool._yaml_file import load_yaml_file
 
 logger = logging.getLogger(__name__)
 
@@ -215,8 +216,7 @@ def parse_plot_config(config_path: Path) -> PlotConfigData:
         return PlotConfigData()
 
     try:
-        with open(config_path, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+        data = load_yaml_file(config_path)
     except (yaml.YAMLError, OSError) as exc:
         logger.error("Failed to read plot config %s: %s", config_path, exc)
         return PlotConfigData()

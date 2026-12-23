@@ -4,9 +4,9 @@ URL resolved from the caller, the settings database and the fallbacks.
 import logging
 import os
 
-import yaml
 from spinedb_api import from_database, Array
 from flextool.update_flextool.db_handle import open_database_mapping
+from flextool._yaml_file import load_yaml_file
 
 from flextool.safe_names import describe_name, display_name_problem
 from flextool.sqlite_url import is_sqlite_url, sqlite_file_path
@@ -49,14 +49,15 @@ DEFAULT_WRITE_METHODS = ("plot", "parquet")
 _LEGACY_CONFIG_NAMES = frozenset({"default_plots.yaml", "default_comparison_plots.yaml"})
 
 
-def resolve_output_config(value, *, given_by: str = "given on the command line") -> str:
-    """The output configuration file (plot and output settings YAML) that *value* names, as an absolute path.
+def output_config_path(value) -> str:
+    """The output configuration file (plot and output settings YAML) that *value* names, as an absolute path; the
+    one naming rule of the command lines and the FlexTool window (its runs, Png settings and Result viewer).
 
     Unset (``None`` or empty): the bundled ``schemas/default_plots.yaml``.  A relative ``default_plots.yaml`` or
     ``default_comparison_plots.yaml``, bare or under ``templates/`` (the value earlier FlexTools wrote into settings
-    databases; the comparison plots are now in ``default_plots.yaml``): the bundled file too.  Anything else names a
-    file of its own (relative to the working folder), which must exist: else :class:`FlexToolConfigError` naming
-    it and *given_by* (where the value came from).
+    databases and project settings; the comparison plots are now in ``default_plots.yaml``): the bundled file too.
+    Anything else names a file of its own, relative to the working folder.  Whether it exists is the caller's
+    question (:func:`resolve_output_config`).
     """
     from flextool._resources import package_data_path
     bundled = str(package_data_path("schemas/default_plots.yaml"))
@@ -67,7 +68,13 @@ def resolve_output_config(value, *, given_by: str = "given on the command line")
     if (not os.path.isabs(text) and parts and parts[-1] in _LEGACY_CONFIG_NAMES
             and parts[:-1] in ([], ["templates"])):
         return bundled
-    path = os.path.abspath(text)
+    return os.path.abspath(text)
+
+
+def resolve_output_config(value, *, given_by: str = "given on the command line") -> str:
+    """:func:`output_config_path` of *value*, which must exist: else :class:`FlexToolConfigError` naming it and
+    *given_by* (where the value came from)."""
+    path = output_config_path(value)
     if not os.path.isfile(path):
         from flextool.engine.input._solve_state import FlexToolConfigError
         raise FlexToolConfigError(f"The output configuration file {path} ({given_by}) does not exist.")
@@ -208,6 +215,5 @@ def resolve_output_settings(*, write_methods, output_location, settings_db_url, 
         fallback_output_location, results_db_url, warn,
     )
     if "csv" in write_methods or "excel" in write_methods:
-        with open(output_config_path, encoding="utf-8") as f:
-            check_rename_names((yaml.safe_load(f) or {}).get("rename"), output_config_path)
+        check_rename_names((load_yaml_file(output_config_path) or {}).get("rename"), output_config_path)
     return os.path.abspath(output_location), list(write_methods)

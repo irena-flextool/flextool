@@ -10,6 +10,7 @@ from tkinter import ttk
 
 import yaml
 
+from flextool._yaml_file import load_yaml_file
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.ui_metrics import PLOT_TREE_STYLE
 
@@ -33,15 +34,11 @@ class VariantsMixin:
         # Read order_of_variants from the YAML config
         config_path = self._get_config_path_for_mode()
         config_order: list[str] = []
-        if config_path in self._yaml_cache:
-            config_order = self._yaml_cache[config_path].get("order_of_variants", [])
-        elif config_path.is_file():
+        if config_path.is_file():
             try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    data = yaml.safe_load(f)
+                data = load_yaml_file(config_path)
                 if isinstance(data, dict):
                     config_order = data.get("order_of_variants", [])
-                    self._yaml_cache[config_path] = data
             except (yaml.YAMLError, OSError):
                 pass
 

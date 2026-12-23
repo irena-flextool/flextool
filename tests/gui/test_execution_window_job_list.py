@@ -1,0 +1,57 @@
+"""The Execution window's job list keeps the keyboard focus row and is rewritten only where a job changed.
+
+By hand: three jobs a, b, c; the focus on b (Down would move to c).  A refresh with nothing changed inserts,
+moves and deletes no row and keeps the focus on b (before: every 500 ms poll deleted and re-inserted all rows, the
+focus became '' and Up/Down did nothing).  b finishing changes its row's icon in place; the focus stays on b.  c
+removed: two rows, focus still b.
+
+Run headless:  env -u DISPLAY xvfb-run -a ~/venv-spi/bin/python -m pytest tests/gui/test_execution_window_job_list.py
+--run-gui -n 1
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from flextool.gui.data_models import ProjectSettings
+from flextool.gui.execution_manager import ExecutionManager, JobType
+from flextool.gui.execution_window import ExecutionWindow
+
+pytestmark = pytest.mark.gui
+
+
+def test_the_job_list_keeps_its_focus_row(sv_ttk_root, tmp_path: Path):
+    mgr = ExecutionManager(project_path=tmp_path, settings=ProjectSettings())
+    jobs = [mgr.add_auxiliary_job(JobType.CONVERSION, name, f"key-{name}", pending=True) for name in "abc"]
+    window = ExecutionWindow(sv_ttk_root, mgr)
+    try:
+        window.update()
+        tree = window._job_tree
+        ids = [str(job.job_id) for job in jobs]
+        assert list(tree.get_children()) == ids
+        tree.focus(ids[1])
+
+        calls: list[str] = []
+        for name in ("insert", "move", "delete"):
+            original = getattr(tree, name)
+            setattr(tree, name, lambda *a, _n=name, _o=original, **k: (calls.append(_n), _o(*a, **k))[1])
+        window._refresh_job_list()
+        assert calls == []
+        assert tree.focus() == ids[1]
+
+        before = tree.item(ids[1], "values")
+        mgr.start_auxiliary_job(jobs[1])
+        mgr.finish_job(jobs[1].job_id, True)
+        window._refresh_job_list()
+        assert tree.item(ids[1], "values") != before
+        assert "insert" not in calls and "delete" not in calls
+        assert tree.focus() == ids[1]
+
+        mgr.remove_job(jobs[2].job_id)
+        window._refresh_job_list()
+        assert list(tree.get_children()) == ids[:2]
+        assert tree.focus() == ids[1]
+    finally:
+        window.destroy()
+        mgr.cleanup()

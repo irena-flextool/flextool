@@ -176,9 +176,9 @@ documented variable that is no longer read.
 
 ```
 flextool/                          The installed Python package
-├── __init__.py                    Public re-exports: write_outputs,
-│                                    migrate_database, initialize_database,
-│                                    update_flextool
+├── __init__.py                    Env check, thread budget, allocator, polars;
+│                                    write_outputs, migrate_database,
+│                                    initialize_database imported on first use
 ├── cli/                           Argparse wrappers (cmd_*.py) +
 │                                    cli/_timing.py (TimingRecorder)
 ├── spinedb_backend/               Spine DB → polars frames (the input API).
@@ -643,8 +643,11 @@ __main__.py                      Entry point → MainWindow.
 main_window/                     MainWindow (tkinter.Tk root): __init__ builds the widgets; one mixin
                                  per topic (_startup, _project, _settings, _trees, _source_tree,
                                  _source_actions, _conversion, _scenario_lists, _execution, _outputs);
-                                 _helpers holds the shared constants.
-project_utils.py                 Create / list / rename projects.
+                                 _helpers holds the shared constants.  The window imports the Result
+                                 viewer, the Calibrate and Png settings dialogs when first opened (not the
+                                 engine, matplotlib or networkx before it shows); _startup runs
+                                 ensure_runtime_files on a worker once the window is shown.
+project_utils.py                 Create / list / rename projects (names: safe_names.typed_name_problem).
 settings_io.py                   Load / save GlobalSettings + ProjectSettings: atomic writes under one
                                  SETTINGS_LOCK (every thread that saves takes it); an unreadable file is
                                  kept as <name>.damaged-<time> and reported (on_unreadable).
@@ -668,8 +671,9 @@ result_viewer/                   ResultViewer (parquet → plot canvas): __init_
                                  _comparison, _dispatch); _helpers holds the shared helpers.
 plot_canvas.py                   Matplotlib canvas with downsampling.
 plot_cache.py                    Plot cache.
-plot_config_reader.py            Plot-config YAML parser.
-network_graph.py                 Network-topology figure builder.
+plot_config_reader.py            Plot-config YAML parser (flextool/_yaml_file.load_yaml_file: libyaml, once
+                                 per file version, for every plot-config reader outside plot_outputs/).
+network_graph.py                 Network-topology figure builder (NetworkGraphUnavailable says why not).
 check_tree.py                    CheckTreeController.
 hover_tooltip.py / tree_reorder.py / downsampling.py / cli_format.py / config_parser.py
 dialogs/                         Add / project / plot / file-picker dialogs.
@@ -785,11 +789,10 @@ Package-level entry points (the engine's own API is
 [engine.md Public API](engine.md#public-api)):
 
 ```python
-from flextool import (            # also re-exported from their packages
+from flextool import (            # imported on first use; also re-exported from their packages
     write_outputs,
     migrate_database,
     initialize_database,
-    update_flextool,
 )
 from flextool.engine import (
     FlexData, SolveHandoff, build_flextool, load_flextool,
@@ -798,7 +801,8 @@ from flextool.engine import (
 from flextool.engine.input._db_loader import FlexToolRunner
 from flextool.spinedb_backend import SpineDBBackend
 from flextool.process_inputs import TabularReader, write_to_flextool_input_db
-from flextool.process_outputs import write_outputs, post_process_results
+from flextool.process_outputs.write_outputs import write_outputs
+from flextool.process_outputs.process_results import post_process_results
 from flextool.plot_outputs import plot_dict_of_dataframes
 from flextool.scenario_comparison import get_scenario_results
 from flextool.export_to_tabular import export_to_excel
@@ -859,8 +863,8 @@ limits FlexTool's processing and the solver (`flextool/_thread_budget.py`).
   polars and every solver: `solver_budget` gives HiGHS `threads=1`, the commercial thread count over the option file
   (operator layer "Spine Toolbox run's default") and at most one Benders region solve at once.
 - polars reads `POLARS_MAX_THREADS` only at import, and `import flextool` imports it, so `flextool/__init__.py`
-  runs, in order: the thread budget (`apply_before_polars`), the allocator config, `import polars`, the rest of the
-  package, and `restore_env`, which puts `POLARS_MAX_THREADS` back exactly as it was. `apply_before_polars` reads
+  runs, in order: the thread budget (`apply_before_polars`), the allocator config, `import polars` and
+  `restore_env`, which puts `POLARS_MAX_THREADS` back exactly as it was. `apply_before_polars` reads
   `--threads` (full name only) from the command line when the process is a FlexTool command that accepts it —
   `sys.orig_argv` holds `-m flextool.cli.cmd_run_flextool` (also the engine `flextool-run` supervises) /
   `cmd_solve_mps` / `cmd_execute_flextool_workflow` / `flextool.calibrate`, or `sys.argv[0]` is a

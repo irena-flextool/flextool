@@ -526,3 +526,45 @@ def set_theme_text_scale(root: tk.Misc, text_scale: float) -> None:
         size = round(base * _THEME_FACTOR[0] * text_scale)
         if size != int(font.cget("size")):
             font.configure(size=size)
+
+
+def _os_light_theme() -> bool | None:
+    """Whether the desktop asks applications for a light theme: Windows ``AppsUseLightTheme``, macOS
+    ``AppleInterfaceStyle`` (unset: light), Linux the GNOME ``color-scheme`` (or a ``gtk-theme`` named ``…dark``);
+    ``None`` when it cannot be read."""
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize") as key:
+                return bool(winreg.QueryValueEx(key, "AppsUseLightTheme")[0])
+        if sys.platform == "darwin":
+            done = subprocess.run(["defaults", "read", "-g", "AppleInterfaceStyle"], capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=2)
+            return "dark" not in done.stdout.lower()
+        scheme = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+        value = scheme.stdout.strip().strip("'").lower()
+        if scheme.returncode == 0 and value in ("prefer-dark", "prefer-light"):
+            return value == "prefer-light"
+        gtk = subprocess.run(["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
+                             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=2)
+        if gtk.returncode == 0 and gtk.stdout.strip():
+            return "dark" not in gtk.stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+_OS_THEME: list[str] = []  # the desktop's theme, read once per process (a theme change needs a restart)
+
+
+def resolve_theme(setting: str) -> str:
+    """The theme the window uses for the UI setting *setting*: ``"light"`` or ``"dark"`` as chosen; ``"os"`` the
+    desktop's (:func:`_os_light_theme`, dark when it cannot be read)."""
+    if setting in ("light", "dark"):
+        return setting
+    if not _OS_THEME:
+        _OS_THEME.append("light" if _os_light_theme() else "dark")
+    return _OS_THEME[0]

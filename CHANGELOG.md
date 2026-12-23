@@ -570,6 +570,41 @@ a parameter of your own uses stays).
   Deleting the open project clears its lists, message list and Calibrate dialog from the window; a project switch
   closes the Calibrate dialog (which would start jobs in the earlier project) and stops the earlier project's
   memory watchdog.
+- The FlexTool window, small things:
+  - Names typed for a project (Create, rename in the Projects window or with F2) or for a new input-source file
+    (a new database or workbook, the *New name* of a copy) must be one plain file name on every system: no `/` or
+    `\`, not `.` or `..`, no leading `.` (such projects and files are not listed), none of `< > : " | ? *`, no
+    Windows device name, no trailing dot or space.  Before, renaming a project to `Beta/X` moved it into project
+    `Beta`, `../x` moved it out of `projects/`, `.X` hid it, and a new database `../x` landed in the project
+    folder with a success message.  The project import uses the same rule.
+  - The window's saved position and size are restored at the next start (they were saved but never read).
+  - *OS theme* follows the desktop's light or dark setting (Windows, macOS, GNOME); before it was always dark.
+  - A workbook opened with *Edit* and saved is shown as being edited only until a refresh finds it unchanged; before,
+    on Linux it stayed "editing" for the session, its scenarios gone and *Edit* refusing it.
+  - The *Add* dialog no longer offers `.xlsm` files, which were copied but never listed; a file of another kind
+    picked with *All files* is refused, saying which kinds FlexTool reads.  FlexTool 2 `.xlsm` files go through
+    *Convert from FlexTool 2.0 input file* as before.
+  - The Png settings list of configurations reads a plot entry without named configurations by the same rule as the
+    plotting (any plot setting among its keys); before, an entry whose first key was not `plot_name` listed its
+    setting names as configurations and the plot was not drawn.
+  - The Jobs list of the Execution window keeps its keyboard focus: Up and Down move between jobs (before, the list
+    was rebuilt every half second and the arrow keys did nothing); it is rewritten only where a job changed.
+  - Sorting the executed scenarios by time sorts by the time, not by the `DD.MM.YY` text.
+  - The solver time limit field takes whole seconds only (it accepted `1.5`, and OK then kept the old limit without
+    a word); an emptied field is 0, no limit.  A time limit written as a decimal in `settings.yaml` is rounded to
+    whole seconds instead of being dropped.
+  - Running a scenario of a database made by a newer FlexTool says to update FlexTool, as the documentation says
+    (it said to upgrade the database).
+  - The Result viewer reads a plot configuration file of your own (Png settings) as the runs do, relative to the
+    folder FlexTool was started in; before it looked in the project folder and silently used the bundled
+    `default_plots.yaml`.  A configured file that is missing is a warning in the log.  A file of your own named
+    `default_plots.yaml` in a project folder is now that file in the window as on the command line (the window
+    used the bundled one for any file of that name).
+  - The Result viewer's Network view says why it shows no graph: the input database has no node locations (it
+    names the nodes, which need `latitude` and `longitude` parameters), the database could not be read, or the
+    Python package `networkx` is not installed.  Before, all three said "No latitude/longitude data found".
+  - The Spine DB editor's start-up messages are read as UTF-8 (a name outside the Windows code page no longer
+    garbles).
 
 ### Improvements
 - The colours window (*Colors, order...*) opens at once: the entity names come from the result folders' mapping
@@ -643,6 +678,17 @@ a parameter of your own uses stays).
   data version is no longer rewritten when it is opened), the export's unused reference block, sheet locking and
   flat navigate sheet, and the specification reader's unused helpers.  Migrated databases, exported workbooks and
   the model do not change.
+- The FlexTool window starts faster.  On a first start in a new folder the window shows in 1.5 s (it took 11 s, with
+  no window meanwhile) and makes FlexTool's files there in the background, with a line at the bottom saying what it
+  makes; two databases made from the same template are built once and copied, so the files are ready about 1.5 s
+  sooner too.  Closing the window then waits for them.  A later start shows the window in 1.6 s instead of 2.4 s:
+  the Result viewer, the Calibrate and the Png settings windows, the model engine and `networkx` are loaded when
+  first used.
+- `import flextool`, which every FlexTool command and the window run first, takes 0.11 s and 50 MB instead of
+  0.86 s and 195 MB: `flextool.write_outputs`, `migrate_database` and `initialize_database` are imported when first
+  used.
+- The plot configuration (`default_plots.yaml`, 100 kB) is read with the C YAML reader and once per file version:
+  0.013 s instead of 0.12 s, which a run paid twice and the Result viewer up to six times per session.
 
 ## Release 4.8.0 (19.12.2026) — storages get their own class; database extensions; market simulation (day-ahead → intraday → real time); compliance fees on limits, stochastic commodity price, storage balance windows, window limits, max holding time (data versions 85–88)
 

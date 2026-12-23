@@ -11,6 +11,7 @@ from flextool.gui._menus import popup_at_pointer
 from flextool.gui.dialogs import message_box
 from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
 from flextool.gui.hover_tooltip import attach_tooltip
+from flextool.gui.platform_utils import resolve_theme
 from flextool.gui.log_view import SOLVER_BLOCK_STARTS, LogView
 
 #: Hover text of the "Threads per run" setting.
@@ -59,8 +60,7 @@ def _format_status_text(status: dict) -> str:
 def _limit_status_color(status: dict, theme: str) -> str | None:
     """Return a foreground colour when pending jobs are being held back.
 
-    ``theme`` is the user's selected theme ("dark" / "light" / "os"); "os"
-    is treated as dark to match ``main_window``'s sv_ttk fallback.  Returns
+    ``theme`` is the theme the window uses ("dark" / "light", ``platform_utils.resolve_theme``).  Returns
     ``None`` when no limit is active so the caller can clear the override.
     """
     # A disabled memory guard is a standing safety warning, independent of
@@ -114,6 +114,8 @@ class ExecutionWindow(tk.Toplevel):
         # Guard flag to suppress <<TreeviewSelect>> events fired by
         # programmatic selection_set inside _refresh_job_list.
         self._refreshing_list: bool = False
+        # The rows the job list shows (id, values, tags), so a poll that changes nothing leaves the tree alone.
+        self._job_rows: list[tuple[str, tuple, tuple[str, ...]]] = []
         # Coalesce the per-stdout-line refresh requests into at most one
         # rebuild per idle cycle. Without this, a streaming job floods the
         # event loop with after() callbacks and starves mouse/keyboard input
@@ -674,15 +676,12 @@ class ExecutionWindow(tk.Toplevel):
     # ------------------------------------------------------------------
 
     def _refresh_job_list(self) -> None:
-        """Rebuild the job Treeview from the ExecutionManager's job list."""
+        """Bring the job Treeview to the ExecutionManager's job list (the rows that changed only)."""
         jobs = self._mgr.get_jobs()
 
         try:
             status = self._mgr.get_execution_status()
-            theme = (
-                self._global_settings.theme
-                if self._global_settings is not None else "dark"
-            )
+            theme = resolve_theme(self._global_settings.theme if self._global_settings is not None else "dark")
             color = _limit_status_color(status, theme)
             self._status_label.config(
                 text=_format_status_text(status),
@@ -691,61 +690,49 @@ class ExecutionWindow(tk.Toplevel):
         except (tk.TclError, AttributeError):
             pass  # window may be tearing down
 
-        # Remember current selection so we can restore it
-        prev_selection = set(self._job_tree.selection())
+        rows: list[tuple[str, tuple, tuple[str, ...]]] = []
+        for job in jobs:
+            icon = _STATUS_ICONS.get(job.status, "?")
+            ts = job.finish_timestamp if job.status in (JobStatus.SUCCESS, JobStatus.FAILED, JobStatus.KILLED) else ""
+            if job.job_type == JobType.SCENARIO:
+                source_col = str(job.source_number)
+                name_col = job.scenario_name
+            else:
+                source_col = ""
+                name_col = job.display_name
+            tags: tuple[str, ...] = ()
+            if job.status in (JobStatus.FAILED, JobStatus.KILLED):
+                tags = ("failed",)
+            elif job.status == JobStatus.PENDING and getattr(job, "force_start", False):
+                tags = ("forced",)
+            peak_col = f"{job.peak_rss_mb / 1024:.1f}" if job.peak_rss_mb > 0 else ""
+            if peak_col and getattr(job, 'killed_for_memory', False):
+                peak_col += " (!)"
+            rows.append((str(job.job_id), (icon, source_col, name_col, peak_col, ts), tags))
+        if rows == self._job_rows:
+            return  # nothing changed: the 500 ms poll leaves the tree (its focus, selection, scroll) alone
 
         # Configure tags for failed/killed rows (bright red) and forced
         # pending rows (amber — they will bypass the memory-limit check).
         self._job_tree.tag_configure("failed", foreground="#ff3333")
         self._job_tree.tag_configure("forced", foreground="#e0a800")
 
-        # Suppress <<TreeviewSelect>> events while we rebuild the tree
+        # Update the rows in place, so the focus row (Up / Down) and the selection stay; suppress
+        # <<TreeviewSelect>> while a removed row leaves the selection.
         self._refreshing_list = True
         try:
-            # Clear tree
+            wanted = {iid for iid, _values, _tags in rows}
             for item in self._job_tree.get_children():
-                self._job_tree.delete(item)
-
-            # Repopulate
-            restore_iids: list[str] = []
-            for job in jobs:
-                icon = _STATUS_ICONS.get(job.status, "?")
-                ts = job.finish_timestamp if job.status in (JobStatus.SUCCESS, JobStatus.FAILED, JobStatus.KILLED) else ""
-                iid = str(job.job_id)
-
-                if job.job_type == JobType.SCENARIO:
-                    source_col = str(job.source_number)
-                    name_col = job.scenario_name
+                if item not in wanted:
+                    self._job_tree.delete(item)
+            for index, (iid, values, tags) in enumerate(rows):
+                if self._job_tree.exists(iid):
+                    self._job_tree.item(iid, values=values, tags=tags)
+                    if self._job_tree.index(iid) != index:
+                        self._job_tree.move(iid, "", index)
                 else:
-                    source_col = ""
-                    name_col = job.display_name
-
-                tags: tuple[str, ...] = ()
-                if job.status in (JobStatus.FAILED, JobStatus.KILLED):
-                    tags = ("failed",)
-                elif job.status == JobStatus.PENDING and getattr(job, "force_start", False):
-                    tags = ("forced",)
-
-                peak_col = f"{job.peak_rss_mb / 1024:.1f}" if job.peak_rss_mb > 0 else ""
-                if peak_col and getattr(job, 'killed_for_memory', False):
-                    peak_col += " (!)"
-
-                self._job_tree.insert(
-                    "",
-                    "end",
-                    iid=iid,
-                    values=(icon, source_col, name_col, peak_col, ts),
-                    tags=tags,
-                )
-                if iid in prev_selection:
-                    restore_iids.append(iid)
-
-            # Restore selection
-            if restore_iids:
-                self._job_tree.selection_set(restore_iids)
-            else:
-                if prev_selection:
-                    pass
+                    self._job_tree.insert("", index, iid=iid, values=values, tags=tags)
+            self._job_rows = rows
         finally:
             self._refreshing_list = False
 

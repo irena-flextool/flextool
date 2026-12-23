@@ -578,6 +578,31 @@ def test_pre_run_filter_migrates_and_leaves_out_what_stays_not_current(
     assert "junk.sqlite (could not read the FlexTool version)" in warnings[0]
 
 
+def test_pre_run_filter_tells_to_update_flextool_for_a_newer_source(
+        tmp_path: Path, current_db_template: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A source at data version FLEXTOOL_DB_VERSION + 1 (made by a newer FlexTool): its scenario is left out and
+    the box says to update FlexTool, as the docs promise (before: "Upgrade them", which cannot help)."""
+    from types import SimpleNamespace
+
+    from flextool.gui import main_window as mw
+    from flextool.gui.main_window import _execution
+    from flextool.gui.data_models import ScenarioInfo
+
+    mgr = _project(tmp_path)
+    newer = _copy(current_db_template, mgr.input_dir, "newer.sqlite")
+    _set_version(newer, FLEXTOOL_DB_VERSION + 1)
+    scenarios = [ScenarioInfo(name="s", source_number=1, source_name="newer.sqlite", source_path=newer)]
+    host = SimpleNamespace(input_source_mgr=mgr, _refresh_input_sources=lambda: None)
+    host._sqlite_sources_not_current = lambda s: mw.MainWindow._sqlite_sources_not_current(host, s)
+    assert host._sqlite_sources_not_current(scenarios) == {
+        newer: f"FlexTool data version {FLEXTOOL_DB_VERSION + 1}, newer than this FlexTool ({FLEXTOOL_DB_VERSION})"}
+    told: list[str] = []
+    monkeypatch.setattr(_execution.message_box, "tell", lambda _p, _t, *text, **_kw: told.append("\n".join(text)))
+    assert mw.MainWindow._migrate_sources_before_run(host, scenarios) == []
+    assert "made by a newer FlexTool" in told[0] and "Update FlexTool" in told[0]
+    assert "Upgrade them" not in told[0]
+
+
 # ── 10. a stale materialized canonical database is rebuilt (review SHOULD 6) ──
 
 

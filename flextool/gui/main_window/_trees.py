@@ -7,7 +7,9 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 from collections.abc import Callable
+from datetime import datetime
 
+from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
 from flextool.gui.main_window._helpers import CHECK_OFF, CHECK_ON
@@ -28,6 +30,14 @@ def _is_text_entry(widget: tk.Misc) -> bool:
 def _class_binds_space(widget: tk.Misc) -> bool:
     """Whether *widget*'s class acts on space (buttons press, check / radio buttons toggle, a Treeview toggles)."""
     return "<Key-space>" in widget.bind_class(widget.winfo_class())
+
+
+def _shown_time(text: object) -> datetime:
+    """The time a list shows as *text* (``TIMESTAMP_FORMAT``, day first); ``datetime.min`` for none."""
+    try:
+        return datetime.strptime(str(text), TIMESTAMP_FORMAT)
+    except ValueError:
+        return datetime.min
 
 
 class TreesMixin:
@@ -114,7 +124,7 @@ class TreesMixin:
         """Sort executed scenarios tree by timestamp."""
         self._executed_sort_mode = "timestamp"
         self._update_sort_headings(self.executed_tree, "timestamp", self._EXEC_COL_LABELS)
-        self._sort_tree_items(self.executed_tree, col_index=4, numeric=False)
+        self._sort_tree_items(self.executed_tree, col_index=4, numeric=False, by_time=True)
 
     def _sort_tree_items(
         self,
@@ -122,8 +132,11 @@ class TreesMixin:
         col_index: int,
         numeric: bool,
         secondary_col: int | None = None,
+        by_time: bool = False,
     ) -> None:
-        """Re-sort existing treeview items in place by the given column."""
+        """Re-sort existing treeview items in place by the given column: as numbers (*numeric*), as times shown
+        in ``TIMESTAMP_FORMAT`` (*by_time*, earliest first, no time first) or as text.  A *secondary_col* (the
+        number sort's tie-break) holds such a time."""
         items = [(tree.item(iid, "values"), iid) for iid in tree.get_children()]
         if numeric:
             def sort_key(pair: tuple) -> tuple:
@@ -132,13 +145,14 @@ class TreesMixin:
                     primary = int(vals[col_index])
                 except (ValueError, IndexError):
                     primary = 0
-                secondary = ""
-                if secondary_col is not None:
-                    try:
-                        secondary = str(vals[secondary_col])
-                    except IndexError:
-                        pass
+                secondary = datetime.min
+                if secondary_col is not None and secondary_col < len(vals):
+                    secondary = _shown_time(vals[secondary_col])
                 return (primary, secondary)
+        elif by_time:
+            def sort_key(pair: tuple) -> tuple:  # type: ignore[no-redef]
+                vals = pair[0]
+                return (_shown_time(vals[col_index]) if col_index < len(vals) else datetime.min,)
         else:
             def sort_key(pair: tuple) -> tuple:  # type: ignore[no-redef]
                 vals = pair[0]

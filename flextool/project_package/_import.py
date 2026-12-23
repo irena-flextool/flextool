@@ -12,6 +12,7 @@ from pathlib import Path, PurePosixPath
 import yaml
 
 from flextool import project_paths
+from flextool.safe_names import typed_name_problem
 from flextool.project_package._common import (
     HELD_SUFFIX,
     ImportReport,
@@ -23,7 +24,6 @@ from flextool.project_package._common import (
     _DISK_MARGIN_BYTES,
     _hash_file,
     _rename_with_retry,
-    component_problem,
 )
 from flextool.project_package._solver_config import (
     effective_solver_config_files,
@@ -65,17 +65,8 @@ def suggest_name(projects_dir: str | Path, name: str) -> str:
 
 
 def invalid_name_reason(name: str) -> str | None:
-    """Why *name* cannot be a project folder name (``None`` when it can)."""
-    if not name.strip():
-        return "Enter a project name."
-    if "/" in name or "\\" in name or name in (".", "..") or name.startswith("."):
-        return "A project name cannot hold '/' or '\\' or start with '.'."
-    if name != name.strip():
-        return "A project name cannot start or end with a space."
-    reason = component_problem(name)
-    if reason is not None:
-        return f"A project name cannot be used on Windows when it {reason}."
-    return None
+    """Why *name* cannot be a project folder name (``None`` when it can): ``safe_names.typed_name_problem``."""
+    return typed_name_problem(name, "project name")
 
 
 def import_project(

@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 
 import pandas as pd
-import yaml
 
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.lean_parquet import write_lean_parquet
 from flextool.process_outputs._output_settings import _parse_rename_entry, check_rename_names
@@ -332,8 +332,7 @@ def run(
     *write_plot_data* (or ``write_plot_data: true`` in the project's
     ``plot_settings.yaml``) writes each plot's drawn data as a CSV next to it.
     """
-    with open(output_config_path, 'r', encoding='utf-8') as f:
-        settings = yaml.safe_load(f)
+    settings = load_yaml_file(output_config_path)
     rename_raw: dict = {}
     if write_to_xlsx:
         # The sheet names: the comparison YAML's rename section if present, otherwise default_plots.yaml's;
@@ -343,8 +342,7 @@ def run(
         if not rename_raw:
             rename_path = os.path.join(os.path.dirname(output_config_path), 'default_plots.yaml')
             try:
-                with open(rename_path, 'r', encoding='utf-8') as f_dp:
-                    rename_raw = yaml.safe_load(f_dp).get('rename', {})
+                rename_raw = load_yaml_file(rename_path).get('rename', {})
             except Exception:
                 rename_raw = {}
         check_rename_names(rename_raw, rename_path)

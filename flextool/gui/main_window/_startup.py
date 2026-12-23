@@ -24,18 +24,8 @@ class StartupMixin:
         projects_dir = get_projects_dir()
         projects_dir.mkdir(parents=True, exist_ok=True)
 
-        # Idempotently materialize the per-installation runtime files
-        # (solver_config/*.opt, root/settings DBs, example_input.xlsx,
-        # project_folder.txt, results.sqlite).  Shares one create-if-missing
-        # implementation with `update_flextool`, so a fresh install — or an
-        # update that adds a new template — gets everything in place without
-        # the user having to run "Update FlexTool…" first.  Wrapped: a
-        # seeding hiccup must never block the GUI from launching.
-        try:
-            from flextool.update_flextool import ensure_runtime_files
-            ensure_runtime_files()
-        except Exception:
-            logger.warning("ensure_runtime_files failed at startup", exc_info=True)
+        # The per-installation runtime files are made once the window is shown (``_start_runtime_files``).
+        self.after_idle(self._start_runtime_files)
 
         self.global_settings = load_global_settings(projects_dir)
         self._refresh_project_combo()
@@ -63,6 +53,46 @@ class StartupMixin:
         # Delete expired AI assistant conversations and the runtime context
         # files of FlexTool windows that are gone (daemon thread).
         self.after(3000, self._assistant.startup_purge)
+
+    def _start_runtime_files(self) -> None:
+        """Materialize the per-installation runtime files (``ensure_runtime_files``: solver_config/*.opt, the root
+        and settings databases, the example databases and workbooks, project_folder.txt, results.sqlite) on a
+        worker thread, after the window is shown: a first start builds about twenty databases (10 s or more),
+        which used to run before any window appeared.  The solver option files come first (milliseconds), so a
+        run started from the window finds them.  When it takes longer than half a second, a line at the bottom of
+        the window says what is being made; ``_runtime_files_done`` is set when it ends.  A seeding failure is
+        logged and never stops the window."""
+        done = self._runtime_files_done
+        state = {"text": ""}
+
+        def progress(text: str) -> None:
+            state["text"] = text
+            self.post_to_main(self._show_runtime_files_progress, state)
+
+        def worker() -> None:
+            try:
+                from flextool.update_flextool import ensure_runtime_files
+                ensure_runtime_files(progress=progress)
+            except Exception:
+                logger.warning("ensure_runtime_files failed at startup", exc_info=True)
+            finally:
+                done.set()
+                self.post_to_main(self._show_runtime_files_progress, state)
+
+        threading.Thread(target=worker, name="flextool-runtime-files", daemon=True).start()
+        self.after(500, self._show_runtime_files_progress, state, True)
+
+    def _show_runtime_files_progress(self, state: dict, reveal: bool = False) -> None:
+        """Show (*reveal*: from half a second on), update or remove the start-up line of ``_start_runtime_files``."""
+        if not self.winfo_exists():
+            return
+        if self._runtime_files_done.is_set():
+            self._runtime_files_label.grid_remove()
+            return
+        self._runtime_files_label.configure(
+            text=f"Setting up FlexTool's files in this folder (first start): {state['text']}…")
+        if reveal:
+            self._runtime_files_label.grid()
 
     def _check_update_async(self) -> None:
         """Probe for a newer version off the UI thread, then update the button.

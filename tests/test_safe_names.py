@@ -210,3 +210,40 @@ def test_display_names_that_cannot_be_a_file_and_a_sheet_name(name: str, reason:
 @pytest.mark.parametrize("name", ["node_balance", "a,b", "Flows (MW)", "Säätö"])
 def test_ordinary_display_names_pass(name: str) -> None:
     assert display_name_problem(name) is None
+
+
+# ── Names typed in the FlexTool window (projects, input-source files) ──────────────────────────────────────────
+
+
+@pytest.mark.parametrize(("name", "reason"), [
+    ("Beta/X", "holds '/'"), ("../x", "holds '/'"), ("a\\b", "holds '/'"),
+    (".hidden", "starts with '.'"), ("..", "is '.' or '..'"),
+    ("CON", "reserves for devices"), ("a:b", "Windows does not allow"), ("x.", "ends with a dot"),
+    (" x", "starts or ends with a space"), ("", "Enter a project name."),
+])
+def test_a_typed_name_that_cannot_be_one_folder_is_refused(name, reason):
+    from flextool.safe_names import typed_name_problem
+
+    problem = typed_name_problem(name, "project name")
+    assert problem is not None and reason in problem, problem
+
+
+@pytest.mark.parametrize("name", ["Alpha", "S2 Dry", "Säätö 2030", "a.b", "model_v2"])
+def test_a_typed_name_of_one_folder_passes(name):
+    from flextool.safe_names import typed_name_problem
+
+    assert typed_name_problem(name, "project name") is None
+
+
+def test_one_copy_of_the_windows_rules_serves_the_project_packages():
+    """``project_package.component_problem`` is ``safe_names.windows_component_problem``: a path component with a
+    Windows character, a trailing dot or a device name is refused, '..' and a slash are not its business."""
+    from flextool import project_package
+    from flextool.safe_names import windows_component_problem
+
+    assert project_package.component_problem is windows_component_problem
+    assert "Windows does not allow" in windows_component_problem("a:b")
+    assert "control character" in windows_component_problem("a\x01b")
+    assert "ends with a dot" in windows_component_problem("a. ")
+    assert "reserves for devices" in windows_component_problem("nul.txt")
+    assert windows_component_problem("input_sources") is None

@@ -9,8 +9,6 @@ from pathlib import Path
 from flextool import project_paths
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.output_actions import OutputActionManager
-from flextool.gui.result_viewer import ResultViewer
-from flextool.gui.dialogs.plot_dialog import PlotDialog
 from flextool.gui.dialogs import message_box
 from flextool.gui.error_handling import safe_callback
 from flextool.gui.platform_utils import open_file_in_default_app, open_folder
@@ -47,6 +45,8 @@ class OutputsMixin:
             )
             return
         project_path = get_projects_dir() / self.current_project
+        from flextool.gui.dialogs.plot_dialog import PlotDialog  # plot_outputs and matplotlib: when first opened
+
         PlotDialog(self, project_path, self.project_settings)
 
     def _on_view_results(self) -> None:
@@ -88,6 +88,8 @@ class OutputsMixin:
             self._result_viewer.focus_force()
             self._update_view_results_btn()
             return
+
+        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
 
         project_path = get_projects_dir() / self.current_project
         self._result_viewer = ResultViewer(
@@ -645,6 +647,8 @@ class OutputsMixin:
             self._result_viewer.focus_force()
             self._update_view_results_btn()
             return
+
+        from flextool.gui.result_viewer import ResultViewer  # matplotlib and pandas: loaded when first opened
 
         project_path = get_projects_dir() / self.current_project
         self._result_viewer = ResultViewer(

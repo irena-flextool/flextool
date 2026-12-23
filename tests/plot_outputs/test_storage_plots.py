@@ -199,7 +199,7 @@ def test_the_result_viewer_reads_its_plot_settings_through_the_w0407_check(recor
 
     from flextool.gui.result_viewer import ResultViewer
 
-    viewer = SimpleNamespace(_yaml_cache={})
+    viewer = SimpleNamespace()
     config = ResultViewer._load_plot_config_from(viewer, _user_plots_file(tmp_path), "unit_capacity_ed_p", "default")
     assert config is not None and config.plot_name == "Unit capacity"
     lines = [m for m in records() if "W-0407" in m]

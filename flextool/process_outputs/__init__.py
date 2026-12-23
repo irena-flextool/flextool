@@ -1,7 +1,6 @@
-"""Output data processing: reads solver CSV results, post-processes, and writes outputs."""
-from flextool.process_outputs.read_variables import read_variables
-from flextool.process_outputs.read_parameters import read_parameters
-from flextool.process_outputs.read_sets import read_sets
-from flextool.process_outputs.process_results import post_process_results
-from flextool.process_outputs.write_outputs import write_outputs
-__all__ = ['read_variables', 'read_parameters', 'read_sets', 'post_process_results', 'write_outputs']
+"""Output data processing: reads solver CSV results, post-processes, and writes outputs.
+
+Nothing is imported here: ``plot_outputs`` imports ``process_outputs._timeline_breaks`` while
+``process_outputs.write_outputs`` imports ``plot_outputs``, and importing one submodule must not load the whole
+writer.  Import from the submodules (``flextool.process_outputs.write_outputs.write_outputs``).
+"""

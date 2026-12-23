@@ -4,6 +4,7 @@ import os
 import subprocess
 import shutil
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from spinedb_api import import_data
 from flextool.update_flextool.db_handle import open_database_mapping
@@ -301,7 +302,22 @@ def _list_workspace(solver_config_is_own: bool, *, warn: bool = False) -> None:
     )
 
 
-def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
+def _copy_built_database(source: str, target: str, *, verbose: bool) -> None:
+    """Copy the database *source* this call has just built to the missing *target* (the same JSON makes the same
+    database): through ``<target>.tmp-<pid>`` and ``os.replace``, so a stopped copy leaves no half file."""
+    if verbose:
+        print(f"Seeding {target} (a copy of {source})")
+    tmp = f"{target}.tmp-{os.getpid()}"
+    try:
+        shutil.copyfile(source, tmp)
+        os.replace(tmp, target)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def ensure_runtime_files(verbose: bool = False, *, warn: bool = False,
+                         progress: Callable[[str], None] | None = None) -> None:
     """Idempotently materialize the per-installation runtime files that
     FlexTool needs but does not track in git.
 
@@ -322,6 +338,12 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     so that one failure (e.g. a locked DB) logs a warning and the rest
     still run — a seeding hiccup must never block GUI startup.
 
+    *progress*, when given, is called with a short description of each group before it runs (the FlexTool
+    window shows it while this runs on a worker thread after the window is shown).  The solver option files and
+    the workspace listing come first: they are what a run started from the window reads, and they take
+    milliseconds.  Two databases made from one JSON (``input_data.sqlite`` and its ``templates/`` copy, each
+    settings database and its copy) are built once and copied when both are missing.
+
     Paths are interpreted relative to the current working directory (the
     FlexTool workspace root), matching :func:`update_flextool` and the
     GUI's ``get_projects_dir`` convention.
@@ -341,6 +363,10 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     back-fill into existing DBs, or DB-version migration) — those remain
     in :func:`update_flextool`.
     """
+    def step(text: str) -> None:
+        if progress is not None:
+            progress(text)
+
     master_json = str(package_data_path("schemas/spinedb_schema.json"))
     output_settings_json = str(package_data_path("schemas/output_settings_template.json"))
     output_info_json = str(package_data_path("schemas/output_info_template.json"))
@@ -348,75 +374,30 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
 
     os.makedirs("templates", exist_ok=True)
     # Item 240 B3: before anything is seeded, whether solver_config/ is missing or holds nothing but FlexTool's
-    # own default files.  Only then is this workspace listed as set up by this computer (step 3b).
+    # own default files.  Only then is this workspace listed as set up by this computer (step 1b).
     from flextool._solver_config_source import holds_only_flextool_defaults
     solver_config_is_own = holds_only_flextool_defaults(Path("solver_config"))
     os.makedirs("solver_config", exist_ok=True)
 
-    # 1. Root input/settings DBs + their templates/ copies, from the
-    #    bundled package JSON.  Created once; user edits then survive.
-    #    templates/input_data_template.sqlite is FlexTool's own (users do not
-    #    edit it): one left by an earlier FlexTool is rebuilt like the
-    #    canonical databases, so the empty Excel template made from it in
-    #    step 2 follows.  The settings templates carry no data version.
-    try:
-        for sqlite_rel, json_src in (
-            ("input_data.sqlite", master_json),
-            ("templates/input_data_template.sqlite", master_json),
-            ("output_settings.sqlite", output_settings_json),
-            ("output_info.sqlite", output_info_json),
-            ("comparison_settings.sqlite", comparison_settings_json),
-            ("templates/output_settings.sqlite", output_settings_json),
-            ("templates/output_info.sqlite", output_info_json),
-            ("templates/comparison_settings.sqlite", comparison_settings_json),
-        ):
-            if not os.path.exists(sqlite_rel):
-                if verbose:
-                    print(f"Seeding {sqlite_rel}")
-                initialize_database(json_src, sqlite_rel, verbose=verbose)
-        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute(),
-                                             verbose=verbose)
-    except Exception as exc:
-        logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
-
-    # 2. Canonical example DBs, the XLSX templates derived from them (also
-    #    rebuilt when older than their SQLite), and the user-facing
-    #    example_input.xlsx (create-if-missing).
-    try:
-        canonical_databases.materialize(overwrite=False, verbose=verbose)
-        from flextool.export_to_tabular import export_to_excel
-        for sqlite_rel, xlsx_rel in (
-            ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
-            ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
-        ):
-            # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
-            # and its workbook must follow (the binaries are generated, never edited by users).
-            if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
-                                               or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel)):
-                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel, verbose=verbose)
-        if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
-            shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
-    except Exception as exc:
-        logging.warning("ensure_runtime_files: example/template seeding failed: %s", exc)
-
-    # 3. Live solver options — HiGHS + the four commercial solvers — each
+    # 1. Live solver options — HiGHS + the four commercial solvers — each
     #    seeded from its bundled <solver>.opt.template if missing, and an
     #    unedited copy of an earlier template replaced by the current one.
     #    The runtime files are gitignored and user-editable (delete one to
     #    reset it to the bundled default).
+    step("solver option files")
     try:
         _refresh_solver_config(Path("solver_config"), verbose=verbose, warn=warn)
     except Exception as exc:
         logging.warning("ensure_runtime_files: solver_config seeding failed: %s", exc)
 
-    # 3b. Item 240 B3: list this workspace as one this computer set up (in the user config folder, outside the
+    # 1b. Item 240 B3: list this workspace as one this computer set up (in the user config folder, outside the
     #     workspace), so the option files of its solver_config/ are trusted when a run finds them on its own.
     try:
         _list_workspace(solver_config_is_own, warn=warn)
     except Exception as exc:
         logging.warning("ensure_runtime_files: listing the workspace failed: %s", exc)
 
-    # 4. templates/project_folder.txt — a commented guide; its CONTENTS are
+    # 2. templates/project_folder.txt — a commented guide; its CONTENTS are
     #    load-bearing for Spine Toolbox (the run Tool reads the first
     #    non-comment line as the output project folder).  Gitignored.
     try:
@@ -426,7 +407,60 @@ def ensure_runtime_files(verbose: bool = False, *, warn: bool = False) -> None:
     except Exception as exc:
         logging.warning("ensure_runtime_files: project_folder.txt seeding failed: %s", exc)
 
+    # 3. Root input/settings DBs + their templates/ copies, from the
+    #    bundled package JSON.  Created once; user edits then survive.
+    #    templates/input_data_template.sqlite is FlexTool's own (users do not
+    #    edit it): one left by an earlier FlexTool is rebuilt like the
+    #    canonical databases, so the empty Excel template made from it in
+    #    step 4 follows.  The settings templates carry no data version.
+    step("input and settings databases")
+    try:
+        for json_src, targets in (
+            (master_json, ("input_data.sqlite", "templates/input_data_template.sqlite")),
+            (output_settings_json, ("output_settings.sqlite", "templates/output_settings.sqlite")),
+            (output_info_json, ("output_info.sqlite", "templates/output_info.sqlite")),
+            (comparison_settings_json, ("comparison_settings.sqlite", "templates/comparison_settings.sqlite")),
+        ):
+            missing = [rel for rel in targets if not os.path.exists(rel)]
+            if not missing:
+                continue
+            # Only a database built here is copied: an existing one may hold the user's edits.
+            if verbose:
+                print(f"Seeding {missing[0]}")
+            initialize_database(json_src, missing[0], verbose=verbose)
+            for rel in missing[1:]:
+                _copy_built_database(missing[0], rel, verbose=verbose)
+        canonical_databases.rebuild_if_stale(Path(master_json), Path("templates/input_data_template.sqlite").absolute(),
+                                             verbose=verbose)
+    except Exception as exc:
+        logging.warning("ensure_runtime_files: input/settings DB seeding failed: %s", exc)
+
+    # 4. Canonical example DBs, the XLSX templates derived from them (also
+    #    rebuilt when older than their SQLite), and the user-facing
+    #    example_input.xlsx (create-if-missing).
+    step("example databases and Excel templates")
+    try:
+        canonical_databases.materialize(overwrite=False, verbose=verbose)
+        templates = (
+            ("templates/examples.sqlite", "templates/example_input_template.xlsx"),
+            ("templates/input_data_template.sqlite", "templates/empty_input_template.xlsx"),
+        )
+        # Also when the sqlite is newer: materialize rebuilds a template sqlite left by an earlier FlexTool,
+        # and its workbook must follow (the binaries are generated, never edited by users).
+        stale = [(sqlite_rel, xlsx_rel) for sqlite_rel, xlsx_rel in templates
+                 if os.path.exists(sqlite_rel) and (not os.path.exists(xlsx_rel)
+                                                    or os.path.getmtime(xlsx_rel) < os.path.getmtime(sqlite_rel))]
+        if stale:
+            from flextool.export_to_tabular import export_to_excel  # 0.1 s to import: only when a workbook is due
+            for sqlite_rel, xlsx_rel in stale:
+                export_to_excel(sqlite_url_string(sqlite_rel), xlsx_rel, verbose=verbose)
+        if not os.path.exists("example_input.xlsx") and os.path.exists("templates/example_input_template.xlsx"):
+            shutil.copy("templates/example_input_template.xlsx", "example_input.xlsx")
+    except Exception as exc:
+        logging.warning("ensure_runtime_files: example/template seeding failed: %s", exc)
+
     # 5. results.sqlite (and its template), both create-if-missing.
+    step("results database")
     try:
         result_template_path = str(package_data_path("schemas/spinedb_results_schema.json"))
         if not os.path.exists("templates/results_template.sqlite"):

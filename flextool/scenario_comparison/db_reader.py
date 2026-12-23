@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pandas as pd
 from flextool import project_paths
+from flextool._yaml_file import load_yaml_file
 from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.update_flextool.db_handle import open_database_mapping
 
@@ -451,7 +452,6 @@ def combine_scenario_parquets(
     # one inside, this item around them) and fails the call after everything else is written.
     viewer_failures = ViewerFailures("Scenario comparison")
     with viewer_failures.item("the plot plans"):
-        import yaml
         from flextool.plot_outputs.orchestrator import compute_all_plot_plans
         from flextool.plot_outputs.color_template import resolve_plot_settings_path
         from flextool.plot_outputs.config import flatten_new_format
@@ -462,8 +462,7 @@ def combine_scenario_parquets(
 
         config_path = get_projects_dir().parent / "templates" / "default_plots.yaml"
         if config_path.is_file():
-            with open(config_path, "r", encoding="utf-8") as f:
-                settings = yaml.safe_load(f)
+            settings = load_yaml_file(config_path)
             plot_settings = _derive_comparison_settings(
                 flatten_new_format(settings.get("plots", {}))
             )

@@ -10,6 +10,7 @@ import tempfile
 from collections.abc import Sequence
 from pathlib import Path
 
+from flextool._child_python import child_env
 from flextool.gui.platform_utils import spine_db_editor_argv, spine_toolbox_available
 
 logger = logging.getLogger(__name__)
@@ -84,8 +85,10 @@ class DbEditorManager:
 
         try:
             if log_handle is not None:
+                # The editor writes its launch output as UTF-8, as read_launch_output reads it (a name outside
+                # the Windows code page reads the same).
                 proc = subprocess.Popen(
-                    argv, stdout=log_handle, stderr=subprocess.STDOUT
+                    argv, stdout=log_handle, stderr=subprocess.STDOUT, env=child_env(PYTHONIOENCODING="utf-8"),
                 )
             else:
                 proc = subprocess.Popen(argv)
@@ -120,7 +123,7 @@ class DbEditorManager:
         text = ""
         try:
             if log_path.exists():
-                text = log_path.read_text(errors="replace")
+                text = log_path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             logger.debug("Could not read db-editor launch log", exc_info=True)
         finally:

@@ -7,10 +7,11 @@ from __future__ import annotations
 
 import time
 import tkinter as tk
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from flextool import project_paths
-from flextool.gui.network_graph import build_network_figure
+from flextool.gui.network_graph import NetworkGraphUnavailable, build_network_figure
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.gui.settings_io import save_project_settings
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
@@ -686,13 +687,10 @@ class RenderMixin:
             )
             return
 
-        db_url = sqlite_url_string(db_path)
-        fig = build_network_figure(db_url)
-        if fig is None:
-            self._plot_canvas.show_message(
-                "No latitude/longitude data found for nodes in this database.\n"
-                "Geographic coordinates (lat, lon) must be defined as node parameters."
-            )
+        try:
+            fig = build_network_figure(sqlite_url_string(db_path), Path(db_path).name)
+        except NetworkGraphUnavailable as why:
+            self._plot_canvas.show_message(str(why))
             return
 
         self._plot_canvas.display_figure(fig)

@@ -16,7 +16,9 @@ from flextool._resources import package_data_path
 from flextool.gui.dialogs import message_box
 from flextool.gui.dialogs._modal_base import ModalGrab
 from flextool.gui.dialogs.file_picker import FilePickerDialog
+from flextool.gui.input_sources import SUPPORTED_EXTENSIONS
 from flextool.gui.project_utils import get_projects_dir
+from flextool.safe_names import typed_name_problem
 from flextool.sqlite_url import sqlite_url_string
 
 logger = logging.getLogger(__name__)
@@ -95,12 +97,40 @@ def _listed_or_tell(parent: tk.Misc, filename: str) -> bool:
     return False
 
 
+def _supported_or_tell(parent: tk.Misc, path: Path) -> bool:
+    """True when *path* has an input-source extension the project lists (``input_sources.SUPPORTED_EXTENSIONS``);
+    otherwise say which ones and return False (a ``.xlsm`` that is not a FlexTool 2.x file, say, which would
+    otherwise sit in the project unlisted)."""
+    if path.suffix.lower() in SUPPORTED_EXTENSIONS:
+        return True
+    message_box.tell(
+        parent, "FlexTool does not read this file",
+        f"'{path.name}' is not a FlexTool input source: FlexTool reads .xlsx, .ods and .sqlite files.",
+        "Save it as a .xlsx workbook and add that.",
+        kind="warning", docs=_DOCS_SOURCES,
+    )
+    return False
+
+
+def _typed_name_or_tell(parent: tk.Misc, filename: str) -> bool:
+    """True when *filename*, typed for a file in the project's input sources, can be one file name there
+    (``safe_names.typed_name_problem``: no folder part, ``..``, leading ``.``, nor what Windows refuses);
+    otherwise say why and return False."""
+    reason = typed_name_problem(filename, "file name")
+    if reason is None:
+        return True
+    message_box.tell(parent, "Choose another file name", reason, kind="warning")
+    return False
+
+
 def _check_new_name(parent: tk.Misc, name: str, dest: Path) -> bool:
-    """#72 / #73: True when *name* is given, would be listed and *dest* is free."""
+    """#72 / #73: True when *name* is given, is a file name (:func:`_typed_name_or_tell`), would be listed and
+    *dest* is free."""
     if not name:
         message_box.tell(parent, "Type a file name", "Type a name for the new file, then try again.", kind="warning")
         return False
-    if not _listed_or_tell(parent, dest.name):
+    # The typed name with the extension (``dest.name`` of ``input_sources/../x.sqlite`` would be ``x.sqlite``).
+    if not _typed_name_or_tell(parent, name + dest.suffix) or not _listed_or_tell(parent, dest.name):
         return False
     if dest.exists():
         message_box.tell(
@@ -421,8 +451,8 @@ class AddDialog(tk.Toplevel):
             title="Select input source files",
             initialdir=str(initial_dir),
             filetypes=[
-                ("FlexTool inputs", "*.xlsx *.xlsm *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.xlsm *.ods"),
+                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
+                ("Excel files", "*.xlsx *.ods"),
                 ("SQLite databases", "*.sqlite"),
                 ("All files", "*"),
             ],
@@ -491,11 +521,16 @@ class AddDialog(tk.Toplevel):
                     if migration_choice == "cancel":
                         continue
 
+            if not _supported_or_tell(self, fp):
+                continue
+
             # A typed name keeps the file's own extension; a typed copy of that extension is not doubled.
             name = fp.name
             if copy_name:
                 stem = copy_name[: -len(fp.suffix)] if copy_name.lower().endswith(fp.suffix.lower()) else copy_name
                 name = stem + fp.suffix
+                if not _typed_name_or_tell(self, name):
+                    continue
             if not _listed_or_tell(self, name):
                 continue
             dest = self._input_dir / name
@@ -578,8 +613,8 @@ class AddDialog(tk.Toplevel):
             title="Select external input source files",
             initialdir=str(initial_dir),
             filetypes=[
-                ("FlexTool inputs", "*.xlsx *.xlsm *.ods *.sqlite"),
-                ("Excel files", "*.xlsx *.xlsm *.ods"),
+                ("FlexTool inputs", "*.xlsx *.ods *.sqlite"),
+                ("Excel files", "*.xlsx *.ods"),
                 ("SQLite databases", "*.sqlite"),
                 ("All files", "*"),
             ],
@@ -629,6 +664,9 @@ class AddDialog(tk.Toplevel):
                     buttons=(("Add anyway", "add"), ("Cancel", None)), kind="danger", docs=_DOCS_EXCEL,
                 ) != "add":
                     continue
+
+            if not _supported_or_tell(self, fp):
+                continue
 
             try:
                 name, _rel = self._input_source_mgr.add_external_ref(fp)

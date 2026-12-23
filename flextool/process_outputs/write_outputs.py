@@ -8,9 +8,9 @@ import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend; must precede any pyplot import
 import pandas as pd
 import polars as pl
-import yaml
 from flextool import project_paths
 from flextool import run_record
+from flextool._yaml_file import load_yaml_file
 from flextool.console_markers import SOLVE_SUMMARY_END as SOLVE_SUMMARY_END, SOLVE_SUMMARY_START as SOLVE_SUMMARY_START
 
 from flextool.lean_parquet import read_lean_parquet, read_lean_parquet_solve_labels, write_lean_parquet
@@ -722,8 +722,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         }
     else:
         # Load output configuration from YAML
-        with open(output_config_path, 'r', encoding='utf-8') as f:
-            settings = yaml.safe_load(f)
+        settings = load_yaml_file(output_config_path)
     # The display names become CSV file names and Excel sheet names: refuse one that cannot before anything is written.
     if 'csv' in write_methods or 'excel' in write_methods:
         check_rename_names(settings.get('rename'), None if single_result else output_config_path)

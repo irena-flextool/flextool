@@ -14,6 +14,7 @@ from flextool.gui.project_utils import (
     get_projects_dir,
     list_projects,
     notify_assistant_project_deleted,
+    project_name_problem,
     rename_project,
 )
 
@@ -217,10 +218,9 @@ class ProjectDialog(tk.Toplevel):
         if not name:
             message_box.tell(self, "Type a project name", "Type a name, then press Create.", kind="warning")
             return
-        # Disallow names with path separators or other problematic chars
-        if "/" in name or "\\" in name:
-            message_box.tell(self, "Remove / and \\ from the name", "A project name cannot contain '/' or '\\'.",
-                             kind="warning")
+        reason = project_name_problem(name)
+        if reason is not None:
+            message_box.tell(self, "Choose another project name", reason, kind="warning")
             return
         # Check for duplicate before creating
         if (get_projects_dir() / name).exists():
@@ -382,6 +382,10 @@ class ProjectDialog(tk.Toplevel):
         self._rename_entry = None
 
         if not new_name or new_name == old_name:
+            return
+        reason = project_name_problem(new_name)
+        if reason is not None:
+            message_box.tell(self, "Choose another project name", reason, kind="warning")
             return
         if not self._project_change_allowed(old_name):
             return

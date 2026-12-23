@@ -42,7 +42,7 @@ Each project lives in `projects/<name>/` and owns its own input sources, executi
 - **UI font size** — radio choices (8, 9, 10, 11, 12, 14 pt; default 9 pt) plus **Custom…** to enter any integer between 6 and 32. The chosen size is applied live to every named Tk font (body / menu / heading / tooltip / fixed) and persisted to `projects/projects.yaml`. See [Display and fonts](#display-and-fonts).
 - **Reset window layout** — clears saved window sizes and sash positions for the result viewer and execution window. Any open viewer or execution window is closed; their defaults apply the next time they open.
 
-The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window. The most recently used project is reopened on the next launch.
+The drop-down lists as many projects as fit on the monitor (at least ten; more scroll). F2 or double-click on the drop-down renames the current project. A project name is one folder name that works on every system: no `/` or `\`, no leading `.`, none of `< > : " | ? *`, no Windows device name (`CON`, `NUL`, ...) and no trailing dot or space; the same holds for the name of a new input source file. The open project cannot be renamed or deleted while its jobs run or wait in the Execution window. The most recently used project is reopened on the next launch.
 
 ## Messages
 
@@ -195,7 +195,7 @@ The narrow column to the left of the Outputs table holds five user-tunable contr
 
 - **Save memory** — checkbox that passes `--save-memory` to scenario runs. After the LP is built, polar-high's polars / numpy LP source is dropped, the LP is written to a temp MPS file, and HiGHS solves it in a separate subprocess (via `cmd_solve_mps`) so the solver's working set lives outside the FlexTool address space. Trades ~+90 s I/O per sub-solve for ~5–10 GB lower peak RSS. Also disables warm-LP reuse across cascade iterations (every sub-solve cold-rebuilds).
 - **Debug** — checkbox that passes `--debug --csv-dump` to scenario runs. `--debug` turns on verbose engine logging; `--csv-dump` writes the cascade's processed inputs to disk after the last sub-solve for inspection.
-- **OS theme / Dark / Light** — theme radio buttons. Takes effect on the next launch and is persisted to `projects/projects.yaml`.
+- **OS theme / Dark / Light** — theme radio buttons. **OS theme** follows the desktop's light or dark setting (Windows, macOS, GNOME; dark when it cannot be read). Takes effect on the next launch and is persisted to `projects/projects.yaml`.
 - **Png settings** — opens the plot configuration dialog (see [Png settings](#png-settings)).
 - **Execution jobs** — opens the [Execution jobs](#execution-jobs) window.
 - **Results viewer** — opens the [Result viewer](#result-viewer). When the viewer is already open the button relabels to **Update view scenarios**.
@@ -206,7 +206,7 @@ The **Png settings** dialog has separate sections for **scenario** and **scenari
 
 - **Start timestep** — first timestep to include in the plot range.
 - **Duration** — number of timesteps to plot (0 = until the end of the data).
-- **Plot config file** — YAML config defining what plots to render and how. The shipped default is the bundled `flextool/schemas/default_plots.yaml`.
+- **Plot config file** — YAML config defining what plots to render and how. The shipped default is the bundled `flextool/schemas/default_plots.yaml`. A file of your own is stored relative to the folder FlexTool was started in, and the runs and the Result viewer read it from there; if it is missing, a run stops with an error naming it and the viewer shows the bundled plots (with a warning in the log).
 - **Active configs** — checkbox list of named configurations from the chosen file. Only checked configs are rendered.
 - **Dispatch plots** *(comparison section only)* — toggle whether dispatch time-series plots are included in comparisons. In a multi-period scenario the periods follow one another along the time axis (the period names below the time steps), with a gap where a period does not continue the previous one; *Start timestep* and *Duration* count the time steps across the periods, so the default window shows only the start of the first period of a long run. The companion **Edit dispatch plots…** button opens a YAML editor for the dispatch config. With dispatch plots on, the comparison also draws the ramp envelope and ramp frequency plots of the same node groups (and, with **Debug**, nodes); see [Ramp envelope](results.md#ramp-envelope).
 - **Just one file per plot** — render only the first file of a plot that is split into several files (a quick overview).
@@ -276,7 +276,7 @@ The **Result viewer** is its own window. It reads scenarios directly from parque
 | Alt-↑ / Alt-↓ | Reorder comparison rows |
 | Tab | Cycle focus between the three panes |
 
-The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view.
+The **Single**, **Comparison**, **Dispatch** and **Network** buttons next to the file arrows choose the view. **Network** draws the nodes of the scenario's input database at their location, which it reads from node parameters `latitude` and `longitude` (or `lat` and `lon`); FlexTool's input data does not define them, so without them the view says which nodes have no location. It needs the Python package `networkx` (the `viewer` extra).
 
 The Plots list shows the plot groups and their plots by name. Their order comes from the `group` and `order` numbers of the plot settings (`default_plots.yaml`, or your own), except that the **Storages** group (10) comes after **Nodes** (7); the numbers are not shown, but they still identify the plot the viewer remembers between sessions. Its rows are 0.8 × the height of the other lists' rows, so more plots fit on screen.
 

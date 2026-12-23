@@ -964,8 +964,10 @@ class InputSourceManager:
         - Windows/macOS: check for ``~$filename`` lock file in same directory.
         - Linux: check for ``.~lock.filename#`` (LibreOffice lock file).
         - Linux fallback: if the file was opened via the Edit button,
-          compare ``st_mtime`` against the stored value. If mtime
-          changed, the file is still being edited.
+          compare ``st_mtime`` against the value seen at the previous check.
+          A file saved since then is taken as still being edited, once: the
+          new mtime is stored, so the next check (no save in between) finds
+          it settled and its scenarios are read again.
 
         For .sqlite files:
         - Check for ``<filepath>-journal`` or ``<filepath>-wal`` files.
@@ -996,7 +998,8 @@ class InputSourceManager:
                 except OSError:
                     return False
                 if current_mtime != last_mtime:
-                    # mtime changed -- file was modified externally
+                    # Saved since the last check: editing now, settled when the next check sees the same mtime.
+                    self._last_known_mtimes[filepath] = current_mtime
                     return True
 
             return False
