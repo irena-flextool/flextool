@@ -26,14 +26,6 @@ from flextool.gui.main_window._helpers import (
 class OutputsMixin:
     """The main window's outputs and result viewer."""
 
-    def _update_output_frame_style(self) -> None:
-        """No-op: the legacy tint of the Output actions LabelFrame is
-        gone since the File outputs box uses ttk.LabelFrame and inherits
-        the theme. Per-row ✓/✗ status icons make the "ready to act"
-        affordance visible without an extra colour cue.
-        """
-        return
-
     # ── Execution menu handler ───────────────────────────────────
 
     def _on_plot_menu(self) -> None:
@@ -190,7 +182,6 @@ class OutputsMixin:
         """Update the output status labels based on checked executed scenarios."""
         if not self.exec_scenario_mgr:
             self._reset_output_status()
-            self._update_output_frame_style()
             return
 
         # Gather checked (source_number, scenario_name) pairs from the executed tree
@@ -198,7 +189,6 @@ class OutputsMixin:
 
         if not checked_ids:
             self._reset_output_status()
-            self._update_output_frame_style()
             self._update_view_results_btn()
             return
 
@@ -242,25 +232,24 @@ class OutputsMixin:
         # button itself is clickable to (re-)generate.
         for key, has_output in status_map.items():
             if has_output:
-                self._output_spinners[key].configure(text=_GEN_EXISTS)
+                self.output_status_labels[key].configure(text=_GEN_EXISTS)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.TButton")
             elif key in self._output_action_failed:
-                self._output_spinners[key].configure(text=_GEN_FAILED)
+                self.output_status_labels[key].configure(text=_GEN_FAILED)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.Grey.TButton")
             else:
-                self._output_spinners[key].configure(text=_GEN_PENDING)
+                self.output_status_labels[key].configure(text=_GEN_PENDING)
                 if key in self.output_action_btns:
                     self.output_action_btns[key].configure(style="Output.Grey.TButton")
 
-        self._update_output_frame_style()
         self._update_view_results_btn()
 
     def _reset_output_status(self) -> None:
         """Reset all output status indicators to the default blank state."""
         for key in self._output_display_names:
-            self._output_spinners[key].configure(text=_GEN_PENDING)
+            self.output_status_labels[key].configure(text=_GEN_PENDING)
             if key in self.output_action_btns:
                 self.output_action_btns[key].configure(style="Output.Grey.TButton")
 
@@ -379,7 +368,7 @@ class OutputsMixin:
 
     def _start_spinner(self, key: str) -> None:
         """Start an animated hourglass spinner next to the output action button."""
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is None:
             return
         self._animate_spinner(key, 0)
@@ -392,13 +381,13 @@ class OutputsMixin:
                 self.after_cancel(timer_id)
             except Exception:
                 pass
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is not None:
             label.configure(text=_GEN_PENDING)
 
     def _animate_spinner(self, key: str, frame_idx: int) -> None:
         """Update the spinner label to the next animation frame."""
-        label = self._output_spinners.get(key)
+        label = self.output_status_labels.get(key)
         if label is None or not self.winfo_exists():
             return
         char = _SPINNER_FRAMES[frame_idx % len(_SPINNER_FRAMES)]
@@ -439,11 +428,11 @@ class OutputsMixin:
         self._stop_spinner(action_name)
         if not success:
             self._output_action_failed.add(action_name)
-        if action_name in self._output_spinners:
+        if action_name in self.output_status_labels:
             if success:
-                self._output_spinners[action_name].configure(text=_GEN_EXISTS)
+                self.output_status_labels[action_name].configure(text=_GEN_EXISTS)
             else:
-                self._output_spinners[action_name].configure(text=_GEN_FAILED)
+                self.output_status_labels[action_name].configure(text=_GEN_FAILED)
         if action_name in self.output_status_labels:
             self.output_status_labels[action_name].configure(state="normal")
         self._update_output_status()

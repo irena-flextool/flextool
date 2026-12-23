@@ -215,7 +215,6 @@ class ExecutionMixin:
         if not new_scenarios:
             return
 
-        self._pending_execution_scenarios = new_scenarios
         names = [s.name for s in new_scenarios]
         logger.info("Scenarios queued for execution: %s", names)
 

@@ -229,7 +229,6 @@ class MainWindow(
         self._result_viewer: ResultViewer | None = None
         self.output_action_mgr: OutputActionManager | None = None
         self._output_action_failed: set[str] = set()
-        self._pending_execution_scenarios: list[ScenarioInfo] = []
         self._lock_check_timer_id: str | None = None
         self.db_editor_mgr = DbEditorManager()
         # The AI assistant: side-menu entry, chat window and runtime context file (flextool/gui/assistant/entry.py).
@@ -542,10 +541,6 @@ class MainWindow(
 
         self.output_status_labels: dict[str, ttk.Button] = {}
         self.output_action_btns: dict[str, ttk.Button] = {}
-        # _output_spinners is kept as an alias to output_status_labels
-        # so the existing spinner animation code keeps working without
-        # changes \u2014 the status cell now plays both roles.
-        self._output_spinners: dict[str, ttk.Button | tk.Label] = {}
         self._spinner_timer_ids: dict[str, str] = {}
 
         # Display names used by status updaters; kept in sync with the
@@ -632,7 +627,6 @@ class MainWindow(
             )
             status_btn.grid(row=row_i, column=2, padx=(0, 8), pady=0)
             self.output_status_labels[key] = status_btn
-            self._output_spinners[key] = status_btn  # alias
 
             action_btn = ttk.Button(
                 self.output_frame, text=show_label, width=5,
@@ -727,7 +721,6 @@ class MainWindow(
             )
             rb.pack(side="left", padx=(0, 4))
             debug_radios.append(rb)
-        self.debug_cb = debug_frame  # retained name for external refs
         _attach_tip(debug_frame, (
             "Diagnostic verbosity for scenario execution.\n"
             "\n"

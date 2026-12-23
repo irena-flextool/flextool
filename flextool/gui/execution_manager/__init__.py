@@ -150,9 +150,6 @@ class ExecutionManager(_JobCommands):
         proj = getattr(self.settings, "execution_limits", None)
         return proj if proj is not None else ExecutionLimits()
 
-    def set_global_settings(self, gs: GlobalSettings) -> None:
-        self._global_settings = gs
-
     @property
     def memory_guard_enabled(self) -> bool:
         """Whether the watchdog may kill jobs under memory pressure.
@@ -1226,20 +1223,6 @@ class ExecutionManager(_JobCommands):
             "memory_limited": memory_limited,
             "memory_guard": memory_guard,
         }
-
-    def has_pending_or_running_scenarios(self) -> bool:
-        """Check if there are pending or running scenario jobs specifically."""
-        with self._lock:
-            return any(
-                j.status in (JobStatus.PENDING, JobStatus.RUNNING)
-                for j in self._jobs
-                if j.job_type == JobType.SCENARIO
-            )
-
-    def set_comparison_scenarios(self, scenario_names: list[str]) -> None:
-        """Set the list of executed scenarios to include in comparison."""
-        with self._lock:
-            self._comparison_scenarios = list(scenario_names)
 
     # ------------------------------------------------------------------
     # Internal helpers

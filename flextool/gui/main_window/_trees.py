@@ -12,7 +12,7 @@ from datetime import datetime
 from flextool.gui.data_models import TIMESTAMP_FORMAT
 from flextool.gui.project_utils import get_projects_dir
 from flextool.gui.settings_io import save_project_settings
-from flextool.gui.main_window._helpers import CHECK_OFF, CHECK_ON
+from flextool.gui.main_window._helpers import CHECK_ON
 
 
 #: Widget classes that type the keys they get (an editable combobox is a TCombobox that is not read-only).
@@ -56,12 +56,6 @@ class TreesMixin:
 
     # ── Treeview checkbox toggle handlers ────────────────────────────
     # These detect a click on the "check" column and toggle the character.
-
-    def _toggle_check(self, tree: ttk.Treeview, item: str, col: str) -> None:
-        """Toggle a checkbox character in *tree* for *item* in *col*."""
-        current = tree.set(item, col)
-        new_value = CHECK_OFF if current == CHECK_ON else CHECK_ON
-        tree.set(item, col, new_value)
 
     # ── Column sort handlers ──────────────────────────────────────
 

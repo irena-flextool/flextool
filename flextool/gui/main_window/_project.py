@@ -713,39 +713,3 @@ class ProjectMixin:
 
     # ── Button enable/disable during operations ───────────────────────
 
-    def _set_buttons_enabled(self, enabled: bool) -> None:
-        """Enable or disable major action buttons.
-
-        This is a safeguard against clicking buttons while the GUI is
-        processing an operation.
-        """
-        state = "normal" if enabled else "disabled"
-        buttons = [
-            self.add_source_btn,
-            self.edit_source_btn,
-            self.convert_source_btn,
-            self.delete_source_btn,
-            self.refresh_btn,
-            self.add_to_execution_btn,
-            self.calibrate_btn,
-            self.delete_results_btn,
-            self.plot_menu_btn,
-            self.execution_menu_btn,
-            self.view_results_btn,
-        ]
-        for btn in buttons:
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass
-        # Output status buttons
-        for btn in self.output_status_labels.values():
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass
-        for btn in self.output_action_btns.values():
-            try:
-                btn.configure(state=state)
-            except Exception:
-                pass

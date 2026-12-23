@@ -16,7 +16,7 @@ from flextool.gui.execution_manager._commands import active_plot_configs, compar
 from flextool.gui.platform_utils import open_file_in_default_app
 from flextool.gui.project_utils import get_projects_dir
 from flextool.scenario_key import resolve_subdir_for_read
-from flextool.gui.scenario_lists import folder_results_usable, recorded_comparison_workbook, scenario_workbooks
+from flextool.gui.scenario_lists import folder_results_usable, recorded_comparison_workbook
 from flextool.safe_names import output_name_problem
 
 if TYPE_CHECKING:
@@ -52,11 +52,6 @@ class OutputActionManager:
     # ------------------------------------------------------------------
     # Public query
     # ------------------------------------------------------------------
-
-    def is_running(self, action_name: str) -> bool:
-        """Return *True* if the given action is currently running."""
-        with self._lock:
-            return action_name in self._running_actions
 
     # ------------------------------------------------------------------
     # Scenario-level actions
@@ -151,13 +146,6 @@ class OutputActionManager:
             return None
         pngs = sorted(directory.rglob("*.png"))
         return pngs[0] if pngs else None
-
-    def find_scenario_excel(self, source_number: int, scenario_name: str) -> Path | None:
-        """The workbook of the scenario's result folder (:func:`scenario_workbooks`), or None."""
-        owners = self.settings.bare_output_owners
-        subdir = resolve_subdir_for_read(owners, source_number, scenario_name)
-        found = scenario_workbooks(self.project_path, subdir, scenario_name, owners)
-        return found[0] if found else None
 
     def find_comparison_excel(self) -> Path | None:
         """The workbook the last comparison Excel wrote (``comp_excel_workbook`` of the settings), or None.  Not any
