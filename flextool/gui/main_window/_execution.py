@@ -320,14 +320,11 @@ class ExecutionMixin:
             settings=self.project_settings,
             on_status_change=self._on_job_status_change,
             on_all_finished=self._on_all_jobs_finished,
-            global_settings=self.global_settings,
             # The GUI finished a job's run record after the job's status notify (a kill, a failure): show it.
             on_run_record_closed=lambda job: self.post_to_main(self._refresh_executed_scenarios),
             on_comparison_done=lambda *done: self.post_to_main(self._record_auto_comparison, *done),
         )
-        # ExecutionManager seeds max_workers from ProjectSettings (with
-        # the legacy GlobalSettings.max_workers as fallback) in its
-        # constructor, so no extra apply step is needed here.
+        # ExecutionManager seeds max_workers from ProjectSettings in its constructor.
 
     @safe_callback
     def _open_calibrate_dialog(self) -> None:

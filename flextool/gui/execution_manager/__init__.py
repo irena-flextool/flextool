@@ -20,7 +20,7 @@ from flextool._safe_text import printable
 from flextool.safe_names import describe_name, output_name_problem, require_strictly_inside
 from flextool._process_tree import kill_process_tree
 from flextool.gui.cli_format import format_cmd_for_log, terminal_command
-from flextool.gui.data_models import TIMESTAMP_FORMAT, GlobalSettings, ProjectSettings, ScenarioInfo
+from flextool.gui.data_models import TIMESTAMP_FORMAT, ProjectSettings, ScenarioInfo
 from flextool.scenario_key import format_subdir
 from flextool.run_record import (
     RUN_LOG_OWNER_ENV,
@@ -73,7 +73,6 @@ class ExecutionManager(_JobCommands):
         settings: ProjectSettings,
         on_status_change: Callable[[ExecutionJob], None] | None = None,
         on_all_finished: Callable[[], None] | None = None,
-        global_settings: GlobalSettings | None = None,
         on_run_record_closed: Callable[[ExecutionJob], None] | None = None,
         on_comparison_done: Callable[[Path, list[str], bool, str | None], None] | None = None,
     ):
@@ -86,7 +85,6 @@ class ExecutionManager(_JobCommands):
                 safely update tkinter.
             on_all_finished: Callback when all jobs are done (for post-execution
                 hooks like comparison).
-            global_settings: Optional global settings (for execution limits).
             on_run_record_closed: Callback, from the job's worker thread, after
                 the GUI has finished a scenario job's run record (a kill, a
                 failure, a run that ended before its record started).  The
@@ -101,14 +99,7 @@ class ExecutionManager(_JobCommands):
         self._lock = threading.Lock()
         self._jobs: list[ExecutionJob] = []
         self._next_id = 0
-        # Seed max_workers: prefer the per-project value, fall back to the
-        # legacy global preference, finally to the dataclass default of 1.
-        if settings.max_workers > 0:
-            self._max_workers = max(1, settings.max_workers)
-        elif global_settings is not None and global_settings.max_workers > 0:
-            self._max_workers = max(1, global_settings.max_workers)
-        else:
-            self._max_workers = 1
+        self._max_workers = max(1, settings.max_workers)
         self._running_count = 0
         # The output folders of scenario jobs from their pick until their worker has finished the run record
         # (also of a job ``remove_jobs_for_source`` took off the list while its worker still runs).
@@ -128,7 +119,6 @@ class ExecutionManager(_JobCommands):
         self._memory_guard_enabled: bool = True
         self.project_path = project_path
         self.settings = settings
-        self._global_settings = global_settings
         self._on_status_change = on_status_change
         self._on_all_finished = on_all_finished
         self._on_run_record_closed = on_run_record_closed

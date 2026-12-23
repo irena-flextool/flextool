@@ -469,17 +469,6 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
     if theme not in ("dark", "light", "os"):
         theme = "dark"
 
-    limits_data = data.get("execution_limits")
-    if isinstance(limits_data, dict):
-        execution_limits = ExecutionLimits(
-            max_cores_per_job=limits_data.get("max_cores_per_job", 1),
-            memory_cap_per_job_gb=limits_data.get("memory_cap_per_job_gb", 0.0),
-            system_reserve_gb=limits_data.get("system_reserve_gb", 4.0),
-            swap_allowance_gb=limits_data.get("swap_allowance_gb", 0.0),
-        )
-    else:
-        execution_limits = ExecutionLimits()
-
     return GlobalSettings(
         recent_project=data.get("recent_project"),
         theme=theme,
@@ -487,8 +476,6 @@ def load_global_settings(projects_dir: Path) -> GlobalSettings:
         exec_jobs_layout_cw=data.get("exec_jobs_layout_cw", 0),
         exec_jobs_geometry=_as_geometry_map(data.get("exec_jobs_geometry")),
         main_window_geometry=_as_geometry_map(data.get("main_window_geometry")),
-        max_workers=data.get("max_workers", 0),
-        execution_limits=execution_limits,
         font_size_pt=data.get("font_size_pt", DEFAULT_FONT_SIZE_PT),
         code_font_size_pt=data.get("code_font_size_pt", 0),
         check_updates_on_startup=data.get("check_updates_on_startup", True),

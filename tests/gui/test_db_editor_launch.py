@@ -138,16 +138,3 @@ def test_manager_warns_when_toolbox_not_importable(
     assert popen_calls == []
     assert "spinetoolbox" in caplog.text and sys.executable in caplog.text
     assert not mgr.is_editor_running(Path("x.sqlite"))
-
-
-def test_platform_utils_launcher_matches(
-        toolbox_stub_no_path, popen_calls) -> None:
-    assert platform_utils.open_spine_db_editor("sqlite:///a.sqlite") is not None
-    assert popen_calls[0].argv == [
-        sys.executable, "-P", "-m", MODULE, "--", "sqlite:///a.sqlite"]
-
-
-def test_platform_utils_launcher_refuses_without_toolbox(
-        toolbox_missing, popen_calls) -> None:
-    assert platform_utils.open_spine_db_editor("sqlite:///a.sqlite") is None
-    assert popen_calls == []

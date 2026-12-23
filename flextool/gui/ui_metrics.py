@@ -569,7 +569,6 @@ class FontMetrics:
     em: int            # alias for cw, exposed for readability in spacing code
     row_height: int    # treeview row height (1.3 x the tree font's linespace, at least 18 px)
     plot_tree_row_height: int  # row height of the Result viewer's plot list (PLOT_TREE_ROW_FACTOR x row_height)
-    bold_font: tkfont.Font  # body font with weight=bold
 
 
 def is_x11(widget: tk.Misc) -> bool:
@@ -715,7 +714,6 @@ def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
     default = tkfont.nametofont("TkDefaultFont")
     cw = default.measure("0")
     lh = default.metrics("linespace")
-    bold = derived_font(None, "TkDefaultFont", weight="bold")    # *root* may be any object (callers pass self)
     # Treeview row height must track the font the tree ACTUALLY renders cell
     # text with — under sv_ttk that's SunValleyBodyFont, whose linespace runs
     # ~20% tighter than TkDefaultFont's at the same visual size. Deriving the
@@ -742,7 +740,6 @@ def get_metrics(root: tk.Misc | None = None) -> FontMetrics:
         em=cw,
         row_height=row_height,
         plot_tree_row_height=round(row_height * PLOT_TREE_ROW_FACTOR),
-        bold_font=bold,
     )
 
 

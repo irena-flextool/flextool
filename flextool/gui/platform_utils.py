@@ -128,29 +128,6 @@ def spine_db_editor_argv(db_urls: str | Sequence[str]) -> list[str]:
     return python_module_argv(SPINE_DB_EDITOR_MODULE, "--", *urls)
 
 
-def open_spine_db_editor(db_urls: str | Sequence[str]) -> subprocess.Popen | None:
-    """Launch the Spine DB editor on *db_urls* as a subprocess, using the
-    current environment's Spine Toolbox (:func:`spine_db_editor_argv`)
-    rather than a ``spine-db-editor`` found anywhere on PATH.
-
-    Returns:
-        The :class:`subprocess.Popen` object, or ``None`` if Spine Toolbox is
-        not installed in this environment.
-    """
-    if not spine_toolbox_available():
-        logger.warning(
-            "Spine Toolbox (spinetoolbox) is not installed in this Python "
-            "environment (%s); cannot open the Spine DB editor", sys.executable)
-        return None
-
-    try:
-        proc = subprocess.Popen(spine_db_editor_argv(db_urls))
-        return proc
-    except OSError:
-        logger.warning("Failed to launch the Spine DB editor", exc_info=True)
-        return None
-
-
 def set_process_dpi_awareness() -> None:
     """Mark the process DPI-aware on Windows, before the first Tk window.
 

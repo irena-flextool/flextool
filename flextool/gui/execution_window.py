@@ -12,7 +12,7 @@ from flextool.gui.dialogs import message_box
 from flextool.gui.execution_manager import ExecutionManager, JobStatus, JobType
 from flextool.gui.hover_tooltip import attach_tooltip
 from flextool.gui.platform_utils import resolve_theme
-from flextool.gui.log_view import SOLVER_BLOCK_STARTS, LogView
+from flextool.gui.log_view import LogView
 
 #: Hover text of the "Threads per run" setting.
 THREADS_PER_RUN_TIP = (
@@ -23,9 +23,6 @@ THREADS_PER_RUN_TIP = (
 )
 
 logger = logging.getLogger(__name__)
-
-#: A line that opens a solver's log block (see :data:`flextool.gui.log_view.SOLVER_BLOCK_STARTS`).
-_SOLVER_BLOCK_STARTS = SOLVER_BLOCK_STARTS
 
 # Status icons for the scenarios list.
 # Restricted to glyphs that render in the default Windows Tk fonts: the
@@ -154,7 +151,7 @@ class ExecutionWindow(tk.Toplevel):
         bounds = current_monitor_bounds(self)
         # Reserve taskbar/dock space: screeninfo reports the full monitor
         # rectangle, so the margin is subtracted here for both paths.
-        taskbar_margin = self._line_height * 4 if hasattr(self, '_line_height') else 80
+        taskbar_margin = self._line_height * 4
         if bounds is not None:
             mon_x, mon_y, mon_w, mon_h = bounds
             usable_h = mon_h - taskbar_margin

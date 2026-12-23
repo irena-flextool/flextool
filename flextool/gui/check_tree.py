@@ -124,19 +124,3 @@ class CheckTreeController:
         return "break"
 
 
-def install_check_tree(
-    tree: ttk.Treeview,
-    on_toggle: Callable[[list[str]], None] | None = None,
-    *,
-    check_column: str = "check",
-    checked_glyph: str = "■",
-    unchecked_glyph: str = "□",
-) -> CheckTreeController:
-    """Convenience: build + return a controller in one call."""
-    return CheckTreeController(
-        tree,
-        check_column=check_column,
-        checked_glyph=checked_glyph,
-        unchecked_glyph=unchecked_glyph,
-        on_toggle=on_toggle,
-    )

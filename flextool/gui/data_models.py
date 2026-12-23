@@ -236,14 +236,11 @@ class ProjectSettings:
     # Per-project execution limits — primary source of truth for the
     # execution manager.  Defaults match the conservative single-job
     # profile the user prefers as a baseline (1 worker, 1 core, auto
-    # budget, 0.5 GB reserve, no swap).  GlobalSettings still carries
-    # the same fields as a legacy fallback; see ExecutionManager.
+    # budget, 0.5 GB reserve, no swap).
     execution_limits: "ExecutionLimits" = field(
         default_factory=lambda: ExecutionLimits()
     )
-    # Last chosen "Max. parallel executions" for this project. 0 means
-    # "use the GlobalSettings fallback"; otherwise an explicit value
-    # honoured by ExecutionManager.
+    # Last chosen "Max. parallel executions" for this project.
     max_workers: int = 1
 
 
@@ -252,9 +249,7 @@ class ExecutionLimits:
     """Per-machine resource limits for FlexTool subprocess execution.
 
     Primary storage is ``ProjectSettings.execution_limits`` (per-project
-    settings.yaml).  ``GlobalSettings.execution_limits`` is retained as a
-    legacy fallback for projects whose settings.yaml predates the
-    per-project field.  A value of 0 / 0.0 means "auto" (compute at
+    settings.yaml).  A value of 0 / 0.0 means "auto" (compute at
     dispatch time from system info).
     """
     max_cores_per_job: int = 1            # "Threads per run": passed as --threads to each subprocess
@@ -278,14 +273,6 @@ class GlobalSettings:
     exec_jobs_geometry: dict[str, str] = field(default_factory=dict)
     # Saved main-window placement, same per-configuration scheme as above.
     main_window_geometry: dict[str, str] = field(default_factory=dict)
-    # Legacy fallback for projects whose settings.yaml predates the
-    # per-project ``max_workers`` field.  0 means "not set yet".
-    max_workers: int = 0
-    # Legacy fallback for projects whose settings.yaml predates the
-    # per-project ``execution_limits`` field.  ExecutionManager reads
-    # ProjectSettings first and only consults this when the project
-    # field is missing / empty.
-    execution_limits: ExecutionLimits = field(default_factory=ExecutionLimits)
     font_size_pt: int = DEFAULT_FONT_SIZE_PT  # body / menu / heading base size
     code_font_size_pt: int = 0    # TkFixedFont (logs, code views); 0 = auto = body
     # Check PyPI / the git remote for a newer version once at startup.
