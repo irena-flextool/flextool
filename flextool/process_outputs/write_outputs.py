@@ -33,7 +33,7 @@ from flextool.process_outputs._csv_sidecars import (
     write_datapackage,
     write_units_csv,
 )
-from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+from flextool.plot_outputs.orchestrator import plot_data_wanted, write_plot_files
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 from flextool.process_outputs.out_ancillary import (
     connection, connection_wards, connection_cf,
@@ -936,33 +936,32 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     # The result viewer's files: a failure in one is collected, every other output is still written, and the
     # collected failures fail the call at the end (ViewerFilesFailed).
     viewer_failures = ViewerFailures(f"Scenario '{subdir or scenario_name}'")
-    # Compute plot plans for the viewer (always, when parquets exist)
-    if 'parquet' in write_methods or read_parquet_dir:
+    # The plot plans, computed once: saved for the viewer (always, when parquets exist), and the image files are drawn from
+    # them.
+    saves_plans = 'parquet' in write_methods or read_parquet_dir
+    color_path = resolve_plot_settings_path(Path(output_location))
+    plots = []
+    if saves_plans or 'plot' in write_methods:
         # The per-result plans are collected one by one inside; this item collects a failure around them.
         with viewer_failures.item("the plot plans"):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
-            plan_results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
-            single_plot_settings = settings.get('plots', {})
-            compute_all_plot_plans(
-                plan_results, single_plot_settings, parquet_dir,
-                active_settings=active_configs, plot_rows=plot_rows,
-                break_times=break_index,
-                color_path=resolve_plot_settings_path(Path(output_location)),
-                unit_ctx=unit_ctx,
-                failures=viewer_failures,
+            from flextool.process_outputs._plot_frames import plot_tables
+            plots = compute_all_plot_plans(
+                plot_tables(results), settings.get('plots', {}), parquet_dir if saves_plans else None,
+                active_settings=active_configs if 'plot' in write_methods else (),
+                break_times=break_index, color_path=color_path, unit_ctx=unit_ctx, failures=viewer_failures,
             )
             start = log_time("Computed plot plans", start, timing_recorder)
 
     # Plot results
     if 'plot' in write_methods:
         os.makedirs(plot_dir, exist_ok=True)
-        if not os.path.exists(plot_dir):
-            os.makedirs(plot_dir)
         # Don't delete existing plots when processing single result
-        delete_plots = not bool(single_result)
+        write_plot_files(plots, plot_dir, plot_rows, delete_existing_plots=not single_result,
+                         plot_file_format=plot_file_format, only_first_file=only_first_file,
+                         write_plot_data=plot_data_wanted(write_plot_data, color_path))
+        # The CSV and Excel files and the results database of a run with plots are written from frames only.
         results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
-        # Load timeline breaks for visual gaps in time-series plots
-        plot_dict_of_dataframes(results, plot_dir, settings['plots'], active_settings=active_configs, plot_rows=plot_rows, delete_existing_plots=delete_plots, plot_file_format=plot_file_format, only_first_file=only_first_file, break_times=break_index, color_path=resolve_plot_settings_path(Path(output_location)), write_plot_data=write_plot_data, unit_ctx=unit_ctx)
 
         start = log_time('Plotted figures', start, timing_recorder)
 

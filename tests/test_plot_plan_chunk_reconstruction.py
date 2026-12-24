@@ -5,7 +5,8 @@ from __future__ import annotations
 import pandas as pd
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+from flextool.plot_outputs.plan import build_figure_from_plan
+from tests._support.plot_figures import live_plan
 
 
 class TestBarChunks:
@@ -17,7 +18,7 @@ class TestBarChunks:
         columns = pd.MultiIndex.from_product([subplots, ["g1", "g2"], ["x"]], names=["sub", "outer", "part"])
         df = pd.DataFrame([[100.0 * k + 10 * j + i for k in range(len(subplots)) for j in (1, 2)] for i in range(5)],
                           index=pd.Index([f"r{i}" for i in range(5)], name="bar"), columns=columns)
-        return compute_live_plan(df, PlotConfig(map_dimensions_for_plots=list(dims), max_items_per_plot=max_items,
+        return live_plan(df, PlotConfig(map_dimensions_for_plots=list(dims), max_items_per_plot=max_items,
                                                 subplots_per_row=1, max_subplots_per_file=1), "test")
 
     def test_split_by_outer_labels_then_by_rows(self):
@@ -60,7 +61,7 @@ class TestTimeChunks:
         df = pd.DataFrame([[100.0 * j + 10 * k + i for j in range(len(nodes)) for k in range(6)] for i in range(4)],
                           index=index, columns=columns)
         cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_ul"], max_items_per_plot=3, max_subplots_per_file=10)
-        return compute_live_plan(df, cfg, "test")
+        return live_plan(df, cfg, "test")
 
     def test_each_part_has_only_its_lines(self):
         plan = self._plan(["A", "B"])

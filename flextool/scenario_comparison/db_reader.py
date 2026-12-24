@@ -21,7 +21,8 @@ from flextool.update_flextool.db_handle import open_database_mapping
 
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
-from flextool.scenario_comparison.plan_union import RowMerges, in_merged_order
+from flextool.process_outputs._plot_frames import index_labels
+from flextool.scenario_comparison.plan_union import RowMerges
 from flextool.scenario_key import recorded_runs
 
 
@@ -184,6 +185,7 @@ def combine_parquet_files(
     files_by_name: dict[str, list[tuple[str, Path]]],
     num_scenarios: int = 0,
     row_order: dict[str, dict[str, pd.Index]] | None = None,
+    merges: RowMerges | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Combine parquet files across scenarios into dataframes.
 
@@ -199,8 +201,10 @@ def combine_parquet_files(
     row_order : dict, optional
         Filled with ``{variable: {scenario: row index}}``: each scenario's own rows in
         the order of its file.  The combined row index is the union of the scenarios'
-        rows in one merged order (``plan_union.in_merged_order``); pass this to ``TimeSeriesResults.from_dict`` so a
+        rows in one merged order (:func:`_in_merged_order`); pass this to ``TimeSeriesResults.from_dict`` so a
         per-scenario slice keeps its own rows and order.
+    merges : RowMerges, optional
+        Takes the merged row orders, for the comparison's plots to reuse.
 
     Returns
     -------
@@ -208,7 +212,7 @@ def combine_parquet_files(
         Dictionary mapping filename (without extension) to combined dataframe
     """
     combined_dfs: dict[str, pd.DataFrame] = {}
-    merges = RowMerges()
+    merges = RowMerges() if merges is None else merges
 
     for filename, scenario_files in files_by_name.items():
         variable_name = filename.replace('.parquet', '')
@@ -260,7 +264,7 @@ def combine_parquet_files(
                 continue
 
         if dfs_to_append:
-            combined_df = in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name, merges)
+            combined_df = _in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name, merges)
             combined_dfs[variable_name] = combined_df
             if row_order is not None:
                 row_order[variable_name] = own_rows
@@ -271,6 +275,16 @@ def combine_parquet_files(
             print(f"Warning: No valid data found for {filename}")
 
     return combined_dfs
+
+
+def _in_merged_order(union: pd.DataFrame, pieces: list[pd.DataFrame], name: str, merges: RowMerges) -> pd.DataFrame:
+    """*union* (the scenarios' tables *pieces* of the result *name* side by side) with its rows in the merged order of the
+    scenarios (:meth:`~flextool.scenario_comparison.plan_union.RowMerges.merged`)."""
+    if all(piece.index.equals(union.index) for piece in pieces):
+        return union
+    rows = merges.merged([index_labels(piece.index) for piece in pieces], name)
+    places = index_labels(union.index).with_row_index("__place")
+    return union.iloc[rows.join(places, on=rows.columns, how="left", maintain_order="left")["__place"].to_numpy()]
 
 
 def build_scenario_folders_from_dir(
@@ -314,6 +328,7 @@ def get_scenario_results(
     db_url: str | None = None,
     parquet_subdir: str = project_paths.PARQUET,
     scenario_folders: dict[str, str] | None = None,
+    merges: RowMerges | None = None,
 ) -> tuple[dict[str, str], TimeSeriesResults]:
     """Load and combine all scenario parquet files into TimeSeriesResults.
 
@@ -328,6 +343,8 @@ def get_scenario_results(
         Pre-built scenario-name → folder-path mapping (e.g. from
         :func:`build_scenario_folders_from_dir`).  When provided the
         database is not queried.
+    merges : RowMerges, optional
+        As in :func:`combine_parquet_files`
 
     Returns
     -------
@@ -346,7 +363,8 @@ def get_scenario_results(
 
     num_scenarios = len(scenario_folders)
     row_order: dict[str, dict[str, pd.Index]] = {}
-    combined_dfs = combine_parquet_files(files_by_name, num_scenarios=num_scenarios, row_order=row_order)
+    combined_dfs = combine_parquet_files(files_by_name, num_scenarios=num_scenarios, row_order=row_order,
+                                         merges=merges)
 
     return scenario_folders, TimeSeriesResults.from_dict(combined_dfs, scenario_rows=row_order)
 

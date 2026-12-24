@@ -129,19 +129,21 @@ def test_png_legend_names_and_colors_are_distinct_in_a_panel_and_alike_across_pa
 
 
 def test_result_viewer_plan_draws_the_same_legend(tmp_path) -> None:
-    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from tests._support.plot_figures import live_plan
 
-    plan = compute_live_plan(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
+    plan = live_plan(_frame(), _cfg(), "NodeGroup dispatch", color_path=_settings(tmp_path))
     _assert_colors(_legend_colors(build_figure_from_plan(plan, 0, (0, 2)).axes[0]), EXPECTED_G1)
 
 
 def test_period_bars_use_the_names_and_colors(tmp_path) -> None:
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from tests._support.plot_figures import live_plan
 
     cfg = PlotConfig(map_dimensions_for_plots=["d_gpe", "b_uss"], color_category="nodegroup_flows", legend="all",
                      bar_orientation="vertical")
-    plan = compute_live_plan(_frame().groupby(level="period").sum(), cfg, "NodeGroup dispatch",
+    plan = live_plan(_frame().groupby(level="period").sum(), cfg, "NodeGroup dispatch",
                              color_path=_settings(tmp_path))
     ax = build_figure_from_plan(plan).axes[0]
     assert ax.get_legend().get_title().get_text() == ""

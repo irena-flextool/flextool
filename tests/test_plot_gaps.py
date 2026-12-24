@@ -13,7 +13,8 @@ import pandas as pd
 
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+from flextool.plot_outputs.plan import build_figure_from_plan
+from tests._support.plot_figures import live_plan
 from flextool.process_outputs._plot_frames import long_table
 
 #: Rows 0-5 of one period; row 2 is empty in every column; a timeline break at t5.
@@ -40,7 +41,7 @@ _GAP_POSITIONS = [2, 5, 6, 7]
 def _build(item_rule: str):
     """The figure with the nodes as lines or stack parts; a node's units are summed ('m')."""
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", f"tt_{item_rule}m"], axis_tick_format="1,.0f")
-    plan = compute_live_plan(_frame(), cfg, "test", _BREAKS)
+    plan = live_plan(_frame(), cfg, "test", _BREAKS)
     assert plan.n_rows == 9
     return build_figure_from_plan(plan)
 
@@ -86,7 +87,7 @@ def test_comparison_dispatch_plot_draws_nothing_at_gap_rows() -> None:
 
     index = pd.MultiIndex.from_tuples([("p1", t) for t in _TIMES], names=["period", "time"])
     df = pd.DataFrame({"coal": np.arange(6, dtype=float) + 1.0, "wind": np.full(6, 2.0)}, index=index)
-    breaks = pd.MultiIndex.from_tuples([("p1", "t3")], names=["period", "time"])
+    breaks = [("p1", "t3")]
     fig = _build_dispatch_figure(df, None, title="gaps", timeline=(0, len(df)), break_times=breaks)
     ax = fig.axes[0]
     assert len(ax.collections) == 2

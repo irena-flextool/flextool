@@ -177,20 +177,20 @@ class RenderMixin:
             self, project_file, on_apply=self._apply_color_settings,
         )
 
-    def _compute_scenario_live_plan(self, scenario, df, config, plot_name, break_times, result_key):
-        """The plan of *scenario*'s result *df* computed in memory (no disk plan, or a recompute for the edited
+    def _compute_scenario_live_plan(self, scenario, config, plot_name, break_times, result_key):
+        """The plan of *scenario*'s result *result_key* computed in memory (no disk plan, or a recompute for the edited
         ``plot_settings.yaml``), with the scenario's units and the years its periods represent."""
         from flextool.plot_outputs.plan import compute_live_plan
 
         return compute_live_plan(
-            df, config, plot_name, break_times,
+            self._load_table(scenario, result_key), config, plot_name, break_times,
             period_weights=self._load_period_weights([scenario]),
             color_path=resolve_plot_settings_path(self._project_path),
             result_key=result_key,
             unit_ctx=_scenario_unit_context(self, scenario),
         )
 
-    def _reapply_template_to_plan(self, plan, scenario, df, config, plot_name, break_times, result_key):
+    def _reapply_template_to_plan(self, plan, scenario, config, plot_name, break_times, result_key):
         """Re-apply the current ``plot_settings.yaml`` to a loaded disk plan.
 
         Disk plot-plans are baked at solve time, so their colors/order
@@ -210,7 +210,7 @@ class RenderMixin:
 
         color_path = resolve_plot_settings_path(self._project_path)
         if not plan_order_is_current(plan, color_path):
-            return self._compute_scenario_live_plan(scenario, df, config, plot_name, break_times, result_key)
+            return self._compute_scenario_live_plan(scenario, config, plot_name, break_times, result_key)
         if plan.shared_color_map and (
             plan.color_category is not None
             or plan.color_entity_class is not None
@@ -226,7 +226,7 @@ class RenderMixin:
         if config.color_category is not None or config.color_entity_class is not None:
             try:
                 return self._compute_scenario_live_plan(
-                    scenario, df, config, plot_name, break_times, result_key)
+                    scenario, config, plot_name, break_times, result_key)
             except Exception:  # noqa: BLE001
                 logger.warning(
                     "Recompute of disk plan failed; using disk plan as-is",
@@ -237,7 +237,7 @@ class RenderMixin:
     def _apply_color_settings(self) -> None:
         """Re-render the displayed plot from the edited ``plot_settings.yaml``.
 
-        The already-loaded parquet/dataframe is reused (no reload): the
+        The
         color-template cache is cleared so the edited file is re-read, then
         the live plan's color map is rebuilt in place when it carries color
         hints, else the plan is recomputed from scratch.  Invoked on every
@@ -384,15 +384,14 @@ class RenderMixin:
         self._live_plan_key = ("", "", "")
 
     def _display_from_parquet(self, scenario: str, entry: PlotEntry, variant: PlotVariant) -> None:
-        """Load parquet, build PlotConfig, render Figure, display it.
+        """Build PlotConfig, render Figure, display it.
 
         The figure is built from a PlotPlan: the live plan, else the saved plan, else one computed from the parquet
         (:func:`compute_live_plan`), on a background thread, displayed on completion.  A plan that cannot be built
         shows the error (with the traceback in the log); a plan without data shows "No plottable data".
         """
-        # 1. Load parquet (cached) and config (cached) — synchronous, fast
-        df = self._load_parquet(scenario, variant.result_key)
-        if df is None:
+        # 1. Config (cached) — synchronous, fast.  The result table is read only when its plan has to be computed.
+        if not self._result_path(scenario, variant.result_key).is_file():
             self._plot_canvas.show_message(f"No data: {variant.result_key}.parquet")
             return
 
@@ -443,10 +442,10 @@ class RenderMixin:
                         # viewing one scenario shows on every scenario (and
                         # when navigating back), not just the edited one.
                         plan = self._reapply_template_to_plan(
-                            plan, scenario, df, config, plot_name, break_times, variant.result_key)
+                            plan, scenario, config, plot_name, break_times, variant.result_key)
                 if plan is None:
                     plan = self._compute_scenario_live_plan(
-                        scenario, df, config, plot_name, break_times, variant.result_key)
+                        scenario, config, plot_name, break_times, variant.result_key)
                 self._live_plan = plan
                 self._live_plan_key = plan_key
 

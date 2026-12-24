@@ -12,7 +12,7 @@ import pytest
 from matplotlib.colors import to_rgb
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.plan import compute_live_plan
+from tests._support.plot_figures import live_plan
 from flextool.plot_outputs.color_template import (
     resolve_label_color,
     order_labels_by_template,
@@ -73,7 +73,7 @@ class TestScenarioInLegend:
                           index=pd.Index(["2020", "2021"], name="period"), columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["d_se", "b_ge"], legend="shared")
-        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
+        plan = live_plan(df, cfg, "cmp", color_path=p)
         assert plan.shared_color_map["scenA"] == pytest.approx(to_rgb(RED))
         assert plan.shared_color_map["scenB"] == pytest.approx(to_rgb(GREEN))
 
@@ -87,7 +87,7 @@ class TestScenarioInLegend:
                           index=pd.Index(["2020", "2021"], name="period"), columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["d_se", "b_eu"], legend="shared")
-        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
+        plan = live_plan(df, cfg, "cmp", color_path=p)
         # Simple bar (no grouped/stack legend) -> no scenario-colored map.
         scen_colored = bool(plan.shared_color_map) and any(
             v == pytest.approx(to_rgb(RED)) for v in plan.shared_color_map.values())
@@ -104,6 +104,6 @@ class TestScenarioLineLegend:
                           index=idx, columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"], legend="shared")
-        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
+        plan = live_plan(df, cfg, "cmp", color_path=p)
         assert plan.shared_color_map["scenA"] == pytest.approx(to_rgb(RED))
         assert plan.shared_color_map["scenB"] == pytest.approx(to_rgb(GREEN))

@@ -53,8 +53,8 @@ def _viewer(project: Path, scenarios: list[str], mode: str, config: Path):
         _get_config_path_for_mode=lambda: config, _get_comparison_viewer_scenarios=lambda: list(scenarios),
         _get_comparison_scenarios=lambda: list(scenarios), _scan_scenarios=lambda: list(scenarios),
         _update_time_range=plan_ready, _update_file_nav=lambda: None, _cancel_placeholder=lambda: None,
-        _break_times_cache={}, _period_weights_cache={}, _unit_ctx_cache={}, _parquet_cache_key=("", ""),
-        _parquet_cache_df=None, _axis_manifest=None, _axis_manifest_mtime=0.0, _live_plan=None,
+        _break_times_cache={}, _period_weights_cache={}, _unit_ctx_cache={}, _axis_manifest=None,
+        _axis_manifest_mtime=0.0, _live_plan=None,
         _live_plan_key=("", "", ""), _force_plan_recompute=False, _render_gen=0, _file_index=0, _file_count=1)
     return viewer
 

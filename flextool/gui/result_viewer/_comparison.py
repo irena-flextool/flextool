@@ -8,8 +8,6 @@ from __future__ import annotations
 import tkinter as tk
 from pathlib import Path
 
-import pandas as pd
-
 from flextool import project_paths
 from flextool.gui.plot_config_reader import PlotEntry, PlotVariant
 from flextool.plot_outputs.config import PlotConfig
@@ -38,13 +36,13 @@ class ComparisonMixin:
         The single-mode config carries ``scenario_rule`` (and optionally
         ``comparison_overrides``).  We:
 
-        1. Read each viewer scenario's **raw** result parquet and union
-           them with ``scenario`` as the outermost col-MultiIndex level.
+        1. Read each viewer scenario's **raw** result parquet and put them
+           side by side with ``scenario`` as the outermost column level.
         2. Derive a comparison-mode PlotConfig by prepending ``s`` to the
            column part of ``index_types`` and ``scenario_rule`` to the
            column part of ``rules``, then merging in
            ``comparison_overrides``.
-        3. Run ``compute_live_plan`` against the unioned raw frame with
+        3. Run ``compute_live_plan`` against the union with
            the derived config and render.
 
         No per-scenario plan parquet is read on this path — the dim-rule
@@ -61,29 +59,6 @@ class ComparisonMixin:
         viewer_scenarios = self._get_comparison_viewer_scenarios()
         checked = set(self._get_comparison_scenarios())
 
-        df = union_raw_data(
-            self._project_path, list(viewer_scenarios), variant.result_key, self._row_merges,
-        )
-        if df is None:
-            self._plot_canvas.show_message(
-                f"No raw parquet for {variant.result_key}\n"
-                f"in viewer scenarios."
-            )
-            return
-
-        # Filter to currently-ticked scenarios (visibility toggle).
-        if (
-            checked
-            and isinstance(df.columns, pd.MultiIndex)
-            and "scenario" in df.columns.names
-        ):
-            mask = df.columns.get_level_values("scenario").isin(checked)
-            df = df.loc[:, mask]
-
-        if df.empty:
-            self._plot_canvas.show_message(f"Empty data for {variant.result_key}")
-            return
-
         try:
             cmp_cfg = derive_comparison_config(single_cfg)
         except (ValueError, TypeError) as exc:
@@ -97,7 +72,6 @@ class ComparisonMixin:
             )
             return
 
-        break_times = self._load_comparison_break_times(viewer_scenarios)
         plot_name = cmp_cfg.plot_name or variant.full_name
 
         plan_key = (
@@ -107,8 +81,20 @@ class ComparisonMixin:
         if self._live_plan_key == plan_key and self._live_plan is not None:
             plan = self._live_plan
         else:
+            # The ticks choose the scenarios shown; the rows are those of all viewer scenarios.
+            table = union_raw_data(
+                self._member_dirs(viewer_scenarios), variant.result_key, self._row_merges, shown=checked or None)
+            if table is None:
+                self._plot_canvas.show_message(
+                    f"No raw parquet for {variant.result_key}\n"
+                    f"in viewer scenarios."
+                )
+                return
+            if table.frame.is_empty():
+                self._plot_canvas.show_message(f"Empty data for {variant.result_key}")
+                return
             plan = compute_live_plan(
-                df, cmp_cfg, plot_name, break_times,
+                table, cmp_cfg, plot_name, self._load_comparison_break_times(viewer_scenarios),
                 color_path=resolve_plot_settings_path(self._project_path),
                 result_key=variant.result_key,
                 unit_ctx={s: _scenario_unit_context(self, s) for s in viewer_scenarios},
@@ -170,7 +156,7 @@ class ComparisonMixin:
 
     def _load_comparison_break_times(
         self, viewer_scenarios: list[str] | None = None,
-    ) -> "pd.MultiIndex | None":
+    ) -> list[tuple[str, str]] | None:
         """The union of the timeline break steps ``(period, time)`` of the viewer scenarios.
 
         The scenarios share one time axis, so a break of one scenario also cuts the others' lines.  Read from the
@@ -188,8 +174,7 @@ class ComparisonMixin:
             dirs = [project_paths.parquet_dir(self._project_path) / scen for scen in scenarios]
         else:
             dirs = [project_paths.parquet_comparison_dir(self._project_path)]
-        breaks = load_timeline_breaks(*dirs)
-        result = breaks if len(breaks) else None
+        result = load_timeline_breaks(*dirs) or None
         self._break_times_cache[cache_key] = result
         return result
 
@@ -350,7 +335,7 @@ class ComparisonMixin:
         # scenarios live in ``_metadata.json``).
         self._save_comparison_check_state()
         # The cached plan is keyed on the checked tuple; clear so the
-        # next replot rebuilds against the filtered DataFrame.
+        # next replot rebuilds it for the ticked scenarios.
         self._clear_live_plan()
         self._trigger_replot()
 
@@ -363,8 +348,7 @@ class ComparisonMixin:
         1. Write ``output_parquet_comparison/_metadata.json`` with the
            viewer scenarios.
         2. Drop in-memory caches that depend on the viewer-scenarios
-           set (figure cache, axis manifest, the unioned
-           plan-parquet cache).
+           set (the live plan, the axis manifest).
         3. Hand off to :meth:`_on_comparison_ready` to repopulate the
            comparison tree and the plot tree.
 
@@ -423,11 +407,6 @@ class ComparisonMixin:
         self._row_merges.clear()
         self._clear_live_plan()
         self._current_availability = set()
-        # Drop the unioned plan-parquet cache; the viewer
-        # scenarios set just changed so the cached union no longer
-        # matches.
-        self._parquet_cache_key = ("", "")
-        self._parquet_cache_df = None
         # The axis manifest is keyed on disk; ``_get_axis_manifest``
         # picks up file rewrites by mtime, but invalidating the cached
         # view here forces a fresh read on the next render.

@@ -36,7 +36,7 @@ def plot_title(name: str, summed: Collection[str], averaged: Collection[str]) ->
 
 def member_plans(
     table: LongTable, cfg: PlotConfig, plot_name: str, *, breaks: Collection[tuple[str, str]] = (),
-    period_weights: pl.DataFrame | None = None, color_path: Path | None = None, result_key: str | None = None,
+    weights: pl.DataFrame | None = None, color_path: Path | None = None, result_key: str | None = None,
     unit_ctx=None,
 ) -> list[tuple[str | None, PlotPlan]] | None:
     """``(file member name, plan)`` of every file member of the plot *cfg* of the result *table* ('f' rule; one
@@ -44,12 +44,12 @@ def member_plans(
     has nothing to plot with *cfg*.  Without a label, the value axis shows the unit of the result table when it is
     that of the drawn values (:func:`~flextool.plot_outputs.config.drawn_axis_label_for`).
 
-    *breaks* and *period_weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
+    *breaks* and *weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
     and *unit_ctx* fill the unit tokens of the axis labels per subplot.
     """
     template = load_color_template(color_path)
     time_chart = is_time_chart(cfg)
-    ruled = apply_dimension_rules(table, cfg, period_weights, breaks, template)
+    ruled = apply_dimension_rules(table, cfg, weights, breaks, template)
     if ruled is not None and cfg.skip_data_with_only_zeroes:
         ruled = _with_values(ruled, rows=not time_chart)
         if not ruled.series:

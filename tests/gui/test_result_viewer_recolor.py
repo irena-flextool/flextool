@@ -106,8 +106,6 @@ class _RecolorViewer(ResultViewer):
         # Dispatch order/ylim caches _apply_color_settings invalidates.
         self._dispatch_ylims = {}
         self._dispatch_columns = {}
-        self._parquet_cache_key = ("", "")
-        self._parquet_cache_df = None
         self._break_times_cache = {}
         self._period_weights_cache = {}
         self._start_var = _FakeVar(0)
@@ -196,7 +194,7 @@ def _make_project(tmp_path, *, legacy_plan, empty_initial):
     (simulating a pre-stage-3.4 on-disk plan).  ``empty_initial`` leaves the
     project ``plot_settings.yaml`` with no entity colors at compute time."""
     from flextool.plot_outputs import color_template as ct
-    from flextool.plot_outputs.plan import compute_plot_plans_for_result
+    from tests._support.plot_figures import save_plans
 
     proj = tmp_path / "proj"
     pdir = proj / "output_parquet" / SCEN
@@ -237,11 +235,7 @@ def _make_project(tmp_path, *, legacy_plan, empty_initial):
     }
 
     ct._clear_cache()
-    plan_dir = pdir / "plot_plans"
-    compute_plot_plans_for_result(
-        df, "storage_state_dt_e", plot_cfg, plan_dir,
-        plot_rows=(0, 24), color_path=settings_path,
-    )
+    plan_dir = save_plans({"storage_state_dt_e": df}, plot_cfg, pdir, color_path=settings_path)
     assert (plan_dir / "storage_state_dt_e__default_plan.json").is_file()
 
     if legacy_plan:
@@ -385,19 +379,19 @@ def test_disk_plan_is_computed_again_when_the_settings_reorder_its_entities(tmp_
     from flextool.gui.result_viewer import ResultViewer
     from flextool.plot_outputs import color_template as ct
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import compute_live_plan
+    from tests._support.plot_figures import live_plan
 
     index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     df = pd.DataFrame({"n1": [1.0, 2.0], "n2": [3.0, 4.0]}, index=index).rename_axis(columns="node")
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_u"])
-    plan = compute_live_plan(df, cfg, "x")
+    plan = live_plan(df, cfg, "x")
     viewer = types.SimpleNamespace(_project_path=tmp_path, _compute_scenario_live_plan=lambda *_: "computed again")
 
     def loaded(listed: list[str]):
         (tmp_path / "plot_settings.yaml").write_text(
             "entities:\n  node:\n" + "".join(f"    {n}: '#111111'\n" for n in listed), encoding="utf-8")
         ct._clear_cache()
-        return ResultViewer._reapply_template_to_plan(viewer, plan, "S", df, cfg, "x", None, "k")
+        return ResultViewer._reapply_template_to_plan(viewer, plan, "S", cfg, "x", None, "k")
 
     assert loaded(["n1", "n2"]) is plan
     assert loaded(["n2", "n1"]) == "computed again"

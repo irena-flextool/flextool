@@ -85,11 +85,10 @@ class PlotConfig:
     color_entity_class: str | None = None
 
     # --- Comparison-mode add-ons ---
-    # The unioned plan parquet at comparison-view time has the post-single-rules
-    # shape with `scenario` prepended as the outermost column-MultiIndex level.
+    # The compared scenarios' tables side by side have `scenario` as the outermost column level.
     # `scenario_rule` is the dim-rule character applied to that scenario level
     # when building the comparison PlotPlan (see
-    # flextool.scenario_comparison.plan_union.compute_comparison_plan_from_single).
+    # flextool.scenario_comparison.plan_union.derive_comparison_config).
     # Common choices: 'g' (grouped/coloured bars), 'l' (line series), 'u'
     # (subplot per scenario), 'f' (file per scenario), 's' (stack — rare).
     # When None, the config has no comparison rendering — comparison view
@@ -196,6 +195,20 @@ def _unit_template(result_key: str, variant_letter: str | None) -> str | None:
 def _is_single_config(d: dict) -> bool:
     """Return True if *d* is a single-plot config (has known field names), not a named-config dict."""
     return any(k in PLOT_FIELD_NAMES for k in d)
+
+
+def unknown_settings(setting: dict) -> list[str]:
+    """The names in the plot *setting* that no plot has (they are ignored)."""
+    return [name for name in setting if name not in PLOT_FIELD_NAMES and name != '_entry_name']
+
+
+def plot_config(setting: dict) -> PlotConfig:
+    """The raw plot *setting* as a :class:`PlotConfig`: its known fields (``axis_scale_min_max`` is an old name of
+    ``axis_bounds``), without ``variant``, which only names the plot."""
+    known = {name: value for name, value in setting.items() if name in PLOT_FIELD_NAMES and name != 'variant'}
+    if 'axis_scale_min_max' in known:
+        known.setdefault('axis_bounds', known.pop('axis_scale_min_max'))
+    return PlotConfig(**known)
 
 
 def _is_new_format_entry(d: dict) -> bool:

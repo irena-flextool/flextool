@@ -85,16 +85,16 @@ def test_a_failed_plot_plan_is_reported_and_the_other_outputs_are_written(solved
     """Before: one warning line, that result's plots missing in the viewer, the run successful."""
     import flextool.plot_outputs.plan as plan_mod
 
-    real = plan_mod.compute_plot_plans_for_result
+    real = plan_mod.result_plans
     failed: list[str] = []
 
-    def first_fails(df, key, *a, **k):
+    def first_fails(table, key, *a, **k):
         if not failed:
             failed.append(key)
             raise _Injected("injected failure")
-        return real(df, key, *a, **k)
+        return real(table, key, *a, **k)
 
-    monkeypatch.setattr(plan_mod, "compute_plot_plans_for_result", first_fails)
+    monkeypatch.setattr(plan_mod, "result_plans", first_fails)
     out = tmp_path / "out"
     with caplog.at_level(logging.ERROR), pytest.raises(ViewerFilesFailed) as info:
         _write(solved, out)
@@ -129,12 +129,12 @@ def test_a_failed_plot_plan_list_is_reported(tmp_path, monkeypatch):
     """The ``_availability.json`` write; a caller without a collector gets the failure raised at the end."""
     import tempfile
 
-    from flextool.plot_outputs.orchestrator import compute_all_plot_plans
+    from tests._support.plot_figures import save_plans
 
     monkeypatch.setattr(tempfile, "mkstemp", _raise)
     df = pd.DataFrame({"x": [1.0, 2.0]}, index=pd.Index(["a", "b"], name="t"))
     with pytest.raises(ViewerFilesFailed) as info:
-        compute_all_plot_plans({"rk": df}, {}, tmp_path / "comparison")
+        save_plans({"rk": df}, {}, tmp_path / "comparison")
     assert [what for what, _ in info.value.failures] == ["the plot plan list (_availability.json)"]
 
 
@@ -204,14 +204,14 @@ def test_a_results_database_that_fails_is_not_created(solved, tmp_path, monkeypa
 def test_comparison_plot_plan_failure_is_reported_after_the_other_files(solved, tmp_path, monkeypatch):
     from unittest.mock import patch
 
-    import flextool.plot_outputs.orchestrator as plot_orch
+    import flextool.scenario_comparison.orchestrator as comparison_orch
     from flextool.scenario_comparison.orchestrator import run
 
     out = tmp_path / "out"
     _write(solved, out, methods=("parquet",))
-    monkeypatch.setattr(plot_orch, "compute_all_plot_plans", _raise)
+    monkeypatch.setattr(comparison_orch, "compute_all_plot_plans", _raise)
     comparison = tmp_path / "comparison"
-    with patch("flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes") as plots, \
+    with patch("flextool.scenario_comparison.orchestrator.write_plot_files") as plots, \
             pytest.raises(ViewerFilesFailed) as info:
         run(db_url=None, parquet_subdir="", plot_dir=str(tmp_path / "plots"), output_config_path=str(OUTPUT_CONFIG),
             active_configs=["default"], plot_rows=[0, 167], write_to_xlsx=False, write_dispatch_xlsx=False,
@@ -270,7 +270,7 @@ def test_the_run_command_fails_after_writing_the_results_when_a_plot_plan_fails(
         import flextool.plot_outputs.plan as plan_mod
         def _fail(df, key, *a, **k):
             raise RuntimeError("injected failure for " + key)
-        plan_mod.compute_plot_plans_for_result = _fail
+        plan_mod.result_plans = _fail
     """).replace("\n", "\n        ")
     proc = _cli_run(test_db_url, tmp_path, inject)
     assert proc.returncode == 3, proc.stdout + proc.stderr

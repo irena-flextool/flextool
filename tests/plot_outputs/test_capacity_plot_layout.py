@@ -18,7 +18,7 @@ import flextool
 from flextool.plot_outputs.config import PLOT_FIELD_NAMES, PlotConfig, flatten_new_format
 from tests._support.plot_figures import result_figures
 from flextool.plot_outputs.plan._render import bar_subplots, build_figure_from_plan
-from flextool.plot_outputs.plan._compute import compute_live_plan
+from tests._support.plot_figures import live_plan
 from flextool.scenario_comparison.plan_union import derive_comparison_config
 
 CAPACITY_KEYS = ["unit_capacity_ed_p", "connection_capacity_ed_p", "storage_capacity_ed_p",
@@ -78,7 +78,7 @@ def test_kind_subplots_period_groups():
         ("c", "p2"): {"existing": 30, "invested": 0, "total": 30},
     })
     cfg = _cfg(_shipped("unit_capacity_ed_p"))
-    plan = compute_live_plan(df, cfg, "Capacity units")
+    plan = live_plan(df, cfg, "Capacity units")
     assert _plan_titles(plan) == ["existing", "invested", "total"]
     existing, invested, _ = bar_subplots(plan, [0, 1, 2])
     assert existing.bars == [("a",), ("b",), ("c",)]
@@ -101,10 +101,10 @@ def test_subplot_order():
         ("a", "p2"): {"divested": 0, "existing": 10, "total": 6},
     })
     raw = _shipped("storage_capacity_ed_p")
-    plan = compute_live_plan(df, _cfg(raw), "Storage capacity")
+    plan = live_plan(df, _cfg(raw), "Storage capacity")
     assert _plan_titles(plan) == ["existing", "divested", "total"]
     assert _figure_titles(df, _cfg(raw)) == ["existing", "divested", "total"]
-    plan = compute_live_plan(df, _cfg(raw, subplot_order=None), "Storage capacity")
+    plan = live_plan(df, _cfg(raw, subplot_order=None), "Storage capacity")
     assert _plan_titles(plan) == ["divested", "existing", "total"]
 
 
@@ -113,7 +113,7 @@ def test_line_plot_subplot_order():
     idx = pd.MultiIndex.from_product([["p1"], ["t1", "t2", "t3"]], names=["period", "time"])
     cols = pd.Index(["n_b", "n_a", "n_c"], name="node")
     df = pd.DataFrame(np.arange(9.0).reshape(3, 3), index=idx, columns=cols)
-    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "xt_u"], subplot_order=["n_c"]),
+    plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "xt_u"], subplot_order=["n_c"]),
                              "lines")
     assert [sub.title for sub in plan.subplots] == ["n_c", "n_a", "n_b"]
 
@@ -124,14 +124,14 @@ def test_units_flow_to_next_subplot():
     df = _capacity_frame({(u, p): {"existing": 1 + i} for i, u in enumerate(units)
                           for p in ("p1", "p2", "p3", "p4")})
     cfg = _cfg(_shipped("unit_capacity_ed_p"), max_items_per_plot=40)
-    plan = compute_live_plan(df, cfg, "Capacity units")
+    plan = live_plan(df, cfg, "Capacity units")
     assert _plan_titles(plan) == ["existing_1", "existing_2"]
     assert [len(sub.bars) for sub in bar_subplots(plan, [0, 1])] == [10, 2]
     assert _figure_titles(df, cfg) == ["existing_1", "existing_2"]
     # Column batching counts bars too: one column, at most 40 bars in it → a file per subplot.
     cfg = _cfg(_shipped("unit_capacity_ed_p"), max_items_per_plot=40, subplots_per_row=1,
                max_items_per_subplot_column=40)
-    plan = compute_live_plan(df, cfg, "Capacity units")
+    plan = live_plan(df, cfg, "Capacity units")
     assert plan.file_batches == [[0], [1]]
     figs = result_figures(df, cfg, "Capacity units")
     for _, fig in figs:
@@ -151,7 +151,7 @@ def test_comparison_scenario_period_groups(tmp_path):
     tpl = tmp_path / "plot_settings.yaml"
     tpl.write_text("scenarios:\n  s1: '#ff0000'\n  s2: '#0000ff'\n", encoding="utf-8")
     cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
-    plan = compute_live_plan(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
+    plan = live_plan(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
     cmap = plan.shared_color_map
     assert list(cmap) == ["s1 | p1", "s1 | p2", "s2 | p1", "s2 | p2"]
     # First period: the colour × 0.7; last: colour + (1 − colour) × 0.6.
@@ -159,7 +159,7 @@ def test_comparison_scenario_period_groups(tmp_path):
     assert cmap["s1 | p2"] == pytest.approx((1.0, 0.6, 0.6))
     assert cmap["s2 | p1"] == pytest.approx((0.0, 0.0, 0.7))
     assert cmap["s2 | p2"] == pytest.approx((0.6, 0.6, 1.0))
-    plan = compute_live_plan(_comparison_frame(["p1", "p2", "p3"]), cfg, "Capacity units", color_path=tpl)
+    plan = live_plan(_comparison_frame(["p1", "p2", "p3"]), cfg, "Capacity units", color_path=tpl)
     assert plan.shared_color_map["s1 | p2"] == pytest.approx((0.85, 0.3, 0.3))
     # The PNG path colours the bars the same way.
     figs = result_figures(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
@@ -184,7 +184,7 @@ def test_comparison_shades_follow_period_order(tmp_path):
                                ("a", "p2"): {"existing": 3.0, "invested": 0.0}}),
     }, axis=1, names=["scenario"])
     cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
-    plan = compute_live_plan(df, cfg, "Capacity units", color_path=tpl)
+    plan = live_plan(df, cfg, "Capacity units", color_path=tpl)
     assert plan.shared_color_map["s1 | p1"] == pytest.approx((0.7, 0.0, 0.0))
     assert plan.shared_color_map["s1 | p2"] == pytest.approx((1.0, 0.6, 0.6))
     assert list(plan.shared_color_map)[:2] == ["s1 | p1", "s1 | p2"]
@@ -196,7 +196,7 @@ def test_recolour_keeps_scenario_shades(tmp_path):
     tpl = tmp_path / "plot_settings.yaml"
     tpl.write_text("scenarios:\n  s1: '#ff0000'\n  s2: '#0000ff'\n", encoding="utf-8")
     cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
-    plan = compute_live_plan(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
+    plan = live_plan(_comparison_frame(["p1", "p2"]), cfg, "Capacity units", color_path=tpl)
     tpl.write_text("scenarios:\n  s1: '#00ff00'\n  s2: '#0000ff'\n", encoding="utf-8")
     cmap = rebuild_plan_color_map(plan, tpl)
     assert cmap["s1 | p1"] == pytest.approx((0.0, 0.7, 0.0))
@@ -213,7 +213,7 @@ def test_comparison_period_has_one_shade_in_every_scenario(tmp_path):
         "s2": _capacity_frame({("a", "p1"): {"existing": 3.0}, ("a", "p2"): {"existing": 3.0}}),
     }, axis=1, names=["scenario"])
     cfg = _cfg(derive_comparison_config(_shipped("unit_capacity_ed_p")))
-    cmap = compute_live_plan(df, cfg, "Capacity units", color_path=tpl).shared_color_map
+    cmap = live_plan(df, cfg, "Capacity units", color_path=tpl).shared_color_map
     assert "s1 | p1" not in cmap
     assert cmap["s1 | p2"] == pytest.approx((1.0, 0.6, 0.6))
     assert cmap["s2 | p1"] == pytest.approx((0.0, 0.0, 0.7))

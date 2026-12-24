@@ -13,7 +13,8 @@ import pytest
 
 from flextool.plot_outputs.config import PlotConfig
 from tests._support.plot_figures import result_figures
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+from flextool.plot_outputs.plan import build_figure_from_plan
+from tests._support.plot_figures import live_plan
 
 INDEX = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
 
@@ -26,7 +27,7 @@ def _table() -> pd.DataFrame:
 def _figures(cfg: PlotConfig, df: pd.DataFrame | None = None, key: str | None = None) -> list:
     """The figures of the PNGs, after a check that the result viewer's have the same titles and labels."""
     df = _table() if df is None else df
-    plan = compute_live_plan(df, cfg, "Flows", result_key=key)
+    plan = live_plan(df, cfg, "Flows", result_key=key)
     shown = [build_figure_from_plan(plan, i, (0, 2)) for i in range(plan.total_file_count)]
     written = [fig for _, fig in result_figures(df, cfg, "Flows", result_key=key)]
     assert [_texts(f) for f in shown] == [_texts(f) for f in written]

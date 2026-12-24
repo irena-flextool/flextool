@@ -82,7 +82,7 @@ class _FakeViewer:
         self.time_range = n
 
     def _load_break_times(self, scenario):
-        return pd.MultiIndex.from_tuples([("y2050", "t1")], names=["period", "time"])
+        return [("y2050", "t1")]
 
     def _update_file_nav(self):
         pass

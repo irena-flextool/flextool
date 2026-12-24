@@ -14,8 +14,9 @@ import pytest
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.dimension_rules import apply_dimension_rules, with_timeline_gaps
 from flextool.plot_outputs.format_helpers import break_pairs
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
-from flextool.process_outputs._plot_frames import long_table, period_weights
+from flextool.plot_outputs.plan import build_figure_from_plan
+from tests._support.plot_figures import live_plan, year_weights
+from flextool.process_outputs._plot_frames import long_table
 
 ROWS = [("p1", "t1"), ("p1", "t2"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")]
 BREAKS = pd.MultiIndex.from_tuples([("p2", "t1")], names=["period", "time"])
@@ -29,7 +30,7 @@ def _table() -> pd.DataFrame:
 
 def _ruled(rules: str, df: pd.DataFrame | None = None, weights=None, dims: str = "dt_e", **cfg):
     config = PlotConfig(map_dimensions_for_plots=[dims, rules], **cfg)
-    return apply_dimension_rules(long_table(_table() if df is None else df), config, period_weights(weights),
+    return apply_dimension_rules(long_table(_table() if df is None else df), config, year_weights(weights),
                                  break_pairs(BREAKS))
 
 
@@ -126,7 +127,7 @@ def _stack_figure(bars: bool):
     df = pd.DataFrame({"m": [4.0, -1.0], "n": [-2.0, -2.0], "p": [3.0, 1.0]}, index=index).rename_axis(columns="unit")
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tis" if bars else "tts"], legend="all",
                      time_average_duration="1" if bars else None)
-    plan = compute_live_plan(df, cfg, "stack")
+    plan = live_plan(df, cfg, "stack")
     plan.shared_color_map = {"p": (1.0, 0.0, 0.0), "n": (0.0, 1.0, 0.0), "m": (0.0, 0.0, 1.0)}
     return plan, build_figure_from_plan(plan)
 
@@ -165,7 +166,7 @@ def test_the_axis_fits_the_sums_that_are_drawn() -> None:
     index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
     columns = pd.MultiIndex.from_tuples([("S", "u"), ("T", "u")], names=["scenario", "unit"])
     df = pd.DataFrame([[1.0, 2.0], [4.0, 6.0]], index=index, columns=columns)
-    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_ml"]), "x")
+    plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_ml"]), "x")
     assert plan.frame["s0"].to_list() == [3, 10]
     assert plan.subplot_y_ranges == [pytest.approx((-0.5, 10.5))]
 
@@ -180,7 +181,7 @@ def test_a_shared_legend_reads_the_stack_like_that_of_a_subplot(legend) -> None:
     From the top: p1, p2, m; from zero down (m has its entry): n2, n1."""
     index = pd.MultiIndex.from_tuples([("p", "t1"), ("p", "t2")], names=["period", "time"])
     df = pd.DataFrame(_ITEMS, index=index).rename_axis(columns="parameter")        # a category: in table order
-    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_p", "tt_s"], legend=legend), "x")
+    plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_p", "tt_s"], legend=legend), "x")
     plan.shared_color_map = dict.fromkeys(_ITEMS, (0.0, 0.0, 1.0))
     texts = [t.get_text() for t in build_figure_from_plan(plan).axes[0].get_legend().get_texts()]
     assert texts == ["p1", "p2", "m", "n2", "n1"]
@@ -193,7 +194,7 @@ def test_a_shared_legend_takes_the_side_of_an_item_from_the_whole_plot() -> None
     df = pd.DataFrame({("n1", "y"): [-1.0, -1], ("n1", "x"): [-1.0, -1], ("n2", "x"): [0.0, 2]}, index=index)
     df.columns.names = ["node", "parameter"]
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], legend="shared", max_subplots_per_file=1)
-    fig = build_figure_from_plan(compute_live_plan(df, cfg, "x"), 0, (0, 1))
+    fig = build_figure_from_plan(live_plan(df, cfg, "x"), 0, (0, 1))
     assert [t.get_text() for t in fig.axes[0].get_legend().get_texts()] == ["x", "y"]
 
 

@@ -483,7 +483,7 @@ class TestIntegrationWithComputeAllPlotPlans:
     uses the output-dir folder name as the scenario key."""
 
     def test_accumulator_used_for_per_scenario_output_dir(self, tmp_path: Path):
-        from flextool.plot_outputs.orchestrator import compute_all_plot_plans
+        from tests._support.plot_figures import save_plans
 
         scenario_dir = tmp_path / "output_parquet" / "scen_a"
         scenario_dir.mkdir(parents=True)
@@ -506,10 +506,7 @@ class TestIntegrationWithComputeAllPlotPlans:
             },
         }
 
-        compute_all_plot_plans(
-            results, plot_settings, scenario_dir,
-            plot_rows=(0, 4),
-        )
+        save_plans(results, plot_settings, scenario_dir)
 
         # A time-line plan (one row-index level 't', one column level 'node'): its y-range lands in the manifest.
         manifest_path = tmp_path / "output_parquet" / "_axis_bounds.json"
@@ -523,7 +520,7 @@ class TestIntegrationWithComputeAllPlotPlans:
                 assert "scen_a" in scen_map
 
     def test_no_manifest_written_for_non_output_parquet_dir(self, tmp_path: Path):
-        from flextool.plot_outputs.orchestrator import compute_all_plot_plans
+        from tests._support.plot_figures import save_plans
 
         comp_dir = tmp_path / "output_parquet_comparison"
         comp_dir.mkdir(parents=True)
@@ -532,7 +529,7 @@ class TestIntegrationWithComputeAllPlotPlans:
             {"x": [1.0, 2.0]},
             index=pd.Index(["a", "b"], name="t"),
         )
-        compute_all_plot_plans({"rk": df}, {}, comp_dir)
+        save_plans({"rk": df}, {}, comp_dir)
 
         assert not (
             tmp_path / "output_parquet" / "_axis_bounds.json"

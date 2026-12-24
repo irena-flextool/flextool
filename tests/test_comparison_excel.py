@@ -52,7 +52,7 @@ class TestComparisonExcelDirectory(unittest.TestCase):
                 "flextool.scenario_comparison.orchestrator.combine_dispatch_mappings",
             ),
             patch(
-                "flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes",
+                "flextool.scenario_comparison.orchestrator.write_plot_files",
             ),
         ):
             from flextool.scenario_comparison.orchestrator import run
@@ -106,7 +106,7 @@ class TestComparisonExcelDirectory(unittest.TestCase):
                     "flextool.scenario_comparison.orchestrator.combine_dispatch_mappings",
                 ),
                 patch(
-                    "flextool.scenario_comparison.orchestrator.plot_dict_of_dataframes",
+                    "flextool.scenario_comparison.orchestrator.write_plot_files",
                 ),
             ):
                 from flextool.scenario_comparison.orchestrator import run

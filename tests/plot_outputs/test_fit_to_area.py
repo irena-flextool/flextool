@@ -329,7 +329,7 @@ def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
     import pandas as pd
 
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import compute_live_plan
+    from tests._support.plot_figures import live_plan
 
     index = pd.MultiIndex.from_tuples([(u, f"p{k}") for u in ("A", "B", "C") for k in range(n_periods)],
                                       names=["unit", "period"])
@@ -337,7 +337,7 @@ def _vertical_bar_plan(n_periods: int, base_length: float = 6.0):
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_s"], bar_orientation="vertical",
                      base_length=base_length, subplots_per_row=1, xlabel="M CUR")
-    return compute_live_plan(df, cfg, "Costs")
+    return live_plan(df, cfg, "Costs")
 
 
 @pytest.mark.parametrize(("n_periods", "max_height_in"), [(1, None), (1, 7.0), (1, 4.0), (2, 12.0), (2, 9.0), (2, 7.0)])
@@ -370,7 +370,7 @@ def _horizontal_bar_plan(n_periods: int = 4, n_units: int = 10):
     import pandas as pd
 
     from flextool.plot_outputs.config import PlotConfig
-    from flextool.plot_outputs.plan import compute_live_plan
+    from tests._support.plot_figures import live_plan
 
     index = pd.MultiIndex.from_tuples([(f"unit{u:02d}", f"p{k}") for u in range(n_units) for k in range(n_periods)],
                                       names=["unit", "period"])
@@ -378,7 +378,7 @@ def _horizontal_bar_plan(n_periods: int = 4, n_units: int = 10):
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_s"], bar_orientation="horizontal", base_length=4.0,
                      subplots_per_row=2, ylabel="unit")
-    return compute_live_plan(df, cfg, "Capacity")
+    return live_plan(df, cfg, "Capacity")
 
 
 @pytest.mark.parametrize(("max_width_in", "max_height_in"), [(None, None), (30.0, 30.0), (10.0, 6.0), (6.0, 3.0)])

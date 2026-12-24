@@ -23,10 +23,10 @@ from flextool.plot_outputs.plan._model import (
 from flextool.plot_outputs.plan._render import build_figure_from_plan
 from flextool.plot_outputs.plan._compute import (
     compute_live_plan,
-    compute_member_plans,
-    compute_plot_plans_for_result,
     plan_order_is_current,
     rebuild_plan_color_map,
+    result_plans,
+    save_result_plans,
 )
 
 __all__ = [
@@ -35,10 +35,10 @@ __all__ = [
     'Subplot',
     'build_figure_from_plan',
     'compute_live_plan',
-    'compute_member_plans',
-    'compute_plot_plans_for_result',
     'load_plot_plan',
     'plan_order_is_current',
     'rebuild_plan_color_map',
+    'result_plans',
     'save_plot_plan',
+    'save_result_plans',
 ]

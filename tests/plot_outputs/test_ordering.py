@@ -10,7 +10,8 @@ from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.ordering import (
     CATEGORY, ENTITY, TIME, level_kind, merged_rows, ordered_keys, ordered_labels, settings_labels,
 )
-from flextool.plot_outputs.plan import compute_live_plan, plan_order_is_current
+from flextool.plot_outputs.plan import plan_order_is_current
+from tests._support.plot_figures import live_plan
 
 SETTINGS = {"entities": {"unit": {"Wind": "#111111", "coal": "#222222"}, "storage": {"battery": "#333333"},
                          "node": {"west": "#444444"}},
@@ -64,9 +65,9 @@ def table() -> pd.DataFrame:
 
 
 def test_periods_as_subplots_and_lines_follow_the_timeline(table):
-    subplots = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "ut_lm"]), "x")
+    subplots = live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "ut_lm"]), "x")
     assert [sub.title for sub in subplots.subplots] == ["p2", "p10"]
-    lines = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "lt_um"], legend="shared"), "x")
+    lines = live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "lt_um"], legend="shared"), "x")
     assert lines.series[:2] == [["p2"], ["p10"]] and list(lines.shared_color_map) == ["p2", "p10"]
 
 
@@ -74,19 +75,19 @@ def test_plot_settings_order_subplots_lines_and_legend(table, tmp_path):
     path = tmp_path / "plot_settings.yaml"
     path.write_text(yaml.safe_dump(SETTINGS, sort_keys=False), encoding="utf-8")
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_um"])
-    assert [s.title for s in compute_live_plan(table, cfg, "x").subplots] == ["u2", "u10", "wind"]
-    plan = compute_live_plan(table, cfg, "x", color_path=path)
+    assert [s.title for s in live_plan(table, cfg, "x").subplots] == ["u2", "u10", "wind"]
+    plan = live_plan(table, cfg, "x", color_path=path)
     assert [s.title for s in plan.subplots] == ["wind", "u2", "u10"]
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_um"], subplot_order=["u10"])      # goes before the settings
-    assert [s.title for s in compute_live_plan(table, cfg, "x", color_path=path).subplots] == ["u10", "wind", "u2"]
+    assert [s.title for s in live_plan(table, cfg, "x", color_path=path).subplots] == ["u10", "wind", "u2"]
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_lm"], legend="shared")
-    assert list(compute_live_plan(table, cfg, "x", color_path=path).shared_color_map) == ["wind", "u2", "u10"]
+    assert list(live_plan(table, cfg, "x", color_path=path).shared_color_map) == ["wind", "u2", "u10"]
 
 
 def test_a_plan_is_current_until_the_settings_reorder_its_entities(table, tmp_path):
     """The names a comparison adds in the order of the rule change nothing; u10 listed before u2 does."""
     path = tmp_path / "plot_settings.yaml"
-    plan = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_um"]), "x", color_path=path)
+    plan = live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_um"]), "x", color_path=path)
     for listed, current in ((["u2", "u10", "wind"], True), (["u10", "u2"], False), (["other"], True)):
         path = tmp_path / f"{len(listed)}{current}.yaml"
         path.write_text(yaml.safe_dump({"entities": {"unit": dict.fromkeys(listed, "#111111")}}, sort_keys=False),
@@ -99,7 +100,7 @@ def test_joined_pages_share_one_legend_order():
     index = pd.MultiIndex.from_product([["g1", "g2"], ["p1"], ["t1"]], names=["group", "period", "time"])
     df = pd.DataFrame({"b": [1.0, np.nan], "d": [1.0, np.nan], "a": [np.nan, 1.0], "c": [np.nan, 1.0]}, index=index)
     cfg = PlotConfig(map_dimensions_for_plots=["gdt_e", "ftt_l"], legend="shared")
-    plan = compute_live_plan(df.rename_axis(columns="unit"), cfg, "x")
+    plan = live_plan(df.rename_axis(columns="unit"), cfg, "x")
     assert plan.joined_members and list(plan.shared_color_map) == ["a", "b", "c", "d"]
 
 
@@ -141,7 +142,7 @@ def test_steps_of_periods_shown_as_lines_are_merged():
     index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")],
                                       names=["period", "time"])
     df = pd.DataFrame({"u": [1.0, 2, 3, 4, 5]}, index=index).rename_axis(columns="unit")
-    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "lt_u"]), "x")
+    plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "lt_u"]), "x")
     assert plan.time_index_values == ["t1", "t2", "t3"]
     assert plan.series == [["p1"], ["p2"]]
     assert plan.frame["s0"].to_list() == [1, None, 2] and plan.frame["s1"].to_list() == [3, 4, 5]

@@ -112,13 +112,13 @@ def level_letters(cfg: PlotConfig, row_levels: Collection[str], column_levels: C
 
 
 def apply_dimension_rules(
-    table: LongTable, cfg: PlotConfig, period_weights: pl.DataFrame | None = None,
+    table: LongTable, cfg: PlotConfig, weights: pl.DataFrame | None = None,
     breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None,
 ) -> RuledTable | None:
     """*table* after the rules of the plot *cfg*, or ``None`` when the configuration does not fit it (with a
     warning) or no row is left.
 
-    *period_weights*: the years each period represents (``period``, ``scenario``, ``weight``) for 'y' and 'z'; without
+    *weights*: the years each period represents (:func:`period_weights`) for 'y' and 'z'; without
     them every period is one year.  *breaks*: the ``(period, step)`` pairs at which a new time block starts, where the
     chunks of ``time_average_duration`` restart.  *template*: the plot settings, whose listed labels come first in the
     order of a level.  A sum or mean over cells that are all empty stays empty.  In a bar chart, a sum keeps its slot also
@@ -140,7 +140,7 @@ def apply_dimension_rules(
                        "not plotted ('m' sums a level)", cfg.plot_name, "bar" if bars else "time",
                        ", ".join(f"'{h}' ('{rule[h]}')" for h in hidden))
         return None
-    frame, summed = _summed(table, rule, period_weights)
+    frame, summed = _summed(table, rule, weights)
     averaged = [level for level in levels if rule[level] == _MEAN_RULE]
     if averaged:
         frame = _collapsed(frame, [level for level in levels if level in frame.columns and level not in averaged],
@@ -209,6 +209,16 @@ def _collapsed(frame: pl.DataFrame, keep: list[str], value: pl.Expr) -> pl.DataF
 
 def _sum_or_empty() -> pl.Expr:
     return pl.when(pl.col(VALUE).is_not_null().any()).then(pl.col(VALUE).sum())
+
+
+def period_weights(table: LongTable | None) -> pl.DataFrame | None:
+    """The years each period represents (the result ``years_represented__d``) as the 'y' and 'z' rules take them:
+    ``period``, ``scenario`` (without a scenario level an empty label) and ``weight``; ``None`` without a table."""
+    if table is None or table.frame.is_empty():
+        return None
+    scenario = pl.col(ordering.SCENARIO_LEVEL) if ordering.SCENARIO_LEVEL in table.column_levels else pl.lit("")
+    return table.frame.select(pl.col(table.row_levels[-1]).alias("period"), scenario.alias("scenario"),
+                              pl.col(VALUE).alias("weight")).unique(["period", "scenario"], keep="first", maintain_order=True)
 
 
 def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None) -> tuple[pl.DataFrame, list[str]]:

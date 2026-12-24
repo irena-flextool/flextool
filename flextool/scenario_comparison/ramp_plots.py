@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Collection
 from pathlib import Path
 
 import numpy as np
@@ -24,14 +25,10 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from flextool import units_of_measure as uom
-from flextool.plot_outputs.format_helpers import (
-    frame_table,
-    has_timeline_breaks,
-    insert_timeline_breaks,
-    write_plot_data_csv,
-)
+from flextool.plot_outputs.format_helpers import write_plot_data_csv
 from flextool.process_outputs.calc_ramp_envelope import DOWN_BANDS, UP_BANDS
 from flextool.safe_names import safe_file_component
+from flextool.scenario_comparison.step_frames import frame_table, insert_timeline_breaks
 
 logger = logging.getLogger(__name__)
 
@@ -256,7 +253,7 @@ def build_ramp_envelope_figure(
     unit: str = "MW",
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
-    break_times: pd.MultiIndex | None = None,
+    break_times: Collection[tuple[str, str]] | None = None,
     keep_plot_data: bool = False,
     area: tuple[float | None, float | None] | None = None,
 ) -> Figure | None:
@@ -271,7 +268,7 @@ def build_ramp_envelope_figure(
     data = envelope_plot_frame(envelope, timeline)
     if data.empty or data.isna().all().all():
         return None
-    plot = insert_timeline_breaks(data, break_times) if has_timeline_breaks(break_times) else data
+    plot = insert_timeline_breaks(data, break_times)
     fig, ax = new_step_figure(area, 12.0, 0.08, 0.74)
     _draw_envelope_steps(ax, plot, colors)
     ax.axhline(0.0, color="black", linestyle=":", linewidth=0.5)
@@ -445,7 +442,7 @@ def create_ramp_plots(
     groups: list[str],
     nodes: list[str],
     plot_rows: list[int] | tuple[int, int] | None = None,
-    break_times: pd.MultiIndex | dict | None = None,
+    break_times: Collection[tuple[str, str]] | dict | None = None,
     template: dict | None = None,
     write_plot_data: bool = False,
     unit_ctx: dict | None = None,

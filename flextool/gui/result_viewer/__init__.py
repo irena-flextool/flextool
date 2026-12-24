@@ -14,8 +14,6 @@ from pathlib import Path
 from tkinter import ttk
 from typing import TYPE_CHECKING
 
-import pandas as pd
-
 from flextool import project_paths
 from flextool.gui.data_models import ProjectSettings
 from flextool.gui.plot_config_reader import PlotEntry, PlotGroup
@@ -121,22 +119,8 @@ class ResultViewer(
         # save is currently scheduled.
         self._duration_save_after_id: str | None = None
 
-        # Caches for parquet pipeline.
-        #
-        # ``_parquet_cache_key`` is a free-form tuple (not a fixed
-        # ``(scenario, result_key)`` tuple) so
-        # both single-scenario reads and the comparison-mode lazy
-        # plan-parquet union can share the slot.  Concretely:
-        #
-        # * single mode key:    ``(scenario, result_key)``
-        # * comparison-union:   ``("_comparison_union", result_key,
-        #                         sub_config, viewer_scenarios_tuple)``
-        #
-        # ``_parquet_cache_df`` holds the unioned DataFrame so repeated
-        # renders for the same plot don't re-read the per-scenario plan
-        # parquets.  The key prefix disambiguates the two flavours so
-        # cache lookups never alias.
-        self._break_times_cache: "dict[str, pd.MultiIndex | None]" = {}
+        # Per scenario folder (and per set of compared ones): the timeline break steps, None without.
+        self._break_times_cache: dict[str, list[tuple[str, str]] | None] = {}
         # Per tuple of scenario folders: the years each period represents (the 'y' / 'z' plot rules), None without.
         self._period_weights_cache: dict = {}
         # Per scenario folder: its UnitContext (node.unit_of_measure), None when every node is MWh.
@@ -144,8 +128,6 @@ class ResultViewer(
         # The row orders merged for the comparison: the step tables and the period tables share one each.
         from flextool.scenario_comparison.plan_union import RowMerges
         self._row_merges = RowMerges(keep=2)
-        self._parquet_cache_key: tuple = ("", "")
-        self._parquet_cache_df: pd.DataFrame | None = None
 
         # Live plan cache: PlotPlan computed from full data, reused across
         # slider changes.  Cleared on entry/variant/scenario change.
@@ -627,8 +609,6 @@ class ResultViewer(
         self._dispatch_columns.clear()
         self._dispatch_node_iids.clear()
         self._plot_canvas._cache.clear()
-        self._parquet_cache_key = ("", "")
-        self._parquet_cache_df = None
         # Force the shared axis-bounds manifest to reload on the next
         # render — a batch run may have just rewritten it.
         self._axis_manifest = None

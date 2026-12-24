@@ -142,9 +142,9 @@ def test_labels_of_the_plot_settings_come_first_on_rows_groups_and_subplots():
 
 
 def _plans(tmp_path: Path, frame: pd.DataFrame, setting: dict) -> plan_form.PlanForm:
-    from flextool.plot_outputs.orchestrator import compute_all_plot_plans
+    from tests._support.plot_figures import save_plans
 
-    compute_all_plot_plans({"flow_dt_ee": frame}, {"flow_dt_ee": {"default": setting}}, tmp_path)
+    save_plans({"flow_dt_ee": frame}, {"flow_dt_ee": {"default": setting}}, tmp_path)
     (key, sub, plan), = plan_reader.read_plans(tmp_path / "plot_plans")
     return plan_reader.plan_form(key, sub, plan)
 
@@ -186,11 +186,11 @@ def test_one_changed_value_label_or_empty_cell_is_a_difference(tmp_path: Path, f
 def test_the_label_that_colours_a_subplot_is_compared(tmp_path: Path, flows: pd.DataFrame):
     """One file per unit, its bars in the unit's colour: the file of coal is coloured by coal.  A form without the label (of an
     earlier tool) gets it from the title of its file."""
-    from flextool.plot_outputs.plan import compute_member_plans
+    from tests._support.plot_figures import file_member_plans
     from flextool.plot_outputs.config import PlotConfig
 
     bars = flows.groupby(level="period").sum()
-    coal, _wind = compute_member_plans(bars, PlotConfig(map_dimensions_for_plots=["d_ee", "b_fe"], color_entity_class="unit"),
+    coal, _wind = file_member_plans(bars, PlotConfig(map_dimensions_for_plots=["d_ee", "b_fe"], color_entity_class="unit"),
                                        "Flows")
     form = plan_reader.plan_form("flow_d_ee", "default", coal)
     assert [sub["color_label"] for sub in form.info["subplots"]] == ["coal"]

@@ -11,12 +11,10 @@ from pathlib import Path
 from typing import NamedTuple
 
 import numpy as np
-import pandas as pd
 from decimal import Decimal, InvalidOperation
 from matplotlib.ticker import Formatter, FuncFormatter
 
-from flextool.lean_parquet import read_lean_parquet
-from flextool.process_outputs._timeline_breaks import BREAK_LEVELS as _BREAK_LEVELS, empty_breaks
+from flextool.lean_parquet import read_lean_parquet_wide
 from flextool.safe_names import safe_file_component
 
 
@@ -283,13 +281,12 @@ def generate_split_filename(
 # ---------------------------------------------------------------------------
 
 TIMELINE_BREAKS_FILE = 'timeline_breaks.parquet'
-_PERIOD_NAMES = ('period', 'd')
-_TIME_NAMES = ('time', 't')
+_BREAK_LEVELS = ('period', 'time')
 
 logger = logging.getLogger(__name__)
 
 
-def write_timeline_breaks(parquet_dir: str | os.PathLike, breaks: pd.MultiIndex) -> None:
+def write_timeline_breaks(parquet_dir: str | os.PathLike, breaks: Iterable[tuple]) -> None:
     """Write the ``(period, time)`` break steps to ``<parquet_dir>/timeline_breaks.parquet``.
 
     Two Utf8 columns ``period`` and ``time``; written also when there are no breaks, so a replay knows the
@@ -300,53 +297,37 @@ def write_timeline_breaks(parquet_dir: str | os.PathLike, breaks: pd.MultiIndex)
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    table = pa.table(
-        {lv: pa.array([str(v) for v in breaks.get_level_values(lv)], type=pa.string()) for lv in _BREAK_LEVELS})
+    pairs = [tuple(map(str, pair)) for pair in breaks]
+    table = pa.table({level: pa.array([pair[i] for pair in pairs], type=pa.string()) for i, level in enumerate(_BREAK_LEVELS)})
     table = table.replace_schema_metadata({b'flextool': json.dumps({}).encode()})
     pq.write_table(table, os.path.join(str(parquet_dir), TIMELINE_BREAKS_FILE))
 
 
-def load_timeline_breaks(*parquet_dirs: str | os.PathLike) -> pd.MultiIndex:
-    """The union of the ``(period, time)`` break steps in ``timeline_breaks.parquet`` of each directory.
+def load_timeline_breaks(*parquet_dirs: str | os.PathLike) -> list[tuple[str, str]]:
+    """The union of the ``(period, time)`` break steps in ``timeline_breaks.parquet`` of each directory, in the order found.
 
     A missing file, or a file of an earlier format (without both a ``period`` and a ``time`` column), contributes
-    no breaks: such results are drawn without gaps until the scenario is run again.  Returns an empty
-    ``(period, time)`` index when nothing is found.
+    no breaks: such results are drawn without gaps until the scenario is run again.
     """
-    frames = []
+    found: dict[tuple[str, str], None] = {}
     for d in parquet_dirs:
         path = os.path.join(str(d), TIMELINE_BREAKS_FILE)
         if not os.path.exists(path):
             continue
         try:
-            df = read_lean_parquet(path)
+            frame = read_lean_parquet_wide(path)
         except Exception:  # noqa: BLE001
             logger.debug("Could not read timeline breaks %s", path, exc_info=True)
             continue
-        if not set(_BREAK_LEVELS) <= set(df.columns):
+        if not set(_BREAK_LEVELS) <= set(frame.columns):
             logger.debug("Timeline breaks %s are in an earlier format (no period and time columns); ignored", path)
             continue
-        frames.append(df[_BREAK_LEVELS].astype(str))
-    if not frames:
-        return empty_breaks()
-    out = pd.concat(frames, ignore_index=True).drop_duplicates()
-    return pd.MultiIndex.from_frame(out, names=_BREAK_LEVELS)
-
-
-def has_timeline_breaks(breaks: pd.MultiIndex | None) -> bool:
-    """True when ``breaks`` holds at least one break step."""
-    return breaks is not None and len(breaks) > 0
-
-
-def _level_position(names, candidates: tuple[str, ...]) -> int | None:
-    for i, name in enumerate(names):
-        if name is not None and str(name).lower() in candidates:
-            return i
-    return None
+        found.update(dict.fromkeys((str(d), str(t)) for d, t in frame.select(_BREAK_LEVELS).iter_rows()))
+    return list(found)
 
 
 def break_pairs(breaks: Iterable[tuple] | None) -> frozenset[tuple[str, str]]:
-    """The ``(period, step)`` break steps of *breaks* (a break index, ``None`` for none) as text pairs."""
+    """The ``(period, step)`` break steps of *breaks* (``None`` for none) as text pairs."""
     return frozenset((str(d), str(t)) for d, t in breaks) if breaks is not None else frozenset()
 
 
@@ -392,34 +373,6 @@ def gap_rows_before(positions: np.ndarray, gap_rows: int, n_rows: int) -> tuple[
             np.insert(np.zeros(n_rows, dtype=bool), at, True))
 
 
-def _frame_break_positions(df: pd.DataFrame, breaks: pd.MultiIndex) -> np.ndarray:
-    """:func:`break_positions` of the rows of a dispatch or ramp frame *df* (of one scenario, without a period among
-    its columns)."""
-    names = list(df.index.names)
-
-    def labels(candidates: tuple[str, ...]) -> list[str] | None:
-        level = _level_position(names, candidates)
-        return None if level is None else [str(v) for v in df.index.get_level_values(level)]
-
-    return break_positions(break_pairs(breaks), labels(_TIME_NAMES), labels(_PERIOD_NAMES))
-
-
-def insert_timeline_breaks(df: pd.DataFrame, breaks: pd.MultiIndex | None, gap_rows: int = 3) -> pd.DataFrame:
-    """The dispatch or ramp frame *df* with *gap_rows* empty (NaN) rows before each timeline break, so that the gap shows
-    in the plot; the gap rows carry the index label of the row before them."""
-    if not has_timeline_breaks(breaks) or df.empty:
-        return df
-    pos = _frame_break_positions(df, breaks)
-    if len(pos) == 0:
-        return df
-    take, is_gap = gap_rows_before(pos, gap_rows, len(df))
-    out = df.iloc[take]
-    labels = out.index
-    out = out.reset_index(drop=True).where(np.broadcast_to(~is_gap[:, None], out.shape))
-    out.index = labels
-    return out
-
-
 # ---------------------------------------------------------------------------
 #  Plotted data as CSV
 # ---------------------------------------------------------------------------
@@ -433,17 +386,6 @@ class DrawnTable(NamedTuple):
     rows: list[tuple]
     series: list[str]
     values: list[list]
-
-
-def frame_table(title: str | None, frame: pd.DataFrame) -> DrawnTable:
-    """The :class:`DrawnTable` of a pandas *frame* (dispatch and ramp plots); the values of a column key are
-    joined by ``" | "``."""
-    multi = isinstance(frame.index, pd.MultiIndex)
-    names = [str(n) if n is not None else f"level_{i}" if multi else "index" for i, n in enumerate(frame.index.names)]
-    columns = ([" | ".join(str(v) for v in c) for c in frame.columns] if isinstance(frame.columns, pd.MultiIndex)
-               else [str(c) for c in frame.columns])
-    return DrawnTable(title, names, list(frame.index) if multi else [(v,) for v in frame.index], columns,
-                      [frame.iloc[:, i].tolist() for i in range(frame.shape[1])])
 
 
 def unique_series_names(columns: list[str], taken: set[str]) -> list[str]:

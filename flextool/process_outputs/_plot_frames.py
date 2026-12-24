@@ -1,73 +1,64 @@
-"""The pandas results of ``write_outputs`` and the scenario comparison as the polars tables ``plot_outputs`` reads.
+"""The pandas results of ``write_outputs`` as the polars tables ``plot_outputs`` reads: the one adapter between the two.
 
-The one adapter between the two: the output tables are pandas frames, the plots read a
-:class:`~flextool.plot_outputs.long_table.LongTable`.  Labels become text here, once per distinct label, with Python's
-``str()``.
+Labels become text here, once per distinct label, with Python's ``str()``.
 """
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Mapping
+from functools import partial
 
 import numpy as np
 import pandas as pd
 import polars as pl
 
-from flextool.lean_parquet import LeanLayout, to_long
-from flextool.plot_outputs.long_table import ROW, VALUE, LongTable, TableLabels, without_repeated_rows
+from flextool.plot_outputs.long_table import LongTable, TableLabels, WideTable
 
 
-def _level_names(index: pd.Index, prefix: str) -> tuple[str, ...]:
-    return tuple(str(n) if n is not None else f"{prefix}_{i}" for i, n in enumerate(index.names))
+def _level_names(index: pd.Index, prefix: str) -> list[str]:
+    return [str(n) if n is not None else f"{prefix}_{i}" for i, n in enumerate(index.names)]
 
 
-def _level_texts(index: pd.Index) -> list[list[str]]:
-    """Per level of *index* the text of its label at every position."""
-    out = []
+def index_labels(index: pd.Index, prefix: str = "level") -> pl.DataFrame:
+    """The labels of *index* as text, one column per level (an unnamed one is ``<prefix>_<i>``).  A level name used twice
+    raises ``ValueError``."""
+    names = _level_names(index, prefix)
+    _refuse_repeated_names(names)
+    texts = []
     for i in range(index.nlevels):
         codes, labels = pd.factorize(index.get_level_values(i), use_na_sentinel=False)
-        out.append(np.array([str(v) for v in labels], dtype=object)[codes].tolist() if len(codes) else [])
-    return out
+        texts.append(np.array([str(v) for v in labels], dtype=object)[codes].tolist() if len(codes) else [])
+    return pl.DataFrame(dict(zip(names, texts, strict=True)), schema=dict.fromkeys(names, pl.String))
+
+
+def _refuse_repeated_names(names: list[str]) -> None:
+    if len(set(names)) != len(names):
+        raise ValueError(f"a result table with two levels of the same name cannot be plotted: {names}")
 
 
 def table_labels(df: pd.DataFrame) -> TableLabels:
     """The labels of the result table *df*.  The one column of a table without a column level (a total per row) has the empty
     label: its name (pandas' ``0``) says nothing.  A level name used twice raises ``ValueError``."""
-    row_levels, column_levels = _level_names(df.index, "level"), _level_names(df.columns, "column_level")
-    names = [*row_levels, *column_levels]
-    if len(set(names)) != len(names):
-        raise ValueError(f"a result table with two levels of the same name cannot be plotted: {names}")
-    column_texts = [[""]] if len(df.columns) == 1 and list(df.columns.names) == [None] else _level_texts(df.columns)
-    frames = [pl.DataFrame(dict(zip(levels, texts, strict=True)), schema=dict.fromkeys(levels, pl.String))
-              for levels, texts in ((row_levels, _level_texts(df.index)), (column_levels, column_texts))]
-    return TableLabels(row_levels, column_levels, *frames)
+    rows, columns = index_labels(df.index), index_labels(df.columns, "column_level")
+    _refuse_repeated_names([*rows.columns, *columns.columns])
+    if len(df.columns) == 1 and list(df.columns.names) == [None]:
+        columns = columns.with_columns(pl.lit("").alias(columns.columns[0]))
+    return TableLabels(tuple(rows.columns), tuple(columns.columns), rows, columns)
 
 
 def long_table(df: pd.DataFrame, name: str = "a result") -> LongTable:
     """The result table *df* (called *name* in the log) in long form; an empty (NaN) cell becomes null, and a row label that
-    occurs twice one row (:func:`~flextool.plot_outputs.long_table.without_repeated_rows`)."""
-    labels = table_labels(df)
-    physical = [f"__column_{i}" for i in range(df.shape[1])]
-    values = pl.from_numpy(np.asfortranarray(df.to_numpy(dtype=float)), schema=physical, orient="row").select(
-        pl.all().fill_nan(None))
-    wide = pl.concat([labels.rows.with_row_index(ROW), values], how="horizontal")
-    layout = LeanLayout(idx=(ROW, *labels.row_levels), index_physical=(ROW, *labels.row_levels),
-                        col=labels.column_levels, columns=tuple(labels.columns.rows()), physical=tuple(physical),
-                        column_meta=None, num_rows=len(df), lean=True)
-    return without_repeated_rows(
-        LongTable(to_long(wide, layout, value_name=VALUE), labels.row_levels, labels.column_levels), name)
+    occurs twice one row (:meth:`~flextool.plot_outputs.long_table.WideTable.without_repeated_rows`)."""
+    values = pl.from_numpy(np.asfortranarray(df.to_numpy(dtype=float)), schema=[f"c{i}" for i in range(df.shape[1])],
+                           orient="row").select(pl.all().fill_nan(None))
+    return WideTable(table_labels(df), values).without_repeated_rows(name).long()
 
 
-def period_weights(weights: "pd.Series | pd.DataFrame | None") -> pl.DataFrame | None:
-    """The years each period represents, as the 'y' / 'z' rules on a long table join them: ``period``, ``weight`` and,
-    for a table with one column per compared scenario, ``scenario``.  Without the scenario level a plot takes the
-    first column."""
-    if weights is None:
-        return None
-    if isinstance(weights, pd.Series):
-        weights = weights.to_frame()
-    columns: Iterable = weights.columns
-    periods = [str(p) for p in weights.index]
-    return pl.concat([
-        pl.DataFrame({"period": periods, "scenario": [str(name)] * len(periods),
-                      "weight": weights.iloc[:, i].to_numpy(dtype=float)}).with_columns(pl.col("weight").fill_nan(None))
-        for i, name in enumerate(columns)])
+def plot_tables(results: Mapping[str, pd.DataFrame | pd.Series | pd.Index]) -> dict[str, Callable[[], LongTable | None]]:
+    """The result tables of a run as :func:`~flextool.plot_outputs.orchestrator.compute_all_plot_plans` takes them: per result
+    key a function that makes its long form (``None`` for an empty table).  The sets among the results are no tables."""
+    return {key: partial(_long_or_none, df.to_frame() if isinstance(df, pd.Series) else df, key)
+            for key, df in results.items() if not isinstance(df, pd.Index)}
+
+
+def _long_or_none(df: pd.DataFrame, name: str) -> LongTable | None:
+    return None if df.empty else long_table(df, name)

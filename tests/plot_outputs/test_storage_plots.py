@@ -156,11 +156,11 @@ def test_a_removed_table_gets_one_w0407_naming_its_new_table(records) -> None:
 
 
 def test_a_removed_table_is_not_also_w0406_and_the_other_plots_are_drawn(records, tmp_path) -> None:
-    from flextool.plot_outputs.orchestrator import plot_dict_of_dataframes
+    from tests._support.plot_figures import write_plots
 
     capacity = pd.DataFrame([[100.0, 50.0]], index=pd.Index(["p2020"], name="period"),
                             columns=pd.Index(["coal", "wind"], name="unit"))
-    plot_dict_of_dataframes({"unit_capacity_ed_p": capacity}, str(tmp_path), _user_plots(),
+    write_plots({"unit_capacity_ed_p": capacity}, str(tmp_path), _user_plots(),
                             active_settings=["default"])
     messages = records()
     assert [m for m in messages if "W-0407" in m]

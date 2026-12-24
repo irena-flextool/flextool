@@ -12,7 +12,8 @@ import pandas as pd  # noqa: E402
 import pytest  # noqa: E402
 
 from flextool.plot_outputs.config import PlotConfig  # noqa: E402
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan  # noqa: E402
+from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 
 EMPTY = float("nan")
 ORIENTATIONS = ["horizontal", "vertical"]
@@ -27,7 +28,7 @@ def _table(columns: dict[tuple | str, list[float]], levels: list[str], periods=(
 
 
 def _plan(df: pd.DataFrame, dimensions: str, rules: str, settings=None, **cfg):
-    return compute_live_plan(df, PlotConfig(map_dimensions_for_plots=[dimensions, rules], **cfg), "test",
+    return live_plan(df, PlotConfig(map_dimensions_for_plots=[dimensions, rules], **cfg), "test",
                              color_path=settings)
 
 
@@ -206,9 +207,9 @@ TAB10 = matplotlib.colormaps["tab10"].colors
 
 
 def _files(df: pd.DataFrame, dimensions: str, rules: str, **cfg) -> list:
-    from flextool.plot_outputs.plan import compute_member_plans
+    from tests._support.plot_figures import file_member_plans
 
-    return compute_member_plans(df, PlotConfig(map_dimensions_for_plots=[dimensions, rules], **cfg), "test")
+    return file_member_plans(df, PlotConfig(map_dimensions_for_plots=[dimensions, rules], **cfg), "test")
 
 
 def test_an_item_has_one_colour_in_all_files() -> None:
@@ -240,10 +241,10 @@ def test_bars_coloured_by_the_entity_of_their_file() -> None:
 def test_the_value_axis_shows_the_unit_of_the_table(orientation, value_axis, rules, unit) -> None:
     """The flows of units per period are annual amounts; their sum over the represented years is not per year."""
     cfg = PlotConfig(map_dimensions_for_plots=["d_ee", rules], bar_orientation=orientation)
-    plan = compute_live_plan(_table(UNITS, ["unit", "node"]), cfg, "test", result_key="unit_outputNode_d_ee")
+    plan = live_plan(_table(UNITS, ["unit", "node"]), cfg, "test", result_key="unit_outputNode_d_ee")
     assert getattr(plan, value_axis) == unit
     assert getattr(plan, "ylabel" if value_axis == "xlabel" else "xlabel") is None
-    kept = compute_live_plan(_table(UNITS, ["unit", "node"]), PlotConfig(
+    kept = live_plan(_table(UNITS, ["unit", "node"]), PlotConfig(
         map_dimensions_for_plots=["d_ee", rules], bar_orientation=orientation, **{value_axis: "own"}), "test",
         result_key="unit_outputNode_d_ee")
     assert getattr(kept, value_axis) == "own"
@@ -356,7 +357,7 @@ def test_an_edit_that_reorders_the_files_makes_a_plan_stale(tmp_path, rules) -> 
 def test_a_unit_is_shown_only_when_it_is_that_of_the_bars(table, dims, rules, more, unit) -> None:
     df = _table(UNITS, ["unit", "node"]) if dims == "d_ee" else _table({"a": [1, 2], "b": [3, 4]}, ["item"])
     cfg = PlotConfig(map_dimensions_for_plots=[dims, rules], **more)
-    assert compute_live_plan(df, cfg, "test", result_key=table).xlabel == unit
+    assert live_plan(df, cfg, "test", result_key=table).xlabel == unit
 
 
 def test_a_time_chart_shows_the_unit_of_its_steps_only() -> None:
@@ -366,7 +367,7 @@ def test_a_time_chart_shows_the_unit_of_its_steps_only() -> None:
 
     def label(rules: str, **more) -> str | None:
         cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", rules], **more)
-        return compute_live_plan(df, cfg, "test", result_key="unit_outputNode_dt_ee").ylabel
+        return live_plan(df, cfg, "test", result_key="unit_outputNode_dt_ee").ylabel
     assert label("tt_lu") == "MW"
     assert label("at_lu") == "MW"
     assert label("mt_lu") is None

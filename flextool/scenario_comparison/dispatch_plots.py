@@ -1,6 +1,7 @@
 """Dispatch area plots: render and save stacked-area dispatch plots for nodeGroups and nodes."""
 
 import logging
+from collections.abc import Collection
 from typing import NamedTuple
 
 import pandas as pd
@@ -16,6 +17,7 @@ from flextool.scenario_comparison.dispatch_data import (
     prepare_dispatch_data,
     prepare_node_dispatch_data,
 )
+from flextool.scenario_comparison.step_frames import insert_timeline_breaks
 from flextool.plot_outputs.format_helpers import unique_series_names
 from flextool.plot_outputs.plot_lines import draw_stacked_area, plot_line
 from flextool.plot_outputs.unit_labels import dispatch_ylabel
@@ -219,7 +221,7 @@ def _build_dispatch_figure(
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
-    break_times: pd.MultiIndex | None = None,
+    break_times: Collection[tuple[str, str]] | None = None,
     area: tuple[float | None, float | None] | None = None,
 ) -> plt.Figure | None:
     """Build a dispatch stacked-area Figure and return it (without saving or closing).
@@ -227,8 +229,6 @@ def _build_dispatch_figure(
     Returns None if there's nothing to plot.  *area* (the plot area's ``(width, height)`` in inches on screen) fits
     the drawing area to it (:func:`step_plot_layout`).
     """
-    from flextool.plot_outputs.format_helpers import has_timeline_breaks, insert_timeline_breaks
-
     # Colors of the stacked columns ('Curtailed' is drawn as a line)
     plot_cols = [col for col in df_dispatch.columns if col != 'Curtailed']
     plot_colors = dispatch_column_colors(plot_cols, colors)
@@ -237,7 +237,7 @@ def _build_dispatch_figure(
     df_plot = df_dispatch.iloc[timeline[0]:timeline[1]]
 
     # Insert NaN rows at timeline breaks for visual gaps
-    if has_timeline_breaks(break_times):
+    if break_times:
         df_plot = insert_timeline_breaks(df_plot, break_times)
         if inflow_series is not None:
             inflow_series = insert_timeline_breaks(
@@ -284,7 +284,7 @@ def _build_dispatch_figure(
 
     # Plot demand line
     if has_demand:
-        if has_timeline_breaks(break_times):
+        if break_times:
             inflow_plot = inflow_series
         else:
             inflow_plot = inflow_series.iloc[timeline[0]:timeline[1]]
@@ -371,7 +371,7 @@ def plot_dispatch_area(
     colors: dict | None = None,
     timeline: tuple[int, int] = (0, 168),
     ylim: tuple[float, float] | None = None,
-    break_times: pd.MultiIndex | None = None,
+    break_times: Collection[tuple[str, str]] | None = None,
     write_plot_data: bool = False,
 ) -> None:
     """Create a stacked area dispatch plot with demand line.
@@ -410,7 +410,7 @@ def create_dispatch_plots(
     scenarios: list[str],
     write_xlsx: bool = False,
     plot_rows: list[int] | tuple[int, int] | None = None,
-    break_times: pd.MultiIndex | dict[str, pd.MultiIndex] | None = None,
+    break_times: Collection[tuple[str, str]] | dict[str, Collection[tuple[str, str]]] | None = None,
     debug: bool = False,
     settings_path: str | Path | None = None,
     write_plot_data: bool = False,

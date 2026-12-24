@@ -23,7 +23,8 @@ from flextool import units_of_measure as uom  # noqa: E402
 from flextool._resources import package_data_path  # noqa: E402
 from flextool.plot_outputs.config import PlotConfig, default_axis_label_for, default_ylabel_for  # noqa: E402
 from tests._support.plot_figures import result_figures  # noqa: E402
-from flextool.plot_outputs.plan import compute_live_plan, load_plot_plan, save_plot_plan  # noqa: E402
+from flextool.plot_outputs.plan import load_plot_plan, save_plot_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 from flextool.plot_outputs.unit_labels import fill_default, merged_context  # noqa: E402
 from flextool.process_outputs._output_meta import DEFAULT_UNITS_ONLY, UNIT_SOURCE, UnitContext  # noqa: E402
 
@@ -212,7 +213,7 @@ FLOWS_CFG = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_su"], ylabel="{A}/
 
 
 def test_subplot_per_node_takes_the_nodes_unit() -> None:
-    plan = compute_live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     by_title = dict(zip([sub.title for sub in plan.subplots], plan.ylabel))
     assert by_title == {"elec": "MWh/h", "water": "m3/h"}
     figures = result_figures(FLOWS, FLOWS_CFG, "flows", plot_rows=(0, 4),
@@ -222,7 +223,7 @@ def test_subplot_per_node_takes_the_nodes_unit() -> None:
 
 def test_default_context_fills_mwh() -> None:
     for ctx in (None, UnitContext(), {"A": UnitContext()}):
-        plan = compute_live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=ctx)
+        plan = live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=ctx)
         assert plan.ylabel == "MWh/h" and plan.batch_ylabels is None
 
 
@@ -230,16 +231,16 @@ def test_stack_over_nodes_of_different_units_is_mixed() -> None:
     """A sum or stack over nodes of different units has no unit; lines over them list each unit."""
     chp = _dt_frame([("chp", "water"), ("chp", "elec")], ["unit", "node"])
     stacked = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_us"], ylabel="{A}/h")
-    plan = compute_live_plan(chp, stacked, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(chp, stacked, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert plan.ylabel == MIXED
     # One subplot per unit, nodes stacked: each unit's stack is over one node here.
-    plan = compute_live_plan(FLOWS, stacked, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(FLOWS, stacked, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert dict(zip([sub.title for sub in plan.subplots], plan.ylabel)) == {"coal": "MWh/h", "desal": "m3/h"}
     summed = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_mm"], ylabel="{A}/h")
-    plan = compute_live_plan(FLOWS, summed, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(FLOWS, summed, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert plan.ylabel == MIXED
     lines = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_ml"], ylabel="{A}/h")
-    plan = compute_live_plan(FLOWS, lines, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(FLOWS, lines, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert plan.ylabel == "MWh/h; m3/h"
 
 
@@ -247,18 +248,18 @@ def test_group_and_connection_sums() -> None:
     """A nodeGroup over elec and water, and connections stacked across units: mixed; an all-MWh group: MWh/h."""
     groups = _dt_frame([("all",), ("power",)], ["group"])
     cfg = PlotConfig(map_dimensions_for_plots=["dt_g", "tt_u"], ylabel="{A}/h")
-    plan = compute_live_plan(groups, cfg, "groups", result_key="nodeGroup_flows_dt_g", unit_ctx=CTX)
+    plan = live_plan(groups, cfg, "groups", result_key="nodeGroup_flows_dt_g", unit_ctx=CTX)
     assert dict(zip([sub.title for sub in plan.subplots], plan.ylabel)) == {"all": MIXED, "power": "MWh/h"}
     conns = _dt_frame([("line",), ("pipe",)], ["process"])
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_s"], ylabel="{A}/h")
-    plan = compute_live_plan(conns, cfg, "conns", result_key="connection_dt_eee", unit_ctx=CTX)
+    plan = live_plan(conns, cfg, "conns", result_key="connection_dt_eee", unit_ctx=CTX)
     assert plan.ylabel == MIXED
 
 
 def test_power_features_stay_mw() -> None:
     """A reserve table with an m3 node in the context keeps its literal label (M1)."""
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_su"], ylabel="MWh/h")
-    plan = compute_live_plan(FLOWS, cfg, "x", result_key="process_reserve_upDown_node_dt_eppe", unit_ctx=CTX)
+    plan = live_plan(FLOWS, cfg, "x", result_key="process_reserve_upDown_node_dt_eppe", unit_ctx=CTX)
     assert plan.ylabel == "MWh/h"
 
 
@@ -269,7 +270,7 @@ def test_capacity_bars_by_row() -> None:
     df = pd.DataFrame({"total": [5.0, 7.0]}, index=rows)
     df.columns.name = "parameter"
     cfg = PlotConfig(map_dimensions_for_plots=["ed_p", "bu_g"], xlabel="{R}")
-    plan = compute_live_plan(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
+    plan = live_plan(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
     assert plan.xlabel == "MW; m3/h"
     figures = result_figures(df, cfg, "cap", result_key="unit_capacity_ed_p", unit_ctx=CTX)
     texts = [ax.get_xlabel() for _t, fig in figures for ax in fig.axes if ax.get_xlabel()]
@@ -281,7 +282,7 @@ def test_capacity_bars_by_row() -> None:
 def test_file_batches_keep_their_labels(tmp_path) -> None:
     """One subplot per file: each file has its own label, kept through save / load of the plan."""
     cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_su"], ylabel="{A}/h", max_subplots_per_file=1)
-    plan = compute_live_plan(FLOWS, cfg, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
+    plan = live_plan(FLOWS, cfg, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert plan.batch_ylabels == ["MWh/h", "m3/h"]
     save_plot_plan(plan, tmp_path, "unit_outputNode_dt_ee", "default")
     loaded = load_plot_plan(tmp_path, "unit_outputNode_dt_ee", "default")

@@ -9,7 +9,8 @@ import pandas as pd
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.plan import compute_live_plan, load_plot_plan, save_plot_plan
+from flextool.plot_outputs.plan import load_plot_plan, save_plot_plan
+from tests._support.plot_figures import live_plan
 
 STEPS = [f"t{i:02d}" for i in range(6)]
 PERIODS = ["p1", "p1", "p1", "p2", "p2", "p2"]
@@ -25,7 +26,7 @@ def test_labels_survive_save_and_load(tmp_path: Path, levels, index, periods) ->
     columns = pd.MultiIndex.from_product([["A", "B"], ["x", "y", "z"]], names=["node", "unit"])
     df = pd.DataFrame(np.arange(36.0).reshape(6, 6), index=index, columns=columns)
     cfg = PlotConfig(map_dimensions_for_plots=[f"{levels}_ee", "x" * (len(levels) - 1) + "t_ul"])
-    plan = compute_live_plan(df, cfg, "test")
+    plan = live_plan(df, cfg, "test")
     save_plot_plan(plan, tmp_path, "rk", "cfg")
     for shown in (plan, load_plot_plan(tmp_path, "rk", "cfg")):
         assert shown.time_index_values == STEPS
@@ -37,7 +38,7 @@ class TestBarChartNoTimeFields:
     def test_bar_chart_time_fields_remain_none_after_roundtrip(self, tmp_path: Path):
         df = pd.DataFrame({"x": [1.0, float("nan"), 0.0], "y": [4.0, 5.0, 6.0]},
                           index=pd.Index(["p1", "p2", "p3"], name="period")).rename_axis(columns="unit")
-        plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["d_e", "b_g"]), "bars")
+        plan = live_plan(df, PlotConfig(map_dimensions_for_plots=["d_e", "b_g"]), "bars")
         save_plot_plan(plan, tmp_path, "rk", "bar")
         loaded = load_plot_plan(tmp_path, "rk", "bar")
         assert loaded.chart_type == "bar"

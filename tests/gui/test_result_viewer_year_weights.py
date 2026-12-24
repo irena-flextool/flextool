@@ -58,8 +58,8 @@ def project(tmp_path):
 
 def test_weights_are_read_per_scenario(project):
     weights = _viewer(project)._load_period_weights(["A", "B"])
-    assert weights.loc["p1", "A"] == 2.0 and weights.loc["p2", "A"] == 3.0
-    assert weights.loc["p1", "B"] == 1.0 and weights.loc["p2", "B"] == 1.0
+    assert sorted(weights.select("scenario", "period", "weight").rows()) == [
+        ("A", "p1", 2.0), ("A", "p2", 3.0), ("B", "p1", 1.0), ("B", "p2", 1.0)]
 
 
 def test_no_table_means_no_weights(tmp_path):
@@ -100,9 +100,6 @@ def test_single_scenario_live_plan_is_weighted(project, rule, expected):
     """A single-scenario plan computed in the viewer (no disk plan, or a recolour recompute) holds the weighted
     value."""
     rv = _viewer(project)
-    rv._parquet_cache_key = None
-    rv._parquet_cache_df = None
     cfg = PlotConfig(plot_name="w", map_dimensions_for_plots=["d_e", rule])
-    df = rv._load_parquet("A", "flow__d")
-    plan = rv._compute_scenario_live_plan("A", df, cfg, "w", None, "flow__d")
+    plan = rv._compute_scenario_live_plan("A", cfg, "w", None, "flow__d")
     assert plan.frame["s0"].to_list() == [expected]

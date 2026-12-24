@@ -2,62 +2,45 @@
 Plot Outputs Orchestrator
 =========================
 
-Entry point for the plot_outputs module.
+compute_all_plot_plans() — the plans of every plot, computed once: saved for the result viewer, and returned for the image
+files
 
-plot_dict_of_dataframes() — public entry point
-  - Parses settings into PlotConfig
-  - Computes the plans of every plot (the plan package) and draws the image files from them
-
-compute_all_plot_plans() — the plans of every plot, saved for the result viewer
+write_plot_files() — the image files, drawn from those plans
 """
+import json
+import logging
 import os
-from collections.abc import Iterator
+import shutil
+import tempfile
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from itertools import islice
 from pathlib import Path
-import pandas as pd
+from typing import NamedTuple
+
 import matplotlib
 matplotlib.use('Agg')  # Use non-interactive backend
 import matplotlib.pyplot as plt
-import logging
+
 from flextool import project_paths
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
-from flextool.plot_outputs.config import (
-    PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format,
-)
 from flextool.plot_outputs.color_template import plot_settings_write_plot_data
-from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan, compute_member_plans
+from flextool.plot_outputs.config import (
+    REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format, plot_config, unknown_settings,
+)
+from flextool.plot_outputs.dimension_rules import period_weights
+from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
+from flextool.plot_outputs.long_table import LongTable
+from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan
 from flextool.plot_outputs.plan._render import file_title, subplot_tables
+from flextool.plot_outputs.shared_manifest import ManifestAccumulator
+
+#: The result table with the years each period represents.
+YEARS_TABLE = 'years_represented__d'
 
 logger = logging.getLogger(__name__)
 logging.getLogger('matplotlib.category').disabled = True
 matplotlib.rcParams['axes.spines.top'] = False
 matplotlib.rcParams['axes.spines.right'] = False
-
-
-def _extract_period_weights(results_dict: dict):
-    """Pull years_represented weights out of results_dict if present.
-
-    Returns a Series (period → weight) when the frame has a single column,
-    or a DataFrame (period × scenario) when the frame carries scenario in
-    its column MultiIndex.  Returns None when the key is absent or empty.
-    """
-    df = results_dict.get('years_represented__d')
-    if df is None or df.empty:
-        return None
-    # Drop the 'scenario' level on the row index if present (per-scenario parquets).
-    if isinstance(df.index, pd.MultiIndex) and 'scenario' in df.index.names:
-        df = df.droplevel('scenario')
-    if isinstance(df.columns, pd.MultiIndex) and 'scenario' in df.columns.names:
-        # Collapse the inner 'years_represented' level; keep scenario as cols.
-        other_levels = [n for n in df.columns.names if n != 'scenario']
-        wide = df.droplevel(other_levels, axis=1) if other_levels else df
-        # Deduplicate identical scenario columns from any extra row-level leftovers.
-        wide = wide.loc[:, ~wide.columns.duplicated()]
-        return wide
-    if df.shape[1] == 1:
-        return df.iloc[:, 0]
-    return df
 
 
 def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int, int] | None:
@@ -98,153 +81,98 @@ def plot_data_wanted(write_plot_data: bool, color_path: Path | None) -> bool:
     return plot_settings_write_plot_data(color_path)
 
 
-def plot_dict_of_dataframes(results_dict, plot_dir, plot_settings,
-        active_settings=('default',), plot_rows=(0, 167), delete_existing_plots=True,
-        plot_file_format='png', only_first_file=False,
-        break_times: pd.MultiIndex | None = None,
-        color_path: Path | None = None,
-        write_plot_data: bool = False,
-        unit_ctx=None):
-    """
-    Plot dataframes from a dictionary according to key suffixes.
+class PlotFiles(NamedTuple):
+    """What the image files of one plot are drawn from: their name (without number and extension), the configuration (whose
+    time charts are cut to the rows shown, :func:`rows_window`), and the plans, one per file member."""
+
+    name: str
+    cfg: PlotConfig
+    plans: list[PlotPlan]
+
+
+def write_plot_files(plots: Iterable[PlotFiles], plot_dir: str, plot_rows: tuple[int, int] = (0, 167),
+                     delete_existing_plots: bool = True, plot_file_format: str = 'png', only_first_file: bool = False,
+                     write_plot_data: bool = False) -> None:
+    """Draw the image files of *plots* (:func:`compute_all_plot_plans`) into the folder *plot_dir*.
 
     Args:
-        results_dict: Dictionary of pandas DataFrames
-        plot_dir: Directory to save PNG files
-        plot_settings: Dict mapping result keys to plot configuration
-        active_settings: List of named configs to activate (default ['default'])
-        plot_rows: Row slice to apply for time-series plots
-        delete_existing_plots: If True, delete all existing plots in plot_dir (default True)
-        write_plot_data: Also write the data drawn in each plot file as a CSV with the same stem.  Also on when
-            the plot settings file at *color_path* has a top-level ``write_plot_data: true``.
-        unit_ctx: The run's UnitContext (or one per compared scenario): the axis labels' unit tokens follow the
-            nodes' unit_of_measure (see plot_outputs.unit_labels); None fills them for MWh.
+        plot_rows: The rows (steps) a time chart is cut to
+        delete_existing_plots: Empty the folder of files first (``config.yaml`` stays)
+        only_first_file: Only the first file of each plot
+        write_plot_data: Also write the data drawn in each file as a CSV with the same stem (:func:`plot_data_wanted`)
     """
-    write_plot_data = plot_data_wanted(write_plot_data, color_path)
-
-    # Flatten new-format entries (entry-name grouping) to flat result_key mapping
-    plot_settings = flatten_new_format(plot_settings)
-
-    # Extract period weights once (for 'y'/'z' rules).  Accept either a Series
-    # (period → years) for single-scenario data, or a DataFrame with 'scenario'
-    # as the column level for combined/comparison data.
-    period_weights = _extract_period_weights(results_dict)
-
-    # Empty plot dir if requested
     if delete_existing_plots:
         for filename in os.listdir(plot_dir):
             file_path = os.path.join(plot_dir, filename)
-            if filename == 'config.yaml':
-                continue
-            if os.path.isfile(file_path):
+            if filename != 'config.yaml' and os.path.isfile(file_path):
                 os.remove(file_path)
 
-    skipped_files = 0  # track files not plotted due to only_first_file
-
-    # Plot keys without results: one Note line for all (W-0406), the full list in the debug log.  A removed table
-    # had its own W-0407 (flatten_new_format).
-    missing = [key for key in plot_settings if key not in results_dict and key not in REMOVED_RESULT_TABLES]
-    if missing:
-        from flextool import run_warnings
-        run_warnings.note("W-0406", missing)
-
-    for key in plot_settings:
-        if key not in results_dict:
-            continue
-        df_orig = results_dict[key]
-        if df_orig.empty:
-            continue
-
-        # Collect active configs for this key
-        chosen_settings = []
-        entry = plot_settings[key]
-        if _is_single_config(entry):
-            if 'default' in active_settings:
-                chosen_settings.append(('default', entry))
+    skipped_files = 0
+    for name, cfg, plans in plots:
+        drawn = file_figures(plans, rows_window(cfg, plot_rows), write_plot_data)
+        if only_first_file:
+            figures = list(islice(drawn, 1))
+            skipped_files += max(0, sum(plan.total_file_count for plan in plans) - 1)
         else:
-            for setting_name, setting in entry.items():
-                if setting_name in active_settings:
-                    chosen_settings.append((setting_name, setting))
+            figures = list(drawn)
+        for fig_idx, (_title, fig) in enumerate(figures, start=1):
+            filepath = generate_split_filename(
+                name, plot_dir, plot_file_format,
+                file_idx=fig_idx if len(figures) > 1 else None,
+                needs_split=(len(figures) > 1),
+            )
+            fig.savefig(filepath)
+            if write_plot_data:
+                write_plot_data_csv(fig, filepath)
+            plt.close(fig)
 
-        for setting_name, setting in chosen_settings:
-            # Parse raw dict into typed PlotConfig; warn about unknown keys
-            # Backward compat: map old 'axis_scale_min_max' key to 'axis_bounds'
-            # _entry_name is injected by flatten_new_format, not a PlotConfig field
-            entry_name = setting.pop('_entry_name', None)
-            unknown_keys = [k for k in setting if k not in PLOT_FIELD_NAMES]
-            if unknown_keys:
-                logging.warning(
-                    f"Plot config '{key}': ignoring unknown setting(s): "
-                    f"{', '.join(repr(k) for k in unknown_keys)}"
-                )
-            filtered = {k: v for k, v in setting.items() if k in PLOT_FIELD_NAMES}
-            if 'axis_scale_min_max' in filtered and 'axis_bounds' not in filtered:
-                filtered['axis_bounds'] = filtered.pop('axis_scale_min_max')
-            elif 'axis_scale_min_max' in filtered:
-                del filtered['axis_scale_min_max']
-            variant = filtered.pop('variant', None)
-            cfg = PlotConfig(**filtered)
+    if skipped_files:
+        logger.warning("'Just one file per plot' active \u2014 %d file(s) not plotted.", skipped_files)
 
-            # Plot title: explicit plot_name > entry name > result key
-            plot_name = cfg.plot_name or entry_name or key
 
-            # Filename: use plot_name, append variant to avoid collisions
-            # between e.g. period bars (_p) and totals (_a)
-            if variant and not cfg.plot_name:
-                file_name = f"{plot_name}_{variant}"
-            else:
-                file_name = plot_name
-
-            plans = compute_member_plans(df_orig, cfg, plot_name, break_times, period_weights, color_path, key, unit_ctx)
-            drawn = file_figures(plans, rows_window(cfg, plot_rows), write_plot_data)
-            if only_first_file:
-                figures = list(islice(drawn, 1))
-                skipped_files += max(0, sum(plan.total_file_count for plan in plans) - 1)
-            else:
-                figures = list(drawn)
-
-            # Save each figure to disk
-            for fig_idx, (_title, fig) in enumerate(figures, start=1):
-                filepath = generate_split_filename(
-                    file_name, plot_dir, plot_file_format,
-                    file_idx=fig_idx if len(figures) > 1 else None,
-                    needs_split=(len(figures) > 1),
-                )
-                fig.savefig(filepath)
-                if write_plot_data:
-                    write_plot_data_csv(fig, filepath)
-                plt.close(fig)
-
-    if only_first_file and skipped_files > 0:
-        logger.warning(
-            "'Just one file per plot' active \u2014 %d file(s) not plotted.", skipped_files
-        )
+def _plot_files(plot_settings: dict, plans: dict[tuple[str, str], list[PlotPlan]]) -> list[PlotFiles]:
+    """The *plans* per (result key, configuration name) as the image files are drawn: in the order of the settings."""
+    out = []
+    for key, entry in plot_settings.items():
+        for name, setting in ({'default': entry} if _is_single_config(entry) else entry).items():
+            if (key, name) not in plans:
+                continue
+            if unknown := unknown_settings(setting):
+                logger.warning("Plot config '%s': ignoring unknown setting(s): %s", key, ', '.join(map(repr, unknown)))
+            # File name: explicit plot_name > entry name > result key; the variant keeps e.g. the period bars (_p) and the
+            # totals (_a) of one plot apart.
+            file_name = setting.get('plot_name') or setting.get('_entry_name') or key
+            if setting.get('variant') and not setting.get('plot_name'):
+                file_name = f"{file_name}_{setting['variant']}"
+            out.append(PlotFiles(file_name, plot_config(setting), plans[key, name]))
+    return out
 
 
 def compute_all_plot_plans(
-    results_dict: dict,
+    tables: Mapping[str, Callable[[], LongTable | None]],
     plot_settings: dict,
-    output_dir,
-    active_settings=None,
-    plot_rows: tuple = (0, 167),
-    break_times=None,
-    strip_scenario_level: bool = True,
+    output_dir: Path | str | None = None,
+    active_settings: Collection[str] = (),
+    break_times: Iterable[tuple] | None = None,
     color_path: Path | None = None,
     unit_ctx=None,
     failures: ViewerFailures | None = None,
-) -> None:
-    """Compute and save PlotPlans for all results.
+) -> list[PlotFiles]:
+    """Compute the plans of all results once: save them for the result viewer in *output_dir*, and return those of the
+    configurations named in *active_settings* for the image files (:func:`write_plot_files`).
+
+    *tables* has per result key a function that makes its long table (``None``: nothing to plot), so that only one table at
+    a time is in long form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
 
     A result whose plans fail, or the availability list failing, is collected in *failures* and the other results
     go on; without *failures* (a caller with nothing else to write) the collected failures are raised at the end
     (:class:`~flextool.common_utils.viewer_failures.ViewerFilesFailed`).
 
     *unit_ctx* (the run's UnitContext, or one per compared scenario) fills
-    the axis labels' unit tokens from the nodes' unit_of_measure.
+    the axis labels' unit tokens from the nodes' unit_of_measure (see plot_outputs.unit_labels); None fills them for MWh.
+    *break_times*: the ``(period, step)`` pairs at which a new time block starts.
 
-    Called after scenario runs / comparison builds so that the viewer
-    can load pre-computed plans instead of re-running dimension rules.
-    Also writes an ``_availability.json`` manifest listing all
+    In *output_dir* an ``_availability.json`` manifest lists all
     (result_key, sub_config) pairs that produced valid plans.
 
     For per-scenario runs (``output_dir`` sits inside
@@ -255,93 +183,84 @@ def compute_all_plot_plans(
     cross-scenario output dirs (which don't live under ``output_parquet/``)
     don't need the shared manifest and skip this step.
     """
-    import json
-    import tempfile
-    from pathlib import Path
-    from flextool.plot_outputs.plan import compute_plot_plans_for_result
-    from flextool.plot_outputs.shared_manifest import ManifestAccumulator
+    from flextool.plot_outputs.plan import result_plans, save_result_plans
 
     # Flatten new-format entries (entry-name grouping) to flat result_key mapping
     plot_settings = flatten_new_format(plot_settings)
+    if active_settings:
+        # Plot keys without results: one Note line for all (W-0406), the full list in the debug log.  A removed table
+        # had its own W-0407 (flatten_new_format).
+        missing = [key for key in plot_settings if key not in tables and key not in REMOVED_RESULT_TABLES]
+        if missing:
+            from flextool import run_warnings
+            run_warnings.note("W-0406", missing)
 
-    # Extract period weights once for 'y'/'z' rule support
-    period_weights = _extract_period_weights(results_dict)
-
-    output_dir = Path(output_dir)
-    plan_dir = output_dir / "plot_plans"
-
-    # Clean old plans so stale files from previous runs don't linger
-    if plan_dir.is_dir():
-        import shutil
-        shutil.rmtree(plan_dir)
-    plan_dir.mkdir(parents=True, exist_ok=True)
-
-    # Decide whether this batch should contribute to the shared axis-bounds
-    # manifest.  Only per-scenario output_dirs (parent named ``output_parquet``)
-    # get a ManifestAccumulator — comparison dirs have their own axis logic and
-    # don't participate in the cross-scenario stability concern.
-    #
-    # The scenario name is the on-disk folder name (``output_dir.name``),
-    # which matches the keys the GUI's ExecutedScenarioManager uses
-    # (the bare scenario name when this source owns it, or
-    # ``<scenario>_<source_number>`` when another source does).
-    manifest_accumulator = None
-    manifest_scenario_name: str | None = None
-    if output_dir.parent.name == project_paths.name(project_paths.PARQUET):
-        # project_path is two levels up: <project>/output_parquet/<scenario>
-        project_path = output_dir.parent.parent
-        manifest_scenario_name = output_dir.name
-        try:
-            manifest_accumulator = ManifestAccumulator(project_path)
-        except Exception as exc:
-            logger.warning(
-                "Failed to initialise shared axis-bounds accumulator: %s", exc,
-            )
-            manifest_accumulator = None
-            manifest_scenario_name = None
-
-    available: list[list[str]] = []
     collected = failures if failures is not None else ViewerFailures(f"the plot plans in {output_dir}")
+    plan_dir = None if output_dir is None else _empty_plan_dir(Path(output_dir))
+    manifest, scenario = (None, None) if output_dir is None else _axis_manifest(Path(output_dir))
+    # The years of the periods, for the 'y' / 'z' rules
+    weights = period_weights(tables[YEARS_TABLE]()) if YEARS_TABLE in tables else None
 
-    for key, df in results_dict.items():
-        if key not in plot_settings or df.empty:
+    available: list[tuple[str, str]] = []
+    drawn: dict[tuple[str, str], list[PlotPlan]] = {}
+    for key, make_table in tables.items():
+        if not isinstance(plot_settings.get(key), dict):
             continue
-        # Strip the scenario column MultiIndex level for per-scenario plans
-        # (per-scenario parquets have it from write_outputs).
-        # Comparison plans keep the scenario level — the config expects it.
-        if strip_scenario_level and isinstance(df.columns, pd.MultiIndex) and 'scenario' in df.columns.names:
-            df = df.droplevel('scenario', axis=1)
         with collected.item(f"the plot plans of '{key}'"):
-            pairs = compute_plot_plans_for_result(
-                df, key, plot_settings, plan_dir,
-                plot_rows, break_times, active_settings,
-                period_weights=period_weights,
-                manifest_accumulator=manifest_accumulator,
-                manifest_scenario_name=manifest_scenario_name,
-                color_path=color_path,
-                unit_ctx=unit_ctx,
-            )
-            available.extend([k, s] for k, s in pairs)
+            table = make_table()
+            if table is None:
+                continue
+            for name, plans in result_plans(
+                    table, key, plot_settings[key], configs=active_settings if plan_dir is None else None,
+                    break_times=break_times, period_weights=weights, color_path=color_path, unit_ctx=unit_ctx):
+                if name in active_settings:
+                    drawn[key, name] = [plan for _, plan in plans]
+                if plan_dir is not None:
+                    available += save_result_plans(plans, plan_dir, key, name, manifest, scenario)
 
-    # Write availability manifest atomically (write to temp, then rename)
-    plan_dir.mkdir(parents=True, exist_ok=True)
-    avail_path = plan_dir / "_availability.json"
-    with collected.item("the plot plan list (_availability.json)"):
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(plan_dir), prefix="_avail_", suffix=".tmp",
-        )
-        try:
-            with open(fd, "w", encoding='utf-8') as f:
-                json.dump({"available": available}, f)
-            Path(tmp_path).replace(avail_path)
-        except BaseException:
-            Path(tmp_path).unlink(missing_ok=True)
-            raise
-
-    # Write the cross-scenario axis-bounds manifest (only populated for
-    # per-scenario runs — see manifest_accumulator setup above).
-    if manifest_accumulator is not None:
-        manifest_accumulator.write()
+    if plan_dir is not None:
+        with collected.item("the plot plan list (_availability.json)"):
+            _write_availability(plan_dir, available)
+    if manifest is not None:
+        manifest.write()
 
     if failures is None:
         collected.raise_collected()
+    return _plot_files(plot_settings, drawn)
+
+
+def _empty_plan_dir(output_dir: Path) -> Path:
+    """The folder of the plot plans in *output_dir*, without the plans of an earlier run."""
+    plan_dir = output_dir / "plot_plans"
+    if plan_dir.is_dir():
+        shutil.rmtree(plan_dir)
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    return plan_dir
+
+
+def _axis_manifest(output_dir: Path) -> tuple[ManifestAccumulator | None, str | None]:
+    """``(shared axis-bounds manifest, scenario name)`` when *output_dir* is the result folder of a scenario (its parent is
+    ``output_parquet``), else ``(None, None)``: a comparison has its own axis logic.
+
+    The scenario name is the on-disk folder name, which matches the keys the GUI's ExecutedScenarioManager uses (the bare
+    scenario name when this source owns it, or ``<scenario>_<source_number>`` when another source does)."""
+    if output_dir.parent.name != project_paths.name(project_paths.PARQUET):
+        return None, None
+    try:
+        return ManifestAccumulator(output_dir.parent.parent), output_dir.name
+    except Exception as exc:
+        logger.warning("Failed to initialise shared axis-bounds accumulator: %s", exc)
+        return None, None
+
+
+def _write_availability(plan_dir: Path, available: list[tuple[str, str]]) -> None:
+    """Write ``_availability.json`` atomically (to a temporary file, then renamed)."""
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(dir=str(plan_dir), prefix="_avail_", suffix=".tmp")
+    try:
+        with open(fd, "w", encoding='utf-8') as f:
+            json.dump({"available": available}, f)
+        Path(tmp_path).replace(plan_dir / "_availability.json")
+    except BaseException:
+        Path(tmp_path).unlink(missing_ok=True)
+        raise

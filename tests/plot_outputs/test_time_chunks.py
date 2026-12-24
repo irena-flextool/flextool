@@ -17,7 +17,8 @@ import pytest
 
 from flextool.plot_outputs.config import PlotConfig
 from tests._support.plot_figures import result_figures
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan, load_plot_plan, save_plot_plan
+from flextool.plot_outputs.plan import build_figure_from_plan, load_plot_plan, save_plot_plan
+from tests._support.plot_figures import live_plan
 from flextool.plot_outputs.plot_lines import ISOLATED_POINT_MARKERSIZE, isolated_points
 
 #: Period p1: two time blocks of uneven length, t01-t05 and t06-t08 (a break at t06); period p2: t01-t03.
@@ -50,7 +51,7 @@ def _cfg() -> PlotConfig:
 
 
 def test_chunks_restart_at_breaks_and_periods_with_one_gap_row() -> None:
-    plan = compute_live_plan(_frame(), _cfg(), "chunks", _BREAKS)
+    plan = live_plan(_frame(), _cfg(), "chunks", _BREAKS)
     assert plan.row_labels().rows() == _EXPECTED_LABELS
     np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1)
     np.testing.assert_allclose(_column(plan, "n2"), 10 * np.array(_EXPECTED_N1))
@@ -60,7 +61,7 @@ def test_time_only_rows_chunk_per_block() -> None:
     """Rows with only a time level (one period): the break is matched on time."""
     df = _frame().loc["p1"]
     cfg = PlotConfig(map_dimensions_for_plots=["t_e", "il"], time_average_duration="2")
-    plan = compute_live_plan(df, cfg, "chunks", _BREAKS)
+    plan = live_plan(df, cfg, "chunks", _BREAKS)
     assert plan.time_index_values == ["t01", "t03", "t05", "t05", "t06", "t08"]
     np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1[:6])
 
@@ -183,7 +184,7 @@ def test_chunked_stack_is_drawn_as_touching_bars_with_gaps_between_blocks() -> N
 def test_chunked_stack_plan_draws_bars_after_a_save_and_load(tmp_path) -> None:
     """The viewer's path: a saved plan keeps the bars, and a window longer than the data does not widen the
     axis."""
-    plan = compute_live_plan(_stack_frame(), _stack_cfg(), "stack", _STACK_BREAKS)
+    plan = live_plan(_stack_frame(), _stack_cfg(), "stack", _STACK_BREAKS)
     assert plan.chart_type == "stack" and plan.time_bars
     save_plot_plan(plan, tmp_path, "stack_table", "chunks")
     loaded = load_plot_plan(tmp_path, "stack_table", "chunks")
@@ -194,7 +195,7 @@ def test_chunked_stack_plan_draws_bars_after_a_save_and_load(tmp_path) -> None:
 
 def test_hourly_stack_stays_an_area() -> None:
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tts"])
-    plan = compute_live_plan(_stack_frame(), cfg, "stack", _STACK_BREAKS)
+    plan = live_plan(_stack_frame(), cfg, "stack", _STACK_BREAKS)
     assert not plan.time_bars
     fig = build_figure_from_plan(plan, 0, plot_rows=(0, 167))
     assert fig.axes[0].collections and not fig.axes[0].containers
@@ -208,7 +209,7 @@ def test_chunk_mean_counts_only_the_steps_present() -> None:
     index = pd.MultiIndex.from_tuples([("p1", t) for t in times], names=["period", "time"])
     df = pd.DataFrame({"a": values}, index=index).rename_axis(columns="unit")
     breaks = pd.MultiIndex.from_tuples([("p1", "t2001")], names=["period", "time"])
-    plan = compute_live_plan(df, _stack_cfg("168"), "stack", breaks)
+    plan = live_plan(df, _stack_cfg("168"), "stack", breaks)
     # 3-day block: mean(1..72) = 36.5.  8-day block: mean(1001..1168) = 1084.5, then the 24 remaining steps
     # mean(1169..1192) = 1180.5.  One gap row before the second block.
     assert plan.time_index_values == ["t0001", "t0001", "t2001", "t2169"]

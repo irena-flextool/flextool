@@ -453,7 +453,7 @@ class TestCostCategoryIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -481,8 +481,8 @@ class TestCostCategoryIntegration:
             legend="shared",
             color_category="costs",
         )
-        plan = compute_live_plan(df, cfg, plot_name="Cost bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="Cost bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -507,7 +507,7 @@ class TestCostCategoryIntegration:
         import numpy as np
         import pandas as pd
 
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         df = pd.DataFrame(
             np.arange(6, dtype=float).reshape(3, 2),
@@ -522,7 +522,7 @@ class TestCostCategoryIntegration:
             legend="shared",
             # color_category intentionally unset
         )
-        plan = compute_live_plan(df, cfg, plot_name="Cost bars (no hint)")
+        plan = live_plan(df, cfg, plot_name="Cost bars (no hint)")
         assert plan is not None
         assert plan.shared_color_map is not None
 
@@ -582,7 +582,7 @@ class TestNodeFlowsCategoryIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -612,8 +612,8 @@ class TestNodeFlowsCategoryIntegration:
             legend="shared",
             color_category="node_flows",
         )
-        plan = compute_live_plan(df, cfg, plot_name="Node flow bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="Node flow bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -720,7 +720,7 @@ class TestFlowGroupEntityClassIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         tpl = ct.load_color_template()
 
@@ -747,8 +747,8 @@ class TestFlowGroupEntityClassIntegration:
             legend="shared",
             color_entity_class="flowGroup",
         )
-        plan = compute_live_plan(df, cfg, plot_name="FlowGroup bars")
-        assert plan is not None, "compute_live_plan returned None"
+        plan = live_plan(df, cfg, plot_name="FlowGroup bars")
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None, (
             "shared_color_map not populated; check legend='shared' path"
         )
@@ -1073,7 +1073,7 @@ class TestNodeGroupFlowsPlanIntegration:
         import pandas as pd
 
         from flextool.plot_outputs.color_template import resolve_label_color
-        from flextool.plot_outputs.plan import compute_live_plan
+        from tests._support.plot_figures import live_plan
 
         # Custom template: entity colors for the two units (so from_unit
         # routes to them), plus the group-property specials.
@@ -1119,10 +1119,10 @@ class TestNodeGroupFlowsPlanIntegration:
             legend="shared",
             color_category="nodegroup_flows",
         )
-        plan = compute_live_plan(
+        plan = live_plan(
             df, cfg, plot_name="NodeGroup flows", color_path=color_yaml,
         )
-        assert plan is not None, "compute_live_plan returned None"
+        assert plan is not None, "no plan"
         assert plan.shared_color_map is not None
 
         cmap = plan.shared_color_map

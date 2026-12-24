@@ -13,7 +13,8 @@ import pytest  # noqa: E402
 from flextool._resources import package_data_path  # noqa: E402
 from flextool._yaml_file import load_yaml_file  # noqa: E402
 from flextool.plot_outputs.config import PLOT_FIELD_NAMES, PlotConfig, flatten_new_format  # noqa: E402
-from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan  # noqa: E402
+from flextool.plot_outputs.plan import build_figure_from_plan  # noqa: E402
+from tests._support.plot_figures import live_plan  # noqa: E402
 from flextool.scenario_comparison.plan_union import derive_comparison_config  # noqa: E402
 
 
@@ -22,7 +23,7 @@ def _comparison_figure(table: str, variant: str, columns: dict[tuple, list[float
     cfg = derive_comparison_config(PlotConfig(**{k: v for k, v in raw.items() if k in PLOT_FIELD_NAMES and k != "variant"}))
     df = pd.DataFrame(columns, index=pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"]))
     df.columns = pd.MultiIndex.from_tuples(columns, names=["scenario", *levels])
-    return build_figure_from_plan(compute_live_plan(df, cfg, "test", result_key=table))
+    return build_figure_from_plan(live_plan(df, cfg, "test", result_key=table))
 
 
 def _tops(ax) -> float:

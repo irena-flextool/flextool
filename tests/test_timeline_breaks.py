@@ -16,11 +16,11 @@ import pytest
 
 from flextool.plot_outputs.format_helpers import (
     break_positions,
-    insert_timeline_breaks,
     load_timeline_breaks,
     write_timeline_breaks,
 )
 from flextool.process_outputs._timeline_breaks import timeline_breaks
+from flextool.scenario_comparison.step_frames import insert_timeline_breaks
 
 LINK = ["period", "time", "period_previous", "time_previous"]
 
@@ -125,7 +125,7 @@ def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
     """n + 3 x breaks rows; NaN rows exactly before each break row, labelled with the row before them; the other
     rows equal the input row for row."""
     df = _frame(TWO_PERIODS)
-    breaks = _dt([("p2", "t0047"), ("p2", "t0049")])
+    breaks = [("p2", "t0047"), ("p2", "t0049")]
     out = insert_timeline_breaks(df, breaks)
     assert len(out) == len(df) + 3 * 2
     gap = out.isna().all(axis=1).to_numpy()
@@ -137,7 +137,7 @@ def test_insert_puts_gap_rows_at_the_breaks_and_keeps_values():
 
 def test_insert_without_matching_breaks_returns_the_frame():
     df = _frame(TWO_PERIODS)
-    assert insert_timeline_breaks(df, _dt([("p3", "t0049")])) is df
+    assert insert_timeline_breaks(df, [("p3", "t0049")]) is df
     assert insert_timeline_breaks(df, None) is df
 
 
@@ -174,8 +174,7 @@ def test_write_and_load_round_trip_with_union(tmp_path):
     b.mkdir()
     write_timeline_breaks(a, _dt([("p1", "t0049")]))
     write_timeline_breaks(b, _dt([("p1", "t0049"), ("p2", "t0001")]))
-    assert sorted(load_timeline_breaks(a, b)) == [("p1", "t0049"), ("p2", "t0001")]
-    assert list(load_timeline_breaks(a, b).names) == ["period", "time"]
+    assert load_timeline_breaks(a, b) == [("p1", "t0049"), ("p2", "t0001")]
 
 
 @pytest.mark.parametrize("old", [pd.DataFrame({"period": ["p2020"], "t": ["t0049"]}),

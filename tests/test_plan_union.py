@@ -10,6 +10,7 @@ from __future__ import annotations
 import pathlib
 
 import pandas as pd
+import polars as pl
 import pytest
 
 from flextool.lean_parquet import write_lean_parquet
@@ -188,70 +189,65 @@ def _write_per_scenario_raw(
     write_lean_parquet(df, out_dir / f"{result_key}.parquet")
 
 
-def test_union_raw_concats_with_scenario_at_outermost(tmp_path: pathlib.Path):
-    df_a = pd.DataFrame(
-        [[1.0, 2.0]],
-        index=pd.Index(["x"], name="entity"),
-        columns=pd.MultiIndex.from_tuples(
-            [("scenA", "p1"), ("scenA", "p2")], names=["scenario", "param"],
-        ),
-    )
-    df_b = pd.DataFrame(
-        [[10.0, 20.0]],
-        index=pd.Index(["x"], name="entity"),
-        columns=pd.MultiIndex.from_tuples(
-            [("scenB", "p1"), ("scenB", "p2")], names=["scenario", "param"],
-        ),
-    )
-    _write_per_scenario_raw(tmp_path, "scenA", "rk", df_a)
-    _write_per_scenario_raw(tmp_path, "scenB", "rk", df_b)
-
-    out = union_raw_data(tmp_path, ["scenA", "scenB"], "rk")
-    assert out is not None
-    assert out.shape == (1, 4)
-    assert out.columns.names == ["scenario", "param"]
-    assert sorted(out.columns.get_level_values("scenario").unique()) == ["scenA", "scenB"]
+def _folders(project: pathlib.Path, scenarios: list[str]) -> dict[str, pathlib.Path]:
+    return {s: project / "output_parquet" / s for s in scenarios}
 
 
-def test_union_raw_uses_viewer_scenario_name_not_embedded(tmp_path: pathlib.Path):
-    """Embedded scenario name in the parquet may differ from folder name.
-
-    union_raw_data must use the folder/viewer name (the keys= arg) and not
-    leak the embedded one — handles sensitivity replicas where the folder
-    is e.g. ``scenA_2`` but the parquet's embedded scenario is ``scenA``.
-    """
-    df = pd.DataFrame(
-        [[1.0]],
-        index=pd.Index(["x"], name="entity"),
-        columns=pd.MultiIndex.from_tuples(
-            [("scenA", "p1")], names=["scenario", "param"],  # embedded = scenA
-        ),
-    )
-    _write_per_scenario_raw(tmp_path, "scenA_2", "rk", df)  # folder = scenA_2
-
-    out = union_raw_data(tmp_path, ["scenA_2"], "rk")
-    assert out is not None
-    assert list(out.columns.get_level_values("scenario").unique()) == ["scenA_2"]
+def _wide(table) -> dict:
+    """``{column key: values in row order}`` of a long table that has a cell for every row and column."""
+    rows = table.labels.rows.rows()
+    out = {key: [None] * len(rows) for key in table.labels.columns.rows()}
+    assert len(table.frame) == len(rows) * len(out)
+    for key, part in table.frame.group_by(table.column_levels):
+        out[key] = part.sort("__row")["__value"].to_list()
+    return out
 
 
-def test_union_raw_returns_none_when_no_files(tmp_path: pathlib.Path):
-    out = union_raw_data(tmp_path, ["scenA"], "rk")
-    assert out is None
+def _one_row(scenario: str, **values: float) -> pd.DataFrame:
+    """The table of *scenario* as a run writes it: one entity x, a column per parameter."""
+    return pd.DataFrame([list(values.values())], index=pd.Index(["x"], name="entity"), columns=pd.MultiIndex.from_tuples(
+        [(scenario, param) for param in values], names=["scenario", "param"]))
 
 
-def test_union_raw_skips_missing_scenarios(tmp_path: pathlib.Path):
-    df = pd.DataFrame(
-        [[1.0]],
-        index=pd.Index(["x"], name="entity"),
-        columns=pd.MultiIndex.from_tuples(
-            [("scenA", "p1")], names=["scenario", "param"],
-        ),
-    )
-    _write_per_scenario_raw(tmp_path, "scenA", "rk", df)
+def test_the_scenario_is_the_outermost_level(tmp_path: pathlib.Path):
+    _write_per_scenario_raw(tmp_path, "scenA", "rk", _one_row("scenA", p1=1.0, p2=2.0))
+    _write_per_scenario_raw(tmp_path, "scenB", "rk", _one_row("scenB", p1=10.0, p2=20.0))
+    out = union_raw_data(_folders(tmp_path, ["scenA", "scenB"]), "rk")
+    assert out.row_levels == ("entity",) and out.column_levels == ("scenario", "param")
+    assert _wide(out) == {("scenA", "p1"): [1.0], ("scenA", "p2"): [2.0], ("scenB", "p1"): [10.0], ("scenB", "p2"): [20.0]}
 
-    out = union_raw_data(tmp_path, ["scenA", "missing_scenario"], "rk")
-    assert out is not None
-    assert list(out.columns.get_level_values("scenario").unique()) == ["scenA"]
+
+def test_the_folder_names_the_scenario(tmp_path: pathlib.Path):
+    """The scenario name in the file may differ from the folder's (a second source's run of one scenario): the folder's
+    counts."""
+    _write_per_scenario_raw(tmp_path, "scenA_2", "rk", _one_row("scenA", p1=1.0))
+    assert _wide(union_raw_data(_folders(tmp_path, ["scenA_2"]), "rk")) == {("scenA_2", "p1"): [1.0]}
+
+
+def test_no_table_in_any_folder(tmp_path: pathlib.Path):
+    assert union_raw_data(_folders(tmp_path, ["scenA"]), "rk") is None
+
+
+def test_a_folder_without_the_table_is_left_out(tmp_path: pathlib.Path, caplog):
+    """A missing file without a word, a damaged one with a warning."""
+    _write_per_scenario_raw(tmp_path, "scenA", "rk", _one_row("scenA", p1=1.0))
+    (tmp_path / "output_parquet" / "damaged").mkdir()
+    (tmp_path / "output_parquet" / "damaged" / "rk.parquet").write_bytes(b"no parquet")
+    assert _wide(union_raw_data(_folders(tmp_path, ["scenA", "missing"]), "rk")) == {("scenA", "p1"): [1.0]}
+    assert not caplog.records
+    assert _wide(union_raw_data(_folders(tmp_path, ["damaged", "scenA"]), "rk")) == {("scenA", "p1"): [1.0]}
+    assert "damaged" in caplog.text
+
+
+def test_a_table_per_scenario_only_has_the_scenario_level(tmp_path: pathlib.Path):
+    """A table without a column level of its own (the discounted costs): its one column is the scenario, and a scenario that
+    is not shown has no column, as in every other table."""
+    for name, value in (("A", 1.0), ("B", 2.0)):
+        _write_per_scenario_raw(tmp_path, name, "rk", pd.DataFrame({name: [value]}, index=pd.Index(["fuel"], name="category"))
+                                .rename_axis(columns="scenario"))
+    folders = _folders(tmp_path, ["A", "B"])
+    assert _wide(union_raw_data(folders, "rk")) == {("A",): [1.0], ("B",): [2.0]}
+    assert _wide(union_raw_data(folders, "rk", shown={"B"})) == {("B",): [2.0]}
 
 
 def _steps_table(scenario: str, steps: list[str]) -> pd.DataFrame:
@@ -261,58 +257,87 @@ def _steps_table(scenario: str, steps: list[str]) -> pd.DataFrame:
         columns=["scenario", "unit"])
 
 
-def _both_unions(tmp_path: pathlib.Path, tables: dict[str, list[str]]) -> list[pd.DataFrame]:
-    """The union the viewer makes and the one the comparison makes of the scenarios *tables* (their steps)."""
+def _write_steps(project: pathlib.Path, tables: dict[str, list[str]], key: str = "rk") -> dict[str, pathlib.Path]:
+    for name, steps in tables.items():
+        _write_per_scenario_raw(project, name, key, _steps_table(name, steps))
+    return _folders(project, list(tables))
+
+
+def _both_unions(tmp_path: pathlib.Path, tables: dict[str, list[str]]) -> list[tuple[list, dict]]:
+    """``(rows, {scenario: values})`` of the union that is plotted and of the comparison's table of the scenarios *tables*
+    (their steps)."""
     from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
 
-    for name, steps in tables.items():
-        _write_per_scenario_raw(tmp_path, name, "rk", _steps_table(name, steps))
+    plotted = union_raw_data(_write_steps(tmp_path, tables), "rk")
     files = collect_parquet_files({name: str(tmp_path) for name in tables})
-    return [union_raw_data(tmp_path, list(tables), "rk"), combine_parquet_files(files)["rk"]]
+    table = combine_parquet_files(files)["rk"]
+    return [(plotted.labels.rows.rows(), {s: v for (s, _), v in _wide(plotted).items()}),
+            (list(table.index), {s: [None if v != v else v for v in table[s, "u"]] for s in tables})]
 
 
 def test_steps_of_the_scenarios_are_merged(tmp_path: pathlib.Path, caplog):
     """A has t1, t3, t10 and B t1, t2, t10: t2 and t3 stand between t1 and t10, t3 first (seen first).  A cell of a step
-    that a scenario does not have is empty."""
-    for union in _both_unions(tmp_path, {"A": ["t1", "t3", "t10"], "B": ["t1", "t2", "t10"]}):
-        assert list(union.index) == [("p1", t) for t in ("t1", "t3", "t2", "t10")]
-        assert union[("A", "u")].tolist() == pytest.approx([0, 1, float("nan"), 2], nan_ok=True)
-        assert union[("B", "u")].tolist() == pytest.approx([0, float("nan"), 1, 2], nan_ok=True)
+    that a scenario does not have is empty, but it is a cell."""
+    for rows, values in _both_unions(tmp_path, {"A": ["t1", "t3", "t10"], "B": ["t1", "t2", "t10"]}):
+        assert rows == [("p1", t) for t in ("t1", "t3", "t2", "t10")]
+        assert values == {"A": [0, 1, None, 2], "B": [0, None, 1, 2]}
     assert not caplog.records
 
 
+def test_a_scenario_that_is_not_shown_keeps_its_steps(tmp_path: pathlib.Path):
+    """The ticks of the result viewer hide a scenario, the timeline stays: A alone on the steps of A and B."""
+    folders = _write_steps(tmp_path, {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]})
+    out = union_raw_data(folders, "rk", shown={"A"})
+    assert out.labels.rows.rows() == [("p1", t) for t in ("t1", "t2", "t3")]
+    assert _wide(out) == {("A", "u"): [0, None, 1]}
+
+
+def test_a_step_that_a_file_has_twice_is_one_row(tmp_path: pathlib.Path, caplog):
+    """Overlapping solve windows: A has t1 = 0, t2 = 1, t1 = 2, so t1 is its last value 2 and stands after t2, as in the
+    comparison's table; B (t2, t1) agrees.  An empty last value does not replace the one before it."""
+    folders = _write_steps(tmp_path, {"A": ["t1", "t2", "t1"], "B": ["t2", "t1"]})
+    out = union_raw_data(folders, "rk")
+    assert out.labels.rows.rows() == [("p1", "t2"), ("p1", "t1")]
+    assert _wide(out) == {("A", "u"): [1, 2], ("B", "u"): [0, 1]}
+    assert "1 row labels occur more than once" in caplog.text
+    table = _steps_table("A", ["t1", "t2", "t1"])
+    table.iloc[2] = float("nan")
+    _write_per_scenario_raw(tmp_path, "A", "rk", table)
+    assert _wide(union_raw_data(folders, "rk"))["A", "u"] == [1, 0]
+
+
 def test_scenarios_with_contradicting_steps_are_logged(tmp_path: pathlib.Path, caplog):
-    for union in _both_unions(tmp_path, {"A": ["t1", "t2", "t3"], "B": ["t2", "t1", "t3"]}):
-        assert list(union.index) == [("p1", t) for t in ("t1", "t2", "t3")]
+    for rows, _ in _both_unions(tmp_path, {"A": ["t1", "t2", "t3"], "B": ["t2", "t1", "t3"]}):
+        assert rows == [("p1", t) for t in ("t1", "t2", "t3")]
     messages = [r.getMessage() for r in caplog.records]
     assert len(messages) == 2 and all("rk: the compared scenarios" in m and "p1 | t1, p1 | t2" in m for m in messages)
 
 
-def test_tables_with_the_same_steps_are_merged_once(tmp_path: pathlib.Path, monkeypatch):
-    """A comparison has many tables over the same steps: the order is worked out for the first of them."""
+def test_tables_with_the_same_steps_are_merged_once(tmp_path: pathlib.Path, monkeypatch, caplog):
+    """A comparison has many tables over the same steps: the order is worked out for the first of them, for the comparison's
+    tables and the plots together, and a contradiction is logged once per table."""
     from flextool.scenario_comparison import plan_union
     from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
 
     merged = []
     real = plan_union.merged_rows
     monkeypatch.setattr(plan_union, "merged_rows", lambda sequences: merged.append(1) or real(sequences))
-    steps = {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}
+    steps = {"A": ["t1", "t3"], "B": ["t3", "t2", "t1"]}
     for key in ("flow", "price"):
-        for name in steps:
-            _write_per_scenario_raw(tmp_path, name, key, _steps_table(name, steps[name]))
-    merges = plan_union.RowMerges()             # as the result viewer keeps them
+        folders = _write_steps(tmp_path, steps, key)
+    merges = plan_union.RowMerges()             # as the result viewer and a comparison keep them
     for key in ("flow", "price"):
-        assert list(union_raw_data(tmp_path, ["A", "B"], key, merges).index) == [("p1", t) for t in ("t1", "t2", "t3")]
+        assert len(union_raw_data(folders, key, merges).labels.rows) == 3
     assert len(merged) == 1
-    _write_per_scenario_raw(tmp_path, "A", "other", _steps_table("A", ["t1", "t4"]))
-    _write_per_scenario_raw(tmp_path, "B", "other", _steps_table("B", ["t1", "t2", "t4"]))
-    assert list(union_raw_data(tmp_path, ["A", "B"], "other", merges).index) == [("p1", t) for t in ("t1", "t2", "t4")]
+    _write_steps(tmp_path, {"A": ["t1", "t4"], "B": ["t1", "t2", "t4"]}, "other")
+    assert union_raw_data(folders, "other", merges).labels.rows.rows() == [("p1", t) for t in ("t1", "t2", "t4")]
     assert len(merged) == 2
 
-    merged.clear()
     files = collect_parquet_files({name: str(tmp_path) for name in steps})
-    assert {key: len(table) for key, table in combine_parquet_files(files).items()} == {"flow": 3, "price": 3, "other": 3}
+    tables = combine_parquet_files(files, merges=merges)
+    assert {key: len(table) for key, table in tables.items()} == {"flow": 3, "price": 3, "other": 3}
     assert len(merged) == 2
+    assert [r.getMessage().split(":")[0] for r in caplog.records] == ["flow", "price"]
 
 
 def test_a_merge_lives_as_long_as_its_comparison(tmp_path: pathlib.Path):
@@ -321,9 +346,8 @@ def test_a_merge_lives_as_long_as_its_comparison(tmp_path: pathlib.Path):
 
     from flextool.scenario_comparison.plan_union import _Merge
 
-    for union in _both_unions(tmp_path, {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}):
-        assert len(union) == 3
-    del union
+    for rows, _ in _both_unions(tmp_path, {"A": ["t1", "t3"], "B": ["t1", "t2", "t3"]}):
+        assert len(rows) == 3
     gc.collect()
     assert not [o for o in gc.get_objects() if isinstance(o, _Merge)]
 
@@ -333,6 +357,6 @@ def test_only_the_last_merges_are_kept():
 
     merges = RowMerges(keep=2)
     for n in range(4):
-        a, b = (pd.Index([f"t{n}", f"t{n}{end}"], name="time") for end in ("a", "b"))
-        assert list(merges.of(a.union(b), [a, b]).index) == [f"t{n}", f"t{n}a", f"t{n}b"]
+        a, b = (pl.DataFrame({"time": [f"t{n}", f"t{n}{end}"]}) for end in ("a", "b"))
+        assert merges.merged([a, b], "rk")["time"].to_list() == [f"t{n}", f"t{n}a", f"t{n}b"]
     assert len(merges) == 2

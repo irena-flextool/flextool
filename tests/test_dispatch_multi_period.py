@@ -126,7 +126,7 @@ def test_scenario_frames_hold_only_their_own_steps():
 
 def test_figure_gap_before_the_period_that_breaks():
     df, demand = prepare_dispatch_data(_results(ONE), _mappings(ONE), "s", GROUP)
-    breaks = _index([("y2050", "t1")])
+    breaks = [("y2050", "t1")]
     fig = _build_dispatch_figure(df, demand, "g", timeline=(0, 4), break_times=breaks)
     ax = fig.axes[0]
     line = next(ln for ln in ax.get_lines() if ln.get_label() == "Demand")
@@ -231,7 +231,7 @@ def test_each_scenario_breaks_where_its_own_timeline_does(tmp_path, monkeypatch)
 
     res = _write_combined(tmp_path, SHARED)
     (tmp_path / "plots").mkdir()
-    breaks = {"A": _index([("y2030", "t05")]), "B": _index([])}
+    breaks = {"A": [("y2030", "t05")], "B": []}
     drawn = {}
 
     def capture(df, inflow, path, **kw):
