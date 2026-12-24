@@ -154,3 +154,45 @@ def test_bars_show_or_sum_every_level_on_purpose() -> None:
         bad += [f"{where}: {rules}" for rules in views
                 if not set("ti") & set(rules) and ("l" in rules or {"g", "s"} <= set(rules))]
     assert not bad, "\n".join(bad)
+
+
+#: How the labels write the units of the table catalogue.
+_WRITTEN = {"MWh/h": "MW", "MWs": "MW·s", "Currency": "CUR", "Currency/MWh": "CUR/MWh", "Currency/t": "CUR/t"}
+#: Tables of counts, whose labels are words.
+_COUNTS = {"units", "units/a"}
+
+
+def _unit_of(label: str) -> str:
+    """The unit a label for MWh nodes states, as the catalogue writes it: ``MWh (annualized)`` is ``MWh/a``."""
+    from flextool.plot_outputs.unit_labels import fill_default
+
+    text = fill_default(label).replace(" / ", "/").replace("tCO2", "t").replace(" CO2", "")
+    unit = text.split(" (")[0].strip()
+    unit = _WRITTEN.get(unit, unit)
+    return f"{unit}/a" if "(annualized)" in text and not unit.endswith("/a") else unit
+
+
+def test_the_labels_state_the_unit_of_their_table() -> None:
+    """The value axis has the unit of the table catalogue ('y' over the periods: without the ``/a``), and the other axis
+    none.  Single plots and comparisons."""
+    from flextool.plot_outputs.config import default_ylabel_for
+    from flextool.scenario_comparison.plan_union import derive_comparison_config
+
+    bad = []
+    for where, table, cfg in _configs():
+        unit = default_ylabel_for(table)
+        if unit is None or unit in _COUNTS or "; " in unit or "(comparison)" in where:
+            continue
+        views = {"": cfg}
+        if cfg.get("scenario_rule") or "map_dimensions_for_plots" in (cfg.get("comparison_overrides") or {}):
+            views[" (comparison)"] = derive_comparison_config(cfg)
+        for view, shown in views.items():
+            rules = shown["map_dimensions_for_plots"][1]
+            on_y = bool(set("ti") & set(rules)) or shown.get("bar_orientation") == "vertical"
+            value, other = (shown.get(axis) for axis in (("ylabel", "xlabel") if on_y else ("xlabel", "ylabel")))
+            expected = unit.removesuffix("/a") if _period_rule(shown) == "y" else unit
+            if value is not None and _unit_of(value) != expected:
+                bad.append(f"{where}{view}: {value!r}, the table has {expected}")
+            if other is not None and _unit_of(other) in (unit, expected):
+                bad.append(f"{where}{view}: the unit {other!r} on the axis of the " + ("steps or bars" if on_y else "bars"))
+    assert not bad, "\n".join(bad)

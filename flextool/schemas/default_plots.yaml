@@ -155,14 +155,12 @@ plots:
         max_items_per_plot: 5
         max_subplots_per_file: 6
         subplots_per_row: 2
-        ylabel: Node
-        xlabel: '{A}'
+        ylabel: '{A}/h'
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [dt_se, tt_lu]
           max_items_per_plot: 10
           legend: shared
-          ylabel: '{A}'
       chunks:
         plot_name: 'Loss of load (upward slack) weekly avg'
         variant: w
@@ -171,14 +169,12 @@ plots:
         max_items_per_plot: 5
         max_subplots_per_file: 6
         subplots_per_row: 2
-        ylabel: Node
-        xlabel: '{A}'
+        ylabel: '{A}/h'
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [dt_se, ti_lu]
           max_items_per_plot: 10
           legend: shared
-          ylabel: '{A}'
   'Excess load + spill (downward slack)':
     group: 0
     order: 1
@@ -218,14 +214,12 @@ plots:
         max_items_per_plot: 5
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: '{A}'
-        ylabel: Node
+        ylabel: '{A}/h'
         skip_data_with_only_zeroes: true
         scenario_rule: l
         comparison_overrides:
           max_items_per_plot: 10
           legend: shared
-          ylabel: '{A}'
       chunks:
         plot_name: 'Excess load + spill (downward slack) weekly avg'
         variant: w
@@ -234,14 +228,12 @@ plots:
         max_items_per_plot: 5
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: '{A}'
-        ylabel: Node
+        ylabel: '{A}/h'
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [dt_se, ti_lu]
           legend: shared
           max_items_per_plot: 10
-          ylabel: '{A}'
   'Lack of reserves':
     group: 0
     order: 2
@@ -251,14 +243,12 @@ plots:
         map_dimensions_for_plots: [dt_epg, tt_ssu]
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: MWh/h
-        ylabel: NodeGroup
+        ylabel: MWh/h
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [dt_sepg, tt_luuu]
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWh/h
       chunks:
         plot_name: 'Lack of reserves weekly avg'
         variant: w
@@ -266,14 +256,12 @@ plots:
         time_average_duration: 168
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: MWh/h
-        ylabel: NodeGroup
+        ylabel: MWh/h
         skip_data_with_only_zeroes: true
         comparison_overrides:
           map_dimensions_for_plots: [dt_sepg, ti_luuu]
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWh/h
     nodeGroup_slack_reserve_d_eeg:
       default:
         variant: p
@@ -286,7 +274,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sepg, b_essu]
           max_items_per_plot: 40
-          ylabel: MWh (annualized)
       sum_periods:
         plot_name: 'Lack of reserves total'
         variant: a
@@ -300,7 +287,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sepg, y_essu]
           max_items_per_plot: 40
-          ylabel: MWh (horizon total)
   'Lack of inertia':
     group: 0
     order: 3
@@ -310,14 +296,12 @@ plots:
         map_dimensions_for_plots: [dt_g, tt_u]
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: MWs
-        ylabel: NodeGroup
+        ylabel: MWs
         skip_data_with_only_zeroes: true
         scenario_rule: l
         comparison_overrides:
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWs
       chunks:
         plot_name: 'Lack of inertia weekly avg'
         variant: w
@@ -325,14 +309,12 @@ plots:
         time_average_duration: 168
         max_subplots_per_file: 6
         subplots_per_row: 2
-        xlabel: MWs
-        ylabel: NodeGroup
+        ylabel: MWs
         skip_data_with_only_zeroes: true
         scenario_rule: l
         comparison_overrides:
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWs
     nodeGroup_slack_inertia_d_g:
       default:
         variant: p
@@ -343,7 +325,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sg, b_eu]
           max_items_per_plot: 40
-          ylabel: MWs (annualized)
       sum_periods:
         plot_name: 'Lack of inertia total'
         variant: a
@@ -355,7 +336,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sg, y_eu]
           max_items_per_plot: 40
-          ylabel: MWs (horizon total)
   'Lack of nonsynchronous sources':
     group: 0
     order: 4
@@ -365,14 +345,12 @@ plots:
         map_dimensions_for_plots: [dt_g, tt_u]
         max_subplots_per_file: 6
         subplots_per_row: 2
-        ylabel: NodeGroup
-        xlabel: MWh
+        ylabel: MWh/h
         skip_data_with_only_zeroes: true
         scenario_rule: l
         comparison_overrides:
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWh
       chunks:
         plot_name: 'Lack of nonsynchronous sources weekly avg'
         variant: w
@@ -380,14 +358,12 @@ plots:
         time_average_duration: 168
         max_subplots_per_file: 6
         subplots_per_row: 2
-        ylabel: NodeGroup
-        xlabel: MWh
+        ylabel: MWh/h
         skip_data_with_only_zeroes: true
         scenario_rule: l
         comparison_overrides:
           max_items_per_plot: 10
           legend: shared
-          ylabel: MWh
     nodeGroup_slack_nonsync_d_g:
       default:
         variant: p
@@ -398,7 +374,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sg, b_eu]
           max_items_per_plot: 40
-          ylabel: MWh (annualized)
       sum_periods:
         plot_name: 'Lack of nonsynchronous sources total'
         variant: a
@@ -410,7 +385,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sg, y_eu]
           max_items_per_plot: 40
-          ylabel: MWh (horizon total)
   'Violation of capacity margin':
     group: 0
     order: 5
@@ -424,7 +398,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [d_sg, b_eu]
           max_items_per_plot: 40
-          xlabel: MWh
       sum_periods:
         plot_name: 'Violation of capacity margin average'
         variant: a
@@ -501,13 +474,12 @@ plots:
           map_dimensions_for_plots: [dt_see, ti_luu]
           plot_name: 'Unit curtailment weekly avg'
           legend: shared
-          ylabel: '{A}'
       debug:
         variant: l
         map_dimensions_for_plots: [dt_ee, tt_uu]
         legend: shared
         max_items_per_plot: 10
-        ylabel: '{A}'
+        ylabel: '{A}/h'
         skip_data_with_only_zeroes: true
         scenario_rule: l
 
@@ -617,7 +589,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [dt_see, tt_luu]
           legend: shared
-          ylabel: '{A}'
       chunks:
         plot_name: 'Flows: unit to node weekly avg'
         variant: w
@@ -634,7 +605,6 @@ plots:
           map_dimensions_for_plots: [dt_see, ti_luu]
           plot_name: 'Flows unit to node weekly avg'
           legend: shared
-          ylabel: '{A}'
       time_plots:
         variant: l
         map_dimensions_for_plots: [dt_ee, tt_lu]
@@ -694,7 +664,6 @@ plots:
           legend: shared
           max_items_per_plot: 10
           subplots_per_row: 2
-          ylabel: '{A}'
       chunks:
         plot_name: 'Flows node to unit weekly avg'
         variant: w
@@ -850,7 +819,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [dt_see, tt_luu]
           legend: shared
-          ylabel: '{A}'
       chunks:
         plot_name: 'Storage flows weekly avg'
         variant: w
@@ -866,7 +834,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [dt_see, ti_luu]
           legend: shared
-          ylabel: '{A}'
 
   'Connection leftward':
     group: 2
@@ -1020,7 +987,6 @@ plots:
         comparison_overrides:
           base_length: 6
           max_subplots_per_file: 1
-          xlabel: M CUR/a (annualized)
       sum_periods:
         plot_name: 'Costs total'
         variant: a
@@ -1036,7 +1002,6 @@ plots:
           max_items_per_plot: 40
           max_subplots_per_file: 1
           legend: shared
-          xlabel: M CUR (horizon total, undiscounted)
     costs_dt_p:
       default:
         plot_name: 'Costs stack'
@@ -1714,7 +1679,7 @@ plots:
         fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
-        ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]
+        ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A} (annualized)', percent]
         scenario_rule: l
       chunks:
         variant: w
@@ -1726,7 +1691,7 @@ plots:
         fixed_layout: true
         axis_bounds: [[], [], [], [], [], [0, 1], [], [0, 1]]
         axis_tick_format: ['1,.0f', '1,.0f', '1,.0f', '1,.0f', '1,.0f', '.0%', '1,.0f', '.0%']
-        ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A}', percent]
+        ylabel: ['{A}', '{A}', '{A}', '{A}', '{A}', percent, '{A} (annualized)', percent]
         scenario_rule: l
     nodeGroup_gd_p:
       default:
@@ -1938,7 +1903,7 @@ plots:
         subplots_per_row: 2
         max_items_per_plot: 10
         max_subplots_per_file: 4
-        ylabel: '{A}/h'
+        ylabel: '{A}'
         comparison_overrides:
           map_dimensions_for_plots: [dt_sg, tt_lu]
       chunks:
@@ -1949,7 +1914,7 @@ plots:
         subplots_per_row: 2
         max_items_per_plot: 10
         max_subplots_per_file: 4
-        ylabel: '{A}/h'
+        ylabel: '{A}'
 
   # Node details
         comparison_overrides:
@@ -1997,7 +1962,6 @@ plots:
           map_dimensions_for_plots: [dt_sep, tt_luu]
           max_items_per_plot: 10
           subplots_per_row: 2
-          ylabel: '{A}'
       chunks:
         plot_name: 'Node weekly avg'
         variant: w
@@ -2013,7 +1977,6 @@ plots:
           plot_name: 'Node flows weekly avg'
           max_items_per_plot: 10
           subplots_per_row: 2
-          ylabel: '{A}'
   'Node prices':
     group: 7
     order: 1
@@ -2258,7 +2221,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         legend: all
-        ylabel: '{R}/h'
+        ylabel: '{R}'
         scenario_rule: l
       chunks:
         plot_name: 'Unit ramp inputs weekly avg'
@@ -2269,7 +2232,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         legend: all
-        ylabel: '{R}/h'
+        ylabel: '{R}'
         scenario_rule: l
   'Unit ramp outputs':
     group: 8
@@ -2282,7 +2245,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         legend: all
-        ylabel: '{R}/h'
+        ylabel: '{R}'
       chunks:
         plot_name: 'Unit ramp outputs weekly avg'
         variant: w
@@ -2292,7 +2255,7 @@ plots:
         max_items_per_plot: 10
         max_subplots_per_file: 4
         legend: all
-        ylabel: '{R}/h'
+        ylabel: '{R}'
         scenario_rule: l
   'Unit startup':
     group: 8
@@ -2337,7 +2300,6 @@ plots:
         scenario_rule: g
         comparison_overrides:
           legend: shared
-          ylabel: '{A} (horizon total)'
     connection_losses_dt_eee:
       default:
         variant: h
@@ -2359,7 +2321,6 @@ plots:
         comparison_overrides:
           map_dimensions_for_plots: [dt_se, ti_lu]
           legend: shared
-          ylabel: '{A}'
   'Connection cf':
     group: 8
     order: 7
@@ -2583,7 +2544,7 @@ plots:
         variant: p
         map_dimensions_for_plots: [sd_e, ab_e]
         max_items_per_plot: 40
-        xlabel: 'CUR/{R}/a'
+        xlabel: 'CUR/{R}'
         scenario_rule: g
   'Extras CO2 plan of an upper solve':
     group: 9

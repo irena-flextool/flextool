@@ -29,8 +29,13 @@ from flextool.process_outputs._output_meta import DEFAULT_UNITS_ONLY, UNIT_SOURC
 
 MIXED = "Mixed units of measure!"
 
-#: The literal labels of 4.2 that are unit templates now (that of node_d_ep moved to the value axis): (table, sub-config, "" or "comparison", axis) -> label.
-OLD_LABELS = {
+#: The labels with unit templates, filled for MWh nodes: (table, sub-config, "" or "comparison", axis) -> label.  The
+#: literal labels of 4.2, except where those stated another unit than the table has, or on the other axis.
+FILLED_LABELS = {
+    ('node_slack_up_dt_e', 'default', '', 'ylabel'): 'MWh/h',
+    ('node_slack_up_dt_e', 'chunks', '', 'ylabel'): 'MWh/h',
+    ('node_slack_down_dt_e', 'default', '', 'ylabel'): 'MWh/h',
+    ('node_slack_down_dt_e', 'chunks', '', 'ylabel'): 'MWh/h',
     ('connection_capacity_ed_p', 'default', '', 'xlabel'): 'MW',
     ('connection_d_eee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('connection_d_eee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
@@ -44,9 +49,7 @@ OLD_LABELS = {
     ('connection_leftward_dt_eee', 'time_plots', '', 'ylabel'): 'MWh/h',
     ('connection_losses_d_eee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('connection_losses_d_eee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
-    ('connection_losses_d_eee', 'sum_periods', 'comparison', 'ylabel'): 'MWh (horizon total)',
     ('connection_losses_dt_eee', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('connection_losses_dt_eee', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('connection_losses_dt_eee', 'default', '', 'ylabel'): 'MWh/h',
     ('connection_rightward_d_eee', 'debug', '', 'xlabel'): 'MWh (annualized)',
     ('connection_rightward_d_eee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
@@ -56,29 +59,27 @@ OLD_LABELS = {
     ('dual_invest_effective_connection_d_e', 'default', '', 'xlabel'): 'CUR/kW  (+ = more investment here would lower total cost)',
     ('dual_invest_effective_storage_d_e', 'default', '', 'xlabel'): 'CUR/kWh  (+ = more investment here would lower total cost)',
     ('dual_invest_effective_unit_d_e', 'default', '', 'xlabel'): 'CUR/kW  (+ = more investment here would lower total cost)',
-    ('entity_annuity_d_p', 'debug', '', 'xlabel'): 'CUR/MW/a',
+    ('entity_annuity_d_p', 'debug', '', 'xlabel'): 'CUR/MW',
     ('nodeGroup_flows_d_g', 'default', '', 'ylabel'): 'MWh (annualized)',
     ('nodeGroup_flows_d_g', 'sum_periods', '', 'ylabel'): 'MWh (horizon total)',
     ('nodeGroup_flows_d_g', 'sum_periods', 'comparison', 'ylabel'): 'MWh (horizon total)',
     ('nodeGroup_flows_d_gpe', 'default', '', 'ylabel'): 'MWh (annualized)',
     ('nodeGroup_flows_d_gpe', 'sum_periods', '', 'ylabel'): 'MWh (horizon total)',
-    ('nodeGroup_flows_dt_g', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('nodeGroup_flows_dt_g', 'default', '', 'ylabel'): 'MWh/h',
+    ('nodeGroup_flows_dt_g', 'chunks', '', 'ylabel'): 'MWh',
+    ('nodeGroup_flows_dt_g', 'default', '', 'ylabel'): 'MWh',
     ('nodeGroup_flows_dt_gpe', 'chunks', '', 'ylabel'): 'MWh',
     ('nodeGroup_flows_dt_gpe', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('nodeGroup_flows_dt_gpe', 'default', '', 'ylabel'): 'MWh',
     ('nodeGroup_flows_dt_gpe', 'default', 'comparison', 'ylabel'): 'MWh',
     ('nodeGroup_g_p', 'sum_periods', '', 'xlabel'): ['percent (horizon total, energy ratio)', 'percent (horizon total, energy ratio)', 'percent (horizon total, energy ratio)', 'percent (horizon total, energy ratio)', 'MWh (horizon total)', 'percent (horizon total, energy ratio)'],
     ('nodeGroup_gd_p', 'default', '', 'xlabel'): ['percent', 'percent', 'percent', 'percent', 'MWh (annualized)', 'percent'],
-    ('nodeGroup_gdt_p', 'chunks', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh', 'percent'],
-    ('nodeGroup_gdt_p', 'debug', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh', 'percent'],
+    ('nodeGroup_gdt_p', 'chunks', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh (annualized)', 'percent'],
+    ('nodeGroup_gdt_p', 'debug', '', 'ylabel'): ['MWh', 'MWh', 'MWh', 'MWh', 'MWh', 'percent', 'MWh (annualized)', 'percent'],
     ('storage_capacity_ed_p', 'default', '', 'xlabel'): 'MWh',
     ('node_d_ep', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('node_d_ep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('node_dt_ep', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('node_dt_ep', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('node_dt_ep', 'default', '', 'ylabel'): 'MWh/h',
-    ('node_dt_ep', 'default', 'comparison', 'ylabel'): 'MWh',
     ('node_prices_d_e', 'default', '', 'xlabel'): 'Currency/MWh',
     ('node_prices_dt_e', 'chunks', '', 'ylabel'): 'Currency/MWh',
     ('node_prices_dt_e', 'chunks', 'comparison', 'ylabel'): 'Currency / MWh',
@@ -86,16 +87,8 @@ OLD_LABELS = {
     ('node_prices_dt_e', 'default', 'comparison', 'ylabel'): 'Currency / MWh',
     ('node_slack_down_d_e', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('node_slack_down_d_e', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
-    ('node_slack_down_dt_e', 'chunks', '', 'xlabel'): 'MWh',
-    ('node_slack_down_dt_e', 'chunks', 'comparison', 'ylabel'): 'MWh',
-    ('node_slack_down_dt_e', 'default', '', 'xlabel'): 'MWh',
-    ('node_slack_down_dt_e', 'default', 'comparison', 'ylabel'): 'MWh',
     ('node_slack_up_d_e', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('node_slack_up_d_e', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
-    ('node_slack_up_dt_e', 'chunks', '', 'xlabel'): 'MWh',
-    ('node_slack_up_dt_e', 'chunks', 'comparison', 'ylabel'): 'MWh',
-    ('node_slack_up_dt_e', 'default', '', 'xlabel'): 'MWh',
-    ('node_slack_up_dt_e', 'default', 'comparison', 'ylabel'): 'MWh',
     ('storage_state_dt_e', 'chunks', '', 'ylabel'): 'MWh',
     ('storage_state_dt_e', 'default', '', 'ylabel'): 'MWh',
     ('storage_state_rp_dt_e', 'default', '', 'ylabel'): 'MWh',
@@ -105,9 +98,7 @@ OLD_LABELS = {
     # annualized and horizon-total amounts, the flow capacity '{R}' as the unit and connection capacities.
     ('storage_flow_dt_ep', 'debug', '', 'ylabel'): 'MWh/h',
     ('storage_node_flow_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('storage_node_flow_dt_ee', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('storage_node_flow_dt_ee', 'default', '', 'ylabel'): 'MWh/h',
-    ('storage_node_flow_dt_ee', 'default', 'comparison', 'ylabel'): 'MWh',
     ('storage_node_flow_d_eep', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('storage_node_flow_d_eep', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('storage_flow_capacity_ed_p', 'default', '', 'xlabel'): 'MW',
@@ -118,26 +109,22 @@ OLD_LABELS = {
     ('unit_curtailment_outputNode_d_ee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('unit_curtailment_outputNode_d_ee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('unit_curtailment_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('unit_curtailment_outputNode_dt_ee', 'chunks', 'comparison', 'ylabel'): 'MWh',
-    ('unit_curtailment_outputNode_dt_ee', 'debug', '', 'ylabel'): 'MWh',
+    ('unit_curtailment_outputNode_dt_ee', 'debug', '', 'ylabel'): 'MWh/h',
     ('unit_curtailment_outputNode_dt_ee', 'default', '', 'ylabel'): 'MWh/h',
     ('unit_inputNode_d_ee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('unit_inputNode_d_ee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('unit_inputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
     ('unit_inputNode_dt_ee', 'default', '', 'ylabel'): 'MWh/h',
-    ('unit_inputNode_dt_ee', 'default', 'comparison', 'ylabel'): 'MWh',
     ('unit_inputNode_dt_ee', 'time_plots', '', 'ylabel'): 'MWh/h',
     ('unit_outputNode_d_ee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('unit_outputNode_d_ee', 'sum_periods', '', 'xlabel'): 'MWh (horizon total)',
     ('unit_outputNode_dt_ee', 'chunks', '', 'ylabel'): 'MWh/h',
-    ('unit_outputNode_dt_ee', 'chunks', 'comparison', 'ylabel'): 'MWh',
     ('unit_outputNode_dt_ee', 'default', '', 'ylabel'): 'MWh/h',
-    ('unit_outputNode_dt_ee', 'default', 'comparison', 'ylabel'): 'MWh',
     ('unit_outputNode_dt_ee', 'time_plots', '', 'ylabel'): 'MWh/h',
-    ('unit_ramp_inputs_dt_ee', 'chunks', '', 'ylabel'): 'MW/h',
-    ('unit_ramp_inputs_dt_ee', 'debug', '', 'ylabel'): 'MW/h',
-    ('unit_ramp_outputs_dt_ee', 'chunks', '', 'ylabel'): 'MW/h',
-    ('unit_ramp_outputs_dt_ee', 'debug', '', 'ylabel'): 'MW/h',
+    ('unit_ramp_inputs_dt_ee', 'chunks', '', 'ylabel'): 'MW',
+    ('unit_ramp_inputs_dt_ee', 'debug', '', 'ylabel'): 'MW',
+    ('unit_ramp_outputs_dt_ee', 'chunks', '', 'ylabel'): 'MW',
+    ('unit_ramp_outputs_dt_ee', 'debug', '', 'ylabel'): 'MW',
     ('unit_startup_energy_d_ee', 'default', '', 'xlabel'): 'MWh (annualized)',
     ('unit_startup_energy_dt_ee', 'default', '', 'ylabel'): 'MWh',
 }
@@ -169,13 +156,13 @@ def _has_tokens(label) -> bool:
     return any(isinstance(x, str) and uom.has_tokens(x) for x in items)
 
 
-def test_default_labels_read_as_before() -> None:
-    """Filled for MWh nodes, every templated label is the literal label it replaced (byte-identical)."""
+def test_labels_filled_for_mwh_nodes() -> None:
+    """Filled for MWh nodes, every templated label reads as the literal label it replaced."""
     labels = _labels()
     templated = {k: v for k, v in labels.items() if _has_tokens(v)}
-    assert set(templated) == set(OLD_LABELS)
+    assert set(templated) == set(FILLED_LABELS)
     for key, label in templated.items():
-        assert fill_default(label) == OLD_LABELS[key], key
+        assert fill_default(label) == FILLED_LABELS[key], key
 
 
 def test_tokens_exactly_on_tables_that_follow_their_nodes() -> None:
