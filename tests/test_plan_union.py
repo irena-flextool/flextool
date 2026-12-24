@@ -401,8 +401,50 @@ def test_a_table_with_another_number_of_levels_is_left_out(tmp_path: pathlib.Pat
     _write_per_scenario_raw(tmp_path, "B", "cap", _one_row("B", total=1.0))
     table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in "AB"}))["cap"]
     assert list(table.columns) == [("A", "u")] and list(table.index) == [("p1", "t1"), ("p1", "t2")]
-    assert "Left out cap of B" in capsys.readouterr().out
+    assert "cap: left out B, whose table" in capsys.readouterr().out
     assert _wide(union_raw_data({**folders, **_folders(tmp_path, ["B"])}, "cap")) == {("A", "u"): [0, 1]}
+
+
+@pytest.mark.parametrize("order", ["AB", "BA"])
+def test_the_same_levels_in_another_order_are_matched_by_name(tmp_path: pathlib.Path, order):
+    """A has (unit, period) rows and (node, param) columns, B the same the other way round: coal's 5 in p1 stands beside its 7,
+    not beside a unit called p1."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
+
+    for scenario, value in (("A", 5.0), ("B", 7.0)):
+        df = pd.DataFrame({(scenario, "west", "total"): [value]}, index=pd.MultiIndex.from_tuples(
+            [("coal", "p1")], names=["unit", "period"])).rename_axis(columns=["scenario", "node", "param"])
+        if scenario == "B":
+            df = df.reorder_levels(["period", "unit"]).reorder_levels(["scenario", "param", "node"], axis=1)
+        _write_per_scenario_raw(tmp_path, scenario, "cap", df)
+    row, column = (("coal", "p1"), ("west", "total")) if order == "AB" else (("p1", "coal"), ("total", "west"))
+    plotted = union_raw_data(_folders(tmp_path, list(order)), "cap")
+    assert plotted.labels.rows.rows() == [row] and plotted.note == ""
+    assert _wide(plotted) == {("A", *column): [5.0], ("B", *column): [7.0]}
+    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}))["cap"]
+    assert table.index.tolist() == [row] and table.loc[row].to_dict() == {("A", *column): 5.0, ("B", *column): 7.0}
+
+
+def test_most_scenarios_say_which_levels_a_table_has(tmp_path: pathlib.Path, capsys):
+    """B, given first, has the table without the steps; A, C and D have them, D in another order.  B is left out, whatever the
+    order of the scenarios, and the plot says so in its title."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
+    from flextool.plot_outputs.plan import compute_live_plan
+
+    folders = _write_steps(tmp_path, dict.fromkeys("ACD", ["t1", "t2"]), "cap")
+    from flextool.lean_parquet import read_lean_parquet
+    swapped = read_lean_parquet(folders["D"] / "cap.parquet")
+    _write_per_scenario_raw(tmp_path, "D", "cap", swapped.reorder_levels(swapped.index.names[::-1]))
+    _write_per_scenario_raw(tmp_path, "B", "cap", _one_row("B", total=1.0))
+    for order in ("BACD", "DBCA"):
+        table = union_raw_data(_folders(tmp_path, list(order)), "cap")
+        assert table.row_levels == ("period", "time")
+        assert set(_wide(table)) == {(s, "u") for s in "ACD"} and all(v == [0, 1] for v in _wide(table).values())
+        plan = compute_live_plan(table, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_lu"]), "Capacity")
+        assert plan.plot_name == "Capacity \u2014 without B: other dimensions"
+        left_out: dict = {}
+        combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}), left_out=left_out)
+        assert left_out == {"cap": ["B"]} and "left out B" in capsys.readouterr().out
 
 
 def test_only_the_last_merges_are_kept():

@@ -25,8 +25,9 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from collections import deque
-from collections.abc import Collection, Mapping
+from collections import Counter, deque
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -197,14 +198,16 @@ def union_raw_data(
 
     *member_dirs*: the result folder of each scenario.  The name of the folder is the scenario's label (``scenario_key``), not
     the scenario name in its files, so two folders with results of one scenario stay apart.  A scenario without the table
-    is left out; ``None`` when none has it.
+    is left out; ``None`` when none has it.  A scenario whose table cannot stand beside the others' (:func:`common_levels`) or
+    cannot be read is left out too, and named in the ``note`` of the table, which the plots have in their title.
 
     The rows are those of all scenarios in one order that keeps the order of every scenario (:class:`RowMerges`), and every
     scenario has a cell at every row: an empty one where it does not have the row.  *shown*: only the columns of these
     scenarios, on the rows of all.  *merges*: the row orders merged for other tables of the comparison, to reuse.
-    *required*: a table that cannot be read is an error; else its scenario is left out with a warning.
+    *required*: a table that cannot be read or stand beside the others is an error.
     """
-    pieces: dict[str, WideTable] = {}
+    read: dict[str, WideTable] = {}
+    unreadable = []
     for scenario, folder in member_dirs.items():
         path = Path(folder) / f"{result_key}.parquet"
         if not path.is_file():
@@ -215,21 +218,27 @@ def union_raw_data(
             if required:
                 raise
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
+            unreadable.append(scenario)
             continue
-        first = next(iter(pieces.values()), piece).labels
         levels = tuple(level for level in piece.labels.column_levels if level != SCENARIO_LEVEL)
         columns = piece.labels.columns.with_columns(pl.lit(scenario).alias(SCENARIO_LEVEL)).select(SCENARIO_LEVEL, *levels)
-        if len(first.row_levels) != len(piece.labels.row_levels) or (pieces and first.columns.width != columns.width):
-            logger.warning("%s: the table of %s has other levels than that of %s: left out", result_key, scenario,
-                           next(iter(pieces)))
-            continue
-        # A scenario of another FlexTool version may name a level differently.
-        rows = piece.labels.rows.rename(dict(zip(piece.labels.row_levels, first.row_levels)))
-        if pieces:
-            columns = columns.rename(dict(zip(columns.columns, first.columns.columns)))
-        pieces[scenario] = WideTable(TableLabels(tuple(rows.columns), tuple(columns.columns), rows, columns), piece.values)
-    if not pieces:
+        read[scenario] = replace(piece, labels=replace(piece.labels, column_levels=tuple(columns.columns), columns=columns))
+    if not read:
         return None
+    (row_levels, column_levels), others = common_levels(
+        {scenario: (piece.labels.row_levels, piece.labels.column_levels) for scenario, piece in read.items()})
+    if others:
+        message = f"{result_key}: {LEFT_OUT.format(', '.join(others))}"
+        if required:
+            raise ValueError(message)
+        logger.warning(message)
+    # A scenario of another FlexTool version may name a level differently, or have the levels in another order.
+    pieces: dict[str, WideTable] = {}
+    for scenario, piece in read.items():
+        if scenario not in others:
+            rows, columns = (labels.rename(matched_levels(labels.columns, levels)).select(levels) for labels, levels in
+                             ((piece.labels.rows, row_levels), (piece.labels.columns, column_levels)))
+            pieces[scenario] = WideTable(TableLabels(row_levels, column_levels, rows, columns), piece.values)
 
     labels = [piece.labels.rows for piece in pieces.values()]
     rows, aligned = labels[0], all(other.equals(labels[0]) for other in labels[1:])
@@ -245,8 +254,42 @@ def union_raw_data(
             maintain_order="left").select(piece.values.columns)
         values.append(part.rename({name: f"{i}_{j}" for j, name in enumerate(part.columns)}))
     columns = pl.concat([piece.labels.columns for piece in drawn])
-    return WideTable(TableLabels(tuple(rows.columns), tuple(columns.columns), rows, columns),
-                     pl.concat(values, how="horizontal")).long()
+    table = WideTable(TableLabels(row_levels, column_levels, rows, columns), pl.concat(values, how="horizontal")).long()
+    return replace(table, note="; ".join(text for text in (
+        others and f"without {_names(others)}: other dimensions", unreadable and f"without {_names(unreadable)}: cannot be read")
+        if text))
+
+
+#: What is said of the scenarios (``{}``) whose table cannot stand beside the others'.
+LEFT_OUT = "left out {}, whose table has another number of dimensions than that of the other scenarios"
+
+
+def _names(scenarios: Sequence[str], shown: int = 3) -> str:
+    """The *scenarios* for the title of a plot: at most *shown* of them by name."""
+    more = len(scenarios) - shown
+    return ", ".join(scenarios[:shown]) + (f" and {more} more" if more > 0 else "")
+
+
+def common_levels(levels: Mapping[str, tuple[Sequence, Sequence]]) -> tuple[tuple[tuple, tuple], list[str]]:
+    """The levels ``(row levels, column levels)`` under which the scenarios' tables of one result stand side by side, and the
+    scenarios that cannot, given the *levels* of each: those with another number of levels than most scenarios have.  The
+    names and their order are the most frequent among the others.  Only a tie depends on the order of the scenarios: then
+    the first counts."""
+    levels = {scenario: (tuple(rows), tuple(columns)) for scenario, (rows, columns) in levels.items()}
+
+    def size(of: tuple[tuple, tuple]) -> tuple[int, int]:
+        return len(of[0]), len(of[1])
+
+    usual = Counter(map(size, levels.values())).most_common(1)[0][0]
+    left_out = [scenario for scenario, of in levels.items() if size(of) != usual]
+    return Counter(of for of in levels.values() if size(of) == usual).most_common(1)[0][0], left_out
+
+
+def matched_levels(own: Sequence, common: Sequence) -> dict:
+    """For each of the levels *own* the one of the levels *common* (as many) that it is: the level of the same name, and of the
+    remaining ones that in the same place among them."""
+    left = iter([level for level in common if level not in own])
+    return {level: level if level in common else next(left) for level in own}
 
 
 class _Merge(NamedTuple):

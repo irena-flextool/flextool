@@ -33,6 +33,7 @@ from flextool.scenario_comparison.dispatch_mappings import (
 )
 from flextool.scenario_comparison.dispatch_plots import create_dispatch_plots
 from flextool.scenario_comparison.plan_union import (
+    LEFT_OUT,
     RowMerges,
     derive_comparison_config,
     has_comparison_view,
@@ -356,10 +357,11 @@ def run(
     scenario_folders = usable_members(scenario_folders, parquet_subdir)
     members_before = (comparison_members(_member_dirs(scenario_folders, parquet_subdir))
                       if comparison_parquet_dir else [])
+    left_out: dict[str, list[str]] = {}     # the scenarios whose table of a result cannot stand beside the others'
     merges = RowMerges()        # the row orders of the compared scenarios, shared by the tables and the plots
     scenario_folders, results = get_scenario_results(
         db_url=db_url, parquet_subdir=parquet_subdir,
-        scenario_folders=scenario_folders, merges=merges,
+        scenario_folders=scenario_folders, merges=merges, left_out=left_out,
     )
     combined_dfs = results.to_dict()
 
@@ -541,5 +543,7 @@ def run(
             print(note)
         print(f'\nWrote comparison of {len(scenario_folders)} scenarios to xlsx file: {excel_path}')
 
+    for name, others in left_out.items():
+        print(f"Note: {name}: {LEFT_OUT.format(', '.join(others))}; they are not in its plots, table and sheet.")
     viewer_failures.raise_collected()
     print('\nDone!')

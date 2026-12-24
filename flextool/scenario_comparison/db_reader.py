@@ -22,7 +22,7 @@ from flextool.update_flextool.db_handle import open_database_mapping
 from flextool.lean_parquet import read_lean_parquet
 from flextool.scenario_comparison.data_models import TimeSeriesResults
 from flextool.process_outputs._plot_frames import index_labels
-from flextool.scenario_comparison.plan_union import RowMerges
+from flextool.scenario_comparison.plan_union import LEFT_OUT, RowMerges, common_levels, matched_levels
 from flextool.scenario_key import recorded_runs
 
 
@@ -186,6 +186,7 @@ def combine_parquet_files(
     num_scenarios: int = 0,
     row_order: dict[str, dict[str, pd.Index]] | None = None,
     merges: RowMerges | None = None,
+    left_out: dict[str, list[str]] | None = None,
 ) -> dict[str, pd.DataFrame]:
     """Combine parquet files across scenarios into dataframes.
 
@@ -205,6 +206,9 @@ def combine_parquet_files(
         per-scenario slice keeps its own rows and order.
     merges : RowMerges, optional
         Takes the merged row orders, for the comparison's plots to reuse.
+    left_out : dict, optional
+        Filled with ``{variable: scenarios}``: those whose table cannot stand beside the others'
+        (:func:`~flextool.scenario_comparison.plan_union.common_levels`).
 
     Returns
     -------
@@ -217,8 +221,7 @@ def combine_parquet_files(
     for filename, scenario_files in files_by_name.items():
         variable_name = filename.replace('.parquet', '')
 
-        dfs_to_append = []
-        own_rows: dict[str, pd.Index] = {}
+        read: dict[str, pd.DataFrame] = {}
 
         for scenario_name, file_path in scenario_files:
             try:
@@ -256,18 +259,20 @@ def combine_parquet_files(
                     src = list(df.columns.unique())
                     if src != [scenario_name]:
                         df = df.rename(columns={s: scenario_name for s in src})
-                if dfs_to_append and not _name_levels_as(df, dfs_to_append[0]):
-                    print(f"Left out {variable_name} of {scenario_name}: it has other levels than that of "
-                          f"{next(iter(own_rows))}")
-                    continue
-                dfs_to_append.append(df)
-                own_rows[scenario_name] = df.index
+                read[scenario_name] = df
 
             except Exception as e:
                 print(f"Error reading {file_path} for scenario {scenario_name}: {e}")
                 continue
 
-        if dfs_to_append:
+        if read:
+            levels, others = common_levels({s: (df.index.names, df.columns.names) for s, df in read.items()})
+            if others:
+                print(f"{variable_name}: {LEFT_OUT.format(', '.join(others))}")
+                if left_out is not None:
+                    left_out[variable_name] = others
+            dfs_to_append = [_with_levels(df, *levels) for s, df in read.items() if s not in others]
+            own_rows = {s: df.index for s, df in zip((s for s in read if s not in others), dfs_to_append)}
             combined_df = _in_merged_order(pd.concat(dfs_to_append, axis=1), dfs_to_append, variable_name, merges)
             combined_dfs[variable_name] = combined_df
             if row_order is not None:
@@ -281,16 +286,20 @@ def combine_parquet_files(
     return combined_dfs
 
 
-def _name_levels_as(df: pd.DataFrame, first: pd.DataFrame) -> bool:
-    """Give the levels of *df* (rows and columns, by position) the names they have in *first*, the table of the first
-    scenario: side by side, pandas drops the name of a level that the scenarios name differently.  ``False`` when the
-    tables have another number of levels and so cannot stand side by side."""
-    axes = (df.index, first.index), (df.columns, first.columns)
-    if any(own.nlevels != others.nlevels for own, others in axes):
-        return False
-    for own, others in axes:
-        own.names = others.names
-    return True
+def _with_levels(df: pd.DataFrame, row_levels: tuple, column_levels: tuple) -> pd.DataFrame:
+    """*df* with the levels *row_levels* and *column_levels* (as many as its own), by :func:`matched_levels`: side by side, pandas
+    drops the name of a level that the scenarios name differently, and pairs the levels by position."""
+    axes = []
+    for own, levels in ((df.index, row_levels), (df.columns, column_levels)):
+        if tuple(own.names) != levels:
+            if all(None not in names and len(set(names)) == len(names) for names in (own.names, levels)):
+                match = matched_levels(own.names, levels)
+                own = own.set_names([match[name] for name in own.names])
+                own = own.reorder_levels(list(levels)) if own.nlevels > 1 else own
+            else:           # a level without a name of its own: there is only the position
+                own = own.set_names(list(levels))
+        axes.append(own)
+    return df.set_axis(axes[0], axis=0).set_axis(axes[1], axis=1)
 
 
 def _in_merged_order(union: pd.DataFrame, pieces: list[pd.DataFrame], name: str, merges: RowMerges) -> pd.DataFrame:
@@ -345,6 +354,7 @@ def get_scenario_results(
     parquet_subdir: str = project_paths.PARQUET,
     scenario_folders: dict[str, str] | None = None,
     merges: RowMerges | None = None,
+    left_out: dict[str, list[str]] | None = None,
 ) -> tuple[dict[str, str], TimeSeriesResults]:
     """Load and combine all scenario parquet files into TimeSeriesResults.
 
@@ -359,7 +369,7 @@ def get_scenario_results(
         Pre-built scenario-name → folder-path mapping (e.g. from
         :func:`build_scenario_folders_from_dir`).  When provided the
         database is not queried.
-    merges : RowMerges, optional
+    merges, left_out : optional
         As in :func:`combine_parquet_files`
 
     Returns
@@ -380,7 +390,7 @@ def get_scenario_results(
     num_scenarios = len(scenario_folders)
     row_order: dict[str, dict[str, pd.Index]] = {}
     combined_dfs = combine_parquet_files(files_by_name, num_scenarios=num_scenarios, row_order=row_order,
-                                         merges=merges)
+                                         merges=merges, left_out=left_out)
 
     return scenario_folders, TimeSeriesResults.from_dict(combined_dfs, scenario_rows=row_order)
 

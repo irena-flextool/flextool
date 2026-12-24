@@ -90,7 +90,7 @@ def member_plans(
         if cfg.skip_data_with_only_zeroes and not time_chart:
             part = _with_values(part, rows=True)
         name = '_'.join(member) if at_file else None
-        own_title = f'{title} \u2014 {name}' if at_file else title
+        own_title = ' \u2014 '.join(filter(None, (title, name, table.note)))
         own_labeler = labeler and labeler.for_file_member(member, [ruled.series_levels[i] for i in at_file])
         if time_chart:
             part = with_timeline_gaps(part, breaks, timeline_gap_rows(cfg), file_period(ruled, at_file, member))
