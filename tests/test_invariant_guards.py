@@ -25,6 +25,8 @@ needed.  The counted ones are ratchets: a count may fall (lower its baseline her
 * FlexTool's own version read with ``importlib.metadata.version("flextool")``: in an editable install the metadata is
   frozen at the last ``pip install -e .``.  ``flextool.update_flextool.install_info.flextool_version`` reads the
   checkout's ``pyproject.toml`` there, and ``flextool_version_label`` adds the test-build tag for people to read.
+* pandas in ``flextool/plot_outputs/``: the package plots from polars tables (``long_table``), and the pandas results of
+  a run come in through one adapter, ``process_outputs/_plot_frames.py``.
 """
 from __future__ import annotations
 
@@ -227,6 +229,21 @@ def test_no_database_mapping_is_opened_as_a_bare_context():
         "open until garbage collection (a Windows file lock, and an unclosed-database ResourceWarning that fails a "
         "later test on Python 3.13+).  Use flextool.update_flextool.db_handle.open_database_mapping, which closes "
         "the engine too.")
+
+
+def test_plot_outputs_does_not_import_pandas():
+    """Checks the import statements of the package, also those inside functions.  It does not prove that pandas stays
+    unloaded: ``flextool.lean_parquet``, which reads the result tables, still imports it at module level."""
+    hits = []
+    for path in _tracked_python("flextool/plot_outputs"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = ([alias.name for alias in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            if any(name.split(".")[0] == "pandas" for name in names):
+                hits.append(f"{path.relative_to(ROOT).as_posix()}:{node.lineno}")
+    assert not hits, (
+        f"pandas imported in flextool/plot_outputs/ at {hits}.  The package works on polars: read a result with "
+        "long_table.read_wide_table, and turn a pandas table into a long one in process_outputs/_plot_frames.py.")
 
 
 #: The one module that reads FlexTool's version from the package metadata.
