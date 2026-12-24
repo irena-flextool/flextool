@@ -256,6 +256,10 @@ def combine_parquet_files(
                     src = list(df.columns.unique())
                     if src != [scenario_name]:
                         df = df.rename(columns={s: scenario_name for s in src})
+                if dfs_to_append and not _name_levels_as(df, dfs_to_append[0]):
+                    print(f"Left out {variable_name} of {scenario_name}: it has other levels than that of "
+                          f"{next(iter(own_rows))}")
+                    continue
                 dfs_to_append.append(df)
                 own_rows[scenario_name] = df.index
 
@@ -275,6 +279,18 @@ def combine_parquet_files(
             print(f"Warning: No valid data found for {filename}")
 
     return combined_dfs
+
+
+def _name_levels_as(df: pd.DataFrame, first: pd.DataFrame) -> bool:
+    """Give the levels of *df* (rows and columns, by position) the names they have in *first*, the table of the first
+    scenario: side by side, pandas drops the name of a level that the scenarios name differently.  ``False`` when the
+    tables have another number of levels and so cannot stand side by side."""
+    axes = (df.index, first.index), (df.columns, first.columns)
+    if any(own.nlevels != others.nlevels for own, others in axes):
+        return False
+    for own, others in axes:
+        own.names = others.names
+    return True
 
 
 def _in_merged_order(union: pd.DataFrame, pieces: list[pd.DataFrame], name: str, merges: RowMerges) -> pd.DataFrame:

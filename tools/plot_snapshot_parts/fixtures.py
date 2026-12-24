@@ -118,6 +118,8 @@ SCENARIOS: tuple[str, ...] = (
 COMPARISONS: dict[str, tuple[str, ...]] = {
     "comparison": ("test_a_lot", "network_coal_wind", "coal"),
     "comparison_relabelled": ("relabelled_two_days", "relabelled", "relabelled_multi_year"),
+    # The second realizes no period, and names a level of its capacity table ``entity`` where the first has ``unit``.
+    "comparison_stochastic": ("coal", "stoch_two_period"),
 }
 
 #: Results plotted again from their parquet files, as a replot in the window does: name -> the fixture.  (The other

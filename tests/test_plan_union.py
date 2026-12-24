@@ -360,6 +360,42 @@ def test_a_merge_lives_as_long_as_its_comparison(tmp_path: pathlib.Path):
     assert not [o for o in gc.get_objects() if isinstance(o, _Merge)]
 
 
+@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
+def test_levels_with_another_name_are_the_same_level(tmp_path: pathlib.Path, order):
+    """A (unit, period | parameter) and B (entity, period | param) name two levels differently and have other rows: the
+    combined table and the plotted one have the names of the first scenario and the rows of both, by position."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
+
+    names = {"A": ("unit", "parameter"), "B": ("entity", "param")}
+    for scenario, (row, column) in names.items():
+        _write_per_scenario_raw(tmp_path, scenario, "cap", pd.DataFrame(
+            {(scenario, "total"): [1.0, 2.0]}, index=pd.MultiIndex.from_tuples(
+                [("coal", "p1"), (f"only_{scenario}", "p1")], names=[row, "period"])).rename_axis(columns=["scenario", column]))
+    row, column = names[order[0]]
+    a, b = order
+    expected = {("coal", "p1"): (1.0, 1.0), (f"only_{a}", "p1"): (2.0, None), (f"only_{b}", "p1"): (None, 2.0)}
+    rows: dict = {}
+    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in order}), row_order=rows)["cap"]
+    assert table.index.names == [row, "period"] and table.columns.names == ["scenario", column]
+    assert {k: tuple(None if x != x else x for x in v) for k, v in zip(table.index, table.to_numpy())} == expected
+    assert rows["cap"][b].names == [row, "period"]
+    plotted = union_raw_data(_folders(tmp_path, list(order)), "cap")
+    assert plotted.row_levels == (row, "period") and plotted.column_levels == ("scenario", column)
+    assert dict(zip(plotted.labels.rows.rows(), zip(*_wide(plotted).values()))) == expected
+
+
+def test_a_table_with_another_number_of_levels_is_left_out(tmp_path: pathlib.Path, capsys):
+    """A has (unit, period) rows, B unit rows only (another version's table): A's table stays as it is, and it is said."""
+    from flextool.scenario_comparison.db_reader import collect_parquet_files, combine_parquet_files
+
+    folders = _write_steps(tmp_path, {"A": ["t1", "t2"]}, "cap")
+    _write_per_scenario_raw(tmp_path, "B", "cap", _one_row("B", total=1.0))
+    table = combine_parquet_files(collect_parquet_files({s: str(tmp_path) for s in "AB"}))["cap"]
+    assert list(table.columns) == [("A", "u")] and list(table.index) == [("p1", "t1"), ("p1", "t2")]
+    assert "Left out cap of B" in capsys.readouterr().out
+    assert _wide(union_raw_data({**folders, **_folders(tmp_path, ["B"])}, "cap")) == {("A", "u"): [0, 1]}
+
+
 def test_only_the_last_merges_are_kept():
     from flextool.scenario_comparison.plan_union import RowMerges
 
