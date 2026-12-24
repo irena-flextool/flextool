@@ -52,7 +52,6 @@ from __future__ import annotations
 
 import json
 import logging
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -204,6 +203,7 @@ class ManifestAccumulator:
         Creates the ``output_parquet`` directory if missing.  Writes to a
         temp file in the same directory, then ``os.replace``-renames it
         into place so concurrent readers never see a partial document.
+        Raises the ``OSError`` of a file that cannot be written.
         """
         if not self._data:
             # Nothing to write — don't create an empty file.
@@ -518,33 +518,7 @@ def remove_scenario_from_manifest(
 # ---------------------------------------------------------------------------
 
 def _atomic_write_manifest(manifest_path: Path, data: dict) -> None:
-    """Temp-file + rename write shared by the accumulator and remove helper."""
-    parent_dir = manifest_path.parent
-    try:
-        parent_dir.mkdir(parents=True, exist_ok=True)
-    except OSError as exc:
-        logger.warning(
-            "Failed to create manifest parent directory %s: %s",
-            parent_dir, exc,
-        )
-        return
+    """Temp-file + rename write shared by the accumulator and remove helper; a file that cannot be written raises."""
+    from flextool._atomic_write import write_text_atomic
 
-    try:
-        fd, tmp_path = tempfile.mkstemp(
-            dir=str(parent_dir),
-            prefix="axis_bounds_",
-            suffix=".tmp",
-        )
-        tmp_path = Path(tmp_path)
-        try:
-            with open(fd, "w", encoding="utf-8") as f:
-                json.dump(manifest_document(data), f, indent=2, sort_keys=True)
-            tmp_path.replace(manifest_path)
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
-    except Exception as exc:
-        logger.warning(
-            "Failed to write shared axis-bounds manifest %s: %s",
-            manifest_path, exc,
-        )
+    write_text_atomic(manifest_path, json.dumps(manifest_document(data), indent=2, sort_keys=True))

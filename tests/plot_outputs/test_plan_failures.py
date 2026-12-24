@@ -10,7 +10,6 @@ import pandas as pd
 import pytest
 
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.plot_outputs import orchestrator
 from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, write_plot_files
 from flextool.process_outputs._plot_frames import plot_tables
 
@@ -80,9 +79,10 @@ def test_a_plan_folder_that_cannot_be_made(tmp_path):
     assert images == ["a_default.png", "b_default.png"] and len(failed) == 1
 
 
-def test_the_value_ranges_that_cannot_be_written(tmp_path, monkeypatch):
-    monkeypatch.setattr(orchestrator.ManifestAccumulator, "write", _raise)
-    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+def test_the_value_ranges_that_cannot_be_written(tmp_path):
+    """A folder stands where the file belongs.  Only time charts have value ranges."""
+    (tmp_path / "output_parquet" / "_axis_bounds.json").mkdir(parents=True)
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default={"map_dimensions_for_plots": ["t_e", "t_l"]}))
     assert images == ["a_default.png", "b_default.png"]
     assert len(failed) == 1 and "_axis_bounds.json" in failed[0]
 
