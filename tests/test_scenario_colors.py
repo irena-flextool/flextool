@@ -14,7 +14,7 @@ from matplotlib.colors import to_rgb
 from flextool.plot_outputs.config import PlotConfig
 from flextool.plot_outputs.orchestrator import _apply_dimension_rules
 from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
-from flextool.plot_outputs.plan._time_plan import _compute_time_plan
+from flextool.plot_outputs.plan import compute_live_plan
 from flextool.plot_outputs.color_template import (
     resolve_label_color,
     order_labels_by_template,
@@ -61,7 +61,7 @@ class TestScenarioResolver:
 # ---------------------------------------------------------------------------
 
 def _bar_plan(df, cfg, color_path):
-    dfp, rules, _ctype, *_ = _apply_dimension_rules(df, cfg, (0, 2))
+    dfp, rules, *_ = _apply_dimension_rules(df, cfg)
     cr = rules[dfp.index.nlevels:]
     g = [i for i, c in enumerate(cr) if c == 'g']
     s = [i for i, c in enumerate(cr) if c == 's']
@@ -116,12 +116,6 @@ class TestScenarioLineLegend:
                           index=idx, columns=cols)
         p = _write_tpl(tmp_path, "scenarios:\n  scenA: '%s'\n  scenB: '%s'\n" % (RED, GREEN))
         cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_l"], legend="shared")
-        dfp, rules, _ctype, *_ = _apply_dimension_rules(df, cfg, (0, 4))
-        cr = rules[dfp.index.nlevels:]
-        line = [i for i, c in enumerate(cr) if c == 'l']
-        sub = [i for i, c in enumerate(cr) if c == 'u']
-        stack = [i for i, c in enumerate(cr) if c == 's']
-        plan = _compute_time_plan(dfp, "cmp", cfg, stack, sub, line, None, (0, 4),
-                                    color_path=p)
+        plan = compute_live_plan(df, cfg, "cmp", color_path=p)
         assert plan.shared_color_map["scenA"] == pytest.approx(to_rgb(RED))
         assert plan.shared_color_map["scenB"] == pytest.approx(to_rgb(GREEN))

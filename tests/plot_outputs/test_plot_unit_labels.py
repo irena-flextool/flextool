@@ -228,7 +228,7 @@ FLOWS_CFG = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_su"], ylabel="{A}/
 
 def test_subplot_per_node_takes_the_nodes_unit() -> None:
     plan = compute_live_plan(FLOWS, FLOWS_CFG, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
-    by_title = dict(zip([t for t, _s in plan.effective_plot_specs], plan.ylabel))
+    by_title = dict(zip([sub.title for sub in plan.subplots], plan.ylabel))
     assert by_title == {"elec": "MWh/h", "water": "m3/h"}
     figures, _n = prepare_plot_data(FLOWS, FLOWS_CFG, "flows", plot_rows=(0, 4),
                                     result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
@@ -249,7 +249,7 @@ def test_stack_over_nodes_of_different_units_is_mixed() -> None:
     assert plan.ylabel == MIXED
     # One subplot per unit, nodes stacked: each unit's stack is over one node here.
     plan = compute_live_plan(FLOWS, stacked, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
-    assert dict(zip([t for t, _s in plan.effective_plot_specs], plan.ylabel)) == {"coal": "MWh/h", "desal": "m3/h"}
+    assert dict(zip([sub.title for sub in plan.subplots], plan.ylabel)) == {"coal": "MWh/h", "desal": "m3/h"}
     summed = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_mm"], ylabel="{A}/h")
     plan = compute_live_plan(FLOWS, summed, "flows", result_key="unit_outputNode_dt_ee", unit_ctx=CTX)
     assert plan.ylabel == MIXED
@@ -263,7 +263,7 @@ def test_group_and_connection_sums() -> None:
     groups = _dt_frame([("all",), ("power",)], ["group"])
     cfg = PlotConfig(map_dimensions_for_plots=["dt_g", "tt_u"], ylabel="{A}/h")
     plan = compute_live_plan(groups, cfg, "groups", result_key="nodeGroup_flows_dt_g", unit_ctx=CTX)
-    assert dict(zip([t for t, _s in plan.effective_plot_specs], plan.ylabel)) == {"all": MIXED, "power": "MWh/h"}
+    assert dict(zip([sub.title for sub in plan.subplots], plan.ylabel)) == {"all": MIXED, "power": "MWh/h"}
     conns = _dt_frame([("line",), ("pipe",)], ["process"])
     cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tt_s"], ylabel="{A}/h")
     plan = compute_live_plan(conns, cfg, "conns", result_key="connection_dt_eee", unit_ctx=CTX)

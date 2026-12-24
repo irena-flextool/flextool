@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures as cf
+import csv
 import datetime as _dt
 import importlib.metadata
 import json
@@ -379,7 +380,8 @@ def _draw_plans(plans: dict, settings: dict, out: Path) -> None:
                 if path.name in index:
                     raise RuntimeError(f"two plots are named {path.name}: {index[path.name]} and {form.name}")
                 figure.savefig(path)
-                table.to_csv(path.with_suffix(".csv"), index=False, float_format="%.8g", encoding="utf-8")
+                with open(path.with_suffix(".csv"), "w", encoding="utf-8", newline="") as f:
+                    csv.writer(f, lineterminator="\n").writerows(table)
                 index[path.name] = {"plot": Path(generate_split_filename(base, "", "png")).stem,
                                     "plan": form.name, "file": i, "chart_type": form.info["chart_type"]}
                 plt.close(figure)

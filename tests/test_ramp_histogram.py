@@ -181,7 +181,8 @@ def test_envelope_figure_draws_the_bands_and_lines() -> None:
     net = net_line.get_ydata()
     assert net[0] == 35.0 and math.isnan(net[1]) and net[2] == -50.0
     assert "change toward the next step" in ax.get_ylabel()
-    assert fig.flextool_plot_batch[0][1].shape == (4, 10)
+    table = fig.flextool_plot_batch[0]
+    assert (len(table.rows), len(table.series)) == (4, 10)
 
 
 def test_comparison_run_writes_png_and_csv(tmp_path) -> None:

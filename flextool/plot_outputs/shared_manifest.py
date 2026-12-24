@@ -122,8 +122,7 @@ class ManifestAccumulator:
     ) -> None:
         """Record one plan's subplot_y_ranges under *scenario_name*.
 
-        Subplot keying: we use the subplot *title* (first element of each
-        ``effective_plot_specs`` tuple).  Rationale:
+        Subplot keying: we use the subplot *title*.  Rationale:
 
         - ``title`` is a plain string or ``None`` — directly JSON-safe.
         - When the same entity is present in two scenarios, the title is
@@ -160,16 +159,12 @@ class ManifestAccumulator:
             )
             return
 
-        # effective_plot_specs and subplot_y_ranges are parallel lists of
-        # the same length (see _compute_time_plan).  Guard anyway to avoid
-        # silent misalignment if that invariant ever breaks.
-        specs = plan.effective_plot_specs
+        # One range per subplot (see _time_plan).  Guard anyway to avoid silent misalignment if that ever breaks.
         ranges = plan.subplot_y_ranges
-        if len(specs) != len(ranges):
+        if len(plan.subplots) != len(ranges):
             logger.warning(
-                "PlotPlan %s/%s: effective_plot_specs (%d) and "
-                "subplot_y_ranges (%d) length mismatch — skipping",
-                result_key, sub_config, len(specs), len(ranges),
+                "PlotPlan %s/%s: subplots (%d) and subplot_y_ranges (%d) length mismatch — skipping",
+                result_key, sub_config, len(plan.subplots), len(ranges),
             )
             return
 
@@ -183,8 +178,8 @@ class ManifestAccumulator:
         result_entry = self._data.setdefault(result_key, {})
         sub_entry = result_entry.setdefault(sub_config, {})
 
-        for (title, _selector), (lo, hi) in zip(specs, ranges):
-            key = _UNTITLED_KEY if title is None else str(title)
+        for subplot, (lo, hi) in zip(plan.subplots, ranges):
+            key = _UNTITLED_KEY if subplot.title is None else subplot.title
             try:
                 lo_f = float(lo)
                 hi_f = float(hi)
@@ -368,8 +363,7 @@ def apply_manifest_to_plan(
     - An empty ``set``/``list`` — no scenarios to union from; the call
       becomes a no-op (the plan's per-scenario y-ranges remain in effect).
 
-    Subplot keying: for each ``(title, _)`` in
-    ``plan.effective_plot_specs``, if the manifest has a per-scenario map
+    Subplot keying: for the title of each of ``plan.subplots``, if the manifest has a per-scenario map
     keyed by that title (with ``None`` mapped to ``_UNTITLED_KEY`` exactly
     as the writer does), the entries for the active scenarios are unioned
     and written to ``plan.subplot_y_ranges`` at the matching index.
@@ -384,7 +378,7 @@ def apply_manifest_to_plan(
         return False
     if plan.chart_type == "bar":
         return False
-    if not plan.effective_plot_specs:
+    if not plan.subplots:
         return False
     # Normalise scenarios into a set (or None) for fast membership checks.
     scenarios_set: set[str] | None
@@ -401,18 +395,18 @@ def apply_manifest_to_plan(
     if not isinstance(title_map, dict):
         return False
 
-    # Pad subplot_y_ranges if shorter than effective_plot_specs so we can
+    # Pad subplot_y_ranges if shorter than the subplots so we can
     # overwrite any index.  (In practice they are parallel lists, but the
     # plan file format is JSON — defend against asymmetric loads.)
     ranges: list[tuple[float, float]] = [
         tuple(r) for r in plan.subplot_y_ranges
     ]
-    while len(ranges) < len(plan.effective_plot_specs):
+    while len(ranges) < len(plan.subplots):
         ranges.append((0.0, 0.0))
 
     changed = False
-    for i, (title, _selector) in enumerate(plan.effective_plot_specs):
-        key = _UNTITLED_KEY if title is None else str(title)
+    for i, subplot in enumerate(plan.subplots):
+        key = _UNTITLED_KEY if subplot.title is None else subplot.title
         scen_map = title_map.get(key)
         if not isinstance(scen_map, dict) or not scen_map:
             # Missing, legacy (list/tuple), or empty — no override.

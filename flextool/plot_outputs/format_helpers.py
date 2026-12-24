@@ -1,10 +1,14 @@
 """Value formatting and filename utilities for plot_outputs."""
 from __future__ import annotations
 
+import csv
 import logging
 import math
 import os
 import re
+from collections.abc import Collection, Iterable, Sequence
+from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -274,33 +278,6 @@ def generate_split_filename(
         return f'{plot_dir}/{name}_{idx_str}.{extension}'
 
 
-def split_into_chunks(items, chunk_size):
-    """Split a list into chunks of specified size."""
-    for i in range(0, len(items), chunk_size):
-        yield items[i:i + chunk_size]
-
-
-def _chunk_average_df(df: pd.DataFrame, chunk_size: int, block_starts=()) -> pd.DataFrame:
-    """Chunk-average a DataFrame along its (simple) index.
-
-    Divides the rows into consecutive chunks of `chunk_size` rows, averages each chunk, and labels the result with
-    the first original index label of each chunk.  *block_starts*: the row positions at which a new time block
-    starts (a timeline break); chunks restart there, so no chunk mixes two blocks, and the last chunk of a block
-    may be shorter.
-    """
-    n = len(df)
-    starts = np.unique(np.concatenate(([0], np.asarray(block_starts, dtype=np.intp))))
-    starts = starts[(starts >= 0) & (starts < n)]
-    block = np.searchsorted(starts, np.arange(n), side='right') - 1
-    within = np.arange(n) - starts[block]
-    first = np.flatnonzero(within % chunk_size == 0)
-    chunk_ids = np.cumsum(within % chunk_size == 0) - 1
-    averaged = df.groupby(chunk_ids).mean()
-    averaged.index = df.index[first]
-    averaged.index.name = df.index.name
-    return averaged
-
-
 # ---------------------------------------------------------------------------
 #  Timeline breaks
 # ---------------------------------------------------------------------------
@@ -368,98 +345,74 @@ def _level_position(names, candidates: tuple[str, ...]) -> int | None:
     return None
 
 
-def _break_positions(
-    df: pd.DataFrame,
-    breaks: pd.MultiIndex,
-    period: object = None,
-) -> np.ndarray:
-    """Row positions of ``df`` at which a break starts a new line (sorted, never 0).
+def break_pairs(breaks: Iterable[tuple] | None) -> frozenset[tuple[str, str]]:
+    """The ``(period, step)`` break steps of *breaks* (a break index, ``None`` for none) as text pairs."""
+    return frozenset((str(d), str(t)) for d, t in breaks) if breaks is not None else frozenset()
 
-    A row index with a period and a time level matches the ``(period, time)`` pairs.  A row index with only a time
-    level matches on time, restricted to the period of the frame: ``period`` (the file member the frame was cut
-    to), else the periods of a ``period`` column level (a subplot or line per period).  Time matching applies only
-    when those periods share one set of break times (when the period is unknown, when the breaks hold exactly one
-    period); otherwise no breaks are applied, since the rows are shared.
+
+def break_positions(
+    breaks: Collection[tuple[str, str]], times: Sequence[str] | None, periods: Sequence[str] | None,
+    shown_periods: Sequence[str] | None = None,
+) -> np.ndarray:
+    """The row positions at which one of the ``(period, step)`` pairs *breaks* starts a new line (sorted, never 0).
+
+    *times* and *periods* are the step and the period of each row.  Rows without a step level (*times* ``None``) have
+    no breaks.  Rows without a period level match on the step alone, within the periods their values belong to
+    (*shown_periods*: the period of the file, or those of a subplot or line per period).  That applies only when these
+    periods share one set of break steps (when the periods are not known, when the breaks are all in one period);
+    otherwise there are no breaks, since the rows are shared.
     """
     none = np.empty(0, dtype=np.intp)
-    names = list(df.index.names)
-    t_lvl = _level_position(names, _TIME_NAMES)
-    if t_lvl is None:
-        logger.debug("Timeline breaks not applied: the rows have no time level (%s)", names)
+    if not breaks:
         return none
-    times = df.index.get_level_values(t_lvl).astype(str)
-    p_lvl = _level_position(names, _PERIOD_NAMES)
-    if p_lvl is not None:
-        rows = pd.MultiIndex.from_arrays([df.index.get_level_values(p_lvl).astype(str), times], names=_BREAK_LEVELS)
-        pos = np.flatnonzero(rows.isin(breaks))
+    if times is None:
+        logger.debug("Timeline breaks not applied: the rows have no time level")
+        return none
+    if periods is not None:
+        found = [pair in breaks for pair in zip(periods, times, strict=True)]
     else:
-        b_period = breaks.get_level_values('period').astype(str)
-        b_time = breaks.get_level_values('time').astype(str)
-        if period is not None:
-            periods = [str(period)]
-        else:
-            c_lvl = _level_position(df.columns.names, _PERIOD_NAMES)
-            periods = (None if c_lvl is None
-                       else df.columns.get_level_values(c_lvl).astype(str).unique().tolist())
-        if periods is None:
-            if b_period.nunique() != 1:
-                logger.debug("Timeline breaks not applied: time-only rows and breaks in %d periods",
-                             b_period.nunique())
-                return none
-            sel = b_time
-        else:
-            per = pd.DataFrame({'period': b_period, 'time': b_time})
-            per = per[per['period'].isin(periods)]
-            time_sets = {p: frozenset(per.loc[per['period'] == p, 'time']) for p in periods}
-            if len(set(time_sets.values())) != 1:
-                logger.debug("Timeline breaks not applied: periods %s on shared time rows break at "
-                             "different steps", periods)
-                return none
-            sel = pd.Index(sorted(next(iter(time_sets.values()))))
-        pos = np.flatnonzero(times.isin(sel))
+        by_period: dict[str, set[str]] = {p: set() for p in shown_periods or ()}
+        for d, t in breaks:
+            if shown_periods is None or d in by_period:
+                by_period.setdefault(d, set()).add(t)
+        steps = next(iter(by_period.values()), set())
+        if any(other != steps for other in by_period.values()) or (shown_periods is None and len(by_period) != 1):
+            logger.debug("Timeline breaks not applied: periods %s on shared time rows", sorted(by_period))
+            return none
+        found = [t in steps for t in times]
+    pos = np.flatnonzero(found)
     return pos[pos > 0]
 
 
-def split_at_timeline_breaks(
-    df: pd.DataFrame,
-    breaks: pd.MultiIndex | None,
-    period: object = None,
-) -> list[pd.DataFrame]:
-    """Split a DataFrame into contiguous segments at timeline discontinuities.
-
-    Returns a list of DataFrames, one per contiguous block.  ``breaks`` holds the ``(period, time)`` steps at
-    which a new line starts; how a frame's rows are matched to them is described in :func:`_break_positions`.
-    """
-    if not has_timeline_breaks(breaks) or df.empty:
-        return [df]
-    pos = _break_positions(df, breaks, period)
-    if len(pos) == 0:
-        return [df]
-    bounds = np.concatenate(([0], pos, [len(df)]))
-    return [df.iloc[a:b] for a, b in zip(bounds[:-1], bounds[1:])]
+def gap_rows_before(positions: np.ndarray, gap_rows: int, n_rows: int) -> tuple[np.ndarray, np.ndarray]:
+    """``(take, is gap)`` to put *gap_rows* gap rows before each of the *positions* of a table with *n_rows* rows: the
+    row each new row is a copy of (a gap row: the row before the break) and whether it is a gap row."""
+    at = np.repeat(positions, gap_rows)
+    return (np.insert(np.arange(n_rows), at, np.repeat(positions - 1, gap_rows)),
+            np.insert(np.zeros(n_rows, dtype=bool), at, True))
 
 
-def insert_timeline_breaks(
-    df: pd.DataFrame,
-    breaks: pd.MultiIndex | None,
-    gap_rows: int = 3,
-    period: object = None,
-) -> pd.DataFrame:
-    """Insert NaN rows before timeline discontinuities for visual gaps.
+def _frame_break_positions(df: pd.DataFrame, breaks: pd.MultiIndex) -> np.ndarray:
+    """:func:`break_positions` of the rows of a dispatch or ramp frame *df* (of one scenario, without a period among
+    its columns)."""
+    names = list(df.index.names)
 
-    Inserts *gap_rows* NaN rows (default 3) before each break row so the gap is clearly visible in plots; the gap
-    rows carry the index label of the row before them.  ``period``: the period the frame was cut to (a file
-    member), for frames whose rows have no period level.
-    """
+    def labels(candidates: tuple[str, ...]) -> list[str] | None:
+        level = _level_position(names, candidates)
+        return None if level is None else [str(v) for v in df.index.get_level_values(level)]
+
+    return break_positions(break_pairs(breaks), labels(_TIME_NAMES), labels(_PERIOD_NAMES))
+
+
+def insert_timeline_breaks(df: pd.DataFrame, breaks: pd.MultiIndex | None, gap_rows: int = 3) -> pd.DataFrame:
+    """The dispatch or ramp frame *df* with *gap_rows* empty (NaN) rows before each timeline break, so that the gap shows
+    in the plot; the gap rows carry the index label of the row before them."""
     if not has_timeline_breaks(breaks) or df.empty:
         return df
-    pos = _break_positions(df, breaks, period)
+    pos = _frame_break_positions(df, breaks)
     if len(pos) == 0:
         return df
-    n = len(df)
-    at = np.repeat(pos, gap_rows)
-    take = np.insert(np.arange(n), at, np.repeat(pos - 1, gap_rows))
-    is_gap = np.insert(np.zeros(n, dtype=bool), at, True)
+    take, is_gap = gap_rows_before(pos, gap_rows, len(df))
     out = df.iloc[take]
     labels = out.index
     out = out.reset_index(drop=True).where(np.broadcast_to(~is_gap[:, None], out.shape))
@@ -467,13 +420,30 @@ def insert_timeline_breaks(
     return out
 
 
-def file_member_period(file_member, file_level_names: list) -> object:
-    """The period of a file member when the frame was split into files by period, else ``None``."""
-    if file_member is None:
-        return None
-    members = file_member if isinstance(file_member, tuple) else (file_member,)
-    pos = _level_position(file_level_names, _PERIOD_NAMES)
-    return None if pos is None or pos >= len(members) else members[pos]
+# ---------------------------------------------------------------------------
+#  Plotted data as CSV
+# ---------------------------------------------------------------------------
+
+class DrawnTable(NamedTuple):
+    """The data drawn in one subplot: its *title*, the names of the row levels, a label tuple per row, the series names,
+    and one list of values per series (``None`` / NaN = empty)."""
+
+    title: str | None
+    row_levels: list[str]
+    rows: list[tuple]
+    series: list[str]
+    values: list[list]
+
+
+def frame_table(title: str | None, frame: pd.DataFrame) -> DrawnTable:
+    """The :class:`DrawnTable` of a pandas *frame* (bars, dispatch and ramp plots); the values of a column key are
+    joined by ``" | "``."""
+    multi = isinstance(frame.index, pd.MultiIndex)
+    names = [str(n) if n is not None else f"level_{i}" if multi else "index" for i, n in enumerate(frame.index.names)]
+    columns = ([" | ".join(str(v) for v in c) for c in frame.columns] if isinstance(frame.columns, pd.MultiIndex)
+               else [str(c) for c in frame.columns])
+    return DrawnTable(title, names, list(frame.index) if multi else [(v,) for v in frame.index], columns,
+                      [frame.iloc[:, i].tolist() for i in range(frame.shape[1])])
 
 
 def unique_series_names(columns: list[str], taken: set[str]) -> list[str]:
@@ -491,52 +461,59 @@ def unique_series_names(columns: list[str], taken: set[str]) -> list[str]:
     return out
 
 
-def plot_data_frame(batch: list[tuple[str | None, pd.DataFrame]]) -> pd.DataFrame:
-    """The data drawn in one plot file, as one flat table for its CSV.
+def _is_empty(value) -> bool:
+    return value is None or value != value
 
-    *batch* is the ``(subplot_title, frame)`` list a builder drew into one figure. Rows are the x axis (time steps
-    or bar categories, from the frame index), columns the plotted series: a column MultiIndex is flattened into one
-    header with the level values joined by ``" | "``.  A leading ``subplot`` column names the subplot when the file
-    has more than one.  A series whose name is already an index column (an entity called ``time``) or ``subplot``
-    is written as ``<name> (series)``.  The gap rows that :func:`insert_timeline_breaks` adds (all empty, repeating
-    the previous row's label) are dropped; a row that is empty in the data itself stays.  Empty cells stay empty.
+
+def _cell(value) -> str:
+    if _is_empty(value):
+        return ''
+    return '%.8g' % value if isinstance(value, float) else str(value)
+
+
+def plot_data_rows(batch: list[DrawnTable]) -> list[list[str]]:
+    """The data drawn in one plot file as the rows of its CSV, the header first.
+
+    Rows are the x axis (time steps or bar categories), columns the plotted series.  A leading ``subplot`` column names
+    the subplot when the file has more than one; a series that a subplot does not have is empty there.  A series whose
+    name is already an index column (an entity called ``time``) or ``subplot`` is written as ``<name> (series)``.  The gap
+    rows of the timeline breaks (all empty, repeating the previous row's label) are dropped; a row that is empty in the
+    data itself stays.  Empty cells stay empty.
     """
-    parts = []
-    for title, frame in batch:
-        gap = frame.index.duplicated(keep='first') & frame.isna().all(axis=1).to_numpy()
-        if gap.any():
-            frame = frame.loc[~gap]
-        if isinstance(frame.columns, pd.MultiIndex):
-            columns = [' | '.join(str(v) for v in col) for col in frame.columns]
-        else:
-            columns = [str(c) for c in frame.columns]
-        index_part = pd.DataFrame(index=frame.index).reset_index()
-        taken = {str(c) for c in index_part.columns}
-        if len(batch) > 1:
-            taken.add('subplot')
-        values = frame.set_axis(unique_series_names(columns, taken), axis=1).reset_index(drop=True)
-        part = pd.concat([index_part, values], axis=1)
-        if len(batch) > 1:
-            part.insert(0, 'subplot', '' if title is None else str(title))
-        parts.append(part)
-    if not parts:
-        return pd.DataFrame()
-    return parts[0] if len(parts) == 1 else pd.concat(parts, ignore_index=True)
+    lead = ['subplot'] if len(batch) > 1 else []
+    index: dict[str, None] = dict.fromkeys(name for table in batch for name in table.row_levels)
+    names = [unique_series_names(table.series, {*table.row_levels, *lead}) for table in batch]
+    series = [name for name in dict.fromkeys(n for part in names for n in part) if name not in index]
+    out = [[*lead, *index, *series]]
+    for table, own in zip(batch, names, strict=True):
+        at_level = {name: i for i, name in enumerate(table.row_levels)}
+        values = dict(zip(own, table.values, strict=True))
+        columns = [values.get(name) for name in series]
+        seen: set[tuple] = set()
+        for i, label in enumerate(table.rows):
+            if label in seen and all(_is_empty(column[i]) for column in table.values):
+                continue
+            seen.add(label)
+            out.append([*([table.title or ''] if lead else []),
+                        *(_cell(label[at_level[name]]) if name in at_level else '' for name in index),
+                        *('' if column is None else _cell(column[i]) for column in columns)])
+    return out
 
 
 def write_plot_data_csv(fig, image_path: str | os.PathLike) -> None:
     """Write the data drawn in *fig* next to its image file: same stem, ``.csv``.
 
-    Builders store the drawn ``(subplot_title, frame)`` list as ``fig.flextool_plot_batch`` only when asked to keep
-    the plot data; a figure without it writes nothing.  A failure is logged as a warning naming the file and
-    does not stop the plotting.
+    Builders store the :class:`DrawnTable` of each subplot as ``fig.flextool_plot_batch`` only when asked to keep the plot
+    data; a figure without it writes nothing.  A failure is logged as a warning naming the file and does not stop the
+    plotting.
     """
     batch = getattr(fig, 'flextool_plot_batch', None)
     if batch is None:
         return
-    from pathlib import Path
     csv_path = Path(image_path).with_suffix('.csv')
     try:
-        plot_data_frame(batch).to_csv(csv_path, index=False, float_format='%.8g', encoding='utf-8')
+        rows = plot_data_rows(batch)
+        with open(csv_path, 'w', encoding='utf-8', newline='') as f:
+            csv.writer(f, lineterminator=os.linesep).writerows(rows)
     except Exception as exc:  # an opt-in side output must never stop the plotting
         logger.warning("Plot data CSV %s not written: %s", csv_path, exc)

@@ -3,35 +3,67 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from flextool.plot_outputs.unit_labels import AxisLabeler
-from flextool.plot_outputs.plan._model import PlotPlan, logger, save_plot_plan
-from flextool.plot_outputs.plan._time_plan import _compute_time_plan
+from flextool.plot_outputs.dimension_rules import is_time_chart
+from flextool.plot_outputs.format_helpers import break_pairs
+from flextool.plot_outputs.long_table import LongTable
 from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
-import pandas as pd
+from flextool.plot_outputs.plan._model import PlotPlan, logger, save_plot_plan
+from flextool.plot_outputs.plan._time_plan import plot_title as rules_title, time_member_plans
+from flextool.plot_outputs.unit_labels import AxisLabeler
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from flextool.plot_outputs.config import PlotConfig
 
 
-def _file_member_plans(
-    df: pd.DataFrame, cfg: 'PlotConfig', plot_name: str, dim_result, plot_rows: tuple[int, int],
-    break_times, color_path: Path | None, result_key: str | None, unit_ctx,
-) -> list[tuple[str | None, PlotPlan]]:
-    """``(file member name, plan)`` of every file member of *cfg* ('f' rule; one ``(None, plan)`` without it), from
-    the dimension-rule result *dim_result* of *df*.  Members without data have no plan."""
-    from flextool.plot_outputs.orchestrator import (
-        _resolve_shared_axis_bounds, _process_file_member, timeline_gap_rows, reattach_file_level_for_color,
-    )
-    from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
-    from flextool.plot_outputs.format_helpers import (
-        file_member_period, has_timeline_breaks, insert_timeline_breaks)
+def _long_form(df: pd.DataFrame) -> Callable[[], LongTable]:
+    """The long form of *df*, made on the first call (several configurations plot one result)."""
+    from flextool.process_outputs._plot_frames import long_table
 
+    return cache(lambda: long_table(df))
+
+
+def _member_plans(
+    df: pd.DataFrame, long: Callable[[], LongTable], cfg: 'PlotConfig', plot_name: str, break_times, period_weights,
+    color_path: Path | None, result_key: str | None, unit_ctx,
+) -> list[tuple[str | None, PlotPlan]] | None:
+    """``(file member name, plan)`` of every file member of *cfg* for the result *df*, ``None`` when there is nothing to
+    plot (see :func:`~flextool.plot_outputs.plan._time_plan.time_member_plans`).  A time chart is planned on the result's
+    long form *long*, a bar chart on the pandas frame *df*."""
+    if not is_time_chart(cfg):
+        return _bar_member_plans(df, cfg, plot_name, period_weights, color_path, result_key, unit_ctx)
+    from flextool.process_outputs._plot_frames import period_weights as long_weights
+
+    return time_member_plans(
+        long(), cfg, plot_name, breaks=break_pairs(break_times), period_weights=long_weights(period_weights), color_path=color_path,
+        result_key=result_key, unit_ctx=unit_ctx)
+
+
+def _bar_member_plans(
+    df: pd.DataFrame, cfg: 'PlotConfig', plot_name: str, period_weights, color_path: Path | None,
+    result_key: str | None, unit_ctx,
+) -> list[tuple[str | None, PlotPlan]] | None:
+    """:func:`_member_plans` of a bar chart."""
+    from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
+    from flextool.plot_outputs.orchestrator import (
+        _apply_dimension_rules, _process_file_member, _resolve_shared_axis_bounds, reattach_file_level_for_color,
+    )
+    from flextool.process_outputs._plot_frames import table_labels
+
+    dim_result = _apply_dimension_rules(df, cfg, period_weights=period_weights)
+    if dim_result is None:
+        return None
+    df_processed, rules, summed_dims, averaged_dims = dim_result
+    if cfg.skip_data_with_only_zeroes and not (df_processed.select_dtypes(include='number').abs() > 0).any(axis=None):
+        return None
     plans: list[tuple[str | None, PlotPlan]] = []
-    df_processed, rules, chart_type, summed_dims, averaged_dims = dim_result
-    labeler = AxisLabeler.build(result_key, unit_ctx, df, cfg)
+    labeler = AxisLabeler.build(result_key, unit_ctx, lambda: table_labels(df), cfg)
 
     # Identify level roles
     col_rules = rules[df_processed.index.nlevels:]
@@ -39,17 +71,9 @@ def _file_member_plans(
     stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
     expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
     subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
-    line_levels = [i for i, c in enumerate(col_rules) if c == 'l']
     file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
 
-    # Build plot title
-    plot_title = plot_name
-    if summed_dims:
-        dim_str = "', '".join(str(d) for d in summed_dims)
-        plot_title = f"{plot_title} ('{dim_str}' summed)"
-    if averaged_dims:
-        dim_str = "', '".join(str(d) for d in averaged_dims)
-        plot_title = f"{plot_title} ('{dim_str}' averaged)"
+    plot_title = rules_title(plot_name, summed_dims, averaged_dims)
 
     # File members
     if file_levels:
@@ -76,62 +100,40 @@ def _file_member_plans(
     for file_member in all_file_members:
         result = _process_file_member(
             df_processed, file_member, file_levels, plot_title,
-            grouped_bar_levels, stack_levels, expand_axis_levels,
-            subplot_levels, line_levels,
+            grouped_bar_levels, stack_levels, expand_axis_levels, subplot_levels,
         )
         if result is None:
             continue
         (df_fm, effective_plot_name, member_str,
-         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-         fm_subplot_levels, fm_line_levels) = result
+         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels, fm_subplot_levels) = result
 
         # Simple bar colored by the file-split entity: restore the file
         # member's value so the whole file gets that group's color.
-        if chart_type == 'bar' and cfg.color_entity_class:
+        if cfg.color_entity_class:
             file_level_names = [df_processed.columns.names[i] for i in file_levels]
             df_fm = reattach_file_level_for_color(
                 df_fm, file_member, file_level_names, cfg.color_entity_class)
 
-        # Apply skip_zeroes, multiply_by, timeline breaks
         if cfg.skip_data_with_only_zeroes:
             df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
-            if chart_type == 'bar':
-                df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
+            df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
             if df_fm.empty:
                 continue
 
         if cfg.multiply_by is not None:
             df_fm = df_fm * cfg.multiply_by
 
-        if chart_type == 'time' and has_timeline_breaks(break_times):
-            file_level_names = [df_processed.columns.names[i] for i in file_levels]
-            df_fm = insert_timeline_breaks(
-                df_fm, break_times, gap_rows=timeline_gap_rows(cfg), period=file_member_period(file_member, file_level_names))
-
         fm_labeler = (labeler.for_file_member(
             file_member, [df_processed.columns.names[i] for i in file_levels])
             if labeler is not None else None)
-        # Compute plan based on chart type
-        if chart_type == 'bar':
-            plan = _compute_bar_plan(
-                df_fm, effective_plot_name, cfg,
-                fm_stack_levels, fm_expand_axis_levels,
-                fm_subplot_levels, fm_grouped_bar_levels,
-                axis_bounds,
-                color_path=color_path,
-                axis_units=fm_labeler,
-            )
-        elif chart_type == 'time':
-            plan = _compute_time_plan(
-                df_fm, effective_plot_name, cfg,
-                fm_stack_levels, fm_subplot_levels, fm_line_levels,
-                axis_bounds, plot_rows,
-                color_path=color_path,
-                axis_units=fm_labeler,
-            )
-        else:
-            continue
-
+        plan = _compute_bar_plan(
+            df_fm, effective_plot_name, cfg,
+            fm_stack_levels, fm_expand_axis_levels,
+            fm_subplot_levels, fm_grouped_bar_levels,
+            axis_bounds,
+            color_path=color_path,
+            axis_units=fm_labeler,
+        )
         if plan is not None:
             plans.append((member_str, plan))
     return plans
@@ -173,13 +175,13 @@ def compute_plot_plans_for_result(
     for invoking ``accumulator.write()`` once the batch is done.
     """
     from flextool.plot_outputs.config import PlotConfig, PLOT_FIELD_NAMES, _is_single_config
-    from flextool.plot_outputs.orchestrator import _apply_dimension_rules
 
     entry = plot_settings.get(result_key)
     if not isinstance(entry, dict):
         return []
 
     succeeded: list[tuple[str, str]] = []
+    long = _long_form(df)
 
     # Collect all configs (not just active ones)
     chosen: list[tuple[str, dict]] = []
@@ -211,36 +213,14 @@ def compute_plot_plans_for_result(
         # fall back to the raw parquet file name (result_key) as the title.
         plot_name = cfg.plot_name or raw_setting.get('_entry_name') or result_key
 
-        # Check availability using the FULL data range — a variant is
-        # "available" if there's any non-zero data anywhere in the time
-        # series, even if the current plot_rows window is all zeros.
-        # This prevents hourly variants from being marked unavailable when
-        # spikes happen outside the displayed window.
-        full_range = (0, len(df))
-        avail_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
-                                              break_times=break_times)
-        if avail_result is None:
+        # The plans cover the full timeline, so that they can be drawn at any start / duration; a variant is
+        # available when there is a value anywhere on it, whatever window is shown first.
+        plans = _member_plans(df, long, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
+        if plans is None:
             continue
-        df_avail = avail_result[0]
-        has_data = True
-        if cfg.skip_data_with_only_zeroes:
-            numeric = df_avail.select_dtypes(include='number')
-            has_data = not numeric.empty and (numeric.abs() > 0).any().any()
-        if not has_data:
-            continue
-        # Record availability regardless of whether plan generation succeeds
+        # Record availability regardless of whether a file member has a plan
         succeeded.append((result_key, sub_config))
-
-        # Apply dimension rules.  For time-series plans, use the full data
-        # range so the plan can be rendered at any start/duration without
-        # recomputing.  For bar charts, plot_rows is irrelevant.
-        dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
-                                            break_times=break_times)
-        if dim_result is None:
-            continue
-        for member_str, plan in _file_member_plans(df, cfg, plot_name, dim_result, plot_rows, break_times,
-                                                   color_path, result_key, unit_ctx):
-
+        for member_str, plan in plans:
             # Determine sub_config name for file member variants
             save_sub = sub_config
             if member_str:
@@ -282,19 +262,22 @@ def compute_live_plan(
     (see :func:`compute_plot_plans_for_result`).  The file members of an 'f' rule are the files (pages) of one
     joined plan (:func:`~flextool.plot_outputs.plan_join.join_member_plans`).
     """
-    from flextool.plot_outputs.orchestrator import _apply_dimension_rules
     from flextool.plot_outputs.plan_join import join_member_plans
 
-    full_range = (0, len(df))
-    dim_result = _apply_dimension_rules(df, cfg, full_range, period_weights=period_weights,
-                                        break_times=break_times)
-    if dim_result is None:
-        return None
-    plans = _file_member_plans(df, cfg, plot_name, dim_result, full_range, break_times, color_path, result_key,
-                               unit_ctx)
+    plans = compute_member_plans(df, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
     if not plans:
         return None
-    return plans[0][1] if len(plans) == 1 else join_member_plans([plan for _, plan in plans])
+    return plans[0] if len(plans) == 1 else join_member_plans(plans)
+
+
+def compute_member_plans(
+    df: pd.DataFrame, cfg: 'PlotConfig', plot_name: str, break_times=None, period_weights=None,
+    color_path: Path | None = None, result_key: str | None = None, unit_ctx=None,
+) -> list[PlotPlan]:
+    """The plans of :func:`compute_live_plan`, one per file member and not joined, as the image files are drawn."""
+    plans = _member_plans(df, _long_form(df), cfg, plot_name, break_times, period_weights, color_path, result_key,
+                          unit_ctx)
+    return [plan for _, plan in plans or []]
 
 
 def rebuild_plan_color_map(

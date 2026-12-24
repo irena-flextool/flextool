@@ -1,8 +1,7 @@
 """Regression tests for plot-plan chunk column selectors.
 
-When a bar or time-series plot is split into chunks by ``_compute_bar_plan``
-/ ``_compute_time_plan``, each chunk's column selector must reconstruct
-the exact chunk at viewer time via ``build_figure_from_plan``.
+When a bar plot is split into chunks by ``_compute_bar_plan``, each chunk's
+column selector must reconstruct the exact chunk at viewer time via ``build_figure_from_plan``.
 
 The bug these tests guard against: ``_extract_subplot_data`` drops the
 sub-level from ``df_sub.columns`` via ``xs``, so the stored selector had
@@ -19,8 +18,8 @@ import numpy as np
 import pandas as pd
 
 from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
 from flextool.plot_outputs.plan._bar_plan import _compute_bar_plan
-from flextool.plot_outputs.plan._time_plan import _compute_time_plan
 
 
 def _make_multiindex_columns(sub_vals, expand_vals, stack_vals):
@@ -125,12 +124,12 @@ class TestBarChunkColumnReconstruction:
         # We can't easily compare matplotlib Figure objects, but we can
         # inspect the reconstruction step that the plan builder uses.
         from flextool.plot_outputs.plan._selectors import (
-            _select_bar_rows, _select_time_columns,
+            _select_bar_rows, _select_columns,
         )
         dfs = []
         for title, selector in plan.effective_plot_specs:
             df_sub = _select_bar_rows(df, selector["rows"])
-            df_sub = _select_time_columns(df_sub, selector["cols"])
+            df_sub = _select_columns(df_sub, selector["cols"])
             dfs.append(df_sub)
 
         # No two reconstructed chunks should be identical — and none
@@ -180,82 +179,29 @@ class TestSubplotOrdering:
         # Case-insensitive alphabetical
         assert titles == sorted(titles, key=str.lower)
 
-    def test_time_subplots_ordered_alphabetically(self):
-        sub_vals = ["zeta", "alpha", "Beta"]
-        items = ["i0"]
-        columns = pd.MultiIndex.from_product(
-            [sub_vals, items], names=["subplot", "line"],
-        )
-        index = pd.MultiIndex.from_product(
-            [["p1"], [f"t{i}" for i in range(4)]], names=["period", "t"],
-        )
-        df = pd.DataFrame(
-            np.arange(len(index) * len(columns), dtype=float).reshape(
-                len(index), len(columns)
-            ),
-            index=index,
-            columns=columns,
-        )
-        cfg = PlotConfig(
-            map_dimensions_for_plots=["d", "u", "l"],
-            max_items_per_plot=10,
-            max_subplots_per_file=10,
-            subplots_per_row=1,
-            legend="right",
-        )
-        plan = _compute_time_plan(
-            df, "ordered", cfg,
-            fm_stack_levels=[], fm_subplot_levels=[0], fm_line_levels=[1],
-            axis_bounds=None, plot_rows=(0, 10),
-        )
-        titles = [t for t, _ in plan.effective_plot_specs]
-        assert titles == sorted(titles, key=str.lower)
 
+class TestTimeChunks:
+    """A time chart's plan: two nodes with six units each, the value of unit k of node j at step i is 100 j + 10 k + i;
+    at most three lines per subplot, so each node has two subplots."""
 
-class TestTimeChunkColumnReconstruction:
-    def test_line_chunk_has_only_its_columns(self):
-        # time-series with subplot levels: columns (subplot, line_item)
-        sub_vals = ["A", "B"]
-        items = [f"item_{i}" for i in range(6)]
-        columns = pd.MultiIndex.from_product(
-            [sub_vals, items], names=["subplot", "line"],
-        )
-        # Time-series rows: (period, t)
-        periods = ["p1"]
-        times = [f"t{i}" for i in range(8)]
-        index = pd.MultiIndex.from_product(
-            [periods, times], names=["period", "t"],
-        )
-        df = pd.DataFrame(
-            np.arange(len(index) * len(columns), dtype=float).reshape(
-                len(index), len(columns)
-            ),
-            index=index,
-            columns=columns,
-        )
-        cfg = PlotConfig(
-            map_dimensions_for_plots=["d", "u", "l"],
-            max_items_per_plot=3,
-            max_subplots_per_file=10,
-            subplots_per_row=1,
-            legend="right",
-        )
+    @staticmethod
+    def _plan(nodes):
+        columns = pd.MultiIndex.from_product([nodes, [f"u{k}" for k in range(6)]], names=["node", "unit"])
+        index = pd.MultiIndex.from_product([["p1"], [f"t{i}" for i in range(4)]], names=["period", "time"])
+        df = pd.DataFrame([[100.0 * j + 10 * k + i for j in range(len(nodes)) for k in range(6)] for i in range(4)],
+                          index=index, columns=columns)
+        cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "tt_ul"], max_items_per_plot=3, max_subplots_per_file=10)
+        return compute_live_plan(df, cfg, "test")
 
-        plan = _compute_time_plan(
-            df, "time_test", cfg,
-            fm_stack_levels=[],
-            fm_subplot_levels=[0],
-            fm_line_levels=[1],
-            axis_bounds=None,
-            plot_rows=(0, 10),
-        )
-        assert plan is not None
-        # 2 subs × ceil(6/3)=2 chunks = 4 effective_plots
-        assert len(plan.effective_plot_specs) == 4
+    def test_each_part_has_only_its_lines(self):
+        plan = self._plan(["A", "B"])
+        assert [(sub.title, sub.values) for sub in plan.subplots] == [
+            ("A_1", ["A"]), ("A_2", ["A"]), ("B_1", ["B"]), ("B_2", ["B"])]
+        fig = build_figure_from_plan(plan)
+        first = [{line.get_label(): line.get_ydata()[0] for line in ax.lines} for ax in fig.axes]
+        assert first == [{"u0": 0, "u1": 10, "u2": 20}, {"u3": 30, "u4": 40, "u5": 50},
+                         {"u0": 100, "u1": 110, "u2": 120}, {"u3": 130, "u4": 140, "u5": 150}]
 
-        for title, selector in plan.effective_plot_specs:
-            # time-series stores a flat list (not dict)
-            cols_sel = selector
-            for c in cols_sel:
-                assert len(c) == df.columns.nlevels
-                assert tuple(c) in df.columns
+    def test_subplots_are_ordered_without_case(self):
+        plan = self._plan(["zeta", "alpha", "Beta"])
+        assert [sub.title for sub in plan.subplots[::2]] == ["alpha_1", "Beta_1", "zeta_1"]

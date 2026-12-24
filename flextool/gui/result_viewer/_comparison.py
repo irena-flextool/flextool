@@ -121,7 +121,7 @@ class ComparisonMixin:
             return
 
         self._apply_axis_manifest(plan, variant.result_key, variant.sub_config)
-        self._update_time_range(len(plan.processed_df))
+        self._update_time_range(plan.n_rows)
         start = self._start_var.get()
         duration = self._duration_var.get()
         plot_rows = (start, start + duration)

@@ -124,10 +124,8 @@ def test_storage_flows_are_plotted(tmp_path_factory) -> None:
     plans = _r1(tmp_path_factory) / "plot_plans"
     stack = load_plot_plan(plans, "storage_node_flow_dt_ee", "default")
     assert stack is not None and stack.chart_type == "stack"
-    assert [title for title, _ in stack.effective_plot_specs] == ["elec"]
-    df = stack.processed_df
-    assert [c[0] if isinstance(c, tuple) else c for c in df.columns] == ["S"]
-    assert df.iloc[:, 0].tolist() == pytest.approx([-25.0, 20.25], abs=1e-6)
+    assert [sub.title for sub in stack.subplots] == ["elec"] and stack.series == [["S"]]
+    assert stack.frame["s0"].to_list() == pytest.approx([-25.0, 20.25], abs=1e-6)
     bars = load_plot_plan(plans, "storage_node_flow_d_eep", "default")
     assert bars is not None and bars.chart_type == "bar"
     values = {str(k): float(v) for k, v in bars.processed_df.stack(

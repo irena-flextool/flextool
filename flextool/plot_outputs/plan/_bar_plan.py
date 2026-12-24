@@ -191,7 +191,7 @@ def _compute_bar_plan(
     color_path: Path | None = None,
     axis_units=None,
 ) -> PlotPlan | None:
-    """Compute a PlotPlan for a bar chart (*axis_units* as in :func:`_compute_time_plan`).
+    """Compute a PlotPlan for a bar chart (*axis_units* as in :func:`~flextool.plot_outputs.plan._time_plan._time_plan`).
 
     Replicates the planning steps of build_bar_figures() without actually
     creating matplotlib Figures.
@@ -203,6 +203,8 @@ def _compute_bar_plan(
     )
     from flextool.plot_outputs.legend_helpers import bar_legend_color_map
     from flextool.plot_outputs.color_template import load_color_template
+    from flextool.plot_outputs.unit_labels import _sub_dict
+    from flextool.process_outputs._plot_frames import held_labels
 
     sub_levels = fm_subplot_levels or []
     stack_levels = fm_stack_levels or []
@@ -332,9 +334,9 @@ def _compute_bar_plan(
         }
         effective_plot_specs.append((title, selector))
 
-    labels = _plan_axis_labels(cfg, axis_units, effective_plots, chunk_subs, file_batches,
-                               [df_fm.columns.names[i] for i in sub_levels]
-                               if isinstance(df_fm.columns, pd.MultiIndex) else [])
+    sub_level_names = [df_fm.columns.names[i] for i in sub_levels] if isinstance(df_fm.columns, pd.MultiIndex) else []
+    labels = _plan_axis_labels(cfg, axis_units, lambda i: held_labels(effective_plots[i][1]),
+                               [_sub_dict(sub, sub_level_names) for sub in chunk_subs], file_batches)
 
     # Serialize layout
     layout_params = {

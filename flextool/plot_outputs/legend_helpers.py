@@ -63,7 +63,6 @@ def _format_legend_labels(items: list) -> list[str]:
 
 def _should_show_legend(
     legend_position: str,
-    sub_levels: list,
     idx: int,
     n_cols: int,
     n_subs: int,

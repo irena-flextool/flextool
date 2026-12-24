@@ -26,7 +26,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from flextool.plot_outputs.plan import PlotPlan
+from flextool.plot_outputs.plan import PlotPlan, Subplot
 from flextool.plot_outputs.shared_manifest import (
     ManifestAccumulator,
     _UNTITLED_KEY,
@@ -45,17 +45,8 @@ def _make_time_plan(
 ) -> PlotPlan:
     """Build a minimal time-series PlotPlan with the given titles + y-ranges.
 
-    The ``processed_df`` is a tiny dummy frame — it's irrelevant for the
-    accumulator, which only reads ``effective_plot_specs`` and
-    ``subplot_y_ranges``.
+    It has no data: the accumulator only reads the subplots' titles and ``subplot_y_ranges``.
     """
-    df = pd.DataFrame(
-        {"x": [1.0, 2.0]},
-        index=pd.Index(["a", "b"], name="t"),
-    )
-    specs: list[tuple[str | None, list]] = [
-        (title, []) for title, _ in titles_and_ranges
-    ]
     ranges: list[tuple[float, float]] = [
         r for _, r in titles_and_ranges
     ]
@@ -63,9 +54,8 @@ def _make_time_plan(
         chart_type="lines",
         plot_name="plan",
         total_file_count=1,
-        processed_df=df,
-        effective_plot_specs=specs,
-        file_batches=[[i for i, _ in enumerate(specs)]],
+        subplots=[Subplot(title, [], []) for title, _ in titles_and_ranges],
+        file_batches=[list(range(len(ranges)))],
         layout_type="line",
         layout_params={
             "value_label_width": 0.0,
@@ -196,13 +186,11 @@ class TestManifestAccumulator:
 
     def test_empty_subplot_y_ranges_are_skipped(self, tmp_path: Path):
         acc = ManifestAccumulator(tmp_path)
-        df = pd.DataFrame({"x": [1.0]}, index=pd.Index(["a"], name="t"))
         plan = PlotPlan(
             chart_type="lines",
             plot_name="plan",
             total_file_count=1,
-            processed_df=df,
-            effective_plot_specs=[("A", [])],
+            subplots=[Subplot("A", [], [])],
             file_batches=[[0]],
             layout_type="line",
             layout_params={
@@ -214,15 +202,13 @@ class TestManifestAccumulator:
         acc.add_plan("rk", "default", plan, "s1")
         assert acc.data == {}
 
-    def test_specs_and_ranges_length_mismatch_skips(self, tmp_path: Path, caplog):
+    def test_subplots_and_ranges_length_mismatch_skips(self, tmp_path: Path, caplog):
         acc = ManifestAccumulator(tmp_path)
-        df = pd.DataFrame({"x": [1.0]}, index=pd.Index(["a"], name="t"))
         plan = PlotPlan(
             chart_type="lines",
             plot_name="plan",
             total_file_count=1,
-            processed_df=df,
-            effective_plot_specs=[("A", []), ("B", [])],
+            subplots=[Subplot("A", [], []), Subplot("B", [], [])],
             file_batches=[[0, 1]],
             layout_type="line",
             layout_params={
@@ -788,14 +774,12 @@ class TestApplyManifestToPlan:
         assert changed is False
         assert plan.subplot_y_ranges == [(0.0, 1.0)]
 
-    def test_empty_effective_plot_specs_is_noop(self):
-        df = pd.DataFrame({"x": [1.0]}, index=pd.Index(["a"], name="t"))
+    def test_a_plan_without_subplots_is_noop(self):
         plan = PlotPlan(
             chart_type="lines",
             plot_name="plan",
             total_file_count=1,
-            processed_df=df,
-            effective_plot_specs=[],
+            subplots=[],
             file_batches=[],
             layout_type="line",
             layout_params={
@@ -809,8 +793,7 @@ class TestApplyManifestToPlan:
 
     def test_pads_short_subplot_y_ranges(self):
         """Defensive: if subplot_y_ranges is shorter than
-        effective_plot_specs (legacy plan file), the override should still
-        work without IndexError."""
+        the subplots, the override should still work without IndexError."""
         plan = _make_time_plan([
             ("A", (0.0, 1.0)),
             ("B", (-1.0, 1.0)),

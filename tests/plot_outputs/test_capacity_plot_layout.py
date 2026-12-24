@@ -124,7 +124,7 @@ def test_line_plot_subplot_order():
     df = pd.DataFrame(np.arange(9.0).reshape(3, 3), index=idx, columns=cols)
     plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_e", "xt_u"], subplot_order=["n_c"]),
                              "lines")
-    assert _plan_titles(plan) == ["n_c", "n_a", "n_b"]
+    assert [sub.title for sub in plan.subplots] == ["n_c", "n_a", "n_b"]
 
 
 def test_units_flow_to_next_subplot():

@@ -41,8 +41,8 @@ def _frame() -> pd.DataFrame:
     return pd.DataFrame({"n1": n1, "n2": 10 * n1}, index=index).rename_axis(columns="node")
 
 
-def _column(df: pd.DataFrame, node: str) -> np.ndarray:
-    return df.loc[:, df.columns.get_level_values("node") == node].to_numpy().ravel()
+def _column(plan, node: str) -> np.ndarray:
+    return plan.frame.get_column(f"s{plan.series.index([node])}").to_numpy()
 
 
 def _cfg() -> PlotConfig:
@@ -51,10 +51,9 @@ def _cfg() -> PlotConfig:
 
 def test_chunks_restart_at_breaks_and_periods_with_one_gap_row() -> None:
     plan = compute_live_plan(_frame(), _cfg(), "chunks", _BREAKS)
-    df = plan.processed_df
-    assert list(df.index) == _EXPECTED_LABELS
-    np.testing.assert_allclose(_column(df, "n1"), _EXPECTED_N1)
-    np.testing.assert_allclose(_column(df, "n2"), 10 * np.array(_EXPECTED_N1))
+    assert plan.row_labels().rows() == _EXPECTED_LABELS
+    np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1)
+    np.testing.assert_allclose(_column(plan, "n2"), 10 * np.array(_EXPECTED_N1))
 
 
 def test_time_only_rows_chunk_per_block() -> None:
@@ -62,9 +61,8 @@ def test_time_only_rows_chunk_per_block() -> None:
     df = _frame().loc["p1"]
     cfg = PlotConfig(map_dimensions_for_plots=["t_e", "il"], time_average_duration="2")
     plan = compute_live_plan(df, cfg, "chunks", _BREAKS)
-    out = plan.processed_df
-    assert list(out.index.get_level_values("time")) == ["t01", "t03", "t05", "t05", "t06", "t08"]
-    np.testing.assert_allclose(_column(out, "n1"), _EXPECTED_N1[:6])
+    assert plan.time_index_values == ["t01", "t03", "t05", "t05", "t06", "t08"]
+    np.testing.assert_allclose(_column(plan, "n1"), _EXPECTED_N1[:6])
 
 
 def test_chunk_plot_draws_every_chunk_on_its_own_time_axis() -> None:
@@ -211,8 +209,7 @@ def test_chunk_mean_counts_only_the_steps_present() -> None:
     df = pd.DataFrame({"a": values}, index=index).rename_axis(columns="unit")
     breaks = pd.MultiIndex.from_tuples([("p1", "t2001")], names=["period", "time"])
     plan = compute_live_plan(df, _stack_cfg("168"), "stack", breaks)
-    out = plan.processed_df
     # 3-day block: mean(1..72) = 36.5.  8-day block: mean(1001..1168) = 1084.5, then the 24 remaining steps
     # mean(1169..1192) = 1180.5.  One gap row before the second block.
-    assert list(out.index.get_level_values("time")) == ["t0001", "t0001", "t2001", "t2169"]
-    np.testing.assert_allclose(out.to_numpy().ravel(), [36.5, np.nan, 1084.5, 1180.5])
+    assert plan.time_index_values == ["t0001", "t0001", "t2001", "t2169"]
+    np.testing.assert_allclose(_column(plan, "a"), [36.5, np.nan, 1084.5, 1180.5])

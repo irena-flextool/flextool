@@ -25,6 +25,7 @@ from matplotlib.figure import Figure
 
 from flextool import units_of_measure as uom
 from flextool.plot_outputs.format_helpers import (
+    frame_table,
     has_timeline_breaks,
     insert_timeline_breaks,
     write_plot_data_csv,
@@ -286,7 +287,7 @@ def build_ramp_envelope_figure(
     ordered = areas[::-1] + lines
     ax.legend([h for h, _ in ordered], [lbl for _, lbl in ordered], bbox_to_anchor=(1.02, 1), loc="upper left")
     if keep_plot_data:
-        fig.flextool_plot_batch = [(None, data)]
+        fig.flextool_plot_batch = [frame_table(None, data)]
     return fig
 
 
@@ -426,7 +427,7 @@ def build_ramp_histogram_figure(
         ax.legend(loc="upper right", fontsize="small")
     fig.tight_layout()
     if keep_plot_data:
-        fig.flextool_plot_batch = [(str(period), histogram_plot_frame(data[period])) for period in periods]
+        fig.flextool_plot_batch = [frame_table(str(period), histogram_plot_frame(data[period])) for period in periods]
     return fig
 
 

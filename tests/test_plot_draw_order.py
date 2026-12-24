@@ -21,69 +21,27 @@ except Exception:  # pragma: no cover - matplotlib always present in CI
     plt = None
 
 
-def test_line_trace_order_follows_color_map() -> None:
-    """Line traces (and thus the legend) are drawn in color-map key order,
-    not the raw dataframe column order."""
-    from flextool.plot_outputs.plot_lines import (
-        _build_lines_figure, _compute_line_layout,
-    )
-    # Native column order is nodeB, nodeA — the OPPOSITE of the map order.
-    index = pd.Index([f"t{i:03d}" for i in range(5)], name="time")
-    columns = pd.MultiIndex.from_arrays([["nodeB", "nodeA"]], names=["node"])
-    rng = np.random.default_rng(0)
-    df = pd.DataFrame(rng.random((5, 2)) * 10.0, index=index, columns=columns)
-    effective_plots = [(None, df)]
-    # Map lists nodeA first — the reordered file order.
-    shared_color_map = {"nodeA": (1.0, 0.0, 0.0), "nodeB": (0.0, 0.0, 1.0)}
+def _drawn_lines(shared_color_map: dict | None) -> list[str]:
+    """The lines nodeB and nodeA (in this order in the data) as drawn."""
+    from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _compute_line_layout
 
-    layout = _compute_line_layout(
-        effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-    )
+    subplots = [SubplotData(None, [("nodeB",), ("nodeA",)], np.ones((5, 2)))]
+    layout = _compute_line_layout(subplots, "right", 6.0, 4.0, "1,.0f")
     fig = _build_lines_figure(
-        effective_plots, "test", [], ["node"], index.astype(str),
-        subplots_per_row=1, legend_position="right",
-        xlabel=None, ylabel=None,
-        axis_bounds=None, axis_tick_format="1,.0f",
-        always_include_zero_in_axis=True,
-        layout=layout,
-        shared_color_map=shared_color_map,
-        period_labels=None,
-    )
-    ax = fig.axes[0]
-    drawn = [ln.get_label() for ln in ax.get_lines()]
-    plt.close(fig)
-    # Draw order tracks the map, not the raw column order (nodeB, nodeA).
-    assert drawn == ["nodeA", "nodeB"], drawn
+        subplots, "test", [f"t{i:03d}" for i in range(5)], subplots_per_row=1, legend_position="right", xlabel=None,
+        ylabel=None, axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True, layout=layout,
+        shared_color_map=shared_color_map)
+    return [line.get_label() for line in fig.axes[0].get_lines()]
+
+
+def test_line_trace_order_follows_color_map() -> None:
+    """Line traces (and thus the legend) are drawn in color-map key order, not in the order of the data."""
+    assert _drawn_lines({"nodeA": (1.0, 0.0, 0.0), "nodeB": (0.0, 0.0, 1.0)}) == ["nodeA", "nodeB"]
 
 
 def test_line_trace_order_native_when_no_color_map() -> None:
-    """Without a shared color map, line order stays the raw column order."""
-    from flextool.plot_outputs.plot_lines import (
-        _build_lines_figure, _compute_line_layout,
-    )
-    index = pd.Index([f"t{i:03d}" for i in range(5)], name="time")
-    columns = pd.MultiIndex.from_arrays([["nodeB", "nodeA"]], names=["node"])
-    df = pd.DataFrame(
-        np.ones((5, 2)), index=index, columns=columns,
-    )
-    effective_plots = [(None, df)]
-    layout = _compute_line_layout(
-        effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-    )
-    fig = _build_lines_figure(
-        effective_plots, "test", [], ["node"], index.astype(str),
-        subplots_per_row=1, legend_position="right",
-        xlabel=None, ylabel=None,
-        axis_bounds=None, axis_tick_format="1,.0f",
-        always_include_zero_in_axis=True,
-        layout=layout,
-        shared_color_map=None,
-        period_labels=None,
-    )
-    ax = fig.axes[0]
-    drawn = [ln.get_label() for ln in ax.get_lines()]
-    plt.close(fig)
-    assert drawn == ["nodeB", "nodeA"], drawn
+    """Without a shared color map, line order stays the order of the data."""
+    assert _drawn_lines(None) == ["nodeB", "nodeA"]
 
 
 def test_grouped_bar_order_follows_color_map() -> None:

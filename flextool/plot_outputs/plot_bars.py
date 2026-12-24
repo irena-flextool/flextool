@@ -3,7 +3,7 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator, FixedLocator, FixedFormatter
 from flextool.safe_names import safe_file_component
-from flextool.plot_outputs.format_helpers import _get_value_formatter, format_value_label
+from flextool.plot_outputs.format_helpers import _get_value_formatter, format_value_label, frame_table
 from flextool.plot_outputs.legend_helpers import (
     estimate_legend_width, estimate_legend_height,
     _format_legend_labels, _should_show_legend,
@@ -1029,7 +1029,7 @@ def _build_bar_figure(
                 else:
                     legend_title = str(df_sub.columns.name) if df_sub.columns.name else 'stack'
 
-            if _should_show_legend(legend_position, sub_levels, idx, n_cols, n_subs):
+            if _should_show_legend(legend_position, idx, n_cols, n_subs):
                 # Axes width depends on orientation: horizontal uses base_bar_length,
                 if bar_orientation == 'horizontal':
                     axes_width = layout.base_bar_length
@@ -1284,8 +1284,8 @@ def build_bar_figures(
     (batch_title, Figure) pairs -- one per file batch.
     Figures where all data is empty are omitted (not returned as None).
     When only_file_index is set, only that batch is built.
-    With *keep_plot_data*, each Figure carries the drawn ``(subplot_title, frame)``
-    list as ``flextool_plot_batch`` for its CSV, with the cells that were empty in
+    With *keep_plot_data*, each Figure carries the :class:`~flextool.plot_outputs.format_helpers.DrawnTable`
+    of each subplot as ``flextool_plot_batch`` for its CSV, with the cells that were empty in
     the data empty again (the bars draw them as zero).
     """
     if sub_levels is None:
@@ -1445,9 +1445,10 @@ def build_bar_figures(
         batch_x, batch_y = xlabel, ylabel
         if axis_units is not None:
             from flextool.plot_outputs.unit_labels import _sub_dict
+            from flextool.process_outputs._plot_frames import held_labels
             sub_names = ([df.columns.names[i] for i in sub_levels]
                          if isinstance(df.columns, pd.MultiIndex) else [])
-            plots = [(d, _sub_dict(sub_of.get(id(d)), sub_names)) for _t, d in batch]
+            plots = [(held_labels(d), _sub_dict(sub_of.get(id(d)), sub_names)) for _t, d in batch]
             batch_x, batch_y = axis_units.batch_label(xlabel, plots), axis_units.batch_label(ylabel, plots)
         fig = _build_bar_figure(
             batch, df, batch_title, plot_dir,
@@ -1466,7 +1467,7 @@ def build_bar_figures(
         if fig is not None:
             if keep_plot_data:
                 fig.flextool_plot_batch = [
-                    (t, unfilled[id(d)].loc[d.index, d.columns]) for t, d in batch
+                    frame_table(t, unfilled[id(d)].loc[d.index, d.columns]) for t, d in batch
                 ]
             result.append((batch_title, fig))
     return result, total_file_count

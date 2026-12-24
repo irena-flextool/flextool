@@ -271,7 +271,7 @@ def _build_dispatch_figure(
     # drawn there (pandas' stacked plot.area filled it with 0).  The x axis is
     # the row position; _set_step_ticks labels it with the steps.
     if has_area:
-        draw_stacked_area(ax, df_plot[plot_cols].reset_index(drop=True), plot_colors)
+        draw_stacked_area(ax, plot_cols, df_plot[plot_cols].to_numpy(dtype=float), plot_colors)
 
     # Use integer x-positions for line overlays so NaN gap rows create visible gaps
     # (matching the area chart's internal integer positioning)

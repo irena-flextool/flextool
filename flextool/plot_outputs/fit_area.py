@@ -70,7 +70,7 @@ def _height_model(plan: PlotPlan, file_index: int) -> tuple[float, Callable[[int
         from flextool.plot_outputs.subplot_helpers import LineLayoutParams
 
         layout = LineLayoutParams(**plan.layout_params)
-        has_titles = any(plan.effective_plot_specs[i][0] is not None for i in batch)
+        has_titles = any(plan.subplots[i].title is not None for i in batch)
         return layout.subplot_height, lambda rows, h: _line_figure_height(
             replace(layout, subplot_height=h), rows, has_titles, has_xlabel)
     if plan.chart_type == 'bar' and plan.layout_type == 'bar' and plan.bar_orientation == 'vertical':
@@ -259,5 +259,5 @@ def page_to_area(plan: PlotPlan, max_width_in: float | None, max_height_in: floa
 
 
 def page_holding(plan: PlotPlan, spec_index: int) -> int:
-    """The file (page) of *plan* that draws subplot *spec_index* of ``effective_plot_specs`` (0 when none does)."""
+    """The file (page) of *plan* that draws the subplot at position *spec_index* of the plan (0 when none does)."""
     return next((f for f, batch in enumerate(plan.file_batches) if spec_index in batch), 0)

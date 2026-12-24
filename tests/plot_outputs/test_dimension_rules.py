@@ -1,0 +1,159 @@
+"""The dimension rules of time charts on hand-made tables (``plot_outputs.dimension_rules``), and the stack drawn from them.
+
+The table: periods p1 and p2 with three steps each, 6 rows; unit ``a`` is 1, 2, 3 in p1 and 4, 5, 6 in p2; unit ``b`` is
+10 at (p1, t1) and empty everywhere else.  A time block starts at (p2, t1).
+"""
+from __future__ import annotations
+
+import math
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from flextool.plot_outputs.config import PlotConfig
+from flextool.plot_outputs.dimension_rules import apply_dimension_rules, with_timeline_gaps
+from flextool.plot_outputs.format_helpers import break_pairs
+from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+from flextool.process_outputs._plot_frames import long_table, period_weights
+
+ROWS = [("p1", "t1"), ("p1", "t2"), ("p1", "t3"), ("p2", "t1"), ("p2", "t2"), ("p2", "t3")]
+BREAKS = pd.MultiIndex.from_tuples([("p2", "t1")], names=["period", "time"])
+EMPTY = float("nan")
+
+
+def _table() -> pd.DataFrame:
+    index = pd.MultiIndex.from_tuples(ROWS, names=["period", "time"])
+    return pd.DataFrame({"a": [1.0, 2, 3, 4, 5, 6], "b": [10.0] + [EMPTY] * 5}, index=index).rename_axis(columns="unit")
+
+
+def _ruled(rules: str, df: pd.DataFrame | None = None, weights=None, dims: str = "dt_e", **cfg):
+    config = PlotConfig(map_dimensions_for_plots=[dims, rules], **cfg)
+    return apply_dimension_rules(long_table(_table() if df is None else df), config, period_weights(weights),
+                                 break_pairs(BREAKS))
+
+
+def _series(ruled) -> dict:
+    return {s if len(s) > 1 else s[0]: ruled.values[:, i].tolist() for i, s in enumerate(ruled.series)}
+
+
+def _same(got: dict, expected: dict) -> None:
+    assert got.keys() == expected.keys()
+    for name, values in expected.items():
+        assert got[name] == pytest.approx(values, nan_ok=True), name
+
+
+def test_y_sums_the_periods_with_their_years() -> None:
+    """p1 stands for 2 years, p2 for 3: a = 1*2 + 4*3 = 14, 2*2 + 5*3 = 19, 3*2 + 6*3 = 24.  b has a value at (p1, t1)
+    only: 10*2 = 20, and nothing at t2 and t3 (empty, not 0)."""
+    ruled = _ruled("yt_l", weights=pd.Series({"p1": 2.0, "p2": 3.0}))
+    assert ruled.rows.columns == ["time"] and ruled.rows["time"].to_list() == ["t1", "t2", "t3"]
+    _same(_series(ruled), {"a": [14, 19, 24], "b": [20, EMPTY, EMPTY]})
+    assert ruled.summed == ("period",)
+
+
+def test_z_divides_by_the_years_of_all_periods() -> None:
+    """The sums of the 'y' rule over 2 + 3 = 5 years; b also, although p2 is empty: 20 / 5 = 4."""
+    _same(_series(_ruled("zt_l", weights=pd.Series({"p1": 2.0, "p2": 3.0}))),
+          {"a": [14 / 5, 19 / 5, 24 / 5], "b": [4, EMPTY, EMPTY]})
+
+
+def test_without_years_a_period_is_one_year() -> None:
+    """'y' is the plain sum 1 + 4, 2 + 5, 3 + 6 and 'z' the plain mean of the two periods."""
+    _same(_series(_ruled("yt_l")), {"a": [5, 7, 9], "b": [10, EMPTY, EMPTY]})
+    _same(_series(_ruled("zt_l")), {"a": [2.5, 3.5, 4.5], "b": [5, EMPTY, EMPTY]})
+
+
+def test_each_scenario_has_its_own_years() -> None:
+    """Scenarios S (2 and 3 years) and T (1 and 1), both with the table's unit a.  'z': S as above; T (1 + 4) / 2 = 2.5,
+    3.5, 4.5.  Summing the scenarios after that ('m') adds the two means: 2.8 + 2.5 = 5.3, 7.3, 9.3."""
+    df = pd.concat({"S": _table()[["a"]], "T": _table()[["a"]]}, axis=1, names=["scenario"])
+    weights = pd.DataFrame({"S": [2.0, 3.0], "T": [1.0, 1.0]}, index=["p1", "p2"])
+    _same(_series(_ruled("zt_lm", df, weights, dims="dt_se")), {"S": [2.8, 3.8, 4.8], "T": [2.5, 3.5, 4.5]})
+    _same(_series(_ruled("zt_ml", df, weights, dims="dt_se")), {"a": [5.3, 7.3, 9.3]})
+
+
+def test_i_averages_chunks_that_restart_at_a_break() -> None:
+    """Chunks of 2 steps: p1 has (t1, t2) = 1.5 and the rest (t3) = 3; p2 starts again: 4.5 and 6.  b: the mean of its one
+    value in (t1, t2) is 10; the others are empty.  A chunk is named by its first step."""
+    ruled = _ruled("ti_l", time_average_duration="2")
+    assert ruled.rows.rows() == [("p1", "t1"), ("p1", "t3"), ("p2", "t1"), ("p2", "t3")]
+    _same(_series(ruled), {"a": [1.5, 3, 4.5, 6], "b": [10, EMPTY, EMPTY, EMPTY]})
+    # one empty row before the break, named as the row before it
+    gapped = with_timeline_gaps(ruled, break_pairs(BREAKS), 1)
+    assert gapped.rows.rows() == [("p1", "t1"), ("p1", "t3"), ("p1", "t3"), ("p2", "t1"), ("p2", "t3")]
+    _same(_series(gapped), {"a": [1.5, 3, EMPTY, 4.5, 6], "b": [10] + [EMPTY] * 4})
+
+
+def test_i_restarts_at_a_break_within_a_period() -> None:
+    """One period of 6 steps 1..6 with a break before the fourth, chunks of 2: (1, 2), (3) | (4, 5), (6)."""
+    df = pd.DataFrame({"a": [1.0, 2, 3, 4, 5, 6]}, index=pd.MultiIndex.from_tuples(
+        [("p2", t) for t in ("t8", "t9", "t10", "t1", "t2", "t3")], names=["period", "time"])).rename_axis(columns="unit")
+    ruled = _ruled("ti_l", df, time_average_duration="2")
+    assert ruled.rows["time"].to_list() == ["t8", "t10", "t1", "t3"]
+    _same(_series(ruled), {"a": [1.5, 3, 4.5, 6]})
+
+
+def test_a_period_moved_to_the_series_keeps_the_steps() -> None:
+    """'u' on the period: one series per (unit, period), over the steps; the empty series (b, p2) is dropped."""
+    ruled = _ruled("ut_l")
+    assert ruled.series_levels == ("unit", "period") and ruled.roles == "lu"
+    _same(_series(ruled), {("a", "p1"): [1, 2, 3], ("a", "p2"): [4, 5, 6], ("b", "p1"): [10, EMPTY, EMPTY]})
+
+
+def test_a_average_ignores_empty_cells() -> None:
+    """The mean of the units: (1 + 10) / 2 at the first step, a alone after it."""
+    ruled = _ruled("tt_a")
+    assert ruled.series == ((),) and ruled.averaged == ("unit",)
+    assert ruled.values[:, 0].tolist() == [5.5, 2, 3, 4, 5, 6]
+
+
+def test_an_empty_step_stays_a_row() -> None:
+    df = _table()
+    df.iloc[1] = EMPTY
+    ruled = _ruled("tt_l", df)
+    assert len(ruled.rows) == 6 and np.isnan(ruled.values[1]).all()
+
+
+# ---------------------------------------------------------------------------
+#  Stacks
+# ---------------------------------------------------------------------------
+
+def _stack_figure(bars: bool):
+    """Items p = 3, 1 (positive), n = -2, -2 (negative) and m = 4, -1 (both signs), listed in this order in the plot
+    settings' legend order (a shared colour map); with *bars* one stacked bar per chunk of one step."""
+    index = pd.MultiIndex.from_tuples([("p1", "t1"), ("p1", "t2")], names=["period", "time"])
+    df = pd.DataFrame({"m": [4.0, -1.0], "n": [-2.0, -2.0], "p": [3.0, 1.0]}, index=index).rename_axis(columns="unit")
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_e", "tis" if bars else "tts"], legend="all",
+                     time_average_duration="1" if bars else None)
+    plan = compute_live_plan(df, cfg, "stack")
+    plan.shared_color_map = {"p": (1.0, 0.0, 0.0), "n": (0.0, 1.0, 0.0), "m": (0.0, 0.0, 1.0)}
+    return plan, build_figure_from_plan(plan)
+
+
+@pytest.mark.parametrize("bars", [False, True])
+def test_stack_of_positive_negative_and_mixed_items(bars: bool) -> None:
+    """By hand: on either side of zero the item listed last is the nearest to it and the one listed first the outermost.
+
+    * above zero m first (4, 0), then p on it (4..7 and 0..1): the stack tops are 7 and 1;
+    * below zero m first (0, -1), then n under it (0..-2 and -1..-3): the bottoms are -2 and -3.
+
+    The legend reads the stack from the top: p, m (positive, downward), then n (negative; m has its entry already)."""
+    plan, fig = _stack_figure(bars)
+    ax = fig.axes[0]
+    spans = {}
+    if bars:
+        for container in ax.containers:
+            spans[container.get_label()] = [tuple(sorted((r.get_y(), r.get_y() + r.get_height())))
+                                            for r in container.patches]
+    else:
+        for area in ax.collections:
+            points = np.concatenate([path.vertices for path in area.get_paths()])
+            spans[area.get_label()] = [(points[points[:, 0] == x][:, 1].min(), points[points[:, 0] == x][:, 1].max())
+                                       for x in (0, 1)]
+    assert spans == {"m_pos": [(0, 4), (0, 0)], "p": [(4, 7), (0, 1)], "m_neg": [(0, 0), (-1, 0)],
+                     "n": [(-2, 0), (-3, -1)]}
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["p", "m", "n"]
+    # 5 % of the height 7 - (-3) = 10 on either side, over the whole timeline
+    lo, hi = plan.subplot_y_ranges[0]
+    assert math.isclose(lo, -3.5) and math.isclose(hi, 7.5)

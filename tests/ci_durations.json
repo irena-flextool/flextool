@@ -800,6 +800,7 @@
  "tests/plot_outputs/test_bar_group_gap.py": 1.0,
  "tests/plot_outputs/test_capacity_plot_layout.py": 2.0,
  "tests/plot_outputs/test_default_plot_labels.py": 1.3,
+ "tests/plot_outputs/test_dimension_rules.py": 2.0,
  "tests/plot_outputs/test_fit_to_area.py": 1.5,
  "tests/plot_outputs/test_nodegroup_dispatch_legend.py": 3.0,
  "tests/plot_outputs/test_plan_join.py": 2.0,

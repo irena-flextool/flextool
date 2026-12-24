@@ -264,7 +264,7 @@ class RenderMixin:
         # it carries color hints (``color_category`` / ``color_entity_class``),
         # rebuild ONLY its shared_color_map (new colors + new file order)
         # from the edited template via those hints — no parquet reload, no
-        # dimension-rule / layout / processed_df recompute.  Prefetched
+        # dimension-rule / layout / data recompute.  Prefetched
         # figures hold the OLD colors so they must be dropped (but the live
         # plan is preserved).
         #
@@ -452,9 +452,8 @@ class RenderMixin:
                 self._apply_axis_manifest(
                     plan, variant.result_key, variant.sub_config,
                 )
-                # Use the plan's processed_df length for the slider range
-                # (aggregated/weekly plots have a shorter processed_df)
-                self._update_time_range(len(plan.processed_df))
+                # The slider range is the plan's own rows (aggregated / weekly plots have fewer)
+                self._update_time_range(plan.n_rows)
                 start = self._start_var.get()
                 duration = self._duration_var.get()
                 plot_rows = (start, start + duration)

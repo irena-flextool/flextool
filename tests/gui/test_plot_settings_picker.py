@@ -2288,8 +2288,8 @@ class TestApplyColorSettings:
         """A cached live plan with hints recolors IN PLACE: plan identity
         preserved, the plan kept."""
         from flextool.plot_outputs import color_template
-        from flextool.plot_outputs.plan import PlotPlan
-        import pandas as pd
+        from flextool.plot_outputs.plan import PlotPlan, Subplot
+        import polars as pl
 
         project = tmp_path / "proj"
         project.mkdir()
@@ -2302,8 +2302,11 @@ class TestApplyColorSettings:
             chart_type='stack',
             plot_name='p',
             total_file_count=1,
-            processed_df=pd.DataFrame({'coal': [1.0]}),
-            effective_plot_specs=[(None, ['coal'])],
+            frame=pl.DataFrame({'r0': ['t1'], 's0': [1.0]}),
+            row_levels=['time'],
+            series=[['coal']],
+            item_level_names=['unit'],
+            subplots=[Subplot(None, [], [0])],
             file_batches=[[0]],
             shared_color_map={'coal': (1.0, 0.0, 0.0)},  # old red
             color_entity_class='unit',

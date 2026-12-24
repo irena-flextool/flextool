@@ -13,6 +13,7 @@ matplotlib.use("Agg")
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import pytest
 
 from flextool.plot_outputs.config import PlotConfig
@@ -63,6 +64,14 @@ def _make_time_multi_df(n_rows: int = 168, n_entities: int = 4, n_scenarios: int
     return pd.DataFrame(rng.random((n_rows, n_cols)) * 50, index=index, columns=columns)
 
 
+def _one_series(name: str) -> dict:
+    """The data fields of a time chart's PlotPlan with the series *name* in one subplot."""
+    from flextool.plot_outputs.plan import Subplot
+
+    return {'frame': pl.DataFrame({'r0': ['t1', 't2'], 's0': [1.0, 2.0]}), 'row_levels': ['time'], 'series': [[name]],
+            'item_level_names': ['node'], 'subplots': [Subplot(None, [], [0])]}
+
+
 # ---------------------------------------------------------------------------
 # Tests for prepare_plot_data
 # ---------------------------------------------------------------------------
@@ -92,7 +101,7 @@ class TestPeriodWeightingRules:
             map_dimensions_for_plots=["d_e", rules],
         )
         out = _apply_dimension_rules(
-            self._period_df(), cfg, (0, 100), period_weights=period_weights,
+            self._period_df(), cfg, period_weights=period_weights,
         )
         assert out is not None
         return float(out[0].values.sum())
@@ -121,7 +130,7 @@ class TestPeriodWeightingRules:
         df = pd.concat({"A": one, "B": one}, axis=1, names=["scenario"])
         weights = pd.DataFrame({"A": [2.0, 3.0], "B": [1.0, 1.0]}, index=pd.Index(["p1", "p2"], name="period"))
         cfg = PlotConfig(plot_name="weight test", map_dimensions_for_plots=["d_se", rules])
-        out = _apply_dimension_rules(df, cfg, (0, 100), period_weights=weights)
+        out = _apply_dimension_rules(df, cfg, period_weights=weights)
         assert out is not None
         frame = out[0]
         return {s: float(frame.loc[:, frame.columns.get_level_values("scenario") == s].sum().sum())
@@ -154,9 +163,9 @@ class TestSummedTitleLevels:
         df.columns.name = "group"
         letter = "d" if index_name == "period" else "x"
         cfg = PlotConfig(plot_name="title test", map_dimensions_for_plots=[f"{letter}_g", rules])
-        out = _apply_dimension_rules(df, cfg, (0, 100))
+        out = _apply_dimension_rules(df, cfg)
         assert out is not None
-        return out[3]
+        return out[2]
 
     def test_one_member_m_level_is_not_named(self):
         assert self._summed("horizon", ["total"], "m_b") == []
@@ -215,6 +224,7 @@ class TestPreparePlotData:
             plot_name="Test split",
             map_dimensions_for_plots=["t_e", "t_l"],
             max_items_per_plot=5,
+            max_subplots_per_file=2,
         )
         # Get total count
         _, total = prepare_plot_data(df, cfg, plot_name="Test split")
@@ -372,25 +382,16 @@ class TestPlotDictOfDataframes:
         assert len(pngs) >= 2
 
     def test_file_splitting(self, tmp_path):
-        """Many columns with small max_items_per_plot produces multiple files."""
+        """15 lines, 5 per subplot: three subplots, in one file; one file each with one subplot per file."""
         plot_dir = tmp_path / "plots"
         plot_dir.mkdir()
 
         results = {"test_dt_e": _make_time_df(n_cols=15)}
-        settings = {
-            "test_dt_e": {
-                "plot_name": "1.0 Split test",
-                "map_dimensions_for_plots": ["t_e", "t_l"],
-                "max_items_per_plot": 5,
-            },
-        }
-        plot_dict_of_dataframes(
-            results, str(plot_dir), settings,
-            active_settings=["default"],
-            plot_rows=(0, 167),
-        )
-        pngs = list(plot_dir.glob("*.png"))
-        assert len(pngs) >= 3, f"Expected 3+ files for 15 cols / 5 items, got {len(pngs)}"
+        for per_file, files in ((6, ["S.png"]), (1, ["S_01.png", "S_02.png", "S_03.png"])):
+            settings = {"test_dt_e": {"plot_name": "S", "map_dimensions_for_plots": ["t_e", "t_l"],
+                                      "max_items_per_plot": 5, "max_subplots_per_file": per_file}}
+            plot_dict_of_dataframes(results, str(plot_dir), settings, active_settings=["default"], plot_rows=(0, 167))
+            assert sorted(p.name for p in plot_dir.glob("*.png")) == files
 
 
 # ---------------------------------------------------------------------------
@@ -592,11 +593,7 @@ class TestPlotPlan:
             chart_type='stack',
             plot_name='p',
             total_file_count=1,
-            processed_df=pd.DataFrame(
-                {'coal': [1.0, 2.0]},
-                index=pd.Index([0, 1], name='time'),
-            ),
-            effective_plot_specs=[(None, ['coal'])],
+            **_one_series('coal'),
             file_batches=[[0]],
             shared_color_map={'coal': (1.0, 0.0, 0.0)},
             color_category='node_flows',
@@ -623,11 +620,7 @@ class TestPlotPlan:
             chart_type='lines',
             plot_name='p',
             total_file_count=1,
-            processed_df=pd.DataFrame(
-                {'a': [1.0, 2.0]},
-                index=pd.Index([0, 1], name='time'),
-            ),
-            effective_plot_specs=[(None, ['a'])],
+            **_one_series('a'),
             file_batches=[[0]],
         )
         plan_dir = tmp_path / "plans"
@@ -707,12 +700,13 @@ class TestColorTemplateForwardedToBuildFigures:
     """
 
     def _spy(self, monkeypatch):
-        """Install a spy on build_shared_color_map in plot_lines + legend_helpers (the bar legend colours,
+        """Install a spy on build_shared_color_map in the time planner and legend_helpers (the bar legend colours,
         ``bar_legend_color_map``).
 
         Returns a list that will receive the kwargs each call used.
         """
-        from flextool.plot_outputs import plot_lines, legend_helpers
+        from flextool.plot_outputs import legend_helpers
+        from flextool.plot_outputs.plan import _time_plan
         from flextool.plot_outputs.legend_helpers import build_shared_color_map as real
 
         calls: list[dict] = []
@@ -733,12 +727,12 @@ class TestColorTemplateForwardedToBuildFigures:
                 scenario=scenario,
             )
 
-        monkeypatch.setattr(plot_lines, "build_shared_color_map", _spy_fn)
+        monkeypatch.setattr(_time_plan, "build_shared_color_map", _spy_fn)
         monkeypatch.setattr(legend_helpers, "build_shared_color_map", _spy_fn)
         return calls
 
     def test_line_chart_forwards_kwargs(self, monkeypatch):
-        """build_line_figures receives color_template + category kwargs."""
+        """The line plan colours by the template and the category."""
         calls = self._spy(monkeypatch)
         df = _make_time_df(n_cols=4)
         cfg = PlotConfig(
@@ -762,7 +756,7 @@ class TestColorTemplateForwardedToBuildFigures:
         assert isinstance(last["color_template"], dict)
 
     def test_stack_chart_forwards_kwargs(self, monkeypatch):
-        """build_stack_figures receives entity_class kwarg."""
+        """The stack plan colours by the entity class."""
         calls = self._spy(monkeypatch)
         df = _make_time_df(n_cols=4)
         cfg = PlotConfig(
@@ -826,7 +820,7 @@ class TestColorTemplateForwardedToBuildFigures:
         assert last["category"] is None
         assert last["entity_class"] is None
 
-    def test_template_colors_applied_to_figure(self, monkeypatch, tmp_path):
+    def test_template_colors_applied_to_figure(self, tmp_path):
         """End-to-end: with a custom template file pointing at a known
         color, the resulting figure's legend patches should include that
         exact color."""
@@ -842,14 +836,6 @@ class TestColorTemplateForwardedToBuildFigures:
             encoding="utf-8",
         )
         ct._clear_cache()
-        # Patch load_color_template (used by orchestrator) to read our temp
-        # template instead of the default.
-        from flextool.plot_outputs import orchestrator as orch
-        monkeypatch.setattr(
-            orch, "load_color_template",
-            lambda path=None: ct.load_color_template(tmpl_path),
-        )
-
         df = _make_time_df(n_cols=4)
         cfg = PlotConfig(
             plot_name="Test template applied",
@@ -858,7 +844,7 @@ class TestColorTemplateForwardedToBuildFigures:
             color_category="costs",
         )
         figures, total = prepare_plot_data(
-            df, cfg, plot_name="Test template applied"
+            df, cfg, plot_name="Test template applied", color_path=tmpl_path,
         )
         assert total >= 1
         # Collect all line colors across subplots of the first figure.
@@ -1031,9 +1017,9 @@ class TestSingleColLevelStackUnstack:
             plot_name="t",
             map_dimensions_for_plots=["d_s", "s_b"],
         )
-        result = _apply_dimension_rules(df, cfg, (0, len(df)))
+        result = _apply_dimension_rules(df, cfg)
         assert result is not None
-        processed_df, rules, chart_type, _, _ = result
+        processed_df, rules, _, _ = result
 
         # row=scenario (1 level), col=category (1 level) — no placeholder.
         assert processed_df.index.nlevels == 1
@@ -1089,7 +1075,7 @@ class TestSingleColLevelStackUnstack:
             plot_name="t",
             map_dimensions_for_plots=["d_s", "b_b"],   # 'b' on row d → stays; 'b' on col → stack to row
         )
-        result = _apply_dimension_rules(df, cfg, (0, len(df)))
+        result = _apply_dimension_rules(df, cfg)
         # The function may return None or a valid frame — what matters
         # is that we don't crash with a level mismatch.
         if result is not None:
@@ -1196,31 +1182,8 @@ class TestXLimFollowsData:
             rng.random((n_rows, 2)) * 10.0, index=index, columns=columns,
         )
 
-    def test_build_lines_figure_spans_its_rows(self):
-        from flextool.plot_outputs.plot_lines import (
-            _build_lines_figure, _compute_line_layout,
-        )
-        df = self._make_short_time_df(50)
-        effective_plots = [(None, df)]
-        layout = _compute_line_layout(
-            effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f",
-        )
-        fig = _build_lines_figure(
-            effective_plots, "test", [], ["node"], df.index.astype(str),
-            subplots_per_row=1, legend_position="right",
-            xlabel=None, ylabel=None,
-            axis_bounds=None, axis_tick_format="1,.0f",
-            always_include_zero_in_axis=True,
-            layout=layout,
-            shared_color_map=None,
-            period_labels=None,
-        )
-        # Half a step of room on either side of the positions 0..49.
-        assert fig.axes[0].get_xlim() == pytest.approx((-0.5, 49.5))
-        import matplotlib.pyplot as plt
-        plt.close(fig)
-
     @pytest.mark.parametrize("plot_rows, expected_hi", [
+        (None, 49.5),       # no window: all rows, half a step of room on either side of the positions 0..49
         ((0, 100), 49.5),   # a window past the data's end: the 50 data rows
         ((10, 30), 19.5),   # a window inside the data: its 20 rows
         ((40, 100), 9.5),   # a window reaching past the end: rows 40..49
@@ -1325,8 +1288,7 @@ class TestRebuildPlanColorMapParity:
             chart_type='lines',
             plot_name='p',
             total_file_count=1,
-            processed_df=pd.DataFrame({'a': [1.0]}),
-            effective_plot_specs=[(None, ['a'])],
+            **_one_series('a'),
             file_batches=[[0]],
             shared_color_map=None,
         )
@@ -1362,7 +1324,7 @@ class TestWritePlotData:
     def _plot_time(self, plot_dir, **kwargs):
         breaks = pd.MultiIndex.from_tuples([("p1", "t0006")], names=["period", "time"])
         settings = {"x_dt_e": {"plot_name": "T", "map_dimensions_for_plots": ["dt_e", "tt_l"],
-                               "max_items_per_plot": 5}}
+                               "max_items_per_plot": 5, "max_subplots_per_file": 1}}
         plot_dict_of_dataframes({"x_dt_e": self._time_df()}, str(plot_dir), settings,
                                 plot_rows=(0, 19), break_times=breaks, **kwargs)
 
@@ -1381,9 +1343,10 @@ class TestWritePlotData:
         # The items of the two files together; one subplot each, so no subplot column.
         assert list(first.columns) == ["period", "time", "node_0", "node_1", "node_2", "node_3", "node_4"]
         assert list(second.columns) == ["period", "time", "node_5", "node_6", "node_7"]
-        # The plot_rows window t0001..t0019 without the gap rows of the break at t0006; the row that is empty
-        # in the first file's nodes stays, with empty cells.
-        expected_times = [f"t{i:04d}" for i in range(1, 20)]
+        # The plot_rows window counts the rows of the plot, as in the result viewer: 19 rows are t0001..t0016 and the
+        # 3 gap rows of the break at t0006, which the CSV leaves out.  The row that is empty in the first file's nodes
+        # stays, with empty cells.
+        expected_times = [f"t{i:04d}" for i in range(1, 17)]
         assert first["time"].tolist() == expected_times
         assert second["time"].tolist() == expected_times
         assert first.loc[first["time"] == "t0010", "node_0":].isna().all(axis=None)
@@ -1460,7 +1423,7 @@ class TestWritePlotData:
         def broken(batch):
             raise ValueError("boom")
 
-        monkeypatch.setattr(fh, "plot_data_frame", broken)
+        monkeypatch.setattr(fh, "plot_data_rows", broken)
         with caplog.at_level("WARNING"):
             self._plot_time(tmp_path, write_plot_data=True)
         assert sorted(p.name for p in tmp_path.iterdir()) == ["T_01.png", "T_02.png"]

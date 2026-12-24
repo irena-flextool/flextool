@@ -78,7 +78,7 @@ def test_one_member_plan_is_unchanged():
     plan = compute_live_plan(df, _cfg(), "NodeGroup indicators")
     assert not plan.joined_members and plan.batch_titles is None
     assert plan.plot_name == "NodeGroup indicators — gA"
-    assert np.isfinite(plan.processed_df.to_numpy()).all()
+    assert len(plan.series) == 8 and plan.frame.null_count().sum_horizontal().item() == 0
 
 
 def test_bar_members_are_pages_with_their_own_bars():

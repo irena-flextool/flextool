@@ -1,6 +1,6 @@
 """Axis formatting utilities shared across all plot types."""
 import re
-import pandas as pd
+from datetime import datetime
 
 
 def _is_datetime_format(s: str) -> bool:
@@ -169,8 +169,8 @@ def _set_calendar_xticks(ax, time_index, plot_width_inches: float) -> None:
 
 def _set_datetime_xticks(ax, time_index, plot_width_inches: float) -> None:
     """Set x-tick labels for datetime string indices, with smart spacing and minor ticks."""
-    dt = pd.to_datetime(time_index)
-    formatted = dt.strftime('%m-%dT%H:%M')
+    dt = [datetime.fromisoformat(step) for step in time_index]
+    formatted = [t.strftime('%m-%dT%H:%M') for t in dt]
 
     # Estimate how many labels fit
     min_spacing_inches = 1.1  # label width (~0.8in) + gap

@@ -6,13 +6,11 @@ Entry point for the plot_outputs module.
 
 plot_dict_of_dataframes() — public entry point
   - Parses settings into PlotConfig
-  - Applies dimension rules (sum, average, chunk-average, stack, unstack)
-  - Splits data into per-file chunks via _plan_file_splits()
-  - Dispatches to plot_lines or plot_bars
+  - Draws the time charts from their plans (the plan package)
+  - Applies the dimension rules of the bar charts (sum, average, stack, unstack) and dispatches to plot_bars
 
 prepare_plot_data() — public, returns Figures without saving
-  - Processes one DataFrame + PlotConfig through dimension rules
-  - Dispatches to build_*_figures() functions
+  - Processes one DataFrame + PlotConfig
   - Returns list of (filename_stem, Figure) pairs
 """
 import os
@@ -25,57 +23,21 @@ import matplotlib.pyplot as plt
 import logging
 from flextool import project_paths
 from flextool.common_utils.viewer_failures import ViewerFailures
-from flextool.plot_outputs.format_helpers import (
-    generate_split_filename, split_into_chunks, _chunk_average_df, _break_positions,
-    file_member_period,
-    has_timeline_breaks,
-    insert_timeline_breaks,
-    write_plot_data_csv,
-)
+from flextool.plot_outputs.dimension_rules import is_time_chart
+from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
 from flextool.plot_outputs.config import (
     PLOT_FIELD_NAMES, REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, default_axis_label_for, flatten_new_format,
 )
 from flextool.plot_outputs.unit_labels import AxisLabeler, fill_default
 from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
 from flextool.plot_outputs.plot_bars import build_bar_figures
-from flextool.plot_outputs.plot_lines import build_line_figures, build_stack_figures
+from flextool.plot_outputs.plan._time_plan import plot_title as rules_title
 from flextool.plot_outputs.color_template import load_color_template, plot_settings_write_plot_data
 
 logger = logging.getLogger(__name__)
 logging.getLogger('matplotlib.category').disabled = True
 matplotlib.rcParams['axes.spines.top'] = False
 matplotlib.rcParams['axes.spines.right'] = False
-
-
-def _plan_file_splits(
-    all_subs: list,
-    all_items: list,
-    subplot_levels: list[int],
-    max_items_per_plot: int,
-    max_subplots_per_file: int,
-) -> list:
-    """Plan how to split data into files.
-
-    With subplot_levels: returns a list of file_chunks, each a list of
-    (sub, item_chunk) pairs (one pair per effective subplot in that file).
-
-    Without subplot_levels: returns a list of item_chunks, one per file.
-    """
-    needs_item_split = len(all_items) > max_items_per_plot
-    item_chunks = (
-        list(split_into_chunks(all_items, max_items_per_plot))
-        if needs_item_split else [all_items]
-    )
-
-    if subplot_levels:
-        # Combine all (sub, item_chunk) pairs, then split into files
-        effective = [(sub, ic) for sub in all_subs for ic in item_chunks]
-        if len(effective) > max_subplots_per_file:
-            return list(split_into_chunks(effective, max_subplots_per_file))
-        return [effective]
-    else:
-        # Each item_chunk becomes its own file
-        return item_chunks
 
 
 def _extract_period_weights(results_dict: dict):
@@ -153,24 +115,6 @@ def _divide_by_period_weights(df: pd.DataFrame, period_weights, periods) -> pd.D
     return df / denom if denom != 0 else df
 
 
-def time_chunked(cfg: PlotConfig) -> bool:
-    """True when the plot averages its time rows ('i') over chunks of ``time_average_duration`` steps (the
-    weekly 'w' variants).  Their stacks are drawn as bars, one per chunk (an area over a block of one chunk would
-    have no width)."""
-    dims = cfg.map_dimensions_for_plots
-    return bool(cfg.time_average_duration) and len(dims) >= 2 and 'i' in (dims[1] or '')
-
-
-def timeline_gap_rows(cfg: PlotConfig) -> int:
-    """The number of empty rows put before each timeline break of the plot (:func:`insert_timeline_breaks`).
-
-    A chunk-averaged plot (:func:`time_chunked`) gets one: its chunks restart at every break, so one empty row
-    keeps a line from joining two time blocks and leaves one bar's width between their bars.  Other time plots
-    get three.
-    """
-    return 1 if time_chunked(cfg) else 3
-
-
 def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int, int] | None:
     """*plot_rows* when the plot's time rows are cut to that window, else ``None``.
 
@@ -184,21 +128,12 @@ def rows_window(cfg: PlotConfig, plot_rows: tuple[int, int] | None) -> tuple[int
     return None
 
 
-def _block_starts(df: pd.DataFrame, break_times: pd.MultiIndex | None):
-    """Row positions of *df* where a time block starts (see :func:`format_helpers._break_positions`)."""
-    if not has_timeline_breaks(break_times):
-        return ()
-    return _break_positions(df, break_times)
-
-
 def _apply_dimension_rules(
     df_orig: pd.DataFrame,
     cfg: PlotConfig,
-    plot_rows: tuple[int, int],
     period_weights=None,
-    break_times: pd.MultiIndex | None = None,
-) -> tuple[pd.DataFrame, str, str, list[str], list[str]] | None:
-    """Apply dimension rules from PlotConfig to a DataFrame.
+) -> tuple[pd.DataFrame, str, list[str], list[str]] | None:
+    """Apply the dimension rules of a bar chart's PlotConfig to a DataFrame (time charts: ``dimension_rules``).
 
     ``period_weights`` provides the per-period years_represented values used
     by the 'y' (weighted sum) and 'z' (weighted average) rules.  May be None
@@ -207,10 +142,7 @@ def _apply_dimension_rules(
     'z' a plain mean.  This is a valid configuration, not a degradation, so
     no warning is emitted.
 
-    ``break_times``: the ``(period, time)`` steps where a time block starts; the chunk averages of
-    ``time_average_duration`` restart there (:func:`format_helpers._chunk_average_df`).
-
-    Returns (df, rules, chart_type, summed_dimensions, averaged_dimensions)
+    Returns (df, rules, summed_dimensions, averaged_dimensions)
     or None if config is invalid / should be skipped.
     """
     map_dims = cfg.map_dimensions_for_plots
@@ -232,9 +164,7 @@ def _apply_dimension_rules(
             'contain one underscore to separate row and column index indicators'
         )
 
-    chart_type = 'time' if 't' in rules or 'i' in rules else 'bar'
-    window = rows_window(cfg, plot_rows)
-    df = df_orig.iloc[window[0]:window[1]].copy() if window is not None else df_orig.copy()
+    df = df_orig.copy()
 
     # Normalise to always-MultiIndex at entry to simplify downstream handling
     if not isinstance(df.index, pd.MultiIndex):
@@ -305,10 +235,6 @@ def _apply_dimension_rules(
         for i in weight_row_levels:
             rules = rules[:i] + 'm' + rules[i + 1:]
 
-    # In a time chart an all-empty sum stays empty (NaN, drawn as a gap); a bar chart draws an empty value as
-    # no bar either way (its frames are zero-filled later), so its sums keep pandas' 0.
-    min_count = 1 if chart_type == 'time' else 0
-
     # Sum row levels marked 'm' (includes 'y'/'z' rewritten above)
     sum_row_levels = [i for i, char in enumerate(rules[:nr_row_levels]) if char == 'm']
     if sum_row_levels:
@@ -318,11 +244,11 @@ def _apply_dimension_rules(
                                  if i in weight_row_levels or df.index.get_level_values(i).nunique() > 1)
         keep_levels = [i for i in range(nr_row_levels) if i not in sum_row_levels]
         if len(keep_levels) > 0:
-            df = df.groupby(level=keep_levels).sum(min_count=min_count)
+            df = df.groupby(level=keep_levels).sum()
             for i in sum_row_levels:
                 rules = rules[:i] + rules[i + 1:]
         else:
-            df = df.sum(axis=0, min_count=min_count).to_frame().T
+            df = df.sum(axis=0).to_frame().T
             df.index = ['']
             df.index.name = 'sum'
 
@@ -337,11 +263,11 @@ def _apply_dimension_rules(
         summed_dimensions.extend(df.columns.names[i] for i in sum_column_levels)
         keep_levels = [i for i in range(nr_column_levels) if i not in sum_column_levels]
         if len(keep_levels) > 0:
-            df = df.T.groupby(level=keep_levels).sum(min_count=min_count).T
+            df = df.T.groupby(level=keep_levels).sum().T
             for i in sum_column_levels:
                 rules = rules[:i + df.index.nlevels] + rules[i + 1 + df.index.nlevels:]
         else:
-            df = df.sum(axis=1, min_count=min_count).to_frame()
+            df = df.sum(axis=1).to_frame()
             df.columns = ['']
             df.columns.name = 'sum'
 
@@ -379,35 +305,6 @@ def _apply_dimension_rules(
     nr_row_levels = df.index.nlevels
     nr_column_levels = df.columns.nlevels
 
-    # Chunk-average 'i' row levels if time_average_duration is set
-    i_positions = [pos for pos, char in enumerate(rules[:nr_row_levels]) if char == 'i']
-    if i_positions and cfg.time_average_duration:
-        i_pos = i_positions[0]
-        chunk_size = int(cfg.time_average_duration)
-        other_levels = [lv for lv in range(nr_row_levels) if lv != i_pos]
-        if other_levels and nr_row_levels > 1:
-            chunk_parts = []
-            group_level = other_levels[0] if len(other_levels) == 1 else other_levels
-            for group_key, group_df in df.groupby(level=group_level):
-                flat = group_df.droplevel(other_levels)
-                averaged = _chunk_average_df(flat, chunk_size, _block_starts(group_df, break_times))
-                if not isinstance(group_key, tuple):
-                    group_key = (group_key,)
-                new_tuples = []
-                for idx_val in averaged.index:
-                    row = [None] * nr_row_levels
-                    row[i_pos] = idx_val
-                    for j, lv in enumerate(other_levels):
-                        row[lv] = group_key[j]
-                    new_tuples.append(tuple(row))
-                averaged.index = pd.MultiIndex.from_tuples(
-                    new_tuples, names=df.index.names
-                )
-                chunk_parts.append(averaged)
-            df = pd.concat(chunk_parts)
-        else:
-            df = _chunk_average_df(df, chunk_size, _block_starts(df, break_times))
-
     if df.empty or len(df) == 0:
         return None
 
@@ -422,10 +319,10 @@ def _apply_dimension_rules(
     # block after the unstack below.
     _SPURIOUS_COL = '__flextool_spurious_col__'
 
-    # Move bar/line levels from columns to index (batch to avoid Cartesian product)
+    # Move bar levels from columns to index (batch to avoid Cartesian product)
     nr_row = df.index.nlevels
     col_levels_to_stack = [i - nr_row for i, c in enumerate(rules)
-                           if c in ('b', 't', 'i') and i >= nr_row]
+                           if c == 'b' and i >= nr_row]
     if col_levels_to_stack:
         df = df.stack(col_levels_to_stack, future_stack=True)
         if isinstance(df, pd.Series):
@@ -473,14 +370,8 @@ def _apply_dimension_rules(
     # exist in the input parquet. Those phantom cells arrive as all-NaN
     # rows / columns. Drop them so pagination, drawing, and the
     # skip_data_with_only_zeroes flag see only the real combinations.
-    # This is a no-op for already-dense data.  Only a stack makes phantom
-    # rows: in a time chart whose rows are the input's own rows, an all-empty
-    # row is a time step without results and is kept, so it is drawn as a gap
-    # (dropping it would join the line across it).
-    if chart_type == 'time' and not col_levels_to_stack:
-        df = df.dropna(how='all', axis=1)
-    else:
-        df = df.dropna(how='all', axis=0).dropna(how='all', axis=1)
+    # This is a no-op for already-dense data.
+    df = df.dropna(how='all', axis=0).dropna(how='all', axis=1)
 
     # Rebuild rules to match actual level order after stack/unstack
     level_names_after = list(df.index.names) + list(df.columns.names)
@@ -507,7 +398,7 @@ def _apply_dimension_rules(
             df = df.droplevel(i, axis=1)
             rules = rules[:i + df.index.nlevels] + rules[i + 1 + df.index.nlevels:]
 
-    return df, rules, chart_type, summed_dimensions, averaged_dimensions
+    return df, rules, summed_dimensions, averaged_dimensions
 
 
 def _resolve_shared_axis_bounds(
@@ -600,13 +491,11 @@ def _process_file_member(
     stack_levels: list[int],
     expand_axis_levels: list[int],
     subplot_levels: list[int],
-    line_levels: list[int],
-) -> tuple[pd.DataFrame, str, str | None, list[int], list[int], list[int], list[int], list[int]] | None:
+) -> tuple[pd.DataFrame, str, str | None, list[int], list[int], list[int], list[int]] | None:
     """Filter df to a file member and shift level indices.
 
     Returns (df_fm, effective_plot_name, member_str,
-             fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-             fm_subplot_levels, fm_line_levels)
+             fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels, fm_subplot_levels)
     or None if the filtered df is empty.
     """
     if file_member is not None:
@@ -646,7 +535,6 @@ def _process_file_member(
         fm_stack_levels = _shift(stack_levels)
         fm_expand_axis_levels = _shift(expand_axis_levels)
         fm_subplot_levels = _shift(subplot_levels)
-        fm_line_levels = _shift(line_levels)
     else:
         df_fm = df
         effective_plot_name = plot_title
@@ -655,11 +543,9 @@ def _process_file_member(
         fm_stack_levels = stack_levels
         fm_expand_axis_levels = expand_axis_levels
         fm_subplot_levels = subplot_levels
-        fm_line_levels = line_levels
 
     return (df_fm, effective_plot_name, member_str,
-            fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-            fm_subplot_levels, fm_line_levels)
+            fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels, fm_subplot_levels)
 
 
 def reattach_file_level_for_color(
@@ -728,7 +614,12 @@ def prepare_plot_data(
         return [], 0
 
     cfg = plot_config
-    labeler = AxisLabeler.build(result_key, unit_ctx, df, cfg)
+    if is_time_chart(cfg):
+        return _time_figures(df, cfg, plot_name or cfg.plot_name or 'plot', plot_rows, break_times, only_file_index,
+                             period_weights, color_path, keep_plot_data, result_key, unit_ctx)
+    from flextool.process_outputs._plot_frames import table_labels
+
+    labeler = AxisLabeler.build(result_key, unit_ctx, lambda: table_labels(df), cfg)
     xlabel_cfg = cfg.xlabel if labeler is not None else fill_default(cfg.xlabel)
     ylabel_cfg = cfg.ylabel if labeler is not None else fill_default(cfg.ylabel)
     result_name = plot_name or cfg.plot_name or 'plot'
@@ -740,11 +631,10 @@ def prepare_plot_data(
     color_category = cfg.color_category if cfg is not None else None
     color_entity_class = cfg.color_entity_class if cfg is not None else None
 
-    dim_result = _apply_dimension_rules(df, cfg, plot_rows, period_weights=period_weights,
-                                        break_times=break_times)
+    dim_result = _apply_dimension_rules(df, cfg, period_weights=period_weights)
     if dim_result is None:
         return [], 0
-    df_processed, rules, chart_type, summed_dimensions, averaged_dimensions = dim_result
+    df_processed, rules, summed_dimensions, averaged_dimensions = dim_result
 
     # Level indices for each plot role (in the column MultiIndex)
     col_rules = rules[df_processed.index.nlevels:]
@@ -752,17 +642,9 @@ def prepare_plot_data(
     stack_levels = [i for i, c in enumerate(col_rules) if c == 's']
     expand_axis_levels = [i for i, c in enumerate(col_rules) if c == 'e']
     subplot_levels = [i for i, c in enumerate(col_rules) if c == 'u']
-    line_levels = [i for i, c in enumerate(col_rules) if c == 'l']
     file_levels = [i for i, c in enumerate(col_rules) if c == 'f']
 
-    # Build plot title with summed/averaged info
-    plot_title = result_name
-    if summed_dimensions:
-        dim_str = "', '".join(str(d) for d in summed_dimensions)
-        plot_title = f"{plot_title} ('{dim_str}' summed)"
-    if averaged_dimensions:
-        dim_str = "', '".join(str(d) for d in averaged_dimensions)
-        plot_title = f"{plot_title} ('{dim_str}' averaged)"
+    plot_title = rules_title(result_name, summed_dimensions, averaged_dimensions)
 
     # Determine file-dimension members (outer split)
     if file_levels:
@@ -790,21 +672,19 @@ def prepare_plot_data(
     for file_member in all_file_members:
         fm_result = _process_file_member(
             df_processed, file_member, file_levels, plot_title,
-            grouped_bar_levels, stack_levels, expand_axis_levels,
-            subplot_levels, line_levels,
+            grouped_bar_levels, stack_levels, expand_axis_levels, subplot_levels,
         )
         if fm_result is None:
             continue
         (df_fm, effective_plot_name, member_str,
-         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels,
-         fm_subplot_levels, fm_line_levels) = fm_result
+         fm_grouped_bar_levels, fm_stack_levels, fm_expand_axis_levels, fm_subplot_levels) = fm_result
         fm_labeler = (labeler.for_file_member(
             file_member, [df_processed.columns.names[i] for i in file_levels])
             if labeler is not None else None)
 
         # Simple bar colored by the file-split entity: restore the file
         # member's value so the whole file gets that group's color.
-        if chart_type == 'bar' and color_entity_class:
+        if color_entity_class:
             file_level_names = [df_processed.columns.names[i] for i in file_levels]
             df_fm = reattach_file_level_for_color(
                 df_fm, file_member, file_level_names, color_entity_class)
@@ -812,8 +692,7 @@ def prepare_plot_data(
         # Drop all-zero columns and rows when skip_data_with_only_zeroes is enabled (solver noise is exactly 0)
         if cfg.skip_data_with_only_zeroes:
             df_fm = df_fm.loc[:, (df_fm.abs() > 0).any()]
-            if chart_type == 'bar':
-                df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
+            df_fm = df_fm.loc[(df_fm.abs() > 0).any(axis=1)]
             if df_fm.empty:
                 continue
 
@@ -821,178 +700,63 @@ def prepare_plot_data(
         if cfg.multiply_by is not None:
             df_fm = df_fm * cfg.multiply_by
 
-        # Insert NaN rows at timeline breaks for visual gaps
-        if chart_type == 'time' and has_timeline_breaks(break_times):
-            file_level_names = [df_processed.columns.names[i] for i in file_levels]
-            df_fm = insert_timeline_breaks(
-                df_fm, break_times, gap_rows=timeline_gap_rows(cfg),
-                period=file_member_period(file_member, file_level_names))
-
         # Determine max items
         default_max_items = 10
         max_items = cfg.max_items_per_plot if cfg.max_items_per_plot is not None else default_max_items
 
-        if chart_type == 'bar':
-            figs, count = build_bar_figures(
-                df_fm, effective_plot_name, '',
-                fm_stack_levels, fm_expand_axis_levels,
-                fm_subplot_levels, fm_grouped_bar_levels,
-                legend_position=cfg.legend,
-                subplots_per_row=cfg.subplots_per_row,
-                xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-                bar_orientation=cfg.bar_orientation,
-                base_bar_length=cfg.base_length,
-                value_label=cfg.value_label,
-                axis_bounds=axis_bounds,
-                axis_tick_format=cfg.axis_tick_format,
-                always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-                max_items_per_plot=max_items,
-                max_subplots_per_file=cfg.max_subplots_per_file,
-                max_items_per_subplot_column=cfg.max_items_per_subplot_column,
-                skip_data_with_only_zeroes=cfg.skip_data_with_only_zeroes,
-                only_file_index=only_file_index,
-                color_template=color_tmpl,
-                category=color_category,
-                entity_class=color_entity_class,
-                keep_plot_data=keep_plot_data,
-                axis_units=fm_labeler,
-                subplot_order=cfg.subplot_order,
-            )
-            total_file_count += count
-            figures.extend(figs)
-
-        elif fm_subplot_levels or (cfg.subplots_by_magnitudes and not fm_stack_levels):
-            if fm_stack_levels:
-                figs, count = build_stack_figures(
-                    df_fm, effective_plot_name, '',
-                    fm_stack_levels, fm_subplot_levels,
-                    subplots_per_row=cfg.subplots_per_row,
-                    legend_position=cfg.legend,
-                    xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-                    base_width_per_col=6, subplot_height=cfg.base_length,
-                    axis_bounds=axis_bounds,
-                    axis_tick_format=cfg.axis_tick_format,
-                    always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-                    max_items_per_plot=max_items,
-                    max_subplots_per_file=cfg.max_subplots_per_file,
-                    only_file_index=only_file_index,
-                    color_template=color_tmpl,
-                    category=color_category,
-                    entity_class=color_entity_class,
-                    keep_plot_data=keep_plot_data,
-                    axis_units=fm_labeler,
-                    bars=time_chunked(cfg),
-                    subplot_order=cfg.subplot_order,
-                )
-            else:
-                figs, count = build_line_figures(
-                    df_fm, effective_plot_name, '',
-                    fm_subplot_levels, fm_line_levels,
-                    subplots_per_row=cfg.subplots_per_row,
-                    legend_position=cfg.legend,
-                    xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-                    base_width_per_col=6, subplot_height=cfg.base_length,
-                    axis_bounds=axis_bounds,
-                    axis_tick_format=cfg.axis_tick_format,
-                    always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-                    max_items_per_plot=max_items,
-                    max_subplots_per_file=cfg.max_subplots_per_file,
-                    subplots_by_magnitudes=cfg.subplots_by_magnitudes,
-                    only_file_index=only_file_index,
-                    color_template=color_tmpl,
-                    category=color_category,
-                    entity_class=color_entity_class,
-                    keep_plot_data=keep_plot_data,
-                    axis_units=fm_labeler,
-                    subplot_order=cfg.subplot_order,
-                )
-            total_file_count += count
-            figures.extend(figs)
-
-        else:
-            # TIME without subplots -- split items into files
-            item_levels = fm_line_levels if fm_line_levels else fm_stack_levels
-            if not item_levels:
-                all_items = [None]
-            elif len(item_levels) == 1:
-                all_items = df_fm.columns.get_level_values(item_levels[0]).unique().tolist()
-            else:
-                item_level_names = [df_fm.columns.names[i] for i in item_levels]
-                item_df = df_fm.columns.to_frame()[item_level_names].drop_duplicates()
-                all_items = [tuple(row) for row in item_df.values]
-
-            if not fm_subplot_levels:
-                all_subs = [None]
-            elif len(fm_subplot_levels) == 1:
-                all_subs = df_fm.columns.get_level_values(fm_subplot_levels[0]).unique().tolist()
-            else:
-                sub_df = df_fm.columns.to_frame().iloc[:, fm_subplot_levels].drop_duplicates()
-                all_subs = [tuple(row) for row in sub_df.values]
-
-            needs_item_split = len(all_items) > max_items
-            file_chunks = _plan_file_splits(
-                all_subs, all_items, fm_subplot_levels,
-                max_items, cfg.max_subplots_per_file,
-            )
-            total_file_count += len(file_chunks)
-            for file_idx, item_chunk in enumerate(file_chunks, start=1):
-                if only_file_index is not None and (file_idx - 1) != only_file_index:
-                    continue
-                df_chunk = df_fm.copy()
-
-                if needs_item_split:
-                    if item_levels and item_chunk[0] is not None:
-                        if len(item_levels) == 1:
-                            level_name = df_fm.columns.names[item_levels[0]]
-                            mask = df_chunk.columns.get_level_values(level_name).isin(item_chunk)
-                            df_chunk = df_chunk.loc[:, mask]
-                        else:
-                            item_level_names = [df_fm.columns.names[i] for i in item_levels]
-                            col_tuples = df_chunk.columns.to_frame()[item_level_names]
-                            mask = col_tuples.apply(tuple, axis=1).isin(item_chunk)
-                            df_chunk = df_chunk.loc[:, mask.values]
-
-                if df_chunk.empty:
-                    continue
-
-                if fm_stack_levels:
-                    chunk_figs, _count = build_stack_figures(
-                        df_chunk, effective_plot_name, '',
-                        fm_stack_levels, fm_subplot_levels,
-                        legend_position=cfg.legend,
-                        xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-                        base_width_per_col=6, subplot_height=cfg.base_length,
-                        axis_bounds=axis_bounds,
-                        axis_tick_format=cfg.axis_tick_format,
-                        always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-                        color_template=color_tmpl,
-                        category=color_category,
-                        entity_class=color_entity_class,
-                        keep_plot_data=keep_plot_data,
-                        axis_units=fm_labeler,
-                        bars=time_chunked(cfg),
-                        subplot_order=cfg.subplot_order,
-                    )
-                else:
-                    chunk_figs, _count = build_line_figures(
-                        df_chunk, effective_plot_name, '',
-                        fm_subplot_levels, fm_line_levels,
-                        legend_position=cfg.legend,
-                        xlabel=xlabel_cfg, ylabel=ylabel_cfg,
-                        base_width_per_col=6, subplot_height=cfg.base_length,
-                        axis_bounds=axis_bounds,
-                        axis_tick_format=cfg.axis_tick_format,
-                        always_include_zero_in_axis=cfg.always_include_zero_in_axis,
-                        color_template=color_tmpl,
-                        category=color_category,
-                        entity_class=color_entity_class,
-                        keep_plot_data=keep_plot_data,
-                        axis_units=fm_labeler,
-                        subplot_order=cfg.subplot_order,
-                    )
-                figures.extend(chunk_figs)
+        figs, count = build_bar_figures(
+            df_fm, effective_plot_name, '',
+            fm_stack_levels, fm_expand_axis_levels,
+            fm_subplot_levels, fm_grouped_bar_levels,
+            legend_position=cfg.legend,
+            subplots_per_row=cfg.subplots_per_row,
+            xlabel=xlabel_cfg, ylabel=ylabel_cfg,
+            bar_orientation=cfg.bar_orientation,
+            base_bar_length=cfg.base_length,
+            value_label=cfg.value_label,
+            axis_bounds=axis_bounds,
+            axis_tick_format=cfg.axis_tick_format,
+            always_include_zero_in_axis=cfg.always_include_zero_in_axis,
+            max_items_per_plot=max_items,
+            max_subplots_per_file=cfg.max_subplots_per_file,
+            max_items_per_subplot_column=cfg.max_items_per_subplot_column,
+            skip_data_with_only_zeroes=cfg.skip_data_with_only_zeroes,
+            only_file_index=only_file_index,
+            color_template=color_tmpl,
+            category=color_category,
+            entity_class=color_entity_class,
+            keep_plot_data=keep_plot_data,
+            axis_units=fm_labeler,
+            subplot_order=cfg.subplot_order,
+        )
+        total_file_count += count
+        figures.extend(figs)
 
     return figures, total_file_count
+
+
+def _time_figures(
+    df: pd.DataFrame, cfg: PlotConfig, plot_name: str, plot_rows: tuple[int, int], break_times,
+    only_file_index: int | None, period_weights, color_path: Path | None, keep_plot_data: bool, result_key: str | None,
+    unit_ctx,
+) -> tuple[list[tuple[str, plt.Figure]], int]:
+    """:func:`prepare_plot_data` of a time chart: the figures of its plans, the hourly ones over the rows *plot_rows*."""
+    from flextool.plot_outputs.plan import compute_member_plans
+    from flextool.plot_outputs.plan._render import build_figure_from_plan, subplot_tables
+
+    plans = compute_member_plans(df, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
+    files = [(plan, i) for plan in plans for i in range(plan.total_file_count)]
+    window = rows_window(cfg, plot_rows)
+    figures = []
+    for number, (plan, i) in enumerate(files):
+        if only_file_index is not None and number != only_file_index:
+            continue
+        fig = build_figure_from_plan(plan, i, window)
+        if keep_plot_data:
+            fig.flextool_plot_batch = subplot_tables(
+                plan, plan.file_batches[i], slice(None) if window is None else slice(*window))
+        figures.append((plan.plot_name, fig))
+    return figures, len(files)
 
 
 def plot_data_wanted(write_plot_data: bool, color_path: Path | None) -> bool:

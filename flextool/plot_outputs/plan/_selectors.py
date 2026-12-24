@@ -1,5 +1,5 @@
-"""Row / column selectors of a plan's subplots: encoded by the planners, decoded when a figure is built
-(and when ``load_plot_plan`` backfills y-ranges)."""
+"""Row / column selectors of the subplots of a bar chart's plan: encoded by the planner, decoded when a figure is
+built."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import pandas as pd
 
 
 # ---------------------------------------------------------------------------
-#  _select_bar_rows / _select_time_columns
+#  _select_bar_rows / _select_columns
 # ---------------------------------------------------------------------------
 
 def _select_bar_rows(df: pd.DataFrame, selector: list) -> pd.DataFrame:
@@ -25,8 +25,8 @@ def _select_bar_rows(df: pd.DataFrame, selector: list) -> pd.DataFrame:
     return df.loc[df.index.isin(flat_sel)]
 
 
-def _select_time_columns(df: pd.DataFrame, selector: list) -> pd.DataFrame:
-    """Select columns from a time-series DataFrame using stored column labels."""
+def _select_columns(df: pd.DataFrame, selector: list) -> pd.DataFrame:
+    """Select the columns of a subplot using stored column labels."""
     if selector is None or len(selector) == 0:
         return df
     if isinstance(df.columns, pd.MultiIndex):

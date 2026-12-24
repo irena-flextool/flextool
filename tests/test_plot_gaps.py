@@ -12,20 +12,17 @@ import numpy as np
 import pandas as pd
 
 from flextool.plot_outputs.config import PlotConfig
-from flextool.plot_outputs.format_helpers import insert_timeline_breaks
-from flextool.plot_outputs.orchestrator import _apply_dimension_rules
-from flextool.plot_outputs.plot_lines import (
-    _build_lines_figure,
-    _build_stack_figure,
-    _compute_line_layout,
-)
+from flextool.plot_outputs.dimension_rules import apply_dimension_rules
+from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
+from flextool.process_outputs._plot_frames import long_table
 
 #: Rows 0-5 of one period; row 2 is empty in every column; a timeline break at t5.
 _TIMES = [f"t{i}" for i in range(6)]
+_BREAKS = pd.MultiIndex.from_tuples([("p1", "t5")], names=["period", "time"])
 
 
 def _frame() -> pd.DataFrame:
-    """Two nodes with two units each (the unit level is summed in the drawing); a break before t5."""
+    """Two nodes with two units each."""
     index = pd.MultiIndex.from_tuples([("p1", t) for t in _TIMES], names=["period", "time"])
     columns = pd.MultiIndex.from_tuples(
         [("n1", "u1"), ("n1", "u2"), ("n2", "u1"), ("n2", "u2")], names=["node", "unit"])
@@ -33,31 +30,23 @@ def _frame() -> pd.DataFrame:
     values[2, :] = np.nan
     df = pd.DataFrame(values, index=index, columns=columns)
     df.loc[("p1", "t4"), ("n2", "u2")] = np.nan  # one empty cell in a row with values: the sum is the rest
-    breaks = pd.MultiIndex.from_tuples([("p1", "t5")], names=["period", "time"])
-    out = insert_timeline_breaks(df, breaks)
-    assert len(out) == 9  # 3 gap rows before t5
-    return out
+    return df
 
 
-#: Positions of the drawn rows that must be gaps: the empty row t2 and the 3 inserted gap rows.
+#: Positions of the drawn rows that must be gaps: the empty row t2 and the 3 inserted gap rows before t5.
 _GAP_POSITIONS = [2, 5, 6, 7]
 
 
-def _build(builder, df: pd.DataFrame):
-    effective_plots = [(None, df)]
-    layout = _compute_line_layout(effective_plots, ["node"], "right", 1, 6.0, 4.0, "1,.0f")
-    time_index = df.index.get_level_values("time").astype(str)
-    return builder(
-        effective_plots, "test", [], ["node"], time_index,
-        subplots_per_row=1, legend_position="right", xlabel=None, ylabel=None,
-        axis_bounds=None, axis_tick_format="1,.0f", always_include_zero_in_axis=True,
-        layout=layout, shared_color_map=None, period_labels=None,
-    )
+def _build(item_rule: str):
+    """The figure with the nodes as lines or stack parts; no rule draws the units ('e'), so a node's are summed."""
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", f"tt_{item_rule}e"], axis_tick_format="1,.0f")
+    plan = compute_live_plan(_frame(), cfg, "test", _BREAKS)
+    assert plan.n_rows == 9
+    return build_figure_from_plan(plan)
 
 
 def test_line_plot_draws_empty_and_gap_rows_as_nan() -> None:
-    df = _frame()
-    fig = _build(_build_lines_figure, df)
+    fig = _build("l")
     lines = {ln.get_label(): np.asarray(ln.get_ydata(), dtype=float) for ln in fig.axes[0].get_lines()}
     assert set(lines) == {"n1", "n2"}
     for y in lines.values():
@@ -69,8 +58,7 @@ def test_line_plot_draws_empty_and_gap_rows_as_nan() -> None:
 
 
 def test_stack_plot_draws_nothing_at_empty_and_gap_rows() -> None:
-    df = _frame()
-    fig = _build(_build_stack_figure, df)
+    fig = _build("s")
     ax = fig.axes[0]
     covered: set[int] = set()
     for coll in ax.collections:
@@ -82,15 +70,13 @@ def test_stack_plot_draws_nothing_at_empty_and_gap_rows() -> None:
     assert lo <= 0 and hi >= 8
 
 
-def test_dimension_rule_sum_keeps_an_all_empty_cell_empty_in_a_time_chart() -> None:
-    """An 'm' (sum) column level: all-empty → NaN in a time chart; a bar chart keeps 0 (its frames are zero-filled)."""
-    df = _frame().droplevel("period")
-    df = df[~df.index.duplicated(keep="first")]  # drop the gap rows: this is the frame before breaks are inserted
-    time_cfg = PlotConfig(map_dimensions_for_plots=["t_ee", "tlm"])
-    out, _rules, chart_type, *_ = _apply_dimension_rules(df, time_cfg, (0, len(df)))
-    assert chart_type == "time"
-    assert out.loc[("t2",)].isna().all()
-    assert out.loc[("t4",), "n2"].item() == 19.0
+def test_dimension_rule_sum_keeps_an_all_empty_cell_empty() -> None:
+    """An 'm' (sum) column level of a time chart: all-empty stays empty, else the sum of the filled cells."""
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_ee", "ttlm"])
+    out = apply_dimension_rules(long_table(_frame()), cfg)
+    assert out.series == (("n1",), ("n2",)) and out.rows["time"].to_list() == _TIMES
+    assert np.isnan(out.values[2]).all()
+    assert out.values[4, 1] == 19.0
 
 
 def test_comparison_dispatch_plot_draws_nothing_at_gap_rows() -> None:

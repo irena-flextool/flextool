@@ -1,13 +1,14 @@
 """Today's plot plans as :class:`~plot_snapshot_parts.plan_form.PlanForm`, and as figures.
 
-The one file of ``tools/plot_snapshot.py`` that knows how a plan is stored (a pandas frame with selectors, plan schema
-5) and how ``build_figure_from_plan`` is called.  A change of the plan's storage replaces the bodies of
+The one file of ``tools/plot_snapshot.py`` that knows how a plan is stored (time charts: a polars frame with one column
+per series and a catalogue of the series and subplots; bar charts: a pandas frame with selectors) and how
+``build_figure_from_plan`` is called.  A change of the plan's storage replaces the bodies of
 :func:`read_plans`, :func:`plan_form` and :func:`plan_figures`, not their results: the forms of an unchanged plan stay
 equal to a snapshot taken before the change.
 
 The order of the series in a form is the order the renderers draw them in: legend colours first
-(``shared_color_map``), the others after them in column order; columns that no drawn level tells apart are summed as the
-renderers sum them, except that a sum without any value stays empty.
+(``shared_color_map``), the others after them in column order.  In a bar chart, columns that no drawn level tells apart are
+summed as the renderer sums them, except that a sum without any value stays empty.
 """
 from __future__ import annotations
 
@@ -69,17 +70,13 @@ def _picked(columns: pd.Index, levels: list) -> list[tuple]:
     return [tuple(key[i] for i in at) for key in columns]
 
 
-def _drawn_series(frame: pd.DataFrame, plan) -> tuple[list[tuple], np.ndarray]:
-    """The series of one subplot in drawing order and their values."""
-    bar = plan.chart_type == "bar"
-    items = (plan.grouped_bar_level_names or plan.stack_level_names) if bar else plan.item_level_names
-    outer = _picked(frame.columns, plan.expand_axis_level_names) if bar else [()] * frame.shape[1]
-    inner = _picked(frame.columns, items)
+def _drawn_bars(frame: pd.DataFrame, plan) -> tuple[list[tuple], np.ndarray]:
+    """The series of one bar subplot in drawing order and their values."""
+    outer = _picked(frame.columns, plan.expand_axis_level_names)
+    inner = _picked(frame.columns, plan.grouped_bar_level_names or plan.stack_level_names)
 
-    def label(item: tuple) -> str:                      # the label a renderer looks up in the colour map
-        if bar:
-            return " | ".join(str(v) for v in item)
-        return str(item[0]) if len(item) == 1 else str(item)
+    def label(item: tuple) -> str:                      # the label the renderer looks up in the colour map
+        return " | ".join(str(v) for v in item)
 
     rank = {k: i for i, k in enumerate(plan.shared_color_map or {})}
     first = {item: i for i, item in reversed(list(enumerate(inner)))}
@@ -99,7 +96,8 @@ def _drawn_series(frame: pd.DataFrame, plan) -> tuple[list[tuple], np.ndarray]:
 
 
 def _level_names(plan, levels: list) -> list[str]:
-    """The names of the column *levels* of *plan*, which names them by position when its columns have one level."""
+    """The names of the column *levels* of the bar chart *plan*, which names them by position when its columns have one
+    level."""
     columns = plan.processed_df.columns
     if isinstance(columns, pd.MultiIndex):
         return [str(n) for n in levels]
@@ -107,63 +105,95 @@ def _level_names(plan, levels: list) -> list[str]:
 
 
 def plan_form(key: str, sub: str, plan) -> PlanForm:
-    from flextool.plot_outputs.plan._render import subplot_frames
-
-    bar = plan.chart_type == "bar"
-    frames = subplot_frames(plan, list(range(len(plan.effective_plot_specs))))
-    # a joined plan has the file member as an outer column level, which subplot_frames takes off
-    names = _names(plan.processed_df.columns)[int(plan.joined_members):]
     file_of = {i: f for f, batch in enumerate(plan.file_batches) for i in batch}
-    subplots, values = [], []
-    for i, (title, frame) in enumerate(frames):
-        columns = _keys(frame.columns)
-        held = {tuple(str(c[lvl]) for lvl in plan.sub_levels) for c in columns}
-        if len(held) != 1:
-            raise RuntimeError(f"{key}/{sub}: subplot {i} ({title}) holds {len(held)} subplot values: {sorted(held)}")
-        series, data = _drawn_series(frame, plan)
-        subplots.append({"title": title, "file": file_of[i], "sub": list(held.pop()),
-                         "rows": _labels(frame.index) if bar else None,
-                         "series": [[str(v) for v in s] for s in series]})
-        values.append(data)
-    items = ([*plan.expand_axis_level_names, *(plan.grouped_bar_level_names or plan.stack_level_names)] if bar
-             else plan.item_level_names)
+    own, values = (_bar_form if plan.chart_type == "bar" else _time_form)(f"{key}/{sub}", plan)
+    for i, subplot in enumerate(own["subplots"]):
+        subplot["file"] = file_of[i]
     info = {
-        "result_key": key, "sub_config": sub, "chart_type": plan.chart_type, "title": plan.plot_name,
-        "row_levels": _names(plan.processed_df.index),
-        "rows": None if bar else _labels(plan.processed_df.index),
-        "series_levels": _level_names(plan, items),
-        "subplot_levels": [names[lvl] for lvl in plan.sub_levels],
-        "subplots": subplots,
+        "result_key": key, "sub_config": sub, "chart_type": plan.chart_type, "title": plan.plot_name, **own,
         "legend": [[str(k), [float(c) for c in v]] for k, v in (plan.shared_color_map or {}).items()],
-        "meta": {name: _level_names(plan, getattr(plan, name)) if name.endswith("_level_names") else getattr(plan, name)
-                 for name in META},
+        "meta": {name: getattr(plan, name) for name in META} | own["meta"],
     }
     if plan.batch_titles is not None:
         info["batch_titles"] = plan.batch_titles
     return PlanForm(json.loads(json.dumps(info)), values)
 
 
-def plan_figures(plan, window: tuple[int, int] | None) -> Iterator[tuple[object, pd.DataFrame]]:
-    """Every file of *plan* drawn by ``build_figure_from_plan``, with the table of the data drawn in it (the plot-data
-    CSV).  *window*: the time rows shown (``None``: all).
-
-    The table is the one ``write_plot_data_csv`` writes for a PNG: the subplot's level is in the title, not in the
-    column headers, and the all-empty bar rows of a subplot are left out."""
-    from flextool.plot_outputs.format_helpers import plot_data_frame
-    from flextool.plot_outputs.plan import build_figure_from_plan
+def _bar_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
+    """The part of the form that comes from the data of a bar chart, and its matrices."""
     from flextool.plot_outputs.plan._render import subplot_frames
-    from flextool.plot_outputs.plot_lines import _batch_as_drawn
+
+    # a joined plan has the file member as an outer column level, which subplot_frames takes off
+    names = _names(plan.processed_df.columns)[int(plan.joined_members):]
+    subplots, values = [], []
+    for i, (title, frame) in enumerate(subplot_frames(plan, list(range(len(plan.effective_plot_specs))))):
+        held = {tuple(str(c[lvl]) for lvl in plan.sub_levels) for c in _keys(frame.columns)}
+        if len(held) != 1:
+            raise RuntimeError(f"{name}: subplot {i} ({title}) holds {len(held)} subplot values: {sorted(held)}")
+        series, data = _drawn_bars(frame, plan)
+        subplots.append({"title": title, "sub": list(held.pop()), "rows": _labels(frame.index),
+                         "series": [[str(v) for v in s] for s in series]})
+        values.append(data)
+    return {
+        "row_levels": _names(plan.processed_df.index),
+        "rows": None,
+        "series_levels": _level_names(
+            plan, [*plan.expand_axis_level_names, *(plan.grouped_bar_level_names or plan.stack_level_names)]),
+        "subplot_levels": [names[lvl] for lvl in plan.sub_levels],
+        "subplots": subplots,
+        "meta": {name: _level_names(plan, getattr(plan, name)) for name in META if name.endswith("_level_names")},
+    }, values
+
+
+def _time_form(name: str, plan) -> tuple[dict, list[np.ndarray]]:
+    """The part of the form that comes from the data of a time chart, and its matrices.  What the frame holds beside the
+    series of the subplots, or a series that two subplots show, raises: it would not be in the form."""
+    labels = [f"r{i}" for i in range(len(plan.row_levels))]
+    shown = [i for sub in plan.subplots for i in sub.series]
+    if sorted(shown) != list(range(len(plan.series))) or plan.frame.columns != [
+            *labels, *(f"s{i}" for i in range(len(plan.series)))]:
+        raise RuntimeError(f"{name}: the frame has the columns {plan.frame.columns}, the subplots the series {shown}")
+    rank = {k: i for i, k in enumerate(plan.shared_color_map or {})}
+
+    def label(item: list[str]) -> str:                  # the label the renderer looks up in the colour map
+        return item[0] if len(item) == 1 else str(tuple(item))
+
+    subplots, values = [], []
+    for sub in plan.subplots:
+        order = sorted(sub.series, key=lambda i: rank.get(label(plan.series[i]), len(rank)))
+        subplots.append({"title": sub.title, "sub": sub.values, "rows": None, "series": [plan.series[i] for i in order]})
+        values.append(plan.frame.select([f"s{i}" for i in order]).to_numpy())
+    return {
+        "row_levels": plan.row_levels,
+        "rows": [list(row) for row in plan.frame.select(labels).iter_rows()],
+        "series_levels": plan.item_level_names,
+        "subplot_levels": plan.subplot_levels,
+        "subplots": subplots,
+        "meta": {},
+    }, values
+
+
+def plan_figures(plan, window: tuple[int, int] | None) -> Iterator[tuple[object, list[list[str]]]]:
+    """Every file of *plan* drawn by ``build_figure_from_plan``, with the rows of its plot-data CSV (the header first).
+    *window*: the time rows shown (``None``: all).
+
+    The rows are the ones ``write_plot_data_csv`` writes for a PNG: the subplot's level is in the title, not in the
+    column headers, and the all-empty bar rows of a subplot are left out."""
+    from flextool.plot_outputs.format_helpers import frame_table, plot_data_rows
+    from flextool.plot_outputs.plan import build_figure_from_plan
+    from flextool.plot_outputs.plan._render import subplot_frames, subplot_tables
 
     for index in range(plan.total_file_count):
         figure = build_figure_from_plan(plan, index, window)
         if figure is None:
             continue
-        data = plan.processed_df
-        if window is not None and plan.chart_type != "bar":
-            data = data.iloc[window[0]:window[1]]
+        if plan.chart_type != "bar":
+            rows = slice(None) if window is None else slice(*window)
+            yield figure, plot_data_rows(subplot_tables(plan, plan.file_batches[index], rows))
+            continue
         batch = []
-        for title, frame in subplot_frames(plan, plan.file_batches[index], data):
+        for title, frame in subplot_frames(plan, plan.file_batches[index]):
             if isinstance(frame.columns, pd.MultiIndex) and 0 < len(plan.sub_levels) < frame.columns.nlevels:
                 frame = frame.droplevel(plan.sub_levels, axis=1)
-            batch.append((title, frame))
-        yield figure, plot_data_frame(_batch_as_drawn(batch, figure))
+            batch.append(frame_table(title, frame))
+        yield figure, plot_data_rows(batch)
