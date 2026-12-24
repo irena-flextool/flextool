@@ -25,6 +25,7 @@ import pandas as pd
 from matplotlib.figure import Figure
 
 from flextool import units_of_measure as uom
+from flextool.common_utils.viewer_failures import ViewerFailures
 from flextool.plot_outputs.format_helpers import write_plot_data_csv
 from flextool.process_outputs.calc_ramp_envelope import DOWN_BANDS, UP_BANDS
 from flextool.safe_names import safe_file_component
@@ -446,12 +447,15 @@ def create_ramp_plots(
     template: dict | None = None,
     write_plot_data: bool = False,
     unit_ctx: dict | None = None,
+    failures: ViewerFailures | None = None,
 ) -> list[Path]:
     """The comparison run's ramp plots: per dispatch group in *groups* and per node in *nodes* (the caller lists
     nodes only with the all-nodes option), an envelope PNG per scenario (``ramp_envelope_<kind>_<entity>_
     <scenario>.png``, the rows of *plot_rows*) and one histogram PNG over all scenarios
-    (``ramp_frequency_<kind>_<entity>.png``); with *write_plot_data* each also as a CSV.  Returns the paths."""
+    (``ramp_frequency_<kind>_<entity>.png``); with *write_plot_data* each also as a CSV.  Returns the paths.
+    A plot that cannot be made is collected in *failures*, or raised at the end."""
     plot_dir = Path(plot_dir)
+    collected = failures if failures is not None else ViewerFailures(f"the ramp plots in {plot_dir}")
     timeline = ((int(plot_rows[0]), int(plot_rows[1]) + 1) if plot_rows and len(plot_rows) >= 2 else (0, 168))
     colors = ramp_band_colors(template)
     from flextool.plot_outputs.color_template import resolve_label_color
@@ -469,30 +473,34 @@ def create_ramp_plots(
         for entity in entities:
             envelopes, trans, weights = {}, {}, {}
             for scenario in scenarios:
-                env = entity_columns(env_frames[scenario], entity)
-                if env is None:
-                    continue
-                envelopes[scenario] = env
-                trans[scenario] = hours_column(trans_frames[scenario], env.index)
-                weights[scenario] = hours_column(weight_frames[scenario], env.index)
-                ctx = (unit_ctx or {}).get(scenario)
-                unit = ramp_rate_unit(ctx, **{kind: entity})
-                breaks = break_times.get(scenario) if isinstance(break_times, dict) else break_times
-                fig = build_ramp_envelope_figure(env, f"{entity} - {scenario}: ramp envelope", unit=unit,
-                                                 colors=colors, timeline=timeline, break_times=breaks,
-                                                 keep_plot_data=write_plot_data)
-                if fig is not None:
-                    path = plot_dir / safe_file_component(f"ramp_envelope_{file_kind}_{entity}_{scenario}.png")
-                    _save(fig, path, write_plot_data)
-                    written.append(path)
+                with collected.item(f"the ramp envelope plot of {file_kind} '{entity}' in scenario '{scenario}'"):
+                    env = entity_columns(env_frames[scenario], entity)
+                    if env is None:
+                        continue
+                    envelopes[scenario] = env
+                    trans[scenario] = hours_column(trans_frames[scenario], env.index)
+                    weights[scenario] = hours_column(weight_frames[scenario], env.index)
+                    ctx = (unit_ctx or {}).get(scenario)
+                    unit = ramp_rate_unit(ctx, **{kind: entity})
+                    breaks = break_times.get(scenario) if isinstance(break_times, dict) else break_times
+                    fig = build_ramp_envelope_figure(env, f"{entity} - {scenario}: ramp envelope", unit=unit,
+                                                     colors=colors, timeline=timeline, break_times=breaks,
+                                                     keep_plot_data=write_plot_data)
+                    if fig is not None:
+                        path = plot_dir / safe_file_component(f"ramp_envelope_{file_kind}_{entity}_{scenario}.png")
+                        _save(fig, path, write_plot_data)
+                        written.append(path)
             if not envelopes:
                 continue
-            ctx = (unit_ctx or {}).get(next(iter(envelopes)))
-            fig = build_ramp_histogram_figure(histogram_data(envelopes, trans, weights),
-                                              f"{entity}: ramp frequency", unit=ramp_rate_unit(ctx, **{kind: entity}),
-                                              scenario_colors=scenario_colors, keep_plot_data=write_plot_data)
-            if fig is not None:
-                path = plot_dir / safe_file_component(f"ramp_frequency_{file_kind}_{entity}.png")
-                _save(fig, path, write_plot_data)
-                written.append(path)
+            with collected.item(f"the ramp frequency plot of {file_kind} '{entity}'"):
+                ctx = (unit_ctx or {}).get(next(iter(envelopes)))
+                fig = build_ramp_histogram_figure(histogram_data(envelopes, trans, weights),
+                                                  f"{entity}: ramp frequency", unit=ramp_rate_unit(ctx, **{kind: entity}),
+                                                  scenario_colors=scenario_colors, keep_plot_data=write_plot_data)
+                if fig is not None:
+                    path = plot_dir / safe_file_component(f"ramp_frequency_{file_kind}_{entity}.png")
+                    _save(fig, path, write_plot_data)
+                    written.append(path)
+    if failures is None:
+        collected.raise_collected()
     return written

@@ -218,3 +218,18 @@ def test_histogram_periods_in_first_seen_order() -> None:
     (env_a, ones_a), (env_b, ones_b) = frame(["p2", "p1"]), frame(["p1", "p3"])
     data = histogram_data({"A": env_a, "B": env_b}, {"A": ones_a, "B": ones_b}, {"A": ones_a, "B": ones_b})
     assert list(data) == ["p2", "p1", "p3"]
+
+
+def test_a_ramp_plot_that_fails_costs_itself_only(tmp_path, monkeypatch) -> None:
+    """The envelope fails while it is drawn: it is named, and the frequency plot of the same nodeGroup is written."""
+    from flextool.common_utils.viewer_failures import ViewerFailures
+    from flextool.scenario_comparison import ramp_plots
+
+    def fail(*_args, **_kwargs):
+        raise ValueError("cannot draw")
+
+    monkeypatch.setattr(ramp_plots, "build_ramp_envelope_figure", fail)
+    failures = ViewerFailures("test")
+    written = create_ramp_plots(_results(), tmp_path, ["S"], groups=["G"], nodes=[], plot_rows=(0, 3), failures=failures)
+    assert [what for what, _ in failures.failures] == ["the ramp envelope plot of nodeGroup 'G' in scenario 'S'"]
+    assert [p.name for p in written] == ["ramp_frequency_nodeGroup_G.png"]

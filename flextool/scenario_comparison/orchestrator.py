@@ -505,6 +505,7 @@ def run(
     if dispatch_plots:
         if combined_mapping_dfs:
             print("\nGenerating dispatch plots...")
+            # The failures of single plots are collected one by one inside; this item collects any other.
             with viewer_failures.item("the dispatch plots"):
                 create_dispatch_plots(
                     results, mappings, plot_dir,
@@ -516,6 +517,7 @@ def run(
                     settings_path=color_path,
                     write_plot_data=write_plot_data,
                     unit_ctx={tag: unit_ctx[tag] for tag in dispatch_scenarios if tag in unit_ctx},
+                    failures=viewer_failures,
                 )
         else:
             print("Warning: Cannot generate dispatch plots - missing dispatch mappings")

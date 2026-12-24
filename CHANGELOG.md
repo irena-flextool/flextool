@@ -53,6 +53,7 @@
   title.
 - A plot that cannot be drawn, for example because of an error in your own plot configuration, no longer stops the other
   plots and the CSV and Excel files, in a run or in a scenario comparison; the log names it, and the run ends as failed.
+  So with the dispatch and ramp plots of a comparison, each named with its scenario and node group.
   The same holds for an old image that cannot be deleted because another program has it open: the log names it when it
   stays beside the new ones.  A failure to write the value ranges that the scenarios' plots share
   (`_axis_bounds.json`) is reported too; it was only a line in the log.
