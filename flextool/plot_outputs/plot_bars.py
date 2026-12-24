@@ -519,12 +519,11 @@ def _build_bar_figure(
                      _vertical_axes(layout, extents, n_rows, n_cols, legend_position, xlabel, ylabel))
     elif slots_of[0]:
         slot = _slot_height(len(subplots[0].items) if grouped else 1, slot_floor, thickness_mult)
-        fig, axes = _single_axes(layout, _slot_positions(len(slots_of[0]), slot)[1], horizontal, legend_position, xlabel,
-                                 ylabel)
+        extents = [_slot_positions(len(slots_of[0]), slot)[1]]
+        fig, axes = _single_axes(layout, extents[0], horizontal, legend_position, xlabel, ylabel)
     else:
         return None
 
-    extent = 0.0
     for idx, (ax, sub, slots) in enumerate(zip(axes, subplots, slots_of, strict=True)):
         if not slots:
             ax.set_visible(False)
@@ -579,8 +578,9 @@ def _build_bar_figure(
                 [(label, False) for label, _ in upward if label in positive_items]
                 + [(label, True) for label, _ in reversed(upward) if label not in positive_items], horizontal)
         texts = [composite_display_label(label, negative=negative) if composite else label for label, negative in entries]
-        _draw_bar_legend(axes[min(n_cols, n_subs) - 1], [Patch(facecolor=shared_color_map[label]) for label, _ in entries], texts,
-                         legend_title, layout.base_bar_length if horizontal else extent if extent > 0 else 1.0)
+        at = min(n_cols, n_subs) - 1
+        _draw_bar_legend(axes[at], [Patch(facecolor=shared_color_map[label]) for label, _ in entries], texts, legend_title,
+                         layout.base_bar_length if horizontal else extents[at])
     fig.suptitle(plot_name, y=1 - 0.14 / fig.get_size_inches()[1], va='top')
     return fig
 

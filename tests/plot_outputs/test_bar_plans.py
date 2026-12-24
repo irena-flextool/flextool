@@ -141,3 +141,15 @@ def test_the_legend_of_a_horizontal_stack_reads_from_left_to_right(legend) -> No
         assert _legend(second) == ["m", "a"]
     else:
         assert _legend(second) == ["c", "d", "a", "b", "m"]
+
+
+def test_a_shared_legend_stands_beside_the_subplot_at_its_place() -> None:
+    """Three vertical subplots in two columns: the legend stands 0.15 inch right of the second (two periods, two slots of
+    0.1516 inch), whatever the width of the last one (one
+    period)."""
+    df = _table({("n1", "a"): [1, 1], ("n2", "a"): [1, 1], ("n3", "a"): [1, EMPTY]}, ["node", "part"])
+    fig = build_figure_from_plan(_plan(df, "d_ep", "b_us", legend="shared", bar_orientation="vertical"))
+    ax = fig.axes[1]
+    fig.canvas.draw()
+    legend = ax.get_legend().get_window_extent().x0 - ax.get_window_extent().x1
+    assert legend / fig.dpi == pytest.approx(0.15, abs=0.01)
