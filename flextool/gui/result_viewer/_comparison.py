@@ -52,9 +52,8 @@ class ComparisonMixin:
         from flextool.scenario_comparison.plan_union import (
             derive_comparison_config, union_raw_data,
         )
-        from flextool.plot_outputs.plan import (
-            build_figure_from_plan, compute_live_plan,
-        )
+        from flextool.plot_outputs.dimension_rules import uses_year_weights
+        from flextool.plot_outputs.plan import build_figure_from_plan, compute_live_plan
 
         viewer_scenarios = self._get_comparison_viewer_scenarios()
         checked = set(self._get_comparison_scenarios())
@@ -81,25 +80,30 @@ class ComparisonMixin:
         if self._live_plan_key == plan_key and self._live_plan is not None:
             plan = self._live_plan
         else:
-            # The ticks choose the scenarios shown; the rows are those of all viewer scenarios.
-            table = union_raw_data(
-                self._member_dirs(viewer_scenarios), variant.result_key, self._row_merges, shown=checked or None)
-            if table is None:
-                self._plot_canvas.show_message(
-                    f"No raw parquet for {variant.result_key}\n"
-                    f"in viewer scenarios."
+            try:
+                # The ticks choose the scenarios shown; the rows are those of all viewer scenarios.
+                table = union_raw_data(
+                    self._member_dirs(viewer_scenarios), variant.result_key, self._row_merges, shown=checked or None)
+                if table is None:
+                    self._plot_canvas.show_message(
+                        f"No raw parquet for {variant.result_key}\n"
+                        f"in viewer scenarios."
+                    )
+                    return
+                if table.frame.is_empty():
+                    self._plot_canvas.show_message(f"Empty data for {variant.result_key}")
+                    return
+                plan = compute_live_plan(
+                    table, cmp_cfg, plot_name, self._load_comparison_break_times(viewer_scenarios),
+                    color_path=resolve_plot_settings_path(self._project_path),
+                    result_key=variant.result_key,
+                    unit_ctx={s: _scenario_unit_context(self, s) for s in viewer_scenarios},
+                    period_weights=self._load_period_weights(viewer_scenarios) if uses_year_weights(cmp_cfg) else None,
                 )
+            except Exception as exc:
+                logger.error("Comparison plot %s: the plot could not be built", variant.result_key, exc_info=True)
+                self._plot_canvas.show_message(f"Plot error: {exc}")
                 return
-            if table.frame.is_empty():
-                self._plot_canvas.show_message(f"Empty data for {variant.result_key}")
-                return
-            plan = compute_live_plan(
-                table, cmp_cfg, plot_name, self._load_comparison_break_times(viewer_scenarios),
-                color_path=resolve_plot_settings_path(self._project_path),
-                result_key=variant.result_key,
-                unit_ctx={s: _scenario_unit_context(self, s) for s in viewer_scenarios},
-                period_weights=self._load_period_weights(viewer_scenarios),
-            )
             self._live_plan = plan
             self._live_plan_key = plan_key
 

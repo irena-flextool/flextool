@@ -942,8 +942,8 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
     color_path = resolve_plot_settings_path(Path(output_location))
     plots = []
     if saves_plans or 'plot' in write_methods:
-        # The per-result plans are collected one by one inside; this item collects a failure around them.
-        with viewer_failures.item("the plot plans"):
+        # The failures of single plots are collected one by one inside; this item collects any other.
+        with viewer_failures.item("the plot plans" + (" and the image files" if 'plot' in write_methods else "")):
             from flextool.plot_outputs.orchestrator import compute_all_plot_plans
             from flextool.process_outputs._plot_frames import plot_tables
             plots = compute_all_plot_plans(
@@ -959,7 +959,7 @@ def write_outputs(scenario_name, output_config_path=None, active_configs=None, o
         # Don't delete existing plots when processing single result
         write_plot_files(plots, plot_dir, plot_rows, delete_existing_plots=not single_result,
                          plot_file_format=plot_file_format, only_first_file=only_first_file,
-                         write_plot_data=plot_data_wanted(write_plot_data, color_path))
+                         write_plot_data=plot_data_wanted(write_plot_data, color_path), failures=viewer_failures)
         # The CSV and Excel files and the results database of a run with plots are written from frames only.
         results = {k: v.to_frame() if isinstance(v, pd.Series) else v for k, v in results.items()}
 

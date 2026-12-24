@@ -180,11 +180,12 @@ class RenderMixin:
     def _compute_scenario_live_plan(self, scenario, config, plot_name, break_times, result_key):
         """The plan of *scenario*'s result *result_key* computed in memory (no disk plan, or a recompute for the edited
         ``plot_settings.yaml``), with the scenario's units and the years its periods represent."""
+        from flextool.plot_outputs.dimension_rules import uses_year_weights
         from flextool.plot_outputs.plan import compute_live_plan
 
         return compute_live_plan(
             self._load_table(scenario, result_key), config, plot_name, break_times,
-            period_weights=self._load_period_weights([scenario]),
+            period_weights=self._load_period_weights([scenario]) if uses_year_weights(config) else None,
             color_path=resolve_plot_settings_path(self._project_path),
             result_key=result_key,
             unit_ctx=_scenario_unit_context(self, scenario),

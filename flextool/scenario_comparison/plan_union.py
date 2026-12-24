@@ -191,6 +191,7 @@ def union_raw_data(
     result_key: str,
     merges: RowMerges | None = None,
     shown: Collection[str] | None = None,
+    required: bool = False,
 ) -> LongTable | None:
     """The result *result_key* of the compared scenarios side by side, the scenario as the outermost column level.
 
@@ -201,6 +202,7 @@ def union_raw_data(
     The rows are those of all scenarios in one order that keeps the order of every scenario (:class:`RowMerges`), and every
     scenario has a cell at every row: an empty one where it does not have the row.  *shown*: only the columns of these
     scenarios, on the rows of all.  *merges*: the row orders merged for other tables of the comparison, to reuse.
+    *required*: a table that cannot be read is an error; else its scenario is left out with a warning.
     """
     pieces: dict[str, WideTable] = {}
     for scenario, folder in member_dirs.items():
@@ -210,6 +212,8 @@ def union_raw_data(
         try:
             piece = read_wide_table(path)
         except Exception as exc:  # noqa: BLE001
+            if required:
+                raise
             logger.warning("union_raw_data: failed to read %s: %s", path, exc)
             continue
         first = next(iter(pieces.values()), piece).labels

@@ -39,7 +39,7 @@ from flextool.scenario_comparison.plan_union import (
     union_raw_data,
 )
 from flextool.plot_outputs.config import _is_single_config, flatten_new_format
-from flextool.plot_outputs.orchestrator import compute_all_plot_plans, plot_data_wanted, write_plot_files
+from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, plot_data_wanted, write_plot_files
 from flextool.plot_outputs.color_template import resolve_plot_settings_path
 
 
@@ -278,6 +278,14 @@ def unit_differences(sheets, unit_ctx) -> list[str]:
     return notes
 
 
+def _plot_tables(combined: dict[str, pd.DataFrame], member_dirs: dict[str, Path], merges: RowMerges) -> dict:
+    """The compared tables as ``compute_all_plot_plans`` takes them: per result of *combined* a function that puts the scenarios
+    side by side.  The years of the periods are always among them and have to be readable in every folder that has them: a
+    weighted plot without the years of a scenario would be wrong."""
+    tables = {name: partial(union_raw_data, member_dirs, name, merges) for name, df in combined.items() if not df.empty}
+    return tables | {YEARS_TABLE: partial(union_raw_data, member_dirs, YEARS_TABLE, required=True)}
+
+
 def run(
     db_url: str | None,
     parquet_subdir: str,
@@ -465,10 +473,10 @@ def run(
     viewer_failures = ViewerFailures("Scenario comparison")
     # The plot plans, computed once: saved in the comparison parquet dir, and the image files are drawn from them.
     plots = []
-    # The per-result plans are collected one by one inside; this item collects a failure around them.
-    with viewer_failures.item("the plot plans"):
+    # The failures of single plots are collected one by one inside; this item collects any other.
+    with viewer_failures.item("the plot plans and the image files"):
         plots = compute_all_plot_plans(
-            {name: partial(union_raw_data, member_dirs, name, merges) for name, df in combined_dfs.items() if not df.empty},
+            _plot_tables(combined_dfs, member_dirs, merges),
             settings['plots'], comparison_parquet_dir,
             active_settings=active_configs,
             break_times=break_times,
@@ -487,7 +495,7 @@ def run(
     # Plotted data as CSV: the flag, or ``write_plot_data: true`` in plot_settings.yaml.
     write_plot_data = plot_data_wanted(write_plot_data, color_path)
     write_plot_files(plots, plot_dir, plot_rows, plot_file_format=plot_file_format, only_first_file=only_first_file,
-                     write_plot_data=write_plot_data)
+                     write_plot_data=write_plot_data, failures=viewer_failures)
     print(f'\nPlotted comparison of {len(scenario_folders)} scenarios to folder: {plot_dir}')
 
     # Generate dispatch plots

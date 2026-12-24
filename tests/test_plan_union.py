@@ -247,6 +247,15 @@ def test_a_scenario_without_columns_adds_none(tmp_path: pathlib.Path):
     assert _wide(union_raw_data(_folders(tmp_path, ["A", "B"]), "rk")) == {("A", "p1"): [1.0, None]}
 
 
+def test_a_required_table_that_cannot_be_read_is_an_error(tmp_path: pathlib.Path):
+    """The years of the periods: without a scenario's years its weighted sums would be plain ones."""
+    _write_per_scenario_raw(tmp_path, "A", "rk", _one_row("A", p1=1.0))
+    (tmp_path / "output_parquet" / "B").mkdir()
+    (tmp_path / "output_parquet" / "B" / "rk.parquet").write_bytes(b"no parquet")
+    with pytest.raises(Exception, match="(?i)parquet"):
+        union_raw_data(_folders(tmp_path, ["A", "B"]), "rk", required=True)
+
+
 def test_a_table_per_scenario_only_has_the_scenario_level(tmp_path: pathlib.Path):
     """A table without a column level of its own (the discounted costs): its one column is the scenario, and a scenario that
     is not shown has no column, as in every other table."""

@@ -1,6 +1,6 @@
-"""The result viewer's files (the plot plans) that could not be written: collected, then reported.
+"""The result viewer's files (the plot plans) and the plots that could not be made: collected, then reported.
 
-A viewer file is an aid: the results themselves are complete without it.  A failure in one is collected with
+They are aids: the results themselves are complete without them.  A failure in one is collected with
 :meth:`ViewerFailures.item`, the run or the comparison goes on writing everything else, and
 :meth:`ViewerFailures.raise_collected` then reports every collected failure at error level and raises
 :class:`ViewerFilesFailed`, so the command ends with a non-zero exit and the GUI and the command line show the run
@@ -23,13 +23,13 @@ class ViewerFilesFailed(RuntimeError):
         self.failures = list(failures)
         lines = "\n".join(f"  {what}: {type(exc).__name__}: {exc}" for what, exc in self.failures)
         super().__init__(
-            f"{context}: {len(self.failures)} result viewer file(s) could not be written "
+            f"{context}: {len(self.failures)} plot(s) or result viewer file(s) could not be written "
             f"(the other outputs were written):\n{lines}")
 
     @property
     def summary(self) -> str:
         """One line for a command's last message, after :meth:`ViewerFailures.raise_collected` logged each failure."""
-        return (f"{self.context}: {len(self.failures)} result viewer file(s) could not be written (errors above); "
+        return (f"{self.context}: {len(self.failures)} plot(s) or result viewer file(s) could not be written (errors above); "
                 f"the other outputs were written.")
 
 

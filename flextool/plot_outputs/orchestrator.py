@@ -10,7 +10,6 @@ write_plot_files() — the image files, drawn from those plans
 import json
 import logging
 import os
-import shutil
 import tempfile
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from itertools import islice
@@ -27,7 +26,7 @@ from flextool.plot_outputs.color_template import plot_settings_write_plot_data
 from flextool.plot_outputs.config import (
     REMOVED_RESULT_TABLES, PlotConfig, _is_single_config, flatten_new_format, plot_config, unknown_settings,
 )
-from flextool.plot_outputs.dimension_rules import period_weights
+from flextool.plot_outputs.dimension_rules import period_weights, uses_year_weights
 from flextool.plot_outputs.format_helpers import generate_split_filename, write_plot_data_csv
 from flextool.plot_outputs.long_table import LongTable
 from flextool.plot_outputs.plan import PlotPlan, build_figure_from_plan
@@ -90,10 +89,12 @@ class PlotFiles(NamedTuple):
     plans: list[PlotPlan]
 
 
-def write_plot_files(plots: Iterable[PlotFiles], plot_dir: str, plot_rows: tuple[int, int] = (0, 167),
+def write_plot_files(plots: Collection[PlotFiles], plot_dir: str, plot_rows: tuple[int, int] = (0, 167),
                      delete_existing_plots: bool = True, plot_file_format: str = 'png', only_first_file: bool = False,
-                     write_plot_data: bool = False) -> None:
+                     write_plot_data: bool = False, failures: ViewerFailures | None = None) -> None:
     """Draw the image files of *plots* (:func:`compute_all_plot_plans`) into the folder *plot_dir*.
+
+    When there is no plot because their plans failed (*failures*), the image files of an earlier run stay.
 
     Args:
         plot_rows: The rows (steps) a time chart is cut to
@@ -101,6 +102,9 @@ def write_plot_files(plots: Iterable[PlotFiles], plot_dir: str, plot_rows: tuple
         only_first_file: Only the first file of each plot
         write_plot_data: Also write the data drawn in each file as a CSV with the same stem (:func:`plot_data_wanted`)
     """
+    if not plots and failures is not None and failures.failures:
+        logger.warning("No plot could be drawn (errors below); image files in %s are those of an earlier run.", plot_dir)
+        return
     if delete_existing_plots:
         for filename in os.listdir(plot_dir):
             file_path = os.path.join(plot_dir, filename)
@@ -134,7 +138,7 @@ def _plot_files(plot_settings: dict, plans: dict[tuple[str, str], list[PlotPlan]
     """The *plans* per (result key, configuration name) as the image files are drawn: in the order of the settings."""
     out = []
     for key, entry in plot_settings.items():
-        for name, setting in ({'default': entry} if _is_single_config(entry) else entry).items():
+        for name, setting in _configurations(entry).items():
             if (key, name) not in plans:
                 continue
             if unknown := unknown_settings(setting):
@@ -164,9 +168,10 @@ def compute_all_plot_plans(
     *tables* has per result key a function that makes its long table (``None``: nothing to plot), so that only one table at
     a time is in long form.  Without *output_dir* nothing is saved, and only the active configurations are computed.
 
-    A result whose plans fail, or the availability list failing, is collected in *failures* and the other results
-    go on; without *failures* (a caller with nothing else to write) the collected failures are raised at the end
-    (:class:`~flextool.common_utils.viewer_failures.ViewerFilesFailed`).
+    A failure costs what failed: a plot that cannot be planned, a plan that cannot be saved (its image is drawn all the
+    same), the availability list, the value ranges.  Without the years of the periods, the plots that weight with them are
+    left out.  Each failure is collected in *failures*; without it (a caller with nothing else to write) they are raised at
+    the end (:class:`~flextool.common_utils.viewer_failures.ViewerFilesFailed`).
 
     *unit_ctx* (the run's UnitContext, or one per compared scenario) fills
     the axis labels' unit tokens from the nodes' unit_of_measure (see plot_outputs.unit_labels); None fills them for MWh.
@@ -183,7 +188,7 @@ def compute_all_plot_plans(
     cross-scenario output dirs (which don't live under ``output_parquet/``)
     don't need the shared manifest and skip this step.
     """
-    from flextool.plot_outputs.plan import result_plans, save_result_plans
+    from flextool.plot_outputs.plan import config_plans, save_config_plans
 
     # Flatten new-format entries (entry-name grouping) to flat result_key mapping
     plot_settings = flatten_new_format(plot_settings)
@@ -196,46 +201,76 @@ def compute_all_plot_plans(
             run_warnings.note("W-0406", missing)
 
     collected = failures if failures is not None else ViewerFailures(f"the plot plans in {output_dir}")
-    plan_dir = None if output_dir is None else _empty_plan_dir(Path(output_dir))
-    manifest, scenario = (None, None) if output_dir is None else _axis_manifest(Path(output_dir))
+    plan_dir = manifest = scenario = None
+    if output_dir is not None:
+        plan_dir = Path(output_dir) / "plot_plans"
+        with collected.item(f"the folder of the plot plans, emptied of an earlier run's ({plan_dir})"):
+            _empty_plan_dir(plan_dir)
+        if not plan_dir.is_dir():
+            plan_dir = None                 # reported above: nothing can be saved, the images are drawn all the same
+        manifest, scenario = _axis_manifest(Path(output_dir))
     # The years of the periods, for the 'y' / 'z' rules
-    weights = period_weights(tables[YEARS_TABLE]()) if YEARS_TABLE in tables else None
+    weights, years_read = None, False
+    with collected.item(f"the years of the periods ({YEARS_TABLE}), and the plots that weight with them"):
+        weights = period_weights(tables[YEARS_TABLE]()) if YEARS_TABLE in tables else None
+        years_read = True
 
     available: list[tuple[str, str]] = []
     drawn: dict[tuple[str, str], list[PlotPlan]] = {}
     for key, make_table in tables.items():
-        if not isinstance(plot_settings.get(key), dict):
+        entry = plot_settings.get(key)
+        if not isinstance(entry, dict):
             continue
-        with collected.item(f"the plot plans of '{key}'"):
-            table = make_table()
-            if table is None:
-                continue
-            for name, plans in result_plans(
-                    table, key, plot_settings[key], configs=active_settings if plan_dir is None else None,
-                    break_times=break_times, period_weights=weights, color_path=color_path, unit_ctx=unit_ctx):
+        settings = {name: setting for name, setting in _configurations(entry).items()
+                    if isinstance(setting, dict) and (plan_dir is not None or name in active_settings)}
+        table = None
+        with collected.item(f"the table '{key}' for its plots"):
+            table = make_table() if settings else None
+        if table is None:
+            continue
+        for name, setting in settings.items():
+            what = "plot plan and image files" if name in active_settings else "plot plan"
+            with collected.item(f"the {what} of '{key}', configuration '{name}'"):
+                if not years_read and uses_year_weights(plot_config(setting)):
+                    continue
+                plans = config_plans(table, key, name, setting, break_times=break_times, period_weights=weights,
+                                     color_path=color_path, unit_ctx=unit_ctx)
+                if plans is None:
+                    continue
                 if name in active_settings:
                     drawn[key, name] = [plan for _, plan in plans]
                 if plan_dir is not None:
-                    available += save_result_plans(plans, plan_dir, key, name, manifest, scenario)
+                    available += save_config_plans(plans, plan_dir, key, name, collected, manifest, scenario)
 
     if plan_dir is not None:
         with collected.item("the plot plan list (_availability.json)"):
             _write_availability(plan_dir, available)
     if manifest is not None:
-        manifest.write()
+        with collected.item("the value ranges shared by the scenarios' plots (_axis_bounds.json)"):
+            manifest.write()
 
     if failures is None:
         collected.raise_collected()
     return _plot_files(plot_settings, drawn)
 
 
-def _empty_plan_dir(output_dir: Path) -> Path:
-    """The folder of the plot plans in *output_dir*, without the plans of an earlier run."""
-    plan_dir = output_dir / "plot_plans"
-    if plan_dir.is_dir():
-        shutil.rmtree(plan_dir)
+def _configurations(entry: dict) -> dict:
+    """The plot configurations of a result in the flat plot settings, by name."""
+    return {'default': entry} if _is_single_config(entry) else entry
+
+
+def _empty_plan_dir(plan_dir: Path) -> None:
+    """Make the folder *plan_dir* of the plot plans, without the files of an earlier run.  A file that cannot be removed does
+    not keep the others; the first such error is raised at the end."""
     plan_dir.mkdir(parents=True, exist_ok=True)
-    return plan_dir
+    first = None
+    for path in plan_dir.iterdir():
+        try:
+            path.unlink()
+        except OSError as exc:
+            first = first or exc
+    if first is not None:
+        raise first
 
 
 def _axis_manifest(output_dir: Path) -> tuple[ManifestAccumulator | None, str | None]:

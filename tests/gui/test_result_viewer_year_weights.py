@@ -67,7 +67,7 @@ def test_no_table_means_no_weights(tmp_path):
     assert _viewer(tmp_path)._load_period_weights(["A"]) is None
 
 
-class _Stop(Exception):
+class _Stop(BaseException):
     pass
 
 
@@ -103,3 +103,25 @@ def test_single_scenario_live_plan_is_weighted(project, rule, expected):
     cfg = PlotConfig(plot_name="w", map_dimensions_for_plots=["d_e", rule])
     plan = rv._compute_scenario_live_plan("A", cfg, "w", None, "flow__d")
     assert plan.frame["s0"].to_list() == [expected]
+
+
+@pytest.mark.parametrize("rule", ["y_b", "b_g"])
+def test_unreadable_years_are_an_error_of_the_weighted_plots(project, rule):
+    """Without A's years its weighted sum would be a plain one: the plot shows the error.  Another plot needs no years."""
+    (project / "output_parquet" / "A" / "years_represented__d.parquet").write_bytes(b"no parquet")
+    rv = _viewer(project)
+    shown = []
+    rv._plot_canvas.show_message = shown.append
+    rv._apply_axis_manifest = lambda *a: (_ for _ in ()).throw(_Stop)
+    rv._get_comparison_viewer_scenarios = lambda: ["A", "B"]
+    rv._get_comparison_scenarios = lambda: ["A", "B"]
+    cfg = PlotConfig(plot_name="w", map_dimensions_for_plots=["d_e", rule], comparison_overrides={
+        "map_dimensions_for_plots": ["d_se", "y_gb" if rule == "y_b" else "b_gm"]})
+    variant = type("V", (), {"result_key": "flow__d", "sub_config": "default", "full_name": "w"})()
+    if rule == "y_b":
+        rv._display_comparison_from_single(None, variant, cfg)
+        assert len(shown) == 1 and shown[0].startswith("Plot error")
+    else:
+        with pytest.raises(_Stop):
+            rv._display_comparison_from_single(None, variant, cfg)
+        assert not shown

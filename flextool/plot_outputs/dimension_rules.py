@@ -221,6 +221,12 @@ def period_weights(table: LongTable | None) -> pl.DataFrame | None:
                               pl.col(VALUE).alias("weight")).unique(["period", "scenario"], keep="first", maintain_order=True)
 
 
+def uses_year_weights(cfg: PlotConfig) -> bool:
+    """Whether a rule of *cfg* weights the periods with their years ('y', 'z')."""
+    dims = cfg.map_dimensions_for_plots
+    return bool(dims) and len(dims) >= 2 and any(c in "yz" for c in dims[1] or "")
+
+
 def _summed(table: LongTable, rule: dict[str, str], weights: pl.DataFrame | None) -> tuple[pl.DataFrame, list[str]]:
     """The table's cells after the 'm', 'y' and 'z' rules, and the summed levels a title names: every one but an 'm'
     row level with one member, whose sum changes nothing (a 'y' / 'z' level is weighted, so it is named)."""

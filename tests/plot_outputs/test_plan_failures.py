@@ -1,0 +1,131 @@
+"""One failure around the plot plans costs what failed and no more: the other plans are saved, the images are drawn, and each
+failure is reported under its name.
+
+The results: ``a_d_e`` and ``b_d_e`` have one entity over two periods, values 10 and 20; the years are 2 and 3, so the
+weighted sum ('y') of a is 10 * 2 + 20 * 3 = 80 (unweighted it would be 30).
+"""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+
+from flextool.common_utils.viewer_failures import ViewerFailures
+from flextool.plot_outputs import orchestrator
+from flextool.plot_outputs.orchestrator import YEARS_TABLE, compute_all_plot_plans, write_plot_files
+from flextool.process_outputs._plot_frames import plot_tables
+
+PERIODS = pd.Index(["p1", "p2"], name="period")
+BARS = {"map_dimensions_for_plots": ["d_e", "b_g"]}
+WEIGHTED = {"map_dimensions_for_plots": ["d_e", "y_b"]}
+BROKEN = {"map_dimensions_for_plots": ["d_e", "b_gg"]}          # a rule too many: ValueError
+
+
+def _tables() -> dict:
+    table = pd.DataFrame({"x": [10.0, 20.0]}, index=PERIODS).rename_axis(columns="unit")
+    years = pd.DataFrame({"years_represented": [2.0, 3.0]}, index=PERIODS).rename_axis(columns="param")
+    return plot_tables({"a_d_e": table, "b_d_e": table, YEARS_TABLE: years})
+
+
+def _settings(**configs) -> dict:
+    """Both tables with the plot configurations *configs*, each plot named ``<table>_<configuration>``."""
+    return {key: {name: {"plot_name": f"{key[0]}_{name}", **rules} for name, rules in configs.items()}
+            for key in ("a_d_e", "b_d_e")}
+
+
+def _run(tmp_path, tables: dict, settings: dict, active=("default",), old=("old.png",)) -> tuple[list[str], list[str], list]:
+    """``(images in the folder afterwards, what failed, the plots)`` with the images *old* of an earlier run in the folder."""
+    images = tmp_path / "png"
+    images.mkdir(exist_ok=True)
+    for name in old:
+        (images / name).write_bytes(b"old")
+    failures = ViewerFailures("test")
+    plots = compute_all_plot_plans(tables, settings, tmp_path / "output_parquet" / "S", active, failures=failures)
+    write_plot_files(plots, str(images), failures=failures)
+    return sorted(p.name for p in images.iterdir()), [what for what, _ in failures.failures], plots
+
+
+def _raise(*_args, **_kwargs):
+    raise PermissionError("locked")
+
+
+def _available(tmp_path) -> list:
+    import json
+
+    return json.loads((tmp_path / "output_parquet" / "S" / "plot_plans" / "_availability.json").read_text("utf-8"))["available"]
+
+
+def test_a_locked_plan_of_the_earlier_run(tmp_path, monkeypatch):
+    """The file that cannot be removed is reported; the others are, the new plans are saved and the images drawn."""
+    from pathlib import Path
+
+    plans = tmp_path / "output_parquet" / "S" / "plot_plans"
+    plans.mkdir(parents=True)
+    for name in ("gone_plan.json", "locked_plan.json", "tail_plan.json"):
+        (plans / name).write_text("{}", encoding="utf-8")
+    unlink = Path.unlink
+    monkeypatch.setattr(Path, "unlink", lambda self, *a, **k: _raise() if self.name == "locked_plan.json" else unlink(self, *a, **k))
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+    assert images == ["a_default.png", "b_default.png"]
+    assert len(failed) == 1 and "earlier run" in failed[0]
+    assert _available(tmp_path) == [["a_d_e", "default"], ["b_d_e", "default"]]
+    assert sorted(p.name for p in plans.glob("*.json")) == [
+        "_availability.json", "a_d_e__default_plan.json", "b_d_e__default_plan.json", "locked_plan.json"]
+
+
+def test_a_plan_folder_that_cannot_be_made(tmp_path):
+    folder = tmp_path / "output_parquet" / "S"
+    folder.mkdir(parents=True)
+    (folder / "plot_plans").write_text("a file", encoding="utf-8")
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+    assert images == ["a_default.png", "b_default.png"] and len(failed) == 1
+
+
+def test_the_value_ranges_that_cannot_be_written(tmp_path, monkeypatch):
+    monkeypatch.setattr(orchestrator.ManifestAccumulator, "write", _raise)
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+    assert images == ["a_default.png", "b_default.png"]
+    assert len(failed) == 1 and "_axis_bounds.json" in failed[0]
+
+
+def test_unreadable_years_leave_out_the_weighted_plots_only(tmp_path):
+    """No weighted plot as a plain sum: it is neither drawn nor saved; the plots without years are."""
+    settings = _settings(default=BARS, total=WEIGHTED)
+    images, failed, plots = _run(tmp_path, _tables(), settings, ("default", "total"))
+    assert images == ["a_default.png", "a_total.png", "b_default.png", "b_total.png"] and not failed
+    assert plots[1].plans[0].frame["s0"].to_list() == [80.0]
+    images, failed, _ = _run(tmp_path, {**_tables(), YEARS_TABLE: _raise}, settings, ("default", "total"))
+    assert images == ["a_default.png", "b_default.png"]
+    assert len(failed) == 1 and YEARS_TABLE in failed[0]
+    assert _available(tmp_path) == [["a_d_e", "default"], ["b_d_e", "default"]]
+
+
+@pytest.mark.parametrize("active", [("default",), ("broken", "default")])
+def test_a_broken_configuration_costs_its_own_plot_only(tmp_path, active):
+    """It stands before the active one: that one is drawn and saved all the same."""
+    images, failed, _ = _run(tmp_path, _tables(), _settings(broken=BROKEN, default=BARS), active)
+    assert images == ["a_default.png", "b_default.png"]
+    assert len(failed) == 2 and all("'broken'" in what for what in failed)
+    assert ("image" in failed[0]) == ("broken" in active)
+    assert _available(tmp_path) == [["a_d_e", "default"], ["b_d_e", "default"]]
+
+
+def test_a_plan_that_cannot_be_saved_is_drawn(tmp_path, monkeypatch):
+    """a's plan file is locked: a is not offered to the viewer, but has its image; b has both."""
+    from flextool.plot_outputs.plan import _compute
+
+    save = _compute.save_plot_plan
+    monkeypatch.setattr(_compute, "save_plot_plan", lambda plan, out, key, name: _raise() if key == "a_d_e" else save(
+        plan, out, key, name))
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BARS))
+    assert images == ["a_default.png", "b_default.png"]
+    assert len(failed) == 1 and "'a_d_e'" in failed[0] and "image" not in failed[0]
+    assert _available(tmp_path) == [["b_d_e", "default"]]
+
+
+def test_the_earlier_images_stay_when_nothing_could_be_planned(tmp_path, caplog):
+    """Both plots fail: the images of the earlier run stay, and the log says what they are.  Without a failure, a run with
+    nothing to plot has no images."""
+    images, failed, _ = _run(tmp_path, _tables(), _settings(default=BROKEN))
+    assert images == ["old.png"] and len(failed) == 2 and "earlier run" in caplog.text
+    images, failed, _ = _run(tmp_path, _tables(), {})
+    assert images == [] and not failed
