@@ -151,7 +151,7 @@ def derive_comparison_config(single_cfg: Any) -> Any:
         row_rules, col_rules = rules.split("_", 1)
 
         # If the single rules already name 'scenario' in the col part (e.g.
-        # ``[d_s, s_b]`` for a costs-by-scenario chart that's the same shape
+        # ``[p_s, s_b]`` for a costs-by-scenario chart that's the same shape
         # in both modes), don't auto-prepend another ``s`` — the existing rule
         # for scenario stands.  ``scenario_rule`` is required to mark the
         # config as comparison-renderable, but its value is unused on this

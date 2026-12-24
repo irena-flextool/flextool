@@ -732,12 +732,7 @@ class TestColorTemplateForwardedToBuildFigures:
         assert isinstance(last["color_template"], dict)
 
     def test_bar_chart_forwards_kwargs(self, monkeypatch):
-        """build_bar_figures receives color_template + category kwargs.
-
-        Uses a stacked bar config so the shared color map codepath
-        triggers (bar build uses shared colors only when stack_levels or
-        grouped_bar_levels are present).
-        """
+        """Stacked bars take the category: only stack parts and bars side by side have legend colours."""
         calls = self._spy(monkeypatch)
         # 2-level column index so we have a stack dimension
         rng = np.random.default_rng(42)

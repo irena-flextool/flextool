@@ -416,7 +416,7 @@ class TestCostCategoryIntegration:
     falls back to the palette for unknown labels.
 
     This locks in the wiring between :class:`PlotConfig`,
-    :func:`_compute_bar_plan`, and the real shipped YAML.  It's the
+    :func:`~flextool.plot_outputs.plan.compute_live_plan`, and the real shipped YAML.  It's the
     canonical regression test for the cost color template.
     """
 

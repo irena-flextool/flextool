@@ -37,10 +37,6 @@ def _normalize_axis_bounds(raw) -> list | str | None:
     return result
 
 
-# Backward-compatible aliases
-_normalize_axis_scale = _normalize_axis_bounds
-
-
 def _subplot_axis_bounds(axis_bounds: list | None, idx: int) -> tuple | None:
     """Return the (min, max) bounds for subplot idx, or None for auto."""
     if not axis_bounds:
@@ -48,10 +44,6 @@ def _subplot_axis_bounds(axis_bounds: list | None, idx: int) -> tuple | None:
     if len(axis_bounds) == 1:
         return axis_bounds[0]
     return axis_bounds[idx] if idx < len(axis_bounds) else None
-
-
-# Backward-compatible alias
-_subplot_axis_scale = _subplot_axis_bounds
 
 
 # Gap (inches) between the tick-label region and the y-axis label's right
