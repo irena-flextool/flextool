@@ -2580,7 +2580,7 @@ plots:
     entity_annuity_d_p:
       debug:
         variant: p
-        map_dimensions_for_plots: [d_e, b_e]
+        map_dimensions_for_plots: [sd_e, ab_e]
         max_items_per_plot: 40
         xlabel: 'CUR/{R}/a'
         scenario_rule: g

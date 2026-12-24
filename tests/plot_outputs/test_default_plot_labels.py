@@ -119,3 +119,23 @@ def test_the_value_axis_of_bars_has_a_label() -> None:
            if not set("ti") & set(cfg["map_dimensions_for_plots"][1]) and table != "discountFactors_d_p"
            and not cfg.get("ylabel" if cfg.get("bar_orientation") == "vertical" else "xlabel")]
     assert not bad, "\n".join(bad)
+
+
+def test_the_configs_name_every_level_of_their_table() -> None:
+    """``map_dimensions_for_plots`` has one letter and one rule per row and column level of the table catalogue (a
+    comparison's has the scenario before the column levels; a table without column levels has one column)."""
+    from flextool.process_outputs._output_meta import OUTPUT_DIMS
+
+    bad = []
+    for where, table, cfg in _configs():
+        dims = OUTPUT_DIMS.get(table)
+        if dims is None:
+            continue
+        letters, rules = cfg["map_dimensions_for_plots"]
+        rows, columns = letters.split("_")
+        scenario = letters != dict((w, c) for w, _t, c in _configs())[where.removesuffix(" (comparison)")][
+            "map_dimensions_for_plots"][0]
+        if (len(rows), len(columns) - scenario) != (len(dims.rows), max(len(dims.columns), 1)) or len(
+                rules.replace("_", "")) != len(rows) + len(columns):
+            bad.append(f"{where}: {letters} {rules}, the table has {dims}")
+    assert not bad, "\n".join(bad)
