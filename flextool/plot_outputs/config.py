@@ -12,6 +12,7 @@ DIMENSION_RULES: dict[str, str] = {
     'u': 'subplot (separate plot panel)',
     'l': 'line series',
     'f': 'file (separate file per member)',
+    'x': 'no role: a row level labels the bars, the values of a column level are added up',
     'm': 'merge (sum and collapse)',
     'a': 'average and collapse',
     'y': 'weight by years_represented, then sum and collapse (period row only)',

@@ -273,3 +273,26 @@ def test_bars_side_by_side_under_outer_labels(orientation) -> None:
     assert all((at - tick) * side > 0 for at, tick in zip(at_b, sorted(ticks)[:2] if horizontal else sorted(ticks)[2:],
                                                          strict=True))
     assert sorted(t.get_text() for t in ax.texts) == ["1", "2", "3", "4", "5", "6"]
+
+
+# ---------------------------------------------------------------------------
+#  Levels that bars draw nothing for
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("rules", ["b_le", "b_gs"])
+def test_a_level_that_bars_do_not_show_is_no_silent_sum(rules, caplog) -> None:
+    """Scenarios A = 1 and B = 3 as lines, or stack parts beside bars side by side: no bar of 4, no plot, and a warning."""
+    df = _table({("A", "u"): [1, 1], ("B", "u"): [3, 3], ("A", "v"): [1, 1], ("B", "v"): [3, 3]}, ["scenario", "unit"])
+    with caplog.at_level("WARNING", logger="flextool.plot_outputs"):
+        assert _plan(df, "d_se", rules) is None
+    assert ("scenario" if rules == "b_le" else "unit") in caplog.text
+
+
+def test_a_level_with_one_label_needs_no_role() -> None:
+    df = _table({("A", "u"): [1, 2]}, ["scenario", "unit"])
+    assert _plan(df, "d_se", "b_le").frame.rows() == [("p2", 1.0), ("p10", 2.0)]
+
+
+def test_x_adds_up_on_purpose() -> None:
+    df = _table({("A", "u"): [1, 2], ("B", "u"): [3, 4]}, ["kind", "unit"])
+    assert _plan(df, "d_pe", "b_xe").frame.rows() == [("p2", 4.0), ("p10", 6.0)]

@@ -115,8 +115,8 @@ def apply_dimension_rules(
     table: LongTable, cfg: PlotConfig, period_weights: pl.DataFrame | None = None,
     breaks: Collection[tuple[str, str]] = (), template: Mapping | None = None,
 ) -> RuledTable | None:
-    """*table* after the rules of the plot *cfg*, or ``None`` when the configuration does not fit it or no row is
-    left.
+    """*table* after the rules of the plot *cfg*, or ``None`` when the configuration does not fit it (with a
+    warning) or no row is left.
 
     *period_weights*: the years each period represents (``period``, ``scenario``, ``weight``) for 'y' and 'z'; without
     them every period is one year.  *breaks*: the ``(period, step)`` pairs at which a new time block starts, where the
@@ -135,6 +135,10 @@ def apply_dimension_rules(
     kinds = {level: ordering.level_kind(level, letter) for level, letter in zip(levels, letters, strict=True)}
 
     bars = not is_time_chart(cfg)
+    if bars and (hidden := _hidden_levels(table, rule)):
+        logger.warning("Plot config '%s': a bar chart draws nothing for the rule of %s, so its values would be added up: "
+                       "not plotted ('m' sums a level)", cfg.plot_name, ", ".join(f"'{h}' ('{rule[h]}')" for h in hidden))
+        return None
     frame, summed = _summed(table, rule, period_weights)
     averaged = [level for level in levels if rule[level] == _MEAN_RULE]
     if averaged:
@@ -177,6 +181,13 @@ def apply_dimension_rules(
         place = {label: i for i, label in enumerate(ordering.ordered_keys(rows.rows(), on_axis, orders, scenario_first=False))}
         ruled = ruled.with_rows(np.argsort([place[label] for label in rows.iter_rows()]))
     return ruled.taking(np.flatnonzero(shown.any(axis=0)).tolist())
+
+
+def _hidden_levels(table: LongTable, rule: dict[str, str]) -> list[str]:
+    """The levels of *table* with several labels that a bar chart with the rules *rule* does not tell apart: lines, and stack
+    parts beside bars side by side.  ('x' says that the values of a level are added up.)"""
+    hidden = "ls" if "g" in rule.values() else "l"
+    return [level for level in table.labels.levels if rule[level] in hidden and len(table.labels.values_of(level)) > 1]
 
 
 # ---------------------------------------------------------------------------
