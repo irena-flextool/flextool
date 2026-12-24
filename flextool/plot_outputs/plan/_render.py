@@ -5,11 +5,13 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
+import polars as pl
+
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
 from flextool.plot_outputs.format_helpers import DrawnTable
 from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plan._selectors import _select_bar_rows, _select_columns
-from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure
+from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure, item_label
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -29,6 +31,12 @@ def subplot_data(plan: PlotPlan, spec_indices: list[int], window: slice = slice(
         values = plan.frame[window].select([f's{i}' for i in sub.series]).to_numpy()
         out.append(SubplotData(sub.title, [tuple(plan.series[i]) for i in sub.series], values))
     return out
+
+
+def positive_items(plan: PlotPlan) -> set[str]:
+    """The labels of the items of the stack chart *plan* that have a positive value at some step of some subplot."""
+    largest = plan.frame.select(pl.col(pl.Float64).max()).row(0)
+    return {item_label(item) for item, value in zip(plan.series, largest, strict=True) if value is not None and value > 0}
 
 
 def subplot_tables(plan: PlotPlan, spec_indices: list[int], window: slice = slice(None)) -> list[DrawnTable]:
@@ -134,7 +142,8 @@ def build_figure_from_plan(
         window = slice(None) if plot_rows is None else slice(*plot_rows)
         if plot_rows is not None and plan.subplot_y_ranges:
             axis_bounds = [plan.subplot_y_ranges[i] for i in batch_indices]
-        build, more = ((_build_stack_figure, {'bars': plan.time_bars, 'category': plan.color_category})
+        build, more = ((_build_stack_figure, {'bars': plan.time_bars, 'category': plan.color_category,
+                                                'positive_items': positive_items(plan)})
                        if plan.chart_type == 'stack' else (_build_lines_figure, {}))
         periods = plan.period_labels
         return build(

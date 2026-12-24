@@ -1,6 +1,8 @@
 """Legend sizing, positioning, and label formatting utilities."""
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 import matplotlib.pyplot as plt
 import pandas as pd
 
@@ -82,6 +84,19 @@ def _should_show_legend(
         if col == n_cols - 1 or idx == n_subs - 1:
             return True
     return False
+
+
+def stack_legend_order(outward: Iterable[tuple[str, bool]]) -> list[tuple[str, bool]]:
+    """The legend entries ``(label, negative)`` of a stack in the order they appear on it: the positive items from the top
+    down, then the negative ones from zero down.
+
+    *outward*: ``(label, negative)`` of the parts of the stack in drawing order, the one nearest zero first on either side.
+    An item with a part on both sides has one entry, on the positive side."""
+    parts = list(outward)
+    entries: dict[str, bool] = {}
+    for label, negative in [*reversed([p for p in parts if not p[1]]), *(p for p in parts if p[1])]:
+        entries.setdefault(label, negative)
+    return list(entries.items())
 
 
 def build_shared_color_map(

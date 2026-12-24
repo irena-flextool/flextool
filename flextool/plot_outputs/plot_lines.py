@@ -2,7 +2,7 @@
 
 A figure is drawn from its subplots as plain data (:class:`SubplotData`): the items (lines or stack parts) of each and a
 matrix of their values, one row per step.  The plans (``plan/_time_plan.py``) say what the subplots are."""
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import NamedTuple
 
 import matplotlib.pyplot as plt
@@ -18,7 +18,12 @@ from flextool.plot_outputs.axis_helpers import (
 )
 from flextool.plot_outputs.color_template import composite_display_label, is_composite_category
 from flextool.plot_outputs.format_helpers import _get_value_formatter
-from flextool.plot_outputs.legend_helpers import _format_legend_labels, _should_show_legend, estimate_legend_width
+from flextool.plot_outputs.legend_helpers import (
+    _format_legend_labels,
+    _should_show_legend,
+    estimate_legend_width,
+    stack_legend_order,
+)
 from flextool.plot_outputs.long_table import distinct
 from flextool.plot_outputs.subplot_helpers import LineLayoutParams, _calculate_grid_layout
 
@@ -355,14 +360,18 @@ def _build_stack_figure(
     period_labels: list[str] | None = None,
     bars: bool = False,
     category: str | None = None,
+    positive_items: Collection[str] = (),
 ) -> Figure:
     """Build a stacked-area Figure and return it (without saving or closing).
 
     With *bars*, each row is a stacked bar instead (see :func:`draw_stacked_area`).  The time axis spans the
     rows of *time_index*.  The legend of a composite color *category* (``nodegroup_flows``) shows readable
-    names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).
+    names (:func:`~flextool.plot_outputs.color_template.composite_display_label`).  *positive_items*: the labels of the
+    items that a shared legend lists on the positive side (those with a positive value somewhere in the plot).
     """
-    composite = is_composite_category(category)
+    def text(label: str, negative: bool) -> str:
+        return composite_display_label(label, negative=negative) if is_composite_category(category) else label
+
     fig, axes, n_rows, n_cols = _figure_axes(subplots, layout, subplots_per_row, legend_position, xlabel, ylabel)
 
     for idx, (ax, sub) in enumerate(zip(axes, subplots, strict=True)):
@@ -381,24 +390,20 @@ def _build_stack_figure(
             ax.set_title(sub.title, pad=2)
         if _should_show_legend(legend_position, idx, n_cols, len(subplots)):
             by_name = {part.name: part for part in parts}
-            entries = [(handle, by_name[name]) for handle, name in zip(*ax.get_legend_handles_labels(), strict=True)]
-            # The legend lists the items as they appear on the stack: the positive ones from the top down, then the
-            # negative ones from zero down.  An item with both signs has one entry, on the positive side.
-            seen = {}
-            for handle, part in [*reversed([e for e in entries if not e[1].negative]),
-                                 *(e for e in entries if e[1].negative)]:
-                seen.setdefault(part.label, (handle, composite_display_label(part.label, negative=part.negative)
-                                             if composite else part.label))
-            if seen:
-                _draw_legend(ax, [handle for handle, _ in seen.values()], [text for _, text in seen.values()], layout)
+            handles = {}
+            for handle, name in zip(*ax.get_legend_handles_labels(), strict=True):
+                handles[by_name[name].label, by_name[name].negative] = handle
+            entries = stack_legend_order(handles)
+            if entries:
+                _draw_legend(ax, [handles[entry] for entry in entries], [text(*entry) for entry in entries], layout)
         _finish_axes(ax, idx, n_rows, n_cols, layout, xlabel, ylabel, axis_bounds, axis_tick_format,
                      always_include_zero_in_axis, time_index, period_labels)
 
-    # One legend per file, at the top-right subplot, in the order of the colour map: the positive stack is drawn with its
-    # first item at the top.
+    # One legend per file, at the top-right subplot, in the order of a stack of all items.
     if legend_position == 'shared' and shared_color_map:
         from matplotlib.patches import Patch
-        _draw_legend(axes[min(n_cols, len(axes)) - 1], [Patch(facecolor=c) for c in shared_color_map.values()],
-                     [composite_display_label(k) if composite else k for k in shared_color_map], layout)
+        entries = stack_legend_order((label, label not in positive_items) for label in reversed(shared_color_map))
+        _draw_legend(axes[min(n_cols, len(axes)) - 1], [Patch(facecolor=shared_color_map[label]) for label, _ in entries],
+                     [text(*entry) for entry in entries], layout)
     _figure_title(fig, plot_name)
     return fig

@@ -168,3 +168,30 @@ def test_the_axis_fits_the_sums_that_are_drawn() -> None:
     plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_se", "tt_gl"]), "x")
     assert plan.frame["s0"].to_list() == [3, 10]
     assert plan.subplot_y_ranges == [pytest.approx((-0.5, 10.5))]
+
+
+#: Four items over two steps, in legend order p1, n1, n2, p2; m is added with both signs.
+_ITEMS = {"p1": [3.0, 3], "n1": [-1.0, -1], "n2": [-2.0, -2], "p2": [4.0, 4], "m": [1.0, -1]}
+
+
+@pytest.mark.parametrize("legend", ["all", "shared"])
+def test_a_shared_legend_reads_the_stack_like_that_of_a_subplot(legend) -> None:
+    """Listed p1, n1, n2, p2, m: above zero m is nearest zero, then p2, p1 on top; below zero m, n2, then n1 at the bottom.
+    From the top: p1, p2, m; from zero down (m has its entry): n2, n1."""
+    index = pd.MultiIndex.from_tuples([("p", "t1"), ("p", "t2")], names=["period", "time"])
+    df = pd.DataFrame(_ITEMS, index=index).rename_axis(columns="parameter")        # a category: in table order
+    plan = compute_live_plan(df, PlotConfig(map_dimensions_for_plots=["dt_p", "tt_s"], legend=legend), "x")
+    plan.shared_color_map = dict.fromkeys(_ITEMS, (0.0, 0.0, 1.0))
+    texts = [t.get_text() for t in build_figure_from_plan(plan).axes[0].get_legend().get_texts()]
+    assert texts == ["p1", "p2", "m", "n2", "n1"]
+
+
+def test_a_shared_legend_takes_the_side_of_an_item_from_the_whole_plot() -> None:
+    """x is negative in node n1 and positive at the last step of n2: on the positive side, also in the file of n1 and
+    when the window ends before that step.  y is negative everywhere."""
+    index = pd.MultiIndex.from_tuples([("p", "t1"), ("p", "t2")], names=["period", "time"])
+    df = pd.DataFrame({("n1", "y"): [-1.0, -1], ("n1", "x"): [-1.0, -1], ("n2", "x"): [0.0, 2]}, index=index)
+    df.columns.names = ["node", "parameter"]
+    cfg = PlotConfig(map_dimensions_for_plots=["dt_ep", "tt_us"], legend="shared", max_subplots_per_file=1)
+    fig = build_figure_from_plan(compute_live_plan(df, cfg, "x"), 0, (0, 1))
+    assert [t.get_text() for t in fig.axes[0].get_legend().get_texts()] == ["x", "y"]
