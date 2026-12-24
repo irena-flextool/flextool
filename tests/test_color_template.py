@@ -527,10 +527,9 @@ class TestCostCategoryIntegration:
         assert plan.shared_color_map is not None
 
         tab10 = plt.colormaps["tab10"].colors
-        # Both labels fall back to the palette (alphabetical: co2 then
-        # commodity_cost after sort inside _compute_bar_plan).
-        assert plan.shared_color_map["co2"] == tab10[0]
-        assert plan.shared_color_map["commodity_cost"] == tab10[1]
+        # Both labels take the palette in the order of the result table (FlexTool's own categories are not sorted).
+        assert plan.shared_color_map["commodity_cost"] == tab10[0]
+        assert plan.shared_color_map["co2"] == tab10[1]
 
 
 # ---------------------------------------------------------------------------

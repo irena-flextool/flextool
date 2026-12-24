@@ -9,6 +9,7 @@ import polars as pl
 
 from flextool.plot_outputs.fit_area import _file_xlabel, _file_ylabel, fit_to_area
 from flextool.plot_outputs.format_helpers import DrawnTable
+from flextool.plot_outputs.ordering import ordered_keys
 from flextool.plot_outputs.plan._model import PlotPlan
 from flextool.plot_outputs.plot_bars import BarSubplot, _build_bar_figure
 from flextool.plot_outputs.plot_lines import SubplotData, _build_lines_figure, _build_stack_figure, item_label
@@ -38,16 +39,25 @@ def positive_items(plan: PlotPlan) -> set[str]:
     return {item_label(item) for item, value in zip(plan.series, largest, strict=True) if value is not None and value > 0}
 
 
+def bar_items_in_order(plan: PlotPlan) -> list[tuple[str, ...]]:
+    """The items (stack parts or bars side by side) of all subplots of the bar chart *plan* in the order of the ordering
+    rule."""
+    n_outer = len(plan.expand_axis_level_names)
+    return ordered_keys((tuple(labels[n_outer:]) for labels in plan.series), plan.item_level_names[n_outer:],
+                        {level: order.labels for level, order in plan.level_orders.items()})
+
+
 def bar_subplots(plan: PlotPlan, spec_indices: list[int]) -> list[BarSubplot]:
     """The subplots at the positions *spec_indices* of the bar chart *plan*."""
     n_outer = len(plan.expand_axis_level_names)
+    items = bar_items_in_order(plan)
     labels = plan.row_labels()
     out = []
     for idx in spec_indices:
         sub = plan.subplots[idx]
         out.append(BarSubplot.of(
             sub.title, labels[sub.rows].rows(),
-            [(tuple(plan.series[i][:n_outer]), tuple(plan.series[i][n_outer:])) for i in sub.series],
+            [(tuple(plan.series[i][:n_outer]), tuple(plan.series[i][n_outer:])) for i in sub.series], items,
             plan.frame[sub.rows].select([f's{i}' for i in sub.series]).to_numpy(), sub.color_label))
     return out
 

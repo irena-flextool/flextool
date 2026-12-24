@@ -158,11 +158,10 @@ def apply_dimension_rules(
         rows, values, has_value = rows.filter(pl.Series(used)), values[used], has_value[used]
     if not len(rows):
         return None
-    if bars:
-        orders = _orders_as_before(table, rule, dict(zip(levels, letters, strict=True)), on_axis, on_series)
-    else:
-        orders = {level: ordering.ordered_labels(_table_labels(table, level, kinds[level]), kinds[level],
-                                                 ordering.settings_labels(template, level)) for level in on_series}
+    # The steps of a time chart are in time order already.
+    orders = {level: ordering.ordered_labels(_table_labels(table, level, kinds[level]), kinds[level],
+                                             ordering.settings_labels(template, level))
+              for level in ([*on_axis, *on_series] if bars else on_series)}
     ruled = RuledTable(rows, tuple(on_series), "".join(rule[level] for level in on_series), orders,
                        {level: kinds[level] for level in orders}, tuple(series), values, tuple(summed),
                        tuple(averaged))
@@ -170,27 +169,6 @@ def apply_dimension_rules(
         place = {label: i for i, label in enumerate(ordering.ordered_keys(rows.rows(), on_axis, orders, scenario_first=False))}
         ruled = ruled.with_rows(np.argsort([place[label] for label in rows.iter_rows()]))
     return ruled.taking(np.flatnonzero(has_value.any(axis=0)).tolist())
-
-
-def _orders_as_before(table: LongTable, rule: dict[str, str], letter: dict[str, str], on_axis: list[str],
-                      on_series: list[str]) -> dict[str, list[str]]:
-    """The labels of each level of a bar chart, sorted by text where the pandas sums and reshapes sorted them."""
-    unstacked = [level for level in on_series if level in table.row_levels]
-    collapsed = {side: any(rule[level] in "myza" for level in side) and any(rule[level] not in "myza" for level in side)
-                 for side in (table.row_levels, table.column_levels)}
-    by_entity = [level for level in table.column_levels if letter[level] in "eg"]
-    columns = table.labels.columns.sort(by_entity, maintain_order=True) if by_entity else table.labels.columns
-    out = {}
-    for level in [*on_axis, *on_series]:
-        labels = (columns.get_column(level).unique(maintain_order=True).to_list() if level in table.column_levels
-                  else table.labels.values_of(level))
-        side = table.row_levels if level in table.row_levels else table.column_levels
-        if rule[level] == "u":
-            labels = sorted(labels, key=str.lower)
-        elif collapsed[side] or (unstacked and (level in on_axis or level in unstacked)):
-            labels = sorted(labels)
-        out[level] = labels
-    return out
 
 
 # ---------------------------------------------------------------------------

@@ -13,8 +13,6 @@ the level (its letter in ``map_dimensions_for_plots``, :func:`level_kind`):
 Where a time-like level comes in several orders (the steps of compared scenarios, of the periods or of the rolls), the
 orders are merged (:func:`merged_rows`): a common step has one place, a step that only some have stands at its place among
 them.
-
-(The bars still order their labels in ``orchestrator`` and ``subplot_helpers._sort_subs``.)
 """
 from __future__ import annotations
 

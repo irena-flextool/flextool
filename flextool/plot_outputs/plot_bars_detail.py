@@ -129,7 +129,8 @@ def _plot_grouped_bars(
     drawn = (values != 0) & ~np.isnan(values)
     _set_value_lim(ax, horizontal, value_axis_lim or _autoscale_value_range(values[drawn]))
     for i in range(n_items):
-        if not drawn[:, i].any():
+        if not drawn[:, i].any():           # an invisible bar for the legend
+            _draw_bars(ax, horizontal, 0, 0, 0.01, 0, label=labels[i], color=colors[i])
             continue
         # From the top down in a horizontal chart, from left to right in a vertical one
         offset = (total / 2 - thickness / 2 - i * (thickness + BAR_GAP) if horizontal else
@@ -137,9 +138,6 @@ def _plot_grouped_bars(
         container = _draw_bars(ax, horizontal, (centres + offset)[drawn[:, i]], values[drawn[:, i], i], thickness,
                                label=labels[i], color=colors[i])
         _label_values(ax, container, value_fmt)
-    for i in range(n_items):
-        if not drawn[:, i].any():           # an invisible bar for the legend
-            _draw_bars(ax, horizontal, 0, 0, 0.01, 0, label=labels[i], color=colors[i])
 
 
 def _plot_stacked_bars(

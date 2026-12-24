@@ -16,6 +16,7 @@ from flextool.plot_outputs.legend_helpers import bar_legend_color_map
 from flextool.plot_outputs.plan._bar_plan import simple_bar_colors
 from flextool.plot_outputs.plan._members import member_plans
 from flextool.plot_outputs.plan._model import PlotPlan, logger, save_plot_plan
+from flextool.plot_outputs.plan._render import bar_items_in_order
 from flextool.plot_outputs.plan._time_plan import items_in_order, legend_colors
 
 if TYPE_CHECKING:
@@ -237,7 +238,7 @@ def rebuild_plan_color_map(
     else:
         n_outer = len(plan.expand_axis_level_names)
         plan.shared_color_map = bar_legend_color_map(
-            [tuple(labels[n_outer:]) for labels in plan.series], plan.item_level_names[n_outer:],
+            bar_items_in_order(plan), plan.item_level_names[n_outer:],
             {level: order.labels for level, order in plan.level_orders.items()}, plan.legend_position,
             color_template=template, category=plan.color_category, entity_class=plan.color_entity_class)
     return plan.shared_color_map

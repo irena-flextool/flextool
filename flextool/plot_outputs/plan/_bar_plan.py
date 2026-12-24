@@ -111,7 +111,7 @@ def _multiclass_color_map(
 
 
 def simple_bar_colors(labels: list[str], entity_class: str, template: dict) -> dict[str, tuple]:
-    """The colour of each of *labels* on the colour level of a simple (non-stacked, non-grouped) bar chart, those that the
+    """The colour of each of *labels* (in the order of the ordering rule) on the colour level of a simple (non-stacked, non-grouped) bar chart, those that the
     plot settings list first.
 
     *entity_class* may name a mixed level: a ``process`` is a unit or a connection, so each label is looked up as the one,
@@ -120,7 +120,7 @@ def simple_bar_colors(labels: list[str], entity_class: str, template: dict) -> d
     if len(classes) > 1:
         return _multiclass_color_map(labels, template, classes)
     hints = {'category': None, 'entity_class': classes[0]}
-    return build_shared_color_map(order_labels_by_template(sorted(labels), template, **hints), color_template=template,
+    return build_shared_color_map(order_labels_by_template(labels, template, **hints), color_template=template,
                                   **hints)
 
 
@@ -195,7 +195,7 @@ def _bar_plan(ruled: RuledTable, title: str, cfg: PlotConfig, axis_bounds, templ
                                             max_items, len(groups), 1 if stacked else len({drawn[i][2] for i in own})):
             series = [i for i in own if drawn[i][1] in outer]
             subplots.append(Subplot(name, list(sub), series, part, color_label))
-            drawings.append(BarSubplot.of(name, [row_labels[r] for r in part], [drawn[i][1:] for i in series],
+            drawings.append(BarSubplot.of(name, [row_labels[r] for r in part], [drawn[i][1:] for i in series], items,
                                           values[np.ix_(part, series)], color_label))
             held_columns.append([c for i in series for c in columns[drawn[i]]])
 

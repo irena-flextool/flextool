@@ -220,7 +220,7 @@ def bar_legend_color_map(
         return None
     items = ordered_keys(items, item_levels, orders)
     if SCENARIO_LEVEL not in item_levels or len(item_levels) == 1:
-        return item_color_map(sorted(_format_legend_labels(items)), item_levels, category, entity_class, color_template)
+        return item_color_map(_format_legend_labels(items), item_levels, category, entity_class, color_template)
     k = item_levels.index(SCENARIO_LEVEL)
 
     def rest(item: tuple) -> tuple:

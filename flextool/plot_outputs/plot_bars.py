@@ -92,9 +92,11 @@ class BarSubplot(NamedTuple):
 
     @classmethod
     def of(cls, title: str | None, bars: list[tuple[str, ...]], series: Sequence[tuple[tuple[str, ...], tuple[str, ...]]],
-           values: np.ndarray, color_label: str | None = None) -> BarSubplot:
-        """The subplot of the columns of *values* (one row per bar), each a ``(group, item)`` of *series*."""
-        groups, items = distinct(group for group, _ in series), distinct(item for _, item in series)
+           item_order: Sequence[tuple[str, ...]], values: np.ndarray, color_label: str | None = None) -> BarSubplot:
+        """The subplot of the columns of *values* (one row per bar), each a ``(group, item)`` of *series*, whose groups come
+        in the order they are drawn in.  *item_order*: the items of the plot in that order."""
+        own = {item for _, item in series}
+        groups, items = distinct(group for group, _ in series), [item for item in item_order if item in own]
         cells = np.full((len(bars), len(groups), len(items)), np.nan)
         cells[:, [groups.index(group) for group, _ in series], [items.index(item) for _, item in series]] = values
         return cls(title, bars, groups, items, cells, color_label)
