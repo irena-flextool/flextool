@@ -1,4 +1,4 @@
-## Unreleased
+## Release 4.8.1 (24.12.2026) — fixes from a review of the engine, the input readers and the database upgrades; calibrator energy margin sized right; Excel export and import give back the database; faster input reading, rolling runs and window start (data version 89)
 
 Data version 89.  The upgrade removes the storage parameter `invest_forced`, which no part of the model read: its
 value moves to `invest_min_period` and `invest_max_period` of the same storage and alternative (they apply with an
