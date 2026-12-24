@@ -52,6 +52,14 @@ def subplot_frames(plan: PlotPlan, spec_indices: list[int]) -> list[tuple[str | 
     return frames
 
 
+def file_title(plan: PlotPlan, file_index: int) -> str:
+    """The figure title of file *file_index* of *plan*: the plot's name (that of the file member in a joined plan) and,
+    when it has several files, which of them it is: ``Costs (1/2)``."""
+    titles = plan.batch_titles or [plan.plot_name] * plan.total_file_count
+    files = [i for i, title in enumerate(titles) if title == titles[file_index]]
+    return titles[file_index] + (f" ({files.index(file_index) + 1}/{len(files)})" if len(files) > 1 else "")
+
+
 def bar_value_format(plan: PlotPlan) -> str | None:
     """The value-label format of a bar plan (``None``: no value labels)."""
     if plan.value_label is True or plan.value_label == 'true':
@@ -90,8 +98,7 @@ def build_figure_from_plan(
     # The axis labels of this file (per-file labels when the units differ by file).
     xlabel = _file_xlabel(plan, file_index)
     ylabel = _file_ylabel(plan, file_index)
-    # The figure title: per file when the files are the members of a joined plan.
-    plot_title = plan.batch_titles[file_index] if plan.batch_titles else plan.plot_name
+    title = file_title(plan, file_index)
 
     # Reconstruct layout
     if plan.layout_type == 'line':
@@ -131,7 +138,7 @@ def build_figure_from_plan(
                        if plan.chart_type == 'stack' else (_build_lines_figure, {}))
         periods = plan.period_labels
         return build(
-            subplot_data(plan, batch_indices, window), plot_title, plan.time_index_values[window],
+            subplot_data(plan, batch_indices, window), title, plan.time_index_values[window],
             subplots_per_row, plan.legend_position,
             xlabel, ylabel,
             axis_bounds, plan.axis_tick_format,
@@ -144,13 +151,9 @@ def build_figure_from_plan(
     from flextool.plot_outputs.plot_bars import _build_bar_figure
 
     value_fmt = bar_value_format(plan)
-    batch_title = (
-        f"{plot_title} ({file_index + 1}/{plan.total_file_count})"
-        if plan.total_file_count > 1 else plot_title
-    )
     return _build_bar_figure(
         subplot_frames(plan, batch_indices), plan.processed_df.droplevel(0, axis=1) if plan.joined_members else plan.processed_df,
-        batch_title, '',
+        title, '',
         plan.stack_levels, plan.stack_level_names,
         plan.expand_axis_levels, plan.expand_axis_level_names,
         plan.sub_levels,

@@ -6,13 +6,13 @@ import math
 from collections.abc import Collection
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
 import polars as pl
 
 from flextool.plot_outputs.axis_helpers import _normalize_axis_bounds
 from flextool.plot_outputs.color_template import load_color_template, order_labels_by_template
+from flextool.plot_outputs.config import PlotConfig, default_axis_label_for
 from flextool.plot_outputs.dimension_rules import RuledTable, apply_dimension_rules, file_period, with_timeline_gaps
 from flextool.plot_outputs.legend_helpers import build_shared_color_map
 from flextool.plot_outputs.long_table import LongTable, distinct
@@ -20,9 +20,6 @@ from flextool.plot_outputs.ordering import SCENARIO_LEVEL, ordered_keys
 from flextool.plot_outputs.plan._model import LevelOrder, PlotPlan, Subplot, _add_y_buffer, _plan_axis_labels
 from flextool.plot_outputs.plot_lines import SubplotData, _compute_line_layout, item_label
 from flextool.plot_outputs.unit_labels import AxisLabeler
-
-if TYPE_CHECKING:
-    from flextool.plot_outputs.config import PlotConfig
 
 #: The width of the drawing area of a time chart, in inches.
 _DRAWING_WIDTH = 6
@@ -62,7 +59,7 @@ def time_member_plans(
 ) -> list[tuple[str | None, PlotPlan]] | None:
     """``(file member name, plan)`` of every file member of the time chart *cfg* of the result *table* ('f' rule; one
     ``(None, plan)`` without it), over the full timeline.  Members without data have no plan; ``None`` when the result
-    has nothing to plot with *cfg*.
+    has nothing to plot with *cfg*.  Without a ``ylabel`` the value axis shows the unit of the result table.
 
     *breaks* and *period_weights* as in :func:`~flextool.plot_outputs.dimension_rules.apply_dimension_rules`; *result_key*
     and *unit_ctx* fill the unit tokens of the axis labels per subplot.
@@ -71,6 +68,8 @@ def time_member_plans(
     ruled = apply_dimension_rules(table, cfg, period_weights, breaks, template)
     if ruled is None or (cfg.skip_data_with_only_zeroes and not _with_values(ruled).series):
         return None
+    if cfg.ylabel is None and result_key:
+        cfg = replace(cfg, ylabel=default_axis_label_for(result_key))
     if cfg.multiply_by is not None:
         ruled = replace(ruled, values=ruled.values * cfg.multiply_by)
     title = plot_title(plot_name, ruled.summed, ruled.averaged)
@@ -145,7 +144,8 @@ def _by_magnitude(items: list[tuple], largest: dict[tuple, float]) -> dict[int |
 def _subplot_parts(title: str | None, items: list[tuple], max_items: int, largest: dict[tuple, float] | None,
                    ) -> list[tuple[str | None, list[tuple]]]:
     """``(title, items)`` of the subplots that show *items*: at most *max_items* in each, and with *largest* (the largest
-    absolute value of each item) one magnitude per subplot."""
+    absolute value of each item) one magnitude per subplot.  The parts of a subplot *title* are ``title_1``, ``title_2``; of
+    one without a title ``1/2``, ``2/2``."""
     out = []
     if largest is not None:
         for magnitude, members in _by_magnitude(items, largest).items():
@@ -158,7 +158,7 @@ def _subplot_parts(title: str | None, items: list[tuple], max_items: int, larges
     chunks = _chunks(items, max_items)
     if len(chunks) == 1:
         return [(title, items)]
-    return [(f'{title}_{n}', chunk) for n, chunk in enumerate(chunks, start=1)]
+    return [(f'{title}_{n}' if title else f'{n}/{len(chunks)}', chunk) for n, chunk in enumerate(chunks, start=1)]
 
 
 def _chunks(items: list, size: int) -> list[list]:

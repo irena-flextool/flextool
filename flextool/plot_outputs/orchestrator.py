@@ -742,7 +742,7 @@ def _time_figures(
 ) -> tuple[list[tuple[str, plt.Figure]], int]:
     """:func:`prepare_plot_data` of a time chart: the figures of its plans, the hourly ones over the rows *plot_rows*."""
     from flextool.plot_outputs.plan import compute_member_plans
-    from flextool.plot_outputs.plan._render import build_figure_from_plan, subplot_tables
+    from flextool.plot_outputs.plan._render import build_figure_from_plan, file_title, subplot_tables
 
     plans = compute_member_plans(df, cfg, plot_name, break_times, period_weights, color_path, result_key, unit_ctx)
     files = [(plan, i) for plan in plans for i in range(plan.total_file_count)]
@@ -755,7 +755,7 @@ def _time_figures(
         if keep_plot_data:
             fig.flextool_plot_batch = subplot_tables(
                 plan, plan.file_batches[i], slice(None) if window is None else slice(*window))
-        figures.append((plan.plot_name, fig))
+        figures.append((file_title(plan, i), fig))
     return figures, len(files)
 
 
